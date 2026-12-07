@@ -12,18 +12,21 @@ import ast
 import inspect
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import kyto
 import polars as pl
 import pytest
 from kyto import _kyto
 from test_chain import _store  # pyright: ignore[reportPrivateUsage]
+from test_deseq2 import _write  # pyright: ignore[reportPrivateUsage]
 from test_docs_site import _script  # pyright: ignore[reportPrivateUsage]
 
 # (owner, alias, original): owner is the class name, or "" for a module function.
 ALIASES = [
     ("", "cell_col", "cell_column"),
     ("", "gene_col", "gene_column"),
+    ("Atlas", "agg", "aggregate"),
     ("Atlas", "hvg", "highly_variable_genes"),
 ]
 
@@ -31,6 +34,12 @@ ALIASES = [
 @pytest.fixture
 def store(tmp_path: Path) -> Path:
     return _store(tmp_path)
+
+
+def _sums(atlas: _kyto.Atlas) -> list[list[float]]:
+    """The run's matrix as nested lists (a copy), to compare two runs exactly."""
+    anndata: Any = atlas.to_anndata()
+    return anndata.X.toarray().tolist()
 
 
 def _runtime(owner: str, name: str) -> Callable[..., object]:
@@ -177,6 +186,55 @@ def test_hvg_errors_name_the_full_method(store: Path) -> None:
     assert raised.value.code == "KY-E215"
     with pytest.raises(TypeError):
         atlas.hvg("counts")  # type: ignore[misc]  # pyright: ignore[reportCallIssue]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"by": "cell_id", "layer": "counts"},
+        {"by": ["cell_id"], "layer": "counts", "how": "mean"},
+    ],
+)
+def test_agg_gives_the_same_plan_and_result(
+    store: Path, arguments: dict[str, object]
+) -> None:
+    atlas = _kyto.scan(store)
+    by_alias = atlas.agg(**arguments)  # pyright: ignore[reportArgumentType]
+    by_name = atlas.aggregate(**arguments)  # pyright: ignore[reportArgumentType]
+    assert by_alias.to_json() == by_name.to_json()
+    assert str(by_alias) == str(by_name)
+    assert str(by_alias).startswith("AGGREGATE ")
+    assert '"agg"' not in by_alias.to_json()
+    assert by_alias.cells.to_polars().equals(by_name.cells.to_polars())
+    assert _sums(by_alias) == _sums(by_name)
+
+
+def test_agg_by_several_columns_gives_the_same_plan_and_result(tmp_path: Path) -> None:
+    _write(tmp_path, 2, 3)
+    atlas = _kyto.scan(tmp_path / "cells.kyto")
+    by = ["cell_type", "donor", "condition"]
+    by_alias = atlas.agg(by, layer="counts", how="mean")
+    by_name = atlas.aggregate(by, layer="counts", how="mean")
+    assert by_alias.to_json() == by_name.to_json()
+    assert str(by_alias.explain()) == str(by_name.explain())
+    cells = by_alias.cells.to_polars()
+    assert cells.columns == ["cell_id", *by, "n_cells"]
+    assert cells.equals(by_name.cells.to_polars())
+    assert _sums(by_alias) == _sums(by_name)
+
+
+def test_agg_errors_name_the_full_method(store: Path) -> None:
+    atlas = _kyto.scan(store)
+    with pytest.raises(kyto.PlanError) as raised:
+        atlas.agg("cell_id", layer="counts", how="median")  # pyright: ignore[reportArgumentType]
+    assert raised.value.code == "KY-E215"
+    assert "aggregate" in str(raised.value)
+    assert "agg(" not in str(raised.value)
+    with pytest.raises(kyto.ResolutionError) as resolution:
+        atlas.agg("cell_type", layer="counts")
+    assert resolution.value.code == "KY-E210"
+    with pytest.raises(TypeError):
+        atlas.agg("cell_id", "counts")  # type: ignore[misc]  # pyright: ignore[reportCallIssue]
 
 
 @pytest.mark.parametrize(

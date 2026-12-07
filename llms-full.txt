@@ -1830,6 +1830,45 @@ SCAN "..." (2 cells x 3 genes)
 >>> atlas.cells.to_polars()["n_cells"].to_list()
 [1, 1]
 
+### Atlas.agg
+
+```python
+Atlas.agg(by: str | Sequence[str], *, layer: str | None = None, how: Literal['sum', 'mean'] = 'sum') -> Atlas
+```
+
+Alias of ``Atlas.aggregate``: combine the cells of each group into one cell.
+
+A short name, as Polars' ``agg``. It calls ``aggregate`` with the same arguments
+and builds the same plan, which ``explain()``, plan JSON and error messages show
+by the full name.
+
+Parameters
+----------
+by : str or list of str
+    As in ``aggregate``.
+layer : str or None, default=None
+    As in ``aggregate``.
+how : {"sum", "mean"}, default="sum"
+    As in ``aggregate``.
+
+Returns
+-------
+Atlas
+    A new plan whose cells are the groups; this one is unchanged. Nothing is
+    read or copied.
+
+Raises
+------
+ResolutionError, MissingMemberError, StaleColumnError, PlanError, StoreInputError, DuplicateIdError
+    As ``aggregate`` raises them.
+
+Examples
+--------
+>>> atlas = scan(store).agg("cell_id", layer="counts")
+>>> print(atlas)
+AGGREGATE by="cell_id" "counts" how=sum (<= 2 cells x 3 genes)
+SCAN "..." (2 cells x 3 genes)
+
 ### Atlas.scrublet
 
 ```python

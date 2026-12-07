@@ -23,6 +23,8 @@ def accepted(atlas: Atlas) -> None:
     assert_type(cell_col("a") & cell_column("b"), CellExpr[Boolean])
     assert_type(atlas.filter(gene_col("highly_variable")), Atlas)
     assert_type(atlas.hvg(), Atlas)
+    assert_type(atlas.agg("cluster"), Atlas)
+    assert_type(atlas.agg(["sample", "cluster"], layer="counts", how="mean"), Atlas)
     assert_type(
         atlas.hvg(layer="log1p", flavor="seurat_v3", n_top_genes=10, batch_key="b"),
         Atlas,
@@ -35,3 +37,6 @@ def rejected(atlas: Atlas) -> None:
     _ = gene_column("a") | cell_col("b")  # pyright: ignore[reportOperatorIssue]
     _ = atlas.hvg(flavor="pearson")  # pyright: ignore[reportArgumentType]
     _ = atlas.hvg("log1p")  # pyright: ignore[reportCallIssue]
+    _ = atlas.agg("cluster", how="median")  # pyright: ignore[reportArgumentType]
+    _ = atlas.agg("cluster", "counts")  # pyright: ignore[reportCallIssue]
+    _ = atlas.agg(by=1)  # pyright: ignore[reportArgumentType]

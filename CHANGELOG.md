@@ -31,9 +31,10 @@ arm64) and Windows (x86_64, ARM64); the GPU features are not in the wheels.
   inspect it without reading the matrix; plans round-trip as JSON (`to_json`,
   `from_json`, `validate_plan`, `plan_json_schema`).
 - Short aliases of the most-typed names: `kyto.cell_col` and `kyto.gene_col` for
-  `cell_column` and `gene_column` (as Polars' `pl.col`), and `Atlas.hvg` for
-  `highly_variable_genes`. Each is a thin delegate with the original's signature;
-  `explain()`, plan JSON, `repr` and errors show the full name.
+  `cell_column` and `gene_column` (as Polars' `pl.col`), `Atlas.hvg` for
+  `highly_variable_genes` and `Atlas.agg` for `aggregate`. Each is a thin delegate
+  with the original's signature; `explain()`, plan JSON, `repr` and errors show the
+  full name.
 - A streaming CPU executor with a memory limit, deterministic reductions at any
   thread count, progress, and Ctrl-C.
 - Analysis: QC metrics per cell and per gene, `normalize_total`, `log1p`,

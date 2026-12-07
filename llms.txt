@@ -709,6 +709,21 @@ SCAN "..." (2 cells x 3 genes)
 [1, 1]
 ```
 
+### Atlas.agg
+
+```python
+Atlas.agg(by: str | Sequence[str], *, layer: str | None = None, how: Literal['sum', 'mean'] = 'sum') -> Atlas
+```
+
+Alias of ``Atlas.aggregate``: combine the cells of each group into one cell.
+
+```python
+>>> atlas = scan(store).agg("cell_id", layer="counts")
+>>> print(atlas)
+AGGREGATE by="cell_id" "counts" how=sum (<= 2 cells x 3 genes)
+SCAN "..." (2 cells x 3 genes)
+```
+
 ### Atlas.scrublet
 
 ```python

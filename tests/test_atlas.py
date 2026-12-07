@@ -92,6 +92,7 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "harmony_integrate",
         "highly_variable_genes",
         "hvg",  # alias of highly_variable_genes (7.11)
+        "agg",  # alias of aggregate (7.11)
         "pca",
         "neighbors",
         "leiden",

@@ -1621,6 +1621,51 @@ impl Atlas {
         self.derive(py, plan)
     }
 
+    /// Alias of ``Atlas.aggregate``: combine the cells of each group into one cell.
+    ///
+    /// A short name, as Polars' ``agg``. It calls ``aggregate`` with the same arguments
+    /// and builds the same plan, which ``explain()``, plan JSON and error messages show
+    /// by the full name.
+    ///
+    /// Parameters
+    /// ----------
+    /// by : str or list of str
+    ///     As in ``aggregate``.
+    /// layer : str or None, default=None
+    ///     As in ``aggregate``.
+    /// how : {"sum", "mean"}, default="sum"
+    ///     As in ``aggregate``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan whose cells are the groups; this one is unchanged. Nothing is
+    ///     read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// ResolutionError, MissingMemberError, StaleColumnError, PlanError, StoreInputError, DuplicateIdError
+    ///     As ``aggregate`` raises them.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).agg("cell_id", layer="counts")
+    /// >>> print(atlas)
+    /// AGGREGATE by="cell_id" "counts" how=sum (<= 2 cells x 3 genes)
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (by, *, layer = None, how = "sum"))]
+    fn agg(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "builtins.str | collections.abc.Sequence[builtins.str]", imports = ("builtins", "collections.abc")))]
+        by: &Bound<'_, PyAny>,
+        layer: Option<&str>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"sum\", \"mean\"]", imports = ("typing",)))]
+        how: &str,
+    ) -> PyResult<Self> {
+        self.aggregate(py, by, layer, how)
+    }
+
     /// Score every cell as a possible doublet (scanpy's ``pp.scrublet``).
     ///
     /// Adds two cell columns: the doublet score (``Float64``) and the call

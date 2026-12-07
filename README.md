@@ -58,5 +58,6 @@ print(graph.estimate())
 
 The full names above are canonical. The most-typed ones have short aliases that build
 the same plan: `kyto.cell_col` and `kyto.gene_col` (as Polars' `pl.col`) for
-`cell_column` and `gene_column`, and `Atlas.hvg` for `highly_variable_genes`.
+`cell_column` and `gene_column`, `Atlas.hvg` for `highly_variable_genes` and
+`Atlas.agg` (as Polars' `agg`) for `aggregate`.
 `explain()`, plan JSON and error messages always show the full name.
