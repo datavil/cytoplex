@@ -1,0 +1,53 @@
+# Docs site (cytoplex.datavil.org): builds with `mkdocs build --strict` and deploys to
+# GitHub Pages on every push to `main`, or by hand (`gh workflow run docs.yml`). The
+# API reference is read from the installed package, so `uv run` builds the extension
+# first. The custom domain is set in the repository's Pages settings: a Pages
+# deployment from Actions ignores a CNAME file.
+name: Docs
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  UV_LOCKED: "1"
+  NO_MKDOCS_2_WARNING: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v10.3.3 # upstream publishes no floating major tag
+        with:
+          enable-cache: true
+      - name: Build the docs
+        run: uv run mkdocs build --strict
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: target/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

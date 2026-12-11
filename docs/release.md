@@ -153,3 +153,17 @@ The workflow is `.github/workflows/release.yml`. It runs in four steps:
 
 A failed publish leaves PyPI unchanged; fix, bump PATCH, and release again. A version
 on PyPI is never replaced: a broken release is yanked on PyPI and followed by a PATCH.
+
+## Docs site
+
+The docs are published at <https://cytoplex.datavil.org>. `.github/workflows/docs.yml`
+builds them with `mkdocs build --strict` and deploys them to GitHub Pages on every push
+to `main`; run it by hand with `gh workflow run docs.yml`.
+
+### Once: set up the site
+
+1. In the repository settings, under Pages, set the source to GitHub Actions and the
+   custom domain to `cytoplex.datavil.org`, then tick Enforce HTTPS once the
+   certificate is issued.
+2. In the DNS of `datavil.org`, add a `CNAME` record from `cytoplex` to
+   `datavil.github.io.`, as for `cellestial` and `ggrust`.

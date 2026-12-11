@@ -35,7 +35,8 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/datavil/cytoplex"
+Homepage = "https://cytoplex.datavil.org"
+Documentation = "https://cytoplex.datavil.org"
 Source = "https://github.com/datavil/cytoplex"
 Changelog = "https://github.com/datavil/cytoplex/blob/main/CHANGELOG.md"
 Issues = "https://github.com/datavil/cytoplex/issues"

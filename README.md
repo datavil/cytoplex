@@ -4,6 +4,8 @@ Lazy, streaming single-cell analysis, written in Rust, used from Python. Results
 scanpy on the reference fixtures; the matrix is read in blocks, within a stated memory
 limit.
 
+Documentation: <https://cytoplex.datavil.org>
+
 Chained methods build a plan and read nothing. Only the terminals (`collect`,
 `sink_*`, `pull`, `select`, `to_*`) run it. Every method returns a new plan; layers,
 seeds, devices and memory limits are arguments, never global settings. The rules are

@@ -1,0 +1,55 @@
+/* cytoplex docs theme: teal palette and type sizes, after the ggrust site
+   (ggrust.datavil.org). */
+
+@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,500;1,500&display=fallback");
+
+:root,
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #0f5e63;
+  --md-primary-fg-color--light: #3f7f83;
+  --md-primary-fg-color--dark: #0b4a4e;
+  --md-primary-bg-color: #ffffff;
+  --md-accent-fg-color: #e0663a;
+  --md-typeset-a-color: #12737a;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-hue: 185;
+  --md-primary-fg-color: #2a8a90;
+  --md-primary-fg-color--light: #55a3a8;
+  --md-primary-fg-color--dark: #1f6d72;
+  --md-primary-bg-color: #ffffff;
+  --md-accent-fg-color: #f59a72;
+  --md-typeset-a-color: #7fcbd0;
+}
+
+/* Type: larger than the theme defaults. */
+.md-typeset {
+  font-size: 0.875rem;
+  line-height: 1.65;
+}
+
+.md-typeset code,
+.md-typeset kbd,
+.md-typeset pre {
+  font-size: 0.95em;
+  font-weight: 500;
+  font-variant-ligatures: none;
+}
+
+.md-typeset table:not([class]) {
+  font-size: 0.8rem;
+}
+
+.md-typeset table:not([class]) code {
+  font-size: 0.9em;
+}
+
+.md-nav {
+  font-size: 0.75rem;
+}
+
+.md-typeset .admonition,
+.md-typeset details {
+  font-size: 0.8rem;
+}

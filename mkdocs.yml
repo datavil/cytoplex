@@ -1,20 +1,67 @@
 # The docs site (task 10.5). Build it with `uv run mkdocs build --strict` (the local
-# gate does): any warning fails the build. Nothing is deployed; the site is written to
-# target/site. Pages generated at build time (index, design rules, API reference) come
+# gate does): any warning fails the build. The site is written to target/site and
+# deployed to https://cytoplex.datavil.org by .github/workflows/docs.yml. Pages generated at build time (index, design rules, API reference) come
 # from scripts/docs_hooks.py; docs/errors.md from scripts/error_registry.py.
 site_name: cytoplex
 site_description: Lazy, streaming single-cell analysis, written in Rust, used from Python.
+site_url: https://cytoplex.datavil.org/
 repo_url: https://github.com/datavil/cytoplex
-edit_uri: ""
+repo_name: datavil/cytoplex
+edit_uri: edit/main/docs/
+copyright: Copyright &copy; datavil. MIT or Apache-2.0 license.
 docs_dir: docs
 site_dir: target/site
 strict: true
 
+# Look and features follow the ggrust site (ggrust.datavil.org).
 theme:
   name: material
+  language: en
   features:
-    - navigation.sections
     - content.code.copy
+    - navigation.footer
+    - navigation.indexes
+    - navigation.instant
+    - navigation.path
+    - navigation.sections
+    - navigation.tabs
+    - navigation.top
+    - navigation.tracking
+    - search.highlight
+  icon:
+    repo: fontawesome/brands/github
+  font:
+    text: Inter
+    code: JetBrains Mono
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+
+extra_css:
+  - stylesheets/cytoplex.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/datavil/cytoplex
+    - icon: fontawesome/brands/python
+      link: https://pypi.org/project/cytoplex/
 
 hooks:
   - scripts/docs_hooks.py
