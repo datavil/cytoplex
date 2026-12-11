@@ -58,6 +58,9 @@ jobs:
     name: CI
     needs: version
     uses: ./.github/workflows/ci.yml
+    # Wheels only: the full test suite runs locally before every commit (AGENTS.md).
+    with:
+      wheels_only: true
 
   sdist:
     name: sdist

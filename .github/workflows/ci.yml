@@ -8,6 +8,11 @@ name: CI
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      wheels_only:
+        description: "Skip lint and tests: build and smoke-test the wheels only (releases)"
+        type: boolean
+        default: false
 
 # A newer run on the same ref cancels the one it supersedes.
 concurrency:
@@ -27,6 +32,7 @@ jobs:
   # there that fails fails CI (task 1.6). The commands live only in AGENTS.md.
   lint:
     name: lint (AGENTS.md commands)
+    if: ${{ !inputs.wheels_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -97,6 +103,8 @@ jobs:
   wheels:
     name: wheel (${{ matrix.target }}, ${{ matrix.os }})
     needs: lint
+    # Releases skip lint (wheels_only), so build when lint passed or was skipped.
+    if: ${{ !cancelled() && (needs.lint.result == 'success' || needs.lint.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
