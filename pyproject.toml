@@ -9,6 +9,7 @@ description = "Lazy, streaming single-cell analysis, written in Rust, used from 
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 keywords = ["single-cell", "scrna-seq", "bioinformatics", "lazy", "streaming"]
 classifiers = [
     "Development Status :: 3 - Alpha",
