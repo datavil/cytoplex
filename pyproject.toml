@@ -87,7 +87,7 @@ dev = [
     "cellestial>=1.0.1; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
     # Property tests of the Python API (task 10.1): random chains must not crash.
     "hypothesis>=6.100",
-    # Docs site (task 10.5): `mkdocs build --strict` in the gate; the API reference is
+    # Docs site (task 10.5): built with Zensical in the gate (zensical.toml); the API reference is
     # read from the generated stubs by mkdocstrings (griffe, NumPy docstrings).
     "mkdocs>=1.6.1",
     "mkdocs-material>=9.6",

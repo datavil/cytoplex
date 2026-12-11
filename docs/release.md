@@ -157,7 +157,7 @@ on PyPI is never replaced: a broken release is yanked on PyPI and followed by a 
 ## Docs site
 
 The docs are published at <https://cytoplex.datavil.org>. `.github/workflows/docs.yml`
-builds them with `mkdocs build --strict` and deploys them to GitHub Pages on every push
+stages them with `scripts/docs_hooks.py`, builds them with `zensical build --strict` and deploys them to GitHub Pages on every push
 to `main`; run it by hand with `gh workflow run docs.yml`.
 
 ### Once: set up the site

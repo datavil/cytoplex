@@ -1,0 +1,135 @@
+# Docs site (task 10.5), built with Zensical, as ggrust's (ggrust.datavil.org):
+#   uv run python scripts/docs_hooks.py   # stages docs/ plus the generated pages
+#   uv run --isolated --no-project --with zensical --with mkdocstrings-python \
+#       zensical build --strict
+# Sources are staged into target/docs-src (scripts/docs_hooks.py); the site is written
+# to target/site and deployed to https://cytoplex.datavil.org by
+# .github/workflows/docs.yml.
+
+[project]
+site_name = "cytoplex"
+site_description = "Lazy, streaming single-cell analysis, written in Rust, used from Python."
+site_url = "https://cytoplex.datavil.org/"
+repo_url = "https://github.com/datavil/cytoplex"
+repo_name = "datavil/cytoplex"
+edit_uri = "edit/main/docs/"
+copyright = "Copyright &copy; datavil. MIT or Apache-2.0 license."
+docs_dir = "target/docs-src"
+site_dir = "target/site"
+extra_css = ["stylesheets/cytoplex.css"]
+
+nav = [
+  { "Home" = "index.md" },
+  { "Learn" = [
+    { "Getting started" = "guide/getting-started.md" },
+    { "Moving from scanpy" = "migration.md" },
+    { "Reading features" = "anndata_migration.md" },
+    { "Feature names" = "feature_names.md" },
+    { "Plotting" = "plotting.md" },
+    { "Design rules" = "design-rules.md" },
+  ] },
+  { "Tutorials" = [
+    { "Clustering" = "tutorials/clustering.md" },
+    { "scvi-tools and Harmony" = "tutorials/interop.md" },
+  ] },
+  { "API reference" = [
+    { "Functions" = "api/functions.md" },
+    { "Plans, handles and expressions" = "api/classes.md" },
+    { "QC metrics" = "api/qc.md" },
+    { "Expression dtypes" = "api/dtypes.md" },
+    { "Exceptions" = "api/errors.md" },
+  ] },
+  { "Reference" = [
+    { "Error codes" = "errors.md" },
+    { "Store format" = "format.md" },
+    { "Releases and compatibility" = "release.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+favicon = "images/logo/cytoplex-favicon.svg"
+logo = "images/logo/cytoplex-favicon.svg"
+features = [
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[project.theme.icon]
+repo = "fontawesome/brands/github"
+
+[project.theme.font]
+text = "Inter"
+code = "JetBrains Mono"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/datavil/cytoplex"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/python"
+link = "https://pypi.org/project/cytoplex/"
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["python"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+# Stub methods written only as overloads (scripts/docs_hooks.py).
+extensions = ["scripts/docs_hooks.py:OverloadOnlyMembers"]
+docstring_style = "numpy"
+filters = ["!^_"]
+show_root_heading = true
+show_root_full_path = false
+show_source = false
+show_symbol_type_heading = true
+members_order = "source"
+separate_signature = true
+show_signature_annotations = true
+signature_crossrefs = true
+heading_level = 2
+docstring_section_style = "list"
+merge_init_into_class = true
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true

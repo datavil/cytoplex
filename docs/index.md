@@ -1,0 +1,158 @@
+---
+hide: [navigation, toc]
+---
+
+<div class="hero" markdown>
+
+<div markdown>
+
+<div class="hero-head">
+
+<div class="hero-logo">
+  <img src="images/logo/cytoplex-logo-light.svg#only-light" alt="cytoplex logo" width="112" height="112">
+  <img src="images/logo/cytoplex-logo-dark.svg#only-dark" alt="cytoplex logo" width="112" height="112">
+</div>
+
+<h1>cytoplex</h1>
+
+<p class="tagline">Lazy, streaming single-cell analysis. A Rust engine, a Python API.</p>
+
+</div>
+
+<div class="badges">
+  <span>python</span><span>rust</span><span>single-cell</span>
+  <span>lazy</span><span>streaming</span><span>polars</span><span>scanpy parity</span>
+</div>
+
+[:lucide-rocket: Get started](guide/getting-started.md){ .md-button .md-button--primary }
+[:lucide-book-open: Tutorials](tutorials/clustering.md){ .md-button }
+
+</div>
+
+<div class="hero-code" markdown>
+
+```python
+import cytoplex as cp
+from cytoplex import cell_col, qc
+
+atlas = (
+    cp.scan("pbmc3k.cpx")
+    .with_default_layer("counts")
+    .with_cells(n_genes=qc.genes_detected())
+    .filter(cell_col("n_genes") >= 200)
+    .normalize_total(1e4)
+    .log1p()
+    .hvg(n_top_genes=2000)
+)
+atlas.explain()   # the plan: nothing read yet
+atlas.estimate()  # bytes, passes, peak memory
+atlas.sink_zarr("pbmc3k_hvg.cpx", memory_limit="1GB")
+```
+
+</div>
+
+</div>
+
+cytoplex is a single-cell RNA-seq library for Python. Chained methods build a plan
+and read nothing; only `collect`, `sink_*`, `pull`, `select` and `to_*` run it.
+Rust plans, optimises and streams the matrix block by block, within the memory limit you
+give it, and the results match scanpy on the reference data.
+
+## Fast and lean
+
+On scanpy's whole preprocessing and clustering workflow at 50,000 cells (Apple M4,
+10 threads, exact neighbours), against scanpy warmed up:
+
+<div class="stats">
+  <div><strong>0.82x</strong><span>scanpy's time</span></div>
+  <div><strong>27%</strong><span>of scanpy's peak memory (1.04 GB vs 3.88 GB)</span></div>
+  <div><strong>2x</strong><span>faster than scanpy's first run</span></div>
+</div>
+
+Every number, including where cytoplex loses, is in
+[performance.md](https://github.com/datavil/cytoplex/blob/main/performance.md).
+
+## Why cytoplex
+
+<div class="grid cards why" markdown>
+
+-   :lucide-git-branch:{ .lg } **Lazy plans**
+
+    ---
+
+    Every method returns a new plan. `explain()` shows it, `estimate()` prices it in
+    bytes and passes, and the optimiser fuses steps and pushes filters down before a
+    single value is read.
+
+    [:octicons-arrow-right-24: Getting started](guide/getting-started.md)
+
+-   :lucide-waves:{ .lg } **Streaming, within a memory limit**
+
+    ---
+
+    The matrix lives on disk in a tiled sparse store and is read in cell blocks. A plan
+    runs within the `memory_limit` you set, or refuses before it starts.
+
+    [:octicons-arrow-right-24: Store format](format.md)
+
+-   :lucide-badge-check:{ .lg } **Matches scanpy**
+
+    ---
+
+    QC, normalisation, HVGs, PCA, neighbours, Leiden, UMAP, Scrublet, Harmony and
+    rank tests are compared with scanpy on the fixtures, within one tolerance table.
+
+    [:octicons-arrow-right-24: Clustering tutorial](tutorials/clustering.md)
+
+-   :lucide-table:{ .lg } **Polars and NumPy out**
+
+    ---
+
+    Tables come back as `polars.DataFrame`, arrays as NumPy, matrices as SciPy.
+    No `.X`, no `obs`, no views: named axes and copies you own.
+
+    [:octicons-arrow-right-24: Moving from scanpy](migration.md)
+
+-   :lucide-shield-alert:{ .lg } **Errors that say what to do**
+
+    ---
+
+    Every error has a stable `CP-Exxx` code, a message naming the culprit and a
+    suggested fix. Plans fail when they are built, not halfway through a run.
+
+    [:octicons-arrow-right-24: Error codes](errors.md)
+
+-   :lucide-sparkles:{ .lg } **Plays well with the ecosystem**
+
+    ---
+
+    Import `.h5ad`, 10x `.h5` and Matrix Market; export `.h5ad`; hand embeddings to
+    scvi-tools and back; plot with cellestial.
+
+    [:octicons-arrow-right-24: scvi-tools and Harmony](tutorials/interop.md)
+
+</div>
+
+## Install
+
+=== "pip"
+
+    ```bash
+    pip install cytoplex
+    ```
+
+=== "uv"
+
+    ```bash
+    uv add cytoplex
+    ```
+
+=== "poetry"
+
+    ```bash
+    poetry add cytoplex
+    ```
+
+Wheels are published for Linux, macOS and Windows, for CPython 3.10 and newer, with
+HDF5 built in. Nothing else is needed. Plotting comes with `pip install "cytoplex[plot]"`
+(anndata and [cellestial](https://github.com/datavil/cellestial)).

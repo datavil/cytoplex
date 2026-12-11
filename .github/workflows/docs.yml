@@ -1,8 +1,8 @@
-# Docs site (cytoplex.datavil.org): builds with `mkdocs build --strict` and deploys to
-# GitHub Pages on every push to `main`, or by hand (`gh workflow run docs.yml`). The
-# API reference is read statically from `python/` (the `.pyi` stubs), so the build
-# needs no Rust and no compiled extension: only mkdocs and its plugins, in seconds. The custom domain is set in the repository's Pages settings: a Pages
-# deployment from Actions ignores a CNAME file.
+# Docs site (cytoplex.datavil.org), built with Zensical as ggrust's site: stages docs/
+# and the generated pages (scripts/docs_hooks.py), runs `zensical build --strict` and
+# deploys to GitHub Pages on every push to `main`, or by hand (`gh workflow run
+# docs.yml`). The API reference is read statically from the `.pyi` stubs in `python/`,
+# so no Rust is built. The custom domain is set in the repository's Pages settings.
 name: Docs
 
 on:
@@ -34,9 +34,8 @@ jobs:
       - name: Build the docs
         run: >-
           uv run --isolated --no-project --python 3.13
-          --with "mkdocs>=1.6.1" --with "mkdocs-material>=9.6"
-          --with "mkdocstrings[python]>=0.29" --with ruff
-          mkdocs build --strict
+          --with "zensical>=0.0.74" --with "mkdocstrings-python>=2" --with ruff
+          sh -c "python scripts/docs_hooks.py && zensical build --strict"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: target/site

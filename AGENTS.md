@@ -231,7 +231,7 @@ leave a backlog: write hints, docstrings and coded errors as you go.
 | `python/cytoplex` | Python package and `.pyi` stubs |
 | `tests/` | pytest (API, parity, property tests) and fixtures |
 | `benchmarks/` | `suite/` (10.3): the benchmark suite vs scanpy and rapids-singlecell, per step, time and peak RSS, with a baseline regression check; `scanpy_workflow/` (10.8): the per-step scripts it runs |
-| `docs/` | docs site sources (10.5, `mkdocs.yml`): `format.md` store format spec (2.1), migration pages, guides; `errors.md` generated from `errors.toml`; index, design rules and API reference generated at build time by `scripts/docs_hooks.py` |
+| `docs/` | docs site sources (10.5, `zensical.toml`): `format.md` store format spec (2.1), migration pages, guides; `errors.md` generated from `errors.toml`; home page `index.md` hand-written; design rules and API reference generated into `target/docs-src` by `scripts/docs_hooks.py` before the build |
 | `errors.toml` | the error registry (codes, classes, templates, hints, docs links) |
 | `llms.txt`, `llms-full.txt` | the public API for agents: signatures, summaries, examples (generated from the stubs, 8.6) |
 | `scripts/` | repo tooling, such as `agents_commands.py` (runs the Commands below) |
@@ -335,7 +335,7 @@ uv run pyright                            # Python type check (strict, set in py
 uv run python scripts/error_registry.py --check   # errors.toml: generated code in sync, no unregistered error (R10)
 uv run python scripts/stubs.py --check    # python/cytoplex/_cytoplex.pyi is what the bindings generate (R12; drop --check to regenerate)
 uv run python scripts/llms_txt.py --check  # llms.txt and llms-full.txt are what the stubs say (8.6; drop --check to regenerate)
-NO_MKDOCS_2_WARNING=1 uv run mkdocs build --strict   # 10.5: the docs site builds with zero warnings (into target/site, nothing deployed)
+uv run --isolated --no-project --python 3.13 --with "zensical>=0.0.74" --with "mkdocstrings-python>=2" --with ruff sh -c "python scripts/docs_hooks.py && zensical build --strict"   # 10.5: the docs site builds with zero warnings (into target/site, nothing deployed)
 uv run pytest                             # Python tests (API, parity, hypothesis properties with a fixed seed)
 uv run pytest tests/fixtures              # build fixtures (pbmc3k downloads once to .cache/), check digests
 uv run python benchmarks/suite/suite.py --smoke   # 10.3: the benchmark harness runs end to end (500 cells, cytoplex only, ~15 s)

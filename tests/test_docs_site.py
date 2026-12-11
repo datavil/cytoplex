@@ -3,7 +3,7 @@
 The migration table (``docs/migration.md``) names cytoplex calls: every name must exist and
 every call must bind to its signature, and the page's workflow must build a plan. The
 design rules page must hold R1 to R12 as the plan and AGENTS.md list them, and the API
-reference must show every public item of ``llms.txt``. ``mkdocs build --strict`` itself
+reference must show every public item of ``llms.txt``. ``zensical build --strict`` itself
 runs in the local gate (AGENTS.md, Commands).
 """
 
@@ -315,18 +315,19 @@ def test_link_forms_are_rewritten_outside_code() -> None:
     from types import SimpleNamespace
 
     hooks = _script("docs_hooks")
-    page = SimpleNamespace(file=SimpleNamespace(src_uri="index.md"))
+    page = SimpleNamespace(file=SimpleNamespace(src_uri="tutorials/page.md"))
     config = SimpleNamespace(repo_url="https://github.com/datavil/cytoplex")
     blob = "https://github.com/datavil/cytoplex/blob/main"
     markdown = (
-        '[t](AGENTS.md "title") [s](<Implementation Plan.md>) [d](docs/format.md)\n'
+        '[t](../../AGENTS.md "title") [s](<../../Implementation Plan.md>) '
+        "[d](../format.md)\n"
         "`[c](AGENTS.md)` ``[c](AGENTS.md)``\n"
-        "[r]: deviations.md\n"
+        "[r]: ../../deviations.md\n"
         "```\n[f](AGENTS.md)\n```\n"
     )
     assert hooks.on_page_markdown(markdown, page, config, None) == (
         f'[t]({blob}/AGENTS.md "title") [s](<{blob}/Implementation%20Plan.md>) '
-        "[d](format.md)\n"
+        "[d](../format.md)\n"
         "`[c](AGENTS.md)` ``[c](AGENTS.md)``\n"
         f"[r]: {blob}/deviations.md\n"
         "```\n[f](AGENTS.md)\n```\n"

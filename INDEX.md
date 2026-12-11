@@ -48,7 +48,7 @@ waits for them.
 | [errors.toml](errors.toml) | The error registry: `CP-Exxx` codes, classes, message templates and hints. `crates/cytoplex-error` and `docs/errors.md` are generated from it |
 | [llms.txt](llms.txt), [llms-full.txt](llms-full.txt) | The public API for agents, generated from the stubs by `scripts/llms_txt.py`. Never edit them by hand |
 | `Cargo.toml`, `pyproject.toml`, `uv.lock`, `clippy.toml`, `.config/nextest.toml`, `.pre-commit-config.yaml` | Build, lint and test configuration |
-| [mkdocs.yml](mkdocs.yml) | The docs site, built from `docs/` |
+| [zensical.toml](zensical.toml) | The docs site (Zensical), built from `docs/` staged by `scripts/docs_hooks.py` |
 
 ## Rust crates
 

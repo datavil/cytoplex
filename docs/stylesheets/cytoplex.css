@@ -1,26 +1,31 @@
-/* cytoplex docs theme: teal palette and type sizes, after the ggrust site
-   (ggrust.datavil.org). */
+/* cytoplex docs theme, after the ggrust site (ggrust.datavil.org): deep teal and coral
+   palette, type sizes, code colours, feature cards and the home hero. */
 
+/* JetBrains Mono 500 for code: the theme only loads 400 and 700. */
 @import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,500;1,500&display=fallback");
 
 :root,
 [data-md-color-scheme="default"] {
-  --md-primary-fg-color: #0f5e63;
-  --md-primary-fg-color--light: #3f7f83;
-  --md-primary-fg-color--dark: #0b4a4e;
+  --md-primary-fg-color: #12343b;
+  --md-primary-fg-color--light: #2e5860;
+  --md-primary-fg-color--dark: #0b2227;
   --md-primary-bg-color: #ffffff;
-  --md-accent-fg-color: #e0663a;
-  --md-typeset-a-color: #12737a;
+  --md-accent-fg-color: #e8603c;
+  --md-typeset-a-color: #11727a;
+  --cytoplex-card-border: #dfe9e8;
+  --cytoplex-card-shadow: 0 1px 3px rgba(10, 40, 45, 0.08);
 }
 
 [data-md-color-scheme="slate"] {
-  --md-hue: 185;
-  --md-primary-fg-color: #2a8a90;
-  --md-primary-fg-color--light: #55a3a8;
-  --md-primary-fg-color--dark: #1f6d72;
+  --md-hue: 190;
+  --md-primary-fg-color: #2c7a82;
+  --md-primary-fg-color--light: #4b959c;
+  --md-primary-fg-color--dark: #1f5d64;
   --md-primary-bg-color: #ffffff;
-  --md-accent-fg-color: #f59a72;
-  --md-typeset-a-color: #7fcbd0;
+  --md-accent-fg-color: #ff8a6b;
+  --md-typeset-a-color: #7fd1c7;
+  --cytoplex-card-border: #24363a;
+  --cytoplex-card-shadow: none;
 }
 
 /* Type: larger than the theme defaults. */
@@ -52,4 +57,190 @@
 .md-typeset .admonition,
 .md-typeset details {
   font-size: 0.8rem;
+}
+
+/* Home page hero: text on the left, a code card on the right while both fit. */
+.md-typeset .hero {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.5rem 2.5rem;
+  align-items: center;
+  margin: 1rem 0 2.5rem;
+}
+
+.md-typeset .hero > div:first-child {
+  flex: 1 1 20rem;
+  max-width: 32rem;
+}
+
+.md-typeset .hero .hero-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 1.2rem;
+  align-items: center;
+}
+
+.md-typeset .hero .hero-logo {
+  grid-row: span 2;
+  line-height: 0;
+}
+
+.md-typeset .hero .hero-logo img {
+  width: 112px;
+  height: 112px;
+}
+
+.md-typeset .hero h1 {
+  align-self: end;
+  margin: 0 0 0.4rem;
+  font-size: 2.6rem;
+  font-weight: 700;
+  color: var(--md-default-fg-color);
+}
+
+.md-typeset .hero .tagline {
+  align-self: start;
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .hero .badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.9rem 0 1.2rem;
+}
+
+.md-typeset .hero .badges span {
+  padding: 0.1rem 0.55rem;
+  border: 1px solid var(--cytoplex-card-border);
+  border-radius: 999px;
+  font-size: 0.65rem;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .hero .hero-code {
+  flex: 1 1 22rem;
+  max-width: 30rem;
+  min-width: 0;
+}
+
+.md-typeset .hero .hero-code pre {
+  margin: 0;
+  border: 1px solid var(--cytoplex-card-border);
+  border-radius: 10px;
+  box-shadow: var(--cytoplex-card-shadow);
+}
+
+.md-typeset .hero .hero-code pre > code {
+  font-size: 0.78em;
+}
+
+/* Headline numbers. */
+.md-typeset .stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 1rem;
+  margin: 1.2em 0 1.6em;
+}
+
+.md-typeset .stats > div {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--cytoplex-card-border);
+  border-radius: 10px;
+  box-shadow: var(--cytoplex-card-shadow);
+}
+
+.md-typeset .stats strong {
+  display: block;
+  font-size: 1.6rem;
+  line-height: 1.2;
+  color: var(--md-accent-fg-color);
+}
+
+.md-typeset .stats span {
+  font-size: 0.75rem;
+  color: var(--md-default-fg-color--light);
+}
+
+/* Feature cards: two by two. */
+@media screen and (min-width: 45em) {
+  .md-typeset .grid.cards.why {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* API overview: full-width tables, names on one line. */
+.md-typeset .md-typeset__table {
+  display: block;
+}
+
+.md-typeset .md-typeset__table table:not([class]) {
+  display: table;
+  width: 100%;
+}
+
+/* Code highlighting: teal keywords, coral numbers, every token at least 4.5:1. */
+[data-md-color-scheme="default"] {
+  --md-code-bg-color: #f3f7f7;
+  --md-code-fg-color: #1d2a2c;
+  --md-code-hl-color: #c2410c;
+  --md-code-hl-color--light: #c2410c17;
+  --md-code-hl-keyword-color: #0f6b72;
+  --md-code-hl-function-color: #4338ca;
+  --md-code-hl-string-color: #a3360f;
+  --md-code-hl-number-color: #b4400b;
+  --md-code-hl-constant-color: #0f6b72;
+  --md-code-hl-special-color: #c2410c;
+  --md-code-hl-name-color: #1d2a2c;
+  --md-code-hl-operator-color: #5b6a6c;
+  --md-code-hl-punctuation-color: #66787a;
+  --md-code-hl-comment-color: #66787a;
+  --md-code-hl-variable-color: #1d2a2c;
+  --md-code-hl-generic-color: #66787a;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-code-bg-color: #111d20;
+  --md-code-fg-color: #e3eeee;
+  --md-code-hl-color: #ff8a6b;
+  --md-code-hl-color--light: #ff8a6b1f;
+  --md-code-hl-keyword-color: #7fd1c7;
+  --md-code-hl-function-color: #a5b4fc;
+  --md-code-hl-string-color: #ffb08f;
+  --md-code-hl-number-color: #f6a06b;
+  --md-code-hl-constant-color: #7fd1c7;
+  --md-code-hl-special-color: #ff8a6b;
+  --md-code-hl-name-color: #e3eeee;
+  --md-code-hl-operator-color: #9fb1b3;
+  --md-code-hl-punctuation-color: #869a9c;
+  --md-code-hl-comment-color: #869a9c;
+  --md-code-hl-variable-color: #e3eeee;
+  --md-code-hl-generic-color: #869a9c;
+}
+
+/* Wide screens: the section tabs move up into the header row, next to the site
+   title, instead of taking a second row. */
+@media screen and (min-width: 76.25em) {
+  .md-tabs {
+    position: relative;
+    z-index: 5;
+    margin-top: -2.4rem;
+    background: transparent;
+    pointer-events: none;
+  }
+
+  .md-typeset .md-tabs__list,
+  .md-tabs .md-tabs__list {
+    margin-left: 8rem;
+  }
+
+  .md-tabs__link,
+  .md-tabs[hidden] .md-tabs__link {
+    pointer-events: auto;
+    opacity: 1;
+    transform: none;
+  }
 }
