@@ -1,11 +1,11 @@
 # Measuring peak memory: `peak_alloc`, realloc moves, zarrs decode buffers (task 4.6)
 
 **Works:** a test binary with `#[global_allocator] static A: peak_alloc::PeakAlloc`
-(dev-dependency, no `unsafe` in kyto) measures heap bytes: take `current_usage()`, call
+(dev-dependency, no `unsafe` in cytoplex) measures heap bytes: take `current_usage()`, call
 `reset_peak_usage()`, run, then `peak_usage() - before`. Its realloc allocates, copies
 and frees, so a growing `Vec` counts old plus new while it moves; that is real memory
 and the estimate models it. One `#[global_allocator]` per test binary: keep such tests
-in their own file (`crates/kyto-exec/tests/estimate_fixtures.rs`, moved there by 5.5 to
+in their own file (`crates/cytoplex-exec/tests/estimate_fixtures.rs`, moved there by 5.5 to
 measure the executor).
 
 **What the reader (`LayerReader`, task 2.4) really holds** (pbmc3k, one cell block:

@@ -2,10 +2,10 @@
 
 **Works:** one configuration for every proptest, `tests/property_cases.rs`, shared as a
 module (`#[path = "../../../../tests/property_cases.rs"] mod property_cases;` in each
-crate's `tests/it/main.rs`, `#[cfg(test)]` in kyto-exec's `lib.rs`), not a crate.
+crate's `tests/it/main.rs`, `#[cfg(test)]` in cytoplex-exec's `lib.rs`), not a crate.
 `crate::property_cases::config(cases)` sets `RngSeed::Fixed` (proptest's default is a
 random seed per run), no failure file, and multiplies the cases by
-`KYTO_PROPERTY_SCALE`; `KYTO_PROPERTY_SEED` draws other cases. The hypothesis suite
+`CYTOPLEX_PROPERTY_SCALE`; `CYTOPLEX_PROPERTY_SEED` draws other cases. The hypothesis suite
 (`tests/test_properties.py`) reads the same two variables (`derandomize=True` unless a
 seed is given, `database=None` so nothing is written into the repo).
 

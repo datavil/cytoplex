@@ -10,10 +10,10 @@ off here, so each ignore names only the error under test.
 # pyright: reportUnnecessaryTypeIgnoreComment=error
 # pyright: reportUnknownVariableType=false, reportUnknownMemberType=false
 
-from kyto import cell_column, gene_column, gene_expression
-from kyto._kyto import Atlas, CellExpr, GeneExpr
-from kyto.dtypes import Boolean, ExprDtype, Numeric, String, Unknown
-from kyto.qc import (
+from cytoplex import cell_column, gene_column, gene_expression
+from cytoplex._cytoplex import Atlas, CellExpr, GeneExpr
+from cytoplex.dtypes import Boolean, ExprDtype, Numeric, String, Unknown
+from cytoplex.qc import (
     cells_detected,
     gene_mean_counts,
     gene_total_counts,
@@ -49,7 +49,7 @@ def rejected(
     _ = numeric.str  # pyright: ignore[reportAttributeAccessIssue]
     _ = (cell_column("n_genes") + 1).str  # pyright: ignore[reportAttributeAccessIssue]
     _ = boolean.str  # pyright: ignore[reportAttributeAccessIssue]
-    # R5: cell and gene expressions never mix (KY-E202 at run time as well).
+    # R5: cell and gene expressions never mix (CP-E202 at run time as well).
     _ = cell_column("a") & gene_column("b")  # pyright: ignore[reportOperatorIssue]
     _ = (cell_column("a") > 1) | (gene_column("b") > 1)  # pyright: ignore[reportOperatorIssue]
     # Logic only on booleans, arithmetic only on numbers.
@@ -60,7 +60,7 @@ def rejected(
     # Ordering needs both sides of one kind (`==` cannot be checked statically).
     _ = text < 1.5  # pyright: ignore[reportOperatorIssue]
     _ = numeric >= "a"  # pyright: ignore[reportOperatorIssue]
-    # An expression has no truth value (KY-E206 at run time).
+    # An expression has no truth value (CP-E206 at run time).
     if numeric > 1:  # pyright: ignore[reportGeneralTypeIssues]
         pass
 

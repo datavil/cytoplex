@@ -1,4 +1,4 @@
-"""Generate the scanpy reference outputs that parity tests compare kyto against.
+"""Generate the scanpy reference outputs that parity tests compare cytoplex against.
 
 What it does: runs the standard scanpy steps planned in tasks 6.1 to 6.10 on each
 fixture and writes one compressed ``.npz`` per (fixture, step) to
@@ -14,7 +14,7 @@ Run from the repository root after changing a fixture or upgrading scanpy::
 
     uv run --directory tests python -m fixtures.make_reference
 
-What it does not: run kyto, or decide tolerances (task 10.2 owns the parity table).
+What it does not: run cytoplex, or decide tolerances (task 10.2 owns the parity table).
 """
 
 # scanpy and pandas ship without complete type information; strict pyright
@@ -469,7 +469,7 @@ def umap(name: FixtureName) -> tuple[Parameters, Arrays]:
     ``embedding`` is scanpy's ``X_umap`` at seed 0. ``trustworthiness/<k>`` holds
     scikit-learn's trustworthiness of the layout against ``X_pca`` (the space the
     neighbours were searched in) at ``k`` neighbours, one value per seed in
-    ``_UMAP_SEEDS``: umap-learn's range, which kyto's layout must fall in.
+    ``_UMAP_SEEDS``: umap-learn's range, which cytoplex's layout must fall in.
     """
     import scanpy as sc
     from sklearn.manifold import trustworthiness

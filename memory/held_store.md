@@ -1,7 +1,7 @@
 # The held store and the store read path (task 12.10)
 
 **Works:** a plan that passes over the store more than once holds the scanned layers in
-the scan, as read (`kyto-exec/src/held_store.rs`). Later passes copy each held block into
+the scan, as read (`cytoplex-exec/src/held_store.rs`). Later passes copy each held block into
 their pool's buffers, inside the window's parallel map (a serial copy costs a 10-thread
 pass about what its decode did), then run every operator on it. These are the blocks the
 readers give, in the same order, so the bits match on any thread count. Holding before

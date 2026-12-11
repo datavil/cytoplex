@@ -4,7 +4,7 @@
 puts a chain's steps on a GPU or the CPU one by one, says why at each CPU step and
 names each GPU step's block moves (``cpu->metal->cpu``: blocks live on the host
 between steps); a named GPU without a kernel for one step refuses the whole run with
-``KY-E501``, never the CPU; and 9.9: ``provenance.json`` records the request, the
+``CP-E501``, never the CPU; and 9.9: ``provenance.json`` records the request, the
 devices found and each step's device; 9.10: a ``with_cells`` or ``filter`` on QC
 metrics runs on a GPU (counts: the CPU's bits). Task 12.7: ``auto`` keeps every step off
 Metal (each Metal kernel measured slower than the CPU) and says so
@@ -13,18 +13,18 @@ Metal (each Metal kernel measured slower than the CPU) and says so
 The devices found depend on the machine and on the build (the default wheel has no GPU
 feature, so it finds only the CPU); the tests read them from ``explain(format="json")``
 and check the rules for whatever was found. Every machine (no GPU, Metal, CUDA) is
-covered by the Rust tests with an injected probe (``crates/kyto-plan/tests/it/devices.rs``).
+covered by the Rust tests with an injected probe (``crates/cytoplex-plan/tests/it/devices.rs``).
 """
 
 import gzip
 import json
 from pathlib import Path
 
-import kyto
-import kyto.qc
+import cytoplex
+import cytoplex.qc
 import numpy as np
 import pytest
-from kyto import _kyto
+from cytoplex import _cytoplex
 from polars.testing import assert_frame_equal
 
 
@@ -39,8 +39,8 @@ def store(tmp_path: Path) -> Path:
     (source / "barcodes.tsv").write_text("AAAC-1\nAAAG-1\n")
     features = b"ENSG01\tCD3E\tGene Expression\nENSG02\tCD4\tGene Expression\nENSG03\tMS4A1\tGene Expression\n"
     (source / "features.tsv.gz").write_bytes(gzip.compress(features))
-    target = tmp_path / "pbmc.kyto"
-    kyto.convert(source, target, layer="counts")
+    target = tmp_path / "pbmc.cpx"
+    cytoplex.convert(source, target, layer="counts")
     return target
 
 
@@ -67,8 +67,8 @@ def _auto_gpu(found: str) -> tuple[str | None, str]:
     return gpu, "within 1e-6 of cpu"
 
 
-def _plan(store: Path, device: str) -> _kyto.Atlas:
-    return kyto.scan(store).log1p(layer="counts", into="log").on(device=device)  # pyright: ignore[reportArgumentType]
+def _plan(store: Path, device: str) -> _cytoplex.Atlas:
+    return cytoplex.scan(store).log1p(layer="counts", into="log").on(device=device)  # pyright: ignore[reportArgumentType]
 
 
 def test_explain_names_the_device_of_every_step(store: Path) -> None:
@@ -130,10 +130,10 @@ def test_a_named_gpu_runs_log1p_or_is_refused_first(store: Path, device: str) ->
         on_cpu = _plan(store, "cpu").layer("log").to_dense(max_bytes=1_000)
         np.testing.assert_allclose(on_gpu, on_cpu, rtol=1e-6, atol=0)
         return
-    with pytest.raises(kyto.DeviceError) as raised:
+    with pytest.raises(cytoplex.DeviceError) as raised:
         plan.collect()
-    if log1p["device_note"] == "not found: KY-E504 when run":
-        assert raised.value.code == "KY-E504"
+    if log1p["device_note"] == "not found: CP-E504 when run":
+        assert raised.value.code == "CP-E504"
         assert f"device '{device}'" in str(raised.value)
         assert f"(found: {explained['optimized']['device']['found']})" in str(
             raised.value
@@ -145,11 +145,11 @@ def test_a_named_gpu_runs_log1p_or_is_refused_first(store: Path, device: str) ->
 def test_the_device_is_part_of_the_plan(store: Path) -> None:
     plan = _plan(store, "auto")
     assert '"method": "on"' in plan.to_json() or '"method":"on"' in plan.to_json()
-    assert kyto.from_json(plan.to_json()).explain() == plan.explain()
+    assert cytoplex.from_json(plan.to_json()).explain() == plan.explain()
     assert str(plan).splitlines()[0] == 'ON_DEVICE "auto"'
-    with pytest.raises(kyto.PlanError) as raised:
-        kyto.scan(store).on(device="gpu")  # pyright: ignore[reportArgumentType]
-    assert raised.value.code == "KY-E215"
+    with pytest.raises(cytoplex.PlanError) as raised:
+        cytoplex.scan(store).on(device="gpu")  # pyright: ignore[reportArgumentType]
+    assert raised.value.code == "CP-E215"
     assert "'cpu', 'auto', 'cuda', 'wgpu' or 'metal'" in str(raised.value)
 
 
@@ -158,7 +158,7 @@ def test_provenance_records_the_device_the_run_used(
     store: Path, tmp_path: Path, device: str
 ) -> None:
     plan = _plan(store, device)
-    target = tmp_path / f"{device}.kyto"
+    target = tmp_path / f"{device}.cpx"
     plan.sink_zarr(target, threads=1)
     provenance = json.loads((target / "provenance.json").read_text())
     # The resolved device, not the request: every step ran where explain() said.
@@ -171,7 +171,7 @@ def test_provenance_records_the_device_the_run_used(
     # The request is the plan's `on` step, which provenance() rebuilds.
     steps = [node["step"] for node in provenance["plan"]["nodes"]]
     assert {"method": "on", "device": device} in steps
-    rebuilt = kyto.scan(target).provenance()
+    rebuilt = cytoplex.scan(target).provenance()
     assert rebuilt.explain(format="json")["optimized"]["device"]["requested"] == device
 
 
@@ -193,7 +193,7 @@ def test_provenance_records_each_steps_device(store: Path, tmp_path: Path) -> No
     plan = _plan(store, "auto")
     written: list[Path] = []
     for threads in (1, 4):
-        target = tmp_path / f"auto-{threads}.kyto"
+        target = tmp_path / f"auto-{threads}.cpx"
         plan.sink_zarr(target, threads=threads)
         written.append(target)
     provenance = json.loads((written[0] / "provenance.json").read_text())
@@ -221,13 +221,13 @@ def test_provenance_records_each_steps_device(store: Path, tmp_path: Path) -> No
     assert _files(written[0]) == _files(written[1])
 
 
-def _alternating(store: Path, device: str) -> _kyto.Atlas:
+def _alternating(store: Path, device: str) -> _cytoplex.Atlas:
     """GPU maps, a filter on a gene's values (no GPU kernel), a GPU map on its output."""
     return (
-        kyto.scan(store)
+        cytoplex.scan(store)
         .normalize_total(1e4, layer="counts", into="norm")
         .log1p(layer="norm", into="logn")
-        .filter(kyto.gene_expression("ENSG01", layer="logn") >= 0)
+        .filter(cytoplex.gene_expression("ENSG01", layer="logn") >= 0)
         .normalize_total(1e4, layer="logn", into="renorm")
         .on(device=device)  # pyright: ignore[reportArgumentType]
     )
@@ -289,31 +289,31 @@ def test_a_named_gpu_without_a_kernel_for_a_step_raises_e501(
         node["name"]: node for node in plan.explain(format="json")["optimized"]["nodes"]
     }
     note = nodes["FILTER_CELLS"]["device_note"]
-    with pytest.raises(kyto.DeviceError) as raised:
+    with pytest.raises(cytoplex.DeviceError) as raised:
         plan.layer("renorm").to_dense(max_bytes=1_000)
-    if note == "no kernel: KY-E501 when run":
+    if note == "no kernel: CP-E501 when run":
         # The GPU was found: it has the maps' kernels, not the filter's.
         assert nodes["FUSED_ELEMENTWISE"]["device_note"] == "within 1e-6 of cpu"
-        assert raised.value.code == "KY-E501"
+        assert raised.value.code == "CP-E501"
         assert "'filter_cells'" in str(raised.value)
         assert "device='auto'" in str(raised.value)  # the hint: fall back out loud
     else:
-        assert note == "not found: KY-E504 when run"
-        assert raised.value.code == "KY-E504"
+        assert note == "not found: CP-E504 when run"
+        assert raised.value.code == "CP-E504"
 
 
-def _qc(store: Path, device: str) -> _kyto.Atlas:
+def _qc(store: Path, device: str) -> _cytoplex.Atlas:
     """QC columns and a filter on a QC metric: GPU kernels since 9.10."""
     return (
-        kyto.scan(store)
+        cytoplex.scan(store)
         .with_cells(
-            total=kyto.qc.total_counts(layer="counts"),
-            detected=kyto.qc.genes_detected(layer="counts"),
-            percent=kyto.qc.percent_counts_in(
-                kyto.gene_column("symbol") == "CD4", layer="counts"
+            total=cytoplex.qc.total_counts(layer="counts"),
+            detected=cytoplex.qc.genes_detected(layer="counts"),
+            percent=cytoplex.qc.percent_counts_in(
+                cytoplex.gene_column("symbol") == "CD4", layer="counts"
             ),
         )
-        .filter(kyto.qc.total_counts(layer="counts") > 0)
+        .filter(cytoplex.qc.total_counts(layer="counts") > 0)
         .on(device=device)  # pyright: ignore[reportArgumentType]
     )
 

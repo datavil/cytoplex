@@ -1,13 +1,13 @@
 # Releases and compatibility
 
-How kyto is versioned, which stores a kyto version reads, and the checklist a release
+How cytoplex is versioned, which stores a cytoplex version reads, and the checklist a release
 follows (task 10.6). Changes per version are in the
-[changelog](https://github.com/datavil/kyto/blob/main/CHANGELOG.md).
+[changelog](https://github.com/datavil/cytoplex/blob/main/CHANGELOG.md).
 
 ## Installing
 
 ```bash
-pip install kyto
+pip install cytoplex
 ```
 
 PyPI carries one wheel per platform, built against CPython's stable ABI (abi3), so the
@@ -25,27 +25,27 @@ checklist below). The other wheels are built and smoke-tested by CI only.
 
 The wheels bundle a static HDF5 and need no system libraries. They contain the CPU
 executor only: the `wgpu` and `cuda` GPU features are opt-in Cargo features, so a GPU
-build comes from source (`MATURIN_PEP517_ARGS="--features wgpu" pip install kyto
---no-binary kyto`, which needs Rust and CMake). Elsewhere, pip builds the sdist the same
-way. kyto depends on NumPy, Polars and SciPy; `kyto[plot]` adds anndata and cellestial
+build comes from source (`MATURIN_PEP517_ARGS="--features wgpu" pip install cytoplex
+--no-binary cytoplex`, which needs Rust and CMake). Elsewhere, pip builds the sdist the same
+way. cytoplex depends on NumPy, Polars and SciPy; `cytoplex[plot]` adds anndata and cellestial
 for plotting.
 
 ## Versions
 
-kyto follows [semantic versioning 2.0](https://semver.org/spec/v2.0.0.html). The
+cytoplex follows [semantic versioning 2.0](https://semver.org/spec/v2.0.0.html). The
 version has one source, `[workspace.package] version` in the workspace `Cargo.toml`:
 maturin writes it into the wheels' metadata and the extension reports it as
-`kyto.__version__`. A version is always `MAJOR.MINOR.PATCH`, without a pre-release or
+`cytoplex.__version__`. A version is always `MAJOR.MINOR.PATCH`, without a pre-release or
 build suffix, because it is also the PyPI version. The release workflow refuses any
 other form, and a tag that is not `v<version>`.
 
 The public API that a version number covers:
 
-- the Python API: every name in `kyto.__all__`, `kyto.qc`, `kyto.dtypes`,
-  `kyto.errors`, their signatures and what they return;
-- the error codes (`KY-Exxx`) and the exception class each one raises;
+- the Python API: every name in `cytoplex.__all__`, `cytoplex.qc`, `cytoplex.dtypes`,
+  `cytoplex.errors`, their signatures and what they return;
+- the error codes (`CP-Exxx`) and the exception class each one raises;
 - the plan JSON (`to_json`, `from_json`, `plan_json_schema`);
-- the store format versions kyto writes and reads (below).
+- the store format versions cytoplex writes and reads (below).
 
 The Rust crates are not published and are not part of it.
 
@@ -62,32 +62,32 @@ meaning: they are listed in `deviations.md` and in the changelog.
 ## Reading older stores
 
 A store records its format as `format_version` (`"MAJOR.MINOR"`, `format.md` §3). The
-store format is versioned on its own, apart from the package: most kyto releases do not
+store format is versioned on its own, apart from the package: most cytoplex releases do not
 change it. The rules for each bump are in `format.md` §11. This is the read policy
-for kyto releases:
+for cytoplex releases:
 
-- **Writes.** A kyto release writes exactly one `format_version`, the newest it
+- **Writes.** A cytoplex release writes exactly one `format_version`, the newest it
   implements.
-- **Reads, before 1.0.** A kyto 0.y release reads exactly the format versions it lists
+- **Reads, before 1.0.** A cytoplex 0.y release reads exactly the format versions it lists
   (in the changelog and in the table below). It refuses every other version, older or
-  newer, with `KY-E115` (`FormatVersionError`), which names the store's version and the
-  versions this kyto reads. Nothing is read on a guess. A kyto release that stops
+  newer, with `CP-E115` (`FormatVersionError`), which names the store's version and the
+  versions this cytoplex reads. Nothing is read on a guess. A cytoplex release that stops
   reading a format version is a MINOR bump and says so in the changelog.
-- **Reads, from 1.0 on.** A kyto 1.y release reads every store of format 1.x: its own
+- **Reads, from 1.0 on.** A cytoplex 1.y release reads every store of format 1.x: its own
   1.m and older 1.x in full, newer 1.x (x > m) by ignoring the members and JSON keys it
-  does not know (`format.md` §11). It refuses format 0.x and 2.x with `KY-E115`. A
-  format major bump comes only with a kyto major bump.
+  does not know (`format.md` §11). It refuses format 0.x and 2.x with `CP-E115`. A
+  format major bump comes only with a cytoplex major bump.
 - **Never in place.** Reading never upgrades or modifies a store. To carry a store to
-  a newer format, rerun the plan that made it with the newer kyto (the store's
-  provenance holds the plan), or export it as `.h5ad` with the kyto that reads it
-  (`sink_h5ad`) and import that file with the newer one (`kyto.convert`).
+  a newer format, rerun the plan that made it with the newer cytoplex (the store's
+  provenance holds the plan), or export it as `.h5ad` with the cytoplex that reads it
+  (`sink_h5ad`) and import that file with the newer one (`cytoplex.convert`).
 
-| kyto | Writes | Reads |
+| cytoplex | Writes | Reads |
 | --- | --- | --- |
 | 0.1.x | 0.2 | 0.1, 0.2 |
 
 The table's last row is checked against `SUPPORTED_FORMAT_VERSIONS` in
-`crates/kyto-store/src/store_version.rs` by `tests/test_release.py`, which also opens a
+`crates/cytoplex-store/src/store_version.rs` by `tests/test_release.py`, which also opens a
 store written as an older and as a newer version and checks the refusal.
 
 ## Release checklist
@@ -108,7 +108,7 @@ The workflow is `.github/workflows/release.yml`. It runs in four steps:
 ### Once: set up publishing
 
 1. On [PyPI](https://pypi.org/manage/account/publishing/), add a pending trusted
-   publisher for the project `kyto`: owner `datavil`, repository `kyto`, workflow
+   publisher for the project `cytoplex`: owner `datavil`, repository `cytoplex`, workflow
    `release.yml`, environment `pypi`.
 2. On [TestPyPI](https://test.pypi.org/manage/account/publishing/), the same with
    environment `testpypi`.
@@ -136,19 +136,19 @@ The workflow is `.github/workflows/release.yml`. It runs in four steps:
 
     ```bash
     uv venv --python 3.10 /path/to/scratch/env
-    uv pip install --python /path/to/scratch/env --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ --index-strategy unsafe-best-match kyto==X.Y.Z
+    uv pip install --python /path/to/scratch/env --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ --index-strategy unsafe-best-match cytoplex==X.Y.Z
     /path/to/scratch/env/bin/python -I scripts/wheel_smoke.py
     ```
 
     TestPyPI keeps the first upload of a version: a repeated dry run of the same
     version builds and tests everything but uploads nothing new.
-5. Tag and push: `git tag -a vX.Y.Z -m "kyto X.Y.Z"`, then
+5. Tag and push: `git tag -a vX.Y.Z -m "cytoplex X.Y.Z"`, then
    `git push origin vX.Y.Z`. The workflow runs CI again on the tag and, after the
    `pypi` environment's reviewer approves, publishes.
-6. On an Apple Silicon Mac, `pip install kyto==X.Y.Z` in a fresh environment and run
+6. On an Apple Silicon Mac, `pip install cytoplex==X.Y.Z` in a fresh environment and run
    `scripts/wheel_smoke.py` with it, once on its synthetic data and once on pbmc3k
    (`--matrix-dir .../filtered_gene_bc_matrices/hg19 --expect-cells 2638`). Then
-   check that `pip install kyto==X.Y.Z` imports on Linux and Windows.
+   check that `pip install cytoplex==X.Y.Z` imports on Linux and Windows.
 7. Open a new `## [Unreleased]` section in `CHANGELOG.md`.
 
 A failed publish leaves PyPI unchanged; fix, bump PATCH, and release again. A version

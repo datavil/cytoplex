@@ -23,10 +23,10 @@
   [deterministic_reductions](deterministic_reductions.md)). Changing the index width
   does not.
 - Tests that hand-write a root `zarr.json` over a `write_layer` layer must use
-  `FORMAT_VERSION`: a `"0.1"` root over `uint16` indices is refused (`KY-E107`).
+  `FORMAT_VERSION`: a `"0.1"` root over `uint16` indices is refused (`CP-E107`).
 - `tests/fixtures/stores/format_0_1` is a real 0.1 store, written by `514becb`. Never
   regenerate it with a newer writer.
-- `crates/kyto-store/examples/tile_study.rs` does the following:
+- `crates/cytoplex-store/examples/tile_study.rs` does the following:
   - converts with any tiling, `K`, `S` and level;
   - times candidate codecs on a layer's chunks;
   - times lookups with the gene selection pushed into the read.

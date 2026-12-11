@@ -1,8 +1,8 @@
-"""scanpy's basic clustering tutorial, step for step, as the reference for kyto's run.
+"""scanpy's basic clustering tutorial, step for step, as the reference for cytoplex's run.
 
 The steps and arguments are the tutorial's
 (https://scanpy.scverse.org/en/stable/tutorials/basics/clustering.html); only the data
-loading differs (the two samples come from kyto's verified fixture cache instead of
+loading differs (the two samples come from cytoplex's verified fixture cache instead of
 pooch) and nothing is plotted. ``run`` returns the processed ``AnnData`` with the
 Wilcoxon ranking in ``uns`` and the wall-clock seconds per step.
 """

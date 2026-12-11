@@ -1,6 +1,6 @@
 # Polars debug info vs. link memory on the arm runner (task 2.3, unconfirmed)
 
-**Broke (suspected):** after polars joined kyto-store (d30fc21), `cargo test` on
+**Broke (suspected):** after polars joined cytoplex-store (d30fc21), `cargo test` on
 `ubuntu-24.04-arm` was cancelled twice while linking the test binaries (no error, ~3 min
 silent link, far under the 30-minute timeout; run 42325035823). Likely out of memory or
 disk while linking full dependency debug info; every other runner passed.

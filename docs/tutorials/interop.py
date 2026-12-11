@@ -1,12 +1,12 @@
 # %% [markdown]
-# # scvi-tools and Harmony on a kyto atlas
+# # scvi-tools and Harmony on a cytoplex atlas
 #
-# kyto computes no deep-learning latent space and no batch correction of its own. It
+# cytoplex computes no deep-learning latent space and no batch correction of its own. It
 # hands its data to the tools that do, and takes their outputs back with
 # `Atlas.with_embedding` (task 6.11). The exports are the terminals: `to_anndata`
 # (what scvi-tools reads), `Embedding.to_numpy` or `numpy.from_dlpack(embedding)`
 # (what Harmony reads; `torch.from_dlpack(embedding)` for PyTorch), all copies the
-# caller owns. Back in kyto, the embedding is a plan step like any other: `neighbors`,
+# caller owns. Back in cytoplex, the embedding is a plan step like any other: `neighbors`,
 # `leiden`, `umap` and the sinks read it by name.
 #
 # This file is a notebook in the percent format (`# %%` cells, for VS Code or Jupyter
@@ -19,7 +19,7 @@
 #
 # The 10x folder is pbmc3k's `filtered_gene_bc_matrices/hg19` (the archive
 # `tests/fixtures/pbmc.py` fetches). The output folder (replaced) receives the store
-# `pbmc3k_integrated.kyto` with both embeddings and their graphs, clusters and layouts.
+# `pbmc3k_integrated.cpx` with both embeddings and their graphs, clusters and layouts.
 # `tests/test_interop.py` runs it and compares each tool's output with the same tool
 # run on scanpy's AnnData ([interop.md](interop.md)).
 
@@ -28,12 +28,13 @@ import shutil
 import sys
 from pathlib import Path
 
-# Not dependencies of kyto: the `interop` group (pyright may run without them).
+import cytoplex as cp
+
+# Not dependencies of cytoplex: the `interop` group (pyright may run without them).
 import harmonypy  # pyright: ignore[reportMissingImports]
-import kyto as ky
 import numpy as np
 import scvi  # pyright: ignore[reportMissingImports]
-from kyto import gene_column, qc
+from cytoplex import gene_column, qc
 
 # scvi-tools and harmonypy ship without complete type information.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
@@ -43,7 +44,7 @@ from kyto import gene_column, qc
 if len(sys.argv) != 3:
     raise SystemExit("usage: interop.py <10x folder> <output folder>")
 source, output = Path(sys.argv[1]), Path(sys.argv[2])
-if output.exists() and any(output.iterdir()) and not (output / "pbmc3k.kyto").exists():
+if output.exists() and any(output.iterdir()) and not (output / "pbmc3k.cpx").exists():
     raise SystemExit(f"{output} is not empty and not an earlier run's output folder")
 shutil.rmtree(output, ignore_errors=True)
 output.mkdir(parents=True)
@@ -58,9 +59,9 @@ MAX_EPOCHS = 30
 # recommends). Nothing runs yet: each step adds to the plan.
 
 # %%
-ky.convert(source, output / "pbmc3k.kyto", layer="counts")
+cp.convert(source, output / "pbmc3k.cpx", layer="counts")
 counts = (
-    ky.scan(output / "pbmc3k.kyto")
+    cp.scan(output / "pbmc3k.cpx")
     .with_default_layer("counts")
     .filter(qc.genes_detected() >= 200)
     .filter(qc.cells_detected() >= 3)
@@ -75,7 +76,7 @@ print(variable)
 #
 # `to_anndata` runs the plan and returns its output as a new `AnnData` (counts as `X`,
 # sparse). scvi-tools trains on it; its latent space has one row per cell, in the
-# plan's cell order (the order of every kyto export), which is what `with_embedding`
+# plan's cell order (the order of every cytoplex export), which is what `with_embedding`
 # takes. The values are copied into the plan once, bit for bit.
 
 # %%
@@ -132,8 +133,8 @@ integrated = (
 # scvi layout. The values read back are the ones handed in.
 
 # %%
-integrated.sink_zarr(output / "pbmc3k_integrated.kyto")
-stored = ky.scan(output / "pbmc3k_integrated.kyto")
+integrated.sink_zarr(output / "pbmc3k_integrated.cpx")
+stored = cp.scan(output / "pbmc3k_integrated.cpx")
 assert np.array_equal(stored.embedding("X_scVI").to_numpy(), latent)
 assert np.array_equal(stored.embedding("X_pca_harmony").to_numpy(), corrected)
 clusters = stored.cells.to_polars()

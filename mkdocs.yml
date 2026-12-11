@@ -2,9 +2,9 @@
 # gate does): any warning fails the build. Nothing is deployed; the site is written to
 # target/site. Pages generated at build time (index, design rules, API reference) come
 # from scripts/docs_hooks.py; docs/errors.md from scripts/error_registry.py.
-site_name: kyto
+site_name: cytoplex
 site_description: Lazy, streaming single-cell analysis, written in Rust, used from Python.
-repo_url: https://github.com/datavil/kyto
+repo_url: https://github.com/datavil/cytoplex
 edit_uri: ""
 docs_dir: docs
 site_dir: target/site
@@ -57,7 +57,7 @@ validation:
 nav:
   - Home: index.md
   - Moving from scanpy:
-      - AnnData and scanpy to kyto: migration.md
+      - AnnData and scanpy to cytoplex: migration.md
       - Reading features: anndata_migration.md
   - Guides:
       - Feature names: feature_names.md

@@ -1,7 +1,7 @@
 # Feature access reads a stream, not a temporary store (task 7.4)
 
 **Works:** a terminal that needs a few cell values (`pull`, `select`, `pull_genes`) adds
-them as hidden `with_cells` columns (`__kyto_feature_<i>`, resolved with
+them as hidden `with_cells` columns (`__cytoplex_feature_<i>`, resolved with
 `Plan::resolve` first so errors quote the user's feature, not the hidden name), builds
 `Output::members(plan, [CellColumn(...)])`, optimizes and runs it through
 `run::run_with`, and keeps each `PipelineBlock`'s `cells` (store positions) and
@@ -18,7 +18,7 @@ of its own (`node_reads`), so projection pushdown keeps only what feeds that mem
 `sink_zarr`/`collect()` passes `Output::all`, which is every member, as before. On the 50k
 data, `embedding("X_pca").to_numpy()` stopped writing `counts`, `normalized` and `log1p`
 (54 zstd shards). Check that the temporary store really is smaller by walking `TMPDIR` from
-the progress callback (`os.walk`, since the writer's `.kyto-tmp-*` folders are hidden and
+the progress callback (`os.walk`, since the writer's `.cpx-tmp-*` folders are hidden and
 `glob` skips them).
 
 **Works:** counts and IDs need no run when the plan knows them:

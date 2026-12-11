@@ -5,17 +5,17 @@ count, the sizes (``?`` when only the data can tell, after a filter) and the lay
 Done when: a test asserts ``repr()`` performs zero I/O. Here the store is deleted
 before ``repr()`` runs and the folder is still empty afterwards, so nothing can have
 been read or written. The text itself comes from ``Plan::summary`` (Rust tests:
-``crates/kyto-plan/tests/it/summary.rs``), which is given the plan alone.
+``crates/cytoplex-plan/tests/it/summary.rs``), which is given the plan alone.
 """
 
 import gzip
 import shutil
 from pathlib import Path
 
-import kyto
+import cytoplex
 import pytest
-from kyto import cell_column, gene_column
-from kyto._kyto import Atlas
+from cytoplex import cell_column, gene_column
+from cytoplex._cytoplex import Atlas
 
 
 @pytest.fixture
@@ -34,8 +34,8 @@ def store(tmp_path: Path) -> Path:
     (source / "features.tsv.gz").write_bytes(gzip.compress(features))
     folder = tmp_path / "stores"
     folder.mkdir()
-    target = folder / "pbmc.kyto"
-    kyto.convert(source, target, layer="counts")
+    target = folder / "pbmc.cpx"
+    cytoplex.convert(source, target, layer="counts")
     return target
 
 
@@ -67,14 +67,14 @@ def _plans(atlas: Atlas) -> list[tuple[Atlas, str]]:
 
 
 def test_repr_is_one_line_with_nodes_sizes_and_layers(store: Path) -> None:
-    for plan, expected in _plans(kyto.scan(store)):
+    for plan, expected in _plans(cytoplex.scan(store)):
         assert repr(plan) == expected
         assert "\n" not in repr(plan)
         assert repr([plan]) == f"[{expected}]"
 
 
 def test_repr_performs_zero_io(store: Path) -> None:
-    plans = _plans(kyto.scan(store))
+    plans = _plans(cytoplex.scan(store))
     shutil.rmtree(store)  # nothing left to read
     for plan, expected in plans:
         assert repr(plan) == expected
@@ -84,7 +84,7 @@ def test_repr_performs_zero_io(store: Path) -> None:
 
 
 def test_repr_stays_one_line_on_a_long_chain(store: Path) -> None:
-    atlas = kyto.scan(store)
+    atlas = cytoplex.scan(store)
     for _ in range(500):
         atlas = atlas.with_default_layer("counts")
     assert (
@@ -93,7 +93,7 @@ def test_repr_stays_one_line_on_a_long_chain(store: Path) -> None:
 
 
 def test_str_is_still_the_plan_node_by_node(store: Path) -> None:
-    atlas = kyto.scan(store).with_default_layer("counts")
+    atlas = cytoplex.scan(store).with_default_layer("counts")
     assert str(atlas).splitlines() == [
         'WITH_DEFAULT_LAYER "counts"',
         f'SCAN "{store}" (2 cells x 3 genes)',

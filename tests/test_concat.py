@@ -2,15 +2,15 @@
 
 Each fixture is split into two samples (cells in halves, overlapping gene subsets in
 different orders; the synthetic samples also differ in cell columns, categories and
-one gene column). ``kyto.concat`` combines them (one ``.h5ad`` input, one kyto store),
-the result is exported with the private ``kyto._kyto.sink_h5ad`` and read back by
+one gene column). ``cytoplex.concat`` combines them (one ``.h5ad`` input, one cytoplex store),
+the result is exported with the private ``cytoplex._cytoplex.sink_h5ad`` and read back by
 anndata, and must equal ``anndata.concat([a, b], label="sample", keys=["a", "b"],
 join=join, merge="same")`` on the same two files: shape, cell and gene tables, ``X``
 and the layers. Differences are exactly the rows of ``deviations.md``. Skips where
 anndata has no wheels.
 
-What it does not: measure memory (``crates/kyto-store/tests/concat_memory.rs``) or
-test remapping mechanics in isolation (``crates/kyto-store/tests/it/concat.rs``).
+What it does not: measure memory (``crates/cytoplex-store/tests/concat_memory.rs``) or
+test remapping mechanics in isolation (``crates/cytoplex-store/tests/it/concat.rs``).
 """
 
 # pandas, scipy and anndata ship without complete type information; strict pyright
@@ -21,11 +21,11 @@ test remapping mechanics in isolation (``crates/kyto-store/tests/it/concat.rs``)
 from pathlib import Path
 from typing import Any, Literal
 
-import kyto
+import cytoplex
 import numpy as np
 import pytest
+from cytoplex import _cytoplex
 from fixtures.registry import FIXTURE_NAMES, FixtureName, load_fixture
-from kyto import _kyto
 
 anndata = pytest.importorskip("anndata")
 pd = pytest.importorskip("pandas")
@@ -77,7 +77,7 @@ def _samples(name: FixtureName, folder: Path) -> tuple[Path, Path]:
 
 def _export(store: Path, folder: Path) -> Any:
     target = folder / "export.h5ad"
-    _kyto.sink_h5ad(str(store), str(target), x_layer="counts", overwrite=True)
+    _cytoplex.sink_h5ad(str(store), str(target), x_layer="counts", overwrite=True)
     return anndata.read_h5ad(target)
 
 
@@ -118,7 +118,7 @@ def _assert_frames_equal(actual: Any, expected: Any) -> None:
         if isinstance(got.dtype, pd.CategoricalDtype) and not isinstance(
             want.dtype, pd.CategoricalDtype
         ):
-            # Text columns are stored as categoricals (kyto.convert).
+            # Text columns are stored as categoricals (cytoplex.convert).
             assert _values(got) == _values(want), name
             continue
         if want.dtype == np.float64 and pd.api.types.is_integer_dtype(got.dtype):
@@ -136,7 +136,7 @@ def _anndata_concat(adatas: list[Any], **arguments: Any) -> Any:
 
     deviations.md "Gene columns kept by value": anndata compares categorical gene
     columns with their categories, so samples whose categoricals hold the same values
-    but other categories lose the column; kyto keeps it. The gene categoricals are
+    but other categories lose the column; cytoplex keeps it. The gene categoricals are
     compared as text here.
     """
     copies = [adata.copy() for adata in adatas]
@@ -167,11 +167,11 @@ def _assert_combined_equal(actual: Any, expected: Any) -> None:
 @pytest.mark.parametrize("name", FIXTURE_NAMES)
 def test_concat_equals_anndata(tmp_path: Path, name: FixtureName, join: Join) -> None:
     a_path, b_path = _samples(name, tmp_path)
-    b_store = tmp_path / "b.kyto"
-    kyto.convert(b_path, b_store)
-    target = tmp_path / "combined.kyto"
+    b_store = tmp_path / "b.cpx"
+    cytoplex.convert(b_path, b_store)
+    target = tmp_path / "combined.cpx"
     # Mixed sources: an input and a store; default keys are the names "a" and "b".
-    kyto.concat([a_path, b_store], target, join=join)
+    cytoplex.concat([a_path, b_store], target, join=join)
 
     a, b = anndata.read_h5ad(a_path), anndata.read_h5ad(b_path)
     expected = _anndata_concat([a, b], label="sample", keys=["a", "b"], join=join)
@@ -189,13 +189,15 @@ def test_concat_equals_anndata(tmp_path: Path, name: FixtureName, join: Join) ->
 
 def test_duplicate_cells_suffix_or_error(tmp_path: Path) -> None:
     a_path, _ = _samples("synthetic", tmp_path)
-    target = tmp_path / "twice.kyto"
-    with pytest.raises(kyto.DuplicateIdError) as duplicate:
-        kyto.concat([a_path, a_path], target, keys=["x", "y"])
-    assert duplicate.value.code == "KY-E101"
+    target = tmp_path / "twice.cpx"
+    with pytest.raises(cytoplex.DuplicateIdError) as duplicate:
+        cytoplex.concat([a_path, a_path], target, keys=["x", "y"])
+    assert duplicate.value.code == "CP-E101"
     assert not target.exists()
 
-    kyto.concat([a_path, a_path], target, keys=["x", "y"], on_duplicate_ids="suffix")
+    cytoplex.concat(
+        [a_path, a_path], target, keys=["x", "y"], on_duplicate_ids="suffix"
+    )
     a = anndata.read_h5ad(a_path)
     expected = _anndata_concat([a, a], label="batch_key", keys=["x", "y"])
     expected.obs = expected.obs.rename(columns={"batch_key": "sample"})
@@ -205,52 +207,52 @@ def test_duplicate_cells_suffix_or_error(tmp_path: Path) -> None:
 
 def test_errors_are_coded(tmp_path: Path) -> None:
     a_path, b_path = _samples("synthetic", tmp_path)
-    target = tmp_path / "out.kyto"
+    target = tmp_path / "out.cpx"
     cases: list[tuple[dict[str, Any], str, str]] = [
-        ({"keys": ["only one"]}, "KY-E104", "one key per source"),
-        ({"keys": ["s", "s"]}, "KY-E104", "different key"),
-        ({"join": "left"}, "KY-E104", "'inner' or 'outer'"),
-        ({"label": "cell_id"}, "KY-E104", "other than 'cell_id'"),
+        ({"keys": ["only one"]}, "CP-E104", "one key per source"),
+        ({"keys": ["s", "s"]}, "CP-E104", "different key"),
+        ({"join": "left"}, "CP-E104", "'inner' or 'outer'"),
+        ({"label": "cell_id"}, "CP-E104", "other than 'cell_id'"),
     ]
     for arguments, code, text in cases:
-        with pytest.raises(kyto.StoreInputError) as error:
-            kyto.concat([a_path, b_path], target, **arguments)
+        with pytest.raises(cytoplex.StoreInputError) as error:
+            cytoplex.concat([a_path, b_path], target, **arguments)
         assert error.value.code == code
         assert text in str(error.value)
-    with pytest.raises(kyto.StoreInputError) as empty:
-        kyto.concat([], target)
-    assert empty.value.code == "KY-E104"
+    with pytest.raises(cytoplex.StoreInputError) as empty:
+        cytoplex.concat([], target)
+    assert empty.value.code == "CP-E104"
     # Two sources named alike need keys.
     (tmp_path / "other").mkdir()
     same_name = tmp_path / "other" / "a.h5ad"
     same_name.write_bytes(a_path.read_bytes())
-    with pytest.raises(kyto.StoreInputError) as repeated:
-        kyto.concat([a_path, same_name], target)
+    with pytest.raises(cytoplex.StoreInputError) as repeated:
+        cytoplex.concat([a_path, same_name], target)
     assert "pass keys" in str(repeated.value)
     # The target may not be a source.
-    store = tmp_path / "a.kyto"
-    kyto.convert(a_path, store)
+    store = tmp_path / "a.cpx"
+    cytoplex.convert(a_path, store)
     # No layer name in common (the input's main matrix named "raw"): no silent store
     # without a matrix.
     plain = anndata.read_h5ad(b_path)
     plain.layers.clear()
     plain_path = tmp_path / "plain.h5ad"
     plain.write_h5ad(plain_path)
-    plain_store = tmp_path / "plain.kyto"
-    kyto.convert(plain_path, plain_store)
-    with pytest.raises(kyto.StoreInputError) as no_layer:
-        kyto.concat(
+    plain_store = tmp_path / "plain.cpx"
+    cytoplex.convert(plain_path, plain_store)
+    with pytest.raises(cytoplex.StoreInputError) as no_layer:
+        cytoplex.concat(
             [plain_store, plain_path],
             target,
             keys=["s", "i"],
             layer="raw",
             on_duplicate_ids="suffix",
         )
-    assert no_layer.value.code == "KY-E104"
+    assert no_layer.value.code == "CP-E104"
     assert "layer" in str(no_layer.value)
-    with pytest.raises(kyto.StoreInputError) as is_source:
-        kyto.concat([store, b_path], store, overwrite=True)
-    assert is_source.value.code == "KY-E118"
+    with pytest.raises(cytoplex.StoreInputError) as is_source:
+        cytoplex.concat([store, b_path], store, overwrite=True)
+    assert is_source.value.code == "CP-E118"
     assert not target.exists()
 
 
@@ -262,12 +264,12 @@ def test_empty_source_and_single_key(tmp_path: Path) -> None:
     empty.obs["int16"] = empty.obs["int16"].astype(str)
     empty_path = tmp_path / "empty.h5ad"
     empty.write_h5ad(empty_path)
-    target = tmp_path / "with_empty.kyto"
-    kyto.concat([a_path, empty_path], target)
+    target = tmp_path / "with_empty.cpx"
+    cytoplex.concat([a_path, empty_path], target)
     expected = _anndata_concat([a, a[:0].copy()], label="sample", keys=["a", "empty"])
     _assert_combined_equal(_export(target, tmp_path), expected)
     # A bare string is one key (here one source), not one key per character.
-    single = tmp_path / "single.kyto"
-    kyto.concat([a_path], single, keys="ab")
+    single = tmp_path / "single.cpx"
+    cytoplex.concat([a_path], single, keys="ab")
     exported = _export(single, tmp_path)
     assert list(exported.obs["sample"].cat.categories) == ["ab"]

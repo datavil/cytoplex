@@ -1,10 +1,10 @@
 """Task 3.8: derived-column lineage, from Python.
 
-Done when: ``n_genes`` read after ``filter_genes`` raises ``KY-E301``. The store is an
-``.h5ad`` converted with ``kyto.convert`` (it needs anndata and skips without it); no
-kyto writer computes derived columns yet (6.1), so the test marks ``n_genes`` as
+Done when: ``n_genes`` read after ``filter_genes`` raises ``CP-E301``. The store is an
+``.h5ad`` converted with ``cytoplex.convert`` (it needs anndata and skips without it); no
+cytoplex writer computes derived columns yet (6.1), so the test marks ``n_genes`` as
 derived by adding ``lineage`` to its ``schema.json`` entry, as format.md section 8
-defines it. Every case is also covered by ``crates/kyto-plan/tests/it/lineage.rs``.
+defines it. Every case is also covered by ``crates/cytoplex-plan/tests/it/lineage.rs``.
 """
 
 # pandas and anndata ship without complete type information; strict pyright cannot see
@@ -16,10 +16,10 @@ import doctest
 import json
 from pathlib import Path
 
-import kyto
+import cytoplex
 import numpy as np
 import pytest
-from kyto import _kyto, cell_column, dtypes, gene_column
+from cytoplex import _cytoplex, cell_column, dtypes, gene_column
 
 
 def _store(path: Path) -> Path:
@@ -44,7 +44,7 @@ def _store(path: Path) -> Path:
     )
     source = path.with_suffix(".h5ad")
     adata.write_h5ad(source)
-    kyto.convert(source, path, layer="counts")
+    cytoplex.convert(source, path, layer="counts")
     schema_path = path / "schema.json"
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     for column in schema["cells"]["columns"]:
@@ -56,52 +56,52 @@ def _store(path: Path) -> Path:
 
 @pytest.fixture
 def store(tmp_path: Path) -> Path:
-    return _store(tmp_path / "pbmc.kyto")
+    return _store(tmp_path / "pbmc.cpx")
 
 
 def test_n_genes_read_after_filter_genes_is_ky_e301(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     assert (
         repr(atlas.resolve(cell_column("n_genes") > 1)) == "cell_column('n_genes') > 1"
     )
 
     filtered = atlas.filter(gene_column("highly_variable"))
-    with pytest.raises(kyto.StaleColumnError) as raised:
+    with pytest.raises(cytoplex.StaleColumnError) as raised:
         filtered.resolve(cell_column("n_genes") > 1)
     error = raised.value
-    assert error.code == "KY-E301"
+    assert error.code == "CP-E301"
     assert isinstance(error, ValueError)
     assert str(error).splitlines()[0] == (
-        "KY-E301: column 'n_genes' was computed before 'filter_genes' changed its inputs"
+        "CP-E301: column 'n_genes' was computed before 'filter_genes' changed its inputs"
     )
     assert ".recompute()" in str(error)
-    with pytest.raises(kyto.StaleColumnError):
-        filtered.resolve(kyto.feature("n_genes"))
+    with pytest.raises(cytoplex.StaleColumnError):
+        filtered.resolve(cytoplex.feature("n_genes"))
     # The plan it was built from is unchanged (R2).
     assert str(atlas) == f'SCAN "{store}" (3 cells x 3 genes)'
     assert repr(atlas.resolve(cell_column("n_genes"))) == "cell_column('n_genes')"
 
 
 def test_recompute_is_accepted_after_the_filter(store: Path) -> None:
-    filtered = _kyto.scan(store).filter(gene_column("highly_variable"))
+    filtered = _cytoplex.scan(store).filter(gene_column("highly_variable"))
     resolved = filtered.resolve(cell_column("n_genes").recompute() > 1)
     assert repr(resolved) == "cell_column('n_genes').recompute() > 1"
     assert resolved.dtype is dtypes.Boolean
     # Columns without lineage are read as stored.
     assert repr(filtered.resolve(cell_column("batch"))) == "cell_column('batch')"
-    with pytest.raises(kyto.LineageError) as raised:
+    with pytest.raises(cytoplex.LineageError) as raised:
         filtered.resolve(cell_column("batch").recompute())
-    assert raised.value.code == "KY-E302"
+    assert raised.value.code == "CP-E302"
     assert "'batch'" in str(raised.value)
 
 
 def test_recompute_needs_a_plain_column() -> None:
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         (cell_column("n_genes") + 1).recompute()
-    assert raised.value.code == "KY-E213"
+    assert raised.value.code == "CP-E213"
     assert isinstance(raised.value, TypeError)
     assert str(raised.value).splitlines()[0] == (
-        "KY-E213: '.recompute()' needs a plain column read such as "
+        "CP-E213: '.recompute()' needs a plain column read such as "
         "cell_column('n_genes').recompute(), got cell_column('n_genes') + 1"
     )
     assert (
@@ -110,23 +110,23 @@ def test_recompute_needs_a_plain_column() -> None:
 
 
 def test_gene_filter_checks_its_predicate(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     filtered = atlas.filter(gene_column("highly_variable"))
     assert (
         str(filtered).splitlines()[0] == "FILTER_GENES gene_column('highly_variable')"
     )
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         atlas.filter(1)  # pyright: ignore[reportArgumentType, reportCallIssue]
-    assert raised.value.code == "KY-E205"
+    assert raised.value.code == "CP-E205"
     assert "'filter' needs a boolean CellExpr or GeneExpr, got an int" in str(
         raised.value
     )
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         atlas.filter(gene_column("gene_id"))
-    assert raised.value.code == "KY-E205"
-    with pytest.raises(kyto.ResolutionError) as raised:
+    assert raised.value.code == "CP-E205"
+    with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.filter(gene_column("hvg"))
-    assert raised.value.code == "KY-E210"
+    assert raised.value.code == "CP-E210"
 
 
 def test_docstring_examples_run() -> None:
@@ -137,7 +137,7 @@ def test_docstring_examples_run() -> None:
         "gene_column": gene_column,
     }
     # Atlas.filter runs with the other Atlas examples (tests/test_atlas.py).
-    docstring = _kyto.CellExpr.recompute.__doc__
+    docstring = _cytoplex.CellExpr.recompute.__doc__
     assert docstring is not None
     runner.run(parser.get_doctest(docstring, globs, "CellExpr.recompute", None, 0))
     assert runner.failures == 0
@@ -148,7 +148,7 @@ def test_handles_after_filter_genes_report_unknown_sizes(store: Path) -> None:
     """Task 4.1: a gene filter makes the gene count and every nnz unknown until the
     plan runs; the cell count stays exact and the names list the genes that may remain.
     """
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     filtered = atlas.filter(gene_column("highly_variable"))
     layer = "counts"
     estimate = filtered.layer(layer).estimate()

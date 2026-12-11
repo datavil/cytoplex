@@ -16,7 +16,7 @@ rounded (bug-hunter, 6.7: 1 ulp of sigma at rows of duplicates otherwise).
 distance 0, then the row sorted by (distance, column)) and the stored
 `connectivities` come back bit for bit on both fixtures, even at the synthetic
 duplicates where scanpy keeps a self loop. So `NeighborGraph::from_csr` plus the
-reference `distances` is the exact Done-when check. kyto's own search moves weights by
+reference `distances` is the exact Done-when check. cytoplex's own search moves weights by
 up to 1.1e-5 (pbmc3k), only through the distances' last bits.
 
 **Check numba's real types** by replicating in Python and comparing to the numba

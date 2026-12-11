@@ -1,4 +1,4 @@
-"""Test fixtures for kyto (task 1.5): datasets, their hashes and scanpy references.
+"""Test fixtures for cytoplex (task 1.5): datasets, their hashes and scanpy references.
 
 What it does: builds the reference datasets every parity test runs on, in memory, with
 numpy only:
@@ -14,5 +14,5 @@ Reference outputs from scanpy live in ``fixtures/reference`` and are loaded with
 :func:`fixtures.reference.load_reference`; :mod:`fixtures.make_reference` regenerates
 them.
 
-What it does not: hold kyto code or parity tolerances (task 10.2 owns those).
+What it does not: hold cytoplex code or parity tolerances (task 10.2 owns those).
 """

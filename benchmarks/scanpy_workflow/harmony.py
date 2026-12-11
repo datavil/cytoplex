@@ -1,19 +1,19 @@
-"""Task 6.21: kyto's ``harmony_integrate`` against harmonypy, one arm per process.
+"""Task 6.21: cytoplex's ``harmony_integrate`` against harmonypy, one arm per process.
 
 ``prepare`` builds the inputs once: the 50-component PCA of the two tutorial samples
 (``s1d1``, ``s1d3``: 17,041 cells after ``tests/test_harmony.py``'s steps, a real donor
 batch effect) and that PCA tiled six times with a little noise (102,246 cells, the
-same batches), each as ``pca_N.npy`` plus a kyto store ``cells_N.kyto`` of the same
+same batches), each as ``pca_N.npy`` plus a cytoplex store ``cells_N.cpx`` of the same
 cells whose cell column ``batch`` names each cell's sample. ``run`` loads one of them
-and corrects it once, kyto (``with_embedding`` then ``harmony_integrate``, seed 0) or
+and corrects it once, cytoplex (``with_embedding`` then ``harmony_integrate``, seed 0) or
 harmonypy (``run_harmony``, ``random_state=0``, ``ncores`` = threads), both with
-harmonypy's defaults; kyto holds the imported PCA (``collect``) before correcting it.
+harmonypy's defaults; cytoplex holds the imported PCA (``collect``) before correcting it.
 ``--load-only`` stops before the correction, so a correction's cost is its arm minus
 that one. Time it under ``interleave.py``:
 
     uv run python harmony.py prepare DIR
     uv run python interleave.py --repeats 5 --out harmony.json \\
-        --arm kyto='uv run python harmony.py run kyto DIR --cells 102246 --threads 10' \\
+        --arm cytoplex='uv run python harmony.py run cytoplex DIR --cells 102246 --threads 10' \\
         --arm harmonypy='uv run python harmony.py run harmonypy DIR --cells 102246 --threads 10'
 """
 
@@ -32,27 +32,27 @@ TILES = 6
 
 
 def prepare(directory: Path) -> None:
-    """Write ``pca_N.npy`` and ``cells_N.kyto`` at the two sizes."""
+    """Write ``pca_N.npy`` and ``cells_N.cpx`` at the two sizes."""
     import anndata
-    import kyto
+    import cytoplex
     import scipy.sparse
-    from kyto import cell_column, gene_column, qc
+    from cytoplex import cell_column, gene_column, qc
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
     from fixtures.tutorial_samples import fetch_tutorial_samples
 
     directory.mkdir(parents=True, exist_ok=True)
     paths = fetch_tutorial_samples()
-    store = directory / "samples.kyto"
+    store = directory / "samples.cpx"
     if not store.exists():
-        kyto.concat(
+        cytoplex.concat(
             [paths["s1d1"], paths["s1d3"]],
             store,
             keys=["s1d1", "s1d3"],
             on_duplicate_ids="suffix",
         )
     held = (
-        kyto.scan(store)
+        cytoplex.scan(store)
         .filter(gene_column("feature_type") == "Gene Expression")
         .with_default_layer("counts")
         .with_cells(n_genes=qc.genes_detected())
@@ -83,7 +83,7 @@ def prepare(directory: Path) -> None:
         frame.obs_names = [f"cell{i}" for i in range(n)]
         h5ad = directory / f"cells_{n}.h5ad"
         frame.write_h5ad(h5ad)
-        kyto.convert(h5ad, directory / f"cells_{n}.kyto")
+        cytoplex.convert(h5ad, directory / f"cells_{n}.cpx")
         h5ad.unlink()
         print(f"{n} cells written")
 
@@ -91,13 +91,13 @@ def prepare(directory: Path) -> None:
 def run(arm: str, directory: Path, cells: int, threads: int, load_only: bool) -> None:
     values = np.load(directory / f"pca_{cells}.npy")
     start = time.perf_counter()
-    if arm == "kyto":
-        import kyto
+    if arm == "cytoplex":
+        import cytoplex
 
         # Held first: pulling an imported embedding through a plan costs far more
         # than the correction (performance.md "Harmony"), and is not Harmony's.
         atlas = (
-            kyto.scan(directory / f"cells_{cells}.kyto")
+            cytoplex.scan(directory / f"cells_{cells}.cpx")
             .with_embedding("X_pca", values)
             .collect(threads=threads)
         )
@@ -109,11 +109,11 @@ def run(arm: str, directory: Path, cells: int, threads: int, load_only: bool) ->
             .to_numpy(threads=threads)
         )
     else:
+        import cytoplex
         import harmonypy
-        import kyto
 
         labels = (
-            kyto.scan(directory / f"cells_{cells}.kyto")
+            cytoplex.scan(directory / f"cells_{cells}.cpx")
             .cells.to_polars()
             .get_column("batch")
             .cast(str)
@@ -137,13 +137,13 @@ def run(arm: str, directory: Path, cells: int, threads: int, load_only: bool) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="kyto's harmony_integrate against harmonypy"
+        description="cytoplex's harmony_integrate against harmonypy"
     )
     commands = parser.add_subparsers(dest="command", required=True)
     prepared = commands.add_parser("prepare")
     prepared.add_argument("directory", type=Path)
     running = commands.add_parser("run")
-    running.add_argument("arm", choices=["kyto", "harmonypy"])
+    running.add_argument("arm", choices=["cytoplex", "harmonypy"])
     running.add_argument("directory", type=Path)
     running.add_argument("--cells", type=int, required=True)
     running.add_argument("--threads", type=int, required=True)

@@ -2,7 +2,7 @@
 ``explain()`` read metadata only.
 
 Done when: the I/O counter shows zero matrix-tile reads for each call. Two checks.
-The executor test ``crates/kyto-exec/tests/it/inspection.rs`` counts every key
+The executor test ``crates/cytoplex-exec/tests/it/inspection.rs`` counts every key
 ``peek``'s run reads through the storage: none under ``layers/``, ``embeddings/`` or
 ``graphs/``. Here, at the Python surface, the store's ``layers``, ``embeddings`` and
 ``graphs`` folders are deleted before the calls, so no matrix tile exists to be read,
@@ -11,18 +11,18 @@ the matrix then fails, which shows the deletion is felt).
 
 ``Atlas.schema()`` and ``Atlas.peek(n)`` are new with this task: the plan's output
 schema as a dict, and the first ``n`` rows of its cell table from the store's tables
-alone (``KY-E219`` when the cell table needs the matrix).
+alone (``CP-E219`` when the cell table needs the matrix).
 """
 
 import shutil
 from pathlib import Path
 
-import kyto
+import cytoplex
 import polars as pl
 import pytest
-from kyto import _kyto, cell_column, gene_column
-from kyto.errors import KytoError, PlanError, StaleColumnError
-from kyto.qc import total_counts
+from cytoplex import _cytoplex, cell_column, gene_column
+from cytoplex.errors import CytoplexError, PlanError, StaleColumnError
+from cytoplex.qc import total_counts
 
 N_CELLS = 30
 N_GENES = 8
@@ -56,11 +56,11 @@ def store(tmp_path: Path) -> Path:
             f"ENSG{gene:02d}\tSYM{gene}\tGene Expression\n" for gene in range(N_GENES)
         )
     )
-    raw = tmp_path / "raw.kyto"
-    kyto.convert(source, raw, layer="counts")
-    target = tmp_path / "analysed.kyto"
+    raw = tmp_path / "raw.cpx"
+    cytoplex.convert(source, raw, layer="counts")
+    target = tmp_path / "analysed.cpx"
     (
-        kyto.scan(raw)
+        cytoplex.scan(raw)
         .with_default_layer("counts")
         .with_cells(depth=total_counts(), deep=total_counts() >= 10)
         .normalize_total(1e4, into="norm")
@@ -72,7 +72,7 @@ def store(tmp_path: Path) -> Path:
     return target
 
 
-def _plans(atlas: _kyto.Atlas) -> list[_kyto.Atlas]:
+def _plans(atlas: _cytoplex.Atlas) -> list[_cytoplex.Atlas]:
     """Plans whose cell table needs metadata only: a scan, metadata steps, and steps
     on the matrix that change no cell column."""
     deep = atlas.filter(cell_column("deep")).with_cells(
@@ -92,7 +92,7 @@ def _plans(atlas: _kyto.Atlas) -> list[_kyto.Atlas]:
     ]
 
 
-def _inspect(atlas: _kyto.Atlas) -> list[object]:
+def _inspect(atlas: _cytoplex.Atlas) -> list[object]:
     """What every inspection call gives."""
     return [
         atlas.schema(),
@@ -107,7 +107,7 @@ def _inspect(atlas: _kyto.Atlas) -> list[object]:
 
 
 def test_inspection_reads_no_matrix_data(store: Path) -> None:
-    built = _plans(kyto.scan(store))
+    built = _plans(cytoplex.scan(store))
     whole = [_inspect(atlas) for atlas in built]
     assert len(whole[0][1]["cell_id"]) == 4  # type: ignore[index]
 
@@ -117,18 +117,18 @@ def test_inspection_reads_no_matrix_data(store: Path) -> None:
 
     # Plans built before and after the matrix data went answer the same.
     assert [_inspect(atlas) for atlas in built] == whole
-    assert [_inspect(atlas) for atlas in _plans(kyto.scan(store))] == whole
+    assert [_inspect(atlas) for atlas in _plans(cytoplex.scan(store))] == whole
 
     # The deletion is felt: what reads the matrix now fails.
-    atlas = kyto.scan(store)
-    with pytest.raises(KytoError):
+    atlas = cytoplex.scan(store)
+    with pytest.raises(CytoplexError):
         atlas.pull(total_counts(layer="counts"))
-    with pytest.raises(KytoError):
+    with pytest.raises(CytoplexError):
         atlas.embedding("X_pca").to_numpy()
 
 
 def test_peek_is_the_head_of_the_cell_table(store: Path) -> None:
-    for atlas in _plans(kyto.scan(store)):
+    for atlas in _plans(cytoplex.scan(store)):
         table = atlas.cells.to_polars()
         assert table.height > 6
         for n in (0, 1, 6, table.height, table.height + 5):
@@ -145,7 +145,7 @@ def test_peek_is_the_head_of_the_cell_table(store: Path) -> None:
 
 
 def test_peek_of_a_plan_keeping_no_cell(store: Path) -> None:
-    atlas = kyto.scan(store).filter(cell_column("depth") < 0)
+    atlas = cytoplex.scan(store).filter(cell_column("depth") < 0)
     peeked = atlas.peek(3)
     assert peeked.height == 0
     assert peeked.columns == ["cell_id", "depth", "deep"]
@@ -153,8 +153,8 @@ def test_peek_of_a_plan_keeping_no_cell(store: Path) -> None:
 
 def test_peek_leaves_out_a_stale_column_as_the_cell_table_does(store: Path) -> None:
     # `depth` and `deep` record their layer (lineage); a gene filter makes them stale,
-    # so a sink and `cells.to_polars()` drop them and `select` refuses them (KY-E301).
-    atlas = kyto.scan(store).filter(gene_column("symbol") != "SYM3")
+    # so a sink and `cells.to_polars()` drop them and `select` refuses them (CP-E301).
+    atlas = cytoplex.scan(store).filter(gene_column("symbol") != "SYM3")
     fresh = atlas.with_cells(batch=cell_column("cell_id") != "cell_00")
     assert atlas.peek(2).columns == atlas.cells.to_polars().columns == ["cell_id"]
     assert fresh.peek(2).columns == fresh.cells.to_polars().columns
@@ -165,21 +165,21 @@ def test_peek_leaves_out_a_stale_column_as_the_cell_table_does(store: Path) -> N
 
 def test_peek_keeps_the_checks_a_run_makes_at_its_end(store: Path) -> None:
     # `take_cells` of a cell that an earlier filter removed is known only when the
-    # run ends (KY-E210): `peek` must not answer for a plan that cannot run.
-    atlas = kyto.scan(store)
+    # run ends (CP-E210): `peek` must not answer for a plan that cannot run.
+    atlas = cytoplex.scan(store)
     deep = atlas.filter(cell_column("deep"))
     kept = deep.cell_ids().to_list()
     gone = [cell for cell in atlas.cell_ids().to_list() if cell not in kept]
     plan = deep.take_cells([*kept[:3], gone[-1]])
-    with pytest.raises(KytoError) as collected:
+    with pytest.raises(CytoplexError) as collected:
         plan.cells.to_polars()
-    with pytest.raises(KytoError) as peeked:
+    with pytest.raises(CytoplexError) as peeked:
         plan.peek(1)
-    assert peeked.value.code == collected.value.code == "KY-E210"
+    assert peeked.value.code == collected.value.code == "CP-E210"
 
 
 def test_peek_returns_a_copy(store: Path) -> None:
-    atlas = kyto.scan(store)
+    atlas = cytoplex.scan(store)
     first = atlas.peek(2)
     first = first.with_columns(pl.lit(0.0).alias("depth"))
     assert atlas.peek(2)["depth"].to_list() != [0.0, 0.0]
@@ -187,7 +187,7 @@ def test_peek_returns_a_copy(store: Path) -> None:
 
 def test_peek_after_collect(store: Path) -> None:
     collected = (
-        kyto.scan(store)
+        cytoplex.scan(store)
         .filter(cell_column("deep"))
         .with_cells(total=total_counts(layer="counts"))
         .collect()
@@ -212,16 +212,16 @@ def test_peek_after_collect(store: Path) -> None:
 def test_peek_refuses_a_cell_table_that_needs_the_matrix(
     store: Path, step: str, member: str
 ) -> None:
-    atlas = kyto.scan(store)
+    atlas = cytoplex.scan(store)
     plans = {
         ("with_cells", "layer:counts"): atlas.with_cells(
             total=total_counts(layer="counts")
         ),
         ("filter_cells", "layer:log1p"): atlas.filter(
-            kyto.gene_expression("ENSG01", layer="log1p") > 0
+            cytoplex.gene_expression("ENSG01", layer="log1p") > 0
         ).filter(cell_column("deep")),
         ("with_cells", "embedding:X_pca"): atlas.with_cells(
-            first=kyto.cell_embedding("X_pca", 0)
+            first=cytoplex.cell_embedding("X_pca", 0)
         ),
         ("leiden", "graph:connectivities"): atlas.leiden(seed=0, into="cluster"),
         ("scrublet", "layer:counts"): atlas.scrublet(layer="counts", seed=0),
@@ -233,7 +233,7 @@ def test_peek_refuses_a_cell_table_that_needs_the_matrix(
     with pytest.raises(PlanError) as raised:
         plan.peek()
     error = raised.value
-    assert error.code == "KY-E219"
+    assert error.code == "CP-E219"
     assert isinstance(error, ValueError)
     text = str(error)
     assert f"needs '{member}', which '{step}' reads" in text
@@ -247,18 +247,18 @@ def test_peek_refuses_a_cell_table_that_needs_the_matrix(
 @pytest.mark.parametrize("n", [-1, True, 1.5, "3", 2**64])
 def test_peek_refuses_an_n_that_is_not_a_count(store: Path, n: object) -> None:
     with pytest.raises(PlanError) as raised:
-        kyto.scan(store).peek(n)  # type: ignore[arg-type]
-    assert raised.value.code == "KY-E215"
+        cytoplex.scan(store).peek(n)  # type: ignore[arg-type]
+    assert raised.value.code == "CP-E215"
     assert "peek(..., n=" in str(raised.value)
     assert "an int of 0 or more" in str(raised.value)
 
 
 def test_schema_of_a_scan_is_the_store_schema(store: Path) -> None:
-    schema = kyto.scan(store).schema()
+    schema = cytoplex.scan(store).schema()
     assert schema["n_cells"] == N_CELLS
     assert schema["n_genes"] == N_GENES
     assert set(schema["tiling"]) == {"cell_block_size", "gene_block_size"}
-    atlas = kyto.scan(store)
+    atlas = cytoplex.scan(store)
     assert schema["cells"] == atlas.cells.schema()
     assert schema["genes"] == atlas.genes.schema()
     assert [column["name"] for column in schema["cells"]["columns"]] == [
@@ -290,7 +290,7 @@ def test_schema_of_a_scan_is_the_store_schema(store: Path) -> None:
 
 
 def test_schema_follows_the_plan(store: Path) -> None:
-    atlas = kyto.scan(store)
+    atlas = cytoplex.scan(store)
     plan = (
         atlas.filter(cell_column("deep"))
         .with_cells(twice=cell_column("depth") * 2)

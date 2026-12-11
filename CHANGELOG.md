@@ -1,10 +1,10 @@
 # Changelog
 
-All notable changes to kyto are listed here, newest first. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and kyto uses
+All notable changes to cytoplex are listed here, newest first. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and cytoplex uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html) as stated in
 [docs/release.md](docs/release.md): the version covers the Python API, the error codes
-and the store `format_version` kyto reads. Every release section names the store
+and the store `format_version` cytoplex reads. Every release section names the store
 format versions it reads and writes.
 
 A release turns `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD` (the release
@@ -19,18 +19,18 @@ arm64) and Windows (x86_64, ARM64); the GPU features are not in the wheels.
 ### Added
 
 - Storage: the tiled sparse store format v0 (`docs/format.md`), a streaming writer,
-  importers for `.h5ad`, 10x `.h5` and Matrix Market (`kyto.convert`), `.h5ad`
-  export (`sink_h5ad`), and `kyto.concat` for samples. The Rust reader also reads
-  stores over S3, GCS and HTTP; `kyto.scan` does not take URLs yet.
+  importers for `.h5ad`, 10x `.h5` and Matrix Market (`cytoplex.convert`), `.h5ad`
+  export (`sink_h5ad`), and `cytoplex.concat` for samples. The Rust reader also reads
+  stores over S3, GCS and HTTP; `cytoplex.scan` does not take URLs yet.
 - Store format 0.2: a layer's gene indices are stored as 16-bit integers when the gene
   blocks are at most 65,536 wide. Reads decode faster and stores are smaller. Stores of
   format 0.1 still read. Tile defaults (4,096 cells x 1,024 genes) were benchmarked
   and kept (`docs/format.md` §4.1, §11.1).
-- A lazy plan: `kyto.scan` returns an `Atlas` whose chained methods build a typed,
+- A lazy plan: `cytoplex.scan` returns an `Atlas` whose chained methods build a typed,
   validated plan; `explain()`, `estimate()`, `schema()`, `peek()` and `features()`
   inspect it without reading the matrix; plans round-trip as JSON (`to_json`,
   `from_json`, `validate_plan`, `plan_json_schema`).
-- Short aliases of the most-typed names: `kyto.cell_col` and `kyto.gene_col` for
+- Short aliases of the most-typed names: `cytoplex.cell_col` and `cytoplex.gene_col` for
   `cell_column` and `gene_column` (as Polars' `pl.col`), `Atlas.hvg` for
   `highly_variable_genes` and `Atlas.agg` for `aggregate`. Each is a thin delegate
   with the original's signature; `explain()`, plan JSON, `repr` and errors show the
@@ -52,14 +52,14 @@ arm64) and Windows (x86_64, ARM64); the GPU features are not in the wheels.
   `isOutlier` with `constant=1.4826`, the best-practices book's with the default 1), and
   `qc.percent_counts_in_top_genes(n)` matches scanpy's `pct_counts_in_top_N_genes`.
 - Pseudobulk differential expression: `aggregate` takes a list of `by` columns (sample
-  x cell type, groups named as scanpy's; two groups with one name raise `KY-E130`), and
+  x cell type, groups named as scanpy's; two groups with one name raise `CP-E130`), and
   `Atlas.differential_expression(condition, method="deseq2", test=, reference=)` runs
   edgeR's `filterByExpr` and DESeq2's negative-binomial Wald test as PyDESeq2 0.7 does,
-  returning a lazy Polars frame of fold changes and p-values (`KY-E129` when the
+  returning a lazy Polars frame of fold changes and p-values (`CP-E129` when the
   samples cannot be fitted).
 - Data hand-off: Polars frames, NumPy arrays, SciPy matrices, `to_anndata`, and
   DLPack (`to_torch`, `__dlpack__`), each docstring stating its copies.
-- Coded errors (`KY-Exxx`, `docs/errors.md`) with a fix and close-match suggestions;
+- Coded errors (`CP-Exxx`, `docs/errors.md`) with a fix and close-match suggestions;
   provenance in every store; `llms.txt` for agents; typed stubs.
 - GPU placement rules and kernels behind the opt-in `wgpu` and `cuda` features
   (build from source to use them).

@@ -2,7 +2,7 @@
 
 **Works:**
 
-- Kernels in `kyto-gpu/src/kernels.rs` (`#[cube(launch)]` over slices `&[u32]`, `&[T]`,
+- Kernels in `cytoplex-gpu/src/kernels.rs` (`#[cube(launch)]` over slices `&[u32]`, `&[T]`,
   `T: Numeric` for `f32`/`u32` inputs, `f32::cast_from`, `u32::reinterpret`), host side
   in `launch.rs` (`DeviceKernels`: `create_from_slice`, `empty`, `read_one`,
   `BufferArg::from_raw_parts` is `unsafe`). One thread per row or value, fixed order, no
@@ -14,7 +14,7 @@
 - `CubeCount::Static(x, y, 1)` with x <= 65535 (wgpu's per-axis limit); `ABSOLUTE_POS`
   is linear across axes, so a kernel only checks `pos < len`.
 - `DeviceKernels` exists in every build: without `wgpu`/`cuda` it holds an
-  `Infallible` field and `open` returns `KY-E505`, so kyto-exec calls it with no cfg.
+  `Infallible` field and `open` returns `CP-E505`, so cytoplex-exec calls it with no cfg.
 - **No `f64` on Metal.** Sums are TwoSum-compensated `f32` pairs added in `f64` on the
   host (about 1e-11 relative); `u32` counts sum exactly as integers with a carry word
   (same bits as the CPU). `log1p` is musl's `log1pf` written with selects (WGSL's `log`

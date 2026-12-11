@@ -1,7 +1,7 @@
-# Benchmark suite (task 10.3): kyto against scanpy per step, time and peak RSS, plus the
+# Benchmark suite (task 10.3): cytoplex against scanpy per step, time and peak RSS, plus the
 # criterion kernel benches. On demand only, like CI (decided by the user, Nov 7, 2026):
 # `gh workflow run benchmarks.yml -f sizes=pbmc3k,10k`. The table goes to the run's
-# summary and `results.json` is uploaded; the run fails when kyto regressed against
+# summary and `results.json` is uploaded; the run fails when cytoplex regressed against
 # this runner's baseline (benchmarks/suite/baseline-<platform>.json). No runner has a
 # baseline yet: commit an uploaded results.json under that name to start comparing.
 # rapids-singlecell needs CUDA, which hosted runners lack: its column is skipped with a

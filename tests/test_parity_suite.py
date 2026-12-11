@@ -1,6 +1,6 @@
 """Task 10.2: the parity suite and its one tolerance table.
 
-Done when: every 6.x task links its parity test. The tests that compare kyto with
+Done when: every 6.x task links its parity test. The tests that compare cytoplex with
 scanpy and anndata on the 1.5 fixtures stay next to the code they check (Rust
 ``crates/*/tests/it/*_parity.rs``, Python ``tests/test_*.py``); this module checks what
 holds them together:

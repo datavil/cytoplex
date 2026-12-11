@@ -13,11 +13,11 @@ The clustering tutorial's run against scanpy is ``tests/test_clustering_tutorial
 import tarfile
 from pathlib import Path
 
-import kyto
+import cytoplex
 import numpy as np
 import pytest
+from cytoplex import _cytoplex, cell_column, gene_column
 from fixtures.pbmc import _MEMBER_PREFIX, fetch_pbmc3k  # pyright: ignore[reportPrivateUsage]
-from kyto import _kyto, cell_column, gene_column
 
 N_TOP_GENES = 1000
 N_COMPONENTS = 50
@@ -34,14 +34,14 @@ def pbmc3k(tmp_path_factory: pytest.TempPathFactory) -> Path:
             member = archive.extractfile(_MEMBER_PREFIX + name)
             assert member is not None
             (matrix / name).write_bytes(member.read())
-    store = directory / "pbmc3k.kyto"
-    kyto.convert(matrix, store)
+    store = directory / "pbmc3k.cpx"
+    cytoplex.convert(matrix, store)
     return store
 
 
-def _preprocessed(store: Path) -> _kyto.Atlas:
+def _preprocessed(store: Path) -> _cytoplex.Atlas:
     return (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .with_default_layer("counts")
         .normalize_total(1e4, into="normalized")
         .log1p(layer="normalized", into="log1p")
@@ -108,19 +108,19 @@ def test_gene_set_arguments_are_coded(pbmc3k: Path) -> None:
         "highly_variable",
         cell_column("cell_id") == "x",
         gene_column("means"),
-        kyto.cell_profile("AAACATACAACCAC-1") > 0,
+        cytoplex.cell_profile("AAACATACAACCAC-1") > 0,
     ]
     for genes in cases:
-        with pytest.raises(kyto.ExpressionError) as raised:
+        with pytest.raises(cytoplex.ExpressionError) as raised:
             base.pca(into="pca", seed=0, genes=genes)  # pyright: ignore[reportArgumentType]
-        assert raised.value.code == "KY-E205", genes
+        assert raised.value.code == "CP-E205", genes
         assert "pca" in str(raised.value)
-    with pytest.raises(kyto.ResolutionError) as unknown:
+    with pytest.raises(cytoplex.ResolutionError) as unknown:
         base.pca(into="pca", seed=0, genes=gene_column("hvg"))
-    assert unknown.value.code == "KY-E210"
+    assert unknown.value.code == "CP-E210"
     # An empty set is known only when the plan runs.
     empty = base.pca(into="pca", seed=0, genes=gene_column("gene_id") == "none")
-    with pytest.raises(kyto.PlanError) as none:
+    with pytest.raises(cytoplex.PlanError) as none:
         empty.embedding("pca").to_numpy()
-    assert none.value.code == "KY-E215"
+    assert none.value.code == "CP-E215"
     assert "true for none of the genes reaching pca" in str(none.value)

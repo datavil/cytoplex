@@ -40,22 +40,22 @@ README = ROOT / "README.md"
 
 # Each llms.txt section: its page, its title, and the module path of its items.
 API_PAGES = {
-    "Functions (`kyto`)": ("api/functions.md", "Functions", "kyto"),
+    "Functions (`cytoplex`)": ("api/functions.md", "Functions", "cytoplex"),
     "Plans, handles and expressions": (
         "api/classes.md",
         "Plans, handles and expressions",
-        "kyto._kyto",
+        "cytoplex._cytoplex",
     ),
-    "QC metrics (`kyto.qc`)": ("api/qc.md", "QC metrics", "kyto"),
-    "Expression dtypes (`kyto.dtypes`)": (
+    "QC metrics (`cytoplex.qc`)": ("api/qc.md", "QC metrics", "cytoplex"),
+    "Expression dtypes (`cytoplex.dtypes`)": (
         "api/dtypes.md",
         "Expression dtypes",
-        "kyto",
+        "cytoplex",
     ),
-    "Errors (`kyto.errors`, also at top level)": (
+    "Errors (`cytoplex.errors`, also at top level)": (
         "api/errors.md",
         "Exceptions",
-        "kyto.errors",
+        "cytoplex.errors",
     ),
 }
 
@@ -100,7 +100,7 @@ class OverloadOnlyMembers(griffe.Extension):
 def _llms_txt() -> ModuleType:
     """`scripts/llms_txt.py`, imported by path (scripts/ is not a package)."""
     spec = importlib.util.spec_from_file_location(
-        "kyto_llms_txt", ROOT / "scripts" / "llms_txt.py"
+        "cytoplex_llms_txt", ROOT / "scripts" / "llms_txt.py"
     )
     if spec is None or spec.loader is None:
         raise ImportError("scripts/llms_txt.py cannot be loaded")
@@ -141,7 +141,7 @@ def design_rules(plan_text: str) -> str:
         [
             "# Design rules",
             "",
-            "The rules every part of kyto follows. Reviews, commit messages and this",
+            "The rules every part of cytoplex follows. Reviews, commit messages and this",
             "site cite them by number (R1 to R12). They change only by a decision",
             "recorded in the implementation plan, which holds this list.",
             "",
@@ -162,7 +162,7 @@ def api_pages() -> dict[str, str]:
     pages: dict[str, str] = {}
     for section in _llms_txt().sections():
         path, title, module = API_PAGES[section.title]
-        prefix = {"kyto._kyto": "", "kyto.errors": ""}.get(module)
+        prefix = {"cytoplex._cytoplex": "", "cytoplex.errors": ""}.get(module)
         blocks: list[str] = []
         for entry in section.entries:
             # Methods and properties are rendered inside their class.

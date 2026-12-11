@@ -1,7 +1,7 @@
 # Feature names
 
-How kyto turns the names in an expression into the data they read (task 3.5, R6).
-The resolver is `kyto_core::Resolver`; Python reaches it through `Atlas.resolve`.
+How cytoplex turns the names in an expression into the data they read (task 3.5, R6).
+The resolver is `cytoplex_core::Resolver`; Python reaches it through `Atlas.resolve`.
 
 ## 1. When names resolve
 
@@ -58,8 +58,8 @@ the stored expression is `gene_expression(<gene_id>, layer=...)`, so its full na
 | Genes with this symbol | Result |
 | --- | --- |
 | exactly one | that gene's ID |
-| none, or no string `symbol` column | `KY-E210` (kind `gene symbol`) |
-| two or more | `KY-E204`, listing their IDs in table order |
+| none, or no string `symbol` column | `CP-E210` (kind `gene symbol`) |
+| two or more | `CP-E204`, listing their IDs in table order |
 
 ## 4. One match or an error
 
@@ -68,14 +68,14 @@ There is no priority order.
 | Matches | Result |
 | --- | --- |
 | exactly one | that feature |
-| none | `KY-E210`, saying why for each form that could apply |
-| two or more | `KY-E201`, listing every full name it matches |
-| a gene, no default layer, and no column | `KY-E211`, listing the layers |
+| none | `CP-E210`, saying why for each form that could apply |
+| two or more | `CP-E201`, listing every full name it matches |
+| a gene, no default layer, and no column | `CP-E211`, listing the layers |
 
 Where two matches have the same full name (a layer `meta` with a gene `cluster`, and a
-column `cluster`), `KY-E201` adds the kind to each (`meta:cluster (cell column)`,
+column `cluster`), `CP-E201` adds the kind to each (`meta:cluster (cell column)`,
 `meta:cluster (gene)`); name the one you mean with its constructor instead. A short
-gene name with no default layer that also names a column is `KY-E201` and lists the
+gene name with no default layer that also names a column is `CP-E201` and lists the
 gene in every layer.
 
 ## 5. The other constructors
@@ -83,15 +83,15 @@ gene in every layer.
 The resolver checks the names given to every constructor too:
 
 - `cell_column` / `gene_column`: the column must exist in the cell / gene table
-  (`KY-E210`); its stored dtype sets the expression's kind, and every operation on it
-  is checked again (`KY-E205`). Ordering (`<`, `<=`, `>`, `>=`) an unordered
-  categorical column is `KY-E205`, as pandas raises for unordered categoricals; an
+  (`CP-E210`); its stored dtype sets the expression's kind, and every operation on it
+  is checked again (`CP-E205`). Ordering (`<`, `<=`, `>`, `>=`) an unordered
+  categorical column is `CP-E205`, as pandas raises for unordered categoricals; an
   ordered one compares in category order.
-- `gene_expression`: the gene ID must exist (`KY-E210`); a named layer must exist
-  (`KY-E109`); without one the default layer is written in, or `KY-E211`.
-- `cell_profile`: the cell ID must not be empty (`KY-E210`); the layer as above. The
+- `gene_expression`: the gene ID must exist (`CP-E210`); a named layer must exist
+  (`CP-E109`); without one the default layer is written in, or `CP-E211`.
+- `cell_profile`: the cell ID must not be empty (`CP-E210`); the layer as above. The
   plan holds no cell IDs, so whether the cell exists is checked when the plan runs.
-- `cell_embedding` / `gene_embedding`: the embedding must exist (`KY-E109`), be of the
-  expression's axis and have the component (`KY-E210`).
+- `cell_embedding` / `gene_embedding`: the embedding must exist (`CP-E109`), be of the
+  expression's axis and have the component (`CP-E210`).
 
 Names are compared exactly, case included. Suggestions for close matches are task 8.2.

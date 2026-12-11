@@ -1,4 +1,4 @@
-# kyto Cargo workspace (virtual manifest).
+# cytoplex Cargo workspace (virtual manifest).
 # Shared package metadata and lint settings live here; every crate inherits them
 # with `[lints] workspace = true` and `*.workspace = true`.
 
@@ -7,7 +7,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"  # the one version source: PyPI wheels, kyto.__version__ (docs/release.md)
+version = "0.1.0"  # the one version source: PyPI wheels, cytoplex.__version__ (docs/release.md)
 edition = "2024"
 rust-version = "1.95"  # sysinfo (via polars) needs 1.95; File::lock needs 1.89
 license = "MIT OR Apache-2.0"
@@ -23,7 +23,7 @@ all = { level = "deny", priority = -1 }
 # No panics on user input: unwrap/expect are allowed only in tests (clippy.toml).
 unwrap_used = "deny"
 expect_used = "deny"
-# Every unsafe block carries a `// SAFETY:` note (only kyto-exec and kyto-gpu may use unsafe).
+# Every unsafe block carries a `// SAFETY:` note (only cytoplex-exec and cytoplex-gpu may use unsafe).
 undocumented_unsafe_blocks = "deny"
 dbg_macro = "deny"
 todo = "deny"

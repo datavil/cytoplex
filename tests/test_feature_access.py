@@ -2,7 +2,7 @@
 ``cell_ids``, ``gene_ids``, ``count_cells``, ``count_genes``, ``metadata``).
 
 The Done-when: every row of the AnnData migration table (``docs/anndata_migration.md``,
-for 10.5's docs site) runs both sides on pbmc3k and gives the same values, and kyto's
+for 10.5's docs site) runs both sides on pbmc3k and gives the same values, and cytoplex's
 side returns the type the table states (R3). The rest checks what a run reads (only the
 layers a feature reads: the other layers are deleted first), results after filters,
 selections and computed columns, the counts the plan knows without running, coded
@@ -17,19 +17,25 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-import kyto
-import kyto.qc
+import cytoplex
+import cytoplex.qc
 import numpy as np
 import polars as pl
 import pytest
-from kyto import _kyto, cell_column, cell_embedding, gene_column, gene_expression
-from kyto.errors import (
+from cytoplex import (
+    _cytoplex,
+    cell_column,
+    cell_embedding,
+    gene_column,
+    gene_expression,
+)
+from cytoplex.errors import (
     CorruptStoreError,
     ExpressionError,
     PlanError,
     ResolutionError,
 )
-from kyto.qc import total_counts
+from cytoplex.qc import total_counts
 
 # anndata and scanpy ship without complete type information.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
@@ -67,8 +73,8 @@ def _store(folder: Path) -> Path:
             b"ENSG03\tMS4A1\tGene Expression\n"
         )
     )
-    store = folder / "pbmc.kyto"
-    kyto.convert(source, store, layer="counts")
+    store = folder / "pbmc.cpx"
+    cytoplex.convert(source, store, layer="counts")
     return store
 
 
@@ -81,10 +87,10 @@ def store(tmp_path: Path) -> Path:
 def two_layers(tmp_path: Path) -> Path:
     """The small store with a second layer ``doubled`` (counts * 2, as float32)."""
     source = _store(tmp_path)
-    target = tmp_path / "two.kyto"
-    kyto.scan(source).normalize_total(14.0, layer="counts", into="doubled").sink_zarr(
-        target
-    )
+    target = tmp_path / "two.cpx"
+    cytoplex.scan(source).normalize_total(
+        14.0, layer="counts", into="doubled"
+    ).sink_zarr(target)
     return target
 
 
@@ -122,11 +128,11 @@ def migration(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     folder = tmp_path_factory.mktemp("migration")
     h5ad = folder / "pbmc3k.h5ad"
     to_anndata(load_fixture("pbmc3k")).write_h5ad(h5ad)
-    kyto.convert(h5ad, folder / "pbmc3k.kyto", layer="counts")
+    cytoplex.convert(h5ad, folder / "pbmc3k.cpx", layer="counts")
     setup = (
         _setup_block()
         .replace('"pbmc3k.h5ad"', repr(str(h5ad)))
-        .replace('"pbmc3k.kyto"', repr(str(folder / "pbmc3k.kyto")))
+        .replace('"pbmc3k.cpx"', repr(str(folder / "pbmc3k.cpx")))
     )
     namespace: dict[str, Any] = {}
     exec(compile(setup, str(MIGRATION), "exec"), namespace)  # noqa: S102
@@ -189,7 +195,7 @@ def test_migration_symbol_values_are_cd3e(migration: dict[str, Any]) -> None:
 
 
 def test_return_types(store: Path) -> None:
-    atlas = kyto.scan(store).with_default_layer("counts")
+    atlas = cytoplex.scan(store).with_default_layer("counts")
     assert type(atlas.pull("ENSG01")) is pl.Series
     assert type(atlas.pull(gene_column("symbol"))) is pl.Series
     assert type(atlas.select("ENSG01")) is pl.DataFrame
@@ -203,7 +209,7 @@ def test_return_types(store: Path) -> None:
 
 
 def test_values_names_and_dtypes(store: Path) -> None:
-    atlas = kyto.scan(store).with_default_layer("counts")
+    atlas = cytoplex.scan(store).with_default_layer("counts")
     series = atlas.pull("ENSG01")
     assert (series.name, series.dtype, series.to_list()) == (
         "ENSG01",
@@ -225,14 +231,14 @@ def test_values_names_and_dtypes(store: Path) -> None:
 
 
 def test_select_orders_positional_then_named(store: Path) -> None:
-    atlas = kyto.scan(store).with_default_layer("counts")
+    atlas = cytoplex.scan(store).with_default_layer("counts")
     frame = atlas.select("ENSG02", "ENSG01", total=total_counts(), again="ENSG03")
     assert frame.columns == ["cell_id", "ENSG02", "ENSG01", "total", "again"]
     assert frame.rows() == [("AAAC-1", 0, 5, 6.0, 1), ("AAAG-1", 7, 0, 7.0, 0)]
 
 
 def test_results_follow_the_plan(store: Path) -> None:
-    atlas = kyto.scan(store).with_default_layer("counts")
+    atlas = cytoplex.scan(store).with_default_layer("counts")
     kept = atlas.filter(total_counts() >= 7)
     assert kept.cell_ids().to_list() == ["AAAG-1"]
     assert kept.count_cells() == 1
@@ -254,7 +260,9 @@ def test_results_follow_the_plan(store: Path) -> None:
 
 
 def test_no_cells_left(store: Path) -> None:
-    atlas = kyto.scan(store).with_default_layer("counts").filter(total_counts() > 100)
+    atlas = (
+        cytoplex.scan(store).with_default_layer("counts").filter(total_counts() > 100)
+    )
     assert atlas.count_cells() == 0
     assert atlas.cell_ids().to_list() == []
     series = atlas.pull("ENSG01")
@@ -269,7 +277,7 @@ def test_counts_known_without_running(store: Path) -> None:
     def progress(done: int, total: int) -> None:
         calls.append((done, total))
 
-    atlas = kyto.scan(store).select_genes(["ENSG02"])
+    atlas = cytoplex.scan(store).select_genes(["ENSG02"])
     assert atlas.count_cells(progress=progress) == 2
     assert atlas.count_genes(progress=progress) == 1
     assert atlas.gene_ids(progress=progress).to_list() == ["ENSG02"]
@@ -282,7 +290,7 @@ def test_counts_known_without_running(store: Path) -> None:
 
 def test_reads_only_the_layers_the_features_read(two_layers: Path) -> None:
     """R1: the layer the feature does not read is deleted first; the run never opens it."""
-    atlas = kyto.scan(two_layers)
+    atlas = cytoplex.scan(two_layers)
     expected = atlas.pull("doubled:ENSG02").to_list()
     shutil.rmtree(two_layers / "layers" / "counts")
     assert atlas.pull("doubled:ENSG02").to_list() == expected
@@ -291,7 +299,7 @@ def test_reads_only_the_layers_the_features_read(two_layers: Path) -> None:
 
 
 def test_collected_atlas_and_embeddings(store: Path) -> None:
-    atlas = kyto.scan(store).with_default_layer("counts")
+    atlas = cytoplex.scan(store).with_default_layer("counts")
     collected = atlas.with_cells(total=total_counts()).collect(threads=1)
     assert collected.pull("total").to_list() == [6.0, 7.0]
     pca = atlas.pca(into="X_pca", n_components=1, seed=0)
@@ -303,46 +311,54 @@ def test_collected_atlas_and_embeddings(store: Path) -> None:
 
 
 def test_features_lists_full_names(store: Path) -> None:
-    atlas = kyto.scan(store).normalize_total(10.0, layer="counts", into="normalized")
+    atlas = cytoplex.scan(store).normalize_total(
+        10.0, layer="counts", into="normalized"
+    )
     frame = atlas.features()
     assert frame.columns == ["feature", "kind", "symbol"]
     assert frame.filter(pl.col("kind") == "gene").height == 6
     assert "normalized:ENSG03" in frame["feature"].to_list()
-    selected = kyto.scan(store).select_genes(["ENSG02"]).features()
+    selected = cytoplex.scan(store).select_genes(["ENSG02"]).features()
     assert selected["feature"].to_list() == ["meta:cell_id", "counts:ENSG02"]
-    pca = kyto.scan(store).pca(layer="counts", into="X_pca", n_components=2, seed=0)
+    pca = cytoplex.scan(store).pca(layer="counts", into="X_pca", n_components=2, seed=0)
     components = pca.features().filter(pl.col("kind") == "embedding component")
     assert components["feature"].to_list() == ["X_pca:0", "X_pca:1"]
     # Every listed name resolves.
     for name in frame["feature"].to_list():
-        atlas.resolve(kyto.feature(name))
+        atlas.resolve(cytoplex.feature(name))
 
 
 def test_metadata_is_the_provenance(store: Path) -> None:
-    metadata = kyto.scan(store).metadata()
+    metadata = cytoplex.scan(store).metadata()
     assert metadata["plan"] is None
     assert metadata["source"]["kind"] == "mtx"
-    assert {"kyto_version", "dependencies", "seeds", "device", "run"} <= metadata.keys()
+    assert {
+        "cytoplex_version",
+        "dependencies",
+        "seeds",
+        "device",
+        "run",
+    } <= metadata.keys()
 
 
 # Errors (R10), raised before anything runs.
 
 
 def test_errors_are_coded(store: Path) -> None:
-    atlas = kyto.scan(store).with_default_layer("counts")
-    with pytest.raises(ResolutionError, match=r"KY-E210.*'CD3E \(gene symbol\)'"):
+    atlas = cytoplex.scan(store).with_default_layer("counts")
+    with pytest.raises(ResolutionError, match=r"CP-E210.*'CD3E \(gene symbol\)'"):
         atlas.pull("CD3E")
-    with pytest.raises(ResolutionError, match="KY-E211"):
-        kyto.scan(store).pull("ENSG01")
-    with pytest.raises(ResolutionError, match="KY-E210"):
+    with pytest.raises(ResolutionError, match="CP-E211"):
+        cytoplex.scan(store).pull("ENSG01")
+    with pytest.raises(ResolutionError, match="CP-E210"):
         atlas.pull_genes(["CD3"], by="symbol")
-    with pytest.raises(ResolutionError, match="KY-E214"):
+    with pytest.raises(ResolutionError, match="CP-E214"):
         atlas.pull_genes(["CD3E"], by="name")  # pyright: ignore[reportArgumentType]
-    with pytest.raises(ExpressionError, match="KY-E205"):
+    with pytest.raises(ExpressionError, match="CP-E205"):
         atlas.pull(1)  # pyright: ignore[reportArgumentType]
-    with pytest.raises(ExpressionError, match="KY-E205.*select\\(name=expression\\)"):
+    with pytest.raises(ExpressionError, match="CP-E205.*select\\(name=expression\\)"):
         atlas.select(total_counts())  # pyright: ignore[reportArgumentType]
-    with pytest.raises(ExpressionError, match="KY-E205"):
+    with pytest.raises(ExpressionError, match="CP-E205"):
         atlas.select(x=1)  # pyright: ignore[reportArgumentType]
     for call, problem in (
         (atlas.select, "no feature is given"),
@@ -350,7 +366,7 @@ def test_errors_are_coded(store: Path) -> None:
         (lambda: atlas.select(cell_id="ENSG01"), "'cell_id' is the ID column"),
         (lambda: atlas.pull_genes([]), r"genes=\(\).*no feature is given"),
         (lambda: atlas.pull_genes(["ENSG01", "ENSG01"]), "genes='ENSG01'"),
-        (lambda: atlas.pull_genes("ENSG01"), "KY-E215"),
+        (lambda: atlas.pull_genes("ENSG01"), "CP-E215"),
         (lambda: atlas.pull("ENSG01", threads=0), "threads"),
         (lambda: atlas.count_cells(threads=0), "threads"),
         (lambda: atlas.cell_ids(progress=1), "progress"),  # pyright: ignore[reportArgumentType]
@@ -360,16 +376,16 @@ def test_errors_are_coded(store: Path) -> None:
 
 
 def test_store_replaced_after_scan_is_refused(store: Path, tmp_path: Path) -> None:
-    atlas = kyto.scan(store).with_default_layer("counts")
+    atlas = cytoplex.scan(store).with_default_layer("counts")
     other = tmp_path / "other"
     other.mkdir()
     replacement = _store(other)
-    kyto.scan(replacement).normalize_total(
+    cytoplex.scan(replacement).normalize_total(
         10.0, layer="counts", into="normalized"
     ).sink_zarr(store, overwrite=True)
-    with pytest.raises(CorruptStoreError, match="KY-E127"):
+    with pytest.raises(CorruptStoreError, match="CP-E127"):
         atlas.cell_ids()
-    with pytest.raises(CorruptStoreError, match="KY-E127"):
+    with pytest.raises(CorruptStoreError, match="CP-E127"):
         atlas.select("ENSG01")
 
 
@@ -377,7 +393,7 @@ def test_store_replaced_after_scan_is_refused(store: Path, tmp_path: Path) -> No
 
 
 def _docstrings() -> dict[str, tuple[str | None, str | None]]:
-    stub = Path(_kyto.__file__).with_name("_kyto.pyi")
+    stub = Path(_cytoplex.__file__).with_name("_cytoplex.pyi")
     tree = ast.parse(stub.read_text(encoding="utf-8"))
     atlas = next(
         node
@@ -390,7 +406,8 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         if isinstance(item, ast.FunctionDef)
     }
     return {
-        name: (getattr(_kyto.Atlas, name).__doc__, stubs.get(name)) for name in METHODS
+        name: (getattr(_cytoplex.Atlas, name).__doc__, stubs.get(name))
+        for name in METHODS
     }
 
 
@@ -410,12 +427,12 @@ def test_docstring_examples_run(tmp_path: Path, source: str) -> None:
         folder = tmp_path / source / name
         folder.mkdir(parents=True)
         globs: dict[str, object] = {
-            "scan": _kyto.scan,
+            "scan": _cytoplex.scan,
             "store": _store(folder),
             "cell_column": cell_column,
             "gene_column": gene_column,
             "gene_expression": gene_expression,
-            "total_counts": kyto.qc.total_counts,
+            "total_counts": cytoplex.qc.total_counts,
         }
         test = parser.get_doctest(docstring, globs, f"Atlas.{name}", None, 0)
         before = runner.tries

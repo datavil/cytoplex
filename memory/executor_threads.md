@@ -1,6 +1,6 @@
 # Executor threads: one rayon pool per run, `install`, timing tests in release (task 5.2)
 
-**Works:** `kyto_exec::BlockStream` builds a `rayon::ThreadPool` of exactly
+**Works:** `cytoplex_exec::BlockStream` builds a `rayon::ThreadPool` of exactly
 `ExecuteOptions::threads` (R7: no global pool size) and runs the producer on a thread
 of its own, each window inside `pool.install(|| ...)` (since 5.20: the whole run was
 one `install` before). Everything rayon below it (the tile
@@ -20,7 +20,7 @@ before joining, so a producer blocked in `send` gets an error and returns.
   RSS growth (5.18) and the output's last stream. The estimate counts a block's largest
   step and its most buffers at once, not the sum of every layer written.
 - Thread scaling is a timing check: keep it `#[ignore]` and run it in release
-  (`uv run cargo test --release -p kyto-exec --test it -- thread_scaling::
+  (`uv run cargo test --release -p cytoplex-exec --test it -- thread_scaling::
   --ignored --nocapture`), with a warm-up run and the median of several. On this 10-core Mac
   (4 performance + 6 efficiency cores) pbmc3k at 128 x 4096 tiles gave 1.84x, 2.74x,
   4.09x at 2, 4, 8 threads with as many blocks in flight; past 4 threads the

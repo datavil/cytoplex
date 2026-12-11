@@ -1,6 +1,6 @@
-# scvi-tools and Harmony on a kyto atlas
+# scvi-tools and Harmony on a cytoplex atlas
 
-kyto has no deep-learning latent space of its own. It hands its data to the tools that
+cytoplex has no deep-learning latent space of its own. It hands its data to the tools that
 have one and takes their outputs back with `Atlas.with_embedding` (task 6.11). Harmony
 is also native since task 6.21: `atlas.harmony_integrate("sample", seed=0)` corrects the
 PCA in the plan, with harmonypy's results and no extra package (see the
@@ -8,7 +8,7 @@ PCA in the plan, with harmonypy's results and no extra package (see the
 
 | File | What it is |
 |---|---|
-| [interop.py](interop.py) | the example: a notebook in the percent format (`# %%` cells) that also runs as a script. It trains scvi-tools on a kyto atlas and stores the latent space back, then corrects kyto's PCA with Harmony and stores that back too |
+| [interop.py](interop.py) | the example: a notebook in the percent format (`# %%` cells) that also runs as a script. It trains scvi-tools on a cytoplex atlas and stores the latent space back, then corrects cytoplex's PCA with Harmony and stores that back too |
 | [`tests/test_interop.py`](../../tests/test_interop.py) | runs the notebook, checks every round trip bit for bit, and compares each tool's output with the same tool run on scanpy's AnnData |
 
 ```bash
@@ -39,17 +39,17 @@ gives the same bits.
 
 Measured Nov 22, 2026, macOS 27 arm64 (Apple M4), scvi-tools 1.5.2, harmonypy 2.1.0,
 scanpy 1.12.5, PyTorch 2.15.0 on the CPU. pbmc3k, cells with at least 200 genes, genes
-in at least 3 cells, the 1200 `seurat_v3` genes (kyto and scanpy pick the same).
+in at least 3 cells, the 1200 `seurat_v3` genes (cytoplex and scanpy pick the same).
 
 | Check | Agreement | Tolerance |
 |---|---|---|
-| The `AnnData` kyto exports against scanpy's | same cells, genes and counts | exact |
+| The `AnnData` cytoplex exports against scanpy's | same cells, genes and counts | exact |
 | scvi-tools latent space (seed 0, 10 dimensions, 10 epochs), trained on each | equal bit for bit | exact |
 | Values stored back and read again (NumPy, DLPack, torch, sinks, plan JSON) | equal bit for bit | exact |
-| Harmony on kyto's PCA against Harmony on scanpy's PCA (30 components, two stand-in batches) | median per-cell relative difference 1.1e-3 (worst cell 7.5e-2); nearest-neighbour overlap 0.991 | `interop.harmony_rows` 5e-3, `interop.harmony_knn` 0.97 |
+| Harmony on cytoplex's PCA against Harmony on scanpy's PCA (30 components, two stand-in batches) | median per-cell relative difference 1.1e-3 (worst cell 7.5e-2); nearest-neighbour overlap 0.991 | `interop.harmony_rows` 5e-3, `interop.harmony_knn` 0.97 |
 
 Harmony's difference is not the hook's: Harmony on the same input is the same in both,
-and kyto's PCA matches scanpy's within the PCA tolerances (leading components 5e-5),
+and cytoplex's PCA matches scanpy's within the PCA tolerances (leading components 5e-5),
 but its trailing components differ more (a flat spectrum, `pca.all_angle`), and
 Harmony uses all of them. scanpy's own `harmony_integrate` (1.12.5) transposes
 harmonypy's output, which harmonypy 2 already returns cells first, so it fails; the

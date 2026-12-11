@@ -1,6 +1,6 @@
 [
   {
-    "arm": "kyto_10t",
+    "arm": "cytoplex_10t",
     "round": 0,
     "wall_s": 11.742361000011442,
     "cpu_s": 82.074248,
@@ -24,7 +24,7 @@
     "dropped": false
   },
   {
-    "arm": "kyto_1t",
+    "arm": "cytoplex_1t",
     "round": 0,
     "wall_s": 29.642066125001293,
     "cpu_s": 28.661579,
@@ -60,7 +60,7 @@
     "dropped": false
   },
   {
-    "arm": "kyto_1t",
+    "arm": "cytoplex_1t",
     "round": 1,
     "wall_s": 29.556722958019236,
     "cpu_s": 28.61127,
@@ -84,7 +84,7 @@
     "dropped": false
   },
   {
-    "arm": "kyto_10t",
+    "arm": "cytoplex_10t",
     "round": 1,
     "wall_s": 11.341603334003594,
     "cpu_s": 82.248638,
@@ -96,7 +96,7 @@
     "dropped": false
   },
   {
-    "arm": "kyto_1t",
+    "arm": "cytoplex_1t",
     "round": 2,
     "wall_s": 29.192798457981553,
     "cpu_s": 28.726839000000002,
@@ -120,7 +120,7 @@
     "dropped": false
   },
   {
-    "arm": "kyto_10t",
+    "arm": "cytoplex_10t",
     "round": 2,
     "wall_s": 11.425072790996637,
     "cpu_s": 82.337772,
@@ -156,7 +156,7 @@
     "dropped": false
   },
   {
-    "arm": "kyto_10t",
+    "arm": "cytoplex_10t",
     "round": 3,
     "wall_s": 11.324857416999293,
     "cpu_s": 82.190675,
@@ -180,7 +180,7 @@
     "dropped": false
   },
   {
-    "arm": "kyto_1t",
+    "arm": "cytoplex_1t",
     "round": 3,
     "wall_s": 29.648483207973186,
     "cpu_s": 28.723177,
@@ -192,7 +192,7 @@
     "dropped": false
   },
   {
-    "arm": "kyto_10t",
+    "arm": "cytoplex_10t",
     "round": 4,
     "wall_s": 10.967510791990208,
     "cpu_s": 82.37855,
@@ -216,7 +216,7 @@
     "dropped": false
   },
   {
-    "arm": "kyto_1t",
+    "arm": "cytoplex_1t",
     "round": 4,
     "wall_s": 29.722556499997154,
     "cpu_s": 28.770652,

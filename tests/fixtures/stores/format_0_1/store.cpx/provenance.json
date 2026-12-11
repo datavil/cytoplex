@@ -1,0 +1,22 @@
+{
+  "cytoplex_version": "0.1.0",
+  "dependencies": {
+    "polars": "0.55.2",
+    "zarrs": "0.22.10",
+    "zstd": "1.5.7"
+  },
+  "plan": null,
+  "source": {
+    "kind": "h5ad",
+    "path": "tests/fixtures/stores/format_0_1/source.h5ad",
+    "sha256": "ff1e889e47967e10e4d048d43a75fec30ec3a83d7c2df3bb915546fa25c781ed"
+  },
+  "seeds": {},
+  "device": "cpu",
+  "devices": null,
+  "run": {
+    "started_at": "2026-12-01T09:07:52Z",
+    "finished_at": "2026-12-01T09:07:52Z",
+    "timings": {}
+  }
+}

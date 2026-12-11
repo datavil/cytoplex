@@ -1,14 +1,14 @@
 """Task 3.6: the handles ``Table``, ``Matrix``, ``Embedding``, ``Graph``, ``Modality``.
 
 Done when: no handle exposes a method that mutates, checked by a stub test
-(``test_stub_handles_expose_no_mutation``, which reads ``_kyto.pyi``, and its run-time
+(``test_stub_handles_expose_no_mutation``, which reads ``_cytoplex.pyi``, and its run-time
 twin ``test_runtime_handles_match_stub``). Each handle is read-only and lazy:
 ``names()``, ``schema()`` and ``estimate()`` answer from metadata; the ``to_*``
 terminals run with task 7.3 (``tests/test_terminals.py``). The accessors on ``Atlas``
-are 7.3's, taken early. Rust tests: ``crates/kyto-plan/tests/it/handles.rs``; frozen pyclasses:
-``crates/kyto-py/src/handles.rs``.
+are 7.3's, taken early. Rust tests: ``crates/cytoplex-plan/tests/it/handles.rs``; frozen pyclasses:
+``crates/cytoplex-py/src/handles.rs``.
 
-No store kyto writes holds an embedding or a graph yet (the importers bring none), and
+No store cytoplex writes holds an embedding or a graph yet (the importers bring none), and
 ``scan`` reads only ``schema.json`` and the gene IDs, so ``store_with_members`` lists an
 embedding and a graph in ``schema.json`` without their arrays. That is enough for
 handles, which never open a member.
@@ -23,16 +23,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import pytest
-from kyto import _kyto
+from cytoplex import _cytoplex
 
 HANDLES: dict[str, type] = {
-    "Table": _kyto.Table,
-    "Matrix": _kyto.Matrix,
-    "Embedding": _kyto.Embedding,
-    "Graph": _kyto.Graph,
-    "Modality": _kyto.Modality,
+    "Table": _cytoplex.Table,
+    "Matrix": _cytoplex.Matrix,
+    "Embedding": _cytoplex.Embedding,
+    "Graph": _cytoplex.Graph,
+    "Modality": _cytoplex.Modality,
 }
 
 # The fixed surface of each handle. Every handle has names(), schema() and estimate();
@@ -74,8 +74,8 @@ def _store(folder: Path) -> Path:
             b"ENSG03\tMS4A1\tGene Expression\n"
         )
     )
-    store = folder / "pbmc.kyto"
-    kyto.convert(source, store, layer="counts")
+    store = folder / "pbmc.cpx"
+    cytoplex.convert(source, store, layer="counts")
     return store
 
 
@@ -90,7 +90,7 @@ def store_with_members(tmp_path: Path) -> Path:
     folder = tmp_path / "members"
     folder.mkdir()
     store = _store(folder)
-    copy = folder / "members.kyto"
+    copy = folder / "members.cpx"
     shutil.copytree(store, copy)
     schema_path = copy / "schema.json"
     schema = json.loads(schema_path.read_text())
@@ -112,7 +112,7 @@ def _schema_json(store: Path) -> dict[str, Any]:
 
 
 def test_tables(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     stored = _schema_json(store)
     assert atlas.cells.names() == ["cell_id"]
     assert atlas.genes.names() == ["gene_id", "symbol", "feature_type"]
@@ -129,7 +129,7 @@ def test_tables(store: Path) -> None:
 
 
 def test_matrix(store: Path) -> None:
-    matrix = _kyto.scan(store).layer("counts")
+    matrix = _cytoplex.scan(store).layer("counts")
     assert matrix.names() == ["ENSG01", "ENSG02", "ENSG03"]
     assert matrix.schema() == _schema_json(store)["layers"][0]
     assert matrix.estimate() == {
@@ -142,7 +142,7 @@ def test_matrix(store: Path) -> None:
 
 
 def test_embedding_and_graph(store_with_members: Path) -> None:
-    atlas = _kyto.scan(store_with_members)
+    atlas = _cytoplex.scan(store_with_members)
     stored = _schema_json(store_with_members)
     embedding = atlas.embedding("X_pca")
     assert embedding.names() == ["X_pca:0", "X_pca:1"]
@@ -165,13 +165,13 @@ def test_embedding_and_graph(store_with_members: Path) -> None:
 
 
 def test_embedding_names_resolve_as_features(store_with_members: Path) -> None:
-    atlas = _kyto.scan(store_with_members)
+    atlas = _cytoplex.scan(store_with_members)
     for name in atlas.embedding("X_pca").names():
-        assert repr(atlas.resolve(kyto.feature(name))).startswith("cell_embedding(")
+        assert repr(atlas.resolve(cytoplex.feature(name))).startswith("cell_embedding(")
 
 
 def test_results_are_new_objects(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     matrix = atlas.layer("counts")
     names = matrix.names()
     names.append("ENSG99")
@@ -185,7 +185,7 @@ def test_results_are_new_objects(store: Path) -> None:
 
 
 def test_handles_leave_the_plan_unchanged(store: Path) -> None:
-    atlas = _kyto.scan(store).with_default_layer("counts")
+    atlas = _cytoplex.scan(store).with_default_layer("counts")
     before = str(atlas)
     _ = (atlas.cells, atlas.genes, atlas.layer("counts"))
     assert str(atlas) == before
@@ -194,7 +194,7 @@ def test_handles_leave_the_plan_unchanged(store: Path) -> None:
 
 def test_handles_follow_the_plan_snapshot(store: Path) -> None:
     """A handle answers from the schema read at scan time, not the store now (R6)."""
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     matrix = atlas.layer("counts")
     schema_path = store / "schema.json"
     schema = json.loads(schema_path.read_text())
@@ -209,17 +209,17 @@ def test_handles_follow_the_plan_snapshot(store: Path) -> None:
 
 @pytest.mark.parametrize("kind", ["layer", "embedding", "graph", "modality"])
 def test_missing_member(store: Path, kind: str) -> None:
-    accessor: Callable[[str], object] = getattr(_kyto.scan(store), kind)
-    with pytest.raises(kyto.MissingMemberError) as raised:
+    accessor: Callable[[str], object] = getattr(_cytoplex.scan(store), kind)
+    with pytest.raises(cytoplex.MissingMemberError) as raised:
         accessor("Counts")
-    assert raised.value.code == "KY-E109"
+    assert raised.value.code == "CP-E109"
     assert raised.value.fields["kind"] == kind
     assert raised.value.fields["name"] == "Counts"
     assert f"no {kind} named 'Counts'" in str(raised.value)
 
 
 def test_to_dense_needs_max_bytes(store: Path) -> None:
-    matrix = _kyto.scan(store).layer("counts")
+    matrix = _cytoplex.scan(store).layer("counts")
     with pytest.raises(TypeError):
         matrix.to_dense()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
     with pytest.raises(TypeError):
@@ -230,7 +230,7 @@ def test_to_dense_needs_max_bytes(store: Path) -> None:
 
 
 def _stub_classes() -> dict[str, ast.ClassDef]:
-    stub = Path(_kyto.__file__).with_name("_kyto.pyi")
+    stub = Path(_cytoplex.__file__).with_name("_cytoplex.pyi")
     tree = ast.parse(stub.read_text(encoding="utf-8"))
     return {
         node.name: node
@@ -300,7 +300,7 @@ def test_runtime_handles_match_stub() -> None:
 
 
 def test_instances_are_frozen(store_with_members: Path) -> None:
-    atlas = _kyto.scan(store_with_members)
+    atlas = _cytoplex.scan(store_with_members)
     instances = [
         atlas.cells,
         atlas.layer("counts"),
@@ -326,12 +326,14 @@ def _docstrings_runtime() -> list[tuple[str, str]]:
         for member in sorted(set(vars(cls)) - {"__doc__", "__module__", "__repr__"}):
             found.append((f"{name}.{member}", getattr(cls, member).__doc__ or ""))
     for member in ("cells", "genes", "layer", "embedding", "graph", "modality"):
-        found.append((f"Atlas.{member}", getattr(_kyto.Atlas, member).__doc__ or ""))
+        found.append(
+            (f"Atlas.{member}", getattr(_cytoplex.Atlas, member).__doc__ or "")
+        )
     return found
 
 
 def _docstrings_stub() -> list[tuple[str, str]]:
-    stub = Path(_kyto.__file__).with_name("_kyto.pyi")
+    stub = Path(_cytoplex.__file__).with_name("_cytoplex.pyi")
     tree = ast.parse(stub.read_text(encoding="utf-8"))
     accessors = {"cells", "genes", "layer", "embedding", "graph", "modality"}
     found: list[tuple[str, str]] = []
@@ -361,7 +363,7 @@ def _run_examples(
     without_examples: list[str] = []
     for name, docstring in docstrings:
         globs = {
-            "scan": _kyto.scan,
+            "scan": _cytoplex.scan,
             "store": store,
             "store_with_members": store_with_members,
         }

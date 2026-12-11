@@ -1,6 +1,6 @@
-# From AnnData and scanpy to kyto
+# From AnnData and scanpy to cytoplex
 
-The common AnnData and scanpy calls and their kyto counterparts. Reading single
+The common AnnData and scanpy calls and their cytoplex counterparts. Reading single
 values, columns and genes (`adata.obs[...]`, `sc.get.obs_df`) has its own page,
 [Reading features](anndata_migration.md), where every row is run on pbmc3k on both
 sides and compared value for value.
@@ -8,39 +8,39 @@ sides and compared value for value.
 Three differences explain most rows:
 
 - **Nothing runs until a terminal** (R1). The scanpy calls below change `adata` at
-  once; the kyto ones add a step to a plan. `collect`, `sink_*`, `pull`, `select` and
+  once; the cytoplex ones add a step to a plan. `collect`, `sink_*`, `pull`, `select` and
   `to_*` run it.
 - **No in-place changes** (R2, R4). Every method returns a new plan, so there is no
   `adata.copy()`. A step that makes a matrix writes a new layer instead of
   overwriting `.X`, named after the step (`normalized`, `log1p`, `scaled`) unless
   `into=` names it, and a step given no `layer=` reads the layer the step before it
   wrote (or the plan's default layer, `with_default_layer`). So scanpy's bare calls
-  are bare kyto calls too. The names are fixed when the plan is built (R6), and
+  are bare cytoplex calls too. The names are fixed when the plan is built (R6), and
   `explain()` shows them.
 - **No hidden settings** (R7). Seeds, threads, devices and memory limits are arguments
   of the call that uses them: `seed=` has no default where the result is random, and
   there is no `sc.settings`.
 
-`tests/test_docs_site.py` checks every kyto cell of the tables: each name exists in
+`tests/test_docs_site.py` checks every cytoplex cell of the tables: each name exists in
 the package, on the class the step before it returns (as the stubs type it), and every
 call binds to the signature of the function or method it names. It also builds the
 plan at the end of this page.
 
 ## Reading and writing
 
-| AnnData / scanpy | kyto | Notes |
+| AnnData / scanpy | cytoplex | Notes |
 | --- | --- | --- |
-| `sc.read_h5ad("data.h5ad")` | `ky.convert("data.h5ad", "data.kyto")`, then `ky.scan("data.kyto")` | Import once into a kyto store, then scan it lazily; `scan` reads only the schema. |
-| `sc.read_10x_h5("sample.h5")`, `sc.read_10x_mtx("folder")` | `ky.convert("sample.h5", "sample.kyto")` | `convert` reads `.h5ad`, 10x `.h5` and Matrix Market folders. |
-| `ad.concat(adatas, label="sample")` | `ky.concat(["a.h5ad", "b.h5ad"], "all.kyto", label="sample")` | Writes one store with a `sample` cell column; `on_duplicate_ids="suffix"` makes repeated barcodes unique. |
+| `sc.read_h5ad("data.h5ad")` | `cp.convert("data.h5ad", "data.cpx")`, then `cp.scan("data.cpx")` | Import once into a cytoplex store, then scan it lazily; `scan` reads only the schema. |
+| `sc.read_10x_h5("sample.h5")`, `sc.read_10x_mtx("folder")` | `cp.convert("sample.h5", "sample.cpx")` | `convert` reads `.h5ad`, 10x `.h5` and Matrix Market folders. |
+| `ad.concat(adatas, label="sample")` | `cp.concat(["a.h5ad", "b.h5ad"], "all.cpx", label="sample")` | Writes one store with a `sample` cell column; `on_duplicate_ids="suffix"` makes repeated barcodes unique. |
 | `adata.write_h5ad("out.h5ad")` | `atlas.sink_h5ad("out.h5ad")` | Runs the plan and writes its output. |
-| `adata.write_zarr("out.zarr")` | `atlas.sink_zarr("out.kyto")` | Writes a kyto store ([store format](format.md)), not AnnData's Zarr layout. |
+| `adata.write_zarr("out.zarr")` | `atlas.sink_zarr("out.cpx")` | Writes a cytoplex store ([store format](format.md)), not AnnData's Zarr layout. |
 | `adata` (for plotting or other tools) | `atlas.to_anndata(var_names="symbol")` | Runs the plan and returns a new `AnnData` ([plotting](plotting.md)). |
 | `adata.copy()` | `atlas` | Plans are immutable (R2); there is nothing to copy. |
 
 ## Quality control and filtering
 
-| AnnData / scanpy | kyto | Notes |
+| AnnData / scanpy | cytoplex | Notes |
 | --- | --- | --- |
 | `sc.pp.calculate_qc_metrics(adata, qc_vars=["mt"])` | `atlas.with_cells(total_counts=qc.total_counts(), n_genes_by_counts=qc.genes_detected(), pct_counts_mt=qc.percent_counts_in(gene_column("symbol").str.starts_with("MT-")))` | Each metric is an expression you name; the gene set is a gene predicate, not a `var` column. |
 | `adata.var["n_cells_by_counts"]` from `calculate_qc_metrics` | `atlas.with_genes(n_cells_by_counts=qc.cells_detected())` | The gene metrics: `qc.cells_detected`, `qc.gene_total_counts`, `qc.gene_mean_counts`, `qc.percent_dropout`. |
@@ -54,7 +54,7 @@ plan at the end of this page.
 
 ## Preprocessing
 
-| AnnData / scanpy | kyto | Notes |
+| AnnData / scanpy | cytoplex | Notes |
 | --- | --- | --- |
 | `adata.layers["counts"] = adata.X.copy()` | `atlas.with_default_layer("counts")` | Layers are never overwritten; the default layer is the one steps read when given no `layer=`. |
 | `sc.pp.normalize_total(adata, target_sum=1e4)` | `atlas.normalize_total(1e4)` | Writes the new layer `normalized` (`into=` names it otherwise). |
@@ -65,7 +65,7 @@ plan at the end of this page.
 
 ## Embeddings, graphs and clustering
 
-| AnnData / scanpy | kyto | Notes |
+| AnnData / scanpy | cytoplex | Notes |
 | --- | --- | --- |
 | `sc.pp.pca(adata, n_comps=50)` | `atlas.pca(n_components=50, seed=0)` | scanpy's default `mask_var="highly_variable"` is `genes=gene_column("highly_variable")`, never implicit. |
 | `sc.external.pp.harmony_integrate(adata, "sample")` | `atlas.harmony_integrate("sample", seed=0)` | Native (no harmonypy needed): corrects the embedding the latest `pca` wrote, else `X_pca` (scanpy's `basis`), into `X_pca_harmony`; harmonypy's defaults, one batch column. `neighbors("X_pca_harmony")` then builds the graph on it. |
@@ -75,12 +75,12 @@ plan at the end of this page.
 | `sc.tl.louvain(adata)` | `atlas.louvain(seed=0)` | Writes the cell column `louvain`. |
 | `sc.get.aggregate(adata, by="leiden", func="sum")` | `atlas.aggregate("leiden", how="sum")` | Returns a new atlas whose cells are the groups (the summed layer sparse, keeping its name; `n_cells` per group), on which `neighbors`, `leiden` and the sinks run; after `metacells`, `aggregate("metacells")` carries the centroids. Short alias: `atlas.agg(...)`. |
 | `sc.tl.rank_genes_groups(adata, "leiden", method="wilcoxon")` | `atlas.rank_genes_groups("leiden", method="wilcoxon")` | Returns a `pl.LazyFrame` (one row per group and gene) instead of filling `adata.uns`; `sc.get.rank_genes_groups_df` is its `collect()`. |
-| `sc.get.aggregate(adata, by=["sample", "condition", "cell_type"], func="sum")` | `atlas.aggregate(["sample", "condition", "cell_type"], layer="counts")` | Groups by the combinations some cell has, named as scanpy names them (values joined with `_`); two combinations with one joined name raise `KY-E130` instead of merging. Drop small groups with `filter(cell_column("n_cells") >= 10)`. |
+| `sc.get.aggregate(adata, by=["sample", "condition", "cell_type"], func="sum")` | `atlas.aggregate(["sample", "condition", "cell_type"], layer="counts")` | Groups by the combinations some cell has, named as scanpy names them (values joined with `_`); two combinations with one joined name raise `CP-E130` instead of merging. Drop small groups with `filter(cell_column("n_cells") >= 10)`. |
 | decoupler `pp.filter_by_expr` + PyDESeq2 `DeseqDataSet(design="~condition").deseq2()`, `DeseqStats(contrast=["condition", "stim", "ctrl"]).summary()` | `atlas.differential_expression("condition", test="stim", reference="ctrl")` | On an atlas of pseudobulk samples (the aggregate above, one cell type kept). edgeR's `filterByExpr` is `filter_by_expression=True` (its `min.prop` is `min_proportion`); returns a `pl.LazyFrame` of `base_mean`, `log2_fold_change`, `log2_fold_change_se`, `statistic`, `p_value`, `adjusted_p_value`, null where PyDESeq2 gives `NaN`; no fold-change shrinkage. |
 
 ## Reading results
 
-| AnnData / scanpy | kyto | Notes |
+| AnnData / scanpy | cytoplex | Notes |
 | --- | --- | --- |
 | `adata.obs` | `atlas.cells.to_polars()` | A `pl.DataFrame`; `adata.var` is `atlas.genes.to_polars()`. |
 | `adata.layers["counts"]` | `atlas.layer("counts").to_scipy()` | A new SciPy CSR matrix. |
@@ -91,26 +91,26 @@ plan at the end of this page.
 
 ## Running
 
-| AnnData / scanpy | kyto | Notes |
+| AnnData / scanpy | cytoplex | Notes |
 | --- | --- | --- |
 | `sc.settings.n_jobs = 8` | `atlas.collect(threads=8)` | Every terminal takes `threads=`, `memory_limit=` and `progress=`; results do not depend on the thread count (R11). |
-| no counterpart | `atlas.collect(memory_limit="4GB")` | Runs the plan within a memory limit, or fails before it starts (`KY-E4xx`). |
+| no counterpart | `atlas.collect(memory_limit="4GB")` | Runs the plan within a memory limit, or fails before it starts (`CP-E4xx`). |
 | `rsc.get.anndata_to_GPU(adata)` (rapids-singlecell) | `atlas.on(device="auto")` | Places the following steps on a device; `explain()` shows where each runs. |
 | no counterpart | `atlas.explain()`, `atlas.estimate()` | Show the plan, and its cost and peak memory, without reading the matrix. |
 
 ## A whole workflow
 
-scanpy's preprocessing and clustering as one kyto plan. Nothing is read until
+scanpy's preprocessing and clustering as one cytoplex plan. Nothing is read until
 `collect`; [the clustering tutorial](tutorials/clustering.md) runs the full version on
 two samples and compares it with scanpy.
 
 ```python
-import kyto as ky
-from kyto import cell_column, gene_column, qc
+import cytoplex as cp
+from cytoplex import cell_column, gene_column, qc
 
 mito = gene_column("symbol").str.starts_with("MT-")
 plan = (
-    ky.scan("pbmc3k.kyto")
+    cp.scan("pbmc3k.cpx")
     .with_default_layer("counts")
     .with_cells(
         n_genes_by_counts=qc.genes_detected(), pct_counts_mt=qc.percent_counts_in(mito)

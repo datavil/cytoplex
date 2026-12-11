@@ -1,4 +1,4 @@
-"""Provenance (task 8.5): every store a kyto sink writes holds the plan, versions,
+"""Provenance (task 8.5): every store a cytoplex sink writes holds the plan, versions,
 seeds, device and timings that made it, and ``Atlas.provenance()`` rebuilds a plan
 that writes the same store again (format.md sections 9 and 10.3, R11).
 
@@ -13,26 +13,26 @@ import json
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import pytest
+from cytoplex import _cytoplex, cell_column
 from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
-from kyto import _kyto, cell_column
 
 
 def _store(tmp_path: Path) -> Path:
     source = tmp_path / "source.h5ad"
     to_anndata(load_fixture("synthetic")).write_h5ad(source)
-    store = tmp_path / "store.kyto"
-    kyto.convert(source, store)
+    store = tmp_path / "store.cpx"
+    cytoplex.convert(source, store)
     return store
 
 
-def _analysis(store: Path) -> _kyto.Atlas:
+def _analysis(store: Path) -> _cytoplex.Atlas:
     return (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .with_default_layer("counts")
-        .with_cells(total=kyto.qc.total_counts())
+        .with_cells(total=cytoplex.qc.total_counts())
         .filter(cell_column("total") > 0)
         .normalize_total(1e4, into="norm")
         .log1p(layer="norm", into="log1p")
@@ -64,13 +64,13 @@ def _provenance(store: Path) -> dict[str, Any]:
 def test_provenance_rebuilds_a_plan_that_reproduces_the_store(tmp_path: Path) -> None:
     store = _store(tmp_path)
     analysis = _analysis(store)
-    first = tmp_path / "first.kyto"
+    first = tmp_path / "first.cpx"
     analysis.sink_zarr(first, threads=2)
 
-    rebuilt = _kyto.scan(first).provenance()
+    rebuilt = _cytoplex.scan(first).provenance()
     # The same plan: every step, name and seed as built (R6, R7).
     assert rebuilt.to_json() == analysis.to_json()
-    second = tmp_path / "second.kyto"
+    second = tmp_path / "second.cpx"
     rebuilt.sink_zarr(second, threads=1)
 
     files = _files(first)
@@ -83,11 +83,11 @@ def test_provenance_rebuilds_a_plan_that_reproduces_the_store(tmp_path: Path) ->
 
 def test_provenance_records_seeds_device_and_timings(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    target = tmp_path / "out.kyto"
+    target = tmp_path / "out.cpx"
     _analysis(store).sink_zarr(target)
     provenance = _provenance(target)
     assert list(provenance) == [
-        "kyto_version",
+        "cytoplex_version",
         "dependencies",
         "plan",
         "source",
@@ -118,40 +118,40 @@ def test_provenance_records_seeds_device_and_timings(tmp_path: Path) -> None:
     # (normalize_total to a fixed target is a per-cell map in the sink's stream).
     assert set(run["timings"]) == {"n6", "n7", "n8", "n9", "n10"}
     assert all(seconds >= 0 for seconds in run["timings"].values())
-    assert _kyto.scan(target).metadata() == provenance
+    assert _cytoplex.scan(target).metadata() == provenance
 
 
 def test_provenance_of_a_plan_without_seeds(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    target = tmp_path / "logged.kyto"
-    _kyto.scan(store).log1p(layer="counts", into="log1p").sink_zarr(target)
+    target = tmp_path / "logged.cpx"
+    _cytoplex.scan(store).log1p(layer="counts", into="log1p").sink_zarr(target)
     provenance = _provenance(target)
     assert provenance["seeds"] == {}
     assert provenance["run"]["timings"].keys() == {"n2"}
-    assert _kyto.scan(target).provenance().to_json() == (
-        _kyto.scan(store).log1p(layer="counts", into="log1p").to_json()
+    assert _cytoplex.scan(target).provenance().to_json() == (
+        _cytoplex.scan(store).log1p(layer="counts", into="log1p").to_json()
     )
 
 
 def test_a_recorded_sink_step_is_dropped(tmp_path: Path) -> None:
     # Stores written before task 8.5 recorded the plan with its sink step.
     store = _store(tmp_path)
-    target = tmp_path / "logged.kyto"
-    plan = _kyto.scan(store).log1p(layer="counts", into="log1p")
+    target = tmp_path / "logged.cpx"
+    plan = _cytoplex.scan(store).log1p(layer="counts", into="log1p")
     plan.sink_zarr(target)
     provenance = _provenance(target)
     provenance["plan"]["nodes"].append(
-        {"id": 2, "input": 1, "step": {"method": "sink_zarr", "path": "old.kyto"}}
+        {"id": 2, "input": 1, "step": {"method": "sink_zarr", "path": "old.cpx"}}
     )
     (target / "provenance.json").write_text(json.dumps(provenance))
-    assert _kyto.scan(target).provenance().to_json() == plan.to_json()
+    assert _cytoplex.scan(target).provenance().to_json() == plan.to_json()
 
 
 def test_an_import_has_no_plan(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    with pytest.raises(kyto.LineageError) as raised:
-        _kyto.scan(store).provenance()
-    assert raised.value.code == "KY-E304"
+    with pytest.raises(cytoplex.LineageError) as raised:
+        _cytoplex.scan(store).provenance()
+    assert raised.value.code == "CP-E304"
     assert "records no plan" in str(raised.value)
     assert str(store) in str(raised.value)
 
@@ -159,5 +159,5 @@ def test_an_import_has_no_plan(tmp_path: Path) -> None:
 def test_an_unreadable_provenance_is_coded(tmp_path: Path) -> None:
     store = _store(tmp_path)
     (store / "provenance.json").write_text("{not json")
-    with pytest.raises(kyto.LineageError, match="KY-E304.*is not JSON"):
-        _kyto.scan(store).provenance()
+    with pytest.raises(cytoplex.LineageError, match="CP-E304.*is not JSON"):
+        _cytoplex.scan(store).provenance()

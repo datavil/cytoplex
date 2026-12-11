@@ -52,7 +52,7 @@ jobs:
       # tests must run here, not skip (scripts/remote_store_tests.py, task 2.8).
       - run: uv run --no-project python scripts/agents_commands.py --check-clean
         env:
-          KYTO_REQUIRE_MINIO: "1"
+          CYTOPLEX_REQUIRE_MINIO: "1"
 
   test:
     name: test (${{ matrix.os }})
@@ -119,7 +119,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.3 # upstream publishes no floating major tag
       # Install the built wheel into a clean env (not the source tree), on the oldest
       # Python the abi3 wheel serves, and run a small pipeline with it (task 10.6). Its
-      # dependencies come from PyPI; kyto itself is the file in dist.
+      # dependencies come from PyPI; cytoplex itself is the file in dist.
       - name: smoke test the wheel
         shell: bash
         env:

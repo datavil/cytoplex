@@ -2,19 +2,19 @@
 
 ``cell_column``, ``gene_column``, ``gene_expression``, ``cell_profile``,
 ``cell_embedding``, ``gene_embedding`` and ``feature``: the class, axis and dtype each
-returns, explicit arguments (R7), the coded errors ``KY-E208`` and ``KY-E209``, and that
+returns, explicit arguments (R7), the coded errors ``CP-E208`` and ``CP-E209``, and that
 ``repr`` is code that rebuilds the expression. ``feature`` only parses its name; the
 resolver is task 3.5. Doctests: ``tests/test_docstrings.py``. Rust tests:
-``crates/kyto-core/tests/it/feature_names.rs``.
+``crates/cytoplex-core/tests/it/feature_names.rs``.
 """
 
 from collections.abc import Callable
 from typing import Any
 
-import kyto
+import cytoplex
 import pytest
-from kyto import (
-    _kyto,
+from cytoplex import (
+    _cytoplex,
     cell_column,
     cell_embedding,
     cell_profile,
@@ -23,7 +23,7 @@ from kyto import (
     gene_embedding,
     gene_expression,
 )
-from kyto.dtypes import Numeric, Unknown
+from cytoplex.dtypes import Numeric, Unknown
 
 _CELL: list[tuple[Callable[[], Any], str, type]] = [
     (lambda: cell_column("n_genes"), "cell_column('n_genes')", Unknown),
@@ -56,7 +56,7 @@ def test_cell_constructors(build: Callable[[], Any], code: str, dtype: type) -> 
     expression = build()
     assert repr(expression) == code
     assert expression.dtype is dtype
-    assert isinstance(expression, _kyto.CellExpr)
+    assert isinstance(expression, _cytoplex.CellExpr)
 
 
 @pytest.mark.parametrize(("build", "code", "dtype"), _GENE)
@@ -64,14 +64,14 @@ def test_gene_constructors(build: Callable[[], Any], code: str, dtype: type) -> 
     expression = build()
     assert repr(expression) == code
     assert expression.dtype is dtype
-    assert isinstance(expression, _kyto.GeneExpr)
+    assert isinstance(expression, _cytoplex.GeneExpr)
 
 
 @pytest.mark.parametrize(("build", "code", "dtype"), _CELL + _GENE)
 def test_repr_rebuilds_the_expression(
     build: Callable[[], Any], code: str, dtype: type
 ) -> None:
-    namespace = {name: getattr(kyto, name) for name in kyto.__all__}
+    namespace = {name: getattr(cytoplex, name) for name in cytoplex.__all__}
     rebuilt = eval(code, namespace)
     assert repr(rebuilt) == repr(build())
     assert type(rebuilt) is type(build())
@@ -87,8 +87,8 @@ def test_constructors_are_exported() -> None:
         "gene_embedding",
         "feature",
     ):
-        assert name in kyto.__all__
-        assert getattr(kyto, name) is getattr(_kyto, name)
+        assert name in cytoplex.__all__
+        assert getattr(cytoplex, name) is getattr(_cytoplex, name)
 
 
 def test_layer_is_keyword_only_and_names_positional_only() -> None:
@@ -107,11 +107,11 @@ def test_layer_is_keyword_only_and_names_positional_only() -> None:
 
 def test_constructors_mix_axes_like_columns() -> None:
     mixed: Any = gene_expression("CD3E")
-    with pytest.raises(kyto.AxisError) as raised:
+    with pytest.raises(cytoplex.AxisError) as raised:
         _ = mixed & cell_profile("AAAC-1")
-    assert raised.value.code == "KY-E202"
+    assert raised.value.code == "CP-E202"
     mixed_feature: Any = feature("CD3E")
-    with pytest.raises(kyto.AxisError):
+    with pytest.raises(cytoplex.AxisError):
         _ = mixed_feature + gene_embedding("loadings", 0)
 
 
@@ -131,9 +131,9 @@ def test_constructors_mix_axes_like_columns() -> None:
     ],
 )
 def test_feature_rejects_names_that_cannot_resolve(name: str, problem: str) -> None:
-    with pytest.raises(kyto.ResolutionError) as raised:
+    with pytest.raises(cytoplex.ResolutionError) as raised:
         feature(name)
-    assert raised.value.code == "KY-E208"
+    assert raised.value.code == "CP-E208"
     assert isinstance(raised.value, ValueError)
     assert raised.value.fields == {"name": name, "problem": problem}
     assert "'log1p:CD3E'" in str(raised.value)
@@ -159,9 +159,9 @@ def test_feature_splits_at_the_first_colon() -> None:
 def test_embedding_component_is_ky_e209(
     constructor: Callable[..., Any], component: object, got: str
 ) -> None:
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         constructor("pca", component)
-    assert raised.value.code == "KY-E209"
+    assert raised.value.code == "CP-E209"
     assert raised.value.fields == {
         "constructor": constructor.__name__,
         "name": "pca",

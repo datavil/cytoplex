@@ -10,10 +10,10 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
-import kyto
-import kyto.errors
+import cytoplex
+import cytoplex.errors
 import pytest
-from kyto import _kyto
+from cytoplex import _cytoplex
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,7 +34,7 @@ REGISTRY = registry_script.load()
 ENTRIES = {entry.code: entry for entry in REGISTRY.entries}
 BASES = {item.name: item.base for item in REGISTRY.classes}
 # Built so this file does not itself name an unregistered code.
-UNREGISTERED = "KY-E" + "999"
+UNREGISTERED = "CP-E" + "999"
 
 
 def _example_fields(code: str) -> dict[str, str | int | tuple[str, ...]]:
@@ -57,8 +57,8 @@ def test_check_command_passes() -> None:
 
 
 def test_registry_has_the_seed_codes() -> None:
-    seed = {"KY-E101", "KY-E201", "KY-E202", "KY-E203", "KY-E204"}
-    assert seed | {"KY-E301", "KY-E401", "KY-E501"} <= set(ENTRIES)
+    seed = {"CP-E101", "CP-E201", "CP-E202", "CP-E203", "CP-E204"}
+    assert seed | {"CP-E301", "CP-E401", "CP-E501"} <= set(ENTRIES)
 
 
 # Round trip: every registered code, Rust -> Python.
@@ -67,16 +67,16 @@ def test_registry_has_the_seed_codes() -> None:
 @pytest.mark.parametrize("code", sorted(ENTRIES))
 def test_round_trip_rust_to_python(code: str) -> None:
     entry = ENTRIES[code]
-    expected_class = getattr(kyto.errors, entry.class_name)
+    expected_class = getattr(cytoplex.errors, entry.class_name)
     expected_base = getattr(__import__("builtins"), BASES[entry.class_name])
-    with pytest.raises(kyto.KytoError) as caught:
-        _kyto.raise_error_example(code)
+    with pytest.raises(cytoplex.CytoplexError) as caught:
+        _cytoplex.raise_error_example(code)
     error = caught.value
     assert type(error) is expected_class
     assert isinstance(error, expected_base)
     assert error.code == code
     assert dict(error.fields) == _example_fields(code)
-    rust = _kyto.error_example_text(code)
+    rust = _cytoplex.error_example_text(code)
     assert rust is not None
     rust_message, rust_hint = rust
     lines = str(error).splitlines()
@@ -94,8 +94,8 @@ def test_round_trip_rust_to_python(code: str) -> None:
 
 
 def test_unknown_code_hooks_raise_nothing() -> None:
-    assert _kyto.raise_error_example(UNREGISTERED) is False
-    assert _kyto.error_example_text(UNREGISTERED) is None
+    assert _cytoplex.raise_error_example(UNREGISTERED) is False
+    assert _cytoplex.error_example_text(UNREGISTERED) is None
 
 
 # Python classes.
@@ -103,17 +103,19 @@ def test_unknown_code_hooks_raise_nothing() -> None:
 
 def test_classes_are_exported_and_subclass_the_builtin() -> None:
     for item in REGISTRY.classes:
-        cls = getattr(kyto, item.name)
-        assert cls is getattr(kyto.errors, item.name)
-        assert issubclass(cls, kyto.KytoError)
+        cls = getattr(cytoplex, item.name)
+        assert cls is getattr(cytoplex.errors, item.name)
+        assert issubclass(cls, cytoplex.CytoplexError)
         assert issubclass(cls, getattr(__import__("builtins"), item.base))
         assert cls.__doc__ and item.doc in cls.__doc__
-    assert {item.name for item in REGISTRY.classes} | {"KytoError"} <= set(kyto.__all__)
+    assert {item.name for item in REGISTRY.classes} | {"CytoplexError"} <= set(
+        cytoplex.__all__
+    )
 
 
 def test_ambiguous_name_message() -> None:
-    error = kyto.ResolutionError(
-        "KY-E201", name="CD3", candidates=["log1p:CD3", "meta:CD3"]
+    error = cytoplex.ResolutionError(
+        "CP-E201", name="CD3", candidates=["log1p:CD3", "meta:CD3"]
     )
     assert isinstance(error, ValueError)
     assert error.message == "ambiguous name 'CD3': it matches 'log1p:CD3', 'meta:CD3'"
@@ -124,15 +126,15 @@ def test_ambiguous_name_message() -> None:
 def test_suggestions_render_only_when_there_are_some() -> None:
     # Task 8.2: a `suggestions` field renders as "; did you mean ...?" or as nothing.
     def message(suggestions: list[str]) -> str:
-        return kyto.MissingMemberError(
-            "KY-E109",
+        return cytoplex.MissingMemberError(
+            "CP-E109",
             kind="layer",
             name="count",
-            store="pbmc.kyto",
+            store="pbmc.cpx",
             suggestions=suggestions,
         ).message
 
-    base = "no layer named 'count' in the store at 'pbmc.kyto'"
+    base = "no layer named 'count' in the store at 'pbmc.cpx'"
     assert message([]) == base
     assert (
         message(["counts", "count_x"]) == f"{base}; did you mean 'counts', 'count_x'?"
@@ -140,48 +142,48 @@ def test_suggestions_render_only_when_there_are_some() -> None:
 
 
 def test_memory_limit_error_is_a_memory_error() -> None:
-    with pytest.raises(MemoryError, match="KY-E401: the plan needs at least 9 bytes"):
-        raise kyto.MemoryLimitError("KY-E401", required_bytes=9, limit_bytes=4)
+    with pytest.raises(MemoryError, match="CP-E401: the plan needs at least 9 bytes"):
+        raise cytoplex.MemoryLimitError("CP-E401", required_bytes=9, limit_bytes=4)
 
 
 def test_wrong_class_unknown_code_or_bad_fields_are_type_errors() -> None:
-    fields = _example_fields("KY-E201")
+    fields = _example_fields("CP-E201")
     with pytest.raises(TypeError, match="not a registered AxisError code"):
-        kyto.AxisError("KY-E201", **fields)
-    with pytest.raises(TypeError, match="not a registered KytoError code"):
-        kyto.KytoError("KY-E201", **fields)
+        cytoplex.AxisError("CP-E201", **fields)
+    with pytest.raises(TypeError, match="not a registered CytoplexError code"):
+        cytoplex.CytoplexError("CP-E201", **fields)
     with pytest.raises(TypeError, match="not a registered"):
-        kyto.ResolutionError(UNREGISTERED)
+        cytoplex.ResolutionError(UNREGISTERED)
     with pytest.raises(TypeError, match="expected fields"):
-        kyto.ResolutionError("KY-E201", name="CD3")
+        cytoplex.ResolutionError("CP-E201", name="CD3")
     with pytest.raises(TypeError, match="expected fields"):
-        kyto.ResolutionError("KY-E201", **fields, extra="x")
+        cytoplex.ResolutionError("CP-E201", **fields, extra="x")
     with pytest.raises(TypeError, match="'candidates' must be list"):
-        kyto.ResolutionError("KY-E201", name="CD3", candidates="log1p:CD3")
+        cytoplex.ResolutionError("CP-E201", name="CD3", candidates="log1p:CD3")
     with pytest.raises(TypeError, match="'required_bytes' must be int"):
-        kyto.MemoryLimitError("KY-E401", required_bytes=-1, limit_bytes=4)
+        cytoplex.MemoryLimitError("CP-E401", required_bytes=-1, limit_bytes=4)
     with pytest.raises(TypeError, match="'required_bytes' must be int"):
-        kyto.MemoryLimitError("KY-E401", required_bytes=True, limit_bytes=4)
+        cytoplex.MemoryLimitError("CP-E401", required_bytes=True, limit_bytes=4)
 
 
 def test_user_subclass_keeps_its_codes() -> None:
-    class MyResolutionError(kyto.ResolutionError):
+    class MyResolutionError(cytoplex.ResolutionError):
         pass
 
-    error = MyResolutionError("KY-E201", **_example_fields("KY-E201"))
-    assert error.code == "KY-E201"
+    error = MyResolutionError("CP-E201", **_example_fields("CP-E201"))
+    assert error.code == "CP-E201"
 
 
 def test_fields_are_read_only() -> None:
-    error = kyto.StaleColumnError("KY-E301", column="n_genes", changed_by="filter")
+    error = cytoplex.StaleColumnError("CP-E301", column="n_genes", changed_by="filter")
     with pytest.raises(TypeError):
         error.fields["column"] = "x"  # type: ignore[index]
 
 
 def test_errors_pickle() -> None:
-    error = kyto.ResolutionError("KY-E204", **_example_fields("KY-E204"))
+    error = cytoplex.ResolutionError("CP-E204", **_example_fields("CP-E204"))
     copy = pickle.loads(pickle.dumps(error))
-    assert type(copy) is kyto.ResolutionError
+    assert type(copy) is cytoplex.ResolutionError
     assert (copy.code, str(copy), dict(copy.fields)) == (
         error.code,
         str(error),
@@ -190,7 +192,7 @@ def test_errors_pickle() -> None:
 
 
 def test_docstring_examples_run() -> None:
-    result = doctest.testmod(kyto.errors)
+    result = doctest.testmod(cytoplex.errors)
     assert result.attempted > 0
     assert result.failed == 0
 
@@ -215,12 +217,12 @@ fields = [
     { name = "items", type = "list[str]", doc = "The items.", example = ["b"] },
 ]
 """
-VALID = VALID_TEMPLATE.replace("@CODE@", "KY-E" + "901")
+VALID = VALID_TEMPLATE.replace("@CODE@", "CP-E" + "901")
 
 
 def test_validator_accepts_a_valid_registry() -> None:
     registry = registry_script.parse(VALID)
-    assert [entry.code for entry in registry.entries] == ["KY-E" + "901"]
+    assert [entry.code for entry in registry.entries] == ["CP-E" + "901"]
 
 
 ONE_FIELD = VALID.replace('hint = "fix {items}"', 'hint = "fix it"').replace(
@@ -270,7 +272,7 @@ def test_generated_python_is_ruff_formatted(text: str) -> None:
 )
 def test_validator_rejects(old: str, new: str, reason: str) -> None:
     assert old in VALID_TEMPLATE
-    broken = VALID_TEMPLATE.replace(old, new, 1).replace("@CODE@", "KY-E" + "901")
+    broken = VALID_TEMPLATE.replace(old, new, 1).replace("@CODE@", "CP-E" + "901")
     with pytest.raises(registry_script.RegistryError, match=reason):
         registry_script.parse(broken)
 
@@ -295,7 +297,7 @@ def test_validator_rejects_duplicate_codes() -> None:
         "fn f() -> anyhow::Result<()> {",
         'return Err(PyValueError::new_err("bad"));',
         'PyErr::new::<PyValueError, _>("bad")',
-        "create_exception!(kyto, MyError, PyException);",
+        "create_exception!(cytoplex, MyError, PyException);",
         'panic!("bad input");',
         "x.map_err(PyValueError::new_err)?;",
         "#[derive(\n    Debug,\n    Error,\n)]",
@@ -307,7 +309,7 @@ def test_validator_rejects_duplicate_codes() -> None:
     ],
 )
 def test_rust_scanner_flags(line: str) -> None:
-    path = Path("crates/kyto-core/src/lib.rs")
+    path = Path("crates/cytoplex-core/src/lib.rs")
     assert registry_script.scan_rust_text(path, f"fn main() {{}}\n{line}\n")
 
 
@@ -334,39 +336,39 @@ def test_rust_scanner_ignores_tests_and_conversions() -> None:
 )
 def test_python_scanner_flags(source: str) -> None:
     found = registry_script.scan_python_text(
-        Path("python/kyto/x.py"), source, REGISTRY.class_names()
+        Path("python/cytoplex/x.py"), source, REGISTRY.class_names()
     )
     assert found
 
 
 def test_python_scanner_allows_registered_classes_and_reraise() -> None:
     source = (
-        "from kyto.errors import ResolutionError\n"
+        "from cytoplex.errors import ResolutionError\n"
         "try:\n    pass\nexcept ResolutionError:\n    raise\n"
-        "raise ResolutionError('KY-E201', name='a', candidates=['b'])\n"
+        "raise ResolutionError('CP-E201', name='a', candidates=['b'])\n"
     )
     assert (
         registry_script.scan_python_text(
-            Path("python/kyto/x.py"), source, REGISTRY.class_names()
+            Path("python/cytoplex/x.py"), source, REGISTRY.class_names()
         )
         == []
     )
 
 
 def test_code_scanner_flags_unregistered_codes() -> None:
-    text = f"KY-E201 is fine, {UNREGISTERED} is not"
+    text = f"CP-E201 is fine, {UNREGISTERED} is not"
     found = registry_script.scan_codes_text(Path("x"), text, REGISTRY.codes())
     assert [item.reason for item in found] == [f"unregistered code {UNREGISTERED}"]
 
 
 def test_scan_finds_a_sabotaged_tree(tmp_path: Path) -> None:
-    rust = tmp_path / "crates" / "kyto-core" / "src" / "lib.rs"
+    rust = tmp_path / "crates" / "cytoplex-core" / "src" / "lib.rs"
     rust.parent.mkdir(parents=True)
     rust.write_text('fn f() { panic!("x") }\n', encoding="utf-8")
-    python = tmp_path / "python" / "kyto" / "api.py"
+    python = tmp_path / "python" / "cytoplex" / "api.py"
     python.parent.mkdir(parents=True)
     python.write_text("raise KeyError('x')\n", encoding="utf-8")
-    integration = tmp_path / "crates" / "kyto-core" / "tests" / "api.rs"
+    integration = tmp_path / "crates" / "cytoplex-core" / "tests" / "api.rs"
     integration.parent.mkdir(parents=True)
     integration.write_text('fn t() { panic!("x") }\n', encoding="utf-8")
     found = registry_script.scan(REGISTRY, tmp_path)
@@ -375,7 +377,7 @@ def test_scan_finds_a_sabotaged_tree(tmp_path: Path) -> None:
 
 def test_scan_works_under_a_directory_named_target(tmp_path: Path) -> None:
     root = tmp_path / "target" / "repo"
-    rust = root / "crates" / "kyto-core" / "src" / "lib.rs"
+    rust = root / "crates" / "cytoplex-core" / "src" / "lib.rs"
     rust.parent.mkdir(parents=True)
     rust.write_text('fn f() { panic!("x") }\n', encoding="utf-8")
     assert len(registry_script.scan(REGISTRY, root)) == 1
@@ -383,7 +385,7 @@ def test_scan_works_under_a_directory_named_target(tmp_path: Path) -> None:
 
 def test_entry_without_fields_generates_formatted_python() -> None:
     text = (
-        VALID_TEMPLATE.replace("@CODE@", "KY-E" + "901")
+        VALID_TEMPLATE.replace("@CODE@", "CP-E" + "901")
         .replace("'{name}'", "x")
         .replace("{items}", "it")
     )

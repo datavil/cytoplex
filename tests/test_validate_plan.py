@@ -2,7 +2,7 @@
 
 Done when: deliberately broken plans each return the expected diagnostic. The full
 table (27 broken plans over every check: syntax, version, shape against the schema,
-replay through the plan methods) is in ``crates/kyto-plan/tests/it/plan_validate.rs``;
+replay through the plan methods) is in ``crates/cytoplex-plan/tests/it/plan_validate.rs``;
 here the Python surface: the dict shape, agreement with ``from_json`` (no diagnostics
 exactly when it reads the text; the first diagnostic has the code it raises, and past
 the shape check is that error), a set of broken plans with their code and path, and the
@@ -14,7 +14,13 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from kyto import KytoError, from_json, gene_column, plan_json_schema, validate_plan
+from cytoplex import (
+    CytoplexError,
+    from_json,
+    gene_column,
+    plan_json_schema,
+    validate_plan,
+)
 
 # A plan JSON written by hand: 2 cells, 3 genes, a `counts` layer.
 _SCAN: dict[str, Any] = {
@@ -22,7 +28,7 @@ _SCAN: dict[str, Any] = {
     "input": None,
     "step": {
         "method": "scan",
-        "source": "pbmc.kyto",
+        "source": "pbmc.cpx",
         "schema": {
             "n_cells": 2,
             "n_genes": 3,
@@ -47,7 +53,7 @@ _SCAN: dict[str, Any] = {
 def _document() -> dict[str, Any]:
     """Nodes: 0 scan, 1 with_default_layer, 2 filter_genes."""
     scan = from_json(
-        json.dumps({"format": "kyto-plan", "version": 1, "nodes": [_SCAN]})
+        json.dumps({"format": "cytoplex-plan", "version": 1, "nodes": [_SCAN]})
     )
     plan = scan.with_default_layer("counts").filter(
         gene_column("highly_variable") & gene_column("gene_id").str.starts_with("ENSG")
@@ -62,8 +68,8 @@ def _edited(edit: Callable[[dict[str, Any]], None]) -> str:
     return json.dumps(document)
 
 
-def _raised(text: str) -> KytoError:
-    with pytest.raises(KytoError) as caught:
+def _raised(text: str) -> CytoplexError:
+    with pytest.raises(CytoplexError) as caught:
         from_json(text)
     return caught.value
 
@@ -76,7 +82,7 @@ def test_a_valid_plan_has_no_diagnostics() -> None:
 
 
 def test_diagnostics_are_fresh_dicts_of_four_strings() -> None:
-    text = '{"format": "kyto-plan", "version": 1, "nodes": []}'
+    text = '{"format": "cytoplex-plan", "version": 1, "nodes": []}'
     first = validate_plan(text)
     second = validate_plan(text)
     assert first == second
@@ -111,22 +117,22 @@ _SCHEMA = ["nodes", 0, "step", "schema"]
 
 # (name, edit, code, path): the diagnostic each broken plan must return.
 _BROKEN: list[tuple[str, Callable[[dict[str, Any]], None], str, str]] = [
-    ("version 2", _set(["version"], 2), "KY-E218", "/version"),
-    ("version text", _set(["version"], "1"), "KY-E217", "/version"),
-    ("format", _set(["format"], "kyto"), "KY-E217", "/format"),
-    ("unknown key", _set(["comment"], "mine"), "KY-E217", ""),
-    ("no nodes", _set(["nodes"], []), "KY-E217", "/nodes"),
-    ("method", _set([*_STEP_2, "method"], "filter_gene"), "KY-E217", "/nodes/2/step/method"),
-    ("missing layer key", _delete(["nodes", 1, "step", "layer"]), "KY-E217", "/nodes/1/step"),
-    ("layer type", _set(["nodes", 1, "step", "layer"], 3), "KY-E217", "/nodes/1/step/layer"),
-    ("op", _set([*_STEP_2, "predicate", 0, "op"], "col"), "KY-E217", "/nodes/2/step/predicate/0/op"),
-    ("block size", _set([*_SCHEMA, "tiling", "gene_block_size"], 0), "KY-E217", "/nodes/0/step/schema/tiling/gene_block_size"),
-    ("id", _set(["nodes", 2, "id"], 7), "KY-E217", "/nodes/2/id"),
-    ("input", _set(["nodes", 2, "input"], 0), "KY-E217", "/nodes/2/input"),
-    ("gene count", _set(["nodes", 0, "step", "gene_ids"], ["ENSG01"]), "KY-E217", "/nodes/0/step/gene_ids"),
-    ("operand order", _set([*_STEP_2, "predicate", -1, "left"], 9), "KY-E217", "/nodes/2/step/predicate/3"),
-    ("missing layer", _set(["nodes", 1, "step", "layer"], "spliced"), "KY-E109", "/nodes/1/step"),
-    ("unknown column", _set([*_STEP_2, "predicate", 0, "name"], "highly_variabel"), "KY-E210", "/nodes/2/step"),
+    ("version 2", _set(["version"], 2), "CP-E218", "/version"),
+    ("version text", _set(["version"], "1"), "CP-E217", "/version"),
+    ("format", _set(["format"], "cytoplex"), "CP-E217", "/format"),
+    ("unknown key", _set(["comment"], "mine"), "CP-E217", ""),
+    ("no nodes", _set(["nodes"], []), "CP-E217", "/nodes"),
+    ("method", _set([*_STEP_2, "method"], "filter_gene"), "CP-E217", "/nodes/2/step/method"),
+    ("missing layer key", _delete(["nodes", 1, "step", "layer"]), "CP-E217", "/nodes/1/step"),
+    ("layer type", _set(["nodes", 1, "step", "layer"], 3), "CP-E217", "/nodes/1/step/layer"),
+    ("op", _set([*_STEP_2, "predicate", 0, "op"], "col"), "CP-E217", "/nodes/2/step/predicate/0/op"),
+    ("block size", _set([*_SCHEMA, "tiling", "gene_block_size"], 0), "CP-E217", "/nodes/0/step/schema/tiling/gene_block_size"),
+    ("id", _set(["nodes", 2, "id"], 7), "CP-E217", "/nodes/2/id"),
+    ("input", _set(["nodes", 2, "input"], 0), "CP-E217", "/nodes/2/input"),
+    ("gene count", _set(["nodes", 0, "step", "gene_ids"], ["ENSG01"]), "CP-E217", "/nodes/0/step/gene_ids"),
+    ("operand order", _set([*_STEP_2, "predicate", -1, "left"], 9), "CP-E217", "/nodes/2/step/predicate/3"),
+    ("missing layer", _set(["nodes", 1, "step", "layer"], "spliced"), "CP-E109", "/nodes/1/step"),
+    ("unknown column", _set([*_STEP_2, "predicate", 0, "name"], "highly_variabel"), "CP-E210", "/nodes/2/step"),
 ]  # fmt: skip
 
 
@@ -177,7 +183,7 @@ def test_the_schema_is_published_as_json_text() -> None:
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
     assert schema["properties"]["version"] == {
         "const": 1,
-        "description": "The plan JSON version. Another version is KY-E218.",
+        "description": "The plan JSON version. Another version is CP-E218.",
     }
     methods = schema["$defs"]["later_node"]["allOf"][1]["properties"]["step"][
         "properties"

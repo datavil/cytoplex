@@ -1,9 +1,9 @@
 """Task 3.3: typed expressions, ``CellExpr`` and ``GeneExpr`` (R5).
 
-Done when: ``cell_column(...) & gene_column(...)`` raises ``KY-E202`` when the plan is
+Done when: ``cell_column(...) & gene_column(...)`` raises ``CP-E202`` when the plan is
 built (here: when the two are combined, before any data is read), and ``.str`` on a
 numeric expression fails in pyright (``tests/typing/expressions.py``, checked by
-``uv run pyright``). Rust tests: ``crates/kyto-core/tests/it/expressions.rs``.
+``uv run pyright``). Rust tests: ``crates/cytoplex-core/tests/it/expressions.rs``.
 """
 
 import ast
@@ -13,11 +13,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import kyto
-import kyto.dtypes
+import cytoplex
+import cytoplex.dtypes
 import pytest
-from kyto import _kyto, cell_column, gene_column
-from kyto.dtypes import Boolean, Numeric, String, Unknown
+from cytoplex import _cytoplex, cell_column, gene_column
+from cytoplex.dtypes import Boolean, Numeric, String, Unknown
 
 # Operators are called through this table so pyright does not reject the deliberately
 # mixed or ill-typed operands (the static checks live in tests/typing/expressions.py).
@@ -43,10 +43,10 @@ def test_cell_and_gene_expressions_never_mix(operation: str) -> None:
     cell: Any = cell_column("n_genes") > 200 if operation in "&|" else cell_column("n")
     gene: Any = gene_column("highly_variable")
     for left, right in ((cell, gene), (gene, cell)):
-        with pytest.raises(kyto.AxisError) as raised:
+        with pytest.raises(cytoplex.AxisError) as raised:
             apply(left, right)
         error = raised.value
-        assert error.code == "KY-E202"
+        assert error.code == "CP-E202"
         assert isinstance(error, TypeError)
         assert error.fields["operation"] == operation
         assert error.fields["cell_expression"] == repr(cell)
@@ -54,10 +54,10 @@ def test_cell_and_gene_expressions_never_mix(operation: str) -> None:
 
 
 def test_done_when_message() -> None:
-    with pytest.raises(kyto.AxisError, match="KY-E202") as raised:
+    with pytest.raises(cytoplex.AxisError, match="CP-E202") as raised:
         _OPERATORS["&"](cell_column("n_genes"), gene_column("highly_variable"))
     assert str(raised.value).startswith(
-        "KY-E202: '&' mixes a cell expression (cell_column('n_genes')) with a gene "
+        "CP-E202: '&' mixes a cell expression (cell_column('n_genes')) with a gene "
         "expression (gene_column('highly_variable'))"
     )
 
@@ -72,7 +72,7 @@ def test_dtype_follows_the_operations() -> None:
     assert ((column > 1) & (column < 5)).dtype is Boolean
     assert (~(column > 1)).dtype is Boolean
     assert gene_column("symbol").str.starts_with("MT-").dtype is Boolean
-    assert issubclass(String, kyto.dtypes.ExprDtype)
+    assert issubclass(String, cytoplex.dtypes.ExprDtype)
 
 
 def test_repr_is_the_code_that_builds_the_expression() -> None:
@@ -91,10 +91,10 @@ def test_repr_is_the_code_that_builds_the_expression() -> None:
 
 def test_str_on_a_numeric_expression_is_ky_e205() -> None:
     numeric: Any = cell_column("n_genes") + 1
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         numeric.str.starts_with("MT-")
     error = raised.value
-    assert error.code == "KY-E205"
+    assert error.code == "CP-E205"
     assert isinstance(error, TypeError)
     assert error.fields == {
         "operation": "str.starts_with",
@@ -120,16 +120,16 @@ _WRONG_OPERANDS: dict[str, tuple[Callable[[Any], object], str, str]] = {
 @pytest.mark.parametrize("case", list(_WRONG_OPERANDS))
 def test_wrong_operands_are_ky_e205(case: str) -> None:
     build, operation, got = _WRONG_OPERANDS[case]
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         build(cell_column("n_genes"))
-    assert raised.value.code == "KY-E205"
+    assert raised.value.code == "CP-E205"
     assert raised.value.fields["operation"] == operation
     assert raised.value.fields["got"] == got
 
 
 def test_long_foreign_operands_are_shortened() -> None:
     column: Any = cell_column("n")
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         _ = column + list(range(1000))
     operand = raised.value.fields["operand"]
     assert isinstance(operand, str)
@@ -165,9 +165,9 @@ _TRUTH_USES: dict[str, Callable[[Any], object]] = {
 
 @pytest.mark.parametrize("case", list(_TRUTH_USES))
 def test_truth_value_is_ky_e206(case: str) -> None:
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         _TRUTH_USES[case](cell_column("n_genes"))
-    assert raised.value.code == "KY-E206"
+    assert raised.value.code == "CP-E206"
     assert "&, | and ~" in str(raised.value)
 
 
@@ -185,16 +185,16 @@ def test_expressions_are_immutable_and_unhashable() -> None:
 
 
 def test_classes_are_generic_at_run_time() -> None:
-    alias = _kyto.CellExpr[Numeric]
-    assert alias.__origin__ is _kyto.CellExpr  # type: ignore[attr-defined]
-    assert _kyto.GeneExpr[Boolean].__args__ == (Boolean,)  # type: ignore[attr-defined]
-    assert isinstance(cell_column("a"), _kyto.CellExpr)
-    assert not isinstance(cell_column("a"), _kyto.GeneExpr)
+    alias = _cytoplex.CellExpr[Numeric]
+    assert alias.__origin__ is _cytoplex.CellExpr  # type: ignore[attr-defined]
+    assert _cytoplex.GeneExpr[Boolean].__args__ == (Boolean,)  # type: ignore[attr-defined]
+    assert isinstance(cell_column("a"), _cytoplex.CellExpr)
+    assert not isinstance(cell_column("a"), _cytoplex.GeneExpr)
 
 
 def test_no_constructor_from_python() -> None:
     with pytest.raises(TypeError):
-        _kyto.CellExpr()  # type: ignore[call-arg]
+        _cytoplex.CellExpr()  # type: ignore[call-arg]
 
 
 def test_docstring_examples_run() -> None:
@@ -202,13 +202,13 @@ def test_docstring_examples_run() -> None:
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
     globs = {"cell_column": cell_column, "gene_column": gene_column}
     sources = {
-        "CellExpr": _kyto.CellExpr.__doc__,
-        "GeneExpr": _kyto.GeneExpr.__doc__,
-        "CellStringNamespace": _kyto.CellStringNamespace.__doc__,
-        "GeneStringNamespace": _kyto.GeneStringNamespace.__doc__,
+        "CellExpr": _cytoplex.CellExpr.__doc__,
+        "GeneExpr": _cytoplex.GeneExpr.__doc__,
+        "CellStringNamespace": _cytoplex.CellStringNamespace.__doc__,
+        "GeneStringNamespace": _cytoplex.GeneStringNamespace.__doc__,
         "cell_column": cell_column.__doc__,
         "gene_column": gene_column.__doc__,
-        "kyto.dtypes": kyto.dtypes.__doc__,
+        "cytoplex.dtypes": cytoplex.dtypes.__doc__,
     }
     for name, docstring in sources.items():
         assert docstring is not None, name
@@ -218,7 +218,7 @@ def test_docstring_examples_run() -> None:
 
 
 def test_stub_docstring_examples_run() -> None:
-    stub = Path(_kyto.__file__).with_name("_kyto.pyi")
+    stub = Path(_cytoplex.__file__).with_name("_cytoplex.pyi")
     tree = ast.parse(stub.read_text(encoding="utf-8"))
     names = {
         "CellExpr",
@@ -256,12 +256,12 @@ def test_deep_trees_are_ky_e207_not_a_crash() -> None:
     for _ in range(999):
         expression = expression + 1
     assert repr(expression).count("+ 1") == 999
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         _ = expression + 1
-    assert raised.value.code == "KY-E207"
+    assert raised.value.code == "CP-E207"
     assert raised.value.fields == {"operation": "+", "depth": 1001, "limit": 1000}
     # A deep tree is also refused when it is the right operand.
-    with pytest.raises(kyto.ExpressionError, match="KY-E207"):
+    with pytest.raises(cytoplex.ExpressionError, match="CP-E207"):
         _ = cell_column("m") > expression - 1
 
 

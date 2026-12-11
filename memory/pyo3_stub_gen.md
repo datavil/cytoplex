@@ -1,8 +1,8 @@
 # Generated stubs with pyo3-stub-gen (task 7.6)
 
-**Works:** `python/kyto/_kyto.pyi` is generated, never edited: `uv run python
+**Works:** `python/cytoplex/_cytoplex.pyi` is generated, never edited: `uv run python
 scripts/stubs.py` (the gate runs it with `--check`). A new binding is annotated
-(`#[gen_stub_pyclass(module = "kyto._kyto")]` before `#[pyclass]`, `#[gen_stub_pymethods]`
+(`#[gen_stub_pyclass(module = "cytoplex._cytoplex")]` before `#[pyclass]`, `#[gen_stub_pymethods]`
 before `#[pymethods]`, `#[gen_stub_pyfunction]` before `#[pyfunction]`), its docstring is
 its Rust `///` comment (the one source: `tests/test_stubs.py` compares stub and
 `__doc__`), and every argument the binding takes as `&Bound<PyAny>` gets
@@ -16,7 +16,7 @@ with `@typing.overload`); the Rust one becomes an overload too and keeps the doc
 
 **Hand-written:** what pyo3-stub-gen cannot say (generic classes such as
 `CellExpr(Generic[_D_co])`, methods typed on `self`, `TypeVar`s, aliases,
-`TypedDict`s) lives in `crates/kyto-py/stubs/expressions.pyi`, merged in by the script.
+`TypedDict`s) lives in `crates/cytoplex-py/stubs/expressions.pyi`, merged in by the script.
 Its docstrings must equal the run-time ones (the test fails otherwise); edit the Rust
 doc comment and copy it.
 
@@ -26,7 +26,7 @@ doc comment and copy it.
 - `infer_signature` (real defaults instead of `...`) starts an embedded interpreter,
   which dies with `No module named 'encodings'` unless `PYTHONHOME` is set (the script
   sets it to the running Python's `sys.base_prefix`).
-- `ruff --stdin-filename` does not see `kyto` as first-party and sorts its import into
+- `ruff --stdin-filename` does not see `cytoplex` as first-party and sorts its import into
   the third-party block; the gate's ruff on the file does. Pass
   `lint.isort.known-first-party`. Apply the project's full `ruff check --fix` (UP007
   turns `typing.Optional` into `X | None`, PYI029 drops `__repr__`/`__str__`), not only

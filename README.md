@@ -1,4 +1,4 @@
-# kyto
+# cytoplex
 
 Lazy, streaming single-cell analysis, written in Rust, used from Python. Results match
 scanpy on the reference fixtures; the matrix is read in blocks, within a stated memory
@@ -11,15 +11,15 @@ in [AGENTS.md](AGENTS.md); the roadmap is [Implementation Plan.md](Implementatio
 
 ## Pipeline
 
-The first steps of scanpy's PBMC 3k tutorial. `kyto.convert` turns an `.h5ad`, 10x
-`.h5` or Matrix Market file into a kyto store first:
-`ky.convert("pbmc3k.h5ad", "pbmc3k.kyto", layer="counts")`.
+The first steps of scanpy's PBMC 3k tutorial. `cytoplex.convert` turns an `.h5ad`, 10x
+`.h5` or Matrix Market file into a cytoplex store first:
+`cp.convert("pbmc3k.h5ad", "pbmc3k.cpx", layer="counts")`.
 
 ```python
-import kyto as ky
-from kyto import cell_column, gene_column, qc
+import cytoplex as cp
+from cytoplex import cell_column, gene_column, qc
 
-atlas = ky.scan("pbmc3k.kyto").with_default_layer("counts")
+atlas = cp.scan("pbmc3k.cpx").with_default_layer("counts")
 mito = gene_column("symbol").str.starts_with("MT-")
 hvg = (
     atlas.with_cells(
@@ -39,9 +39,9 @@ hvg = (
 )
 print(hvg.explain())  # the logical and optimized plans; nothing is read yet
 print(hvg.estimate())  # bytes read, peak memory and passes, before running
-hvg.sink_zarr("pbmc3k_hvg.kyto", memory_limit="1GB")  # runs the plan
+hvg.sink_zarr("pbmc3k_hvg.cpx", memory_limit="1GB")  # runs the plan
 
-result = ky.scan("pbmc3k_hvg.kyto").with_default_layer("log1p")
+result = cp.scan("pbmc3k_hvg.cpx").with_default_layer("log1p")
 markers = (
     result.with_cells(high_counts=cell_column("total_counts") > 2500)
     .rank_genes_groups("high_counts", method="wilcoxon", n_genes=5)
@@ -57,7 +57,7 @@ print(graph.estimate())
 ```
 
 The full names above are canonical. The most-typed ones have short aliases that build
-the same plan: `kyto.cell_col` and `kyto.gene_col` (as Polars' `pl.col`) for
+the same plan: `cytoplex.cell_col` and `cytoplex.gene_col` (as Polars' `pl.col`) for
 `cell_column` and `gene_column`, `Atlas.hvg` for `highly_variable_genes` and
 `Atlas.agg` (as Polars' `agg`) for `aggregate`.
 `explain()`, plan JSON and error messages always show the full name.

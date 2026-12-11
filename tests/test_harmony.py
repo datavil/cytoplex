@@ -5,7 +5,7 @@ The Done-when, on the two samples of scanpy's clustering tutorial (``s1d1`` and
 a 50-component PCA on the 2,000 highly variable genes):
 
 - the corrected embedding matches harmonypy's (``run_harmony`` with its defaults,
-  ``random_state=0``) on the same PCA. kyto draws harmonypy's random numbers as its
+  ``random_state=0``) on the same PCA. cytoplex draws harmonypy's random numbers as its
   macOS wheels draw them (mt19937 with libc++'s distributions), so there the two agree
   to float32 rounding (``harmony.max_abs``, ``harmony.rows``); harmonypy's Linux and
   Windows wheels shuffle with their own standard library, which differs as another
@@ -26,11 +26,11 @@ import os
 import sys
 from typing import Any
 
-import kyto
+import cytoplex
 import numpy as np
 import pytest
+from cytoplex import _cytoplex, cell_column, gene_column, qc
 from fixtures.tutorial_samples import fetch_tutorial_samples
-from kyto import _kyto, cell_column, gene_column, qc
 from numpy.typing import NDArray
 from parity import tolerance
 
@@ -38,24 +38,24 @@ harmonypy: Any = pytest.importorskip("harmonypy")
 pandas: Any = pytest.importorskip("pandas")
 
 ALL_THREADS = os.cpu_count() or 1
-# harmonypy's macOS wheels use libc++, whose shuffle kyto replays; elsewhere its
+# harmonypy's macOS wheels use libc++, whose shuffle cytoplex replays; elsewhere its
 # update order is another draw.
 SAME_DRAWS = sys.platform == "darwin"
 
 
 @pytest.fixture(scope="module")
-def samples(tmp_path_factory: pytest.TempPathFactory) -> _kyto.Atlas:
+def samples(tmp_path_factory: pytest.TempPathFactory) -> _cytoplex.Atlas:
     """The tutorial's samples combined, filtered, normalised, PCA'd and clustered."""
     paths = fetch_tutorial_samples()
-    store = tmp_path_factory.mktemp("harmony") / "samples.kyto"
-    kyto.concat(
+    store = tmp_path_factory.mktemp("harmony") / "samples.cpx"
+    cytoplex.concat(
         [paths["s1d1"], paths["s1d3"]],
         store,
         keys=["s1d1", "s1d3"],
         on_duplicate_ids="suffix",
     )
     return (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .filter(gene_column("feature_type") == "Gene Expression")
         .with_default_layer("counts")
         .with_cells(n_genes=qc.genes_detected())
@@ -72,7 +72,7 @@ def samples(tmp_path_factory: pytest.TempPathFactory) -> _kyto.Atlas:
     )
 
 
-def _column(atlas: _kyto.Atlas, name: str) -> NDArray[Any]:
+def _column(atlas: _cytoplex.Atlas, name: str) -> NDArray[Any]:
     return atlas.cells.to_polars().get_column(name).cast(str).to_numpy()
 
 
@@ -84,8 +84,8 @@ def _harmonypy(values: NDArray[Any], batch: NDArray[Any]) -> NDArray[np.float64]
 
 
 @pytest.fixture(scope="module")
-def corrected(samples: _kyto.Atlas) -> tuple[NDArray[Any], NDArray[Any]]:
-    """kyto's and harmonypy's corrections of the same PCA."""
+def corrected(samples: _cytoplex.Atlas) -> tuple[NDArray[Any], NDArray[Any]]:
+    """cytoplex's and harmonypy's corrections of the same PCA."""
     found = samples.harmony_integrate("sample", seed=0)
     ours = found.embedding("X_pca_harmony").to_numpy()
     theirs = _harmonypy(
@@ -129,7 +129,7 @@ def test_matches_harmonypy_on_two_samples(
 
 
 def test_integration_metrics_are_no_worse_than_harmonypys(
-    samples: _kyto.Atlas, corrected: tuple[NDArray[Any], NDArray[Any]]
+    samples: _cytoplex.Atlas, corrected: tuple[NDArray[Any], NDArray[Any]]
 ) -> None:
     ours, theirs = corrected
     frame = pandas.DataFrame(
@@ -143,8 +143,8 @@ def test_integration_metrics_are_no_worse_than_harmonypys(
     before = lisi(samples.embedding("X_pca").to_numpy())
     (ours_batch, ours_label), (theirs_batch, theirs_label) = lisi(ours), lisi(theirs)
     print(
-        f"iLISI {before[0]:.4f} -> kyto {ours_batch:.4f}, harmonypy {theirs_batch:.4f}; "
-        f"cLISI {before[1]:.4f} -> kyto {ours_label:.4f}, harmonypy {theirs_label:.4f}"
+        f"iLISI {before[0]:.4f} -> cytoplex {ours_batch:.4f}, harmonypy {theirs_batch:.4f}; "
+        f"cLISI {before[1]:.4f} -> cytoplex {ours_label:.4f}, harmonypy {theirs_label:.4f}"
     )
     # The batches mix more than before the correction.
     assert ours_batch > before[0]
@@ -153,7 +153,7 @@ def test_integration_metrics_are_no_worse_than_harmonypys(
     assert ours_label <= theirs_label * (1 + tolerance("harmony.clisi"))
 
 
-def test_identical_on_one_four_and_all_threads(samples: _kyto.Atlas) -> None:
+def test_identical_on_one_four_and_all_threads(samples: _cytoplex.Atlas) -> None:
     plan = samples.harmony_integrate("sample", seed=0)
     found = [
         plan.embedding("X_pca_harmony").to_numpy(threads=threads)
@@ -163,7 +163,7 @@ def test_identical_on_one_four_and_all_threads(samples: _kyto.Atlas) -> None:
 
 
 def test_after_a_cell_filter_only_the_kept_cells_are_corrected(
-    samples: _kyto.Atlas,
+    samples: _cytoplex.Atlas,
 ) -> None:
     kept = samples.filter(cell_column("n_genes") >= 1000)
     ours = kept.harmony_integrate("sample", seed=0).embedding("X_pca_harmony")
@@ -176,7 +176,7 @@ def test_after_a_cell_filter_only_the_kept_cells_are_corrected(
         assert float(np.abs(values - theirs).max()) <= tolerance("harmony.max_abs")
 
 
-def test_a_computed_batch_column_and_a_later_step(samples: _kyto.Atlas) -> None:
+def test_a_computed_batch_column_and_a_later_step(samples: _cytoplex.Atlas) -> None:
     computed = samples.with_cells(donor=cell_column("sample") == "s1d1")
     plan = computed.harmony_integrate("donor", seed=0, into="harmony")
     values = plan.embedding("harmony").to_numpy()
@@ -191,15 +191,15 @@ def test_a_computed_batch_column_and_a_later_step(samples: _kyto.Atlas) -> None:
     assert labels.n_unique() > 1
 
 
-def test_explain_and_plan_json_show_the_node(samples: _kyto.Atlas) -> None:
+def test_explain_and_plan_json_show_the_node(samples: _cytoplex.Atlas) -> None:
     plan = samples.harmony_integrate("sample", seed=3, theta=1.5, n_clusters=20)
     first = str(plan).splitlines()[0]
     assert first.startswith('HARMONY "X_pca" by "sample" -> "X_pca_harmony"')
     assert "n_clusters=20 theta=1.5" in first and "seed=3" in first
-    assert str(kyto.from_json(plan.to_json())) == str(plan)
+    assert str(cytoplex.from_json(plan.to_json())) == str(plan)
 
 
-def test_arguments_are_coded(samples: _kyto.Atlas) -> None:
+def test_arguments_are_coded(samples: _cytoplex.Atlas) -> None:
     for arguments, message in [
         ({"n_clusters": 0}, "n_clusters"),
         ({"n_clusters": 17042}, "n_clusters"),
@@ -216,21 +216,21 @@ def test_arguments_are_coded(samples: _kyto.Atlas) -> None:
         ({"into": "X_pca_loadings"}, "gene embedding"),
     ]:
         arguments = {"seed": 0, **arguments}
-        with pytest.raises(kyto.errors.PlanError, match=message) as raised:
+        with pytest.raises(cytoplex.errors.PlanError, match=message) as raised:
             samples.harmony_integrate("sample", **arguments)  # pyright: ignore[reportArgumentType]
-        assert raised.value.code == "KY-E215", arguments
-    with pytest.raises(kyto.errors.MissingMemberError) as missing:
+        assert raised.value.code == "CP-E215", arguments
+    with pytest.raises(cytoplex.errors.MissingMemberError) as missing:
         samples.harmony_integrate("sample", "X_umap", seed=0)
-    assert missing.value.code == "KY-E109"
-    with pytest.raises(kyto.errors.KytoError) as unknown:
+    assert missing.value.code == "CP-E109"
+    with pytest.raises(cytoplex.errors.CytoplexError) as unknown:
         samples.harmony_integrate("donor", seed=0)
     assert "donor" in str(unknown.value)
     taken = samples.harmony_integrate("sample", seed=0)
-    with pytest.raises(kyto.errors.PlanError) as default_taken:
+    with pytest.raises(cytoplex.errors.PlanError) as default_taken:
         taken.harmony_integrate("sample", seed=1)
-    assert default_taken.value.code == "KY-E220"
+    assert default_taken.value.code == "CP-E220"
     # Known only when the plan runs: too few cells for the default cluster count.
     few = samples.take_cells(samples.cell_ids().to_list()[:10])
-    with pytest.raises(kyto.errors.PlanError, match="n_clusters") as small:
+    with pytest.raises(cytoplex.errors.PlanError, match="n_clusters") as small:
         few.harmony_integrate("sample", seed=0).embedding("X_pca_harmony").to_numpy()
-    assert small.value.code == "KY-E215"
+    assert small.value.code == "CP-E215"

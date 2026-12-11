@@ -31,7 +31,7 @@ LICENCE_FILES = ("LICENSE-APACHE", "LICENSE-MIT")
 def workspace_version(cargo_toml: str) -> str:
     """Return ``[workspace.package] version`` from a ``Cargo.toml`` text.
 
-    A regex, not ``tomllib``: ``tomllib`` needs Python 3.11 and kyto supports 3.10.
+    A regex, not ``tomllib``: ``tomllib`` needs Python 3.11 and cytoplex supports 3.10.
 
     Parameters
     ----------
@@ -128,7 +128,9 @@ def main(argv: list[str] | None = None) -> int:
     int
         0 if the version can be released, 1 otherwise.
     """
-    parser = argparse.ArgumentParser(description=(__doc__ or "kyto").splitlines()[0])
+    parser = argparse.ArgumentParser(
+        description=(__doc__ or "cytoplex").splitlines()[0]
+    )
     parser.add_argument("--tag", help="the pushed tag, for example v0.1.0")
     arguments = parser.parse_args(argv)
     version = workspace_version((ROOT / "Cargo.toml").read_text(encoding="utf-8"))

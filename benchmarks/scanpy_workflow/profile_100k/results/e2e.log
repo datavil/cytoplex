@@ -1,5 +1,5 @@
-waiting for /Volumes/ZKT7/LIFE/dev/datavil/kyto-bench.lock ...
-round 0 kyto_10t: wall 11.742 s, cpu 82.074 s, load 2.4->4.1, top Microsoft Edge (12%)
+waiting for /Volumes/ZKT7/LIFE/dev/datavil/cytoplex-bench.lock ...
+round 0 cytoplex_10t: wall 11.742 s, cpu 82.074 s, load 2.4->4.1, top Microsoft Edge (12%)
 qc_filter 1.219 3969
 normalize_log1p 1.935 4311
 hvg 1.638 5696
@@ -9,7 +9,7 @@ leiden 1.546 6001
 umap 28.562 6001
 write 0.27 6001
 round 0 scanpy_10t: wall 55.503 s, cpu 56.688 s, load 4.1->3.6, top Finder (6%)
-round 0 kyto_1t: wall 29.642 s, cpu 28.662 s, load 3.6->3.1, top WindowServer (6%)
+round 0 cytoplex_1t: wall 29.642 s, cpu 28.662 s, load 3.6->3.1, top WindowServer (6%)
 qc_filter 0.815 5046
 normalize_log1p 1.51 5116
 hvg 1.767 6308
@@ -28,7 +28,7 @@ leiden 1.557 6781
 umap 28.065 6781
 write 0.273 6781
 round 1 scanpy_10t: wall 51.932 s, cpu 54.574 s, load 2.6->2.3, top Finder (10%)
-round 1 kyto_1t: wall 29.557 s, cpu 28.611 s, load 2.3->2.1, top mds (6%)
+round 1 cytoplex_1t: wall 29.557 s, cpu 28.611 s, load 2.3->2.1, top mds (6%)
 qc_filter 0.836 5046
 normalize_log1p 1.479 5117
 hvg 1.702 6500
@@ -38,8 +38,8 @@ leiden 1.551 6500
 umap 28.051 6500
 write 0.285 6500
 round 1 scanpy_1t: wall 53.713 s, cpu 53.154 s, load 2.1->2.3, top mds (5%)
-round 1 kyto_10t: wall 11.342 s, cpu 82.249 s, load 2.3->2.9, top mds (5%)
-round 2 kyto_1t: wall 29.193 s, cpu 28.727 s, load 2.9->2.6, top Finder (3%)
+round 1 cytoplex_10t: wall 11.342 s, cpu 82.249 s, load 2.3->2.9, top mds (5%)
+round 2 cytoplex_1t: wall 29.193 s, cpu 28.727 s, load 2.9->2.6, top Finder (3%)
 qc_filter 0.823 5046
 normalize_log1p 1.493 5117
 hvg 1.699 6499
@@ -49,7 +49,7 @@ leiden 1.548 6781
 umap 28.207 6781
 write 0.256 6781
 round 2 scanpy_1t: wall 54.167 s, cpu 53.456 s, load 2.6->2.3, top Finder (5%)
-round 2 kyto_10t: wall 11.425 s, cpu 82.338 s, load 2.3->3.4, top mds (7%)
+round 2 cytoplex_10t: wall 11.425 s, cpu 82.338 s, load 2.3->3.4, top mds (7%)
 qc_filter 0.836 5045
 normalize_log1p 1.415 5117
 hvg 1.488 6500
@@ -68,7 +68,7 @@ leiden 1.529 6331
 umap 28.263 6331
 write 0.34 6331
 round 3 scanpy_1t: wall 54.299 s, cpu 53.577 s, load 2.7->2.3, top mds (7%)
-round 3 kyto_10t: wall 11.325 s, cpu 82.191 s, load 2.3->3.5, top Finder (2%)
+round 3 cytoplex_10t: wall 11.325 s, cpu 82.191 s, load 2.3->3.5, top Finder (2%)
 qc_filter 0.832 5046
 normalize_log1p 1.426 5117
 hvg 1.522 6445
@@ -78,8 +78,8 @@ leiden 1.56 6598
 umap 28.411 6598
 write 0.324 6598
 round 3 scanpy_10t: wall 52.670 s, cpu 55.278 s, load 3.5->2.7, top Finder (2%)
-round 3 kyto_1t: wall 29.648 s, cpu 28.723 s, load 2.7->2.4, top mds (7%)
-round 4 kyto_10t: wall 10.968 s, cpu 82.379 s, load 2.4->3.0, top mds (5%)
+round 3 cytoplex_1t: wall 29.648 s, cpu 28.723 s, load 2.7->2.4, top mds (7%)
+round 4 cytoplex_10t: wall 10.968 s, cpu 82.379 s, load 2.4->3.0, top mds (5%)
 qc_filter 0.83 5046
 normalize_log1p 1.413 5118
 hvg 1.552 6365
@@ -89,7 +89,7 @@ leiden 1.561 6508
 umap 28.501 6508
 write 0.265 6508
 round 4 scanpy_10t: wall 52.739 s, cpu 55.323 s, load 3.0->2.8, top mds (5%)
-round 4 kyto_1t: wall 29.723 s, cpu 28.771 s, load 2.8->2.6, top mds (7%)
+round 4 cytoplex_1t: wall 29.723 s, cpu 28.771 s, load 2.8->2.6, top mds (7%)
 qc_filter 0.826 5046
 normalize_log1p 1.488 5117
 hvg 1.795 6406

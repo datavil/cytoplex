@@ -1,0 +1,173 @@
+//! Stores of an older `format_version` still read (format.md §11, task 10.4).
+//!
+//! `tests/fixtures/stores/format_0_1/store.cpx` was written by cytoplex's 0.1 writer
+//! (`514becb`, `uint32` `indices`) from `source.h5ad` beside it, with 64-cell by 16-gene
+//! tiles and 32-entry inner chunks, so it has many tiles and chunks. The same source
+//! converted today gives a 0.2 store (`uint16` `indices`). Both must give the same
+//! schema, tables and blocks, for every selection, and the old store must keep its
+//! version (reading never upgrades it).
+
+// A test crate: helpers outside `#[test]` fns may unwrap too (clippy.toml allows it in tests).
+#![allow(clippy::unwrap_used)]
+
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use cytoplex_store::{
+    AxisSelection, ConvertOptions, FORMAT_VERSION, FORMAT_VERSION_0_1, LayerReader,
+    LayerWriteOptions, SelectedBlock, TableAxis, TileGrid, Tiling, check_format_version, convert,
+    read_atlas_schema, read_table,
+};
+use serde_json::Value;
+use zarrs::filesystem::FilesystemStore;
+
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/stores/format_0_1")
+}
+
+fn indices_dtype(store: &Path, layer: &str) -> String {
+    let path = store.join(format!("layers/{layer}/indices/zarr.json"));
+    let metadata: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    metadata["data_type"].as_str().unwrap().to_owned()
+}
+
+fn blocks(
+    store: &Path,
+    layer: &str,
+    cells: &AxisSelection,
+    genes: &AxisSelection,
+) -> Vec<SelectedBlock> {
+    let schema = read_atlas_schema(store).unwrap();
+    let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling).unwrap();
+    let storage = Arc::new(FilesystemStore::new(store).unwrap());
+    let reader = LayerReader::open(storage, "store", layer, grid).unwrap();
+    reader
+        .cell_blocks(cells, genes, NonZeroUsize::new(3).unwrap())
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn a_format_0_1_store_reads_as_its_source_converted_today() {
+    let old = fixture().join("store.cpx");
+    let storage = FilesystemStore::new(&old).unwrap();
+    assert_eq!(
+        check_format_version(&storage, "old").unwrap(),
+        FORMAT_VERSION_0_1
+    );
+    let new_dir = tempfile::tempdir().unwrap();
+    let new = new_dir.path().join("store.cpx");
+    let options = ConvertOptions {
+        tiling: Tiling {
+            cell_block_size: 64,
+            gene_block_size: 16,
+        },
+        layer_options: LayerWriteOptions {
+            nnz_chunk_size: 32,
+            nnz_shard_size: 512,
+            zstd_level: 3,
+        },
+        ..ConvertOptions::default()
+    };
+    convert(&fixture().join("source.h5ad"), &new, &options).unwrap();
+    let new_storage = FilesystemStore::new(&new).unwrap();
+    assert_eq!(
+        check_format_version(&new_storage, "new").unwrap(),
+        FORMAT_VERSION
+    );
+
+    assert_eq!(
+        read_atlas_schema(&old).unwrap(),
+        read_atlas_schema(&new).unwrap()
+    );
+    for axis in [TableAxis::Cells, TableAxis::Genes] {
+        assert!(
+            read_table(&old, axis)
+                .unwrap()
+                .equals_missing(&read_table(&new, axis).unwrap())
+        );
+    }
+    let n_cells = read_atlas_schema(&old).unwrap().n_cells;
+    let selections = [
+        (AxisSelection::All, AxisSelection::All),
+        (
+            AxisSelection::All,
+            AxisSelection::Indices(vec![0, 15, 16, 31, 39]),
+        ),
+        (AxisSelection::Range(50..200), AxisSelection::Range(10..30)),
+        (
+            AxisSelection::Indices(vec![0, 63, 64, n_cells - 1]),
+            AxisSelection::All,
+        ),
+    ];
+    for layer in ["counts", "umi"] {
+        assert_eq!(indices_dtype(&old, layer), "uint32", "{layer}");
+        assert_eq!(indices_dtype(&new, layer), "uint16", "{layer}");
+        for (cells, genes) in &selections {
+            let (before, after) = (
+                blocks(&old, layer, cells, genes),
+                blocks(&new, layer, cells, genes),
+            );
+            assert!(!before.is_empty());
+            assert_eq!(before, after, "{layer} {cells:?} {genes:?}");
+        }
+    }
+    // Reading never upgrades a store (format.md §11).
+    assert_eq!(
+        check_format_version(&storage, "old").unwrap(),
+        FORMAT_VERSION_0_1
+    );
+}
+
+/// `read_layer` checks the root's version too: a 0.1 store's `uint32` indices read, and
+/// `uint16` indices under a 0.1 root are refused (format.md §4.2).
+#[test]
+fn read_layer_follows_the_root_version() {
+    let old = fixture().join("store.cpx");
+    let schema = read_atlas_schema(&old).unwrap();
+    let values: cytoplex_store::CsrMatrix<u32> =
+        cytoplex_store::read_layer(&old, "umi", schema.n_cells, schema.n_genes, schema.tiling)
+            .unwrap();
+    assert!(!values.indices.is_empty());
+
+    let dir = tempfile::tempdir().unwrap();
+    let tiling = Tiling {
+        cell_block_size: 2,
+        gene_block_size: 2,
+    };
+    let matrix = cytoplex_store::CsrMatrix {
+        n_cells: 2,
+        n_genes: 3,
+        indptr: vec![0, 2, 3],
+        indices: vec![0, 2, 1],
+        data: vec![1.0_f32, 2.0, 3.0],
+    };
+    cytoplex_store::write_layer(
+        dir.path(),
+        "x",
+        &matrix,
+        tiling,
+        &LayerWriteOptions::default(),
+    )
+    .unwrap();
+    let read = || cytoplex_store::read_layer::<f32>(dir.path(), "x", 2, 3, tiling);
+    assert_eq!(read().unwrap(), matrix);
+    let root = |version: &str| {
+        std::fs::write(
+            dir.path().join("zarr.json"),
+            format!(
+                r#"{{"zarr_format":3,"node_type":"group","attributes":{{"cytoplex":{{"format_version":"{version}"}}}}}}"#
+            ),
+        )
+        .unwrap();
+    };
+    root(FORMAT_VERSION);
+    assert_eq!(read().unwrap(), matrix);
+    root(FORMAT_VERSION_0_1);
+    let Err(error) = read() else {
+        panic!("uint16 indices under a 0.1 root must be refused")
+    };
+    assert_eq!(error.code(), "CP-E107");
+}

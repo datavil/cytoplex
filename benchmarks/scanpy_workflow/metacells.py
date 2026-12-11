@@ -1,14 +1,14 @@
 """Task 6.16 on the 50k data: e-means metacells against Lloyd's k-means, and timings.
 
-Runs the workflow up to a 50-component PCA on a kyto store (``run_kyto.py``'s steps),
-holds it with ``collect``, then for k = n/50 and n/200 groups the cells with kyto's
+Runs the workflow up to a 50-component PCA on a cytoplex store (``run_cytoplex.py``'s steps),
+holds it with ``collect``, then for k = n/50 and n/200 groups the cells with cytoplex's
 ``metacells`` (3 epochs) and with scikit-learn's ``KMeans`` (Lloyd, 25 iterations,
 random init) over the same seeds. Prints, as JSON lines, each side's mean training MSE
-and median seconds, and checks that kyto's labels and centroids are bit-identical at
+and median seconds, and checks that cytoplex's labels and centroids are bit-identical at
 1, 4 and all threads. Not part of the gate (minutes on 50k cells); the numbers go in
 performance.md.
 
-    uv run python metacells.py store.kyto [--seeds 10] [--threads 10]
+    uv run python metacells.py store.cpx [--seeds 10] [--threads 10]
 """
 
 import argparse
@@ -19,18 +19,18 @@ import time
 from pathlib import Path
 from typing import Any
 
-import kyto as ky
+import cytoplex as cp
 import numpy as np
-from kyto import _kyto, cell_column, gene_column, qc
+from cytoplex import _cytoplex, cell_column, gene_column, qc
 from numpy.typing import NDArray
 from threadpoolctl import threadpool_limits  # pyright: ignore[reportMissingTypeStubs]
 
 
-def preprocessed(store: Path) -> _kyto.Atlas:
-    """QC, normalize, log1p, HVG and a 50-component PCA, as ``run_kyto.py``."""
+def preprocessed(store: Path) -> _cytoplex.Atlas:
+    """QC, normalize, log1p, HVG and a 50-component PCA, as ``run_cytoplex.py``."""
     mito = gene_column("symbol").str.starts_with("MT-")
     return (
-        ky.scan(store)
+        cp.scan(store)
         .with_default_layer("counts")
         .with_cells(
             n_genes_by_counts=qc.genes_detected(),
@@ -55,14 +55,14 @@ def mse(points: NDArray[np.float64], labels: NDArray[np.int64]) -> float:
     return float(((points - centroids[labels]) ** 2).sum() / len(points))
 
 
-def labels_of(atlas: _kyto.Atlas, threads: int) -> NDArray[np.int64]:
+def labels_of(atlas: _cytoplex.Atlas, threads: int) -> NDArray[np.int64]:
     values = atlas.pull(cell_column("metacells"), threads=threads).to_numpy()
     return np.array([int(value) for value in values], dtype=np.int64)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="e-means metacells against Lloyd's k-means on a kyto store"
+        description="e-means metacells against Lloyd's k-means on a cytoplex store"
     )
     parser.add_argument("store", type=Path)
     parser.add_argument("--seeds", type=int, default=10)

@@ -81,7 +81,7 @@ def gene_and_cell_frames(n_cells: int, n_genes: int) -> tuple[Any, Any]:
     symbols = [
         f"MT-G{index}" if index < 13 else f"GENE{index}" for index in range(n_genes)
     ]
-    # No obs/var column may repeat the index name, or ky.convert raises KY-E121.
+    # No obs/var column may repeat the index name, or cp.convert raises CP-E121.
     gene_frame = pl.DataFrame({"symbol": symbols}).to_pandas()
     gene_frame.index = [f"ENSG{index:08d}" for index in range(n_genes)]
     cell_frame = pd.DataFrame(index=[f"cell{index}" for index in range(n_cells)])

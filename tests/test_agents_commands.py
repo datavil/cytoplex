@@ -42,7 +42,7 @@ def test_lists_the_real_agents_md_block() -> None:
     assert result.returncode == 0, result.stderr
     commands = result.stdout.splitlines()
     # 1.7: one sync, the extension rebuilt through cargo's incremental build.
-    assert commands[0].startswith("uv sync --reinstall-package kyto ")
+    assert commands[0].startswith("uv sync --reinstall-package cytoplex ")
     assert sum(command.startswith("uv sync") for command in commands) == 1
     assert any("scripts/rust_tests.py --workspace" in command for command in commands)
     assert any(command.startswith("uv run pytest ") for command in commands)
@@ -197,7 +197,7 @@ def test_nextest_runs_the_doctests_through_cargo_test() -> None:
 
 def test_the_gpu_features_are_linted_while_their_tests_build() -> None:
     commands = _run_script("--list").stdout.splitlines()
-    gpu = [command for command in commands if "-p kyto-gpu" in command]
+    gpu = [command for command in commands if "-p cytoplex-gpu" in command]
     assert len(gpu) == 1, gpu
     assert "RUSTC_WORKSPACE_WRAPPER=clippy-driver" in gpu[0]
     assert "CLIPPY_ARGS=-D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__" in gpu[0]

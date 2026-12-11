@@ -1,21 +1,21 @@
 # Feature gaps against the single-cell best practices book
 
-Dec 1, 2026. Research only: what kyto lacks compared with the methods that
+Dec 1, 2026. Research only: what cytoplex lacks compared with the methods that
 [Single-cell best practices](https://www.sc-best-practices.org/) (Heumos et al.)
 recommends or demonstrates. Every row links the book page it comes from. Wording is
 ours; the book is summarized, not quoted.
 
-**Status** uses kyto's own documents (`llms.txt`, `_kyto.pyi`, `docs/`, both plan
+**Status** uses cytoplex's own documents (`llms.txt`, `_cytoplex.pyi`, `docs/`, both plan
 files, `deviations.md`) as of commit `514becb`:
 
-- **present**: a kyto API does it (named in the cell);
-- **partial**: kyto does part of it, or does it only through a hand-off (6.11's
+- **present**: a cytoplex API does it (named in the cell);
+- **partial**: cytoplex does part of it, or does it only through a hand-off (6.11's
   `to_anndata` / `with_embedding` interop), or the user must write it by hand;
 - **planned**: an open plan task covers it (none of the gaps below has one: the open
   tasks are all speed, GPU or release work);
-- **missing**: nothing in kyto.
+- **missing**: nothing in cytoplex.
 
-**Significance /10** is how much kyto's users (people moving from scanpy or Seurat, and
+**Significance /10** is how much cytoplex's users (people moving from scanpy or Seurat, and
 atlas-scale analyses on a laptop) would miss it: 9-10 core and in most analyses, 6-8
 common, 3-5 niche or specialist, 1-2 rare.
 
@@ -27,8 +27,8 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | # | feature | status | sig. | suggested plan task |
 | --- | --- | --- | --- | --- |
 | 1 | Pseudobulk differential expression (PyDESeq2 / edgeR on sample x cell-type sums) | partial (`aggregate(by, how="sum")`, one `by` column, no GLM) | 9 | **6.20 Pseudobulk DE.** `aggregate` over several `by` columns (sample x cell type) with a cell count per group and edgeR-style `filter_by_expr`; then either a native negative-binomial GLM with Wald tests (DESeq2 method, parity with PyDESeq2) or a documented hand-off to PyDESeq2. The sums stream; the fit is on a small matrix. |
-| 2 | Batch integration of the embedding (Harmony, scVI, scANVI, Scanorama) | Harmony native (6.21: `harmony_integrate`, harmonypy's results); scVI and scANVI through interop (6.11) | 9 | **6.21 Native Harmony** (done). Harmony on a kyto PCA embedding (cells x 50, fits in memory at 1M cells), parity with harmonypy, so the default integration needs no extra package; scVI/scANVI stay interop. |
-| 3 | MAD-based outlier QC (counts, genes, top-20 share, mito) | partial (QC columns via `kyto.qc.*`; thresholds computed by hand in Polars, then `filter`) | 8 | **6.22 Outlier QC.** A cell expression such as `qc.is_outlier(expr, n_mads=5, by="sample")` (median and MAD over cells, per sample), plus `pct_counts_in_top_N_genes` (deviations.md row "QC outputs not provided"). |
+| 2 | Batch integration of the embedding (Harmony, scVI, scANVI, Scanorama) | Harmony native (6.21: `harmony_integrate`, harmonypy's results); scVI and scANVI through interop (6.11) | 9 | **6.21 Native Harmony** (done). Harmony on a cytoplex PCA embedding (cells x 50, fits in memory at 1M cells), parity with harmonypy, so the default integration needs no extra package; scVI/scANVI stay interop. |
+| 3 | MAD-based outlier QC (counts, genes, top-20 share, mito) | partial (QC columns via `cytoplex.qc.*`; thresholds computed by hand in Polars, then `filter`) | 8 | **6.22 Outlier QC.** A cell expression such as `qc.is_outlier(expr, n_mads=5, by="sample")` (median and MAD over cells, per sample), plus `pct_counts_in_top_N_genes` (deviations.md row "QC outputs not provided"). |
 | 4 | Analytic Pearson residuals (normalization and HVG flavor) | missing (deviations.md lists `pearson_residuals` as not provided) | 7 | **6.23 Pearson residuals.** `normalize_pearson_residuals(theta, clip)` as a lazy per-block map from gene and cell totals (two statistics passes), and `highly_variable_genes(flavor="pearson_residuals")`; parity with `sc.experimental.pp`. |
 | 5 | Deviance-based feature selection (scry) | missing | 7 | **6.24 Deviance gene selection.** `highly_variable_genes(flavor="deviance")` (binomial deviance per gene on counts, optional `batch_key`), parity with scry's `devianceFeatureSelection`. One streamed pass. |
 | 6 | Ambient RNA removal (SoupX) | missing | 7 | **6.25 Ambient RNA.** Import the raw (unfiltered) 10x matrix as a second source, estimate the soup profile from empty droplets, correct counts per cluster (SoupX method), parity with SoupX on a fixture. Soup sum and correction both stream. |
@@ -67,9 +67,9 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 
 ## 2. Native or interop?
 
-kyto's strength is one or two streamed passes over a matrix that need not fit in
+cytoplex's strength is one or two streamed passes over a matrix that need not fit in
 memory, with a small state per gene or per cell. Gaps whose heavy part has that shape
-fit kyto natively, and atlas users gain most from them:
+fit cytoplex natively, and atlas users gain most from them:
 
 - **Fits the streaming design well:** Pearson residuals (gene and cell totals, then a
   per-block map), deviance selection (one pass per gene), outlier QC (medians over a
@@ -86,8 +86,8 @@ fit kyto natively, and atlas users gain most from them:
   model, CellRank, Palantir), and whole other assays with their own file types (ATAC
   fragments in SnapATAC2, immune receptors in scirpy, lineage trees in Cassiopeia,
   SpatialData images). The pseudobulk GLM is small enough to hand to PyDESeq2 once
-  kyto has produced the sums. What these hand-offs need from kyto is MuData export and
-  modalities in the store (row 16 and 25), so a multimodal atlas can leave kyto in one
+  cytoplex has produced the sums. What these hand-offs need from cytoplex is MuData export and
+  modalities in the store (row 16 and 25), so a multimodal atlas can leave cytoplex in one
   piece.
 
 ## 3. Tables by chapter
@@ -97,7 +97,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 ### 3.1 Data, interoperability and GPU
 
-| feature | origin (package) | ecosystem | purpose | kyto status | sig. |
+| feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [AnnData container and `.h5ad` I/O](https://www.sc-best-practices.org/introduction/fundamental-data-structures-and-frameworks) | anndata | Py | annotated matrix with cell and gene tables, read and written as `.h5ad` | present (`convert` from `.h5ad`, 10x, Matrix Market; `sink_h5ad`; `to_anndata`) | 10 |
 | [Backed / out-of-core reads](https://www.sc-best-practices.org/introduction/rapids-singlecell) | anndata, dask | Py | work on data bigger than memory | present (the design: lazy plans over a tiled Zarr store, `memory_limit`) | 9 |
@@ -108,11 +108,11 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 ### 3.2 Raw data and quality control
 
-| feature | origin (package) | ecosystem | purpose | kyto status | sig. |
+| feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
-| [Read-level QC and alignment (FastQC, Cell Ranger, STARsolo, alevin-fry, kallisto-bustools)](https://www.sc-best-practices.org/introduction/raw-data-processing) | various | other | turn FASTQ files into a count matrix | missing (out of scope: kyto starts from the matrix; 10x `.h5` import present) | 2 |
+| [Read-level QC and alignment (FastQC, Cell Ranger, STARsolo, alevin-fry, kallisto-bustools)](https://www.sc-best-practices.org/introduction/raw-data-processing) | various | other | turn FASTQ files into a count matrix | missing (out of scope: cytoplex starts from the matrix; 10x `.h5` import present) | 2 |
 | [Empty droplet detection](https://www.sc-best-practices.org/introduction/raw-data-processing) | DropletUtils (emptyDrops) | R | tell cell barcodes from empty ones | missing | 4 |
-| [Per-cell QC metrics (`calculate_qc_metrics`)](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scanpy | Py | counts, genes, mito/ribo/hb percentages per cell | present (`kyto.qc.total_counts`, `genes_detected`, `percent_counts_in`, with `with_cells`) | 10 |
+| [Per-cell QC metrics (`calculate_qc_metrics`)](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scanpy | Py | counts, genes, mito/ribo/hb percentages per cell | present (`cytoplex.qc.total_counts`, `genes_detected`, `percent_counts_in`, with `with_cells`) | 10 |
 | [Top-20 genes share (`percent_top`)](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scanpy | Py | share of counts in the most expressed genes, an outlier signal | missing (deviations.md "QC outputs not provided") | 5 |
 | [MAD outlier filtering](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scipy (book's own helper) | Py | drop cells several MADs from the median, per QC metric | partial (pull the columns, compute in Polars, `filter`) | 8 |
 | [Gene filter by detected cells](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scanpy (`filter_genes`) | Py | drop genes seen in too few cells | present (`filter(qc.cells_detected() >= n)`, 6.13) | 8 |
@@ -122,7 +122,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 ### 3.3 Normalization, feature selection, dimensionality reduction
 
-| feature | origin (package) | ecosystem | purpose | kyto status | sig. |
+| feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [Shifted logarithm](https://www.sc-best-practices.org/preprocessing-visualization/normalization) | scanpy (`normalize_total`, `log1p`) | Py | depth scaling then log, default for PCA and DE | present (`normalize_total`, `log1p`) | 10 |
 | [scran pooling size factors](https://www.sc-best-practices.org/preprocessing-visualization/normalization) | scran | R | size factors from pooled cells, good for batch work | missing | 6 |
@@ -135,7 +135,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 ### 3.4 Clustering, annotation, integration
 
-| feature | origin (package) | ecosystem | purpose | kyto status | sig. |
+| feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [kNN graph](https://www.sc-best-practices.org/cellular-structure/clustering) | scanpy (`pp.neighbors`) | Py | graph on PCs for clustering and UMAP | present (`neighbors`, exact or approximate) | 10 |
 | [Leiden at several resolutions](https://www.sc-best-practices.org/cellular-structure/clustering) | scanpy, igraph | Py | community detection; keep several resolutions | present (`leiden(resolution=, into=)`) | 10 |
@@ -157,7 +157,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 ### 3.5 Trajectories
 
-| feature | origin (package) | ecosystem | purpose | kyto status | sig. |
+| feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [Diffusion map and DPT](https://www.sc-best-practices.org/trajectories/pseudotemporal) | scanpy (`tl.diffmap`, `tl.dpt`) | Py | pseudotime from diffusion components | missing | 6 |
 | [Palantir](https://www.sc-best-practices.org/trajectories/pseudotemporal) | palantir | Py | pseudotime and fate probabilities; the book's pick | missing (interop) | 4 |
@@ -168,7 +168,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 ### 3.6 Conditions
 
-| feature | origin (package) | ecosystem | purpose | kyto status | sig. |
+| feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [Pseudobulk sums per sample and cell type](https://www.sc-best-practices.org/conditions/differential-gene-expression) | decoupler (`pp.pseudobulk`) | Py | avoid pseudoreplication | partial (`aggregate(by, how="sum")`, one `by` column, no cell counts) | 9 |
 | [Pseudobulk filtering (`filter_by_expr`, `filter_samples`)](https://www.sc-best-practices.org/conditions/differential-gene-expression) | decoupler, edgeR | Py, R | drop low-count samples and genes | missing | 6 |
@@ -178,14 +178,14 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | [Milo](https://www.sc-best-practices.org/conditions/compositional) | pertpy, miloR | Py, R | differential abundance in kNN neighbourhoods | missing | 5 |
 | [GSEA on ranked statistics](https://www.sc-best-practices.org/conditions/gsea-pathway) | decoupler (fgsea method) | Py | enrichment of gene sets in a contrast | missing | 6 |
 | [ULM / AUCell per-cell scores](https://www.sc-best-practices.org/conditions/gsea-pathway) | decoupler | Py | per-cell activity of a gene set | missing | 7 |
-| [PROGENy, MSigDB resources](https://www.sc-best-practices.org/conditions/gsea-pathway) | decoupler (OmniPath) | Py | pathway footprints and gene sets | missing (resource; kyto would take them as a frame) | 5 |
+| [PROGENy, MSigDB resources](https://www.sc-best-practices.org/conditions/gsea-pathway) | decoupler (OmniPath) | Py | pathway footprints and gene sets | missing (resource; cytoplex would take them as a frame) | 5 |
 | [Guide assignment](https://www.sc-best-practices.org/conditions/perturbation-modeling) | pertpy | Py | give each cell its CRISPR guide | missing | 3 |
 | [Mixscape](https://www.sc-best-practices.org/conditions/perturbation-modeling) | pertpy | Py | split perturbed from escaping cells | missing | 4 |
 | [E-distance and E-test](https://www.sc-best-practices.org/conditions/perturbation-modeling) | pertpy | Py | size and test of a perturbation's effect | missing | 4 |
 
 ### 3.7 Mechanisms
 
-| feature | origin (package) | ecosystem | purpose | kyto status | sig. |
+| feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [LIANA consensus, CellPhoneDB](https://www.sc-best-practices.org/mechanisms/cell-cell-communication) | liana | Py | ligand-receptor scores between clusters | partial (`aggregate(how="mean")` gives cluster means; no fractions or scoring) | 5 |
 | [TF activity from CollecTRI (ULM)](https://www.sc-best-practices.org/mechanisms/gene-regulatory-networks) | decoupler | Py | TF activity from its targets' expression | missing (same kernel as 3.6's ULM) | 6 |
@@ -193,7 +193,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 ### 3.8 Spatial
 
-| feature | origin (package) | ecosystem | purpose | kyto status | sig. |
+| feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [SpatialData container](https://www.sc-best-practices.org/spatial/data-structures) | spatialdata | Py | images, shapes, points and tables in Zarr | missing | 3 |
 | [Spatial neighbours graph](https://www.sc-best-practices.org/spatial/neighborhood) | squidpy | Py | graph from coordinates | partial (`with_embedding("spatial", xy)` then `neighbors("spatial")`, kNN only) | 4 |
@@ -205,7 +205,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 ### 3.9 Surface protein (CITE-seq)
 
-| feature | origin (package) | ecosystem | purpose | kyto status | sig. |
+| feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [ADT and RNA in one object](https://www.sc-best-practices.org/surface-protein/quality-control) | muon, mudata | Py | keep protein and RNA side by side | partial (10x import keeps antibody features as genes; no modalities in format v0) | 6 |
 | [Protein QC (proteins detected, MAD per donor)](https://www.sc-best-practices.org/surface-protein/quality-control) | scanpy, muon | Py | drop cells with few proteins | partial (`qc.genes_detected` on a gene subset; MAD by hand) | 4 |
@@ -217,7 +217,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 ### 3.10 Chromatin accessibility (ATAC)
 
-| feature | origin (package) | ecosystem | purpose | kyto status | sig. |
+| feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [Fragment import, TSS enrichment, fragment-size QC](https://www.sc-best-practices.org/chromatin-accessibility/quality-control) | snapatac2 | Py | ATAC QC from the fragment file | missing (interop) | 3 |
 | [Tile matrix and ATAC doublets (scrublet, AMULET)](https://www.sc-best-practices.org/chromatin-accessibility/quality-control) | snapatac2 | Py | counts in 500 bp tiles; doublet removal | missing (a tile matrix converted to `.h5ad` imports and runs `scrublet`) | 3 |
@@ -228,7 +228,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 ### 3.11 Multimodal integration
 
-| feature | origin (package) | ecosystem | purpose | kyto status | sig. |
+| feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [WNN](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | muon (`pp.neighbors`) | Py | one graph weighting each modality per cell | missing | 5 |
 | [totalVI](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | scvi-tools | Py | joint RNA and protein latent space | missing (interop) | 4 |
@@ -240,7 +240,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 ### 3.12 Immune receptors and bulk deconvolution
 
-| feature | origin (package) | ecosystem | purpose | kyto status | sig. |
+| feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [Receptor QC and chain indexing](https://www.sc-best-practices.org/air-repertoire/ir-profiling) | scirpy | Py | load and QC TCR/BCR contigs | missing (interop) | 2 |
 | [Clonotype definition, expansion, diversity](https://www.sc-best-practices.org/air-repertoire/clonotype) | scirpy | Py | group cells by receptor and measure clonality | missing (interop) | 2 |
@@ -259,4 +259,4 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
   were read partly through summaries of their last part. Rows from those parts
   (scIB score weighting, CellMapper's inner calls, some tools named in passing) are the
   least certain.
-- Significance is a judgement for kyto's users, not a measure of the method's merit.
+- Significance is a judgement for cytoplex's users, not a measure of the method's merit.

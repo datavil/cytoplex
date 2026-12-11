@@ -9,7 +9,7 @@
 - **Same draws on macOS.** `std::mt19937` is fixed by the standard, but the
   distributions are not: libc++ (macOS wheels) makes `uniform_real_distribution<float>`
   as `float(u32) / 2^32` and `std::shuffle` from `uniform_int_distribution<ptrdiff_t>`
-  (low `w` bits, rejection). `harmony_random.rs` replays those, so kyto matches
+  (low `w` bits, rejection). `harmony_random.rs` replays those, so cytoplex matches
   harmonypy to float32 rounding on darwin (max abs ~1e-6). Linux wheels (libstdc++)
   shuffle differently: that is another seed, compared by median row error and kNN
   overlap (`harmony.rows_other_draws`, `harmony.knn_other_draws`).
@@ -22,7 +22,7 @@
 - **Seed spread is large.** harmonypy against itself across seeds: median row error
   5e-3 to 2e-2, kNN overlap 0.92 to 0.97; iLISI moves in the second decimal. Do not
   set cross-platform tolerances tighter than that.
-- **Speed (performance.md "Harmony"):** kyto is slower than harmonypy on the same
+- **Speed (performance.md "Harmony"):** cytoplex is slower than harmonypy on the same
   PCA; harmonypy links only libc++ (Armadillo's own kernels, `-O3`). Profiling waits
   for M6. Release wheels are stripped: `sample` shows no symbols, so profile a build
   with symbols.

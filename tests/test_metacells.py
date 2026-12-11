@@ -14,7 +14,7 @@ run by hand; numbers in performance.md):
   commit 1318b27);
 - ``explain()`` shows the node when it is called.
 
-Parity: scanpy has no metacells. kyto replays its own reference, the paper's
+Parity: scanpy has no metacells. cytoplex replays its own reference, the paper's
 algorithm in NumPy (``tests/parity/emeans.py``), bit for bit.
 """
 
@@ -24,10 +24,10 @@ import os
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import numpy as np
 import pytest
-from kyto import _kyto, cell_column, gene_column, qc
+from cytoplex import _cytoplex, cell_column, gene_column, qc
 from metacells_baseline import (
     BASELINE,
     STORE,
@@ -51,11 +51,11 @@ def pbmc3k(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return pbmc3k_store(tmp_path_factory.mktemp("pbmc3k"))
 
 
-def _preprocessed(store: Path) -> _kyto.Atlas:
+def _preprocessed(store: Path) -> _cytoplex.Atlas:
     """scanpy's tutorial steps up to a 50-component PCA."""
     mito = gene_column("symbol").str.starts_with("MT-")
     return (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .with_default_layer("counts")
         .with_cells(
             n_genes_by_counts=qc.genes_detected(),
@@ -73,12 +73,12 @@ def _preprocessed(store: Path) -> _kyto.Atlas:
 
 
 @pytest.fixture(scope="module")
-def with_pca(pbmc3k: Path) -> _kyto.Atlas:
+def with_pca(pbmc3k: Path) -> _cytoplex.Atlas:
     """The preprocessed pbmc3k, run once: a store holding its ``X_pca``."""
     return _preprocessed(pbmc3k).collect()
 
 
-def _labels(atlas: _kyto.Atlas, column: str = "metacells") -> NDArray[np.int64]:
+def _labels(atlas: _cytoplex.Atlas, column: str = "metacells") -> NDArray[np.int64]:
     values = atlas.pull(cell_column(column)).to_numpy()
     return np.array([int(value) for value in values], dtype=np.int64)
 
@@ -108,7 +108,7 @@ def _lloyd_mse(points: NDArray[np.float64], k: int, seed: int) -> float:
 
 @pytest.mark.parametrize("divisor", [50, 200])
 def test_three_epochs_reach_lloyds_error_at_25_iterations(
-    with_pca: _kyto.Atlas, divisor: int
+    with_pca: _cytoplex.Atlas, divisor: int
 ) -> None:
     points = with_pca.embedding("X_pca").to_numpy().astype(np.float64)
     k = len(points) // divisor
@@ -123,7 +123,7 @@ def test_three_epochs_reach_lloyds_error_at_25_iterations(
 
 @pytest.mark.parametrize(("divisor", "seed"), [(50, 0), (200, 0), (50, 7)])
 def test_bit_for_bit_with_the_numpy_reference(
-    with_pca: _kyto.Atlas, divisor: int, seed: int
+    with_pca: _cytoplex.Atlas, divisor: int, seed: int
 ) -> None:
     points = with_pca.embedding("X_pca").to_numpy()
     k = len(points) // divisor
@@ -138,7 +138,7 @@ def test_bit_for_bit_with_the_numpy_reference(
 
 
 def test_a_component_subset_and_more_epochs_match_the_reference(
-    with_pca: _kyto.Atlas,
+    with_pca: _cytoplex.Atlas,
 ) -> None:
     points = with_pca.embedding("X_pca").to_numpy()
     atlas = with_pca.metacells(
@@ -150,7 +150,7 @@ def test_a_component_subset_and_more_epochs_match_the_reference(
 
 
 def test_a_first_step_clamped_to_one_matches_the_reference(
-    with_pca: _kyto.Atlas,
+    with_pca: _cytoplex.Atlas,
 ) -> None:
     # 25 epochs at k = 100: Eq. 6 is above 1, so the first update forgets every
     # cluster's count (gamma = 0) and clusters no cell joined keep their centroid.
@@ -166,7 +166,7 @@ def test_identical_on_one_four_and_all_threads(pbmc3k: Path, tmp_path: Path) -> 
     plan = _preprocessed(pbmc3k).metacells(n_metacells=52, seed=0)
     found: list[dict[str, str]] = []
     for threads in sorted({1, 4, ALL_THREADS}):
-        output = tmp_path / f"{threads}.kyto"
+        output = tmp_path / f"{threads}.cpx"
         plan.sink_zarr(output, threads=threads)
         found.append(checksums(output))
     assert all(sums == found[0] for sums in found)
@@ -175,7 +175,7 @@ def test_identical_on_one_four_and_all_threads(pbmc3k: Path, tmp_path: Path) -> 
 
 def test_a_plan_without_metacells_is_unchanged(pbmc3k: Path, tmp_path: Path) -> None:
     expected = json.loads(BASELINE.read_text())
-    found = snapshot(pbmc3k, tmp_path / "out.kyto")
+    found = snapshot(pbmc3k, tmp_path / "out.cpx")
     assert found["explain"] == expected["explain"]
     assert found["estimate"] == expected["estimate"]
     assert found["checksums"] == expected["checksums"]
@@ -197,11 +197,11 @@ def test_explain_shows_the_node_and_it_reads_its_embedding(pbmc3k: Path) -> None
         for embedding in schema["embeddings"]
     )
     # Round trip through the plan JSON.
-    assert str(kyto.from_json(plan.to_json())) == str(plan)
+    assert str(cytoplex.from_json(plan.to_json())) == str(plan)
 
 
 def test_after_a_cell_filter_only_the_kept_cells_are_grouped(
-    with_pca: _kyto.Atlas,
+    with_pca: _cytoplex.Atlas,
 ) -> None:
     kept = with_pca.filter(cell_column("n_genes_by_counts") >= 1000)
     points = kept.embedding("X_pca").to_numpy()
@@ -209,7 +209,7 @@ def test_after_a_cell_filter_only_the_kept_cells_are_grouped(
     assert np.array_equal(_labels(atlas), emeans(points, 20, 3, 1).labels)
 
 
-def test_arguments_are_coded(pbmc3k: Path, with_pca: _kyto.Atlas) -> None:
+def test_arguments_are_coded(pbmc3k: Path, with_pca: _cytoplex.Atlas) -> None:
     for arguments, message in [
         ({"n_metacells": 0}, "n_metacells"),
         ({"n_metacells": 2639}, "the plan has 2638 cells"),
@@ -225,20 +225,20 @@ def test_arguments_are_coded(pbmc3k: Path, with_pca: _kyto.Atlas) -> None:
             if embedding == "X_pca"
             else with_pca.metacells("X_pca", n_metacells=2, seed=0, into="X")
         )
-        with pytest.raises(kyto.errors.PlanError, match=message) as raised:
+        with pytest.raises(cytoplex.errors.PlanError, match=message) as raised:
             plan.metacells(embedding, seed=0, **arguments)  # pyright: ignore[reportArgumentType]
-        assert raised.value.code == "KY-E215"
-    with pytest.raises(kyto.errors.MissingMemberError) as missing:
+        assert raised.value.code == "CP-E215"
+    with pytest.raises(cytoplex.errors.MissingMemberError) as missing:
         with_pca.metacells("X_umap", n_metacells=5, seed=0)
-    assert missing.value.code == "KY-E109"
+    assert missing.value.code == "CP-E109"
     taken = with_pca.metacells(n_metacells=5, seed=0)
-    with pytest.raises(kyto.errors.PlanError) as default_taken:
+    with pytest.raises(cytoplex.errors.PlanError) as default_taken:
         taken.metacells(n_metacells=5, seed=1)
-    assert default_taken.value.code == "KY-E220"
+    assert default_taken.value.code == "CP-E220"
     # More metacells than the cells a filter leaves: known only when the plan runs.
     filtered = _preprocessed(pbmc3k).filter(cell_column("n_genes_by_counts") >= 2400)
-    with pytest.raises(kyto.errors.PlanError, match="n_metacells") as late:
+    with pytest.raises(cytoplex.errors.PlanError, match="n_metacells") as late:
         filtered.metacells(n_metacells=2000, seed=0).embedding(
             "metacells_centroids"
         ).to_numpy()
-    assert late.value.code == "KY-E215"
+    assert late.value.code == "CP-E215"

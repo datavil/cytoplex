@@ -1,4 +1,4 @@
-"""Task 10.7: scanpy's clustering tutorial, end to end, in kyto.
+"""Task 10.7: scanpy's clustering tutorial, end to end, in cytoplex.
 
 Done when: the notebook runs end to end in the gate, and its results are compared with
 scanpy's run of the tutorial (QC columns and HVG sets equal; PCA variance to 1e-3;
@@ -8,7 +8,7 @@ Leiden adjusted Rand index and UMAP trustworthiness reported).
 tutorial's two samples (fetched into the fixture cache, SHA-256 checked) and must draw
 every plot. scanpy's run of the same tutorial (``clustering_scanpy.py``) is the
 reference: it is computed once per set of reference package versions and cached next
-to the samples, since it does not change between kyto commits. The comparison table is
+to the samples, since it does not change between cytoplex commits. The comparison table is
 printed (``pytest -s``) and the measured values are held to the bounds below.
 Skips the comparison without scanpy.
 """
@@ -60,9 +60,9 @@ REFERENCE_PACKAGES = (
     "igraph",
     "leidenalg",
 )
-# Doublets: kyto's exact search calls 249 to 255 in s1d1 and 181 to 207 in s1d3 over
+# Doublets: cytoplex's exact search calls 249 to 255 in s1d1 and 181 to 207 in s1d3 over
 # seeds 0 to 5, as scanpy's with `use_approx_neighbors=False`; the tutorial's scanpy run
-# (pynndescent) calls 213, of which kyto calls 211. Scores correlate 0.987.
+# (pynndescent) calls 213, of which cytoplex calls 211. Scores correlate 0.987.
 DOUBLET_CALLS = (400, 480)
 # The comparisons with scanpy's run use the parity table (task 10.2,
 # tests/parity/tolerances.toml: `tutorial.*`, each with what was measured).
@@ -84,7 +84,7 @@ def samples() -> dict[str, Path]:
 
 
 @pytest.fixture(scope="module")
-def kyto_run(
+def cytoplex_run(
     samples: dict[str, Path], tmp_path_factory: pytest.TempPathFactory
 ) -> Path:
     """The tutorial's output folder, written by the notebook run as a script."""
@@ -121,51 +121,51 @@ def scanpy_reference(samples: dict[str, Path]) -> Path:
     return path
 
 
-def test_notebook_runs_and_draws_every_plot(kyto_run: Path) -> None:
+def test_notebook_runs_and_draws_every_plot(cytoplex_run: Path) -> None:
     for name in PLOTS:
-        assert (kyto_run / f"{name}.png").stat().st_size > 0, name
-    run = json.loads((kyto_run / "run.json").read_text())
+        assert (cytoplex_run / f"{name}.png").stat().st_size > 0, name
+    run = json.loads((cytoplex_run / "run.json").read_text())
     assert run["total"] > 0
-    result = anndata.read_h5ad(kyto_run / "kyto.h5ad")
+    result = anndata.read_h5ad(cytoplex_run / "cytoplex.h5ad")
     # One plan over every kept gene (task 6.14): PCA on the highly variable genes
     # (`genes=`), the ranking and the plots on all of them.
     assert result.n_vars == len(run["kept_genes"]) > 2000
     assert int(result.var["highly_variable"].sum()) == 2000
     assert {"X_pca", "X_umap"} <= set(result.obsm)
-    ranked = pl.read_parquet(kyto_run / "ranked.parquet")
+    ranked = pl.read_parquet(cytoplex_run / "ranked.parquet")
     assert ranked["gene_id"].n_unique() == result.n_vars
 
 
 def test_matches_scanpys_run(
-    kyto_run: Path, scanpy_reference: Path, samples: dict[str, Path]
+    cytoplex_run: Path, scanpy_reference: Path, samples: dict[str, Path]
 ) -> None:
     from clustering_compare import compare, scanpy_gene_ids, table
 
-    run = json.loads((kyto_run / "run.json").read_text())
+    run = json.loads((cytoplex_run / "run.json").read_text())
     result = compare(
-        anndata.read_h5ad(kyto_run / "kyto.h5ad"),
+        anndata.read_h5ad(cytoplex_run / "cytoplex.h5ad"),
         anndata.read_h5ad(scanpy_reference),
         scanpy_gene_ids(samples["s1d1"]),
         run["kept_genes"],
-        pl.read_parquet(kyto_run / "ranked.parquet"),
+        pl.read_parquet(cytoplex_run / "ranked.parquet"),
     )
     print(table(result))
 
     assert result.same_cells
     assert all(result.qc_counts_equal.values()), result.qc_counts_equal
-    # kyto's Float64 percentages against scanpy's float32: one float32 rounding.
+    # cytoplex's Float64 percentages against scanpy's float32: one float32 rounding.
     qc_percent = tolerance("tutorial.qc_percent")
     assert max(result.qc_percent_error.values()) <= qc_percent, result.qc_percent_error
     assert result.same_genes
-    assert result.hvg_kyto == result.hvg_scanpy == result.hvg_common == 2000
+    assert result.hvg_cytoplex == result.hvg_scanpy == result.hvg_common == 2000
     assert result.pca_variance_error <= tolerance("tutorial.pca_variance")
     for column, (_, _, ari) in result.leiden.items():
         assert ari >= tolerance("tutorial.leiden_ari"), (column, ari)
-    for neighbors, (kyto, scanpy) in result.trustworthiness.items():
+    for neighbors, (cytoplex, scanpy) in result.trustworthiness.items():
         margin = tolerance("tutorial.trustworthiness_margin")
-        assert kyto >= scanpy - margin, (neighbors, kyto, scanpy)
-    kyto_calls, scanpy_calls, both, correlation = result.doublets
-    assert DOUBLET_CALLS[0] <= kyto_calls <= DOUBLET_CALLS[1], result.doublets
+        assert cytoplex >= scanpy - margin, (neighbors, cytoplex, scanpy)
+    cytoplex_calls, scanpy_calls, both, correlation = result.doublets
+    assert DOUBLET_CALLS[0] <= cytoplex_calls <= DOUBLET_CALLS[1], result.doublets
     assert both >= tolerance("tutorial.doublet_shared") * scanpy_calls, result.doublets
     assert correlation >= tolerance("tutorial.doublet_score_correlation"), (
         result.doublets

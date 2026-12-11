@@ -1,18 +1,18 @@
 """Task 3.2: ``Atlas`` is an immutable plan; every method returns a new ``Atlas`` (R2).
 
 Done when: the original plan is unchanged after 10 chained calls. The stores are built
-with ``kyto.convert`` from a tiny Matrix Market directory and opened with
-``kyto._kyto.scan`` (exported as ``kyto.scan`` since task 7.1). Rust tests:
-``crates/kyto-plan/tests/it/plan_chain.rs``.
+with ``cytoplex.convert`` from a tiny Matrix Market directory and opened with
+``cytoplex._cytoplex.scan`` (exported as ``cytoplex.scan`` since task 7.1). Rust tests:
+``crates/cytoplex-plan/tests/it/plan_chain.rs``.
 """
 
 import doctest
 import gzip
 from pathlib import Path
 
-import kyto
+import cytoplex
 import pytest
-from kyto import _kyto
+from cytoplex import _cytoplex
 
 
 def _store(folder: Path, layer: str = "counts") -> Path:
@@ -29,8 +29,8 @@ def _store(folder: Path, layer: str = "counts") -> Path:
             b"ENSG03\tMS4A1\tGene Expression\n"
         )
     )
-    store = folder / "pbmc.kyto"
-    kyto.convert(source, store, layer=layer)
+    store = folder / "pbmc.cpx"
+    cytoplex.convert(source, store, layer=layer)
     return store
 
 
@@ -40,7 +40,7 @@ def store(tmp_path: Path) -> Path:
 
 
 def test_original_unchanged_after_ten_chained_calls(store: Path) -> None:
-    original = _kyto.scan(store)
+    original = _cytoplex.scan(store)
     before = repr(original)
     plans = [original]
     for _ in range(10):
@@ -57,7 +57,7 @@ def test_original_unchanged_after_ten_chained_calls(store: Path) -> None:
 
 
 def test_branches_do_not_affect_each_other(tmp_path: Path) -> None:
-    base = _kyto.scan(_store(tmp_path, layer="raw"))
+    base = _cytoplex.scan(_store(tmp_path, layer="raw"))
     first = base.with_default_layer("raw")
     second = base.with_default_layer("raw")
     assert first is not second and first is not base
@@ -66,15 +66,15 @@ def test_branches_do_not_affect_each_other(tmp_path: Path) -> None:
 
 
 def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     with pytest.raises(AttributeError):
         atlas.plan = None  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
     with pytest.raises(TypeError):
-        _kyto.Atlas()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+        _cytoplex.Atlas()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
     # R4: no indexing, no .X, no obs/var.
     for name in ("__getitem__", "__setitem__", "X", "obs", "var", "__dict__"):
         assert not hasattr(atlas, name), name
-    public = {name for name in dir(_kyto.Atlas) if not name.startswith("_")}
+    public = {name for name in dir(_cytoplex.Atlas) if not name.startswith("_")}
     # The handle accessors (task 3.6, taken early from 7.3) are read-only too; the
     # chain methods and terminals are task 7.2's.
     assert public == {
@@ -137,43 +137,43 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
 
 
 def test_unknown_layer_is_ky_e109(store: Path) -> None:
-    atlas = _kyto.scan(store)
-    with pytest.raises(kyto.MissingMemberError) as raised:
+    atlas = _cytoplex.scan(store)
+    with pytest.raises(cytoplex.MissingMemberError) as raised:
         atlas.with_default_layer("Counts")
-    assert raised.value.code == "KY-E109"
+    assert raised.value.code == "CP-E109"
     assert "'Counts'" in str(raised.value)
     assert str(store) in str(raised.value)
-    assert isinstance(raised.value, kyto.KytoError)
+    assert isinstance(raised.value, cytoplex.CytoplexError)
     assert str(atlas) == f'SCAN "{store}" (2 cells x 3 genes)'
 
 
 def test_scan_of_a_missing_store_is_coded(tmp_path: Path) -> None:
-    with pytest.raises(kyto.CorruptStoreError) as raised:
-        _kyto.scan(tmp_path / "missing.kyto")
-    assert raised.value.code == "KY-E116"
-    assert not (tmp_path / "missing.kyto").exists()
+    with pytest.raises(cytoplex.CorruptStoreError) as raised:
+        _cytoplex.scan(tmp_path / "missing.cpx")
+    assert raised.value.code == "CP-E116"
+    assert not (tmp_path / "missing.cpx").exists()
 
 
 def test_docstring_examples_run(store: Path) -> None:
     parser = doctest.DocTestParser()
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
     for name, docstring in (
-        ("Atlas", _kyto.Atlas.__doc__),
-        ("Atlas.with_default_layer", _kyto.Atlas.with_default_layer.__doc__),
-        ("Atlas.resolve", _kyto.Atlas.resolve.__doc__),
-        ("Atlas.filter", _kyto.Atlas.filter.__doc__),
-        ("Atlas.to_json", _kyto.Atlas.to_json.__doc__),
-        ("Atlas.explain", _kyto.Atlas.explain.__doc__),
-        ("Atlas.estimate", _kyto.Atlas.estimate.__doc__),
+        ("Atlas", _cytoplex.Atlas.__doc__),
+        ("Atlas.with_default_layer", _cytoplex.Atlas.with_default_layer.__doc__),
+        ("Atlas.resolve", _cytoplex.Atlas.resolve.__doc__),
+        ("Atlas.filter", _cytoplex.Atlas.filter.__doc__),
+        ("Atlas.to_json", _cytoplex.Atlas.to_json.__doc__),
+        ("Atlas.explain", _cytoplex.Atlas.explain.__doc__),
+        ("Atlas.estimate", _cytoplex.Atlas.estimate.__doc__),
     ):
         assert docstring is not None
         globs = {
-            "scan": _kyto.scan,
+            "scan": _cytoplex.scan,
             "store": store,
-            "feature": kyto.feature,
-            "gene_column": kyto.gene_column,
-            "from_json": kyto.from_json,
-            "total_counts": kyto.qc.total_counts,
+            "feature": cytoplex.feature,
+            "gene_column": cytoplex.gene_column,
+            "from_json": cytoplex.from_json,
+            "total_counts": cytoplex.qc.total_counts,
         }
         runner.run(parser.get_doctest(docstring, globs, name, None, 0))
     assert runner.failures == 0

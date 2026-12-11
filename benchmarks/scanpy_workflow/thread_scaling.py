@@ -1,9 +1,9 @@
 """Time the workflow's preprocessing and PCA at several thread counts (task 5.13).
 
-Three runs per thread count, from the converted counts store (``run_kyto.py``):
+Three runs per thread count, from the converted counts store (``run_cytoplex.py``):
 
 - ``preprocessing``: QC, filters, ``normalize_total``, ``log1p``, HVG and the HVG filter
-  (``kyto_breakdown.py``'s ``hvg`` prefix), streamed to nowhere (``_execute``): every
+  (``cytoplex_breakdown.py``'s ``hvg`` prefix), streamed to nowhere (``_execute``): every
   pass over the store, nothing written.
 - ``pca_workflow``: the same plan with PCA, to the embedding (``pca`` prefix).
 - ``pca_isolated``: PCA alone on the HVG store ``pca_timing.py`` writes to ``WORK``.
@@ -23,16 +23,16 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import kyto as ky
+import cytoplex as cp
 import numpy as np
 import polars as pl
-from kyto_breakdown import build_prefixes
+from cytoplex_breakdown import build_prefixes
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     import numpy.typing as npt
-    from kyto._kyto import Atlas
+    from cytoplex._cytoplex import Atlas
 
     Output = pl.DataFrame | npt.NDArray[np.float32 | np.float64]
 
@@ -138,7 +138,7 @@ def same_outputs(left: list[Output], right: list[Output]) -> bool:
 def main() -> None:
     """Run every case at every thread count; print JSON lines and the bit checks."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("store", help="the converted counts store (run_kyto.py)")
+    parser.add_argument("store", help="the converted counts store (run_cytoplex.py)")
     parser.add_argument("work", help="the directory holding pca_timing.py's HVG store")
     parser.add_argument("--threads", default="1,4,10")
     parser.add_argument("--repeats", type=int, default=3)
@@ -146,10 +146,10 @@ def main() -> None:
     arguments = parser.parse_args()
     thread_counts = [int(count) for count in arguments.threads.split(",")]
     prefixes = build_prefixes(arguments.store)
-    hvg_store = Path(arguments.work) / "hvg.kyto"
+    hvg_store = Path(arguments.work) / "hvg.cpx"
     if not hvg_store.exists():
         prefixes["hvg"].sink_zarr(str(hvg_store))
-    isolated = ky.scan(str(hvg_store)).pca(
+    isolated = cp.scan(str(hvg_store)).pca(
         layer="log1p", into="X_pca", n_components=50, seed=0
     )
     for case in arguments.cases.split(","):

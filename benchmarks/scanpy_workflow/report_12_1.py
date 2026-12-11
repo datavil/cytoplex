@@ -2,11 +2,11 @@
 
 Usage: ``report_12_1.py RAW``, where ``RAW`` is the folder ``measure_12_1.sh`` wrote
 (``benchmarks/results/12.1`` keeps a copy). Prints Markdown: the time table, the peak
-memory table and the two rankings (share of kyto's workflow time, gap to scanpy).
+memory table and the two rankings (share of cytoplex's workflow time, gap to scanpy).
 
-Cells read ``kyto / scanpy (ratio)``; the ratio is kyto's time over scanpy's, so
-above 1 kyto is slower. At 50k cells kyto's steps come from ``kyto_steps.py`` (plan
-prefixes, median of 3); at 1M from ``run_kyto_timed.py`` (one run, the store's
+Cells read ``cytoplex / scanpy (ratio)``; the ratio is cytoplex's time over scanpy's, so
+above 1 cytoplex is slower. At 50k cells cytoplex's steps come from ``cytoplex_steps.py`` (plan
+prefixes, median of 3); at 1M from ``run_cytoplex_timed.py`` (one run, the store's
 provenance timings), where QC, the filters, ``normalize_total`` and ``log1p`` run
 fused inside the HVG pass and the sink's stream and have no time of their own.
 """
@@ -41,28 +41,30 @@ def number(value: float | None, digits: int = 2) -> str:
     return f"{value:.{digits}f}"
 
 
-def cell(kyto: float | None, scanpy: float | None) -> str:
-    """``kyto / scanpy (ratio)``, or whichever side exists."""
-    if kyto is None and scanpy is None:
+def cell(cytoplex: float | None, scanpy: float | None) -> str:
+    """``cytoplex / scanpy (ratio)``, or whichever side exists."""
+    if cytoplex is None and scanpy is None:
         return "-"
     if scanpy is None:
-        return f"{number(kyto)} / -"
-    if kyto is None:
+        return f"{number(cytoplex)} / -"
+    if cytoplex is None:
         return f"- / {number(scanpy)}"
-    ratio = kyto / scanpy if scanpy else float("inf")
+    ratio = cytoplex / scanpy if scanpy else float("inf")
     mark = "**" if ratio > 1.2 else ""
-    return f"{number(kyto)} / {number(scanpy)} ({mark}{ratio:.2f}x{mark})"
+    return f"{number(cytoplex)} / {number(scanpy)} ({mark}{ratio:.2f}x{mark})"
 
 
 def load_50k(raw: Path) -> dict[str, Any]:
-    """The 50k results by thread count: kyto (cpu exact, approximate, metal), scanpy."""
+    """The 50k results by thread count: cytoplex (cpu exact, approximate, metal), scanpy."""
     suite = json.loads((raw / "suite-50k" / "results.json").read_text())
     threads = suite["workflow"]["50k"]["threads"]
     approximate = {
-        str(r["threads"]): r for r in json_lines(raw / "kyto-50k-approximate.jsonl")
+        str(r["threads"]): r for r in json_lines(raw / "cytoplex-50k-approximate.jsonl")
     }
-    metal = {str(r["threads"]): r for r in json_lines(raw / "kyto-50k-metal.jsonl")}
-    h5ad = {str(r["threads"]): r for r in json_lines(raw / "kyto-50k-sink-h5ad.jsonl")}
+    metal = {str(r["threads"]): r for r in json_lines(raw / "cytoplex-50k-metal.jsonl")}
+    h5ad = {
+        str(r["threads"]): r for r in json_lines(raw / "cytoplex-50k-sink-h5ad.jsonl")
+    }
     extra: dict[tuple[str, str], dict[str, Any]] = {}
     for name in ("read", "rank", "metacells"):
         for record in json_lines(raw / f"extra-50k-{name}.jsonl"):
@@ -78,10 +80,10 @@ def load_50k(raw: Path) -> dict[str, Any]:
 
 
 def load_1m(raw: Path) -> dict[str, Any]:
-    """The 1M results: kyto runs by search and threads, extra steps, scanpy's attempt."""
+    """The 1M results: cytoplex runs by search and threads, extra steps, scanpy's attempt."""
     runs: dict[tuple[str, str], dict[str, Any]] = {}
     for name in ("approximate", "exact", "metal"):
-        for record in json_lines(raw / f"kyto-1m-{name}.jsonl"):
+        for record in json_lines(raw / f"cytoplex-1m-{name}.jsonl"):
             record = record.get("stdout", record)  # the metal run went through guard.py
             if "run" not in record:
                 continue
@@ -90,7 +92,7 @@ def load_1m(raw: Path) -> dict[str, Any]:
                 steps[record["operations"].get(node, "sink")] = seconds
             record["steps"] = steps
             runs[(name, str(record["threads"]))] = record
-    guarded = json_lines(raw / "kyto-1m-metal.jsonl")
+    guarded = json_lines(raw / "cytoplex-1m-metal.jsonl")
     extra: dict[tuple[str, str], dict[str, Any]] = {}
     for name in ("read", "rank", "metacells"):
         for record in json_lines(raw / f"extra-1m-{name}.jsonl"):
@@ -114,8 +116,8 @@ def report(raw: Path) -> str:
     )
     rule = "|---" * (1 + 2 * len(THREADS)) + "|"
 
-    def kyto50(t: str, step: str) -> float | None:
-        return small["threads"][t]["kyto"]["seconds"].get(step)
+    def cytoplex50(t: str, step: str) -> float | None:
+        return small["threads"][t]["cytoplex"]["seconds"].get(step)
 
     def scanpy50(t: str, step: str) -> float | None:
         return small["threads"][t]["scanpy"]["seconds"].get(step)
@@ -138,12 +140,12 @@ def report(raw: Path) -> str:
         scanpy_note = "scanpy: did not finish"
 
     rows: list[tuple[str, list[str]]] = []
-    convert = extra50("kyto_convert", "0")
+    convert = extra50("cytoplex_convert", "0")
     read = extra50("scanpy_read", "0")
-    convert_1m = extra1m("kyto_convert", "0")
+    convert_1m = extra1m("cytoplex_convert", "0")
     rows.append(
         (
-            "read (scanpy) / convert (kyto, once per dataset)",
+            "read (scanpy) / convert (cytoplex, once per dataset)",
             [cell(convert, read)] * 3 + [cell(convert_1m, None)] * 3,
         )
     )
@@ -156,11 +158,11 @@ def report(raw: Path) -> str:
             "highly_variable_genes",
         ),
         ("pca", "PCA", "pca"),
-        ("neighbors", "neighbours, kyto exact", None),
+        ("neighbors", "neighbours, cytoplex exact", None),
         ("leiden", "Leiden", "leiden"),
         ("umap", "UMAP", "umap"),
     ):
-        cells = [cell(kyto50(t, step), scanpy50(t, step)) for t in THREADS]
+        cells = [cell(cytoplex50(t, step), scanpy50(t, step)) for t in THREADS]
         if large_label is None and step == "neighbors":
             cells += [cell(large_step("exact", t, "neighbors"), None) for t in THREADS]
         elif large_label is None:
@@ -173,7 +175,7 @@ def report(raw: Path) -> str:
         if step == "neighbors":
             rows.append(
                 (
-                    "neighbours, kyto approximate (HNSW)",
+                    "neighbours, cytoplex approximate (HNSW)",
                     [
                         cell(
                             small["approximate"][t]["seconds"]["neighbors"],
@@ -191,14 +193,14 @@ def report(raw: Path) -> str:
             )
     rows.append(
         (
-            "write: kyto `sink_zarr` (1M: stream + write) / scanpy `write_h5ad`",
-            [cell(kyto50(t, "write"), scanpy50(t, "write")) for t in THREADS]
+            "write: cytoplex `sink_zarr` (1M: stream + write) / scanpy `write_h5ad`",
+            [cell(cytoplex50(t, "write"), scanpy50(t, "write")) for t in THREADS]
             + [cell(large_step("approximate", t, "sink"), None) for t in THREADS],
         )
     )
     rows.append(
         (
-            "write: kyto `sink_h5ad` / scanpy `write_h5ad`",
+            "write: cytoplex `sink_h5ad` / scanpy `write_h5ad`",
             [
                 cell(small["h5ad"][t]["seconds"]["write"], scanpy50(t, "write"))
                 if t in small["h5ad"]
@@ -214,25 +216,25 @@ def report(raw: Path) -> str:
                 f"rank_genes_groups ({method})",
                 [
                     cell(
-                        extra50(f"kyto_rank:{method}", t),
+                        extra50(f"cytoplex_rank:{method}", t),
                         extra50(f"scanpy_rank:{method}", t),
                     )
                     for t in THREADS
                 ]
-                + [cell(extra1m(f"kyto_rank:{method}", t), None) for t in THREADS],
+                + [cell(extra1m(f"cytoplex_rank:{method}", t), None) for t in THREADS],
             )
         )
     rows.append(
         (
-            "metacells (kyto only, opt-in)",
-            [cell(extra50("kyto_metacells", t), None) for t in THREADS]
-            + [cell(extra1m("kyto_metacells", t), None) for t in THREADS],
+            "metacells (cytoplex only, opt-in)",
+            [cell(extra50("cytoplex_metacells", t), None) for t in THREADS]
+            + [cell(extra1m("cytoplex_metacells", t), None) for t in THREADS],
         )
     )
     rows.append(
         (
-            "**total**, exact (scanpy read through write; kyto the plan to `sink_zarr`)",
-            [cell(kyto50(t, "total"), scanpy50(t, "total")) for t in THREADS]
+            "**total**, exact (scanpy read through write; cytoplex the plan to `sink_zarr`)",
+            [cell(cytoplex50(t, "total"), scanpy50(t, "total")) for t in THREADS]
             + [
                 cell(large["runs"][("exact", t)]["seconds"], None)
                 if ("exact", t) in large["runs"]
@@ -243,11 +245,11 @@ def report(raw: Path) -> str:
     )
     rows.append(
         (
-            "**total**, kyto approximate",
+            "**total**, cytoplex approximate",
             [
                 cell(
                     small["approximate"][t]["cumulative"]["umap"]
-                    + (kyto50(t, "write") or 0.0),
+                    + (cytoplex50(t, "write") or 0.0),
                     scanpy50(t, "total"),
                 )
                 if t in small["approximate"]
@@ -263,7 +265,7 @@ def report(raw: Path) -> str:
         )
     )
     lines += [
-        "Seconds, `kyto / scanpy (kyto/scanpy)`; **bold** where kyto takes more than 1.2x.",
+        "Seconds, `cytoplex / scanpy (cytoplex/scanpy)`; **bold** where cytoplex takes more than 1.2x.",
         "",
     ]
     lines += [header, rule]
@@ -274,7 +276,7 @@ def report(raw: Path) -> str:
     # Metal rows (device="auto"), 50k.
     lines += [
         "",
-        'Metal (`on(device="auto")`: QC, normalize, log1p, PCA and exact neighbours on the GPU), 50k, seconds `kyto Metal / kyto CPU`:',
+        'Metal (`on(device="auto")`: QC, normalize, log1p, PCA and exact neighbours on the GPU), 50k, seconds `cytoplex Metal / cytoplex CPU`:',
         "",
     ]
     lines += ["| Step | 1 thr | 4 thr | 10 thr |", "|---|---|---|---|"]
@@ -291,11 +293,15 @@ def report(raw: Path) -> str:
         cells: list[str] = []
         for t in THREADS:
             metal = small["metal"].get(t, {}).get("seconds", {}).get(step)
-            cells.append(cell(metal, kyto50(t, step)).replace(" / ", " / cpu ", 1))
+            cells.append(cell(metal, cytoplex50(t, step)).replace(" / ", " / cpu ", 1))
         lines.append(f"| {step} | " + " | ".join(cells) + " |")
 
     # Peak memory.
-    lines += ["", "Peak RSS (MB) of the run through each step, `kyto / scanpy`:", ""]
+    lines += [
+        "",
+        "Peak RSS (MB) of the run through each step, `cytoplex / scanpy`:",
+        "",
+    ]
     lines += [
         "| Step | 50k, 1 thr | 50k, 4 thr | 50k, 10 thr | 1M approx, 1 thr | 1M approx, 4 thr | 1M approx, 10 thr |",
         "|---|---|---|---|---|---|---|",
@@ -312,9 +318,9 @@ def report(raw: Path) -> str:
     ):
         cells: list[str] = []
         for t in THREADS:
-            kyto = small["threads"][t]["kyto"]["peak_mb"].get(step)
+            cytoplex = small["threads"][t]["cytoplex"]["peak_mb"].get(step)
             scanpy = small["threads"][t]["scanpy"]["peak_mb"].get(step)
-            cells.append(f"{number(kyto, 0)} / {number(scanpy, 0)}")
+            cells.append(f"{number(cytoplex, 0)} / {number(scanpy, 0)}")
         if step == "write":
             for t in THREADS:
                 run = large["runs"].get(("approximate", t))

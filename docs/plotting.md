@@ -1,6 +1,6 @@
-# Plotting kyto results with cellestial
+# Plotting cytoplex results with cellestial
 
-kyto draws no plots (decided by the user, Nov 13, 2026). Results go to
+cytoplex draws no plots (decided by the user, Nov 13, 2026). Results go to
 [cellestial](https://pypi.org/project/cellestial/), which reads an `anndata.AnnData`.
 `Atlas.to_anndata()` runs a plan and returns its output as one, under scanpy's names:
 
@@ -11,11 +11,11 @@ kyto draws no plots (decided by the user, Nov 13, 2026). Results go to
   plotted by symbol;
 - `Enum` columns (`leiden` labels, `concat`'s `sample`) are categoricals in their
   category order (`"0"`, `"1"`, ..., `"10"` for clusters);
-- `uns` is empty: kyto stores have none (format v0), so plots that read it
+- `uns` is empty: cytoplex stores have none (format v0), so plots that read it
   (`cl.elbow`, `dotplot(markers=True)`) need it filled first.
 
 The `Atlas` itself keeps no `obs`/`var` (R4): the `AnnData` is a copy the caller
-owns. Install the plotting extra with `pip install "kyto[plot]"` (anndata and
+owns. Install the plotting extra with `pip install "cytoplex[plot]"` (anndata and
 cellestial).
 
 The examples below are one per plot of scanpy's
@@ -29,13 +29,13 @@ builds every plot. Each plot is a ggrust plot: `.show()` draws it in a notebook,
 
 ```python
 >>> import cellestial as cl
->>> import kyto as ky
+>>> import cytoplex as cp
 >>> from ggrust import aes
->>> from kyto import cell_column, gene_column, qc
->>> ky.concat(["s1d1.kyto", "s1d3.kyto"], "samples.kyto", keys=["s1d1", "s1d3"])
+>>> from cytoplex import cell_column, gene_column, qc
+>>> cp.concat(["s1d1.cpx", "s1d3.cpx"], "samples.cpx", keys=["s1d1", "s1d3"])
 >>> symbol = gene_column("symbol")
 >>> samples = (
-...     ky.scan("samples.kyto")
+...     cp.scan("samples.cpx")
 ...     .with_default_layer("counts")
 ...     .with_cells(
 ...         n_genes_by_counts=qc.genes_detected(),

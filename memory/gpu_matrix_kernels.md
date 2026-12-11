@@ -3,7 +3,7 @@
 **Works:**
 
 - PCA on a GPU keeps the CPU's structure: only the sparse x dense products move
-  (`kyto-gpu/src/kernels_matrix.rs`, host side `launch_matrix.rs`; kyto-exec
+  (`cytoplex-gpu/src/kernels_matrix.rs`, host side `launch_matrix.rs`; cytoplex-exec
   `pca/gpu.rs`). Basis, Rayleigh-Ritz and variances stay `f64` on the host (genes x l).
 - **R11 with split blocks:** 5.14 cuts a cell block into thread-dependent parts that
   continue one leaf. A GPU partial computed per fold and added in `f64` would change bits
@@ -18,13 +18,13 @@
   (`key / (1 + 2(w+4)u)` Euclidean, `key - 2(w+16)u` cosine) of the farthest candidate
   lies above the `k`-th exact key, else searches that row on the CPU. Ties and
   duplicates just fall back. Cosine needs norms in `[1e-15, 1e15]` (else whole CPU).
-- Placement notes per step: `Placement::On(Device, Agreement)` (`kyto_gpu::Agreement`:
+- Placement notes per step: `Placement::On(Device, Agreement)` (`cytoplex_gpu::Agreement`:
   equal / 1e-6 / 1e-3); approximate neighbours are the operation
   `neighbors(search=approximate)`, which no GPU has.
 
 **Gotchas:**
 
-- kyto-plan's `devices.rs` tests used `pca` as "the step without a kernel": now `scale`.
+- cytoplex-plan's `devices.rs` tests used `pca` as "the step without a kernel": now `scale`.
 - A cloned target's debug HDF5 rebuild needs cmake from `.venv` (`uv sync` first).
 - Explain's logical plan also prints the node name: match the optimized line by
   `[device=`.

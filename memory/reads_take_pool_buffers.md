@@ -11,7 +11,7 @@ took from it. The pool keeps up to `(window + 1) x (layers + operators)` blocks'
 so each window parked about `window` read blocks' buffers in it until the cap or the
 pass's end, while the next window's reads allocated new ones.
 
-**Fix:** `kyto_store::BlockBuffers` (implemented by `CellBlockPool`) and
+**Fix:** `cytoplex_store::BlockBuffers` (implemented by `CellBlockPool`) and
 `CellBlocks::with_buffers`: `Windows::open` gives the pool to every reader, so a block's
 buffers circulate (read, operators, consumer, pool, next read). Peak QC through PCA
 1,174 to about 650 MB; no pass grows after its first window; slightly faster (fewer

@@ -7,7 +7,7 @@
 `layer=None` to `chain_layer`, so every matrix step (and `rank_genes_groups`) follows
 the chain; expressions (`feature`, `pull`, QC leaves) still read the *default* layer.
 Default output names come from `ChainStep::default_into` through
-`Plan::into_or_default`, called by the thin kyto-py methods before the builder: the
+`Plan::into_or_default`, called by the thin cytoplex-py methods before the builder: the
 node stores the full name, so the plan JSON of a bare chain equals the explicit one
 and `from_json` replays it without the defaults (R6, R7 as written: user, Nov 22, 2026).
 
@@ -15,7 +15,7 @@ and `from_json` replays it without the defaults (R6, R7 as written: user, Nov 22
 `Option` at the Python boundary. A new step that writes a layer gets the chain for
 free through `writes_layer`; a new step with a default name needs a `ChainStep` arm.
 A default name the plan already has (ignoring case; `pca` also its `_loadings`) is
-`KY-E220`; an explicit `into=` still replaces. `into_or_default` checks `KY-E216`
+`CP-E220`; an explicit `into=` still replaces. `into_or_default` checks `CP-E216`
 (sink) first, so a closed plan reports the sink, not a clash.
 
 **Gotcha:** `collect()` returns a plan over a temporary store with the default layer

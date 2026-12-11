@@ -1,7 +1,7 @@
 """Task 7.2 Done when: the README pipeline runs end to end on a fixture.
 
 Runs the ``python`` block of ``README.md`` as written, in a folder holding the pbmc3k
-fixture as ``pbmc3k.kyto`` (converted from the fixture's ``.h5ad``), then checks what
+fixture as ``pbmc3k.cpx`` (converted from the fixture's ``.h5ad``), then checks what
 it wrote against scanpy's run of the same steps: the kept cells, the highly variable
 genes, and the ``log1p`` layer. Skips where anndata or scanpy has no wheels.
 """
@@ -12,11 +12,11 @@ import re
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import numpy as np
 import polars as pl
 import pytest
-from kyto import _kyto
+from cytoplex import _cytoplex
 from parity import tolerance
 
 # anndata and scanpy ship without complete type information.
@@ -59,7 +59,7 @@ def test_readme_pipeline_runs_and_matches_scanpy(
 
     source = tmp_path / "pbmc3k.h5ad"
     to_anndata(load_fixture("pbmc3k")).write_h5ad(source)
-    kyto.convert(source, tmp_path / "pbmc3k.kyto", layer="counts")
+    cytoplex.convert(source, tmp_path / "pbmc3k.cpx", layer="counts")
     output = io.StringIO()
     namespace: dict[str, object] = {}
     monkeypatch.chdir(tmp_path)
@@ -78,8 +78,8 @@ def test_readme_pipeline_runs_and_matches_scanpy(
     hvg = expected[:, expected.var["highly_variable"]]
     # Read what the pipeline wrote through the 2.7 export.
     written = tmp_path / "written.h5ad"
-    _kyto.sink_h5ad(
-        str(tmp_path / "pbmc3k_hvg.kyto"),
+    _cytoplex.sink_h5ad(
+        str(tmp_path / "pbmc3k_hvg.cpx"),
         str(written),
         x_layer="log1p",
         overwrite=False,

@@ -4,7 +4,7 @@
 (`Source::Qc { layer, metric }`), not a plan node: it resolves at plan build (layer
 named, gene set checked, R6), goes into `with_cells`/`filter_cells` like any numeric
 expression, round-trips through plan JSON (`ExprEntry::Qc`, gene set as a nested
-`ExprJson`), and is computed per block by `kyto_algo::CellQc::evaluate`, so it follows
+`ExprJson`), and is computed per block by `cytoplex_algo::CellQc::evaluate`, so it follows
 whatever rows and genes the stream carries (never stale). The gene set is a
 metadata-only `GeneExpr` evaluated with Polars on `genes.parquet` when the run starts.
 
@@ -17,5 +17,5 @@ values zeroed, so each value keeps its lane and a set of every gene equals
 `total_counts` bit for bit. Percent is `in / total * 100` as scanpy (0/0 = NaN).
 
 **Not wired:** nothing in the executor evaluates expressions yet (`with_cells` is
-`KY-E601`, 5.2 Open (1)); the 6.1 parity test (`crates/kyto-algo/tests/it/qc_parity.rs`)
+`CP-E601`, 5.2 Open (1)); the 6.1 parity test (`crates/cytoplex-algo/tests/it/qc_parity.rs`)
 streams the layer and calls `CellQc` itself.

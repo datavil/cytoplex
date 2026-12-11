@@ -397,7 +397,7 @@ wheels = [
 
 [[package]]
 name = "cellestial"
-version = "0.62.1"
+version = "1.0.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anndata", version = "0.12.19", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -411,9 +411,9 @@ dependencies = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3d/71/72aa81a148b12ebcadac45e1abf3510e46faad2a5d86a24598c273d51afd/cellestial-0.62.1.tar.gz", hash = "sha256:bbd6987c9f221ff0a3f80a5e4972e0ca95da1101464cdd0b65ef8bb09f136f23", size = 134008, upload-time = "2026-11-09T05:54:47.942Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6f/66/f29239c27e7b6bcbca9fbc4808b32c674756bf1a72087828b8c3d657267c/cellestial-1.0.2.tar.gz", hash = "sha256:bed186825afcd85b389206dc79f929f4b821ac124b55424d224313855d135b0f", size = 157942, upload-time = "2026-12-04T05:53:36.548Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/99/08/122d2e80fc558a6905c72010e8975c263c8ba9ccca3a26076210a8a7e609/cellestial-0.62.1-py3-none-any.whl", hash = "sha256:4faa27202307a878273b3fadf40e9a867d39a97dccc441b5e9ec19dd5caedba9", size = 190678, upload-time = "2026-11-09T05:54:46.177Z" },
+    { url = "https://files.pythonhosted.org/packages/22/43/d315616e2a696ac584a9791959ea94e93fe58a372eceb50cc138ff261a25/cellestial-1.0.2-py3-none-any.whl", hash = "sha256:3ce5f7646676d1a7f4b81d81893c7f78a09357b2fdc971224fea4e69133e1b7f", size = 218442, upload-time = "2026-12-04T05:53:35.067Z" },
 ]
 
 [[package]]
@@ -1179,19 +1179,19 @@ http = [
 
 [[package]]
 name = "ggrust"
-version = "0.8.2"
+version = "1.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "polars", version = "2.1.0", source = { registry = "https://pypi.org/simple" }, extra = ["pyarrow"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/00/90/91b52983453395a3a8bc7842be0e38aeff1cae384e721640bcc5f445268e/ggrust-0.8.2.tar.gz", hash = "sha256:af9194a5019a25f0d8fd6b8d42c7cb13898e189d9500b0f1cd628bec437e1fe3", size = 2880902, upload-time = "2026-11-14T05:55:04.769Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3e/e4/b04d5c3aaf9098b56985e630eabb21d1c7a4fb4d528a4e28a684cdf57f1d/ggrust-1.3.0.tar.gz", hash = "sha256:4562c4da793853eb4bfdcc0fdb3f59d7473ffb60b5a7e5e2b081d6248be00f62", size = 3104840, upload-time = "2026-12-05T19:21:25.687Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/15/6a/3a6dc0fef13d5d4c9a91e3c76ad6033b3304f13ba9cd4cf07fc3472d7867/ggrust-0.8.2-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:3023365f1d2aa8161210b74ae769e771bdfc29c58008c65d58213ec0ee066728", size = 9327336, upload-time = "2026-11-14T05:54:52.44Z" },
-    { url = "https://files.pythonhosted.org/packages/fe/2e/b0855cf94e343f20b72107e6ab3f91c9a1b75c162baebb3534ef9402a40d/ggrust-0.8.2-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:3a6eca5539afb2207052c23e0221452c7fe2ed173477524f69de1d9201c1517e", size = 8879003, upload-time = "2026-11-14T05:54:54.634Z" },
-    { url = "https://files.pythonhosted.org/packages/cf/40/9292a59d456dd3e3a05860c77d4f5b3ec75eb2ba2f9803f9510782bef989/ggrust-0.8.2-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:a7c94d54eadb32327566fe7ef57c543cbe716c7110e4ce7bac4775810c84e0d9", size = 9246690, upload-time = "2026-11-14T05:54:56.55Z" },
-    { url = "https://files.pythonhosted.org/packages/f9/3e/2bd112ff8ce69e990f8df4fdcc0087d937ca3a1b7c2d79ca37e13277e010/ggrust-0.8.2-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:13815bb22ebf42bbb42d250b87d5b62330c619e56e7231af72ed94c498ff1b82", size = 9678801, upload-time = "2026-11-14T05:54:58.8Z" },
-    { url = "https://files.pythonhosted.org/packages/97/20/11a7c15fbd28072f0008574f148595473abda2f81d526d31f1694c88226d/ggrust-0.8.2-cp311-abi3-win_amd64.whl", hash = "sha256:6cb9334e273f93c061d81c7b032ccbd3062cb6b50866bd442c6301d999c90e91", size = 9709317, upload-time = "2026-11-14T05:55:00.734Z" },
-    { url = "https://files.pythonhosted.org/packages/82/9f/4fba1d861ad3b94ca3cd1c54c686faa2e8ba1262361834763cf1b4b821da/ggrust-0.8.2-cp311-abi3-win_arm64.whl", hash = "sha256:3d86a6b98d45dce93f27cd4ac08d9e612fd51831944bb98e3b95a034bdcf6607", size = 8942778, upload-time = "2026-11-14T05:55:02.882Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/b3/9f9df137cd3c3c0a1dd6021e6408726bb22c754f661f092ef6c7f0d7ed09/ggrust-1.3.0-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:6adb95e39d97e84f3ccb49ed94cde8cc6f5d206581b93fcc4d123260c97f4267", size = 9814521, upload-time = "2026-12-05T19:21:10.378Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/7d/0dcd2e9989392dbd50584087f536d635cb00c9b133ee062e470644a449ee/ggrust-1.3.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:7662e297259da1872a7e66b1b9e3ae0c669dd6b46f9a7e220210ea321a44b244", size = 9302265, upload-time = "2026-12-05T19:21:12.632Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/2e/f211e1660bd0e39d236e62211693922859193057ef44831f4a5311760b52/ggrust-1.3.0-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:c17718d65613dfb7886c67eb98ad028ca6f2118c40a35a1d6dcc7ab078a2c1ff", size = 9680850, upload-time = "2026-12-05T19:21:15.442Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/50/fb6e7c60497c029cff4407be25bf70aec2939140574da027ea4304e57ea1/ggrust-1.3.0-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:78e8b788195114cf7d392e9f67bd36947c6a47ab660c5fb70b593ea489465ece", size = 10134853, upload-time = "2026-12-05T19:21:18.29Z" },
+    { url = "https://files.pythonhosted.org/packages/92/e0/c1b9f1f86f8635e1dbcc25bb23564cae93ccd4527a6e917f05c39f5417a7/ggrust-1.3.0-cp311-abi3-win_amd64.whl", hash = "sha256:78cc27a70f45fd713d796895c41b41286ab52dceca874a912657b09553a11ba7", size = 10185773, upload-time = "2026-12-05T19:21:21.027Z" },
+    { url = "https://files.pythonhosted.org/packages/59/74/96067d0036da7c612e897846541332c209cbb98423420c42a728c40b3b21/ggrust-1.3.0-cp311-abi3-win_arm64.whl", hash = "sha256:c8d1b0d6d5c7973ac88406b48eccfc048acd0c6ea4dca04dff4b1f908dd7bc40", size = 9362138, upload-time = "2026-12-05T19:21:23.533Z" },
 ]
 
 [[package]]
@@ -1909,7 +1909,7 @@ wheels = [
 ]
 
 [[package]]
-name = "kyto"
+name = "cytoplex"
 source = { editable = "." }
 dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -1931,14 +1931,14 @@ plot = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "anndata", version = "0.13.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))" },
-    { name = "cellestial", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))" },
+    { name = "anndata", version = "0.13.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')" },
+    { name = "cellestial", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')" },
     { name = "cmake" },
-    { name = "decoupler", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))" },
-    { name = "harmonypy", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))" },
+    { name = "decoupler", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')" },
+    { name = "harmonypy", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')" },
     { name = "hypothesis", version = "6.168.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "hypothesis", version = "6.170.17", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "leidenalg", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))" },
+    { name = "leidenalg", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')" },
     { name = "maturin" },
     { name = "mkdocs" },
     { name = "mkdocs-material", version = "9.7.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -1952,13 +1952,13 @@ dev = [
     { name = "polars", version = "2.1.0", source = { registry = "https://pypi.org/simple" }, extra = ["pyarrow"], marker = "python_full_version >= '3.11'" },
     { name = "pre-commit", version = "4.6.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pre-commit", version = "4.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "pydeseq2", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))" },
+    { name = "pydeseq2", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')" },
     { name = "pyright", extra = ["nodejs"] },
     { name = "pytest" },
     { name = "ruff" },
-    { name = "scanpy", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))" },
-    { name = "scikit-image", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))" },
-    { name = "scikit-misc", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))" },
+    { name = "scanpy", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')" },
+    { name = "scikit-image", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')" },
+    { name = "scikit-misc", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')" },
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -1967,14 +1967,14 @@ dev = [
     { name = "scipy-stubs", version = "1.18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 interop = [
-    { name = "harmonypy", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))" },
-    { name = "scvi-tools", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))" },
+    { name = "harmonypy", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')" },
+    { name = "scvi-tools", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "anndata", marker = "python_full_version >= '3.11' and extra == 'plot'", specifier = ">=0.12.19" },
-    { name = "cellestial", marker = "python_full_version >= '3.11' and extra == 'plot'", specifier = ">=0.62.1" },
+    { name = "cellestial", marker = "python_full_version >= '3.11' and extra == 'plot'", specifier = ">=1.0.1" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "polars", specifier = ">=1.34" },
     { name = "scipy", specifier = ">=1.15" },
@@ -1983,13 +1983,13 @@ provides-extras = ["plot"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "anndata", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))", specifier = ">=0.12.19" },
-    { name = "cellestial", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))", specifier = ">=0.62.1" },
+    { name = "anndata", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=0.12.19" },
+    { name = "cellestial", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=1.0.1" },
     { name = "cmake", specifier = ">=3.31" },
-    { name = "decoupler", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))", specifier = ">=2.0" },
-    { name = "harmonypy", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))", specifier = ">=2.1" },
+    { name = "decoupler", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=2.0" },
+    { name = "harmonypy", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=2.1" },
     { name = "hypothesis", specifier = ">=6.100" },
-    { name = "leidenalg", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))", specifier = ">=0.10" },
+    { name = "leidenalg", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=0.10" },
     { name = "maturin", specifier = ">=1.9.4,<2" },
     { name = "mkdocs", specifier = ">=1.6.1" },
     { name = "mkdocs-material", specifier = ">=9.6" },
@@ -1997,19 +1997,19 @@ dev = [
     { name = "numpy", specifier = ">=2.2" },
     { name = "polars", specifier = ">=1.34" },
     { name = "pre-commit", specifier = ">=4.6.2" },
-    { name = "pydeseq2", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))", specifier = ">=0.5" },
+    { name = "pydeseq2", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=0.5" },
     { name = "pyright", extras = ["nodejs"], specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.17.4" },
-    { name = "scanpy", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))", specifier = ">=1.12.5" },
-    { name = "scikit-image", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))", specifier = ">=0.25" },
-    { name = "scikit-misc", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))", specifier = ">=0.5" },
+    { name = "scanpy", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=1.12.5" },
+    { name = "scikit-image", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=0.25" },
+    { name = "scikit-misc", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=0.5" },
     { name = "scipy", specifier = ">=1.15" },
     { name = "scipy-stubs", specifier = ">=1.15" },
 ]
 interop = [
-    { name = "harmonypy", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))", specifier = ">=0.0.10" },
-    { name = "scvi-tools", marker = "python_full_version >= '3.12' and ((platform_machine != 'ARM64' and platform_machine != 'x86_64') or (platform_machine == 'ARM64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32'))", specifier = ">=1.3" },
+    { name = "harmonypy", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=0.0.10" },
+    { name = "scvi-tools", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=1.3" },
 ]
 
 [[package]]

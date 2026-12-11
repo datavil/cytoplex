@@ -1,8 +1,8 @@
 # Timing the full workflow against scanpy (task 10.8)
 
 **Works:**
-- kyto per step: each plan prefix in a **fresh process**, streamed to nowhere (`_execute`),
-  median of 3, steps as differences (`kyto_steps.py`). Runs repeat within 1%, and the fresh
+- cytoplex per step: each plan prefix in a **fresh process**, streamed to nowhere (`_execute`),
+  median of 3, steps as differences (`cytoplex_steps.py`). Runs repeat within 1%, and the fresh
   process gives each prefix its own peak RSS. The `write` step is `sink_zarr` of the full plan
   minus the UMAP prefix. On 10 threads the sink overlaps compute, so `write` is near 0 there.
 - scanpy warm: run the workflow in the same process on more than **4,096** cells first

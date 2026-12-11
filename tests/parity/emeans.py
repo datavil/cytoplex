@@ -1,6 +1,6 @@
-"""e-means (Bessa et al., arXiv 2611.09501) in NumPy: kyto's reference for ``metacells``.
+"""e-means (Bessa et al., arXiv 2611.09501) in NumPy: cytoplex's reference for ``metacells``.
 
-The paper's Algorithm 1, written to replay kyto's Rust implementation step for step
+The paper's Algorithm 1, written to replay cytoplex's Rust implementation step for step
 (task 6.16): the same SplitMix64 draws for the initial cells, the shuffles and the
 revival donors, float64 throughout, and distances and sums added in the same order, so
 the two agree bit for bit on the fixtures. ``fast=True`` computes distances with one
@@ -9,13 +9,13 @@ sweep of task 6.16 used it.
 
 The batch size and first step are the paper's Eq. 7 and 6 (``paper_batch_size``,
 ``paper_first_step``), kept after task 6.16 measured them on single-cell PCA. Where
-kyto departs from the paper (deviations.md, "metacells"): each epoch's last batch
+cytoplex departs from the paper (deviations.md, "metacells"): each epoch's last batch
 takes the remainder; a cluster is revived below the lower of 10% of the mean count
 and two cells' worth (``revival_fraction``); after the last epoch every cell is
 assigned once more to the nearest final centroid and the centroids become their
 members' means (``final_assignment``).
 
-It is not used by kyto itself.
+It is not used by cytoplex itself.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def _mix(value: int) -> int:
 
 
 class Draws:
-    """A seeded SplitMix64 stream, as kyto-exec's ``Draws`` (integer arithmetic only)."""
+    """A seeded SplitMix64 stream, as cytoplex-exec's ``Draws`` (integer arithmetic only)."""
 
     def __init__(self, seed: int, purpose: int) -> None:
         self.state = _mix(seed ^ _mix((purpose + GOLDEN) & MASK))
@@ -199,9 +199,9 @@ def emeans(
         The first step size (``1 - gamma``), the cosine schedule's peak (default
         ``paper_first_step``).
     fast : bool, default=False
-        Distances by a matrix product (not kyto's bits).
+        Distances by a matrix product (not cytoplex's bits).
     final_assignment : bool, default=True
-        Assign every cell once more after the last epoch (kyto); ``False`` keeps the
+        Assign every cell once more after the last epoch (cytoplex); ``False`` keeps the
         last epoch's assignments, as the paper.
 
     Returns

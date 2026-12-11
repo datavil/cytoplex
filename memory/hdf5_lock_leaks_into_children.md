@@ -3,7 +3,7 @@
 **Symptom (Nov 2026, after the per-crate test binaries of `4f13b25`):** random gate
 failures `H5Fopen(): unable to lock file, errno = 35, 'Resource temporarily
 unavailable'` when a test reopens an `.h5ad` that `sink_h5ad` just wrote
-(kyto-store `export_h5ad`, kyto-exec `filter_qc_parity`, `embeddings_graphs`). Each
+(cytoplex-store `export_h5ad`, cytoplex-exec `filter_qc_parity`, `embeddings_graphs`). Each
 test passed alone.
 
 **Cause:** HDF5's sec2 driver opens files without `O_CLOEXEC` and `flock`s them
@@ -21,7 +21,7 @@ calls with a global lock, so threading itself was never the problem.
 `file_locking(false)` on its file access list: it has a random name only the writer
 opens, so the lock guarded nothing, and without it there is nothing to inherit.
 Library users hit the same error (a host that spawns a subprocess while
-`sink_h5ad` runs), so the fix is in kyto, not the harness, and not a global
+`sink_h5ad` runs), so the fix is in cytoplex, not the harness, and not a global
 `HDF5_USE_FILE_LOCKING=FALSE`. Regression test:
 `export_h5ad::a_child_started_during_the_write_does_not_lock_the_output` (spawns
 `sleep` children while writing; fails at once without the fix).

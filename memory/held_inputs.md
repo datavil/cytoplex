@@ -7,7 +7,7 @@ pass over the held blocks with the streamed path's leaves: one leaf per run of
 consecutive blocks of one store cell block (all blocks for a `sequential` pass), the
 leaves pushed into `BlockOrderTree` in block order. Those are the blocks
 `reduce_blocks` would fold, in the same order, so the bits match the streamed path on
-any thread count and block split (`kyto-exec/src/held_input.rs`). Fold the cell blocks
+any thread count and block split (`cytoplex-exec/src/held_input.rs`). Fold the cell blocks
 in chunks of the pool's thread count, not all at once, or every leaf (PCA: `n_genes x
 (l x 8 + 16)`) is alive together.
 

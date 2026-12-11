@@ -2,14 +2,14 @@
 
 Each fixture (synthetic, with one ``obs``/``var`` column of every encoding anndata writes
 and two extra layers; pbmc3k) is written by anndata, converted to a store
-(``kyto.convert``, 2.6), exported with the private ``kyto._kyto.sink_h5ad`` and read
+(``cytoplex.convert``, 2.6), exported with the private ``cytoplex._cytoplex.sink_h5ad`` and read
 back by anndata. The export must equal what anndata reads from the source file: same
 shape, index, columns and values; differences are exactly the rows of
 ``deviations.md`` (layer dtypes ``float32``/``uint32``, dense layers as CSR, numeric
 categoricals as plain columns). Skips where anndata has no wheels.
 
 What it does not: test the public surface, ``Atlas.sink_h5ad`` (the plan terminal the
-user decided on, Nov 7, 2026; added by 7.3, tested in ``tests/test_terminals.py``). Rust tests: ``crates/kyto-store/tests/export_h5ad.rs``.
+user decided on, Nov 7, 2026; added by 7.3, tested in ``tests/test_terminals.py``). Rust tests: ``crates/cytoplex-store/tests/export_h5ad.rs``.
 """
 
 # pandas, scipy and anndata ship without complete type information; strict pyright
@@ -20,11 +20,11 @@ user decided on, Nov 7, 2026; added by 7.3, tested in ``tests/test_terminals.py`
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import numpy as np
 import pytest
+from cytoplex import _cytoplex
 from fixtures.registry import FIXTURE_NAMES, FixtureName, load_fixture
-from kyto import _kyto
 
 anndata = pytest.importorskip("anndata")
 pd = pytest.importorskip("pandas")
@@ -80,10 +80,10 @@ def test_export_equals_source_fixture(tmp_path: Path, name: FixtureName) -> None
     source_path = tmp_path / "source.h5ad"
     _source(name).write_h5ad(source_path)
     source: Any = anndata.read_h5ad(source_path)
-    store = tmp_path / "store.kyto"
-    kyto.convert(source_path, store)
+    store = tmp_path / "store.cpx"
+    cytoplex.convert(source_path, store)
     target = tmp_path / "export.h5ad"
-    _kyto.sink_h5ad(str(store), str(target), x_layer="counts", overwrite=False)
+    _cytoplex.sink_h5ad(str(store), str(target), x_layer="counts", overwrite=False)
     exported: Any = anndata.read_h5ad(target)
 
     assert exported.shape == source.shape
@@ -107,26 +107,26 @@ def test_export_equals_source_fixture(tmp_path: Path, name: FixtureName) -> None
 def test_errors_are_coded(tmp_path: Path) -> None:
     source_path = tmp_path / "source.h5ad"
     _source("synthetic").write_h5ad(source_path)
-    store = tmp_path / "store.kyto"
-    kyto.convert(source_path, store)
+    store = tmp_path / "store.cpx"
+    cytoplex.convert(source_path, store)
     target = tmp_path / "export.h5ad"
 
-    with pytest.raises(kyto.MissingMemberError) as missing:
-        _kyto.sink_h5ad(str(store), str(target), x_layer="count", overwrite=False)
-    assert missing.value.code == "KY-E109"
+    with pytest.raises(cytoplex.MissingMemberError) as missing:
+        _cytoplex.sink_h5ad(str(store), str(target), x_layer="count", overwrite=False)
+    assert missing.value.code == "CP-E109"
     assert not target.exists()
 
-    _kyto.sink_h5ad(str(store), str(target), x_layer=None, overwrite=False)
-    with pytest.raises(kyto.StoreInputError) as exists:
-        _kyto.sink_h5ad(str(store), str(target), x_layer=None, overwrite=False)
-    assert exists.value.code == "KY-E123"
+    _cytoplex.sink_h5ad(str(store), str(target), x_layer=None, overwrite=False)
+    with pytest.raises(cytoplex.StoreInputError) as exists:
+        _cytoplex.sink_h5ad(str(store), str(target), x_layer=None, overwrite=False)
+    assert exists.value.code == "CP-E123"
     assert "overwrite=True" in str(exists.value)
-    _kyto.sink_h5ad(str(store), str(target), x_layer="counts", overwrite=True)
+    _cytoplex.sink_h5ad(str(store), str(target), x_layer="counts", overwrite=True)
     exported: Any = anndata.read_h5ad(target)
     assert exported.X is not None
 
-    with pytest.raises(kyto.CorruptStoreError) as not_a_store:
-        _kyto.sink_h5ad(
+    with pytest.raises(cytoplex.CorruptStoreError) as not_a_store:
+        _cytoplex.sink_h5ad(
             str(tmp_path), str(tmp_path / "x.h5ad"), x_layer=None, overwrite=False
         )
-    assert not_a_store.value.code == "KY-E116"
+    assert not_a_store.value.code == "CP-E116"

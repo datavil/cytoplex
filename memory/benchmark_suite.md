@@ -1,14 +1,14 @@
 # The benchmark suite (task 10.3)
 
 **Works:**
-- One driver, `benchmarks/suite/suite.py`, over 10.8's scripts (`kyto_steps.py`,
+- One driver, `benchmarks/suite/suite.py`, over 10.8's scripts (`cytoplex_steps.py`,
   `run_scanpy.py`), each in fresh processes; it only collects their JSON. New methodology
   goes into those scripts, not into the driver, so 10.8's table and the suite never drift.
-- The regression check compares **kyto's numbers only**, and only against a baseline from
+- The regression check compares **cytoplex's numbers only**, and only against a baseline from
   the same platform, CPU model and core count (`baseline-<platform>.json`). Two limits at
-  once (ratio and absolute): kyto's per-step times are prefix differences, so a short step
+  once (ratio and absolute): cytoplex's per-step times are prefix differences, so a short step
   can be noise around zero or even negative; a ratio alone would flag it.
-- The gate runs `--smoke` only (500 cells, kyto, 1 thread, 1 repeat, no kernels, about
+- The gate runs `--smoke` only (500 cells, cytoplex, 1 thread, 1 repeat, no kernels, about
   15 s). Data under `.cache/benchmarks`, output under `target/benchmarks`, both ignored,
   so the gate's clean-tree check holds.
 - rapids-singlecell is probed in a subprocess (`import rapids_singlecell, cupy` and a CUDA

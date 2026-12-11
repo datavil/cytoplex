@@ -1,0 +1,3918 @@
+//! The Python `Atlas`: an immutable lazy plan (task 3.2), and the private `scan` that
+//! builds one.
+//!
+//! Does: wrap an `Arc<cytoplex_plan::Plan>` in a frozen pyclass whose every method returns a
+//! new `Atlas` (R2); resolve an expression's names against the plan (task 3.5); build
+//! the root plan from a store's `schema.json` and the `gene_id` column of its gene table;
+//! hand out the read-only handles (task 3.6; the accessors are 7.3's, taken early);
+//! the chain methods (task 7.2: filters, selections, columns, the algorithms of 6.x, and
+//! the terminals `collect` and `sink_zarr`, and `sink_h5ad`, task 7.3); write the
+//! plan JSON (`to_json`) and read it back (`from_json`, task 4.3); run the plan to
+//! nowhere (`_execute`, task 5.7's private hook: GIL, progress, cancel).
+//! Does not: read the matrix outside the terminals (R1); hold any state besides the plan
+//! and the temporary store a `collect()` wrote (R7); expose `__getitem__`, `.X`, `obs` or
+//! `var` (R4). `scan` is exported as `cytoplex.scan` (7.1).
+
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use cytoplex_algo::{Deseq2, FilterByExpression, RankGenesGroups};
+use cytoplex_core::{CellExpr, GeneIds};
+use cytoplex_error::CytoplexError;
+use cytoplex_plan::{
+    AggregateHow, ChainStep, Cluster, ClusterMethod, DeviceRequest, Explain, HarmonyIntegrate,
+    Metacells, Neighbors, PhysicalOptions, Plan, Scrublet, Umap,
+};
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyString, PyTuple};
+use pyo3::{IntoPyObjectExt, PyAny};
+use pyo3_stub_gen::derive::*;
+
+use crate::errors::to_py_err;
+use crate::expr::{PyCellExpr, PyGeneExpr};
+use crate::feature_access::{self, RunArgs};
+use crate::handles::{PyEmbedding, PyGraph, PyMatrix, PyModality, PyTable};
+use crate::run::run_plan;
+use crate::{chain, deseq2, handoff, rank_genes, terminal};
+
+/// A lazy, immutable plan over a cytoplex store.
+///
+/// An ``Atlas`` records what to compute; it reads no matrix data. Every method returns
+/// a new ``Atlas`` and leaves the one it was called on unchanged (R2), so an ``Atlas``
+/// can be shared and reused freely. Plans built from one another share their common
+/// part; nothing is copied.
+///
+/// Examples
+/// --------
+/// >>> atlas = scan(store)
+/// >>> counts = atlas.with_default_layer("counts")
+/// >>> print(atlas)
+/// SCAN "..." (2 cells x 3 genes)
+/// >>> atlas
+/// <Atlas plan: 1 node · cells: 2 · genes: 3 · layers: counts>
+#[gen_stub_pyclass(module = "cytoplex._cytoplex")]
+#[pyclass(frozen, module = "cytoplex", name = "Atlas")]
+pub struct Atlas {
+    plan: Arc<Plan>,
+    /// The temporary store a `collect()` wrote and this plan scans: deleted when the
+    /// last `Atlas` holding it is dropped. `None` for any other plan.
+    collected: Option<Arc<tempfile::TempDir>>,
+}
+
+impl Atlas {
+    /// A new `Atlas` with `plan`, built on this one (it keeps the collected store
+    /// alive), or the plan's error as a Python exception.
+    fn derive(&self, py: Python<'_>, plan: Result<Arc<Plan>, CytoplexError>) -> PyResult<Self> {
+        plan.map(|plan| Self {
+            plan,
+            collected: self.collected.clone(),
+        })
+        .map_err(|error| to_py_err(py, &error))
+    }
+
+    /// `leiden` and `louvain`: one clustering node.
+    fn cluster(
+        &self,
+        py: Python<'_>,
+        method: ClusterMethod,
+        graph: &str,
+        resolution: Option<&Bound<'_, PyAny>>,
+        seed: &Bound<'_, PyAny>,
+        into: Option<&str>,
+    ) -> PyResult<Self> {
+        let name = method.name();
+        let step = match method {
+            ClusterMethod::Leiden => ChainStep::Leiden,
+            ClusterMethod::Louvain => ChainStep::Louvain,
+        };
+        let into =
+            (self.plan.into_or_default(step, into)).map_err(|error| to_py_err(py, &error))?;
+        let parameters = Cluster {
+            method,
+            graph: graph.to_owned(),
+            resolution: chain::optional_float(py, name, "resolution", resolution)?.unwrap_or(1.0),
+            seed: chain::integer(py, name, "seed", seed, 0)?,
+            into,
+        };
+        self.derive(py, self.plan.cluster(parameters))
+    }
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl Atlas {
+    /// Set the layer that short gene names refer to.
+    ///
+    /// Parameters
+    /// ----------
+    /// layer : str
+    ///     Name of a layer of the store, as stored (case-sensitive).
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// MissingMemberError
+    ///     ``CP-E109``: the store has no layer named ``layer``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store)
+    /// >>> print(atlas.with_default_layer("counts"))
+    /// WITH_DEFAULT_LAYER "counts"
+    /// SCAN "..." (2 cells x 3 genes)
+    fn with_default_layer(&self, py: Python<'_>, layer: &str) -> PyResult<Self> {
+        self.derive(py, self.plan.with_default_layer(layer))
+    }
+
+    /// Resolve the names in an expression against this plan (R6).
+    ///
+    /// Every ``feature(...)`` name becomes the one column, gene or embedding component
+    /// it names; every gene or cell read without a ``layer`` gets the plan's default
+    /// layer; every column, gene, layer and embedding name is checked against the
+    /// store's schema and gene IDs as read when the plan was built; every column gets
+    /// its dtype from the schema, and the operations on it are checked again. The
+    /// result names everything in full, so it keeps its meaning whatever is added to
+    /// the store or the plan later. Full names are ``meta:<column>``,
+    /// ``<layer>:<gene_id>`` and ``<embedding>:<component>``; a name that matches more
+    /// than one feature is an error, never a guess.
+    ///
+    /// Parameters
+    /// ----------
+    /// expression : CellExpr or GeneExpr
+    ///     The expression to resolve.
+    ///
+    /// Returns
+    /// -------
+    /// CellExpr or GeneExpr
+    ///     A new expression of the same axis; ``expression`` is unchanged. Nothing is
+    ///     read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// ResolutionError
+    ///     ``CP-E201``: a ``feature(...)`` name matches more than one feature.
+    ///     ``CP-E210``: a name matches nothing, or a cell ID is empty.
+    ///     ``CP-E211``: a gene or cell is read from the default layer, and the plan has
+    ///     none.
+    /// MissingMemberError
+    ///     ``CP-E109``: a layer or embedding is not in the store.
+    /// ExpressionError
+    ///     ``CP-E205``: a column's stored dtype does not fit an operation on it.
+    /// RemovedFeatureError
+    ///     ``CP-E203``: a gene read names a gene removed earlier in the plan.
+    /// StaleColumnError
+    ///     ``CP-E301``: a stored derived cell column (its ``schema.json`` entry records
+    ///     ``lineage``) is read after a gene ``filter``; read
+    ///     ``cell_column(name).recompute()`` instead.
+    /// LineageError
+    ///     ``CP-E302``: a ``.recompute()`` names a column that records no lineage.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).with_default_layer("counts")
+    /// >>> atlas.resolve(feature("ENSG01") > 1)
+    /// gene_expression('ENSG01', layer='counts') > 1
+    /// >>> atlas.resolve(feature("meta:cell_id").str.starts_with("AAA"))
+    /// cell_column('cell_id').str.starts_with('AAA')
+    #[pyo3(signature = (expression, /))]
+    #[gen_stub(override_return_type(type_repr = "GeneExpr[_D]", imports = ()))]
+    fn resolve(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "GeneExpr[_D]", imports = ()))] expression: &Bound<
+            '_,
+            PyAny,
+        >,
+    ) -> PyResult<Py<PyAny>> {
+        if let Ok(expression) = expression.cast::<PyCellExpr>() {
+            let resolved = self
+                .plan
+                .resolve(expression.get().core())
+                .map_err(|error| to_py_err(py, &error))?;
+            return PyCellExpr::from_core(resolved).into_py_any(py);
+        }
+        if let Ok(expression) = expression.cast::<PyGeneExpr>() {
+            let resolved = self
+                .plan
+                .resolve(expression.get().core())
+                .map_err(|error| to_py_err(py, &error))?;
+            return PyGeneExpr::from_core(resolved).into_py_any(py);
+        }
+        Err(to_py_err(
+            py,
+            &wrong_type("resolve", "a CellExpr or a GeneExpr", expression),
+        ))
+    }
+
+    /// Keep the cells or the genes where a boolean expression is true.
+    ///
+    /// A ``CellExpr`` filters cells, a ``GeneExpr`` filters genes (R5). The predicate is
+    /// resolved against this plan now (R6): its names are checked and stored in full.
+    /// Which cells or genes it keeps is known only when the plan runs. After a gene
+    /// filter, a derived cell column that the store computed over all genes (one whose
+    /// ``schema.json`` entry records ``lineage``, such as a stored ``n_genes``) is stale:
+    /// reading it raises ``CP-E301``; read ``cell_column(name).recompute()`` instead.
+    ///
+    /// Parameters
+    /// ----------
+    /// predicate : CellExpr[Boolean] or GeneExpr[Boolean]
+    ///     One value per cell or gene; where it is ``True`` the cell or gene is kept,
+    ///     where it is ``False`` or null it is dropped. A column read (``Unknown`` until
+    ///     resolved) must be stored as ``Boolean``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// ExpressionError
+    ///     ``CP-E205``: ``predicate`` is not a ``CellExpr`` or a ``GeneExpr``, or not
+    ///     boolean once resolved.
+    /// ResolutionError
+    ///     ``CP-E210``: a name in ``predicate`` matches nothing, and the other
+    ///     errors of ``resolve``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store)
+    /// >>> print(atlas.filter(gene_column("feature_type") == "Gene Expression"))
+    /// FILTER_GENES gene_column('feature_type') == 'Gene Expression'
+    /// SCAN "..." (2 cells x 3 genes)
+    /// >>> print(atlas.filter(total_counts(layer="counts") >= 6))
+    /// FILTER_CELLS total_counts(layer='counts') >= 6
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (predicate, /))]
+    fn filter(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "_GeneExprBoolean", imports = ()))] predicate: &Bound<
+            '_,
+            PyAny,
+        >,
+    ) -> PyResult<Self> {
+        let plan = if let Ok(predicate) = predicate.cast::<PyCellExpr>() {
+            self.plan.filter_cells(predicate.get().core())
+        } else if let Ok(predicate) = predicate.cast::<PyGeneExpr>() {
+            self.plan.filter_genes(predicate.get().core())
+        } else {
+            Err(wrong_type(
+                "filter",
+                "a boolean CellExpr or GeneExpr",
+                predicate,
+            ))
+        };
+        self.derive(py, plan)
+    }
+
+    /// Keep the given genes, in the given order.
+    ///
+    /// Parameters
+    /// ----------
+    /// gene_ids : list of str
+    ///     Gene IDs (the store's ``gene_id`` column, not symbols), each once.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// ResolutionError
+    ///     ``CP-E210``: a gene ID is not in the store, with the closest IDs.
+    /// RemovedFeatureError
+    ///     ``CP-E203``: a gene was removed earlier in the plan.
+    /// PlanError
+    ///     ``CP-E215``: a gene ID is listed twice.
+    ///
+    /// Examples
+    /// --------
+    /// >>> print(scan(store).select_genes(["ENSG03", "ENSG01"]))
+    /// SELECT_GENES ['ENSG03', 'ENSG01']
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (gene_ids, /))]
+    fn select_genes(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "collections.abc.Sequence[builtins.str]", imports = ("collections.abc",)))]
+        gene_ids: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let gene_ids = chain::strings(py, "select_genes", "gene_ids", gene_ids)?;
+        self.derive(py, self.plan.select_genes(gene_ids))
+    }
+
+    /// Keep the given cells.
+    ///
+    /// The cells stream in the store's order, not in the order given (deviations.md).
+    /// Whether every ID names a cell is checked when the plan runs (the cell IDs are
+    /// not read when the plan is built).
+    ///
+    /// Parameters
+    /// ----------
+    /// cell_ids : list of str
+    ///     Cell IDs (the store's ``cell_id`` column), each once.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// ResolutionError
+    ///     ``CP-E210``: a cell ID is empty (here), or names no cell of the plan (when
+    ///     it runs).
+    /// PlanError
+    ///     ``CP-E215``: a cell ID is listed twice.
+    ///
+    /// Examples
+    /// --------
+    /// >>> print(scan(store).take_cells(["AAAG-1"]))
+    /// TAKE_CELLS ['AAAG-1']
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (cell_ids, /))]
+    fn take_cells(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "collections.abc.Sequence[builtins.str]", imports = ("collections.abc",)))]
+        cell_ids: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let cell_ids = chain::strings(py, "take_cells", "cell_ids", cell_ids)?;
+        self.derive(py, self.plan.take_cells(cell_ids))
+    }
+
+    /// Add or replace cell columns, each computed from a cell expression.
+    ///
+    /// The expressions are resolved against this plan now (R6) and computed when the
+    /// plan runs. A name equal to a stored column replaces it.
+    ///
+    /// Parameters
+    /// ----------
+    /// **columns : CellExpr
+    ///     The new columns, by name.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// ExpressionError
+    ///     ``CP-E205``: a value is not a ``CellExpr``.
+    /// ResolutionError
+    ///     ``CP-E210``: a name in an expression matches nothing, and the other errors
+    ///     of ``resolve``.
+    /// PlanError
+    ///     ``CP-E215``: no column is given.
+    ///
+    /// Examples
+    /// --------
+    /// >>> print(scan(store).with_cells(n_counts=total_counts(layer="counts")))
+    /// WITH_CELLS "n_counts" = total_counts(layer='counts')
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (**columns))]
+    fn with_cells(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "CellExpr[ExprDtype]", imports = ()))] columns: Option<
+            &Bound<'_, PyDict>,
+        >,
+    ) -> PyResult<Self> {
+        let mut named = Vec::new();
+        for (name, value) in columns.into_iter().flatten() {
+            let Ok(expression) = value.cast::<PyCellExpr>() else {
+                let error = wrong_type("with_cells", "a CellExpr", &value);
+                return Err(to_py_err(py, &error));
+            };
+            named.push((name.extract::<String>()?, expression.get().core().clone()));
+        }
+        if named.is_empty() {
+            return Err(to_py_err(py, &no_columns("with_cells")));
+        }
+        self.derive(py, self.plan.with_cells(named))
+    }
+
+    /// Add or replace gene columns, each computed from a gene expression.
+    ///
+    /// The expressions are resolved against this plan now (R6) and computed when the
+    /// plan runs. A name equal to a stored column replaces it.
+    ///
+    /// Parameters
+    /// ----------
+    /// **columns : GeneExpr
+    ///     The new columns, by name.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// ExpressionError
+    ///     ``CP-E205``: a value is not a ``GeneExpr``.
+    /// ResolutionError
+    ///     ``CP-E210``: a name in an expression matches nothing, and the other errors
+    ///     of ``resolve``.
+    /// PlanError
+    ///     ``CP-E215``: no column is given.
+    ///
+    /// Examples
+    /// --------
+    /// >>> print(scan(store).with_genes(is_cd3e=gene_column("symbol") == "CD3E"))
+    /// WITH_GENES "is_cd3e" = gene_column('symbol') == 'CD3E'
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (**columns))]
+    fn with_genes(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "GeneExpr[ExprDtype]", imports = ()))] columns: Option<
+            &Bound<'_, PyDict>,
+        >,
+    ) -> PyResult<Self> {
+        let mut named = Vec::new();
+        for (name, value) in columns.into_iter().flatten() {
+            let Ok(expression) = value.cast::<PyGeneExpr>() else {
+                let error = wrong_type("with_genes", "a GeneExpr", &value);
+                return Err(to_py_err(py, &error));
+            };
+            named.push((name.extract::<String>()?, expression.get().core().clone()));
+        }
+        if named.is_empty() {
+            return Err(to_py_err(py, &no_columns("with_genes")));
+        }
+        self.derive(py, self.plan.with_genes(named))
+    }
+
+    /// Add a cell embedding computed outside cytoplex (scvi-tools, Harmony, ...).
+    ///
+    /// The import side of the interop hooks (task 6.11): run a tool on what a terminal
+    /// exported (``to_anndata``, ``Matrix.to_dense``, ``Matrix.to_torch``,
+    /// ``Embedding.to_numpy``, ``torch.from_dlpack(embedding)``) and store its output
+    /// back. Row ``r`` belongs to the ``r``-th cell of this plan, in ``cell_ids()``
+    /// order, the order every export uses. Later steps read it by name like any
+    /// embedding: ``neighbors(embedding=...)``, ``embedding(...)``, the sinks.
+    ///
+    /// Parameters
+    /// ----------
+    /// name : str
+    ///     Name of the cell embedding (a new name, or an embedding to replace; scanpy
+    ///     calls scvi's ``"X_scVI"`` and Harmony's ``"X_pca_harmony"``).
+    /// values : numpy.ndarray or DLPack tensor
+    ///     A 2-D ``float32`` or ``float64`` array of shape ``(n_cells, n_components)``,
+    ///     finite, any memory order; or any object with ``__dlpack__`` on the CPU (a
+    ///     torch tensor), read through ``numpy.from_dlpack``. Other dtypes are refused
+    ///     rather than converted: cast first (``values.astype(numpy.float32)``).
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. The values are copied into the plan once,
+    ///     in their dtype and bit for bit, so changing ``values`` afterwards changes
+    ///     nothing; plans built on it share that copy. Nothing is read from the store.
+    ///
+    /// Raises
+    /// ------
+    /// ExpressionError
+    ///     ``CP-E205``: ``values`` is neither a NumPy array nor a DLPack tensor.
+    /// PlanError
+    ///     ``CP-E215``: ``values`` is not 2-D, not ``float32`` or ``float64``, has no
+    ///     column, holds a NaN or an infinity, or has another row count than the
+    ///     plan's cells (checked when the plan is built if the count is known, else
+    ///     when it runs: after a filter on cells), is a masked array, or is not in
+    ///     native byte order; or ``name`` is not a valid member name or names a gene
+    ///     embedding (``pca``'s loadings).
+    ///     ``CP-E216``: the plan ends in a sink.
+    ///
+    /// Examples
+    /// --------
+    /// >>> import numpy as np
+    /// >>> latent = np.array([[0.5, -1.0], [2.0, 0.25]], dtype=np.float32)
+    /// >>> atlas = scan(store).with_embedding("X_scVI", latent)
+    /// >>> print(atlas)
+    /// WITH_EMBEDDING "X_scVI" (2 cells x 2 float32)
+    /// SCAN "..." (2 cells x 3 genes)
+    /// >>> atlas.embedding("X_scVI").to_numpy()
+    /// array([[ 0.5 , -1.  ],
+    ///        [ 2.  ,  0.25]], dtype=float32)
+    ///
+    /// A row count that does not match the plan is refused when the plan is built:
+    ///
+    /// >>> scan(store).with_embedding("X_scVI", np.zeros((3, 2), np.float32))
+    /// Traceback (most recent call last):
+    /// ...
+    /// cytoplex.errors.PlanError: CP-E215: with_embedding(..., values=3 rows) is invalid: the plan has 2 cells...
+    #[pyo3(signature = (name, values, /))]
+    fn with_embedding(
+        &self,
+        py: Python<'_>,
+        name: &str,
+        #[gen_stub(override_type(type_repr = "numpy.typing.NDArray[numpy.float32] | numpy.typing.NDArray[numpy.float64] | _SupportsDLPack", imports = ("numpy.typing", "numpy")))]
+        values: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let plan = handoff::given_embedding(py, name, values)
+            .and_then(|params| self.plan.with_embedding(params));
+        self.derive(py, plan)
+    }
+
+    /// Scale every cell to the same total count (scanpy's ``normalize_total``).
+    ///
+    /// Each cell's values are multiplied by ``target_sum / total``, its total over the
+    /// genes of the plan; a cell with total 0 stays 0. Writes ``float32``.
+    ///
+    /// Parameters
+    /// ----------
+    /// target_sum : float or None, default=None
+    ///     The total of every cell afterwards; ``None`` for the median of the cells'
+    ///     totals (one more pass over the cells).
+    /// layer : str or None, default=None
+    ///     The layer read; ``None`` for the layer the latest ``normalize_total``,
+    ///     ``log1p`` or ``scale`` of the plan wrote, else the default layer.
+    /// into : str or None, default=None
+    ///     The layer written (a new name, or an existing layer to replace);
+    ///     ``None`` for ``"normalized"``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``target_sum`` is not a positive finite ``float32``.
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the layer
+    ///     ``"normalized"``; pass ``into=`` to name the output.
+    /// ResolutionError
+    ///     ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+    ///     has no default layer.
+    /// MissingMemberError
+    ///     ``CP-E109``: the layer is not in the plan.
+    /// StoreInputError
+    ///     ``CP-E102``: ``into`` is not a valid layer name.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).normalize_total(1e4, layer="counts", into="normalized")
+    /// >>> print(atlas)
+    /// NORMALIZE_TOTAL "counts" -> "normalized" target_sum=10000
+    /// SCAN "..." (2 cells x 3 genes)
+    ///
+    /// Without ``layer`` and ``into``, each step reads what the one before it wrote
+    /// and names its output after itself; the plan stores the names in full:
+    ///
+    /// >>> print(scan(store).with_default_layer("counts").normalize_total(1e4).log1p())
+    /// LOG1P "normalized" -> "log1p"
+    /// NORMALIZE_TOTAL "counts" -> "normalized" target_sum=10000
+    /// WITH_DEFAULT_LAYER "counts"
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (target_sum = None, *, layer = None, into = None))]
+    fn normalize_total(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        target_sum: Option<&Bound<'_, PyAny>>,
+        layer: Option<&str>,
+        into: Option<&str>,
+    ) -> PyResult<Self> {
+        let target_sum = chain::optional_float(py, "normalize_total", "target_sum", target_sum)?;
+        let plan = (self.plan.into_or_default(ChainStep::NormalizeTotal, into))
+            .and_then(|into| self.plan.normalize_total(target_sum, layer, &into));
+        self.derive(py, plan)
+    }
+
+    /// Take ``log(1 + x)`` of every value (natural log, scanpy's ``log1p``).
+    ///
+    /// Writes ``float32``. Absent values stay absent (``log1p(0) == 0``).
+    ///
+    /// Parameters
+    /// ----------
+    /// layer : str or None, default=None
+    ///     The layer read; ``None`` for the layer the latest ``normalize_total``,
+    ///     ``log1p`` or ``scale`` of the plan wrote, else the default layer.
+    /// into : str or None, default=None
+    ///     The layer written (a new name, or an existing layer to replace);
+    ///     ``None`` for ``"log1p"``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the layer
+    ///     ``"log1p"``; pass ``into=`` to name the output.
+    /// ResolutionError
+    ///     ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+    ///     has no default layer.
+    /// MissingMemberError
+    ///     ``CP-E109``: the layer is not in the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> print(scan(store).with_default_layer("counts").log1p())
+    /// LOG1P "counts" -> "log1p"
+    /// WITH_DEFAULT_LAYER "counts"
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (*, layer = None, into = None))]
+    fn log1p(&self, py: Python<'_>, layer: Option<&str>, into: Option<&str>) -> PyResult<Self> {
+        let plan = (self.plan.into_or_default(ChainStep::Log1p, into))
+            .and_then(|into| self.plan.log1p(layer, &into));
+        self.derive(py, plan)
+    }
+
+    /// Scale every gene to mean 0 and variance 1 (scanpy's ``scale``).
+    ///
+    /// Centring stores every gene of every cell (``explain()`` notes it; PCA centres
+    /// sparse data implicitly). Writes ``float32``.
+    ///
+    /// Parameters
+    /// ----------
+    /// layer : str or None, default=None
+    ///     The layer read; ``None`` for the layer the latest ``normalize_total``,
+    ///     ``log1p`` or ``scale`` of the plan wrote, else the default layer.
+    /// into : str or None, default=None
+    ///     The layer written (a new name, or an existing layer to replace);
+    ///     ``None`` for ``"scaled"``.
+    /// zero_center : bool, default=True
+    ///     Subtract each gene's mean; ``False`` only divides by the standard deviation
+    ///     (and keeps the data sparse).
+    /// max_value : float or None, default=None
+    ///     Clip the scaled values to ``[-max_value, max_value]`` (``[.., max_value]``
+    ///     without centring); ``None`` does not clip.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``max_value`` is not positive.
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the layer
+    ///     ``"scaled"``; pass ``into=`` to name the output.
+    /// ResolutionError
+    ///     ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+    ///     has no default layer.
+    /// MissingMemberError
+    ///     ``CP-E109``: the layer is not in the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> print(scan(store).scale(layer="counts", into="scaled", max_value=10))
+    /// SCALE "counts" -> "scaled" zero_center=true max_value=10
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (*, layer = None, into = None, zero_center = true, max_value = None))]
+    fn scale(
+        &self,
+        py: Python<'_>,
+        layer: Option<&str>,
+        into: Option<&str>,
+        zero_center: bool,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        max_value: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let max_value = chain::optional_float(py, "scale", "max_value", max_value)?;
+        let plan = (self.plan.into_or_default(ChainStep::Scale, into))
+            .and_then(|into| self.plan.scale(layer, &into, zero_center, max_value));
+        self.derive(py, plan)
+    }
+
+    /// Mark the highly variable genes (scanpy's ``highly_variable_genes``).
+    ///
+    /// Adds scanpy's gene columns: ``highly_variable`` (``Boolean``), ``means``,
+    /// ``dispersions`` and ``dispersions_norm`` (``seurat``, ``cell_ranger``) or
+    /// ``means``, ``variances``, ``variances_norm`` and ``highly_variable_rank``
+    /// (``seurat_v3``), all ``Float64``, and with ``batch_key``
+    /// ``highly_variable_nbatches`` (``Int64``) and ``highly_variable_intersection``.
+    /// Keep the genes with ``filter(gene_column("highly_variable"))``.
+    ///
+    /// Parameters
+    /// ----------
+    /// layer : str or None, default=None
+    ///     The layer read (log data for ``seurat`` and ``cell_ranger``, counts for
+    ///     ``seurat_v3``); ``None`` for the layer the latest ``normalize_total``,
+    ///     ``log1p`` or ``scale`` of the plan wrote, else the default layer.
+    /// flavor : {"seurat", "cell_ranger", "seurat_v3"}, default="seurat"
+    ///     The method, as scanpy's.
+    /// n_top_genes : int or None, default=None
+    ///     Mark this many genes; ``None`` uses scanpy's dispersion cutoffs (not with
+    ///     ``seurat_v3``, which needs it).
+    /// batch_key : str or None, default=None
+    ///     A cell column: genes are ranked in each batch and combined as scanpy does.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: an unknown ``flavor``, ``n_top_genes`` below 1, or
+    ///     ``seurat_v3`` without ``n_top_genes``.
+    /// ResolutionError
+    ///     ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+    ///     has no default layer.
+    /// MissingMemberError
+    ///     ``CP-E109``: the layer or ``batch_key`` is not in the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).highly_variable_genes(layer="counts", n_top_genes=2)
+    /// >>> print(atlas)
+    /// HIGHLY_VARIABLE_GENES "counts" flavor=seurat n_top_genes=2
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (*, layer = None, flavor = "seurat", n_top_genes = None, batch_key = None))]
+    fn highly_variable_genes(
+        &self,
+        py: Python<'_>,
+        layer: Option<&str>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"seurat\", \"cell_ranger\", \"seurat_v3\"]", imports = ("typing",)))]
+        flavor: &str,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_top_genes: Option<&Bound<'_, PyAny>>,
+        batch_key: Option<&str>,
+    ) -> PyResult<Self> {
+        let n_top_genes =
+            chain::optional_integer(py, "highly_variable_genes", "n_top_genes", n_top_genes, 1)?;
+        let plan = chain::hvg_flavor(flavor).and_then(|flavor| {
+            self.plan
+                .highly_variable_genes(layer, flavor, n_top_genes, batch_key)
+        });
+        self.derive(py, plan)
+    }
+
+    /// Alias of ``Atlas.highly_variable_genes``: mark the highly variable genes.
+    ///
+    /// A short name for the most-typed step. It calls ``highly_variable_genes`` with the
+    /// same arguments and builds the same plan, which ``explain()``, plan JSON and error
+    /// messages show by the full name.
+    ///
+    /// Parameters
+    /// ----------
+    /// layer : str or None, default=None
+    ///     As in ``highly_variable_genes``.
+    /// flavor : {"seurat", "cell_ranger", "seurat_v3"}, default="seurat"
+    ///     As in ``highly_variable_genes``.
+    /// n_top_genes : int or None, default=None
+    ///     As in ``highly_variable_genes``.
+    /// batch_key : str or None, default=None
+    ///     As in ``highly_variable_genes``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError, ResolutionError, MissingMemberError
+    ///     As ``highly_variable_genes`` raises them.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).hvg(layer="counts", n_top_genes=2)
+    /// >>> print(atlas)
+    /// HIGHLY_VARIABLE_GENES "counts" flavor=seurat n_top_genes=2
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (*, layer = None, flavor = "seurat", n_top_genes = None, batch_key = None))]
+    fn hvg(
+        &self,
+        py: Python<'_>,
+        layer: Option<&str>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"seurat\", \"cell_ranger\", \"seurat_v3\"]", imports = ("typing",)))]
+        flavor: &str,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_top_genes: Option<&Bound<'_, PyAny>>,
+        batch_key: Option<&str>,
+    ) -> PyResult<Self> {
+        self.highly_variable_genes(py, layer, flavor, n_top_genes, batch_key)
+    }
+
+    /// Principal components of a layer (scanpy's ``pca``, implicit centring).
+    ///
+    /// Makes ``2 + PCA_POWER_ITERATIONS`` passes over the layer (a randomized block
+    /// Krylov method) and never densifies it. Adds the cell embedding ``into`` (one row
+    /// per cell, ``n_components`` wide) and the gene embedding ``into + "_loadings"``.
+    /// It holds its input in memory (sparse, as stored) and reads it from the store
+    /// once for all of its passes, unless a ``memory_limit`` leaves no room for it; the
+    /// result is the same either way (``explain()`` says ``input held``, task 5.12).
+    ///
+    /// With ``genes`` (scanpy's ``mask_var``) the components are computed over the genes
+    /// where the predicate is true, with the same result as ``filter(genes)`` before the
+    /// PCA, but the plan keeps every gene: later steps (marker ranking, plots) still see
+    /// all of them, and a gene outside the set has loadings of 0.
+    ///
+    /// Parameters
+    /// ----------
+    /// layer : str or None, default=None
+    ///     The layer read; ``None`` for the layer the latest ``normalize_total``,
+    ///     ``log1p`` or ``scale`` of the plan wrote, else the default layer.
+    /// into : str or None, default=None
+    ///     Name of the cell embedding written; ``None`` for ``"X_pca"``.
+    /// n_components : int, default=50
+    ///     Components computed.
+    /// seed : int
+    ///     Seed of the random start (R7, R11: the same seed gives the same result).
+    /// genes : GeneExpr[Boolean] or None, default=None
+    ///     The genes the components are computed over: a predicate on gene columns, such
+    ///     as ``gene_column("highly_variable")`` (false and null leave a gene out);
+    ///     ``None`` for every gene. There is no implicit default (R7): scanpy uses
+    ///     ``highly_variable`` when that column exists, cytoplex only when asked.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``n_components`` is below 1 or above the cells or genes (those of
+    ///     ``genes``, checked when the plan runs), or ``seed`` is negative.
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the embedding
+    ///     ``"X_pca"`` (or ``"X_pca_loadings"``); pass ``into=`` to name the output.
+    /// ExpressionError
+    ///     ``CP-E205``: ``genes`` is not a ``GeneExpr``, not boolean, or reads more than
+    ///     gene columns (store it with ``with_genes`` first).
+    /// ResolutionError
+    ///     ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+    ///     has no default layer.
+    /// MissingMemberError
+    ///     ``CP-E109``: the layer is not in the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> print(scan(store).pca(layer="counts", into="pca", n_components=1, seed=0))
+    /// PCA "counts" -> "pca" n_components=1 seed=0
+    /// SCAN "..." (2 cells x 3 genes)
+    /// >>> genes = gene_column("symbol") != "CD3E"
+    /// >>> print(scan(store).pca(layer="counts", into="pca", n_components=1, seed=0, genes=genes))
+    /// PCA "counts" -> "pca" n_components=1 seed=0 genes=gene_column('symbol') != 'CD3E'
+    /// SCAN "..." (2 cells x 3 genes)
+    /// >>> print(scan(store).with_default_layer("counts").pca(n_components=1, seed=0))
+    /// PCA "counts" -> "X_pca" n_components=1 seed=0
+    /// WITH_DEFAULT_LAYER "counts"
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (*, layer = None, into = None, n_components = None, seed, genes = None))]
+    fn pca(
+        &self,
+        py: Python<'_>,
+        layer: Option<&str>,
+        into: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_components: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+        #[gen_stub(override_type(type_repr = "_GeneExprBoolean | None", imports = ()))]
+        genes: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let n_components =
+            chain::optional_integer(py, "pca", "n_components", n_components, 1)?.unwrap_or(50);
+        let seed = chain::integer(py, "pca", "seed", seed, 0)?;
+        let genes = match genes {
+            Some(genes) => match genes.cast::<PyGeneExpr>() {
+                Ok(genes) => Some(genes.get().core().clone()),
+                Err(_) => {
+                    let error = wrong_type("pca", "a boolean GeneExpr or None", genes);
+                    return Err(to_py_err(py, &error));
+                }
+            },
+            None => None,
+        };
+        let plan = (self.plan.into_or_default(ChainStep::Pca, into)).and_then(|into| {
+            self.plan
+                .pca(layer, &into, n_components, seed, genes.as_ref())
+        });
+        self.derive(py, plan)
+    }
+
+    /// The k nearest neighbours of every cell in a cell embedding (scanpy's
+    /// ``neighbors``).
+    ///
+    /// Adds the cell graph of distances, ``"distances"`` (or ``into + "_distances"``),
+    /// and declares the connectivities graph, ``"connectivities"`` (or
+    /// ``into + "_connectivities"``).
+    ///
+    /// Parameters
+    /// ----------
+    /// embedding : str or None, default=None
+    ///     The cell embedding searched, such as the ``into`` of ``pca``; ``None`` for
+    ///     the one the latest ``pca`` of the plan wrote, else ``"X_pca"`` (scanpy's
+    ///     ``use_rep``).
+    /// n_neighbors : int, default=15
+    ///     Neighbours per cell, the cell itself included (scanpy's meaning).
+    /// n_components : int or None, default=None
+    ///     Use the first this many columns of the embedding; ``None`` uses all.
+    /// metric : {"euclidean", "cosine"}, default="euclidean"
+    ///     The distance.
+    /// search : {"exact", "approximate"}, default="exact"
+    ///     Exact blocked search, or approximate search by cluster blocks: the cells
+    ///     are clustered into about the square root of their number, and each
+    ///     cluster's cells are searched only among the cells of the 40 clusters
+    ///     nearest to any of them, with exact distances (task 12.11). It pays off from
+    ///     a few hundred thousand cells: on an Apple M4 with 50 components and 10
+    ///     threads, exact search took 0.3 s at 50,000 cells and 84 s at 1,000,000;
+    ///     approximate search took about the same at 50,000 and about 16 s at
+    ///     1,000,000, with a mean recall of the exact neighbours of 0.9999 or more on
+    ///     the data measured.
+    /// seed : int, default=0
+    ///     Seed of the approximate search's clustering (R7, R11).
+    /// into : str or None, default=None
+    ///     Prefix of the graph names; ``None`` for scanpy's names.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``n_neighbors`` below 2 or above the cells, ``n_components``
+    ///     out of range, a negative ``seed``, an unknown ``metric`` or ``search``, or
+    ///     no ``embedding`` when no ``pca`` of the plan wrote one and it has no
+    ///     ``"X_pca"``.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``embedding`` is not a cell embedding of the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+    /// >>> print(atlas.neighbors(n_neighbors=2))
+    /// NEIGHBORS "pca" -> "distances", "connectivities" n_neighbors=2 metric=Euclidean search=Exact seed=0
+    /// PCA "counts" -> "pca" n_components=1 seed=0
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (
+        embedding = None,
+        /,
+        *,
+        n_neighbors = None,
+        n_components = None,
+        metric = "euclidean",
+        search = "exact",
+        seed = None,
+        into = None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn neighbors(
+        &self,
+        py: Python<'_>,
+        embedding: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_neighbors: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_components: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"euclidean\", \"cosine\"]", imports = ("typing",)))]
+        metric: &str,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"exact\", \"approximate\"]", imports = ("typing",)))]
+        search: &str,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))] seed: Option<
+            &Bound<'_, PyAny>,
+        >,
+        into: Option<&str>,
+    ) -> PyResult<Self> {
+        let n_neighbors =
+            chain::optional_integer(py, "neighbors", "n_neighbors", n_neighbors, 0)?.unwrap_or(15);
+        let n_components =
+            chain::optional_integer(py, "neighbors", "n_components", n_components, 1)?;
+        let seed = chain::optional_integer(py, "neighbors", "seed", seed, 0)?.unwrap_or(0);
+        let parameters = (|| {
+            Ok::<_, CytoplexError>(Neighbors {
+                embedding: self.plan.embedding_or_default("neighbors", embedding)?,
+                n_components,
+                n_neighbors,
+                metric: chain::metric(metric)?,
+                search: chain::search(search)?,
+                seed,
+                key: into.map(str::to_owned),
+            })
+        })();
+        self.derive(
+            py,
+            parameters.and_then(|parameters| self.plan.neighbors(parameters)),
+        )
+    }
+
+    /// Cluster the cells of a cell graph with Leiden (scanpy's ``leiden``).
+    ///
+    /// Adds the cell column ``into``: one cluster label per cell.
+    ///
+    /// Parameters
+    /// ----------
+    /// graph : str, default="connectivities"
+    ///     The cell graph clustered, such as the connectivities ``neighbors`` declares.
+    /// resolution : float, default=1.0
+    ///     Higher values give more, smaller clusters.
+    /// seed : int
+    ///     Seed of the random steps (R7, R11: the same seed gives the same clusters).
+    /// into : str or None, default=None
+    ///     The cell column written; ``None`` for ``"leiden"``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``resolution`` is not positive, ``seed`` is not an int of 0 or
+    ///     more, or ``into`` is not a valid column name.
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the cell column
+    ///     ``"leiden"``; pass ``into=`` to name the output.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``graph`` is not a cell graph of the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+    /// >>> atlas = atlas.neighbors(n_neighbors=2).leiden(seed=0)
+    /// >>> print(str(atlas).splitlines()[0])
+    /// LEIDEN "connectivities" -> "leiden" resolution=1 seed=0
+    #[pyo3(signature = (*, graph = "connectivities", resolution = None, seed, into = None))]
+    fn leiden(
+        &self,
+        py: Python<'_>,
+        graph: &str,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        resolution: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+        into: Option<&str>,
+    ) -> PyResult<Self> {
+        self.cluster(py, ClusterMethod::Leiden, graph, resolution, seed, into)
+    }
+
+    /// Cluster the cells of a cell graph with Louvain (scanpy's ``louvain``).
+    ///
+    /// Adds the cell column ``into``: one cluster label per cell.
+    ///
+    /// Parameters
+    /// ----------
+    /// graph : str, default="connectivities"
+    ///     The cell graph clustered, such as the connectivities ``neighbors`` declares.
+    /// resolution : float, default=1.0
+    ///     Higher values give more, smaller clusters.
+    /// seed : int
+    ///     Seed of the random steps (R7, R11: the same seed gives the same clusters).
+    /// into : str or None, default=None
+    ///     The cell column written; ``None`` for ``"louvain"``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``resolution`` is not positive, ``seed`` is not an int of 0 or
+    ///     more, or ``into`` is not a valid column name.
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the cell column
+    ///     ``"louvain"``; pass ``into=`` to name the output.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``graph`` is not a cell graph of the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+    /// >>> atlas = atlas.neighbors(n_neighbors=2).louvain(seed=0)
+    /// >>> print(str(atlas).splitlines()[0])
+    /// LOUVAIN "connectivities" -> "louvain" resolution=1 seed=0
+    #[pyo3(signature = (*, graph = "connectivities", resolution = None, seed, into = None))]
+    fn louvain(
+        &self,
+        py: Python<'_>,
+        graph: &str,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        resolution: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+        into: Option<&str>,
+    ) -> PyResult<Self> {
+        self.cluster(py, ClusterMethod::Louvain, graph, resolution, seed, into)
+    }
+
+    /// Lay the cells of a cell graph out in a few dimensions (scanpy's ``umap``).
+    ///
+    /// Adds the cell embedding ``into`` (``float32``, ``n_components`` wide).
+    ///
+    /// Parameters
+    /// ----------
+    /// graph : str, default="connectivities"
+    ///     The cell graph laid out, such as the connectivities ``neighbors`` declares.
+    /// into : str or None, default=None
+    ///     The cell embedding written; ``None`` for ``"X_umap"``.
+    /// n_components : int, default=2
+    ///     Dimensions of the layout (1 to 100).
+    /// min_dist : float, default=0.5
+    ///     The smallest distance between points of the layout (at most ``spread``).
+    /// spread : float, default=1.0
+    ///     The scale of the layout's distances.
+    /// n_epochs : int or None, default=None
+    ///     Epochs of the optimisation; ``None`` for scanpy's default.
+    /// alpha : float, default=1.0
+    ///     The initial learning rate.
+    /// gamma : float, default=1.0
+    ///     The weight of the negative samples (repulsion).
+    /// negative_sample_rate : int, default=5
+    ///     Negative samples per positive sample.
+    /// init : {"spectral", "random"}, default="spectral"
+    ///     Where the layout starts.
+    /// seed : int
+    ///     Seed of the random steps (R7, R11).
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: an argument out of range (``n_components`` from 1 to 100,
+    ///     positive ``spread`` and ``alpha``, ``min_dist`` from 0 to ``spread``), an
+    ///     unknown ``init``, or an ``into`` that is not a valid embedding name.
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the embedding
+    ///     ``"X_umap"``; pass ``into=`` to name the output.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``graph`` is not a cell graph of the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+    /// >>> atlas = atlas.neighbors(n_neighbors=2).umap(seed=0)
+    /// >>> print(str(atlas).splitlines()[0])
+    /// UMAP "connectivities" -> "X_umap" n_components=2 min_dist=0.5 spread=1 n_epochs=auto alpha=1 gamma=1 negative_sample_rate=5 init=Spectral seed=0
+    #[pyo3(signature = (
+        *,
+        graph = "connectivities",
+        into = None,
+        n_components = None,
+        min_dist = None,
+        spread = None,
+        n_epochs = None,
+        alpha = None,
+        gamma = None,
+        negative_sample_rate = None,
+        init = "spectral",
+        seed
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn umap(
+        &self,
+        py: Python<'_>,
+        graph: &str,
+        into: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_components: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        min_dist: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        spread: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_epochs: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))] alpha: Option<
+            &Bound<'_, PyAny>,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))] gamma: Option<
+            &Bound<'_, PyAny>,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        negative_sample_rate: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"spectral\", \"random\"]", imports = ("typing",)))]
+        init: &str,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+    ) -> PyResult<Self> {
+        let defaults = Umap::default();
+        let float = |parameter: &str, value, default: f64| {
+            chain::optional_float(py, "umap", parameter, value)
+                .map(|value| value.unwrap_or(default))
+        };
+        let parameters = Umap {
+            graph: graph.to_owned(),
+            n_components: chain::optional_integer(py, "umap", "n_components", n_components, 1)?
+                .unwrap_or(defaults.n_components),
+            min_dist: float("min_dist", min_dist, defaults.min_dist)?,
+            spread: float("spread", spread, defaults.spread)?,
+            n_epochs: chain::optional_integer(py, "umap", "n_epochs", n_epochs, 0)?,
+            alpha: float("alpha", alpha, defaults.alpha)?,
+            gamma: float("gamma", gamma, defaults.gamma)?,
+            negative_sample_rate: chain::optional_integer(
+                py,
+                "umap",
+                "negative_sample_rate",
+                negative_sample_rate,
+                0,
+            )?
+            .unwrap_or(defaults.negative_sample_rate),
+            init: chain::umap_init(init).map_err(|error| to_py_err(py, &error))?,
+            seed: chain::integer(py, "umap", "seed", seed, 0)?,
+            into: (self.plan.into_or_default(ChainStep::Umap, into))
+                .map_err(|error| to_py_err(py, &error))?,
+        };
+        self.derive(py, self.plan.umap(parameters))
+    }
+
+    /// Group the cells into many small groups, metacells, by e-means (opt-in).
+    ///
+    /// Adds the cell column ``into`` (each cell's metacell, ``"0"`` to
+    /// ``str(n_metacells - 1)``, as cluster labels) and the cell embedding
+    /// ``into + "_centroids"`` (each cell's row is its metacell's centroid, so every
+    /// sink stores it as any embedding). e-means is the mini-batch k-means of Bessa et
+    /// al. (arXiv 2611.09501): ``n_metacells`` random cells start the centroids, each
+    /// epoch visits the cells in a shuffled order in batches, every centroid is a
+    /// running mean updated with a cosine-scheduled step, and nearly empty groups take
+    /// half of a large one. The final centroids are the means of their cells, and each
+    /// cell's metacell is its nearest centroid. Three epochs reach the training error of
+    /// Lloyd's k-means at 25 iterations on pbmc3k and 50,000 cells (n/50 and n/200
+    /// metacells). Only this method adds it: no default or other step does, and
+    /// Leiden and Louvain stay the clustering. The run holds the embedding in memory.
+    ///
+    /// Parameters
+    /// ----------
+    /// embedding : str or None, default=None
+    ///     The cell embedding grouped, such as the ``into`` of ``pca``; ``None`` for the
+    ///     one the latest ``pca`` of the plan wrote, else ``"X_pca"``.
+    /// n_metacells : int
+    ///     The number of metacells, from 1 to the number of cells (n/50 to n/500 is
+    ///     typical).
+    /// n_components : int or None, default=None
+    ///     Use the first this many columns of the embedding; ``None`` uses all.
+    /// epochs : int, default=3
+    ///     Passes over the cells, 1 to 25.
+    /// seed : int
+    ///     Seed of the initial cells, the batch order and the regrouping (R7, R11: the
+    ///     same seed gives the same metacells on any number of threads).
+    /// into : str or None, default=None
+    ///     The cell column written; ``None`` for ``"metacells"``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``n_metacells`` below 1 or above the cells (when the plan runs if
+    ///     the count is not known before), ``n_components`` out of range, ``epochs``
+    ///     outside 1 to 25, ``seed`` not an int of 0 or more, an ``into`` that is not
+    ///     a valid column name or whose centroid embedding would replace ``embedding``,
+    ///     or no ``embedding`` when no ``pca`` of the plan wrote one and it has no
+    ///     ``"X_pca"``.
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the cell column
+    ///     ``"metacells"`` or the embedding ``"metacells_centroids"``.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``embedding`` is not a cell embedding of the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+    /// >>> print(atlas.metacells(n_metacells=1, seed=0))
+    /// METACELLS "pca" -> "metacells", "metacells_centroids" n_metacells=1 epochs=3 seed=0
+    /// PCA "counts" -> "pca" n_components=1 seed=0
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (
+        embedding = None,
+        /,
+        *,
+        n_metacells,
+        n_components = None,
+        epochs = None,
+        seed,
+        into = None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn metacells(
+        &self,
+        py: Python<'_>,
+        embedding: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] n_metacells: &Bound<
+            '_,
+            PyAny,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_components: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))] epochs: Option<
+            &Bound<'_, PyAny>,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+        into: Option<&str>,
+    ) -> PyResult<Self> {
+        const METHOD: &str = "metacells";
+        let n_metacells = chain::integer(py, METHOD, "n_metacells", n_metacells, 0)?;
+        let n_components = chain::optional_integer(py, METHOD, "n_components", n_components, 1)?;
+        let epochs = chain::optional_integer(py, METHOD, "epochs", epochs, 0)?.unwrap_or(3);
+        let seed = chain::integer(py, METHOD, "seed", seed, 0)?;
+        let parameters = (|| {
+            Ok::<_, CytoplexError>(Metacells {
+                embedding: self.plan.embedding_or_default(METHOD, embedding)?,
+                n_components,
+                n_metacells,
+                epochs,
+                seed,
+                into: self.plan.into_or_default(ChainStep::Metacells, into)?,
+            })
+        })();
+        self.derive(
+            py,
+            parameters.and_then(|parameters| self.plan.metacells(parameters)),
+        )
+    }
+
+    /// Correct a cell embedding for batch effects with Harmony (scanpy's
+    /// ``external.pp.harmony_integrate``, run natively).
+    ///
+    /// Adds the cell embedding ``into`` (``float32``, as wide as ``embedding``): the
+    /// cells of ``embedding`` corrected for the batches of the cell column ``key``, as
+    /// harmonypy 2 corrects them (``run_harmony`` with its defaults, the algorithm of R's
+    /// harmony 2). The cells are soft-clustered on the unit sphere with a penalty
+    /// that favours clusters mixing the batches; in each cluster a ridge regression on
+    /// the batches gives each batch a direction, and every cell moves against its
+    /// batch's directions, weighted by its cluster assignments. Rounds repeat until the
+    /// objective settles. Needs no extra package; scVI and scANVI stay with
+    /// ``with_embedding`` (task 6.11). The run holds the embedding in memory (cells x
+    /// components ``float32``, plus cells x ``n_clusters`` assignments and distances).
+    ///
+    /// Parameters
+    /// ----------
+    /// key : str
+    ///     The cell column naming each cell's batch (any type, compared as text; no
+    ///     nulls).
+    /// embedding : str or None, default=None
+    ///     The cell embedding corrected (scanpy's ``basis``); ``None`` for the one the
+    ///     latest ``pca`` of the plan wrote, else ``"X_pca"``.
+    /// n_clusters : int or None, default=None
+    ///     The number of soft clusters; ``None`` for ``min(round(n_cells / 30), 100)``.
+    /// theta : float, default=2.0
+    ///     The diversity penalty, the same for every batch (0 turns it off).
+    /// sigma : float, default=0.1
+    ///     The width of the soft clustering's kernel (positive).
+    /// alpha : float, default=0.2
+    ///     The ridge penalty of a batch in a cluster is ``alpha`` times its expected
+    ///     weight there.
+    /// block_size : float, default=0.05
+    ///     The share of the cells reassigned at once, in (0, 1].
+    /// max_iter_harmony : int, default=10
+    ///     The most correction rounds (1 to 1000).
+    /// max_iter_kmeans : int, default=4
+    ///     The most clustering rounds per correction (1 to 1000).
+    /// epsilon_cluster : float, default=1e-3
+    ///     The clustering stops when its objective changes by less than this
+    ///     (relative, over a window of 3 rounds).
+    /// epsilon_harmony : float, default=1e-2
+    ///     Harmony stops when a round lowers its objective by less than this
+    ///     (relative).
+    /// seed : int
+    ///     Seed of the initial centroids and the update order (R7, R11: the same seed
+    ///     gives the same embedding on any number of threads), 0 to 2^32 - 1. It draws
+    ///     what harmonypy's ``random_state`` draws on macOS.
+    /// into : str or None, default=None
+    ///     The cell embedding written; ``None`` for ``"X_pca_harmony"`` (scanpy's
+    ///     ``adjusted_basis``).
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: an argument out of range (``n_clusters`` from 1 to the cells,
+    ///     ``theta``, ``alpha`` and the tolerances finite and not negative, ``sigma``
+    ///     positive, ``block_size`` in (0, 1], iterations from 1 to 1000, ``seed`` below
+    ///     2^32), an ``into`` that is not a valid embedding name, no ``embedding`` when
+    ///     no ``pca`` of the plan wrote one and it has no ``"X_pca"``; when the plan
+    ///     runs, a cell without a batch, a value that is not finite, or a default
+    ///     cluster count of 0 (fewer than 15 cells).
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the embedding
+    ///     ``"X_pca_harmony"``; pass ``into=`` to name the output.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``embedding`` is not a cell embedding of the plan, or ``key``
+    ///     is not a cell column.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+    /// >>> atlas = atlas.with_cells(sample=cell_column("cell_id"))
+    /// >>> print(str(atlas.harmony_integrate("sample", seed=0)).splitlines()[0])
+    /// HARMONY "pca" by "sample" -> "X_pca_harmony" n_clusters=auto theta=2 sigma=0.1 alpha=0.2 block_size=0.05 max_iter_harmony=10 max_iter_kmeans=4 epsilon_cluster=0.001 epsilon_harmony=0.01 seed=0
+    #[pyo3(signature = (
+        key,
+        embedding = None,
+        /,
+        *,
+        n_clusters = None,
+        theta = None,
+        sigma = None,
+        alpha = None,
+        block_size = None,
+        max_iter_harmony = None,
+        max_iter_kmeans = None,
+        epsilon_cluster = None,
+        epsilon_harmony = None,
+        seed,
+        into = None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn harmony_integrate(
+        &self,
+        py: Python<'_>,
+        key: &str,
+        embedding: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_clusters: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))] theta: Option<
+            &Bound<'_, PyAny>,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))] sigma: Option<
+            &Bound<'_, PyAny>,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))] alpha: Option<
+            &Bound<'_, PyAny>,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        block_size: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        max_iter_harmony: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        max_iter_kmeans: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        epsilon_cluster: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        epsilon_harmony: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+        into: Option<&str>,
+    ) -> PyResult<Self> {
+        const METHOD: &str = "harmony_integrate";
+        let defaults = HarmonyIntegrate::new(key, "X_pca");
+        let float = |parameter: &str, value, default: f64| {
+            chain::optional_float(py, METHOD, parameter, value)
+                .map(|value| value.unwrap_or(default))
+        };
+        let iterations = |parameter: &str, value, default: u64| {
+            chain::optional_integer(py, METHOD, parameter, value, 0)
+                .map(|value| value.unwrap_or(default))
+        };
+        let n_clusters = chain::optional_integer(py, METHOD, "n_clusters", n_clusters, 0)?;
+        let theta = float("theta", theta, defaults.theta)?;
+        let sigma = float("sigma", sigma, defaults.sigma)?;
+        let alpha = float("alpha", alpha, defaults.alpha)?;
+        let block_size = float("block_size", block_size, defaults.block_size)?;
+        let max_iter_harmony = iterations(
+            "max_iter_harmony",
+            max_iter_harmony,
+            defaults.max_iter_harmony,
+        )?;
+        let max_iter_kmeans =
+            iterations("max_iter_kmeans", max_iter_kmeans, defaults.max_iter_kmeans)?;
+        let epsilon_cluster = float("epsilon_cluster", epsilon_cluster, defaults.epsilon_cluster)?;
+        let epsilon_harmony = float("epsilon_harmony", epsilon_harmony, defaults.epsilon_harmony)?;
+        let seed = chain::integer(py, METHOD, "seed", seed, 0)?;
+        let parameters = (|| {
+            Ok::<_, CytoplexError>(HarmonyIntegrate {
+                embedding: self.plan.embedding_or_default(METHOD, embedding)?,
+                n_clusters,
+                theta,
+                sigma,
+                alpha,
+                block_size,
+                max_iter_harmony,
+                max_iter_kmeans,
+                epsilon_cluster,
+                epsilon_harmony,
+                seed,
+                into: self
+                    .plan
+                    .into_or_default(ChainStep::HarmonyIntegrate, into)?,
+                ..defaults
+            })
+        })();
+        self.derive(
+            py,
+            parameters.and_then(|parameters| self.plan.harmony_integrate(parameters)),
+        )
+    }
+
+    /// Aggregate the cells by one or more cell columns: a new atlas whose cells are
+    /// the groups.
+    ///
+    /// Each distinct value of ``by`` (a metacell label, a cluster, a sample) becomes
+    /// one cell, holding its cells of ``layer`` combined by ``how``: pseudobulk counts
+    /// with ``how="sum"``, as scanpy's ``sc.get.aggregate(adata, by, func="sum")``. With
+    /// a list of columns (``["sample", "condition", "cell_type"]``), each combination
+    /// of their values some cell has is a group, named by the values joined with
+    /// ``"_"`` (``"s1_ctrl_B"``), as scanpy names them. The new atlas's cell table has
+    /// ``cell_id`` (the group name), each column of ``by`` and ``n_cells`` (the cells
+    /// in the group: drop small groups with ``filter(cell_column("n_cells") >= 10)``);
+    /// its one layer, named ``layer``, holds the sums (sparse); its gene table is this
+    /// plan's. When ``by`` is one column and the plan has the cell embedding ``by +
+    /// "_centroids"`` (what ``metacells(into=by)`` writes) it is carried over, one row
+    /// per group, and ``neighbors`` searches it by default. Every later step
+    /// (``neighbors``, ``leiden``, ``rank_genes_groups``, ``deseq2``, the sinks) runs
+    /// on the groups as on any atlas.
+    ///
+    /// Groups come in scanpy's order: a categorical column's category order (cluster
+    /// labels ``"0"``, ``"1"``, ..., ``"10"``), a string column sorted, an integer one
+    /// by value; several columns by the first, then the next. Cells with a null in
+    /// ``by`` are in no group; a value or combination no cell has is no group. The cell count is known only when the plan runs: ``explain()`` shows its
+    /// upper bound (the cells, or ``n_metacells`` for a ``metacells`` label), and
+    /// ``estimate()`` prices the run at it. A run first runs this plan into a temporary
+    /// store holding only what the aggregation reads, sums it there one cell block at
+    /// a time in ``float64``, in cell order (integer counts sum exactly), and runs the
+    /// later steps on the result; the sums are stored in the layer's dtype (``float32``
+    /// rounded once), the means as ``float32``.
+    ///
+    /// Parameters
+    /// ----------
+    /// by : str or list of str
+    ///     The cell column grouped by, or several whose combinations are the groups:
+    ///     ``String``, ``Enum`` or integer columns, other than ``"n_cells"``.
+    /// layer : str or None, default=None
+    ///     The layer combined; ``None`` for the layer the latest step wrote, else the
+    ///     default layer.
+    /// how : {"sum", "mean"}, default="sum"
+    ///     ``"sum"`` adds a group's values; ``"mean"`` divides the sum by its cells.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan whose cells are the groups; this one is unchanged. Nothing is
+    ///     read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// ResolutionError
+    ///     ``CP-E210``: ``by`` is not a cell column of the plan (with close matches).
+    ///     ``CP-E211``: ``layer`` is ``None`` and no step wrote a layer and the plan has
+    ///     no default layer.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``layer`` is not a layer of the plan.
+    /// StaleColumnError
+    ///     ``CP-E301``: ``by`` is a stored derived column made stale by an earlier step.
+    /// PlanError
+    ///     ``CP-E215``: a column of ``by`` is a float or boolean column, or
+    ///     ``"n_cells"``; ``by`` is empty or repeats a column; ``how`` is not ``"sum"``
+    ///     or ``"mean"``.
+    /// StoreInputError
+    ///     ``CP-E128`` when the plan runs: a group named ``""`` (a cell ID is never
+    ///     empty), a ``uint32`` sum beyond its range, or centroids that differ within a
+    ///     group.
+    /// DuplicateIdError
+    ///     ``CP-E130`` when the plan runs: two combinations of several ``by`` columns
+    ///     whose values join to one name with ``_``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).aggregate("cell_id", layer="counts")
+    /// >>> print(atlas)
+    /// AGGREGATE by="cell_id" "counts" how=sum (<= 2 cells x 3 genes)
+    /// SCAN "..." (2 cells x 3 genes)
+    /// >>> atlas.cells.names()
+    /// ['cell_id', 'n_cells']
+    /// >>> atlas.cells.to_polars()["n_cells"].to_list()
+    /// [1, 1]
+    #[pyo3(signature = (by, *, layer = None, how = "sum"))]
+    fn aggregate(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "builtins.str | collections.abc.Sequence[builtins.str]", imports = ("builtins", "collections.abc")))]
+        by: &Bound<'_, PyAny>,
+        layer: Option<&str>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"sum\", \"mean\"]", imports = ("typing",)))]
+        how: &str,
+    ) -> PyResult<Self> {
+        let by = match by.cast::<PyString>() {
+            Ok(name) => vec![name.to_cow()?.into_owned()],
+            Err(_) => chain::strings(py, "aggregate", "by", by)?,
+        };
+        let by: Vec<&str> = by.iter().map(String::as_str).collect();
+        let plan = AggregateHow::parse(how).and_then(|how| self.plan.aggregate_by(&by, layer, how));
+        self.derive(py, plan)
+    }
+
+    /// Alias of ``Atlas.aggregate``: combine the cells of each group into one cell.
+    ///
+    /// A short name, as Polars' ``agg``. It calls ``aggregate`` with the same arguments
+    /// and builds the same plan, which ``explain()``, plan JSON and error messages show
+    /// by the full name.
+    ///
+    /// Parameters
+    /// ----------
+    /// by : str or list of str
+    ///     As in ``aggregate``.
+    /// layer : str or None, default=None
+    ///     As in ``aggregate``.
+    /// how : {"sum", "mean"}, default="sum"
+    ///     As in ``aggregate``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan whose cells are the groups; this one is unchanged. Nothing is
+    ///     read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// ResolutionError, MissingMemberError, StaleColumnError, PlanError, StoreInputError, DuplicateIdError
+    ///     As ``aggregate`` raises them.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).agg("cell_id", layer="counts")
+    /// >>> print(atlas)
+    /// AGGREGATE by="cell_id" "counts" how=sum (<= 2 cells x 3 genes)
+    /// SCAN "..." (2 cells x 3 genes)
+    #[pyo3(signature = (by, *, layer = None, how = "sum"))]
+    fn agg(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "builtins.str | collections.abc.Sequence[builtins.str]", imports = ("builtins", "collections.abc")))]
+        by: &Bound<'_, PyAny>,
+        layer: Option<&str>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"sum\", \"mean\"]", imports = ("typing",)))]
+        how: &str,
+    ) -> PyResult<Self> {
+        self.aggregate(py, by, layer, how)
+    }
+
+    /// Score every cell as a possible doublet (scanpy's ``pp.scrublet``).
+    ///
+    /// Adds two cell columns: the doublet score (``Float64``) and the call
+    /// (``Boolean``), ``"doublet_score"`` and ``"predicted_doublet"`` unless ``into``
+    /// names them. Each batch (all cells without ``batch_key``) runs scanpy's steps on
+    /// its own: genes in fewer than 3 cells and cells with fewer than 3 genes are left
+    /// out (their score and call are null), then the counts are normalised, the highly
+    /// variable genes kept, doublets simulated from seeded random pairs of cells, the
+    /// cells and doublets embedded by PCA, and each cell scored by the doublets among
+    /// its nearest neighbours. The call compares the score to ``threshold``, or to
+    /// scikit-image's ``threshold_minimum`` of the simulated doublets' scores (no
+    /// doublet is called where it finds no threshold). The layer must hold raw counts.
+    /// The run holds the layer in memory, as scanpy does.
+    ///
+    /// Parameters
+    /// ----------
+    /// layer : str or None, default=None
+    ///     The layer scored (raw counts); ``None`` for the layer the latest ``normalize_total``,
+    ///     ``log1p`` or ``scale`` of the plan wrote, else the default layer.
+    /// batch_key : str or None, default=None
+    ///     A cell column: each of its values is scored on its own.
+    /// sim_doublet_ratio : float, default=2.0
+    ///     Doublets simulated per cell.
+    /// expected_doublet_rate : float, default=0.05
+    ///     The expected share of doublets (above 0, below 1).
+    /// stdev_doublet_rate : float, default=0.02
+    ///     The uncertainty of ``expected_doublet_rate``.
+    /// n_prin_comps : int, default=30
+    ///     Principal components of the embedding (below the cells and the genes kept).
+    /// n_neighbors : int or None, default=None
+    ///     Neighbours per cell; ``None`` for ``round(0.5 * sqrt(cells))``.
+    /// threshold : float or None, default=None
+    ///     The score above which a cell is called a doublet; ``None`` finds it.
+    /// seed : int
+    ///     Seed of the simulated doublets (R7, R11).
+    /// into : tuple of (str, str) or None, default=None
+    ///     The names of the score and call columns; ``None`` for scanpy's names.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: an argument out of range (positive ``sim_doublet_ratio``,
+    ///     ``expected_doublet_rate`` between 0 and 1, ``n_prin_comps`` and
+    ///     ``n_neighbors`` of 1 or more, a finite ``threshold``), or invalid or equal
+    ///     column names in ``into``. When the plan runs: ``n_prin_comps`` not below a
+    ///     batch's cells and genes kept, a batch of fewer than 2 scored cells or no
+    ///     variable gene, a ``sim_doublet_ratio`` giving no doublet or more than the
+    ///     pairs of cells, or a null batch.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``layer`` is not a layer of the plan.
+    /// ResolutionError
+    ///     ``CP-E210``: ``batch_key`` is not a cell column of the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> print(str(scan(store).scrublet(layer="counts", seed=0)).splitlines()[0])
+    /// SCRUBLET "counts" -> ["doublet_score", "predicted_doublet"] sim_doublet_ratio=2 expected_doublet_rate=0.05 stdev_doublet_rate=0.02 n_prin_comps=30 n_neighbors=auto threshold=auto seed=0
+    #[pyo3(signature = (
+        *,
+        layer = None,
+        batch_key = None,
+        sim_doublet_ratio = None,
+        expected_doublet_rate = None,
+        stdev_doublet_rate = None,
+        n_prin_comps = None,
+        n_neighbors = None,
+        threshold = None,
+        seed,
+        into = None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn scrublet(
+        &self,
+        py: Python<'_>,
+        layer: Option<&str>,
+        batch_key: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        sim_doublet_ratio: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        expected_doublet_rate: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        stdev_doublet_rate: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_prin_comps: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_neighbors: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        threshold: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+        into: Option<(String, String)>,
+    ) -> PyResult<Self> {
+        let defaults = Scrublet::default();
+        let float = |parameter: &str, value, default: f64| {
+            chain::optional_float(py, "scrublet", parameter, value)
+                .map(|value| value.unwrap_or(default))
+        };
+        let (score_into, predicted_into) =
+            into.unwrap_or((defaults.score_into.clone(), defaults.predicted_into.clone()));
+        let parameters = Scrublet {
+            batch_key: batch_key.map(str::to_owned),
+            sim_doublet_ratio: float(
+                "sim_doublet_ratio",
+                sim_doublet_ratio,
+                defaults.sim_doublet_ratio,
+            )?,
+            expected_doublet_rate: float(
+                "expected_doublet_rate",
+                expected_doublet_rate,
+                defaults.expected_doublet_rate,
+            )?,
+            stdev_doublet_rate: float(
+                "stdev_doublet_rate",
+                stdev_doublet_rate,
+                defaults.stdev_doublet_rate,
+            )?,
+            n_prin_comps: chain::optional_integer(py, "scrublet", "n_prin_comps", n_prin_comps, 1)?
+                .unwrap_or(defaults.n_prin_comps),
+            n_neighbors: chain::optional_integer(py, "scrublet", "n_neighbors", n_neighbors, 1)?,
+            threshold: chain::optional_float(py, "scrublet", "threshold", threshold)?,
+            seed: chain::integer(py, "scrublet", "seed", seed, 0)?,
+            score_into,
+            predicted_into,
+        };
+        self.derive(py, self.plan.scrublet(layer, parameters))
+    }
+
+    /// Rank the genes of each group by a differential expression test (scanpy's
+    /// ``rank_genes_groups`` then ``rank_genes_groups_df``).
+    ///
+    /// The arguments and the plan's layer and ``groupby`` column are checked now; the
+    /// plan runs only when the returned frame is collected (R1), with the GIL released.
+    /// One row per (group, gene): groups in order (an ``Enum`` column's categories,
+    /// numbers by value, else text sorted; or as ``groups`` lists them), each group's
+    /// genes by statistic, descending (ties in gene order). Cells with a null label are
+    /// in no group and in every rest.
+    ///
+    /// Parameters
+    /// ----------
+    /// groupby : str
+    ///     The cell column whose values are the groups (stored, or added by
+    ///     ``with_cells``).
+    /// method : {"t-test", "wilcoxon"}, default="t-test"
+    ///     Welch's t-test, or Wilcoxon's rank-sum test (normal approximation).
+    /// layer : str or None, default=None
+    ///     The layer tested (log data, as scanpy expects); ``None`` for the layer the latest ``normalize_total``,
+    ///     ``log1p`` or ``scale`` of the plan wrote, else the default layer.
+    /// groups : list of str or None, default=None
+    ///     The groups tested, in this order; ``None`` tests every group. The rest is
+    ///     still every other cell.
+    /// reference : str or None, default=None
+    ///     The group every other is compared with; ``None`` compares with the rest.
+    /// n_genes : int or None, default=None
+    ///     Keep the first this many genes of each group; ``None`` keeps every gene.
+    /// rankby_abs : bool, default=False
+    ///     Order genes by the absolute statistic.
+    /// tie_correct : bool, default=False
+    ///     Wilcoxon only: correct the variance for ties.
+    /// correction : {"benjamini-hochberg", "bonferroni"}, default="benjamini-hochberg"
+    ///     How the p-values are adjusted.
+    /// threads : int or None, default=None
+    ///     Threads that read and compute blocks, one cell block in flight per
+    ///     thread (smaller blocks on more than 2, task 5.14); ``None`` for one per CPU core.
+    ///     The result does not depend on it (R11).
+    ///
+    /// Returns
+    /// -------
+    /// polars.LazyFrame
+    ///     Columns ``group``, ``gene_id`` (``String``), ``statistic``,
+    ///     ``log_fold_change``, ``p_value``, ``adjusted_p_value`` (``Float64``).
+    ///     Collecting it runs the plan and returns a new frame the caller owns
+    ///     (R2), handed to Polars without a copy (the Arrow C stream interface).
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: an unknown ``method`` or ``correction``, ``n_genes`` below 1,
+    ///     ``threads`` below 1; when collected, an empty or repeated ``groups``, no
+    ///     labelled cell, or a tested group of one cell.
+    /// ResolutionError
+    ///     ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+    ///     has no default layer.
+    /// MissingMemberError
+    ///     ``CP-E109``: the layer or ``groupby`` is not in the plan.
+    /// ResolutionError
+    ///     ``CP-E214`` (when collected): a ``groups`` or ``reference`` label no cell
+    ///     has.
+    ///
+    /// Examples
+    /// --------
+    /// >>> frame = scan(store).rank_genes_groups("cell_id", layer="counts")
+    /// >>> frame.collect_schema().names()
+    /// ['group', 'gene_id', 'statistic', 'log_fold_change', 'p_value', 'adjusted_p_value']
+    #[pyo3(signature = (
+        groupby,
+        /,
+        *,
+        method = "t-test",
+        layer = None,
+        groups = None,
+        reference = None,
+        n_genes = None,
+        rankby_abs = false,
+        tie_correct = false,
+        correction = "benjamini-hochberg",
+        threads = None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    #[gen_stub(override_return_type(type_repr = "polars.LazyFrame", imports = ("polars",)))]
+    fn rank_genes_groups<'py>(
+        &self,
+        py: Python<'py>,
+        groupby: &str,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"t-test\", \"wilcoxon\"]", imports = ("typing",)))]
+        method: &str,
+        layer: Option<String>,
+        #[gen_stub(override_type(type_repr = "collections.abc.Sequence[builtins.str] | None", imports = ("collections.abc",)))]
+        groups: Option<&Bound<'_, PyAny>>,
+        reference: Option<String>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))] n_genes: Option<
+            &Bound<'_, PyAny>,
+        >,
+        rankby_abs: bool,
+        tie_correct: bool,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"benjamini-hochberg\", \"bonferroni\"]", imports = ("typing",)))]
+        correction: &str,
+        threads: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let groups = groups
+            .filter(|groups| !groups.is_none())
+            .map(|groups| chain::strings(py, "rank_genes_groups", "groups", groups))
+            .transpose()?;
+        let n_genes = chain::optional_integer(py, "rank_genes_groups", "n_genes", n_genes, 1)?
+            .map(|value| usize::try_from(value).unwrap_or(usize::MAX))
+            .and_then(NonZeroUsize::new);
+        let parameters = (|| {
+            let mut parameters = RankGenesGroups::new(groupby, chain::differential_test(method)?);
+            parameters.layer = layer;
+            parameters.groups = groups;
+            parameters.reference = reference;
+            parameters.n_genes = n_genes;
+            parameters.rankby_abs = rankby_abs;
+            parameters.tie_correct = tie_correct;
+            parameters.correction = chain::correction(correction)?;
+            rank_genes::check(&self.plan, &parameters)?;
+            Ok::<_, CytoplexError>(parameters)
+        })()
+        .map_err(|error| to_py_err(py, &error))?;
+        let threads = terminal::threads(py, "rank_genes_groups", threads)?;
+        rank_genes::lazy_frame(
+            py,
+            Arc::clone(&self.plan),
+            self.collected.clone(),
+            parameters,
+            threads,
+        )
+    }
+
+    /// Test a condition across pseudobulk samples: DESeq2's negative-binomial Wald
+    /// test, as PyDESeq2.
+    ///
+    /// Run on an atlas whose cells are pseudobulk samples: counts summed per sample
+    /// and cell type by ``aggregate(["sample", "condition", "cell_type"],
+    /// layer="counts")``, then one cell type and the groups with enough cells kept
+    /// (``filter((cell_column("cell_type") == "B") & (cell_column("n_cells") >= 10))``).
+    /// Each sample's ``condition`` and ``covariates`` are its labels (an aggregate's
+    /// ``by`` columns). With ``filter_by_expression``, the genes edgeR's ``filterByExpr``
+    /// drops (grouped by ``condition``) are left out first. The kept genes are fitted
+    /// as PyDESeq2 0.7's ``DeseqDataSet(design="~covariates + condition").deseq2()``
+    /// (median-of-ratios size factors, a parametric dispersion trend, MAP
+    /// dispersions, Cook's outliers refitted in conditions with 7 or more samples) and
+    /// tested as ``DeseqStats(contrast=[condition, test, reference]).summary()`` (the
+    /// p-values of Cook's outliers dropped, independent filtering at ``alpha``, then
+    /// Benjamini-Hochberg). Every covariate is categorical. Log fold changes are not
+    /// shrunk. The arguments and the plan's layer and columns are checked now; the
+    /// plan runs only when the returned frame is collected (R1), with the GIL
+    /// released. The fit holds the samples x kept genes counts in ``float64``.
+    ///
+    /// Parameters
+    /// ----------
+    /// condition : str
+    ///     The cell column holding each sample's condition.
+    /// method : {"deseq2"}, default="deseq2"
+    ///     The test: DESeq2's negative-binomial Wald test, as PyDESeq2 (the only
+    ///     method for now).
+    /// test : str
+    ///     The condition tested (the fold change's numerator).
+    /// reference : str
+    ///     The condition it is compared with; every other condition still informs the
+    ///     dispersions.
+    /// covariates : sequence of str, default=()
+    ///     Cell columns of further categorical factors in the design (a batch, a donor
+    ///     in a paired design); each one's first level is its baseline.
+    /// layer : str or None, default=None
+    ///     The layer of counts (whole numbers): ``None`` for the layer the latest step
+    ///     wrote, else the default layer (an aggregate's summed layer).
+    /// filter_by_expression : bool, default=True
+    ///     Keep only the genes edgeR's ``filterByExpr`` keeps, with ``condition`` as
+    ///     its group and the four settings below.
+    /// min_count : float, default=10
+    ///     The count a gene needs in a sample of median library size.
+    /// min_total_count : float, default=15
+    ///     The total count a gene needs over the samples.
+    /// large_n : float, default=10
+    ///     The group size beyond which only ``min_proportion`` of further samples count.
+    /// min_proportion : float, default=0.7
+    ///     The share of samples beyond ``large_n`` a gene must be expressed in.
+    /// alpha : float, default=0.05
+    ///     The significance level independent filtering optimises.
+    /// threads : int or None, default=None
+    ///     Threads that read the plan and fit the genes; ``None`` for one per CPU core.
+    ///     The result does not depend on it (R11).
+    ///
+    /// Returns
+    /// -------
+    /// polars.LazyFrame
+    ///     One row per gene tested, in gene order: ``gene_id`` (``String``),
+    ///     ``base_mean``, ``log2_fold_change``, ``log2_fold_change_se``,
+    ///     ``statistic``, ``p_value``, ``adjusted_p_value`` (``Float64``; null where
+    ///     PyDESeq2 gives ``NaN``: a gene with no count, a Cook's outlier's p-value, a
+    ///     gene independent filtering drops). Collecting it runs the plan and returns
+    ///     a new frame the caller owns (R2), handed to Polars without a copy.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: an unknown ``method``, ``test`` equals ``reference``, a covariate is repeated or is
+    ///     ``condition``, ``alpha`` is outside (0, 1), a negative ``filter_by_expression``
+    ///     setting or ``min_proportion`` outside [0, 1], ``threads`` below 1.
+    ///     ``CP-E129`` (when collected): a sample with a null label, a count that is
+    ///     negative or not whole, a design without full rank or without a replicate,
+    ///     no gene kept, or every gene with a zero in some sample.
+    /// ResolutionError
+    ///     ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan has
+    ///     no default layer. ``CP-E214`` (when collected): ``test`` or ``reference`` is
+    ///     no sample's condition.
+    /// MissingMemberError
+    ///     ``CP-E109``: the layer, ``condition`` or a covariate is not in the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> samples = scan(store).aggregate("cell_id", layer="counts")
+    /// >>> frame = samples.differential_expression("cell_id", test="c2", reference="c1")
+    /// >>> frame.collect_schema().names()
+    /// ['gene_id', 'base_mean', 'log2_fold_change', 'log2_fold_change_se', 'statistic', 'p_value', 'adjusted_p_value']
+    #[pyo3(signature = (
+        condition,
+        /,
+        *,
+        method = "deseq2",
+        test,
+        reference,
+        covariates = chain::StringsArgument::EMPTY,
+        layer = None,
+        filter_by_expression = true,
+        min_count = 10.0,
+        min_total_count = 15.0,
+        large_n = 10.0,
+        min_proportion = 0.7,
+        alpha = 0.05,
+        threads = None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    #[gen_stub(override_return_type(type_repr = "polars.LazyFrame", imports = ("polars",)))]
+    fn differential_expression<'py>(
+        &self,
+        py: Python<'py>,
+        condition: &str,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"deseq2\"]", imports = ("typing",)))]
+        method: &str,
+        test: &str,
+        reference: &str,
+        covariates: chain::StringsArgument,
+        layer: Option<String>,
+        filter_by_expression: bool,
+        min_count: f64,
+        min_total_count: f64,
+        large_n: f64,
+        min_proportion: f64,
+        alpha: f64,
+        threads: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        chain::differential_expression_method(method).map_err(|error| to_py_err(py, &error))?;
+        let covariates = covariates.strings(py, "differential_expression", "covariates")?;
+        let mut parameters = Deseq2::new(condition, test, reference);
+        parameters.covariates = covariates;
+        parameters.layer = layer;
+        parameters.filter_by_expression = filter_by_expression.then_some(FilterByExpression {
+            min_count,
+            min_total_count,
+            large_n,
+            min_proportion,
+        });
+        parameters.alpha = alpha;
+        parameters
+            .check(&self.plan)
+            .map_err(|error| to_py_err(py, &error))?;
+        let threads = terminal::threads(py, "differential_expression", threads)?;
+        deseq2::lazy_frame(
+            py,
+            Arc::clone(&self.plan),
+            self.collected.clone(),
+            parameters,
+            threads,
+        )
+    }
+
+    /// Run the plan on a device (R7: the device is an argument, not a setting).
+    ///
+    /// Adds an ``ON_DEVICE`` step. The last ``on`` of a chain sets the device of the
+    /// whole plan, the steps before it too; a plan without one runs on the CPU.
+    /// ``explain()`` names each step's device, by these fixed rules:
+    ///
+    /// 1. Steps that only move or select data (``scan``, sinks, ``select_genes``,
+    ///    ``take_cells``, filters and columns on metadata alone) run on the CPU.
+    /// 2. ``"cpu"``: every step on the CPU.
+    /// 3. ``"auto"``: each step on the first GPU found with a kernel for it that is
+    ///    not measured slower than the CPU, CUDA first, then Metal, Vulkan or DX12
+    ///    (wgpu); otherwise on the CPU, and
+    ///    ``explain()`` says why (``auto: no gpu found``, ``auto: no gpu kernel``,
+    ///    ``auto: cpu faster than metal``). On an Apple GPU ``"auto"`` runs every step
+    ///    on the CPU: each Metal kernel was measured slower than cytoplex's CPU (task 12.7),
+    ///    so ``"auto"`` there gives the CPU's results; ask for ``"metal"`` to run them.
+    /// 4. ``"cuda"``, ``"metal"`` or ``"wgpu"`` (any of Metal, Vulkan, DX12): every
+    ///    other step on that GPU. Running the plan raises, before anything is read, if
+    ///    the GPU was not found (``CP-E504``) or has no kernel for a step
+    ///    (``CP-E501``); ``explain()`` marks those steps. A plan with a step the GPU has
+    ///    no kernel for never falls back to the CPU: ask for ``"auto"`` for that.
+    /// 5. Blocks live in host memory between steps. A step on a GPU copies each block
+    ///    to the GPU and its result back (once per map in a fused pass), so the next step reads it from the host on any
+    ///    device, and steps on the GPU and the CPU can follow each other in any order.
+    ///    ``explain()`` names these copies on each GPU step (``moves=cpu->metal->cpu``).
+    ///
+    /// GPUs are found only by a cytoplex built with the ``cuda`` or ``wgpu`` feature. Today
+    /// ``normalize_total`` and ``log1p`` have GPU kernels (task 9.2), and so do the QC
+    /// metrics ``qc.total_counts``,
+    /// ``qc.genes_detected``, ``qc.total_counts_in`` and ``qc.percent_counts_in``
+    /// (task 9.10): a ``with_cells`` or ``filter`` step whose expressions read only
+    /// these and metadata columns runs on the GPU (its metrics there, the rest of the
+    /// step on the host); one that also reads a gene's values has no GPU kernel. A GPU
+    /// computes in ``float32`` (Metal has no ``float64``), so its values are within 1e-6
+    /// relative of the CPU's, not always the same bits (QC metrics of a ``uint32``
+    /// counts layer are), and ``explain()`` notes it on each such step (``within 1e-6
+    /// of cpu``); a GPU gives the same bits run to run. ``pca`` and ``neighbors`` with
+    /// ``search="exact"`` run on any GPU too (task 9.8): ``pca``'s products are
+    /// ``float32`` where the CPU's are ``float64``, so its result is within the PCA
+    /// parity tolerances of the CPU's (``within 1e-3 of cpu``); exact neighbours take
+    /// their candidates from the GPU and are ranked on the host with the CPU's
+    /// distances, so the graph equals the CPU's (``equal to cpu``). Approximate
+    /// neighbours have no GPU kernel. The data size plays no part in the rules,
+    /// and steps on the CPU give the same bits whatever device was asked for (R11).
+    ///
+    /// Parameters
+    /// ----------
+    /// device : {"cpu", "auto", "cuda", "wgpu", "metal"}
+    ///     The device the plan's steps run on.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: any other device name; ``CP-E216``: the plan ends in a sink.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).on(device="cpu").estimate()["device"]
+    /// 'cpu'
+    /// >>> plan = scan(store).log1p(layer="counts", into="log").on(device="auto")
+    /// >>> "device auto (found: cpu" in plan.explain()
+    /// True
+    #[pyo3(signature = (*, device))]
+    fn on(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"cpu\", \"auto\", \"cuda\", \"wgpu\", \"metal\"]", imports = ("typing",)))]
+        device: &str,
+    ) -> PyResult<Self> {
+        self.derive(
+            py,
+            DeviceRequest::parse(device).and_then(|device| self.plan.on_device(device)),
+        )
+    }
+
+    /// Run the plan and keep its result as a new, materialized ``Atlas``.
+    ///
+    /// The plan's output (its layers, and its cell and gene tables with the computed
+    /// columns) is written to a temporary cytoplex store in the system's temporary
+    /// directory, and the returned ``Atlas`` scans that store (with this plan's default
+    /// layer, if the output has it). The returned plan starts a new chain: a step
+    /// given no ``layer=`` reads that default layer, not the layer this plan wrote
+    /// last, and ``neighbors`` given no embedding searches ``X_pca``, not the latest
+    /// ``pca``'s output (task 7.10); name them, or call ``with_default_layer`` before
+    /// ``collect``. The store is deleted when the last ``Atlas`` built
+    /// on it is garbage-collected, so ``to_json()`` of such a plan names a store that
+    /// lives only as long as the plan. To keep the result, use ``sink_zarr``. The GIL is
+    /// released while the plan computes; Ctrl-C cancels the run cleanly.
+    ///
+    /// Parameters
+    /// ----------
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory the run may use, such as ``"4GB"``, ``"512MiB"`` or a number
+    ///     of bytes: blocks shrink to fit, and a plan that cannot fit raises before
+    ///     anything is read. ``None`` runs with the default blocks.
+    /// threads : int or None, default=None
+    ///     Threads that read and compute blocks, one cell block in flight per
+    ///     thread (smaller blocks on more than 2, task 5.14); ``None`` for one per CPU core.
+    ///     The result does not depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread whenever the run
+    ///     moved (cell rows, summed over the passes).
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan with one ``SCAN`` step (and ``WITH_DEFAULT_LAYER``) over the
+    ///     result; this one is unchanged. The data are copied into the temporary store.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
+    ///     accepted.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
+    /// DeviceError
+    ///     ``CP-E502``: the system cannot start ``threads`` threads.
+    /// NotImplementedYetError
+    ///     ``CP-E601``: the plan has a step the executor does not run yet.
+    /// LineageError
+    ///     ``CP-E303``: the plan recomputes a column (``.recompute()``) whose store
+    ///     does not hold the plan that computed it.
+    /// KeyboardInterrupt
+    ///     Ctrl-C while the plan computes; the run has stopped.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).filter(total_counts(layer="counts") >= 7)
+    /// >>> print(atlas.collect(threads=1))
+    /// SCAN "...atlas.cpx" (1 cells x 3 genes)
+    #[pyo3(signature = (*, memory_limit = None, threads = None, progress = None))]
+    fn collect(
+        &self,
+        py: Python<'_>,
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let folder = tempfile::Builder::new()
+            .prefix("cytoplex-collect-")
+            .tempdir()
+            .map_err(|error| {
+                let error = CytoplexError::StoreIo {
+                    operation: "create a temporary folder for collect()".to_owned(),
+                    path: std::env::temp_dir().display().to_string(),
+                    detail: error.to_string(),
+                };
+                to_py_err(py, &error)
+            })?;
+        let target = folder.path().join("atlas.cpx");
+        crate::materialize::sink(
+            py,
+            "collect",
+            &self.plan,
+            crate::materialize::zarr(&target),
+            false,
+            memory_limit,
+            threads,
+            progress,
+        )?;
+        let mut plan = open_plan(py, target)?;
+        if let Some(layer) = self.plan.default_layer()
+            && plan
+                .schema()
+                .layers
+                .iter()
+                .any(|stored| stored.name == layer)
+        {
+            plan = plan
+                .with_default_layer(layer)
+                .map_err(|error| to_py_err(py, &error))?;
+        }
+        Ok(Self {
+            plan,
+            collected: Some(Arc::new(folder)),
+        })
+    }
+
+    /// Run the plan and write its output as a new cytoplex store at ``path``.
+    ///
+    /// Writes the plan's layers, and its cell and gene tables with the computed columns
+    /// (derived columns keep their lineage; stale ones are dropped), streaming one cell
+    /// block at a time. The store is written next to ``path`` and renamed into place
+    /// when complete, so a failed or cancelled run leaves nothing (and an overwritten
+    /// store is as it was). The GIL is released while the plan computes; Ctrl-C
+    /// cancels the run cleanly.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike[str]
+    ///     The new store.
+    /// overwrite : bool, default=False
+    ///     Replace a cytoplex store already at ``path``, once the new one is complete.
+    ///     Anything else at ``path`` is never replaced, nor the store the plan reads.
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory the run may use, such as ``"4GB"``, ``"512MiB"`` or a number
+    ///     of bytes: blocks shrink to fit, and a plan that cannot fit raises before
+    ///     anything is read. ``None`` runs with the default blocks.
+    /// threads : int or None, default=None
+    ///     Threads that read and compute blocks, one cell block in flight per
+    ///     thread (smaller blocks on more than 2, task 5.14); ``None`` for one per CPU core.
+    ///     The result does not depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread whenever the run
+    ///     moved (cell rows, summed over the passes).
+    ///
+    /// Returns
+    /// -------
+    /// None
+    ///     The data are written to ``path``; this plan is unchanged.
+    ///
+    /// Raises
+    /// ------
+    /// StoreInputError
+    ///     ``CP-E118``: ``path`` exists and ``overwrite`` is false, it is not a cytoplex
+    ///     store, or it is (or lies inside) the store the plan reads.
+    /// PlanError
+    ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
+    ///     accepted. ``CP-E216``: the plan already ends in a sink.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
+    /// DeviceError
+    ///     ``CP-E502``: the system cannot start ``threads`` threads.
+    /// NotImplementedYetError
+    ///     ``CP-E601``: the plan has a step the executor does not run yet.
+    /// LineageError
+    ///     ``CP-E303``: the plan recomputes a column (``.recompute()``) whose store
+    ///     does not hold the plan that computed it.
+    /// KeyboardInterrupt
+    ///     Ctrl-C while the plan computes; the run has stopped and nothing is left.
+    ///
+    /// Examples
+    /// --------
+    /// >>> target = store.parent / "normalized.cpx"
+    /// >>> scan(store).normalize_total(1e4, layer="counts", into="normalized").sink_zarr(target)
+    /// >>> scan(target).layer("normalized").schema()["dtype"]
+    /// 'float32'
+    /// >>> scan(store).log1p(layer="counts", into="log1p").sink_zarr(target, overwrite=True)
+    /// >>> scan(target).layer("log1p").schema()["dtype"]
+    /// 'float32'
+    #[pyo3(signature = (
+        path, /, *, overwrite = false, memory_limit = None, threads = None, progress = None
+    ))]
+    fn sink_zarr(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        overwrite: bool,
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        crate::materialize::sink(
+            py,
+            "sink_zarr",
+            &self.plan,
+            crate::materialize::zarr(&path),
+            overwrite,
+            memory_limit,
+            threads,
+            progress,
+        )
+    }
+
+    /// Run the plan and write its output as an ``.h5ad`` file at ``path``, for
+    /// scanpy and anndata.
+    ///
+    /// The plan's default layer becomes ``X`` (no ``X`` without one) and every other
+    /// layer goes under ``layers``, all as CSR; the cell and gene tables with the
+    /// computed columns become ``obs`` and ``var``. The plan is streamed straight into
+    /// a temporary file next to ``path`` (an output whose CSR positions might pass
+    /// int32 goes through a temporary cytoplex store, exported and deleted); the file is
+    /// renamed into place when complete, so a failed or cancelled run leaves
+    /// nothing. The GIL is released while the plan computes; Ctrl-C cancels the run
+    /// cleanly.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike[str]
+    ///     The new file.
+    /// overwrite : bool, default=False
+    ///     Replace a file already at ``path``, once the new one is complete. A
+    ///     directory is never replaced.
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory the run may use, such as ``"4GB"``, ``"512MiB"`` or a number
+    ///     of bytes: blocks shrink to fit, and a plan that cannot fit raises before
+    ///     anything is read. ``None`` runs with the default blocks.
+    /// threads : int or None, default=None
+    ///     Threads that read and compute blocks, one cell block in flight per
+    ///     thread (smaller blocks on more than 2, task 5.14); ``None`` for one per CPU core.
+    ///     The result does not depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread whenever the run
+    ///     moved (cell rows, summed over the passes).
+    ///
+    /// Returns
+    /// -------
+    /// None
+    ///     The data are written to ``path``; this plan is unchanged.
+    ///
+    /// Raises
+    /// ------
+    /// StoreInputError
+    ///     ``CP-E123``: ``path`` exists and ``overwrite`` is false, or is a directory.
+    ///     ``CP-E124``: a name ``.h5ad`` cannot hold.
+    /// PlanError
+    ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
+    ///     accepted. ``CP-E216``: the plan already ends in a sink.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
+    /// DeviceError
+    ///     ``CP-E502``: the system cannot start ``threads`` threads.
+    /// NotImplementedYetError
+    ///     ``CP-E601``: the plan has a step the executor does not run yet.
+    /// KeyboardInterrupt
+    ///     Ctrl-C while the plan computes; the run has stopped and nothing is left.
+    ///
+    /// Examples
+    /// --------
+    /// >>> target = store.parent / "pbmc.h5ad"
+    /// >>> scan(store).with_default_layer("counts").sink_h5ad(target)
+    /// >>> target.exists()
+    /// True
+    /// >>> scan(store).sink_h5ad(target)
+    /// Traceback (most recent call last):
+    /// ...
+    /// cytoplex.errors.StoreInputError: CP-E123: cannot write '...pbmc.h5ad': ...
+    #[pyo3(signature = (
+        path, /, *, overwrite = false, memory_limit = None, threads = None, progress = None
+    ))]
+    fn sink_h5ad(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        overwrite: bool,
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let target = cytoplex_plan::Sink::H5ad {
+            path: path.display().to_string(),
+        };
+        crate::materialize::sink(
+            py,
+            "sink_h5ad",
+            &self.plan,
+            target,
+            overwrite,
+            memory_limit,
+            threads,
+            progress,
+        )
+    }
+
+    /// Run the plan and return its output as an ``anndata.AnnData``, for scanpy and
+    /// for plotting with cellestial (cytoplex draws no plots).
+    ///
+    /// The ``AnnData`` holds what ``sink_h5ad`` writes, with scanpy's names: the
+    /// default layer as ``X`` (no ``X`` without one) and the other layers under
+    /// ``layers``, all CSR (nothing is densified, R8); the cell and gene tables with
+    /// the computed columns as ``obs`` and ``var`` (``Enum`` columns, such as
+    /// ``leiden`` labels or ``concat``'s ``sample``, as categoricals in their category
+    /// order); every cell embedding in ``obsm`` as ``X_<name>`` (``pca`` becomes
+    /// ``X_pca``, a name already starting with ``X_`` is kept); gene embeddings in
+    /// ``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` is empty.
+    /// The plan runs once, into a temporary ``.h5ad`` deleted before returning. The
+    /// GIL is released while the plan computes; Ctrl-C cancels the run cleanly.
+    ///
+    /// Parameters
+    /// ----------
+    /// var_names : str or None, default=None
+    ///     A text gene column (``String`` or ``Enum``) whose values become
+    ///     ``var_names``, such as ``"symbol"`` to name genes by symbol as scanpy's
+    ///     ``read_10x_h5`` does. Repeated values are made unique as
+    ///     ``AnnData.var_names_make_unique`` does (a numbered suffix such as ``-1``
+    ///     on later occurrences, skipping one a gene already has) and a gene with no value keeps its gene ID; the gene IDs move
+    ///     to the ``var`` column ``gene_id``. ``None`` keeps the gene IDs.
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory the run may use, such as ``"4GB"``, ``"512MiB"`` or a number
+    ///     of bytes: blocks shrink to fit, and a plan that cannot fit raises before
+    ///     anything is read. ``None`` runs with the default blocks. The returned
+    ///     ``AnnData`` itself is held in memory whole.
+    /// threads : int or None, default=None
+    ///     Threads that read and compute blocks, one cell block in flight per
+    ///     thread (smaller blocks on more than 2, task 5.14); ``None`` for one per CPU core.
+    ///     The result does not depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread whenever the run
+    ///     moved (cell rows, summed over the passes).
+    ///
+    /// Returns
+    /// -------
+    /// anndata.AnnData
+    ///     A new object the caller owns (R2): anndata reads every array from the
+    ///     temporary file into new memory. This plan is unchanged.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``var_names`` is not a text gene column of the plan, or a
+    ///     ``memory_limit``, ``threads`` or ``progress`` that is not accepted.
+    ///     ``CP-E216``: the plan already ends in a sink.
+    /// StoreInputError
+    ///     ``CP-E103``: two cell embeddings would get the same ``obsm`` key (``pca``
+    ///     and ``X_pca``). ``CP-E124``: a name ``.h5ad`` cannot hold.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
+    /// DeviceError
+    ///     ``CP-E502``: the system cannot start ``threads`` threads.
+    /// NotImplementedYetError
+    ///     ``CP-E601``: the plan has a step the executor does not run yet.
+    /// ModuleNotFoundError
+    ///     anndata is not installed (``pip install "cytoplex[plot]"``); checked before
+    ///     anything is read.
+    /// KeyboardInterrupt
+    ///     Ctrl-C while the plan computes; the run has stopped and nothing is left.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).with_default_layer("counts")
+    /// >>> adata = atlas.to_anndata(var_names="symbol")
+    /// >>> adata.shape
+    /// (2, 3)
+    /// >>> list(adata.var_names), list(adata.var["gene_id"])
+    /// (['CD3E', 'CD4', 'MS4A1'], ['ENSG01', 'ENSG02', 'ENSG03'])
+    /// >>> pca = atlas.pca(into="pca", n_components=1, seed=0)
+    /// >>> list(pca.to_anndata().obsm)
+    /// ['X_pca']
+    #[pyo3(signature = (*, var_names = None, memory_limit = None, threads = None, progress = None))]
+    #[gen_stub(override_return_type(type_repr = "anndata.AnnData", imports = ("anndata",)))]
+    fn to_anndata<'py>(
+        &self,
+        py: Python<'py>,
+        var_names: Option<&str>,
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        crate::to_anndata::to_anndata(py, &self.plan, var_names, memory_limit, threads, progress)
+    }
+
+    /// The cell table: a read-only, lazy handle (nothing is read).
+    ///
+    /// Returns
+    /// -------
+    /// Table
+    ///     A new handle on this plan's cell table.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).cells.names()
+    /// ['cell_id']
+    #[getter]
+    fn cells(&self) -> PyTable {
+        PyTable::new(
+            cytoplex_plan::Table::new(&self.plan, cytoplex_core::Axis::Cells),
+            self.collected.clone(),
+        )
+    }
+
+    /// The gene table: a read-only, lazy handle (nothing is read).
+    ///
+    /// Returns
+    /// -------
+    /// Table
+    ///     A new handle on this plan's gene table.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).genes.names()
+    /// ['gene_id', 'symbol', 'feature_type']
+    #[getter]
+    fn genes(&self) -> PyTable {
+        PyTable::new(
+            cytoplex_plan::Table::new(&self.plan, cytoplex_core::Axis::Genes),
+            self.collected.clone(),
+        )
+    }
+
+    /// A layer, as a read-only, lazy matrix handle (nothing is read).
+    ///
+    /// Parameters
+    /// ----------
+    /// name : str
+    ///     Name of a layer of the store, as stored (case-sensitive).
+    ///
+    /// Returns
+    /// -------
+    /// Matrix
+    ///     A new handle on the layer.
+    ///
+    /// Raises
+    /// ------
+    /// MissingMemberError
+    ///     ``CP-E109``: the store has no layer named ``name``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).layer("counts").schema()
+    /// {'name': 'counts', 'dtype': 'uint32', 'nnz': 3}
+    #[pyo3(signature = (name, /))]
+    fn layer(&self, py: Python<'_>, name: &str) -> PyResult<PyMatrix> {
+        cytoplex_plan::Matrix::new(&self.plan, name)
+            .map(|handle| PyMatrix::new(handle, self.collected.clone()))
+            .map_err(|error| to_py_err(py, &error))
+    }
+
+    /// An embedding, as a read-only, lazy handle (nothing is read).
+    ///
+    /// Parameters
+    /// ----------
+    /// name : str
+    ///     Name of an embedding of the store, as stored (case-sensitive).
+    ///
+    /// Returns
+    /// -------
+    /// Embedding
+    ///     A new handle on the embedding.
+    ///
+    /// Raises
+    /// ------
+    /// MissingMemberError
+    ///     ``CP-E109``: the store has no embedding named ``name``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).embedding("X_pca")
+    /// Traceback (most recent call last):
+    /// ...
+    /// cytoplex.errors.MissingMemberError: CP-E109: no embedding named 'X_pca' in the store at '...'...
+    #[pyo3(signature = (name, /))]
+    fn embedding(&self, py: Python<'_>, name: &str) -> PyResult<PyEmbedding> {
+        cytoplex_plan::Embedding::new(&self.plan, name)
+            .map(|handle| PyEmbedding::new(handle, self.collected.clone()))
+            .map_err(|error| to_py_err(py, &error))
+    }
+
+    /// A graph, as a read-only, lazy handle (nothing is read).
+    ///
+    /// Parameters
+    /// ----------
+    /// name : str
+    ///     Name of a graph of the store, as stored (case-sensitive).
+    ///
+    /// Returns
+    /// -------
+    /// Graph
+    ///     A new handle on the graph.
+    ///
+    /// Raises
+    /// ------
+    /// MissingMemberError
+    ///     ``CP-E109``: the store has no graph named ``name``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).graph("connectivities")
+    /// Traceback (most recent call last):
+    /// ...
+    /// cytoplex.errors.MissingMemberError: CP-E109: no graph named 'connectivities' in the store at '...'...
+    #[pyo3(signature = (name, /))]
+    fn graph(&self, py: Python<'_>, name: &str) -> PyResult<PyGraph> {
+        cytoplex_plan::Graph::new(&self.plan, name)
+            .map(|handle| PyGraph::new(handle, self.collected.clone()))
+            .map_err(|error| to_py_err(py, &error))
+    }
+
+    /// A modality, as a read-only, lazy handle (nothing is read).
+    ///
+    /// Store format v0 holds no modalities, so for now this always raises.
+    ///
+    /// Parameters
+    /// ----------
+    /// name : str
+    ///     Name of a modality of the store, as stored (case-sensitive).
+    ///
+    /// Returns
+    /// -------
+    /// Modality
+    ///     A new handle on the modality.
+    ///
+    /// Raises
+    /// ------
+    /// MissingMemberError
+    ///     ``CP-E109``: the store has no modality named ``name``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).modality("adt")
+    /// Traceback (most recent call last):
+    /// ...
+    /// cytoplex.errors.MissingMemberError: CP-E109: no modality named 'adt' in the store at '...'...
+    #[pyo3(signature = (name, /))]
+    fn modality(&self, py: Python<'_>, name: &str) -> PyResult<PyModality> {
+        cytoplex_plan::Modality::new(&self.plan, name)
+            .map(PyModality::new)
+            .map_err(|error| to_py_err(py, &error))
+    }
+
+    /// One feature of every cell (or gene) of the plan's output, as a Polars ``Series``.
+    ///
+    /// Runs the plan now, computing only what the feature reads (R1): no layer is read
+    /// that the feature does not read, and nothing is written. The feature is resolved
+    /// against this plan when called (R6), so a typo fails before anything runs.
+    ///
+    /// Parameters
+    /// ----------
+    /// feature : str or CellExpr or GeneExpr
+    ///     A feature name, as ``feature`` takes it (a cell column such as
+    ///     ``"total_counts"``, a gene ID of the default layer such as ``"ENSG01"``, or a
+    ///     full name such as ``"meta:cell_type"`` or ``"log1p:ENSG01"``), or an
+    ///     expression. To read a gene by its symbol, pass
+    ///     ``gene_expression("CD3E", by="symbol")`` or use ``pull_genes(..., by="symbol")``.
+    ///     A ``GeneExpr`` gives one value per gene instead of per cell.
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it; the
+    ///     result is held in memory besides.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core. The result does not
+    ///     depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread while the plan runs.
+    ///
+    /// Returns
+    /// -------
+    /// polars.Series
+    ///     A new series the caller owns (R2): one row per cell (``cell_ids()`` order) or,
+    ///     for a ``GeneExpr``, per gene (``gene_ids()`` order). It is named ``feature``
+    ///     for a name, and the expression's text for an expression. A sparse value that
+    ///     is absent is 0 (R9).
+    ///     Handed to Polars without a copy (the Arrow C stream interface).
+    ///
+    /// Raises
+    /// ------
+    /// ResolutionError
+    ///     ``CP-E210`` (with close matches), ``CP-E201``, ``CP-E204``, ``CP-E211`` and the
+    ///     other errors of ``resolve``.
+    /// ExpressionError
+    ///     ``CP-E205``: ``feature`` is not a ``str``, ``CellExpr`` or ``GeneExpr``.
+    /// PlanError
+    ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
+    ///     accepted.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
+    /// NotImplementedYetError
+    ///     ``CP-E601``: the plan has a step the executor does not run yet.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).with_default_layer("counts")
+    /// >>> atlas.pull("ENSG01").to_list()
+    /// [5, 0]
+    /// >>> atlas.pull(gene_expression("CD3E", by="symbol") * 2).to_list()
+    /// [10.0, 0.0]
+    /// >>> atlas.pull(gene_column("symbol")).to_list()
+    /// ['CD3E', 'CD4', 'MS4A1']
+    #[pyo3(signature = (feature, /, *, memory_limit = None, threads = None, progress = None))]
+    #[gen_stub(override_return_type(type_repr = "polars.Series", imports = ("polars",)))]
+    fn pull<'py>(
+        &self,
+        py: Python<'py>,
+        #[gen_stub(override_type(type_repr = "builtins.str | CellExpr[ExprDtype] | GeneExpr[ExprDtype]", imports = ()))]
+        feature: &Bound<'py, PyAny>,
+        memory_limit: Option<&Bound<'py, PyAny>>,
+        threads: Option<&Bound<'py, PyAny>>,
+        progress: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let args = RunArgs {
+            memory_limit,
+            threads,
+            progress,
+        };
+        if let Ok(expression) = feature.cast::<PyGeneExpr>() {
+            let expression = expression.get().core().clone();
+            let name = expression.to_string();
+            return feature_access::pull_genes_column(
+                py,
+                "Atlas.pull",
+                &self.plan,
+                name,
+                expression,
+                args,
+            );
+        }
+        let (name, expression) = cell_feature(py, "Atlas.pull", feature)?;
+        feature_access::pull_cells(py, "Atlas.pull", &self.plan, name, expression, args)
+    }
+
+    /// Features of every cell of the plan's output, as a Polars ``DataFrame`` with
+    /// ``cell_id`` first.
+    ///
+    /// Runs the plan now, computing only what the features read (R1); nothing is
+    /// written. Each feature is resolved against this plan when called (R6).
+    ///
+    /// Parameters
+    /// ----------
+    /// *features : str
+    ///     Feature names, as ``pull`` takes them; each column is named as written.
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it; the
+    ///     result is held in memory besides.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core. The result does not
+    ///     depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread while the plan runs.
+    /// **named : str or CellExpr
+    ///     More features, each a name or a cell expression, in a column named by its
+    ///     keyword (after the positional ones). ``memory_limit``, ``threads`` and
+    ///     ``progress`` are taken by the arguments above.
+    ///
+    /// Returns
+    /// -------
+    /// polars.DataFrame
+    ///     A new frame the caller owns (R2): ``cell_id`` (``String``), then one column per
+    ///     feature in the order given, one row per cell in ``cell_ids()`` order. Even one
+    ///     feature gives a frame (R3). A sparse value that is absent is 0 (R9).
+    ///     Handed to Polars without a copy (the Arrow C stream interface).
+    ///
+    /// Raises
+    /// ------
+    /// ResolutionError
+    ///     ``CP-E210`` (with close matches), ``CP-E201``, ``CP-E204``, ``CP-E211`` and the
+    ///     other errors of ``resolve``.
+    /// ExpressionError
+    ///     ``CP-E205``: a positional feature that is not a ``str``, or a keyword one that
+    ///     is not a ``str`` or ``CellExpr``.
+    /// PlanError
+    ///     ``CP-E215``: no feature, a name given twice or ``cell_id``, or a
+    ///     ``memory_limit``, ``threads`` or ``progress`` that is not accepted.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
+    /// NotImplementedYetError
+    ///     ``CP-E601``: the plan has a step the executor does not run yet.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).with_default_layer("counts")
+    /// >>> frame = atlas.select("ENSG01", n_counts=total_counts())
+    /// >>> frame.columns
+    /// ['cell_id', 'ENSG01', 'n_counts']
+    /// >>> frame.rows()
+    /// [('AAAC-1', 5, 6.0), ('AAAG-1', 0, 7.0)]
+    #[pyo3(signature = (*features, memory_limit = None, threads = None, progress = None, **named))]
+    #[gen_stub(override_return_type(type_repr = "polars.DataFrame", imports = ("polars",)))]
+    fn select<'py>(
+        &self,
+        py: Python<'py>,
+        #[gen_stub(override_type(type_repr = "builtins.str", imports = ()))] features: &Bound<
+            'py,
+            PyTuple,
+        >,
+        memory_limit: Option<&Bound<'py, PyAny>>,
+        threads: Option<&Bound<'py, PyAny>>,
+        progress: Option<&Bound<'py, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.str | CellExpr[ExprDtype]", imports = ()))]
+        named: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let mut columns = Vec::new();
+        for feature in features.iter() {
+            let Ok(name) = feature.cast::<PyString>() else {
+                let error = wrong_type(
+                    "Atlas.select",
+                    "a feature name (str); pass an expression as a keyword, select(name=expression)",
+                    &feature,
+                );
+                return Err(to_py_err(py, &error));
+            };
+            let name = name.to_cow()?.into_owned();
+            let expression = CellExpr::feature(&name).map_err(|error| to_py_err(py, &error))?;
+            columns.push((name, expression));
+        }
+        for (name, value) in named.into_iter().flatten() {
+            let (_, expression) = cell_feature(py, "Atlas.select", &value)?;
+            columns.push((name.extract::<String>()?, expression));
+        }
+        let args = RunArgs {
+            memory_limit,
+            threads,
+            progress,
+        };
+        feature_access::select_cells(py, "Atlas.select", &self.plan, "features", columns, args)
+    }
+
+    /// Genes' values in every cell of the plan's output, as a Polars ``DataFrame`` with
+    /// ``cell_id`` first: one column per gene, named as given.
+    ///
+    /// The way to read genes by symbol: ``pull_genes(["CD3E"], by="symbol")``. Each
+    /// symbol is resolved to its gene ID when called (R6). Runs the plan now, reading
+    /// only ``layer`` (R1); nothing is written.
+    ///
+    /// Parameters
+    /// ----------
+    /// genes : list of str
+    ///     Gene IDs, or symbols with ``by="symbol"``.
+    /// layer : str or None, default=None
+    ///     The layer to read; ``None`` for the plan's default layer.
+    /// by : {"id", "symbol"}, default="id"
+    ///     Whether ``genes`` holds gene IDs or symbols. A symbol must name exactly one
+    ///     gene (``CP-E204`` lists the genes otherwise).
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it; the
+    ///     result is held in memory besides.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core. The result does not
+    ///     depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread while the plan runs.
+    ///
+    /// Returns
+    /// -------
+    /// polars.DataFrame
+    ///     A new frame the caller owns (R2): ``cell_id``, then one column per gene, one
+    ///     row per cell in ``cell_ids()`` order, in the layer's dtype. One gene still
+    ///     gives a frame (R3). An absent sparse value is 0 (R9).
+    ///     Handed to Polars without a copy (the Arrow C stream interface).
+    ///
+    /// Raises
+    /// ------
+    /// ResolutionError
+    ///     ``CP-E210`` (an unknown gene or symbol, with close matches), ``CP-E204`` (a
+    ///     symbol of several genes), ``CP-E203`` (a gene removed by an earlier step),
+    ///     ``CP-E211`` (no ``layer`` and no default layer), ``CP-E214`` (``by`` not
+    ///     ``"id"`` or ``"symbol"``).
+    /// MissingMemberError
+    ///     ``CP-E109``: no layer named ``layer``.
+    /// PlanError
+    ///     ``CP-E215``: ``genes`` is not a list of str, is empty or names a gene twice, or
+    ///     a ``memory_limit``, ``threads`` or ``progress`` that is not accepted.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
+    /// NotImplementedYetError
+    ///     ``CP-E601``: the plan has a step the executor does not run yet.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store)
+    /// >>> atlas.pull_genes(["CD3E", "CD4"], layer="counts", by="symbol").rows()
+    /// [('AAAC-1', 5, 0), ('AAAG-1', 0, 7)]
+    #[pyo3(signature = (
+        genes, /, *, layer = None, by = "id", memory_limit = None, threads = None, progress = None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    #[gen_stub(override_return_type(type_repr = "polars.DataFrame", imports = ("polars",)))]
+    fn pull_genes<'py>(
+        &self,
+        py: Python<'py>,
+        #[gen_stub(override_type(type_repr = "collections.abc.Sequence[builtins.str]", imports = ("collections.abc",)))]
+        genes: &Bound<'py, PyAny>,
+        layer: Option<&str>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"id\", \"symbol\"]", imports = ("typing",)))]
+        by: &str,
+        memory_limit: Option<&Bound<'py, PyAny>>,
+        threads: Option<&Bound<'py, PyAny>>,
+        progress: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let function = "Atlas.pull_genes";
+        let genes = chain::strings(py, function, "genes", genes)?;
+        let layer = layer.map(str::to_owned);
+        let build = match by {
+            "id" => CellExpr::expression,
+            "symbol" => CellExpr::expression_by_symbol,
+            _ => {
+                let error = CytoplexError::InvalidChoice {
+                    function: function.to_owned(),
+                    parameter: "by".to_owned(),
+                    value: PyString::new(py, by).repr()?.to_string(),
+                    accepted: vec!["id".to_owned(), "symbol".to_owned()],
+                };
+                return Err(to_py_err(py, &error));
+            }
+        };
+        let columns = genes
+            .into_iter()
+            .map(|gene| {
+                let expression = build(layer.clone(), gene.clone());
+                (gene, expression)
+            })
+            .collect();
+        let args = RunArgs {
+            memory_limit,
+            threads,
+            progress,
+        };
+        feature_access::select_cells(py, function, &self.plan, "genes", columns, args)
+    }
+
+    /// The feature names this plan resolves, as a Polars ``DataFrame``; reads no data.
+    ///
+    /// One row per cell column (``meta:<column>``), per gene of each layer
+    /// (``<layer>:<gene_id>``, with the gene's symbol) and per component of each cell
+    /// embedding (``<embedding>:<component>``): the full names ``feature``, ``pull`` and
+    /// ``select`` take (docs/feature_names.md). Genes removed by ``select_genes`` are
+    /// left out; after a filter on data (``filter`` with a ``GeneExpr``) the genes are
+    /// those that may remain, known only when the plan runs.
+    ///
+    /// Returns
+    /// -------
+    /// polars.DataFrame
+    ///     A new frame: ``feature`` (``String``), ``kind`` (``"cell column"``,
+    ///     ``"gene"`` or ``"embedding component"``) and ``symbol`` (``String``, null
+    ///     except for genes with a symbol). Nothing is read from the store.
+    ///     Handed to Polars without a copy (the Arrow C stream interface).
+    ///
+    /// Examples
+    /// --------
+    /// >>> frame = scan(store).features()
+    /// >>> frame["feature"].to_list()
+    /// ['meta:cell_id', 'counts:ENSG01', 'counts:ENSG02', 'counts:ENSG03']
+    /// >>> frame.row(1)
+    /// ('counts:ENSG01', 'gene', 'CD3E')
+    #[gen_stub(override_return_type(type_repr = "polars.DataFrame", imports = ("polars",)))]
+    fn features<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let frame = feature_access::features(&self.plan).map_err(|error| {
+            let error = CytoplexError::CorruptTable {
+                path: self.plan.root().source().to_owned(),
+                problem: format!("listing the features failed: {error}"),
+            };
+            to_py_err(py, &error)
+        })?;
+        handoff::to_polars(py, frame)
+    }
+
+    /// The schema of the plan's output, as a ``dict``; reads no data.
+    ///
+    /// What the plan knows of its output without running: its sizes, the columns of
+    /// both tables and every layer, embedding and graph, steps of the plan included (a
+    /// column added by ``with_cells``, a layer written by ``log1p``). It has the keys
+    /// of the store's ``schema.json`` (format.md section 8) and is built from the
+    /// schema read when the plan was built.
+    ///
+    /// Returns
+    /// -------
+    /// AtlasSchema
+    ///     A new dict the caller owns: ``n_cells`` and ``n_genes`` (``None`` when only
+    ///     running the plan can tell, after a filter on that axis), ``tiling``
+    ///     (``cell_block_size``, ``gene_block_size``), ``cells`` and ``genes`` (as
+    ///     ``Table.schema()``), and the lists ``layers``, ``embeddings``, ``graphs``
+    ///     and ``modalities`` (as the handles' ``schema()``), stored members first,
+    ///     then those the plan adds in plan order (a written store sorts them by
+    ///     name). As for the handles, an ``nnz`` is an upper bound once a step changes
+    ///     the cells or genes or builds the member (``estimate()`` of the handle then
+    ///     says ``None``), a stored column that a step made stale is still listed (a
+    ///     run drops it), and a column the plan computes has no ``lineage`` yet.
+    ///     Nothing is read from the store.
+    ///
+    /// Examples
+    /// --------
+    /// >>> schema = scan(store).schema()
+    /// >>> schema["n_cells"], schema["n_genes"]
+    /// (2, 3)
+    /// >>> schema["layers"]
+    /// [{'name': 'counts', 'dtype': 'uint32', 'nnz': 3}]
+    /// >>> [column["name"] for column in schema["genes"]["columns"]]
+    /// ['gene_id', 'symbol', 'feature_type']
+    /// >>> kept = scan(store).filter(cell_column("cell_id") != "AAAC-1")
+    /// >>> kept.schema()["n_cells"] is None
+    /// True
+    #[gen_stub(override_return_type(type_repr = "AtlasSchema", imports = ()))]
+    fn schema<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        crate::handles::atlas_schema_dict(py, &self.plan)
+    }
+
+    /// The first ``n`` rows of the plan's cell table, from metadata alone.
+    ///
+    /// A look at the cells the plan gives without running it over the matrix: only the
+    /// store's cell and gene tables are read, never a layer, an embedding or a graph.
+    /// Steps on metadata are applied (a ``filter`` or ``with_cells`` on stored
+    /// columns, ``take_cells``), and steps the cell table does not depend on are left
+    /// out (``log1p``, ``pca``). A plan whose cell table needs the data (a QC column,
+    /// a filter of cells or genes on expression values, a clustering) is refused: run
+    /// it with ``cells.to_polars()`` or ``select``.
+    ///
+    /// Parameters
+    /// ----------
+    /// n : int, default=5
+    ///     The most rows to return, 0 or more.
+    ///
+    /// Returns
+    /// -------
+    /// polars.DataFrame
+    ///     A new frame the caller owns (R2): ``cell_id``, then the columns
+    ///     ``cells.to_polars()`` gives (a stored column that a step made stale is
+    ///     left out, as there), for the first ``n`` cells of the plan's output in
+    ///     store order (fewer when the plan keeps fewer), with the dtypes ``select``
+    ///     gives.
+    ///     Handed to Polars without a copy (the Arrow C stream interface).
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E219``: the plan's cell table depends on a step that reads a layer, an
+    ///     embedding or a graph (the message names the step and what it reads);
+    ///     ``CP-E215``: ``n`` is not an int of 0 or more.
+    /// CorruptStoreError
+    ///     ``CP-E127``: the store changed since it was scanned.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).peek(1).rows()
+    /// [('AAAC-1',)]
+    /// >>> scan(store).filter(cell_column("cell_id") != "AAAC-1").peek().rows()
+    /// [('AAAG-1',)]
+    /// >>> scan(store).with_cells(total=total_counts(layer="counts")).peek()
+    /// Traceback (most recent call last):
+    /// ...
+    /// cytoplex.errors.PlanError: CP-E219: peek() reads metadata only, but this plan's cell table needs 'layer:counts', which 'with_cells' reads...
+    #[pyo3(signature = (n = None, /))]
+    #[gen_stub(override_return_type(type_repr = "polars.DataFrame", imports = ("polars",)))]
+    fn peek<'py>(
+        &self,
+        py: Python<'py>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))] n: Option<
+            &Bound<'_, PyAny>,
+        >,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let n = chain::optional_integer(py, "peek", "n", n, 0)?.unwrap_or(5);
+        feature_access::peek(py, &self.plan, usize::try_from(n).unwrap_or(usize::MAX))
+    }
+
+    /// The cell IDs of the plan's output, in order, as a Polars ``Series``.
+    ///
+    /// Reads the store's cell IDs in place when no step changes the cells; runs the plan
+    /// (reading only what its filters read) otherwise.
+    ///
+    /// Parameters
+    /// ----------
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core.
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` while the plan runs; never when nothing
+    ///     runs.
+    ///
+    /// Returns
+    /// -------
+    /// polars.Series
+    ///     A new ``String`` series named ``cell_id`` the caller owns (R2): the row order
+    ///     of every cell result (``select``, ``cells.to_polars()``).
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
+    ///     accepted.
+    /// CorruptStoreError
+    ///     ``CP-E127``: the store changed since it was scanned.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).cell_ids().to_list()
+    /// ['AAAC-1', 'AAAG-1']
+    /// >>> scan(store).filter(total_counts(layer="counts") > 6).cell_ids().to_list()
+    /// ['AAAG-1']
+    #[pyo3(signature = (*, memory_limit = None, threads = None, progress = None))]
+    #[gen_stub(override_return_type(type_repr = "polars.Series", imports = ("polars",)))]
+    fn cell_ids<'py>(
+        &self,
+        py: Python<'py>,
+        memory_limit: Option<&Bound<'py, PyAny>>,
+        threads: Option<&Bound<'py, PyAny>>,
+        progress: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let args = RunArgs {
+            memory_limit,
+            threads,
+            progress,
+        };
+        let ids = feature_access::cell_ids(py, "Atlas.cell_ids", &self.plan, args)?;
+        string_series(py, "cell_id", ids)
+    }
+
+    /// The gene IDs of the plan's output, in order, as a Polars ``Series``.
+    ///
+    /// Given by the plan when it knows them (the store's genes, or a ``select_genes``
+    /// selection; nothing is read); runs the plan when a filter on data removes genes.
+    ///
+    /// Parameters
+    /// ----------
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core.
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` while the plan runs; never when nothing
+    ///     runs.
+    ///
+    /// Returns
+    /// -------
+    /// polars.Series
+    ///     A new ``String`` series named ``gene_id`` the caller owns (R2): the gene order
+    ///     of every gene result (``genes.to_polars()``, a layer's columns).
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
+    ///     accepted.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).gene_ids().to_list()
+    /// ['ENSG01', 'ENSG02', 'ENSG03']
+    /// >>> scan(store).select_genes(["ENSG03", "ENSG01"]).gene_ids().to_list()
+    /// ['ENSG03', 'ENSG01']
+    #[pyo3(signature = (*, memory_limit = None, threads = None, progress = None))]
+    #[gen_stub(override_return_type(type_repr = "polars.Series", imports = ("polars",)))]
+    fn gene_ids<'py>(
+        &self,
+        py: Python<'py>,
+        memory_limit: Option<&Bound<'py, PyAny>>,
+        threads: Option<&Bound<'py, PyAny>>,
+        progress: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let args = RunArgs {
+            memory_limit,
+            threads,
+            progress,
+        };
+        let ids = feature_access::gene_ids(py, "Atlas.gene_ids", &self.plan, args)?;
+        string_series(py, "gene_id", ids)
+    }
+
+    /// The number of cells of the plan's output.
+    ///
+    /// Given by the plan when it knows it (no cell filter or ``take_cells``; nothing is
+    /// read); runs the plan, reading only what its filters read, otherwise.
+    ///
+    /// Parameters
+    /// ----------
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core.
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` while the plan runs; never when nothing
+    ///     runs.
+    ///
+    /// Returns
+    /// -------
+    /// int
+    ///     The cell count.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
+    ///     accepted.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).count_cells()
+    /// 2
+    /// >>> scan(store).filter(total_counts(layer="counts") > 6).count_cells()
+    /// 1
+    #[pyo3(signature = (*, memory_limit = None, threads = None, progress = None))]
+    fn count_cells(
+        &self,
+        py: Python<'_>,
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<u64> {
+        let args = RunArgs {
+            memory_limit,
+            threads,
+            progress,
+        };
+        feature_access::count(
+            py,
+            "Atlas.count_cells",
+            &self.plan,
+            cytoplex_core::Axis::Cells,
+            args,
+        )
+    }
+
+    /// The number of genes of the plan's output.
+    ///
+    /// Given by the plan when it knows it (no filter on gene data; nothing is read);
+    /// runs the plan otherwise.
+    ///
+    /// Parameters
+    /// ----------
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core.
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` while the plan runs; never when nothing
+    ///     runs.
+    ///
+    /// Returns
+    /// -------
+    /// int
+    ///     The gene count.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
+    ///     accepted.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).count_genes()
+    /// 3
+    /// >>> scan(store).filter(gene_column("symbol") != "CD4").count_genes()
+    /// 2
+    #[pyo3(signature = (*, memory_limit = None, threads = None, progress = None))]
+    fn count_genes(
+        &self,
+        py: Python<'_>,
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<u64> {
+        let args = RunArgs {
+            memory_limit,
+            threads,
+            progress,
+        };
+        feature_access::count(
+            py,
+            "Atlas.count_genes",
+            &self.plan,
+            cytoplex_core::Axis::Genes,
+            args,
+        )
+    }
+
+    /// How the scanned store was made: its ``provenance.json`` (docs/format.md section
+    /// 9), as a ``dict``.
+    ///
+    /// Keys: ``cytoplex_version``, ``dependencies``, ``plan`` (the plan JSON whose output
+    /// the store holds, without its sink, or ``None`` for an import; ``provenance()``
+    /// rebuilds it), ``source``, ``seeds``, ``device``, ``devices`` (the device asked
+    /// for, the devices found and each step's device, as ``explain(format="json")``
+    /// gives them, or ``None`` for an import) and ``run`` (start, end and seconds per
+    /// step).
+    /// It describes the store this plan scans, not the plan's own steps
+    /// (``to_json()``). cytoplex stores no free-form metadata such as anndata's ``uns``.
+    ///
+    /// Returns
+    /// -------
+    /// dict
+    ///     A new dict the caller owns, read from the store (no matrix data).
+    ///
+    /// Raises
+    /// ------
+    /// StoreIOError
+    ///     ``CP-E110``: the store has no readable ``provenance.json``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).metadata()["source"]["kind"]
+    /// 'mtx'
+    #[gen_stub(override_return_type(type_repr = "dict[builtins.str, typing.Any]", imports = ("typing",)))]
+    fn metadata<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let text = feature_access::provenance(py, &self.plan)?;
+        py.import("json")?.call_method1("loads", (text,))
+    }
+
+    /// The plan that wrote the scanned store, rebuilt from its ``provenance.json``
+    /// (docs/format.md section 9).
+    ///
+    /// A store written by ``sink_zarr`` records the plan whose output it holds, with
+    /// every name resolved (R6) and every seed (R7). This is that plan, without the
+    /// sink: its scan reads the store the original plan read, at the path recorded
+    /// then. Sinking it again with the same cytoplex version writes a store with the same
+    /// bytes, apart from the ``run`` object of ``provenance.json`` (start, end and
+    /// per-step timings) (R11).
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; nothing is read but ``provenance.json`` (no matrix data).
+    ///
+    /// Raises
+    /// ------
+    /// LineageError
+    ///     ``CP-E304``: the store holds no plan (an import from ``convert``), or its
+    ///     ``provenance.json`` cannot be read.
+    ///
+    /// Examples
+    /// --------
+    /// >>> target = store.parent / "logged.cpx"
+    /// >>> scan(store).log1p(layer="counts", into="log1p").sink_zarr(target)
+    /// >>> print(scan(target).provenance())
+    /// LOG1P "counts" -> "log1p"
+    /// SCAN "..." (2 cells x 3 genes)
+    /// >>> scan(target).provenance().sink_zarr(store.parent / "again.cpx")
+    /// >>> scan(store).provenance()
+    /// Traceback (most recent call last):
+    /// ...
+    /// cytoplex.errors.LineageError: CP-E304: provenance() cannot rebuild the plan that wrote store '...'...
+    fn provenance(&self, py: Python<'_>) -> PyResult<Self> {
+        let store = self.plan.root().source().to_owned();
+        py.detach(|| cytoplex_exec::provenance_plan(&store))
+            .map(|plan| Self {
+                plan,
+                collected: None,
+            })
+            .map_err(|error| to_py_err(py, &error))
+    }
+
+    /// Write the plan as JSON text, to store it or send it elsewhere.
+    ///
+    /// The text is versioned (``"version": 1``) and lists the plan's nodes from the
+    /// scan up, each with its stable ID (its position from the scan, 0), the ID of its
+    /// input, and its step: the plan method that built it and its arguments with every
+    /// name resolved in full (R6). The scan holds the store's location, its schema and
+    /// its gene IDs and symbols as read when the plan was built, so ``from_json`` needs
+    /// no store. Equal plans write equal text, and ``from_json(atlas.to_json())``
+    /// gives back an equal plan.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///     The plan JSON, on one line (a new string; the plan is unchanged). Nothing
+    ///     is read.
+    ///
+    /// Examples
+    /// --------
+    /// >>> genes = gene_column("feature_type") == "Gene Expression"
+    /// >>> atlas = scan(store).filter(genes)
+    /// >>> text = atlas.to_json()
+    /// >>> text[:39]
+    /// '{"format":"cytoplex-plan","version":1,"node'
+    /// >>> print(from_json(text))
+    /// FILTER_GENES gene_column('feature_type') == 'Gene Expression'
+    /// SCAN "..." (2 cells x 3 genes)
+    fn to_json(&self) -> String {
+        self.plan.to_json()
+    }
+
+    /// How the plan would run: its logical and optimized trees (task 4.7).
+    ///
+    /// The logical tree lists the plan's steps from the last down to the scan, each with
+    /// its node ID and its parameters, every name resolved in full as the plan stored it
+    /// (R6: a ``feature`` or a gene read by symbol shows the gene ID and layer it
+    /// names), and, in brackets, a note when the step has a cheaper alternative (a
+    /// centred ``scale`` stores every gene of every cell; PCA centres sparse data
+    /// implicitly). The optimized tree is the plan optimized with every rule (for a terminal
+    /// reading all of its output): one line for what the output reads, then one line per
+    /// node from the top down to the scan, each with the logical nodes it came from
+    /// (``(node 1, 2)`` for a fused pass) and, in brackets, how it runs: ``device``
+    /// (``cpu``, ``cuda``, ``metal``, ``vulkan`` or ``dx12``; with a note in parentheses
+    /// when the step does not run on the device ``on`` asked for, such as ``cpu (auto: no
+    /// gpu kernel)``, see ``on``), ``passes`` over its input's blocks (with the ``statistics`` passes over
+    /// all cells and the ``apply`` pass when there are statistics passes), and
+    /// ``blocks=N cells`` (streamed in blocks of N cells: the store's cell block size,
+    /// or smaller on more than 2 ``threads``), ``in memory`` or ``no data``, then
+    /// ``input held`` for a step that holds its input in
+    /// memory (task 5.12: it reads the store once, and its ``passes`` run over the held
+    /// blocks); on the ``SCAN`` line, the store's layers are read once and held for
+    /// every pass of the plan (task 12.10: when it passes over the store more than once
+    /// and they take at most 4 GiB, or fit ``memory_limit``). A plan that asks for a device other than the CPU shows one more line
+    /// before the outputs: ``device auto (found: cpu, metal)``, the device asked for and
+    /// the devices found on this machine. ``estimate()`` gives the cost of the whole
+    /// plan. Nothing is read.
+    ///
+    /// Parameters
+    /// ----------
+    /// format : {"text", "json"}, default="text"
+    ///     ``"text"``: the two trees as text, under ``logical plan`` and ``optimized
+    ///     plan``. ``"json"``: the same as a dict with ``logical`` (one dict per step:
+    ///     ``id``, ``name``, ``parameters``, ``input``, ``note``) and ``optimized``
+    ///     (``device``: ``requested``, ``found``; ``outputs``:
+    ///     ``node``, ``reads``; ``nodes``: ``index``, ``name``, ``parameters``,
+    ///     ``reads`` (a scan's, else ``None``), ``input``, ``origin``, ``device``,
+    ///     ``device_note`` (``None`` when it runs as asked), ``moves`` (the route of a
+    ///     GPU step's blocks, ``"cpu->metal->cpu"``, else ``None``), ``passes``, ``statistics_passes``, ``apply_pass``, ``blocks`` (``"cells"``,
+    ///     ``"in_memory"`` or ``"none"``), ``block_cells`` and ``holds_input``), in the
+    ///     text's order.
+    /// threads : int or None, default=None
+    ///     Show the plan a run on this many threads without ``memory_limit`` uses (task
+    ///     5.14: on more than 2 threads one block in flight per thread, each smaller, so
+    ///     the cells in flight stay those of 2 store cell blocks); ``None`` shows 2 blocks
+    ///     in flight of the store's cell blocks, the same on every machine.
+    ///
+    /// Returns
+    /// -------
+    /// str or dict
+    ///     A ``str`` for ``format="text"``, a ``dict`` for ``format="json"``; new
+    ///     objects each call (the plan is unchanged).
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``format`` is not ``"text"`` or ``"json"``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> genes = gene_column("feature_type") == "Gene Expression"
+    /// >>> print(scan(store).filter(genes).explain())
+    /// logical plan
+    ///   node 1 FILTER_GENES gene_column('feature_type') == 'Gene Expression' <- node 0
+    ///   node 0 SCAN "..." (2 cells x 3 genes)
+    /// optimized plan
+    ///   output #1 reads [...]
+    ///   #1 FILTER_GENES ... <- #0 (node 1) [device=cpu passes=1 blocks=4096 cells]
+    ///   #0 SCAN ... (node 0) [device=cpu passes=1 blocks=4096 cells]
+    /// >>> explained = scan(store).filter(genes).explain(format="json")
+    /// >>> [step["name"] for step in explained["logical"]]
+    /// ['FILTER_GENES', 'SCAN']
+    /// >>> explained["optimized"]["nodes"][0]["passes"]
+    /// 1
+    /// >>> scan(store).explain(format="json", threads=10)["optimized"]["nodes"][0]["block_cells"]
+    /// 820
+    #[pyo3(signature = (*, format = "text", threads = None))]
+    #[gen_stub(override_return_type(type_repr = "builtins.str", imports = ()))]
+    fn explain<'py>(
+        &self,
+        py: Python<'py>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"text\"]", imports = ("typing",)))]
+        format: &str,
+        threads: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let options = shown_options(py, "explain", &self.plan, threads)?;
+        let explanation = || Explain::new(&self.plan, &self.plan.physical(options));
+        match format {
+            "text" => explanation().to_string().into_bound_py_any(py),
+            "json" => py
+                .import("json")?
+                .call_method1("loads", (explanation().to_json(),)),
+            _ => {
+                let error = CytoplexError::InvalidArgument {
+                    function: "explain".to_owned(),
+                    parameter: "format".to_owned(),
+                    value: PyString::new(py, format).repr()?.to_string(),
+                    problem: "it is not a format explain writes".to_owned(),
+                    accepted: "'text' or 'json'".to_owned(),
+                };
+                Err(to_py_err(py, &error))
+            }
+        }
+    }
+
+    /// What running the plan would cost, from its schema alone (task 4.6).
+    ///
+    /// Estimated for the plan as ``explain(threads=threads)`` shows it (every
+    /// optimizer rule, a terminal reading all of its output, the CPU; one cell block in
+    /// flight per thread, smaller blocks on more than 2 threads, so the cells in flight
+    /// stay those of 2 store cell blocks, task 5.14; on more than 2 threads the
+    /// estimated peak is high, up to about 1.5x the 2-thread one, never low).
+    /// ``passes`` counts the passes over the store's matrix: each statistics pass
+    /// streams the data again from the store (once for all of a step's statistics passes
+    /// when it holds its input, below), and one more pass delivers what is read from the
+    /// stream. ``bytes_read`` is the decoded size of the matrix tiles those
+    /// passes read (fewer bytes are on disk, compressed; the cell and gene tables are
+    /// not counted). ``peak_memory`` is the most memory the plan holds at once: the
+    /// blocks in flight in every streamed step (sized for blocks of mean density) plus
+    /// statistics and in-memory results; the store reader's part is within 25% of
+    /// what it allocates on the test fixtures. A step with several statistics passes
+    /// (``pca``, ``highly_variable_genes`` with ``seurat_v3``) holds its input in
+    /// memory and reads it from the store once (task 5.12; ``explain()`` says ``input
+    /// held``): ``held_memory`` is what those inputs hold (part of ``peak_memory``) and
+    /// ``passes_saved`` the passes over the store they save. Under a ``memory_limit``
+    /// the input is held only if the plan still fits. An ``aggregate`` (task 6.19) adds
+    /// the run of its input (the passes and bytes add up; the peak is the larger run's,
+    /// with the sums held between), and the steps after it are priced at its upper
+    /// bound of cells. Nothing is read.
+    ///
+    /// Parameters
+    /// ----------
+    /// threads : int or None, default=None
+    ///     Estimate a run on this many threads without ``memory_limit`` (as
+    ///     ``explain(threads=...)``); ``None`` for 2 blocks in flight of the store's
+    ///     cell blocks, the same on every machine.
+    ///
+    /// Returns
+    /// -------
+    /// CostEstimate
+    ///     A new dict with ``passes``, ``bytes_read``, ``peak_memory`` and
+    ///     ``held_memory`` (bytes, as ``int``), ``passes_saved`` and ``device`` (the
+    ///     device ``on`` asks for, ``"cpu"`` without one; ``explain()`` shows each
+    ///     step's). The memory is the CPU executor's on every device.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).estimate()  # doctest: +NORMALIZE_WHITESPACE
+    /// {'passes': 1, 'bytes_read': 16428, 'peak_memory': 1048592, 'held_memory': 0,
+    ///  'passes_saved': 0, 'device': 'cpu'}
+    #[pyo3(signature = (*, threads = None))]
+    #[gen_stub(override_return_type(type_repr = "CostEstimate", imports = ()))]
+    fn estimate<'py>(
+        &self,
+        py: Python<'py>,
+        threads: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let options = shown_options(py, "estimate", &self.plan, threads)?;
+        // An aggregated atlas: its input's run, then this plan at its cell bound
+        // (task 6.19).
+        let estimate = self.plan.staged_estimate(options);
+        let dict = PyDict::new(py);
+        dict.set_item("passes", estimate.passes())?;
+        dict.set_item("bytes_read", estimate.bytes_read())?;
+        dict.set_item("peak_memory", estimate.peak_memory())?;
+        dict.set_item("held_memory", estimate.held_memory())?;
+        dict.set_item("passes_saved", estimate.passes_saved())?;
+        dict.set_item("device", estimate.device().name())?;
+        Ok(dict)
+    }
+
+    /// Run the plan and stream its output to nowhere (private: task 5.7's hook until
+    /// the terminals of 7.2 and 7.3 return the data).
+    ///
+    /// Runs the plan as ``estimate()`` costs it (every optimizer rule, the output read
+    /// whole), with one cell block in flight per thread, on the CPU executor, drops
+    /// every block it streams and returns how many cell rows it streamed. The GIL is
+    /// released while the plan computes, so other Python threads run. Ctrl-C (or any
+    /// exception a signal handler raises) cancels the run: it stops at its next block, its threads
+    /// end, and the exception is raised from here; the process stays usable.
+    ///
+    /// Parameters
+    /// ----------
+    /// threads : int or None, default=None
+    ///     Threads that read and compute blocks, one cell block in flight per
+    ///     thread (smaller blocks on more than 2, task 5.14); ``None`` for one per CPU core.
+    ///     The result does not depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread whenever the run
+    ///     moved: cell rows computed and in the whole run, both summed over its
+    ///     passes (each statistics pass, then the output's stream, computes every
+    ///     cell). The last call has ``done == total``; a store without cells gets
+    ///     none. An exception it raises cancels the run and is raised from here.
+    ///
+    /// Returns
+    /// -------
+    /// int
+    ///     The cell rows the output streamed (the plan's cells).
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``threads`` is below 1, or ``progress`` is not callable.
+    /// NotImplementedYetError
+    ///     ``CP-E601``: the plan has a step the executor does not run yet.
+    /// KeyboardInterrupt
+    ///     Ctrl-C while the plan computes; the run has stopped.
+    ///
+    /// Examples
+    /// --------
+    /// >>> calls = []
+    /// >>> scan(store)._execute(threads=1, progress=lambda done, total: calls.append((done, total)))
+    /// 2
+    /// >>> calls[-1]
+    /// (2, 2)
+    #[pyo3(signature = (*, threads = None, progress = None))]
+    fn _execute(
+        &self,
+        py: Python<'_>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<Bound<'_, PyAny>>,
+    ) -> PyResult<u64> {
+        let run = terminal::run_arguments(
+            py,
+            "Atlas._execute",
+            &self.plan,
+            None,
+            threads,
+            progress.as_ref(),
+        )?;
+        run_plan(py, &run.physical, run.threads, progress.as_ref(), false)
+    }
+
+    /// The plan, one node per line, from the last step down to the scan.
+    fn __str__(&self) -> String {
+        self.plan.to_string()
+    }
+
+    /// The plan in one line: ``<Atlas plan: 7 nodes · cells: ? · genes: 2000 · layers:
+    /// counts, log1p>``. A size only the data can tell (after a filter) is ``?``.
+    /// Nothing is read or computed.
+    fn __repr__(&self) -> String {
+        format!("<Atlas {}>", self.plan.summary())
+    }
+}
+
+// The overloads the Rust signatures above cannot say (task 7.6): `pyo3-stub-gen` writes
+// these beside the generated `filter`, `resolve` and `explain`, all as `@overload`. A
+// `CellExpr` predicate filters cells, a `GeneExpr` genes; `resolve` keeps the axis and
+// dtype kind; `explain(format="json")` returns a dict.
+pyo3_stub_gen::inventory::submit! {
+    gen_methods_from_python! {
+        r#"
+        import builtins
+        import typing
+
+        class Atlas:
+            @typing.overload
+            def filter(self, predicate: _CellExprBoolean, /) -> Atlas: ...
+            @typing.overload
+            def resolve(self, expression: CellExpr[_D], /) -> CellExpr[_D]: ...
+            @typing.overload
+            def explain(
+                self, *, format: typing.Literal["json"], threads: builtins.int | None = None
+            ) -> Explanation: ...
+        "#
+    }
+}
+
+/// `CP-E215`: `with_cells()`/`with_genes()` without a column.
+/// A feature of a cell result: a name (`feature(name)`, the column named as written)
+/// or a `CellExpr` (named by its text). `CP-E205` for anything else.
+fn cell_feature(
+    py: Python<'_>,
+    function: &str,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(String, CellExpr)> {
+    if let Ok(name) = value.cast::<PyString>() {
+        let name = name.to_cow()?.into_owned();
+        let expression = CellExpr::feature(&name).map_err(|error| to_py_err(py, &error))?;
+        return Ok((name, expression));
+    }
+    if let Ok(expression) = value.cast::<PyCellExpr>() {
+        let expression = expression.get().core().clone();
+        return Ok((expression.to_string(), expression));
+    }
+    let error = wrong_type(function, "a feature name (str) or a CellExpr", value);
+    Err(to_py_err(py, &error))
+}
+
+/// `values` as a new Python `polars.Series` of dtype `String` named `name`.
+fn string_series<'py>(
+    py: Python<'py>,
+    name: &str,
+    values: Vec<String>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let polars = py.import("polars")?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("dtype", polars.getattr("String")?)?;
+    polars.call_method("Series", (name, values), Some(&kwargs))
+}
+
+fn no_columns(method: &str) -> CytoplexError {
+    CytoplexError::InvalidArgument {
+        function: method.to_owned(),
+        parameter: "columns".to_owned(),
+        value: "{}".to_owned(),
+        problem: "no column is given".to_owned(),
+        accepted: format!("one or more name=expression pairs, such as {method}(n=...)"),
+    }
+}
+
+/// `CP-E205`: `operation` needs `accepted` and got `value`, a Python object of another
+/// type.
+pub(crate) fn wrong_type(
+    operation: &str,
+    accepted: &str,
+    value: &Bound<'_, PyAny>,
+) -> CytoplexError {
+    let type_name = value
+        .get_type()
+        .name()
+        .map_or_else(|_| "object".to_owned(), |name| name.to_string());
+    let article = if type_name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) {
+        "an"
+    } else {
+        "a"
+    };
+    CytoplexError::ExpressionOperand {
+        operation: operation.to_owned(),
+        accepted: accepted.to_owned(),
+        got: format!("{article} {type_name}"),
+        operand: value
+            .repr()
+            .map_or_else(|_| format!("<{type_name}>"), |text| text.to_string()),
+    }
+}
+
+/// Read a plan from the JSON text that ``Atlas.to_json`` wrote.
+///
+/// The plan is rebuilt step by step with the same checks as when it was first built,
+/// against the store snapshot the text holds (schema, gene IDs and symbols). No store
+/// is opened or read; the store is checked when the plan runs.
+///
+/// Parameters
+/// ----------
+/// text : str
+///     A plan JSON, as ``Atlas.to_json`` writes it.
+///
+/// Returns
+/// -------
+/// Atlas
+///     A new plan, equal to the one that wrote ``text``.
+///
+/// Raises
+/// ------
+/// PlanError
+///     ``CP-E217``: ``text`` is not JSON, not a plan JSON, or breaks its format (the
+///     message names the line and column, or the node).
+///     ``CP-E218``: the text has a ``version`` this cytoplex does not read.
+/// CytoplexError
+///     Any error a plan method raises for its arguments, when the text was edited
+///     into a plan that does not build (such as ``CP-E109`` for a missing layer).
+///
+/// Examples
+/// --------
+/// >>> text = (
+/// ...     '{"format":"cytoplex-plan","version":1,"nodes":[{"id":0,"input":null,"step":'
+/// ...     '{"method":"scan","source":"pbmc.cpx","schema":{"n_cells":2,"n_genes":1,'
+/// ...     '"tiling":{"cell_block_size":4096,"gene_block_size":1024},'
+/// ...     '"cells":{"columns":[{"name":"cell_id","dtype":"String"}]},'
+/// ...     '"genes":{"columns":[{"name":"gene_id","dtype":"String"}]},'
+/// ...     '"layers":[{"name":"counts","dtype":"uint32","nnz":2}],'
+/// ...     '"embeddings":[],"graphs":[]},"gene_ids":["CD3E"],"symbols":null}}]}'
+/// ... )
+/// >>> print(from_json(text))
+/// SCAN "pbmc.cpx" (2 cells x 1 genes)
+/// >>> from_json('{"format":"cytoplex-plan","version":2,"nodes":[]}')
+/// Traceback (most recent call last):
+///     ...
+/// cytoplex.errors.PlanError: CP-E218: the plan JSON has version 2, but this cytoplex reads only version 1...
+#[gen_stub_pyfunction]
+#[pyfunction]
+#[pyo3(signature = (text, /))]
+pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
+    py.detach(|| Plan::from_json(text))
+        .map(|plan| Atlas {
+            plan,
+            collected: None,
+        })
+        .map_err(|error| to_py_err(py, &error))
+}
+
+/// Open the cytoplex store at ``store`` as the root of a lazy plan.
+///
+/// Reads the store's ``schema.json`` and its gene IDs (and gene symbols, when the gene
+/// table has a ``symbol`` column), so names can be resolved and checked when the plan
+/// is built (R6). Reads no matrix tile and no other column (R1). Every method of the
+/// returned ``Atlas`` builds a new plan on top of this one (R2).
+///
+/// Parameters
+/// ----------
+/// store : str or os.PathLike[str]
+///     Path of a local cytoplex store, as ``convert`` writes it.
+///
+/// Returns
+/// -------
+/// Atlas
+///     A new plan with one ``SCAN`` step. Nothing of the matrix is read or copied.
+///
+/// Raises
+/// ------
+/// CorruptStoreError
+///     ``CP-E116``: ``store`` does not exist or is not a cytoplex store.
+///     ``CP-E113``, ``CP-E122``: its gene table or ``schema.json`` breaks the format.
+/// FormatVersionError
+///     ``CP-E115``: the store has a ``format_version`` this cytoplex does not read.
+/// StoreIOError
+///     ``CP-E110``: a file of the store cannot be read.
+///
+/// Examples
+/// --------
+/// >>> import tempfile
+/// >>> from pathlib import Path
+/// >>> folder = Path(tempfile.mkdtemp())
+/// >>> _ = (folder / "matrix.mtx").write_text(
+/// ...     "%%MatrixMarket matrix coordinate integer general\n3 2 3\n"
+/// ...     "1 1 5\n3 1 1\n2 2 7\n"
+/// ... )
+/// >>> _ = (folder / "barcodes.tsv").write_text("AAAC-1\nAAAG-1\n")
+/// >>> _ = (folder / "features.tsv").write_text(
+/// ...     "ENSG01\tCD3E\tGene Expression\nENSG02\tCD4\tGene Expression\n"
+/// ...     "ENSG03\tMS4A1\tGene Expression\n"
+/// ... )
+/// >>> convert(folder, folder / "pbmc.cpx")
+/// >>> atlas = scan(folder / "pbmc.cpx")
+/// >>> print(atlas)
+/// SCAN "..." (2 cells x 3 genes)
+/// >>> scan(folder / "missing.cpx")
+/// Traceback (most recent call last):
+///     ...
+/// cytoplex.errors.CorruptStoreError: CP-E116: ...
+#[gen_stub_pyfunction]
+#[pyfunction]
+#[pyo3(signature = (store, /))]
+pub fn scan(py: Python<'_>, store: PathBuf) -> PyResult<Atlas> {
+    Ok(Atlas {
+        plan: open_plan(py, store)?,
+        collected: None,
+    })
+}
+
+/// The root plan of the store at `store`: its schema, gene IDs and symbols (`scan`).
+pub(crate) fn open_plan(py: Python<'_>, store: PathBuf) -> PyResult<Arc<Plan>> {
+    let (schema, gene_ids) = py
+        .detach(|| {
+            let schema = cytoplex_store::open_atlas_schema(&store)?;
+            let gene_ids =
+                cytoplex_store::read_ids(&store, cytoplex_store::TableAxis::Genes, schema.n_genes)?;
+            let mut gene_ids = GeneIds::new(gene_ids);
+            // Symbols for `by='symbol'` (task 3.9): read only when the gene table has a
+            // string `symbol` column; otherwise the resolver says why there are none.
+            let has_symbols = schema.genes.columns.iter().any(|column| {
+                column.name == cytoplex_core::SYMBOL_COLUMN
+                    && matches!(column.dtype, cytoplex_core::ColumnDtype::Enum { .. })
+            });
+            if has_symbols {
+                gene_ids =
+                    gene_ids.with_symbols(cytoplex_store::read_symbols(&store, schema.n_genes)?);
+            }
+            Ok::<_, cytoplex_error::CytoplexError>((schema, gene_ids))
+        })
+        .map_err(|error| to_py_err(py, &error))?;
+    Ok(Plan::scan(store.display().to_string(), schema, gene_ids))
+}
+
+/// The physical options `explain` and `estimate` show for `plan` (task 5.14): those
+/// of a run on `threads` threads without a memory limit, or for `None` the default (2
+/// cell blocks in flight, the store's blocks), which does not depend on the machine;
+/// placed among the devices a run would be (task 9.1, [`terminal::devices_for`]).
+fn shown_options(
+    py: Python<'_>,
+    function: &str,
+    plan: &Plan,
+    threads: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PhysicalOptions> {
+    let options = match threads {
+        None => PhysicalOptions::default(),
+        Some(_) => PhysicalOptions::for_threads(terminal::threads(py, function, threads)?),
+    };
+    Ok(PhysicalOptions {
+        devices: terminal::devices_for(plan),
+        ..options
+    })
+}

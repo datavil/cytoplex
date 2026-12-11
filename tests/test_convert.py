@@ -1,7 +1,7 @@
-"""``kyto.convert`` from Python: arguments, duplicate IDs, empty inputs, coded errors.
+"""``cytoplex.convert`` from Python: arguments, duplicate IDs, empty inputs, coded errors.
 
 Values against anndata for every fixture and input format are checked by the Rust test
-``crates/kyto-store/tests/it/import_parity.rs`` (it reads the store with the tile reader).
+``crates/cytoplex-store/tests/it/import_parity.rs`` (it reads the store with the tile reader).
 These tests cover the Python surface: the doctest, ``on_duplicate_ids``, 0-cell and
 0-gene inputs, and the coded error of each failure. Tests that write ``.h5ad`` files
 need anndata or h5py and skip without them.
@@ -18,11 +18,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import numpy as np
 import polars as pl
 import pytest
-from kyto import _convert
+from cytoplex import _convert
 
 
 def _mtx_dir(
@@ -58,7 +58,7 @@ def _schema(store: Path) -> dict[str, Any]:
     return json.loads((store / "schema.json").read_text())
 
 
-def _error(raised: pytest.ExceptionInfo[kyto.KytoError], code: str) -> str:
+def _error(raised: pytest.ExceptionInfo[cytoplex.CytoplexError], code: str) -> str:
     assert raised.value.code == code
     return str(raised.value)
 
@@ -80,8 +80,8 @@ def test_mtx_values_tables_and_layer_name(tmp_path: Path) -> None:
         ["g1", "g2", "g3"],
         gzipped=True,
     )
-    store = tmp_path / "out.kyto"
-    kyto.convert(source / "matrix.mtx.gz", store, layer="raw")
+    store = tmp_path / "out.cpx"
+    cytoplex.convert(source / "matrix.mtx.gz", store, layer="raw")
     schema = _schema(store)
     # The repeated (1, 1) entry is summed and the explicit 0 dropped, as scipy does.
     assert schema["layers"] == [{"name": "raw", "dtype": "uint32", "nnz": 2}]
@@ -94,10 +94,10 @@ def test_mtx_values_tables_and_layer_name(tmp_path: Path) -> None:
 
 def test_duplicate_ids_error_before_writing(tmp_path: Path) -> None:
     source = _mtx_dir(tmp_path / "in", [(1, 1, "1")], ["a", "a", "b"], ["g1"])
-    store = tmp_path / "out.kyto"
-    with pytest.raises(kyto.DuplicateIdError) as raised:
-        kyto.convert(source, store)
-    message = _error(raised, "KY-E101")
+    store = tmp_path / "out.cpx"
+    with pytest.raises(cytoplex.DuplicateIdError) as raised:
+        cytoplex.convert(source, store)
+    message = _error(raised, "CP-E101")
     assert "cells" in message and "'a'" in message
     assert not store.exists()
 
@@ -105,8 +105,8 @@ def test_duplicate_ids_error_before_writing(tmp_path: Path) -> None:
 def test_duplicate_ids_suffix_matches_anndata(tmp_path: Path) -> None:
     barcodes = ["a", "a", "b", "a-1", "a"]
     source = _mtx_dir(tmp_path / "in", [(1, 1, "1")], barcodes, ["g", "g"])
-    store = tmp_path / "out.kyto"
-    kyto.convert(source, store, on_duplicate_ids="suffix")
+    store = tmp_path / "out.cpx"
+    cytoplex.convert(source, store, on_duplicate_ids="suffix")
     cell_ids = pl.read_parquet(store / "cells.parquet")["cell_id"].to_list()
     gene_ids = pl.read_parquet(store / "genes.parquet")["gene_id"].to_list()
     # anndata.utils.make_index_unique gives exactly these (checked below if installed).
@@ -124,8 +124,8 @@ def test_empty_mtx_inputs(tmp_path: Path, n_cells: int, n_genes: int) -> None:
     barcodes = [f"c{position}" for position in range(n_cells)]
     gene_ids = [f"g{position}" for position in range(n_genes)]
     source = _mtx_dir(tmp_path / "in", [], barcodes, gene_ids)
-    store = tmp_path / "out.kyto"
-    kyto.convert(source, store)
+    store = tmp_path / "out.cpx"
+    cytoplex.convert(source, store)
     schema = _schema(store)
     assert (schema["n_cells"], schema["n_genes"]) == (n_cells, n_genes)
     assert schema["layers"] == [{"name": "counts", "dtype": "uint32", "nnz": 0}]
@@ -144,8 +144,8 @@ def test_empty_h5ad_inputs(tmp_path: Path, n_cells: int, n_genes: int) -> None:
         var=pd.DataFrame(index=[f"g{position}" for position in range(n_genes)]),
     )
     adata.write_h5ad(path)
-    store = tmp_path / "out.kyto"
-    kyto.convert(path, store)
+    store = tmp_path / "out.cpx"
+    cytoplex.convert(path, store)
     schema = _schema(store)
     assert (schema["n_cells"], schema["n_genes"]) == (n_cells, n_genes)
     assert schema["layers"] == [{"name": "counts", "dtype": "float32", "nnz": 0}]
@@ -153,12 +153,12 @@ def test_empty_h5ad_inputs(tmp_path: Path, n_cells: int, n_genes: int) -> None:
 
 def test_overwrite_and_existing_target(tmp_path: Path) -> None:
     source = _mtx_dir(tmp_path / "in", [(1, 1, "1")], ["c"], ["g"])
-    store = tmp_path / "out.kyto"
-    kyto.convert(source, store)
-    with pytest.raises(kyto.StoreInputError) as raised:
-        kyto.convert(source, store)
-    _error(raised, "KY-E118")
-    kyto.convert(source, store, overwrite=True)
+    store = tmp_path / "out.cpx"
+    cytoplex.convert(source, store)
+    with pytest.raises(cytoplex.StoreInputError) as raised:
+        cytoplex.convert(source, store)
+    _error(raised, "CP-E118")
+    cytoplex.convert(source, store, overwrite=True)
     assert _schema(store)["n_cells"] == 1
 
 
@@ -175,44 +175,44 @@ def test_invalid_mtx_values(
     tmp_path: Path, entries: list[tuple[int, int, str]], field: str, location: str
 ) -> None:
     source = _mtx_dir(tmp_path / "in", entries, ["c"], ["g1", "g2", "g3"], field)
-    store = tmp_path / "out.kyto"
-    with pytest.raises(kyto.InputFileError) as raised:
-        kyto.convert(source, store)
+    store = tmp_path / "out.cpx"
+    with pytest.raises(cytoplex.InputFileError) as raised:
+        cytoplex.convert(source, store)
     assert isinstance(raised.value, ValueError)
-    assert location in _error(raised, "KY-E121")
+    assert location in _error(raised, "CP-E121")
     assert not store.exists()
 
 
 def test_unsupported_inputs(tmp_path: Path) -> None:
     other = tmp_path / "counts.csv"
     other.write_text("a,b\n")
-    with pytest.raises(kyto.InputFileError) as raised:
-        kyto.convert(other, tmp_path / "out.kyto")
-    assert ".h5ad" in _error(raised, "KY-E120")
+    with pytest.raises(cytoplex.InputFileError) as raised:
+        cytoplex.convert(other, tmp_path / "out.cpx")
+    assert ".h5ad" in _error(raised, "CP-E120")
     symmetric = _mtx_dir(tmp_path / "symmetric", [], ["c"], ["g"])
     text = (symmetric / "matrix.mtx").read_text().replace("general", "symmetric")
     (symmetric / "matrix.mtx").write_text(text)
-    with pytest.raises(kyto.InputFileError) as raised:
-        kyto.convert(symmetric, tmp_path / "out.kyto")
-    _error(raised, "KY-E120")
+    with pytest.raises(cytoplex.InputFileError) as raised:
+        cytoplex.convert(symmetric, tmp_path / "out.cpx")
+    _error(raised, "CP-E120")
     not_hdf5 = tmp_path / "broken.h5ad"
     not_hdf5.write_text("not hdf5")
-    with pytest.raises(kyto.InputFileError) as raised:
-        kyto.convert(not_hdf5, tmp_path / "out.kyto")
-    _error(raised, "KY-E120")
+    with pytest.raises(cytoplex.InputFileError) as raised:
+        cytoplex.convert(not_hdf5, tmp_path / "out.cpx")
+    _error(raised, "CP-E120")
 
 
 def test_missing_source_and_bad_arguments(tmp_path: Path) -> None:
-    with pytest.raises(kyto.StoreIOError) as raised:
-        kyto.convert(tmp_path / "missing.h5ad", tmp_path / "out.kyto")
-    _error(raised, "KY-E110")
+    with pytest.raises(cytoplex.StoreIOError) as raised:
+        cytoplex.convert(tmp_path / "missing.h5ad", tmp_path / "out.cpx")
+    _error(raised, "CP-E110")
     source = _mtx_dir(tmp_path / "in", [], ["c"], ["g"])
-    with pytest.raises(kyto.StoreInputError) as raised:
-        kyto.convert(source, tmp_path / "out.kyto", on_duplicate_ids="rename")  # pyright: ignore[reportArgumentType]
-    _error(raised, "KY-E104")
-    with pytest.raises(kyto.StoreInputError) as raised:
-        kyto.convert(source, tmp_path / "out.kyto", layer="a/b")
-    _error(raised, "KY-E102")
+    with pytest.raises(cytoplex.StoreInputError) as raised:
+        cytoplex.convert(source, tmp_path / "out.cpx", on_duplicate_ids="rename")  # pyright: ignore[reportArgumentType]
+    _error(raised, "CP-E104")
+    with pytest.raises(cytoplex.StoreInputError) as raised:
+        cytoplex.convert(source, tmp_path / "out.cpx", layer="a/b")
+    _error(raised, "CP-E102")
 
 
 def _h5ad_with_x(path: Path, write_x: Any) -> Path:
@@ -254,10 +254,10 @@ def test_unsupported_h5ad_encodings(tmp_path: Path) -> None:
 
     for position, write_x in enumerate([awkward, future_version, no_encoding, strings]):
         path = _h5ad_with_x(tmp_path / f"bad{position}.h5ad", write_x)
-        with pytest.raises(kyto.InputFileError) as raised:
-            kyto.convert(path, tmp_path / "out.kyto")
-        assert f"{path}:/X" in _error(raised, "KY-E120")
-    assert not (tmp_path / "out.kyto").exists()
+        with pytest.raises(cytoplex.InputFileError) as raised:
+            cytoplex.convert(path, tmp_path / "out.cpx")
+        assert f"{path}:/X" in _error(raised, "CP-E120")
+    assert not (tmp_path / "out.cpx").exists()
 
 
 def test_invalid_h5ad_values(tmp_path: Path) -> None:
@@ -295,10 +295,10 @@ def test_invalid_h5ad_values(tmp_path: Path) -> None:
     ]
     for position, (write_x, needle) in enumerate(cases):
         path = _h5ad_with_x(tmp_path / f"bad{position}.h5ad", write_x)
-        with pytest.raises(kyto.InputFileError) as raised:
-            kyto.convert(path, tmp_path / "out.kyto")
-        assert needle in _error(raised, "KY-E121")
-    assert not (tmp_path / "out.kyto").exists()
+        with pytest.raises(cytoplex.InputFileError) as raised:
+            cytoplex.convert(path, tmp_path / "out.cpx")
+        assert needle in _error(raised, "CP-E121")
+    assert not (tmp_path / "out.cpx").exists()
 
 
 def test_h5ad_duplicate_gene_ids(tmp_path: Path) -> None:
@@ -312,11 +312,11 @@ def test_h5ad_duplicate_gene_ids(tmp_path: Path) -> None:
         var=pd.DataFrame(index=["g", "g", "h"]),
     )
     adata.write_h5ad(path)
-    with pytest.raises(kyto.DuplicateIdError) as raised:
-        kyto.convert(path, tmp_path / "out.kyto")
-    assert "genes" in _error(raised, "KY-E101")
-    kyto.convert(path, tmp_path / "out.kyto", on_duplicate_ids="suffix")
-    gene_ids = pl.read_parquet(tmp_path / "out.kyto" / "genes.parquet")["gene_id"]
+    with pytest.raises(cytoplex.DuplicateIdError) as raised:
+        cytoplex.convert(path, tmp_path / "out.cpx")
+    assert "genes" in _error(raised, "CP-E101")
+    cytoplex.convert(path, tmp_path / "out.cpx", on_duplicate_ids="suffix")
+    gene_ids = pl.read_parquet(tmp_path / "out.cpx" / "genes.parquet")["gene_id"]
     adata.var_names_make_unique()
     assert gene_ids.to_list() == list(adata.var_names)
 
@@ -338,7 +338,7 @@ def test_invalid_utf8_ids(tmp_path: Path) -> None:
         dataset.attrs["encoding-type"] = "string-array"
         dataset.attrs["encoding-version"] = "0.2.0"
         file["obs"].attrs["_index"] = "_index"
-    with pytest.raises(kyto.InputFileError) as raised:
-        kyto.convert(path, tmp_path / "out.kyto")
-    assert "element 1" in _error(raised, "KY-E121")
-    assert not (tmp_path / "out.kyto").exists()
+    with pytest.raises(cytoplex.InputFileError) as raised:
+        cytoplex.convert(path, tmp_path / "out.cpx")
+    assert "element 1" in _error(raised, "CP-E121")
+    assert not (tmp_path / "out.cpx").exists()

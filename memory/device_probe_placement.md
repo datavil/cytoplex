@@ -6,19 +6,19 @@
   the plan JSON and provenance (R7). The last `on` decides for the whole plan
   (`NodeState::device`, read from the first output in `optimize_reuse::lower` into
   `OptimizedPlan::device_request`).
-- The devices found are an argument, `PhysicalOptions::devices` (`kyto_gpu::Devices`,
+- The devices found are an argument, `PhysicalOptions::devices` (`cytoplex_gpu::Devices`,
   plain `Copy` data). `Default` is `Devices::CPU_ONLY`, so Rust explain/estimate
   snapshots are the same on every machine; tests inject a Mac or a CUDA box by hand.
-  kyto-py probes (`terminal::devices_for`) only when the plan asks for a non-CPU device,
+  cytoplex-py probes (`terminal::devices_for`) only when the plan asks for a non-CPU device,
   so a CPU plan never waits for a GPU driver.
-- Rules in `kyto-plan/src/device_placement.rs` (`place`, injectable kernel table);
-  kernels per runtime in `kyto-gpu/src/backend.rs` (`CUDA_KERNELS`, `WGPU_KERNELS`,
+- Rules in `cytoplex-plan/src/device_placement.rs` (`place`, injectable kernel table);
+  kernels per runtime in `cytoplex-gpu/src/backend.rs` (`CUDA_KERNELS`, `WGPU_KERNELS`,
   keyed by plan method). 9.2 registered `normalize_total` and `log1p` and dispatches
-  them in `Pipeline::new` (`GpuKernels::for_node`; any other GPU node is still `KY-E501`):
+  them in `Pipeline::new` (`GpuKernels::for_node`; any other GPU node is still `CP-E501`):
   a new kernel needs both the name and the dispatch (memory `gpu_kernels_cubecl.md`).
 - **`auto` is not "has a kernel"** (task 12.7): rule 3 also asks `Device::auto_picks`
-  (`kyto-gpu/src/backend.rs`). On Metal it picks nothing (`METAL_AUTO_KERNELS` is
-  empty: every Metal kernel measured slower than kyto's CPU on 1 and 10 threads), so
+  (`cytoplex-gpu/src/backend.rs`). On Metal it picks nothing (`METAL_AUTO_KERNELS` is
+  empty: every Metal kernel measured slower than cytoplex's CPU on 1 and 10 threads), so
   `auto` on a Mac runs on the CPU with the CPU's bits and says `cpu (auto: cpu faster
   than metal)` (`Placement::CpuFaster`); `on(device="metal")` still runs every kernel.
   Tests that need `auto` to land on a GPU inject Vulkan or CUDA, not Metal. Never make
@@ -51,7 +51,7 @@
   Skip `DeviceType::Cpu` adapters (llvmpipe, WARP): they are not GPUs.
 - Versions are CubeCL 0.11's (wgpu 30, cudarc 0.19) so 9.2 adds no second copy.
 - The workspace build never turns the GPU features on, so the gate lints and tests
-  `kyto-gpu --all-features` on its own lines; the Metal check is an ignored test
-  (`cargo test -p kyto-gpu --features wgpu -- --ignored`), since CI's macOS VMs have no GPU.
+  `cytoplex-gpu --all-features` on its own lines; the Metal check is an ignored test
+  (`cargo test -p cytoplex-gpu --features wgpu -- --ignored`), since CI's macOS VMs have no GPU.
 - A Python build with GPUs: `MATURIN_PEP517_ARGS="--features wgpu" uv sync
-  --reinstall-package kyto` (then rebuild without it before the gate).
+  --reinstall-package cytoplex` (then rebuild without it before the gate).

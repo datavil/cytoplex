@@ -14,10 +14,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import polars as pl
 import pytest
-from kyto import _kyto
+from cytoplex import _cytoplex
 from test_chain import _store  # pyright: ignore[reportPrivateUsage]
 from test_deseq2 import _write  # pyright: ignore[reportPrivateUsage]
 from test_docs_site import _script  # pyright: ignore[reportPrivateUsage]
@@ -36,7 +36,7 @@ def store(tmp_path: Path) -> Path:
     return _store(tmp_path)
 
 
-def _sums(atlas: _kyto.Atlas) -> list[list[float]]:
+def _sums(atlas: _cytoplex.Atlas) -> list[list[float]]:
     """The run's matrix as nested lists (a copy), to compare two runs exactly."""
     anndata: Any = atlas.to_anndata()
     return anndata.X.toarray().tolist()
@@ -44,12 +44,12 @@ def _sums(atlas: _kyto.Atlas) -> list[list[float]]:
 
 def _runtime(owner: str, name: str) -> Callable[..., object]:
     if owner:
-        return getattr(getattr(_kyto, owner), name)
-    return getattr(kyto, name)
+        return getattr(getattr(_cytoplex, owner), name)
+    return getattr(cytoplex, name)
 
 
 def _stub_functions() -> dict[tuple[str, str], list[ast.FunctionDef]]:
-    stub = Path(_kyto.__file__).with_name("_kyto.pyi")
+    stub = Path(_cytoplex.__file__).with_name("_cytoplex.pyi")
     tree = ast.parse(stub.read_text(encoding="utf-8"))
     found: dict[tuple[str, str], list[ast.FunctionDef]] = {}
     for node in tree.body:
@@ -102,7 +102,7 @@ def test_docstring_names_the_original(owner: str, alias: str, original: str) -> 
 
 def test_module_aliases_are_exported_next_to_the_originals() -> None:
     # `__all__` is sorted (ruff RUF022), which puts each alias just before its original.
-    names = kyto.__all__
+    names = cytoplex.__all__
     assert names.index("cell_col") + 1 == names.index("cell_column")
     assert names.index("gene_col") + 1 == names.index("gene_column")
 
@@ -122,22 +122,22 @@ def test_llms_txt_lists_each_alias_right_after_its_original() -> None:
 
 
 def test_column_aliases_build_the_same_expression() -> None:
-    assert repr(kyto.cell_col("n_genes") > 200) == repr(
-        kyto.cell_column("n_genes") > 200
+    assert repr(cytoplex.cell_col("n_genes") > 200) == repr(
+        cytoplex.cell_column("n_genes") > 200
     )
-    assert repr(kyto.cell_col("n_genes")) == "cell_column('n_genes')"
-    assert repr(kyto.gene_col("symbol")) == "gene_column('symbol')"
-    assert type(kyto.cell_col("a")) is type(kyto.cell_column("a"))
-    assert type(kyto.gene_col("a")) is type(kyto.gene_column("a"))
+    assert repr(cytoplex.cell_col("n_genes")) == "cell_column('n_genes')"
+    assert repr(cytoplex.gene_col("symbol")) == "gene_column('symbol')"
+    assert type(cytoplex.cell_col("a")) is type(cytoplex.cell_column("a"))
+    assert type(cytoplex.gene_col("a")) is type(cytoplex.gene_column("a"))
 
 
 def test_column_aliases_give_the_same_plan_and_result(store: Path) -> None:
-    atlas = _kyto.scan(store)
-    by_alias = atlas.filter(kyto.gene_col("symbol") != "CD4").filter(
-        kyto.cell_col("cell_id") != "AAAG-1"
+    atlas = _cytoplex.scan(store)
+    by_alias = atlas.filter(cytoplex.gene_col("symbol") != "CD4").filter(
+        cytoplex.cell_col("cell_id") != "AAAG-1"
     )
-    by_name = atlas.filter(kyto.gene_column("symbol") != "CD4").filter(
-        kyto.cell_column("cell_id") != "AAAG-1"
+    by_name = atlas.filter(cytoplex.gene_column("symbol") != "CD4").filter(
+        cytoplex.cell_column("cell_id") != "AAAG-1"
     )
     assert by_alias.to_json() == by_name.to_json()
     assert 'cell_col"' not in by_alias.to_json()
@@ -157,7 +157,7 @@ def test_column_aliases_give_the_same_plan_and_result(store: Path) -> None:
 def test_hvg_gives_the_same_plan_and_result(
     store: Path, arguments: dict[str, object]
 ) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     by_alias = atlas.hvg(**arguments)  # pyright: ignore[reportArgumentType]
     by_name = atlas.highly_variable_genes(**arguments)  # pyright: ignore[reportArgumentType]
     assert by_alias.to_json() == by_name.to_json()
@@ -171,19 +171,21 @@ def test_hvg_gives_the_same_plan_and_result(
 
 
 def test_hvg_follows_the_chain_layer(store: Path) -> None:
-    atlas = _kyto.scan(store).with_default_layer("counts").normalize_total(1e4).log1p()
+    atlas = (
+        _cytoplex.scan(store).with_default_layer("counts").normalize_total(1e4).log1p()
+    )
     assert atlas.hvg().to_json() == atlas.highly_variable_genes().to_json()
 
 
 def test_hvg_errors_name_the_full_method(store: Path) -> None:
-    atlas = _kyto.scan(store)
-    with pytest.raises(kyto.PlanError) as raised:
+    atlas = _cytoplex.scan(store)
+    with pytest.raises(cytoplex.PlanError) as raised:
         atlas.hvg(layer="counts", n_top_genes=0)
-    assert raised.value.code == "KY-E215"
+    assert raised.value.code == "CP-E215"
     assert "highly_variable_genes" in str(raised.value)
-    with pytest.raises(kyto.PlanError) as raised:
+    with pytest.raises(cytoplex.PlanError) as raised:
         atlas.hvg(layer="counts", flavor="pearson")  # pyright: ignore[reportArgumentType]
-    assert raised.value.code == "KY-E215"
+    assert raised.value.code == "CP-E215"
     with pytest.raises(TypeError):
         atlas.hvg("counts")  # type: ignore[misc]  # pyright: ignore[reportCallIssue]
 
@@ -198,7 +200,7 @@ def test_hvg_errors_name_the_full_method(store: Path) -> None:
 def test_agg_gives_the_same_plan_and_result(
     store: Path, arguments: dict[str, object]
 ) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     by_alias = atlas.agg(**arguments)  # pyright: ignore[reportArgumentType]
     by_name = atlas.aggregate(**arguments)  # pyright: ignore[reportArgumentType]
     assert by_alias.to_json() == by_name.to_json()
@@ -211,7 +213,7 @@ def test_agg_gives_the_same_plan_and_result(
 
 def test_agg_by_several_columns_gives_the_same_plan_and_result(tmp_path: Path) -> None:
     _write(tmp_path, 2, 3)
-    atlas = _kyto.scan(tmp_path / "cells.kyto")
+    atlas = _cytoplex.scan(tmp_path / "cells.cpx")
     by = ["cell_type", "donor", "condition"]
     by_alias = atlas.agg(by, layer="counts", how="mean")
     by_name = atlas.aggregate(by, layer="counts", how="mean")
@@ -224,15 +226,15 @@ def test_agg_by_several_columns_gives_the_same_plan_and_result(tmp_path: Path) -
 
 
 def test_agg_errors_name_the_full_method(store: Path) -> None:
-    atlas = _kyto.scan(store)
-    with pytest.raises(kyto.PlanError) as raised:
+    atlas = _cytoplex.scan(store)
+    with pytest.raises(cytoplex.PlanError) as raised:
         atlas.agg("cell_id", layer="counts", how="median")  # pyright: ignore[reportArgumentType]
-    assert raised.value.code == "KY-E215"
+    assert raised.value.code == "CP-E215"
     assert "aggregate" in str(raised.value)
     assert "agg(" not in str(raised.value)
-    with pytest.raises(kyto.ResolutionError) as resolution:
+    with pytest.raises(cytoplex.ResolutionError) as resolution:
         atlas.agg("cell_type", layer="counts")
-    assert resolution.value.code == "KY-E210"
+    assert resolution.value.code == "CP-E210"
     with pytest.raises(TypeError):
         atlas.agg("cell_id", "counts")  # type: ignore[misc]  # pyright: ignore[reportCallIssue]
 

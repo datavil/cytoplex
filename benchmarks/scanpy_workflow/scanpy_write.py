@@ -1,18 +1,18 @@
-"""anndata writing the same content as kyto's workflow sink (task 12.8, carrying 5.24).
+"""anndata writing the same content as cytoplex's workflow sink (task 12.8, carrying 5.24).
 
 Usage: ``scanpy_write.py SOURCE.h5ad OUT --format h5ad|zarr [--threads N]``.
 
-``SOURCE.h5ad`` is kyto's ``sink_h5ad`` of the 10.8 workflow, so the AnnData read into
-memory holds exactly what kyto writes: ``X`` = ``counts``, ``layers`` ``log1p`` and
+``SOURCE.h5ad`` is cytoplex's ``sink_h5ad`` of the 10.8 workflow, so the AnnData read into
+memory holds exactly what cytoplex writes: ``X`` = ``counts``, ``layers`` ``log1p`` and
 ``normalized`` (CSR, float32, int32 indices), ``obs`` and ``var`` (with ``leiden``,
 the HVG statistics), ``obsm`` (``X_pca``, ``X_umap``), ``varm`` (the PCA loadings)
 and ``obsp`` (``distances``, ``connectivities``). The read is not timed; only the
 write is, as scanpy's step in ``run_scanpy.py`` (where its matrices are in memory).
 
-- ``--format h5ad``: ``write_h5ad`` uncompressed (anndata's default), as kyto's
+- ``--format h5ad``: ``write_h5ad`` uncompressed (anndata's default), as cytoplex's
   ``sink_h5ad`` writes.
-- ``--format zarr``: ``write_zarr`` with zstd level 3 (kyto's level) on every array,
-  without checksums, as kyto's ``sink_zarr``; anndata's default chunking.
+- ``--format zarr``: ``write_zarr`` with zstd level 3 (cytoplex's level) on every array,
+  without checksums, as cytoplex's ``sink_zarr``; anndata's default chunking.
 - ``--format none``: the read alone; ``interleave.py`` times whole processes, so a
   write's cost is its arm's median minus this arm's.
 

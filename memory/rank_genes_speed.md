@@ -1,7 +1,7 @@
 # `rank_genes_groups` speed: imports on the clock, groups in parallel (12.9)
 
 - **Check what the clock holds before optimizing.** 12.1's t-test time (0.23 s, 3.3x
-  scanpy) was mostly the first `import polars`: kyto-py imports it inside
+  scanpy) was mostly the first `import polars`: cytoplex-py imports it inside
   `rank_genes_groups` (for `pl.defer`), and the harness times a fresh process, while
   scanpy's side is timed after its imports and a warm-up. `extra_steps.py` now imports
   polars before the clock.
@@ -15,7 +15,7 @@
   of a block's rows by group, then the groups on the stream's own pool
   (`BlockStream::thread_pool`, `install` between blocks, as the sink does in 5.20).
   Per-block partial moments merged by Chan would change the bits: not taken.
-- **A/B on a busy machine:** keep both `.so` files (`python/kyto/_kyto.abi3.so`, the
+- **A/B on a busy machine:** keep both `.so` files (`python/cytoplex/_cytoplex.abi3.so`, the
   package is editable) and swap them between interleaved runs; numbers taken hours
   apart differed by 50% on the same build.
 - What is left is the read on one thread (zstd, one file open per tile read), shared

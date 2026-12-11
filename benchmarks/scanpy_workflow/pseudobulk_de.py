@@ -1,12 +1,12 @@
-"""Pseudobulk differential expression: kyto's ``differential_expression`` against
+"""Pseudobulk differential expression: cytoplex's ``differential_expression`` against
 PyDESeq2 (task 6.20, performance.md "Pseudobulk differential expression").
 
 Three modes, each one process so ``interleave.py`` can time it and read its peak RSS:
 
 - ``make DIR N_PER_CONDITION N_GENES SEED``: a pseudobulk count matrix (samples x genes,
   negative-binomial counts with a parametric dispersion trend, 10% of genes changed),
-  written as ``DIR/bulk.h5ad`` and converted to ``DIR/bulk.kyto``;
-- ``kyto DIR THREADS``: ``scan(...).differential_expression("condition", ...)``
+  written as ``DIR/bulk.h5ad`` and converted to ``DIR/bulk.cpx``;
+- ``cytoplex DIR THREADS``: ``scan(...).differential_expression("condition", ...)``
   collected (edgeR's ``filterByExpr`` then the DESeq2 fit and Wald test);
 - ``pydeseq2 DIR THREADS``: decoupler's ``filter_by_expr`` then PyDESeq2's
   ``DeseqDataSet(...).deseq2()`` and ``DeseqStats(...).summary()`` with
@@ -17,7 +17,7 @@ Usage::
     uv run python pseudobulk_de.py make /Volumes/ZKT7/.../de 10 20000 0
     uv run python interleave.py --repeats 3 --out de.json \\
         --arm pydeseq2='.venv/bin/python pseudobulk_de.py pydeseq2 DIR 1' \\
-        --arm kyto='.venv/bin/python pseudobulk_de.py kyto DIR 1'
+        --arm cytoplex='.venv/bin/python pseudobulk_de.py cytoplex DIR 1'
 """
 
 # pandas, decoupler and pydeseq2 ship without complete type information.
@@ -33,7 +33,7 @@ from pathlib import Path
 
 def make(directory: Path, n_per_condition: int, n_genes: int, seed: int) -> None:
     import anndata
-    import kyto
+    import cytoplex
     import numpy as np
     import pandas as pd
 
@@ -57,14 +57,14 @@ def make(directory: Path, n_per_condition: int, n_genes: int, seed: int) -> None
     var = pd.DataFrame(index=[f"g{index}" for index in range(n_genes)])
     directory.mkdir(parents=True, exist_ok=True)
     anndata.AnnData(counts, obs=obs, var=var).write_h5ad(directory / "bulk.h5ad")
-    kyto.convert(directory / "bulk.h5ad", directory / "bulk.kyto")
+    cytoplex.convert(directory / "bulk.h5ad", directory / "bulk.cpx")
 
 
-def run_kyto(directory: Path, threads: int) -> None:
-    import kyto
+def run_cytoplex(directory: Path, threads: int) -> None:
+    import cytoplex
 
     frame = (
-        kyto.scan(directory / "bulk.kyto")
+        cytoplex.scan(directory / "bulk.cpx")
         .differential_expression(
             "condition", test="stim", reference="ctrl", layer="counts", threads=threads
         )
@@ -102,8 +102,8 @@ def main() -> None:
     mode, directory, *rest = sys.argv[1:]
     if mode == "make":
         make(Path(directory), int(rest[0]), int(rest[1]), int(rest[2]))
-    elif mode == "kyto":
-        run_kyto(Path(directory), int(rest[0]))
+    elif mode == "cytoplex":
+        run_cytoplex(Path(directory), int(rest[0]))
     elif mode == "pydeseq2":
         run_pydeseq2(Path(directory), int(rest[0]))
     else:

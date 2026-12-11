@@ -1,7 +1,7 @@
 #!/bin/bash
 # scanpy per step at 100k: 3 warm runs per thread count, one JSON line each.
-D=/Volumes/ZKT7/LIFE/dev/datavil/kyto-100k
-cd /Volumes/ZKT7/LIFE/dev/datavil/kyto/benchmarks/scanpy_workflow || exit 1
+D=/Volumes/ZKT7/LIFE/dev/datavil/cytoplex-100k
+cd /Volumes/ZKT7/LIFE/dev/datavil/cytoplex/benchmarks/scanpy_workflow || exit 1
 : > "$D/scanpy_steps.jsonl"
 for t in 1 4 10; do
   for r in 1 2 3; do

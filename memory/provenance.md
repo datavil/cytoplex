@@ -3,7 +3,7 @@
 - `provenance.json`'s `plan` is the plan **without its sink step**. With the sink, the
   target path landed in the store, so the same plan written to two paths differed in
   bytes (5.20's thread test had to skip the whole file). Readers drop a trailing sink
-  step, so stores written before 8.5 still rebuild (`kyto_exec::provenance_plan`).
+  step, so stores written before 8.5 still rebuild (`cytoplex_exec::provenance_plan`).
 - Everything that varies between identical runs goes in `run` (timestamps, per-node
   timings). Never put timings in `Statistics`: its `PartialEq` is what the R11 tests
   compare. They ride on the `BlockStream` instead.

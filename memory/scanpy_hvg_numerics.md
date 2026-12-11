@@ -1,10 +1,10 @@
 # scanpy's highly variable genes, number for number (task 6.3)
 
 **Works:** follow scanpy 1.12.5's steps exactly, then every flavour's flags match on
-the 1.5 fixtures (`crates/kyto-exec/tests/it/hvg_parity.rs`):
+the 1.5 fixtures (`crates/cytoplex-exec/tests/it/hvg_parity.rs`):
 - `mean_var` (fast_array_utils) squares `float32` values in `float32` and sums in
-  `float64`; variance `sq/n - mean^2`, times `n/(n-1)`. Not Welford: kyto sums too.
-- seurat: `expm1` of the `float32` log data (kyto rounds the `f64` result once, numpy
+  `float64`; variance `sq/n - mean^2`, times `n/(n-1)`. Not Welford: cytoplex sums too.
+- seurat: `expm1` of the `float32` log data (cytoplex rounds the `f64` result once, numpy
   is 1 ulp off on 0.5%: deviations.md), `pd.cut` with numpy `linspace` edges and the
   0.1% widening, pandas' Kahan group mean and Welford std; a one-gene bin gets norm 1.
 - cell_ranger: `np.percentile` (numpy `_lerp`) edges at 10..100 plus +-inf, median and
@@ -25,5 +25,5 @@ pass (`HvgAccumulator::sequential`, `reduction.rs` puts every block in leaf 0). 
 change to how means are computed for loess input must be checked bit for bit.
 
 **Ties:** numpy's `argsort` is unstable and platform dependent for equal normalised
-variances (identical genes); kyto ranks in gene order. The parity test resolves them
+variances (identical genes); cytoplex ranks in gene order. The parity test resolves them
 from scanpy's data (overall ties, and the widest per-batch tie a gene sits in).

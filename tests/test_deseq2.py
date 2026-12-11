@@ -31,8 +31,8 @@ from typing import Any
 import numpy as np
 import polars as pl
 import pytest
-from kyto import _kyto, cell_column
-from kyto.errors import MissingMemberError, PlanError, ResolutionError
+from cytoplex import _cytoplex, cell_column
+from cytoplex.errors import MissingMemberError, PlanError, ResolutionError
 from parity import tolerance
 
 N_GENES = 400
@@ -87,9 +87,9 @@ def _write(
         var=pd.DataFrame(index=[f"g{index}" for index in range(N_GENES)]),
     )
     adata.write_h5ad(path / "cells.h5ad")
-    import kyto
+    import cytoplex
 
-    kyto.convert(path / "cells.h5ad", path / "cells.kyto")
+    cytoplex.convert(path / "cells.h5ad", path / "cells.cpx")
     return path
 
 
@@ -138,18 +138,20 @@ def _reference(path: Path, covariates: list[str], **filter_options: Any) -> Any:
     return stats.results_df, dds
 
 
-def _samples(path: Path, covariates: list[str]) -> _kyto.Atlas:
-    """The B cells' pseudobulk samples, as kyto aggregates them."""
+def _samples(path: Path, covariates: list[str]) -> _cytoplex.Atlas:
+    """The B cells' pseudobulk samples, as cytoplex aggregates them."""
     return (
-        _kyto.scan(path / "cells.kyto")
+        _cytoplex.scan(path / "cells.cpx")
         .aggregate([*BY, *covariates], layer="counts")
         .filter(cell_column("cell_type") == "B")
     )
 
 
-def _assert_close(kyto: pl.Series, reference: Any, rtol: float, atol: float) -> None:
+def _assert_close(
+    cytoplex: pl.Series, reference: Any, rtol: float, atol: float
+) -> None:
     """Equal null/NaN patterns, then values within ``rtol`` or ``atol``."""
-    ours = kyto.cast(pl.Float64).fill_null(np.nan).to_numpy()
+    ours = cytoplex.cast(pl.Float64).fill_null(np.nan).to_numpy()
     theirs = np.asarray(reference, dtype=np.float64)
     np.testing.assert_array_equal(np.isnan(ours), np.isnan(theirs))
     np.testing.assert_allclose(ours, theirs, rtol=rtol, atol=atol, equal_nan=True)
@@ -286,7 +288,7 @@ def test_aggregate_by_several_columns_matches_scanpy(tmp_path: Path) -> None:
     adata = anndata.read_h5ad(tmp_path / "cells.h5ad")
     by = ["cell_type", "donor", "condition"]
     reference = sc.get.aggregate(adata, by=by, func="sum")
-    result = _kyto.scan(tmp_path / "cells.kyto").aggregate(by, layer="counts")
+    result = _cytoplex.scan(tmp_path / "cells.cpx").aggregate(by, layer="counts")
     cells = result.cells.to_polars()
     assert cells.columns == ["cell_id", *by, "n_cells"]
     assert cells["cell_id"].to_list() == reference.obs_names.tolist()
@@ -320,52 +322,52 @@ def test_plan_json_round_trips_a_list_of_columns(tmp_path: Path) -> None:
     text = atlas.to_json()
     steps = [node["step"] for node in json.loads(text)["nodes"]]
     assert {"method": "aggregate", "by": BY, "layer": "counts", "how": "sum"} in steps
-    again = _kyto.from_json(text)
+    again = _cytoplex.from_json(text)
     assert again.to_json() == text
     assert again.cells.to_polars().equals(atlas.cells.to_polars())
 
 
 def test_errors_are_coded(tmp_path: Path) -> None:
     _write(tmp_path, 4, 1)
-    scan = _kyto.scan(tmp_path / "cells.kyto")
+    scan = _cytoplex.scan(tmp_path / "cells.cpx")
     samples = _samples(tmp_path, [])
-    with pytest.raises(PlanError, match=r"KY-E215") as raised:
+    with pytest.raises(PlanError, match=r"CP-E215") as raised:
         samples.differential_expression("condition", test="ctrl", reference="ctrl")
     assert "reference='ctrl'" in str(raised.value)
-    with pytest.raises(PlanError, match=r"KY-E215"):
+    with pytest.raises(PlanError, match=r"CP-E215"):
         samples.differential_expression(
             "condition", test="stim", reference="ctrl", covariates=["condition"]
         )
-    with pytest.raises(PlanError, match=r"KY-E215"):
+    with pytest.raises(PlanError, match=r"CP-E215"):
         samples.differential_expression(
             "condition", test="stim", reference="ctrl", alpha=1.0
         )
-    with pytest.raises(PlanError, match=r"KY-E215"):
+    with pytest.raises(PlanError, match=r"CP-E215"):
         samples.differential_expression(
             "condition", test="stim", reference="ctrl", min_proportion=1.5
         )
-    with pytest.raises(PlanError, match=r"KY-E215.*method"):
+    with pytest.raises(PlanError, match=r"CP-E215.*method"):
         samples.differential_expression(
             "condition",
             method="wald",  # pyright: ignore[reportArgumentType]
             test="stim",
             reference="ctrl",
         )
-    with pytest.raises(PlanError, match=r"KY-E215.*covariates"):
+    with pytest.raises(PlanError, match=r"CP-E215.*covariates"):
         samples.differential_expression(
             "condition",
             test="stim",
             reference="ctrl",
             covariates="donor",  # a str, not a list of them
         )
-    with pytest.raises(PlanError, match=r"KY-E215"):
+    with pytest.raises(PlanError, match=r"CP-E215"):
         scan.aggregate([], layer="counts")
-    with pytest.raises(PlanError, match=r"KY-E215"):
+    with pytest.raises(PlanError, match=r"CP-E215"):
         scan.aggregate(["sample", "sample"], layer="counts")
-    with pytest.raises((MissingMemberError, ResolutionError), match=r"KY-E109|KY-E210"):
+    with pytest.raises((MissingMemberError, ResolutionError), match=r"CP-E109|CP-E210"):
         samples.differential_expression("treatment", test="stim", reference="ctrl")
     # Found when the frame is collected.
-    with pytest.raises(ResolutionError, match=r"KY-E214") as unknown:
+    with pytest.raises(ResolutionError, match=r"CP-E214") as unknown:
         samples.differential_expression(
             "condition", test="treated", reference="ctrl"
         ).collect()
@@ -375,12 +377,12 @@ def test_errors_are_coded(tmp_path: Path) -> None:
         .filter(cell_column("cell_type") == "B")
         .differential_expression("condition", test="stim", reference="ctrl")
     )
-    with pytest.raises(PlanError, match=r"KY-E129.*whole non-negative"):
+    with pytest.raises(PlanError, match=r"CP-E129.*whole non-negative"):
         means.collect()
     two = samples.filter(
         (cell_column("sample") == "s00") | (cell_column("sample") == "s04")
     )
-    with pytest.raises(PlanError, match=r"KY-E129.*no replicate"):
+    with pytest.raises(PlanError, match=r"CP-E129.*no replicate"):
         two.differential_expression(
             "condition", test="stim", reference="ctrl"
         ).collect()
@@ -390,9 +392,9 @@ def test_two_combinations_with_one_name_are_refused(tmp_path: Path) -> None:
     """``("s_1", "T")`` and ``("s", "1_T")`` both join to ``s_1_T``: a coded error,
     not one merged group (scanpy would merge them)."""
     anndata = pytest.importorskip("anndata")
-    import kyto
+    import cytoplex
     import pandas as pd
-    from kyto.errors import DuplicateIdError
+    from cytoplex.errors import DuplicateIdError
     from scipy.sparse import csr_matrix
 
     obs = pd.DataFrame(
@@ -405,11 +407,11 @@ def test_two_combinations_with_one_name_are_refused(tmp_path: Path) -> None:
         var=pd.DataFrame(index=["g0", "g1"]),
     )
     adata.write_h5ad(tmp_path / "names.h5ad")
-    kyto.convert(tmp_path / "names.h5ad", tmp_path / "names.kyto")
-    grouped = _kyto.scan(tmp_path / "names.kyto").aggregate(
+    cytoplex.convert(tmp_path / "names.h5ad", tmp_path / "names.cpx")
+    grouped = _cytoplex.scan(tmp_path / "names.cpx").aggregate(
         ["sample", "cell_type"], layer="counts"
     )
-    with pytest.raises(DuplicateIdError, match=r"KY-E130") as raised:
+    with pytest.raises(DuplicateIdError, match=r"CP-E130") as raised:
         grouped.cells.to_polars()
     message = str(raised.value)
     assert "'s_1_T'" in message
@@ -423,7 +425,7 @@ def test_low_counts_without_the_filter_match_pydeseq2(tmp_path: Path) -> None:
     which also moves the mean trend (bug-hunter, 6.20: fold changes off by 0.06)."""
     anndata = pytest.importorskip("anndata")
     pytest.importorskip("pydeseq2")
-    import kyto
+    import cytoplex
     import pandas as pd
     from pydeseq2.dds import DeseqDataSet
     from pydeseq2.ds import DeseqStats
@@ -444,9 +446,9 @@ def test_low_counts_without_the_filter_match_pydeseq2(tmp_path: Path) -> None:
     anndata.AnnData(counts, obs=obs, var=pd.DataFrame(index=genes)).write_h5ad(
         tmp_path / "bulk.h5ad"
     )
-    kyto.convert(tmp_path / "bulk.h5ad", tmp_path / "bulk.kyto")
+    cytoplex.convert(tmp_path / "bulk.h5ad", tmp_path / "bulk.cpx")
     frame = (
-        _kyto.scan(tmp_path / "bulk.kyto")
+        _cytoplex.scan(tmp_path / "bulk.cpx")
         .differential_expression(
             "condition",
             test="stim",

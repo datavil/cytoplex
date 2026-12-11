@@ -4,10 +4,10 @@ Done when: ``from_json(atlas.to_json())`` gives back an equal plan for every pla
 test suite. From Python, the plans the suite builds are scans of a store (with and
 without gene symbols), ``with_default_layer`` and ``filter_genes`` with the gene
 expressions the suite uses; each one here writes the same text again after the round
-trip and prints the same tree. The Rust side (``crates/kyto-plan/tests/it/plan_json.rs``)
+trip and prints the same tree. The Rust side (``crates/cytoplex-plan/tests/it/plan_json.rs``)
 covers every node kind, every expression form, stores without symbols and random
 chains. Then the refusals:
-``KY-E217`` for broken text, ``KY-E218`` for another version, and the builders' own
+``CP-E217`` for broken text, ``CP-E218`` for another version, and the builders' own
 errors for text edited into a plan that does not build; and reading needs no store.
 """
 
@@ -17,10 +17,10 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import pytest
-from kyto import (
-    _kyto,
+from cytoplex import (
+    _cytoplex,
     cell_profile,
     from_json,
     gene_column,
@@ -40,8 +40,8 @@ def _store(folder: Path) -> Path:
         b"ENSG03\tMS4A1\tAntibody Capture\n"
     )
     (source / "features.tsv.gz").write_bytes(gzip.compress(features))
-    store = folder / "pbmc.kyto"
-    kyto.convert(source, store, layer="counts")
+    store = folder / "pbmc.cpx"
+    cytoplex.convert(source, store, layer="counts")
     return store
 
 
@@ -50,8 +50,8 @@ def store(tmp_path: Path) -> Path:
     return _store(tmp_path)
 
 
-def _plans(store: Path) -> list[_kyto.Atlas]:
-    atlas = _kyto.scan(store)
+def _plans(store: Path) -> list[_cytoplex.Atlas]:
+    atlas = _cytoplex.scan(store)
     layered = atlas.with_default_layer("counts")
     gene_expressions = (
         gene_column("feature_type") == "Gene Expression",
@@ -79,7 +79,7 @@ def test_every_plan_round_trips_exactly(store: Path) -> None:
     for atlas in _plans(store):
         text = atlas.to_json()
         back = from_json(text)
-        assert isinstance(back, _kyto.Atlas)
+        assert isinstance(back, _cytoplex.Atlas)
         assert back is not atlas
         assert back.to_json() == text
         assert str(back) == str(atlas)
@@ -89,12 +89,12 @@ def test_every_plan_round_trips_exactly(store: Path) -> None:
 
 def test_the_text_is_versioned_with_stable_ids(store: Path) -> None:
     atlas = (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .with_default_layer("counts")
         .filter(cell_profile("AAAC-1") > 0)
     )
     document: dict[str, Any] = json.loads(atlas.to_json())
-    assert document["format"] == "kyto-plan"
+    assert document["format"] == "cytoplex-plan"
     assert document["version"] == 1
     nodes: list[dict[str, Any]] = document["nodes"]
     assert [node["id"] for node in nodes] == [0, 1, 2]
@@ -116,7 +116,9 @@ def test_the_text_is_versioned_with_stable_ids(store: Path) -> None:
 
 
 def test_reading_needs_no_store(store: Path) -> None:
-    atlas = _kyto.scan(store).filter(gene_column("feature_type") == "Gene Expression")
+    atlas = _cytoplex.scan(store).filter(
+        gene_column("feature_type") == "Gene Expression"
+    )
     text = atlas.to_json()
     shutil.rmtree(store)
     back = from_json(text)
@@ -125,50 +127,50 @@ def test_reading_needs_no_store(store: Path) -> None:
 
 
 def test_broken_text_is_ky_e217(store: Path) -> None:
-    text = _kyto.scan(store).with_default_layer("counts").to_json()
+    text = _cytoplex.scan(store).with_default_layer("counts").to_json()
     document: dict[str, Any] = json.loads(text)
     document["nodes"][1]["step"]["method"] = "explode"
     for broken, expected in (
         ("", "line 1 column 0"),
         ("[]", "line 1 column"),
-        ('{"format":"kyto-plan","version":1,"nodes":[]}', "at least one node"),
+        ('{"format":"cytoplex-plan","version":1,"nodes":[]}', "at least one node"),
         (json.dumps(document), "unknown variant `explode`"),
     ):
-        with pytest.raises(kyto.PlanError) as raised:
+        with pytest.raises(cytoplex.PlanError) as raised:
             from_json(broken)
-        assert raised.value.code == "KY-E217", str(raised.value)
+        assert raised.value.code == "CP-E217", str(raised.value)
         assert expected in str(raised.value), str(raised.value)
         assert isinstance(raised.value, ValueError)
 
 
 def test_another_version_is_ky_e218() -> None:
-    with pytest.raises(kyto.PlanError) as raised:
-        from_json('{"format":"kyto-plan","version":7,"nodes":"?"}')
-    assert raised.value.code == "KY-E218"
+    with pytest.raises(cytoplex.PlanError) as raised:
+        from_json('{"format":"cytoplex-plan","version":7,"nodes":"?"}')
+    assert raised.value.code == "CP-E218"
     assert "version 7" in str(raised.value)
 
 
 def test_text_edited_into_an_invalid_plan_raises_the_builders_error(
     store: Path,
 ) -> None:
-    text = _kyto.scan(store).with_default_layer("counts").to_json()
+    text = _cytoplex.scan(store).with_default_layer("counts").to_json()
     document: dict[str, Any] = json.loads(text)
     document["nodes"][1]["step"]["layer"] = "raw"
-    with pytest.raises(kyto.MissingMemberError) as raised:
+    with pytest.raises(cytoplex.MissingMemberError) as raised:
         from_json(json.dumps(document))
-    assert raised.value.code == "KY-E109"
+    assert raised.value.code == "CP-E109"
     assert "'raw'" in str(raised.value)
 
 
 def test_expressions_of_the_other_axis_are_refused(store: Path) -> None:
-    atlas = _kyto.scan(store).filter(cell_profile("AAAC-1", layer="counts") > 0)
+    atlas = _cytoplex.scan(store).filter(cell_profile("AAAC-1", layer="counts") > 0)
     document: dict[str, Any] = json.loads(atlas.to_json())
     document["nodes"][1]["step"]["predicate"][0] = {
         "op": "gene_expression",
         "layer": "counts",
         "gene_id": "ENSG01",
     }
-    with pytest.raises(kyto.PlanError) as raised:
+    with pytest.raises(cytoplex.PlanError) as raised:
         from_json(json.dumps(document))
-    assert raised.value.code == "KY-E217"
+    assert raised.value.code == "CP-E217"
     assert "node 1 (filter_genes), predicate entry 0" in str(raised.value)

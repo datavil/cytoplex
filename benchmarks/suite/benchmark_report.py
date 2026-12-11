@@ -1,7 +1,7 @@
 """The benchmark suite's tables and regression check (task 10.3).
 
 What it does: turns a suite result (the JSON ``suite.py`` writes) into a Markdown
-table, and compares kyto's numbers in it with a stored baseline result: a time or a
+table, and compares cytoplex's numbers in it with a stored baseline result: a time or a
 peak RSS that grew past both thresholds below is a regression.
 
 What it does not: run anything, or judge scanpy's or rapids-singlecell's numbers (they
@@ -11,7 +11,7 @@ its unit tests (``tests/test_benchmark_suite.py``) run everywhere.
 A result is a JSON object::
 
     {"machine": {"platform": ..., "cpu": ..., "cpu_count": ...},
-     "workflow": {SIZE: {"threads": {"1": {"kyto": RUN, "scanpy": RUN | null,
+     "workflow": {SIZE: {"threads": {"1": {"cytoplex": RUN, "scanpy": RUN | null,
                                             "rapids": RUN | null}}}},
      "kernels": {BENCH_ID: nanoseconds},
      "notices": [...]}
@@ -54,7 +54,7 @@ STEP_LABELS = {
 
 @dataclass(frozen=True)
 class Threshold:
-    """When a kyto number counts as a regression: past both limits at once.
+    """When a cytoplex number counts as a regression: past both limits at once.
 
     Parameters
     ----------
@@ -79,7 +79,7 @@ THRESHOLDS = {
 
 @dataclass(frozen=True)
 class Change:
-    """One kyto number next to its baseline.
+    """One cytoplex number next to its baseline.
 
     Parameters
     ----------
@@ -107,14 +107,14 @@ class Change:
         if growth <= threshold.absolute:
             return False
         if self.baseline <= 0:
-            # Not reached by kyto's times (cumulative, positive) or peaks; kept so a
+            # Not reached by cytoplex's times (cumulative, positive) or peaks; kept so a
             # zero baseline never divides.
             return True
         return self.value / self.baseline > threshold.ratio
 
 
-def kyto_numbers(result: Mapping[str, Any]) -> dict[str, tuple[str, float]]:
-    """Return kyto's numbers of a result, flattened.
+def cytoplex_numbers(result: Mapping[str, Any]) -> dict[str, tuple[str, float]]:
+    """Return cytoplex's numbers of a result, flattened.
 
     Parameters
     ----------
@@ -126,14 +126,14 @@ def kyto_numbers(result: Mapping[str, Any]) -> dict[str, tuple[str, float]]:
     dict[str, tuple[str, float]]
         Key (see :class:`Change`) to ``(metric, value)``. ``seconds`` are the time
         **through** each step (the sum of the steps up to it: the median of that plan
-        prefix, as ``kyto_steps.py`` measured it), not the step alone: a step is a
+        prefix, as ``cytoplex_steps.py`` measured it), not the step alone: a step is a
         difference of two medians and can be noise around zero, or negative. The
         ``total`` is the same as ``write``'s, so it is left out. A new dict.
     """
     numbers: dict[str, tuple[str, float]] = {}
     for size, size_result in result.get("workflow", {}).items():
         for threads, tools in size_result["threads"].items():
-            run = tools.get("kyto")
+            run = tools.get("cytoplex")
             if run is None:
                 continue
             through = 0.0
@@ -174,7 +174,7 @@ def comparable(result: Mapping[str, Any], baseline: Mapping[str, Any]) -> str | 
 
 
 def compare(result: Mapping[str, Any], baseline: Mapping[str, Any]) -> list[Change]:
-    """Pair every kyto number of ``result`` with the baseline's, where it has one.
+    """Pair every cytoplex number of ``result`` with the baseline's, where it has one.
 
     Parameters
     ----------
@@ -187,18 +187,18 @@ def compare(result: Mapping[str, Any], baseline: Mapping[str, Any]) -> list[Chan
         One per key in both, in ``result``'s order. Numbers the baseline lacks (a
         size it did not run) are left out. A new list.
     """
-    old = kyto_numbers(baseline)
+    old = cytoplex_numbers(baseline)
     changes: list[Change] = []
-    for key, (metric, value) in kyto_numbers(result).items():
+    for key, (metric, value) in cytoplex_numbers(result).items():
         if key in old:
             changes.append(Change(key, metric, old[key][1], value))
     return changes
 
 
 def missing(result: Mapping[str, Any], baseline: Mapping[str, Any]) -> list[str]:
-    """Return the baseline's kyto numbers this run should have measured but lacks.
+    """Return the baseline's cytoplex numbers this run should have measured but lacks.
 
-    Only sizes and thread counts this run measured with kyto count (and the kernels
+    Only sizes and thread counts this run measured with cytoplex count (and the kernels
     when it ran them): a run of other sizes is not missing anything, but a step or
     bench that vanished from a size it ran is (a broken harness must not pass).
 
@@ -212,11 +212,11 @@ def missing(result: Mapping[str, Any], baseline: Mapping[str, Any]) -> list[str]
     list[str]
         Keys, in the baseline's order. A new list.
     """
-    mine = kyto_numbers(result)
+    mine = cytoplex_numbers(result)
     covered = {key.rsplit("/", 2)[0] for key in mine if not key.startswith("kernels/")}
     ran_kernels = bool(result.get("kernels"))
     absent: list[str] = []
-    for key in kyto_numbers(baseline):
+    for key in cytoplex_numbers(baseline):
         if key in mine:
             continue
         if (
@@ -283,11 +283,11 @@ def markdown(
     by_key = {change.key: change for change in changes or []}
     machine = result["machine"]
     lines = [
-        "# kyto benchmark suite",
+        "# cytoplex benchmark suite",
         "",
         (
             f"Machine: {machine.get('cpu')}, {machine.get('cpu_count')} cores, "
-            f"{machine.get('platform')}; kyto `{machine.get('commit')}`; "
+            f"{machine.get('platform')}; cytoplex `{machine.get('commit')}`; "
             f"load average at start {machine.get('load_average')}. "
             f"Repeats: {result.get('settings', {}).get('repeats')} (median)."
         ),
@@ -299,7 +299,7 @@ def markdown(
     for size, size_result in result.get("workflow", {}).items():
         shape = size_result.get("shape", {})
         for threads, tools in size_result["threads"].items():
-            kyto = tools.get("kyto")
+            cytoplex = tools.get("cytoplex")
             scanpy = tools.get("scanpy")
             rapids = tools.get("rapids")
             lines += [
@@ -310,8 +310,8 @@ def markdown(
                 "",
             ]
             header = (
-                "| Step | scanpy s | kyto s | kyto/scanpy | kyto through step vs baseline "
-                "| scanpy MB | kyto MB | kyto MB vs baseline |"
+                "| Step | scanpy s | cytoplex s | cytoplex/scanpy | cytoplex through step vs baseline "
+                "| scanpy MB | cytoplex MB | cytoplex MB vs baseline |"
             )
             rule = "|---|---|---|---|---|---|---|---|"
             if rapids is not None:
@@ -322,7 +322,7 @@ def markdown(
                 values = {
                     (tool, metric): _value(run, metric, step)
                     for tool, run in (
-                        ("kyto", kyto),
+                        ("cytoplex", cytoplex),
                         ("scanpy", scanpy),
                         ("rapids", rapids),
                     )
@@ -330,16 +330,16 @@ def markdown(
                 }
                 if all(value is None for value in values.values()):
                     continue
-                kyto_seconds = values["kyto", "seconds"]
+                cytoplex_seconds = values["cytoplex", "seconds"]
                 scanpy_seconds = values["scanpy", "seconds"]
                 cells = [
                     STEP_LABELS[step],
                     _seconds(scanpy_seconds),
-                    _seconds(kyto_seconds),
-                    _ratio(kyto_seconds, scanpy_seconds),
+                    _seconds(cytoplex_seconds),
+                    _ratio(cytoplex_seconds, scanpy_seconds),
                     _delta(by_key.get(f"{size}/{threads}t/seconds/{step}")),
                     _megabytes(values["scanpy", "peak_mb"]),
-                    _megabytes(values["kyto", "peak_mb"]),
+                    _megabytes(values["cytoplex", "peak_mb"]),
                     _delta(by_key.get(f"{size}/{threads}t/peak_mb/{step}")),
                 ]
                 if rapids is not None:
@@ -364,7 +364,7 @@ def markdown(
     if changes is not None:
         regressions = [change for change in changes if change.regressed]
         lines.append(
-            f"Compared {len(changes)} kyto numbers with the baseline; "
+            f"Compared {len(changes)} cytoplex numbers with the baseline; "
             f"{len(regressions)} regressed (time through a step: > "
             f"{THRESHOLDS['seconds'].ratio:.2f}x and > "
             f"{THRESHOLDS['seconds'].absolute} s; peak RSS: > "

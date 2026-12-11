@@ -10,6 +10,6 @@ the top 3. Scoring every run of ASCII digits as one symbol fixes it: `CD34` drop
   most useful suggestion); keep ties in candidate (table/schema) order for R11.
 - The registry renders suggestions through a field type `suggestions`, not a
   `list[str]` in the template: an empty list must render as nothing, and Rust
-  (`kyto_error::did_you_mean`) and the generated Python `_text` must agree.
+  (`cytoplex_error::did_you_mean`) and the generated Python `_text` must agree.
 - On an ENSG-keyed store (10x/mtx imports) a short name is never close to an ID;
   suggest the symbols too, labelled `CD3E (gene symbol)`.

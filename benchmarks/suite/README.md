@@ -1,9 +1,9 @@
-# kyto benchmark suite (task 10.3)
+# cytoplex benchmark suite (task 10.3)
 
-One command measures kyto against scanpy (and rapids-singlecell where CUDA exists) on
+One command measures cytoplex against scanpy (and rapids-singlecell where CUDA exists) on
 the basic clustering workflow at increasing dataset sizes, per step, in time and peak
 RSS, plus the Rust kernel benches (criterion). It writes a Markdown table, compares
-kyto's numbers with a stored baseline and exits non-zero on a regression.
+cytoplex's numbers with a stored baseline and exits non-zero on a regression.
 
 ```bash
 uv run python benchmarks/suite/suite.py                     # pbmc3k + 10k, 1 and 4 threads, compare
@@ -14,7 +14,7 @@ gh workflow run benchmarks.yml -f sizes=pbmc3k,10k          # the same command o
 ```
 
 Options: `--sizes` (`smoke`, `pbmc3k`, `10k`, `50k`, `100k`), `--threads` (comma list),
-`--repeats` (default 3, median), `--tools` (`kyto,scanpy,rapids`), `--no-kernels`,
+`--repeats` (default 3, median), `--tools` (`cytoplex,scanpy,rapids`), `--no-kernels`,
 `--data-dir` (default `.cache/benchmarks`, gitignored), `--output` (default
 `target/benchmarks/run-<UTC time>`), `--baseline` (default
 `benchmarks/suite/baseline-<platform>.json`), `--update-baseline`, `--provisional NOTE`.
@@ -25,14 +25,14 @@ otherwise.
 
 | Name | Data | Use |
 |---|---|---|
-| `smoke` | `make_data.py 500`: 500 cells x 20,000 genes | the gate (`--smoke`: kyto only, 1 thread, 1 repeat, no kernels, no baseline) |
+| `smoke` | `make_data.py 500`: 500 cells x 20,000 genes | the gate (`--smoke`: cytoplex only, 1 thread, 1 repeat, no kernels, no baseline) |
 | `pbmc3k` | the pbmc3k fixture (`tests/fixtures`): 2,700 cells x 32,738 genes | regression check (default) |
 | `10k` | `make_data.py 10000` | regression check (default) |
 | `50k` | `make_data.py 50000` (the 10.8 table in `performance.md`) | opt-in, about 10 minutes per thread count |
 | `100k` | `make_data.py 100000`, 142M nonzeros | opt-in, the larger size: scanpy's peak RSS should be about twice the 50k run's 3.9 GB, so it needs a 16 GB machine with little else running |
 
 `make_data.py` is seeded (8 clusters, about 7% nonzero, 13 `MT-` genes). Each size's
-`.h5ad` and converted kyto store are made once under `--data-dir/<size>`; delete that
+`.h5ad` and converted cytoplex store are made once under `--data-dir/<size>`; delete that
 folder to rebuild them. The convert time is recorded when it runs (`convert_seconds`)
 but is not a step, as in 10.8.
 
@@ -41,7 +41,7 @@ but is not a step, as in 10.8.
 The suite runs the scripts of [`../scanpy_workflow`](../scanpy_workflow/README.md),
 each in fresh processes, and only collects what they print:
 
-- **kyto:** `kyto_steps.py --with-write`: each plan prefix (QC + filters, + normalize
+- **cytoplex:** `cytoplex_steps.py --with-write`: each plan prefix (QC + filters, + normalize
   and `log1p`, + HVG, + PCA, + neighbours, + Leiden, + UMAP) streamed to nowhere
   (`_execute`), median of `--repeats`, a step's time is its prefix's median minus the
   previous one's; `write` is the full plan's `sink_zarr` minus the UMAP prefix, and
@@ -59,7 +59,7 @@ each in fresh processes, and only collects what they print:
   device, the column is left out and the table says why (`> rapids-singlecell: skipped,
   ...`). Its neighbours are rapids' default (cuML brute force, exact), not scanpy's
   pynndescent; its `read` includes the copy to the GPU and its `write` the copy back. `run_rapids.py` has not yet run on a CUDA machine; check it there first.
-- **Rust kernels:** `cargo bench -p kyto-exec --bench kernels` (criterion), the median
+- **Rust kernels:** `cargo bench -p cytoplex-exec --bench kernels` (criterion), the median
   per call of every bench this run wrote under `target/criterion`.
 
 Golden rule 8 holds as in 10.8: same data, same steps and parameters, `float32` on both
@@ -69,7 +69,7 @@ machine, commit and load average.
 
 ## Regression check
 
-kyto's numbers only (scanpy's are the reference, not the code under test), per size,
+cytoplex's numbers only (scanpy's are the reference, not the code under test), per size,
 thread count and step, against `baseline-<platform>.json`. Times are compared **through**
 each step (the median of the plan prefix ending there, the sum of the steps up to it),
 not step by step: a step is a difference of two medians and can be noise around zero,
@@ -87,7 +87,7 @@ the baseline lacks (a size or thread count it did not run) are counted in a noti
 not compared. A number the baseline has for a size, thread count or kernel set this run
 measured, but this run lacks, is listed as `MISSING` and fails the run (exit 1): a
 broken harness must not pass as "no regression". `--update-baseline` refuses a partial
-run (it needs kyto, the kernels and at least `pbmc3k,10k`), so a baseline never silently
+run (it needs cytoplex, the kernels and at least `pbmc3k,10k`), so a baseline never silently
 stops covering something.
 
 `baseline-darwin-arm64.json` (Apple M4, 10 cores) is **provisional**: it was taken while

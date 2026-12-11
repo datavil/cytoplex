@@ -6,9 +6,9 @@ The Done-when: a reference pipeline on pbmc3k that reaches every kind of sink me
 ``normalize_total -> log1p -> highly_variable_genes -> pca -> neighbors -> leiden ->
 umap``) is written twice, at ``threads=1`` and at one thread per core, and the two
 writes' checksums are compared. The checksum covers the bytes format.md section 10.3
-names: every file of a ``.kyto`` store, with ``provenance.json`` taken without its
+names: every file of a ``.cpx`` store, with ``provenance.json`` taken without its
 ``run`` object (timestamps and timings) and its ``source.path``; every byte of an
-``.h5ad`` file (kyto's HDF5 writer records no object times, so nothing else varies).
+``.h5ad`` file (cytoplex's HDF5 writer records no object times, so nothing else varies).
 """
 
 import hashlib
@@ -18,11 +18,11 @@ import tarfile
 from pathlib import Path
 from typing import Any, Protocol, cast
 
+import cytoplex
 import h5py  # pyright: ignore[reportMissingTypeStubs]
-import kyto
 import pytest
+from cytoplex import _cytoplex
 from fixtures.pbmc import _MEMBER_PREFIX, fetch_pbmc3k  # pyright: ignore[reportPrivateUsage]
-from kyto import _kyto
 
 
 @pytest.fixture(scope="module")
@@ -36,18 +36,18 @@ def pbmc3k(tmp_path_factory: pytest.TempPathFactory) -> Path:
             member = archive.extractfile(_MEMBER_PREFIX + name)
             assert member is not None
             (matrix / name).write_bytes(member.read())
-    store = directory / "pbmc3k.kyto"
-    kyto.convert(matrix, store)
+    store = directory / "pbmc3k.cpx"
+    cytoplex.convert(matrix, store)
     return store
 
 
-def _pipeline(store: Path) -> _kyto.Atlas:
+def _pipeline(store: Path) -> _cytoplex.Atlas:
     """The reference pipeline: two layers, gene and cell columns, cell and gene
     embeddings, two graphs, every seeded step seeded."""
     return (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .with_default_layer("counts")
-        .with_cells(total=kyto.qc.total_counts())
+        .with_cells(total=cytoplex.qc.total_counts())
         .normalize_total(1e4, into="normalized")
         .log1p(layer="normalized", into="log1p")
         .highly_variable_genes(layer="log1p", n_top_genes=1000)
@@ -56,7 +56,7 @@ def _pipeline(store: Path) -> _kyto.Atlas:
             into="X_pca",
             n_components=30,
             seed=0,
-            genes=kyto.gene_column("highly_variable"),
+            genes=cytoplex.gene_column("highly_variable"),
         )
         .neighbors("X_pca", n_neighbors=15, search="approximate", seed=1)
         .leiden(into="leiden", seed=2)
@@ -64,24 +64,24 @@ def _pipeline(store: Path) -> _kyto.Atlas:
     )
 
 
-def _bare_pipeline(store: Path) -> _kyto.Atlas:
+def _bare_pipeline(store: Path) -> _cytoplex.Atlas:
     """``_pipeline`` with no ``layer=``, ``into=`` or embedding on any step: each step
     reads what the one before it wrote and names its output after itself (7.10)."""
     return (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .with_default_layer("counts")
-        .with_cells(total=kyto.qc.total_counts())
+        .with_cells(total=cytoplex.qc.total_counts())
         .normalize_total(1e4)
         .log1p()
         .highly_variable_genes(n_top_genes=1000)
-        .pca(n_components=30, seed=0, genes=kyto.gene_column("highly_variable"))
+        .pca(n_components=30, seed=0, genes=cytoplex.gene_column("highly_variable"))
         .neighbors(n_neighbors=15, search="approximate", seed=1)
         .leiden(seed=2)
         .umap(n_epochs=100, seed=3)
     )
 
 
-def _kyto_checksums(store: Path) -> dict[str, str]:
+def _cytoplex_checksums(store: Path) -> dict[str, str]:
     """SHA-256 of every file of ``store`` by relative path (format.md section 10.3):
     ``provenance.json`` is hashed without ``run`` and ``source.path``, the rest as is."""
     checksums: dict[str, str] = {}
@@ -130,15 +130,15 @@ def _object_times(path: Path) -> dict[str, tuple[int, int, int, int]]:
 ALL_THREADS = os.cpu_count() or 1
 
 
-def test_kyto_store_is_byte_identical_on_any_thread_count(
+def test_cytoplex_store_is_byte_identical_on_any_thread_count(
     pbmc3k: Path, tmp_path: Path
 ) -> None:
     pipeline = _pipeline(pbmc3k)
-    one, every = tmp_path / "one.kyto", tmp_path / "every.kyto"
+    one, every = tmp_path / "one.cpx", tmp_path / "every.cpx"
     pipeline.sink_zarr(one, threads=1)
     pipeline.sink_zarr(every, threads=ALL_THREADS)
 
-    first, second = _kyto_checksums(one), _kyto_checksums(every)
+    first, second = _cytoplex_checksums(one), _cytoplex_checksums(every)
     assert first.keys() == second.keys()
     assert [name for name in first if first[name] != second[name]] == []
     # The pipeline reached every kind of member, so all of them were compared.
@@ -178,10 +178,10 @@ def test_bare_pipeline_is_the_explicit_one(pbmc3k: Path, tmp_path: Path) -> None
     explicit, bare = _pipeline(pbmc3k), _bare_pipeline(pbmc3k)
     assert bare.to_json() == explicit.to_json()
     assert str(bare.explain()) == str(explicit.explain())
-    first, second = tmp_path / "explicit.kyto", tmp_path / "bare.kyto"
+    first, second = tmp_path / "explicit.cpx", tmp_path / "bare.cpx"
     explicit.sink_zarr(first, threads=ALL_THREADS)
     bare.sink_zarr(second, threads=ALL_THREADS)
-    assert _kyto_checksums(first) == _kyto_checksums(second)
+    assert _cytoplex_checksums(first) == _cytoplex_checksums(second)
 
 
 def _h5_content(path: Path) -> dict[str, tuple[str, Any]]:
@@ -220,10 +220,10 @@ def test_h5ad_streamed_equals_the_export_of_its_store(
     store ``sink_zarr`` writes, and anndata and scanpy read it back the same."""
     anndata = pytest.importorskip("anndata")
     pipeline = _pipeline(pbmc3k)
-    store, exported = tmp_path / "out.kyto", tmp_path / "exported.h5ad"
+    store, exported = tmp_path / "out.cpx", tmp_path / "exported.h5ad"
     streamed = tmp_path / "streamed.h5ad"
     pipeline.sink_zarr(store, threads=ALL_THREADS)
-    _kyto.sink_h5ad(store, exported, x_layer="counts", overwrite=False)
+    _cytoplex.sink_h5ad(store, exported, x_layer="counts", overwrite=False)
     pipeline.sink_h5ad(streamed, threads=ALL_THREADS)
     expected, actual = _h5_content(exported), _h5_content(streamed)
     assert expected.keys() == actual.keys()

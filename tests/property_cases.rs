@@ -5,17 +5,17 @@
 //! environment variables, also read by the hypothesis suite (`tests/test_properties.py`),
 //! make long runs:
 //!
-//! - `KYTO_PROPERTY_SCALE`: multiplies every test's case count (default 1).
-//! - `KYTO_PROPERTY_SEED`: the seed (default [`SEED`]); change it to draw other cases.
+//! - `CYTOPLEX_PROPERTY_SCALE`: multiplies every test's case count (default 1).
+//! - `CYTOPLEX_PROPERTY_SEED`: the seed (default [`SEED`]); change it to draw other cases.
 //!
-//! For example `KYTO_PROPERTY_SCALE=20 KYTO_PROPERTY_SEED=7 uv run cargo test --workspace`.
+//! For example `CYTOPLEX_PROPERTY_SCALE=20 CYTOPLEX_PROPERTY_SEED=7 uv run cargo test --workspace`.
 //! Failures are not persisted to files: a failing case prints its seed and minimal input.
 //! It does not choose the strategies, which stay with each test.
 
 use proptest::test_runner::{Config, RngSeed};
 
-/// The seed every property test uses unless `KYTO_PROPERTY_SEED` says otherwise.
-pub const SEED: u64 = 0x6b79_746f; // "kyto"
+/// The seed every property test uses unless `CYTOPLEX_PROPERTY_SEED` says otherwise.
+pub const SEED: u64 = 0x6b79_746f; // "cytoplex"
 
 /// A positive integer from the environment variable `name`, or `default` if unset.
 ///
@@ -33,9 +33,9 @@ fn positive(name: &str, default: u64) -> u64 {
     }
 }
 
-/// `base` cases times `KYTO_PROPERTY_SCALE`.
+/// `base` cases times `CYTOPLEX_PROPERTY_SCALE`.
 pub fn cases(base: u32) -> u32 {
-    let scale = u32::try_from(positive("KYTO_PROPERTY_SCALE", 1)).unwrap_or(u32::MAX);
+    let scale = u32::try_from(positive("CYTOPLEX_PROPERTY_SCALE", 1)).unwrap_or(u32::MAX);
     base.saturating_mul(scale)
 }
 
@@ -44,7 +44,7 @@ pub fn cases(base: u32) -> u32 {
 pub fn config(base: u32) -> Config {
     Config {
         cases: cases(base),
-        rng_seed: RngSeed::Fixed(positive("KYTO_PROPERTY_SEED", SEED)),
+        rng_seed: RngSeed::Fixed(positive("CYTOPLEX_PROPERTY_SEED", SEED)),
         failure_persistence: None,
         ..Config::default()
     }

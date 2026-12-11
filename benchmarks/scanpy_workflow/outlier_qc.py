@@ -1,15 +1,15 @@
-"""Task 6.22: MAD outlier QC, kyto against scanpy plus the sc-best-practices function.
+"""Task 6.22: MAD outlier QC, cytoplex against scanpy plus the sc-best-practices function.
 
 One run of one side, timed from start to the per-cell table in memory: the QC metrics
 (total counts, genes detected, percent in the MT- genes and in the top 20 genes) and
 four outlier flags as the sc-best-practices book computes them (log1p total counts,
-log1p genes detected and top-20 percent at 5 MADs, MT percent at 3 MADs). The kyto
+log1p genes detected and top-20 percent at 5 MADs, MT percent at 3 MADs). The cytoplex
 side scans a store and runs one plan; the scanpy side reads an ``.h5ad`` (or a 10x
 folder), runs ``calculate_qc_metrics`` and the book's ``is_outlier``. Not part of the
 gate; time it with ``interleave.py`` (which also records CPU time and peak RSS). It
 prints its own wall and CPU seconds without the imports.
 
-    uv run python outlier_qc.py kyto store.kyto [--threads 1]
+    uv run python outlier_qc.py cytoplex store.cpx [--threads 1]
     uv run python outlier_qc.py scanpy counts.h5ad [--threads 1]
 """
 
@@ -26,14 +26,14 @@ import numpy as np
 from numpy.typing import NDArray
 
 
-def run_kyto(store: Path, threads: int | None) -> int:
-    """Kyto's plan; returns the number of cells any flag marks."""
-    import kyto as ky
-    from kyto import gene_column, qc
+def run_cytoplex(store: Path, threads: int | None) -> int:
+    """Cytoplex's plan; returns the number of cells any flag marks."""
+    import cytoplex as cp
+    from cytoplex import gene_column, qc
 
     mito = gene_column("symbol").str.starts_with("MT-")
     cells = (
-        ky.scan(store)
+        cp.scan(store)
         .with_default_layer("counts")
         .with_cells(
             total_counts=qc.total_counts(),
@@ -85,19 +85,21 @@ def run_scanpy(path: Path) -> int:
 def main() -> None:
     """Run one side once and print its wall and CPU seconds and flagged cells as JSON."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("tool", choices=["kyto", "scanpy"])
+    parser.add_argument("tool", choices=["cytoplex", "scanpy"])
     parser.add_argument("input", type=Path)
     parser.add_argument("--threads", type=int, default=None)
     arguments = parser.parse_args()
     # The imports stay off the clock (scanpy's takes about 2 s; interleave.py's wall
     # time, the whole process, includes it).
-    modules = ["kyto"] if arguments.tool == "kyto" else ["scanpy", "scipy.stats"]
+    modules = (
+        ["cytoplex"] if arguments.tool == "cytoplex" else ["scanpy", "scipy.stats"]
+    )
     for module in modules:
         importlib.import_module(module)
     start = time.perf_counter()
     cpu_start = time.process_time()
-    if arguments.tool == "kyto":
-        flagged = run_kyto(arguments.input, arguments.threads)
+    if arguments.tool == "cytoplex":
+        flagged = run_cytoplex(arguments.input, arguments.threads)
     else:
         from threadpoolctl import threadpool_limits
 

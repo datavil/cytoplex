@@ -1,9 +1,9 @@
-"""R12: every function ``kyto`` exports has a runnable example, and the examples pass.
+"""R12: every function ``cytoplex`` exports has a runnable example, and the examples pass.
 
 Collected by ``uv run pytest`` (the local gate), so a new export cannot skip its
-doctest. Runs the examples of each function in ``kyto.__all__`` and in the public
-namespaces' ``__all__`` (``kyto.qc``, task 7.1) twice: from the runtime docstring and
-from the ``.pyi`` stub docstring (``_kyto.pyi`` for the extension), both in a namespace
+doctest. Runs the examples of each function in ``cytoplex.__all__`` and in the public
+namespaces' ``__all__`` (``cytoplex.qc``, task 7.1) twice: from the runtime docstring and
+from the ``.pyi`` stub docstring (``_cytoplex.pyi`` for the extension), both in a namespace
 holding every name these export. Classes (the exception classes and the expression
 classes) keep their own doctest tests.
 """
@@ -14,13 +14,15 @@ import inspect
 from pathlib import Path
 from types import BuiltinFunctionType, FunctionType
 
-import kyto
-import kyto.qc
+import cytoplex
+import cytoplex.qc
 import pytest
-from kyto import _kyto
+from cytoplex import _cytoplex
 
 _EXPORTS: dict[str, object] = {
-    name: getattr(module, name) for module in (kyto, kyto.qc) for name in module.__all__
+    name: getattr(module, name)
+    for module in (cytoplex, cytoplex.qc)
+    for name in module.__all__
 }
 
 _FUNCTIONS = sorted(
@@ -45,7 +47,7 @@ def _run(docstring: str, name: str) -> doctest.TestResults:
 def _stub_docstrings() -> dict[str, str]:
     """Top-level function docstrings of every stub in the package."""
     found: dict[str, str] = {}
-    for stub in Path(_kyto.__file__).parent.glob("*.pyi"):
+    for stub in Path(_cytoplex.__file__).parent.glob("*.pyi"):
         tree = ast.parse(stub.read_text(encoding="utf-8"))
         for node in tree.body:
             if isinstance(node, ast.FunctionDef):
@@ -57,7 +59,7 @@ def _stub_docstrings() -> dict[str, str]:
 
 def test_every_exported_function_is_covered() -> None:
     # The constructors (3.4), scan and convert (7.1, 2.6) and the QC constructors
-    # (kyto.qc, 6.1) at least: guards the filter above.
+    # (cytoplex.qc, 6.1) at least: guards the filter above.
     assert {
         "cell_column",
         "feature",

@@ -1,15 +1,15 @@
-"""Task 8.6: every public item of kyto is in ``llms.txt``, and its example passes.
+"""Task 8.6: every public item of cytoplex is in ``llms.txt``, and its example passes.
 
 ``llms.txt`` is generated from the stubs by ``scripts/llms_txt.py`` (the gate runs it
 with ``--check``, so the file is what the docstrings say). These tests hold it to the
-built package: every public item has an entry (the names of ``kyto``, ``kyto.qc`` and
-``kyto.dtypes``, every public class of the extension and its public methods and
+built package: every public item has an entry (the names of ``cytoplex``, ``cytoplex.qc`` and
+``cytoplex.dtypes``, every public class of the extension and its public methods and
 properties), every entry has an example (Modality's methods aside, as no store can
 build one yet), and every example runs as a doctest, from the text an agent reads. A
 new method without an example fails here.
 
 Each example runs in a fresh folder, with the namespace ``llms.txt`` states: every name
-of ``kyto`` and ``kyto.qc``, ``store`` (2 cells x 3 genes, layer ``counts``) and
+of ``cytoplex`` and ``cytoplex.qc``, ``store`` (2 cells x 3 genes, layer ``counts``) and
 ``store_with_members`` (the same, listing an embedding and a graph). Small stores keep
 the whole file under a few seconds.
 """
@@ -22,11 +22,11 @@ import re
 import shutil
 from pathlib import Path
 
-import kyto
-import kyto.dtypes
-import kyto.qc
+import cytoplex
+import cytoplex.dtypes
+import cytoplex.qc
 import pytest
-from kyto import _kyto
+from cytoplex import _cytoplex
 
 _LLMS = Path(__file__).resolve().parents[1] / "llms.txt"
 
@@ -41,10 +41,10 @@ NO_EXAMPLE = {
 
 def public_surface() -> set[str]:
     """The qualified names of every public item of the built package."""
-    names: set[str] = set(kyto.__all__)
-    names |= {f"qc.{name}" for name in kyto.qc.__all__}
-    names |= {f"dtypes.{name}" for name in kyto.dtypes.__all__}
-    for name, value in vars(_kyto).items():
+    names: set[str] = set(cytoplex.__all__)
+    names |= {f"qc.{name}" for name in cytoplex.qc.__all__}
+    names |= {f"dtypes.{name}" for name in cytoplex.dtypes.__all__}
+    for name, value in vars(_cytoplex).items():
         if name.startswith("_") or not inspect.isclass(value):
             continue
         names.add(name)
@@ -102,15 +102,15 @@ def _store(folder: Path) -> Path:
             b"ENSG03\tMS4A1\tGene Expression\n"
         )
     )
-    store = folder / "pbmc.kyto"
-    kyto.convert(source, store, layer="counts")
+    store = folder / "pbmc.cpx"
+    cytoplex.convert(source, store, layer="counts")
     shutil.rmtree(source)
     return store
 
 
 def _with_members(store: Path, folder: Path) -> Path:
     """A copy of ``store`` whose schema lists an embedding and a graph."""
-    copy = folder / "members.kyto"
+    copy = folder / "members.cpx"
     shutil.copytree(store, copy)
     schema_path = copy / "schema.json"
     schema = json.loads(schema_path.read_text())
@@ -143,10 +143,10 @@ def test_example_runs(
     shutil.copytree(stores, tmp_path, dirs_exist_ok=True)
     monkeypatch.chdir(tmp_path)  # an example writing a relative path writes here
     namespace: dict[str, object] = {
-        **{name: getattr(kyto, name) for name in kyto.__all__},
-        **{name: getattr(kyto.qc, name) for name in kyto.qc.__all__},
-        "store": tmp_path / "pbmc.kyto",
-        "store_with_members": tmp_path / "members.kyto",
+        **{name: getattr(cytoplex, name) for name in cytoplex.__all__},
+        **{name: getattr(cytoplex.qc, name) for name in cytoplex.qc.__all__},
+        "store": tmp_path / "pbmc.cpx",
+        "store_with_members": tmp_path / "members.cpx",
     }
     test = doctest.DocTestParser().get_doctest(source, namespace, name, None, 0)
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)

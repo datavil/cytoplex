@@ -1,9 +1,0 @@
-{
-  "zarr_format": 3,
-  "node_type": "group",
-  "attributes": {
-    "kyto": {
-      "format_version": "0.1"
-    }
-  }
-}

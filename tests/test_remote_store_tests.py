@@ -13,9 +13,9 @@ def _run_without_runtime(
     tmp_path: Path, require: bool
 ) -> subprocess.CompletedProcess[str]:
     environment = {**os.environ, "PATH": str(tmp_path)}
-    environment.pop("KYTO_REQUIRE_MINIO", None)
+    environment.pop("CYTOPLEX_REQUIRE_MINIO", None)
     if require:
-        environment["KYTO_REQUIRE_MINIO"] = "1"
+        environment["CYTOPLEX_REQUIRE_MINIO"] = "1"
     return subprocess.run(
         [sys.executable, str(SCRIPT)],
         capture_output=True,

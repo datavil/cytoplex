@@ -79,14 +79,14 @@ jobs:
   publish:
     name: publish (${{ github.event_name == 'push' && 'PyPI' || 'TestPyPI' }})
     needs: [version, ci, sdist]
-    if: github.repository == 'datavil/kyto' && (github.event_name == 'push' || inputs.repository == 'testpypi')
+    if: github.repository == 'datavil/cytoplex' && (github.event_name == 'push' || inputs.repository == 'testpypi')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # The trusted publisher on PyPI (and on TestPyPI) names this workflow file and this
     # environment; protection rules on the environment (required reviewers) apply.
     environment:
       name: ${{ github.event_name == 'push' && 'pypi' || 'testpypi' }}
-      url: ${{ github.event_name == 'push' && 'https://pypi.org/p/kyto' || 'https://test.pypi.org/p/kyto' }}
+      url: ${{ github.event_name == 'push' && 'https://pypi.org/p/cytoplex' || 'https://test.pypi.org/p/cytoplex' }}
     permissions:
       id-token: write # the OIDC token trusted publishing exchanges for an upload token
     steps:
@@ -107,8 +107,8 @@ jobs:
         run: |
           ls -l dist
           # Six abi3 wheels and one sdist, all of this version.
-          test "$(ls dist/kyto-"$VERSION"-cp310-abi3-*.whl | wc -l)" -eq 6
-          test -f "dist/kyto-$VERSION.tar.gz"
+          test "$(ls dist/cytoplex-"$VERSION"-cp310-abi3-*.whl | wc -l)" -eq 6
+          test -f "dist/cytoplex-$VERSION.tar.gz"
       - name: publish to PyPI
         if: github.event_name == 'push'
         uses: pypa/gh-action-pypi-publish@release/v1

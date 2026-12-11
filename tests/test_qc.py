@@ -3,7 +3,7 @@
 The constructors build numeric ``CellExpr`` leaves; ``Atlas.resolve`` names their
 layer and checks the gene set when the plan is built (R6). The values are checked
 against ``scanpy.pp.calculate_qc_metrics`` in Rust
-(``crates/kyto-algo/tests/it/qc_parity.rs``): no Python terminal reads a computed column
+(``crates/cytoplex-algo/tests/it/qc_parity.rs``): no Python terminal reads a computed column
 yet (plan 5.2 Open (1), 7.x).
 """
 
@@ -15,12 +15,12 @@ yet (plan 5.2 Open (1), 7.x).
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import numpy as np
 import polars as pl
 import pytest
-from kyto import _kyto, cell_column, dtypes, gene_column
-from kyto.qc import (
+from cytoplex import _cytoplex, cell_column, dtypes, gene_column
+from cytoplex.qc import (
     cells_detected,
     gene_mean_counts,
     gene_total_counts,
@@ -49,7 +49,7 @@ def _store(path: Path) -> Path:
     adata = anndata.AnnData(counts, var=var, obs=pd.DataFrame(index=["C1", "C2"]))
     source = path.with_suffix(".h5ad")
     adata.write_h5ad(source)
-    kyto.convert(source, path, overwrite=True)
+    cytoplex.convert(source, path, overwrite=True)
     return path
 
 
@@ -66,24 +66,24 @@ def test_constructors_build_numeric_cell_expressions() -> None:
         "layer='counts') < 5"
     )
     assert percent.dtype is dtypes.Numeric
-    assert isinstance(total_counts(), _kyto.CellExpr)
+    assert isinstance(total_counts(), _cytoplex.CellExpr)
 
 
 @pytest.mark.parametrize(
     "genes", [cell_column("mito"), "MT-", gene_column("n_cells") + 1]
 )
 def test_a_gene_set_must_be_a_boolean_gene_expression(genes: Any) -> None:
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         percent_counts_in(genes)
-    assert raised.value.code == "KY-E205"
+    assert raised.value.code == "CP-E205"
     assert "percent_counts_in" in str(raised.value)
 
 
 def test_resolving_names_the_layer_and_checks_the_gene_set(tmp_path: Path) -> None:
-    atlas = _kyto.scan(_store(tmp_path / "qc.kyto"))
-    with pytest.raises(kyto.ResolutionError) as raised:
+    atlas = _cytoplex.scan(_store(tmp_path / "qc.cpx"))
+    with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.resolve(total_counts())
-    assert raised.value.code == "KY-E211"
+    assert raised.value.code == "CP-E211"
     resolved = atlas.with_default_layer("counts").resolve(
         percent_counts_in(MITOCHONDRIAL)
     )
@@ -91,12 +91,12 @@ def test_resolving_names_the_layer_and_checks_the_gene_set(tmp_path: Path) -> No
         "percent_counts_in(gene_column('symbol').str.starts_with('MT-'), "
         "layer='counts')"
     )
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         atlas.resolve(total_counts_in(gene_column("n_cells"), layer="counts"))
-    assert raised.value.code == "KY-E205"
-    with pytest.raises(kyto.ResolutionError) as raised:
+    assert raised.value.code == "CP-E205"
+    with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.resolve(total_counts_in(gene_column("mito"), layer="counts"))
-    assert raised.value.code == "KY-E210"
+    assert raised.value.code == "CP-E210"
 
 
 def test_gene_constructors_build_numeric_gene_expressions() -> None:
@@ -110,17 +110,17 @@ def test_gene_constructors_build_numeric_gene_expressions() -> None:
         "percent_dropout(layer='counts') < 99"
     )
     for expr in (cells_detected(), gene_total_counts().log1p()):
-        assert isinstance(expr, _kyto.GeneExpr)
+        assert isinstance(expr, _cytoplex.GeneExpr)
         assert expr.dtype == dtypes.Numeric
     assert repr(total_counts().log1p()) == "total_counts().log1p()"
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         (cells_detected() >= 3).log1p()  # pyright: ignore[reportAttributeAccessIssue]
-    assert raised.value.code == "KY-E205"
+    assert raised.value.code == "CP-E205"
     assert "log1p" in str(raised.value)
     # Typed axes (R5): a gene metric does not mix with a cell metric.
-    with pytest.raises(kyto.errors.AxisError) as mixed:
+    with pytest.raises(cytoplex.errors.AxisError) as mixed:
         _ = cells_detected() + total_counts()  # pyright: ignore[reportOperatorIssue]
-    assert mixed.value.code == "KY-E202"
+    assert mixed.value.code == "CP-E202"
 
 
 def test_gene_metrics_and_log1p_columns_match_scanpy(tmp_path: Path) -> None:
@@ -143,8 +143,8 @@ def test_gene_metrics_and_log1p_columns_match_scanpy(tmp_path: Path) -> None:
     )
     source = tmp_path / "counts.h5ad"
     adata.write_h5ad(source)
-    store = tmp_path / "counts.kyto"
-    kyto.convert(source, store)
+    store = tmp_path / "counts.cpx"
+    cytoplex.convert(source, store)
 
     sc.pp.filter_cells(adata, min_genes=8)
     sc.pp.calculate_qc_metrics(adata, percent_top=None, log1p=True, inplace=True)
@@ -152,7 +152,7 @@ def test_gene_metrics_and_log1p_columns_match_scanpy(tmp_path: Path) -> None:
     assert 0 < kept.sum() < adata.n_vars
 
     columns = (
-        kyto.scan(store)
+        cytoplex.scan(store)
         .with_default_layer("counts")
         .filter(genes_detected() >= 8)
         .with_genes(

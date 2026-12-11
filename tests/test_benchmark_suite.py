@@ -18,7 +18,7 @@ from benchmark_report import (
     Change,
     comparable,
     compare,
-    kyto_numbers,
+    cytoplex_numbers,
     markdown,
     missing,
 )
@@ -41,8 +41,8 @@ def _result() -> dict[str, Any]:
             "pbmc3k": {
                 "shape": {"n_cells": 2700, "n_genes": 32738, "nnz": 2286884},
                 "threads": {
-                    "1": {"kyto": _run(1.0, 300.0), "scanpy": _run(2.0, 900.0)},
-                    "4": {"kyto": _run(0.5, 400.0), "scanpy": None},
+                    "1": {"cytoplex": _run(1.0, 300.0), "scanpy": _run(2.0, 900.0)},
+                    "4": {"cytoplex": _run(0.5, 400.0), "scanpy": None},
                 },
             }
         },
@@ -84,8 +84,8 @@ def test_thresholds_are_the_documented_ones() -> None:
         assert text in readme, (threshold, text)
 
 
-def test_kyto_numbers_flattens_kyto_only() -> None:
-    numbers = kyto_numbers(_result())
+def test_cytoplex_numbers_flattens_cytoplex_only() -> None:
+    numbers = cytoplex_numbers(_result())
     assert numbers["pbmc3k/1t/seconds/pca"] == ("seconds", 1.0)
     assert numbers["pbmc3k/4t/peak_mb/total"] == ("peak_mb", 400.0)
     assert numbers["kernels/log1p_f32/neon"] == ("kernel_ns", 1000.0)
@@ -94,15 +94,15 @@ def test_kyto_numbers_flattens_kyto_only() -> None:
     assert len(numbers) == 2 * (1 + 2) + 1
 
 
-def test_kyto_seconds_are_through_each_step() -> None:
+def test_cytoplex_seconds_are_through_each_step() -> None:
     # A step is a difference of two prefix medians: noise can make it negative.
     result = _result()
     run = {
         "seconds": {"hvg": 0.5, "pca": -0.2, "neighbors": 1.0, "total": 1.3},
         "peak_mb": {"pca": 300.0},
     }
-    result["workflow"]["pbmc3k"]["threads"] = {"1": {"kyto": run}}
-    numbers = kyto_numbers(result)
+    result["workflow"]["pbmc3k"]["threads"] = {"1": {"cytoplex": run}}
+    numbers = cytoplex_numbers(result)
     assert numbers["pbmc3k/1t/seconds/hvg"] == ("seconds", 0.5)
     assert numbers["pbmc3k/1t/seconds/pca"] == ("seconds", 0.3)
     assert numbers["pbmc3k/1t/seconds/neighbors"] == ("seconds", 1.3)
@@ -110,7 +110,7 @@ def test_kyto_seconds_are_through_each_step() -> None:
     # A step that "grew" from -0.2 to 0.1 s while its prefix's median stayed the
     # same is not a regression: the through-step times are compared.
     other = copy.deepcopy(result)
-    other_run = other["workflow"]["pbmc3k"]["threads"]["1"]["kyto"]
+    other_run = other["workflow"]["pbmc3k"]["threads"]["1"]["cytoplex"]
     other_run["seconds"].update(hvg=0.2, pca=0.1)
     changes = compare(other, result)
     assert not any(change.regressed for change in changes)
@@ -128,10 +128,10 @@ def test_comparable_refuses_another_machine() -> None:
 def test_compare_pairs_keys_in_both_and_flags_regressions() -> None:
     baseline = _result()
     result = copy.deepcopy(baseline)
-    result["workflow"]["pbmc3k"]["threads"]["1"]["kyto"] = _run(1.5, 300.0)
+    result["workflow"]["pbmc3k"]["threads"]["1"]["cytoplex"] = _run(1.5, 300.0)
     result["workflow"]["10k"] = copy.deepcopy(result["workflow"]["pbmc3k"])
     changes = compare(result, baseline)
-    assert {change.key for change in changes} == set(kyto_numbers(baseline))
+    assert {change.key for change in changes} == set(cytoplex_numbers(baseline))
     regressed = {change.key for change in changes if change.regressed}
     assert regressed == {"pbmc3k/1t/seconds/pca"}
     assert missing(result, baseline) == []
@@ -140,7 +140,7 @@ def test_compare_pairs_keys_in_both_and_flags_regressions() -> None:
 def test_missing_flags_numbers_that_vanished_from_what_ran() -> None:
     baseline = _result()
     result = copy.deepcopy(baseline)
-    del result["workflow"]["pbmc3k"]["threads"]["1"]["kyto"]["seconds"]["pca"]
+    del result["workflow"]["pbmc3k"]["threads"]["1"]["cytoplex"]["seconds"]["pca"]
     result["kernels"] = {"other_bench": 5.0}
     assert missing(result, baseline) == [
         "pbmc3k/1t/seconds/pca",
@@ -159,7 +159,7 @@ def test_missing_flags_numbers_that_vanished_from_what_ran() -> None:
 def test_markdown_shows_ratios_deltas_and_regressions() -> None:
     baseline = _result()
     result = copy.deepcopy(baseline)
-    result["workflow"]["pbmc3k"]["threads"]["1"]["kyto"] = _run(1.5, 300.0)
+    result["workflow"]["pbmc3k"]["threads"]["1"]["cytoplex"] = _run(1.5, 300.0)
     table = markdown(result, compare(result, baseline))
     assert "> rapids-singlecell: skipped, needs CUDA." in table
     assert "## pbmc3k: 2,700 cells x 32,738 genes, 1 thread(s)" in table
@@ -183,6 +183,6 @@ def test_stored_baselines_are_full_results() -> None:
     for path in baselines:
         baseline = json.loads(path.read_text())
         assert path.name == f"baseline-{baseline['machine']['platform']}.json"
-        numbers = kyto_numbers(baseline)
+        numbers = cytoplex_numbers(baseline)
         assert any(key.startswith("pbmc3k/") for key in numbers)
         assert any(key.startswith("kernels/") for key in numbers)

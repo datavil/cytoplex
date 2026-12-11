@@ -6,8 +6,8 @@ counter of 0. Here the counter is the store itself: it is converted from an ``.h
 scanned (which reads ``schema.json`` and the gene IDs and symbols, metadata only),
 and then deleted, so any read of the matrix or the tables would fail with a storage
 error (a 1xx code) instead of the expected code. The codes no Python method reaches
-yet (``KY-E203`` needs ``select_genes``, ``KY-E215`` and ``KY-E216`` the other plan
-steps, 7.2) are covered in ``crates/kyto-plan/tests/it/build_validation.rs``, which also
+yet (``CP-E203`` needs ``select_genes``, ``CP-E215`` and ``CP-E216`` the other plan
+steps, 7.2) are covered in ``crates/cytoplex-plan/tests/it/build_validation.rs``, which also
 checks every code of the registry.
 """
 
@@ -21,12 +21,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-import kyto
+import cytoplex
 import numpy as np
 import pytest
 import tomllib
-from kyto import (
-    _kyto,
+from cytoplex import (
+    _cytoplex,
     cell_column,
     cell_embedding,
     feature,
@@ -37,7 +37,7 @@ from kyto import (
 REGISTRY = Path(__file__).parent.parent / "errors.toml"
 
 # Raised only by plan steps that have no Python method yet (see the module docstring).
-RUST_ONLY = {"KY-E203", "KY-E215", "KY-E216"}
+RUST_ONLY = {"CP-E203", "CP-E215", "CP-E216"}
 
 
 def _store(path: Path) -> Path:
@@ -66,7 +66,7 @@ def _store(path: Path) -> Path:
     )
     source = path.with_suffix(".h5ad")
     adata.write_h5ad(source)
-    kyto.convert(source, path, layer="counts")
+    cytoplex.convert(source, path, layer="counts")
     return path
 
 
@@ -78,40 +78,40 @@ def _deep() -> object:
 
 
 def test_every_ky_e2xx_code_fires_without_reading_the_store(tmp_path: Path) -> None:
-    store = _store(tmp_path / "pbmc.kyto")
-    bare = _kyto.scan(store)
+    store = _store(tmp_path / "pbmc.cpx")
+    bare = _cytoplex.scan(store)
     atlas = bare.with_default_layer("counts")
     shutil.rmtree(store)
     assert not store.exists()
 
     loose: Any = cell_column("n_genes")
     cases: dict[str, Callable[[], object]] = {
-        "KY-E201": lambda: atlas.resolve(feature("CD3E")),
-        "KY-E202": lambda: loose & gene_column("highly_variable"),
-        "KY-E204": lambda: atlas.resolve(gene_expression("TBCE", by="symbol")),
-        "KY-E205": lambda: atlas.filter(cast(Any, gene_column("symbol"))),
-        "KY-E206": lambda: bool(cell_column("n_genes") > 1),
-        "KY-E207": _deep,
-        "KY-E208": lambda: feature("log1p:"),
-        "KY-E209": lambda: cell_embedding("X_pca", -1),
-        "KY-E210": lambda: atlas.resolve(cell_column("n_gene")),
-        "KY-E211": lambda: bare.resolve(gene_expression("CD3E")),
-        "KY-E212": lambda: loose == None,
-        "KY-E213": lambda: (cell_column("n_genes") + 1).recompute(),
-        "KY-E214": lambda: gene_expression("CD3E", by=cast(Any, "name")),
-        "KY-E217": lambda: kyto.from_json(atlas.to_json()[:-1]),
-        "KY-E218": lambda: kyto.from_json(
+        "CP-E201": lambda: atlas.resolve(feature("CD3E")),
+        "CP-E202": lambda: loose & gene_column("highly_variable"),
+        "CP-E204": lambda: atlas.resolve(gene_expression("TBCE", by="symbol")),
+        "CP-E205": lambda: atlas.filter(cast(Any, gene_column("symbol"))),
+        "CP-E206": lambda: bool(cell_column("n_genes") > 1),
+        "CP-E207": _deep,
+        "CP-E208": lambda: feature("log1p:"),
+        "CP-E209": lambda: cell_embedding("X_pca", -1),
+        "CP-E210": lambda: atlas.resolve(cell_column("n_gene")),
+        "CP-E211": lambda: bare.resolve(gene_expression("CD3E")),
+        "CP-E212": lambda: loose == None,
+        "CP-E213": lambda: (cell_column("n_genes") + 1).recompute(),
+        "CP-E214": lambda: gene_expression("CD3E", by=cast(Any, "name")),
+        "CP-E217": lambda: cytoplex.from_json(atlas.to_json()[:-1]),
+        "CP-E218": lambda: cytoplex.from_json(
             atlas.to_json().replace('"version":1', '"version":2', 1)
         ),
         # `peek` refuses before it reads (task 8.3).
-        "KY-E219": lambda: atlas.with_cells(
-            total=kyto.qc.total_counts(layer="counts")
+        "CP-E219": lambda: atlas.with_cells(
+            total=cytoplex.qc.total_counts(layer="counts")
         ).peek(),
         # A bare step whose default name the plan already has (task 7.10).
-        "KY-E220": lambda: atlas.log1p().log1p(),
+        "CP-E220": lambda: atlas.log1p().log1p(),
     }
     for code, build in cases.items():
-        with pytest.raises(kyto.KytoError) as raised:
+        with pytest.raises(cytoplex.CytoplexError) as raised:
             build()
         assert raised.value.code == code, (code, str(raised.value))
 
@@ -119,7 +119,7 @@ def test_every_ky_e2xx_code_fires_without_reading_the_store(tmp_path: Path) -> N
     registered = {
         entry["code"]
         for entry in registry["errors"]
-        if entry["code"].removeprefix("KY-E").startswith("2")
+        if entry["code"].removeprefix("CP-E").startswith("2")
     }
     assert set(cases) | RUST_ONLY == registered
     assert not set(cases) & RUST_ONLY

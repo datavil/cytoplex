@@ -1,6 +1,6 @@
-"""Smoke-test an installed kyto wheel: import it and run a small pipeline (task 10.6).
+"""Smoke-test an installed cytoplex wheel: import it and run a small pipeline (task 10.6).
 
-Does: import ``kyto`` from the environment that runs this script (never from the
+Does: import ``cytoplex`` from the environment that runs this script (never from the
 source tree), convert a 10x Matrix Market directory into a store, and run QC, filters,
 ``normalize_total``, ``log1p``, highly variable genes, PCA, neighbours and Leiden on
 it, checking the shapes of what comes back. Without ``--matrix-dir`` it writes a small
@@ -80,12 +80,12 @@ def run(matrix_dir: Path, workdir: Path, synthetic: bool) -> int:
     int
         The number of cells after the QC filter.
     """
-    import kyto as ky
-    from kyto import cell_column, gene_column, qc
+    import cytoplex as cp
+    from cytoplex import cell_column, gene_column, qc
 
-    store = workdir / "smoke.kyto"
-    ky.convert(str(matrix_dir), str(store), layer="counts")
-    atlas = ky.scan(str(store)).with_default_layer("counts")
+    store = workdir / "smoke.cpx"
+    cp.convert(str(matrix_dir), str(store), layer="counts")
+    atlas = cp.scan(str(store)).with_default_layer("counts")
     min_genes, max_genes, n_top, n_components = (
         (10, N_GENES + 1, 40, 5) if synthetic else (200, 2500, 2000, 50)
     )
@@ -120,7 +120,7 @@ def run(matrix_dir: Path, workdir: Path, synthetic: bool) -> int:
     if clusters.len() != n_cells or clusters.null_count() != 0:
         raise SystemExit("leiden does not label every kept cell")
     print(
-        f"kyto {ky.__version__} from {Path(ky.__file__).parent}: {n_cells} cells, "
+        f"cytoplex {cp.__version__} from {Path(cp.__file__).parent}: {n_cells} cells, "
         f"{result.count_genes()} genes, {clusters.n_unique()} Leiden clusters"
     )
     return n_cells
@@ -139,7 +139,9 @@ def main(argv: list[str] | None = None) -> int:
     int
         0 on success, 1 if ``--expect-cells`` does not match.
     """
-    parser = argparse.ArgumentParser(description=(__doc__ or "kyto").splitlines()[0])
+    parser = argparse.ArgumentParser(
+        description=(__doc__ or "cytoplex").splitlines()[0]
+    )
     parser.add_argument(
         "--matrix-dir",
         type=Path,
@@ -150,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     arguments = parser.parse_args(argv)
     with tempfile.TemporaryDirectory(
-        prefix="kyto-smoke-", ignore_cleanup_errors=True
+        prefix="cytoplex-smoke-", ignore_cleanup_errors=True
     ) as scratch:
         workdir = Path(scratch)
         matrix_dir: Path | None = arguments.matrix_dir

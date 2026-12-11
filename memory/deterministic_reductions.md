@@ -1,7 +1,7 @@
 # Deterministic reductions: leaves per store cell block, a fixed tree
 
 Task 5.6. Any reduction across blocks (statistics passes today; batches, `scale`,
-`pca`, per-gene columns later) goes through `kyto_exec`'s `reduce_pass`
+`pca`, per-gene columns later) goes through `cytoplex_exec`'s `reduce_pass`
 (`reduction.rs`), never a fold on the consumer or in thread-finish order.
 
 - **Leaf = one store cell block**, folded in cell order from an empty leaf. Parts of a

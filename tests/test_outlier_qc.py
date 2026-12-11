@@ -7,7 +7,7 @@ different depth, flagged per batch); ``percent_counts_in_top_genes`` matches sca
 
 scater's flags are stored (``fixtures/reference/scater``, made by R through
 ``python -m fixtures.make_scater_reference``, checked against their digests), so the test
-runs without R. scater computes its metrics with scuttle in R; kyto computes its own, so
+runs without R. scater computes its metrics with scuttle in R; cytoplex computes its own, so
 the comparison covers the whole path. The book's function runs here on scanpy's columns.
 """
 
@@ -20,12 +20,12 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import numpy as np
 import polars as pl
 import pytest
-from kyto import _kyto, cell_column, dtypes, gene_column
-from kyto.qc import (
+from cytoplex import _cytoplex, cell_column, dtypes, gene_column
+from cytoplex.qc import (
     genes_detected,
     is_outlier,
     percent_counts_in,
@@ -52,8 +52,8 @@ def _store(fixture: str, folder: Path) -> Path:
     name: FixtureName = "pbmc3k" if fixture == "pbmc3k" else "synthetic"
     source = folder / f"{fixture}.h5ad"
     to_anndata(load_fixture(name)).write_h5ad(source)
-    store = folder / f"{fixture}.kyto"
-    kyto.convert(source, store, layer="counts")
+    store = folder / f"{fixture}.cpx"
+    cytoplex.convert(source, store, layer="counts")
     return store
 
 
@@ -64,7 +64,7 @@ def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _metrics() -> dict[str, Any]:
-    """The metric of each scater case (``fixtures.make_scater_reference.CASES``), as kyto
+    """The metric of each scater case (``fixtures.make_scater_reference.CASES``), as cytoplex
     computes it, with its ``n_mads`` and side."""
     return {
         "log1p_total_counts": (total_counts().log1p(), 5.0, "both"),
@@ -86,7 +86,7 @@ def test_constructors_and_their_checks() -> None:
     flag = is_outlier(total_counts().log1p(), 5, by="sample")
     assert repr(flag) == "is_outlier(total_counts().log1p(), 5.0, by='sample')"
     assert flag.dtype is dtypes.Boolean
-    assert isinstance(flag, _kyto.CellExpr)
+    assert isinstance(flag, _cytoplex.CellExpr)
     assert repr(
         is_outlier(cell_column("x"), 3, side="lower", constant=SCATER_CONSTANT)
     ) == ("is_outlier(cell_column('x'), 3.0, side='lower', constant=1.4826)")
@@ -94,36 +94,36 @@ def test_constructors_and_their_checks() -> None:
         "percent_counts_in_top_genes(50, layer='counts')"
     )
     for bad_n_mads in (-1.0, float("nan"), float("inf")):
-        with pytest.raises(kyto.PlanError) as raised:
+        with pytest.raises(cytoplex.PlanError) as raised:
             is_outlier(total_counts(), bad_n_mads)
-        assert raised.value.code == "KY-E215"
+        assert raised.value.code == "CP-E215"
         assert "n_mads" in str(raised.value)
-    with pytest.raises(kyto.PlanError) as raised:
+    with pytest.raises(cytoplex.PlanError) as raised:
         is_outlier(total_counts(), 3, constant=0)
-    assert raised.value.code == "KY-E215"
-    with pytest.raises(kyto.ResolutionError) as raised:
+    assert raised.value.code == "CP-E215"
+    with pytest.raises(cytoplex.ResolutionError) as raised:
         is_outlier(total_counts(), 3, side="upper")  # pyright: ignore[reportArgumentType]
-    assert raised.value.code == "KY-E214"
+    assert raised.value.code == "CP-E214"
     assert "'higher'" in str(raised.value)
     for bad_input in (total_counts() > 5, is_outlier(total_counts(), 3), "x"):
-        with pytest.raises(kyto.ExpressionError) as raised:
+        with pytest.raises(cytoplex.ExpressionError) as raised:
             is_outlier(bad_input, 3)  # pyright: ignore[reportArgumentType]
-        assert raised.value.code == "KY-E205"
-    with pytest.raises(kyto.PlanError) as raised:
+        assert raised.value.code == "CP-E205"
+    with pytest.raises(cytoplex.PlanError) as raised:
         percent_counts_in_top_genes(0)
-    assert raised.value.code == "KY-E215"
+    assert raised.value.code == "CP-E215"
 
 
 def test_names_are_checked_when_the_plan_is_built(folder: Path) -> None:
-    atlas = kyto.scan(_store("synthetic", folder)).with_default_layer("counts")
-    with pytest.raises(kyto.ResolutionError) as raised:
+    atlas = cytoplex.scan(_store("synthetic", folder)).with_default_layer("counts")
+    with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.with_cells(flag=is_outlier(total_counts(), 3, by="batches"))
-    assert raised.value.code == "KY-E210"
+    assert raised.value.code == "CP-E210"
     assert "'batch'" in str(raised.value)
     # A column's dtype is known only once the plan resolves it.
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         atlas.with_cells(flag=is_outlier(cell_column("cell_type"), 3))
-    assert raised.value.code == "KY-E205"
+    assert raised.value.code == "CP-E205"
     assert "string expression" in str(raised.value)
     # The flag's step takes one statistics pass for its medians.
     plan = atlas.filter(~is_outlier(total_counts(), 3)).explain()
@@ -143,7 +143,7 @@ def test_flags_equal_scater_is_outlier(fixture: str, folder: Path) -> None:
         for case, (metric, n_mads, side) in _metrics().items()
     }
     cells = (
-        kyto.scan(_store(fixture, folder))
+        cytoplex.scan(_store(fixture, folder))
         .with_default_layer("counts")
         .with_cells(**columns)
         .cells.to_polars()
@@ -163,18 +163,18 @@ def test_flags_equal_scater_is_outlier(fixture: str, folder: Path) -> None:
 
 
 @pytest.mark.parametrize("fixture", FIXTURES)
-def test_scater_limits_are_the_formula_on_kyto_metrics(
+def test_scater_limits_are_the_formula_on_cytoplex_metrics(
     fixture: str, folder: Path
 ) -> None:
-    """scater's stored limits equal ``median -/+ n_mads * 1.4826 * MAD`` (kyto's
-    ``OutlierLimits``) over kyto's metric values, per batch: the metrics and the formula
+    """scater's stored limits equal ``median -/+ n_mads * 1.4826 * MAD`` (cytoplex's
+    ``OutlierLimits``) over cytoplex's metric values, per batch: the metrics and the formula
     agree, not only the flags."""
     from fixtures.make_scater_reference import load_scater_reference
 
     reference = load_scater_reference()
     metrics = _metrics()
     frame = (
-        kyto.scan(_store(fixture, folder))
+        cytoplex.scan(_store(fixture, folder))
         .with_default_layer("counts")
         .with_cells(**{case: metric for case, (metric, _, _) in metrics.items()})
         .cells.to_polars()
@@ -224,7 +224,7 @@ def _book_is_outlier(
 def test_flags_equal_the_book_is_outlier(fixture: str, folder: Path) -> None:
     """The book's function (scipy's MAD, constant 1) on scanpy's columns, per batch on
     the multi-sample fixture. The book's numpy medians turn NaN for a cell without
-    counts, so both sides first drop those cells (kyto's medians are over the cells
+    counts, so both sides first drop those cells (cytoplex's medians are over the cells
     reaching the step)."""
     sc = pytest.importorskip("scanpy")
     from fixtures.interop import to_anndata
@@ -239,7 +239,7 @@ def test_flags_equal_the_book_is_outlier(fixture: str, folder: Path) -> None:
     )
     adata = adata[adata.obs["total_counts"] > 0].copy()
     # The book's cases: n_mads 5 on the counts, genes and top-20 share, 3 on the
-    # mitochondrial share (scanpy's column, kyto's expression).
+    # mitochondrial share (scanpy's column, cytoplex's expression).
     cases: dict[str, tuple[str, Any, float]] = {
         "counts": ("log1p_total_counts", total_counts().log1p(), 5.0),
         "genes": ("log1p_n_genes_by_counts", genes_detected().log1p(), 5.0),
@@ -248,7 +248,7 @@ def test_flags_equal_the_book_is_outlier(fixture: str, folder: Path) -> None:
     }
     by = "batch" if fixture == "synthetic" else None
     cells = (
-        kyto.scan(_store(fixture, folder))
+        cytoplex.scan(_store(fixture, folder))
         .with_default_layer("counts")
         .filter(total_counts() > 0)
         .with_cells(
@@ -280,7 +280,7 @@ def test_flags_equal_the_book_is_outlier(fixture: str, folder: Path) -> None:
 def test_percent_counts_in_top_genes_equals_scanpy(fixture: str, folder: Path) -> None:
     """``pct_counts_in_top_<n>_genes`` of ``calculate_qc_metrics``: bit for bit on
     counts; within ``qc.top_genes`` on a ``float32`` layer (scanpy sums the top values
-    in ``float32``, kyto in ``float64``)."""
+    in ``float32``, cytoplex in ``float64``)."""
     sc = pytest.importorskip("scanpy")
     from fixtures.interop import to_anndata
     from fixtures.registry import load_fixture
@@ -290,7 +290,7 @@ def test_percent_counts_in_top_genes_equals_scanpy(fixture: str, folder: Path) -
     )
     top = TOP[fixture]
     sc.pp.calculate_qc_metrics(adata, percent_top=list(top), inplace=True)
-    atlas = kyto.scan(_store(fixture, folder)).with_default_layer("counts")
+    atlas = cytoplex.scan(_store(fixture, folder)).with_default_layer("counts")
     cells = atlas.with_cells(
         **{f"top_{n}": percent_counts_in_top_genes(n) for n in top}
     ).cells.to_polars()
@@ -319,9 +319,9 @@ def test_percent_counts_in_top_genes_equals_scanpy(fixture: str, folder: Path) -
 
 
 def test_top_genes_beyond_the_genes_present_take_every_gene(folder: Path) -> None:
-    """scanpy raises for an n beyond the genes; kyto sums every value (deviations.md)."""
+    """scanpy raises for an n beyond the genes; cytoplex sums every value (deviations.md)."""
     cells = (
-        kyto.scan(_store("synthetic", folder))
+        cytoplex.scan(_store("synthetic", folder))
         .with_default_layer("counts")
         .with_cells(
             every=percent_counts_in_top_genes(400),
@@ -341,7 +341,7 @@ def test_flags_follow_the_cells_reaching_the_step(folder: Path) -> None:
     """The medians are over the cells reaching the flag's step: a filter below it changes
     them, a filter above it does not move below it (the optimizer keeps the order), and
     every thread count gives the same flags (R11)."""
-    atlas = kyto.scan(_store("synthetic", folder)).with_default_layer("counts")
+    atlas = cytoplex.scan(_store("synthetic", folder)).with_default_layer("counts")
     flag = is_outlier(total_counts(), 1, by="batch")
     first = atlas.with_cells(flag=flag).filter(cell_column("batch") == "batch_0")
     later = atlas.filter(cell_column("batch") == "batch_0").with_cells(flag=flag)
@@ -366,7 +366,7 @@ def test_a_recomputed_column_inside_the_flag_is_substituted(folder: Path) -> Non
     """``.recompute()`` inside ``is_outlier``'s input runs the column's recipe on the
     genes kept, in a filter and in ``with_cells`` (the bug hunt found it refused)."""
     atlas = (
-        kyto.scan(_store("synthetic", folder))
+        cytoplex.scan(_store("synthetic", folder))
         .with_default_layer("counts")
         .with_cells(total=total_counts())
         .collect()

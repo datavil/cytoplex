@@ -23,7 +23,7 @@ combinations); only `with_genes` columns of the metrics are in the random chains
 - Polars orders `NaN` above every number: `percent_dropout() >= 0` keeps the genes of a
   plan with no cell left (`NaN`), `< 200` drops them (deviations.md "`NaN` in float
   metadata").
-- `Expr::log1p` lowers to Polars `log1p` (feature `log` on kyto-core's polars):
+- `Expr::log1p` lowers to Polars `log1p` (feature `log` on cytoplex-core's polars):
   `Float32` stays `Float32`, every other number becomes `Float64`, null stays null.
   `column_dtype` asks Polars, so the declared dtype follows without a table.
 - `uv run cargo ...` syncs first and rebuilds the extension; while the tree does not

@@ -8,7 +8,7 @@ writes as an ``.h5ad``; anndata reads ``obsm['X_pca']``, ``varm['X_pca_loadings'
 Euclidean distances (numpy, brute force), ``connectivities`` is symmetric, the loadings
 are orthonormal, and a cell filter before the sink keeps the rows of the kept cells.
 The bit-exact checks against the executor's statistics are Rust's
-(``crates/kyto-exec/tests/it/embeddings_graphs.rs``).
+(``crates/cytoplex-exec/tests/it/embeddings_graphs.rs``).
 
 Task 5.19: each handle terminal of the analysis plan (every table, layer, embedding and
 graph) writes only its own member to its temporary store, and still returns exactly what
@@ -24,12 +24,12 @@ threads.
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import numpy as np
 import pytest
+from cytoplex import _cytoplex, cell_column
 from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
-from kyto import _kyto, cell_column
 
 anndata = pytest.importorskip("anndata")
 
@@ -39,14 +39,14 @@ N_NEIGHBORS = 8
 def _store(tmp_path: Path) -> Path:
     source = tmp_path / "source.h5ad"
     to_anndata(load_fixture("synthetic")).write_h5ad(source)
-    store = tmp_path / "store.kyto"
-    kyto.convert(source, store)
+    store = tmp_path / "store.cpx"
+    cytoplex.convert(source, store)
     return store
 
 
-def _analysis(store: Path) -> _kyto.Atlas:
+def _analysis(store: Path) -> _cytoplex.Atlas:
     return (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .with_default_layer("counts")
         .normalize_total(1e4, into="norm")
         .log1p(layer="norm", into="log1p")
@@ -58,7 +58,7 @@ def _analysis(store: Path) -> _kyto.Atlas:
 
 
 def _export(store: Path, target: Path) -> Any:
-    _kyto.sink_h5ad(str(store), str(target), x_layer=None, overwrite=False)
+    _cytoplex.sink_h5ad(str(store), str(target), x_layer=None, overwrite=False)
     return anndata.read_h5ad(target)
 
 
@@ -85,7 +85,7 @@ def _check_neighbours(adata: Any) -> None:
 
 def test_a_sink_carries_embeddings_and_graphs_to_h5ad(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    written = tmp_path / "analysed.kyto"
+    written = tmp_path / "analysed.cpx"
     _analysis(store).sink_zarr(written, threads=2)
     adata = _export(written, tmp_path / "analysed.h5ad")
 
@@ -106,10 +106,10 @@ def test_a_cell_filter_before_the_sink_keeps_the_kept_cells_rows(
     tmp_path: Path,
 ) -> None:
     store = _store(tmp_path)
-    full = tmp_path / "full.kyto"
+    full = tmp_path / "full.cpx"
     _analysis(store).sink_zarr(full, threads=1)
     everything = _export(full, tmp_path / "full.h5ad")
-    kept = tmp_path / "kept.kyto"
+    kept = tmp_path / "kept.cpx"
     keep = ~cell_column("cell_id").str.ends_with("0")
     _analysis(store).filter(keep).sink_zarr(kept, threads=1)
     subset = _export(kept, tmp_path / "kept.h5ad")
@@ -130,9 +130,9 @@ def test_every_handle_terminal_reads_what_the_whole_sink_holds(
 ) -> None:
     store = _store(tmp_path)
     plan = _analysis(store)
-    whole = tmp_path / "whole.kyto"
+    whole = tmp_path / "whole.cpx"
     plan.sink_zarr(whole, threads=threads)
-    sunk = _kyto.scan(whole)
+    sunk = _cytoplex.scan(whole)
     schema = plan.schema()
     for table in ("cells", "genes"):
         ours = getattr(plan, table).to_polars(threads=threads)

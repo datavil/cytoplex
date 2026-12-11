@@ -1,19 +1,19 @@
 """Importer inputs and the values anndata and scanpy read from them (task 2.6).
 
-What it does: writes every fixture in every input format ``kyto.convert`` reads
+What it does: writes every fixture in every input format ``cytoplex.convert`` reads
 (``.h5ad`` with CSR, CSC and dense ``X``, 10x ``.h5`` v2 and v3, 10x Matrix Market
-directories v2 and v3), reads each back with anndata or scanpy, and writes what kyto
+directories v2 and v3), reads each back with anndata or scanpy, and writes what cytoplex
 must store: per layer the canonical CSR (``<layer>.indptr`` u64, ``.indices`` u32,
 ``.data`` f32 or u32, little-endian), the tables (``cells.parquet``,
 ``genes.parquet``, Enum columns as strings) and the ``schema.json`` column entries
 (plus each Enum's category list).
 A ``manifest.json`` lists the cases. The Rust test
-``crates/kyto-store/tests/it/import_parity.rs`` converts every case and compares.
+``crates/cytoplex-store/tests/it/import_parity.rs`` converts every case and compares.
 
 Run as ``python -m fixtures.import_inputs <out_dir>`` from ``tests/``. Exits with code
 77 when anndata or scanpy is not installed (platforms without wheels).
 
-What it does not: run kyto. The reference is anndata's reader, not this writer:
+What it does not: run cytoplex. The reference is anndata's reader, not this writer:
 expected values always come from reading the written file back.
 """
 
@@ -52,7 +52,7 @@ def _canonical_csr(matrix: Any) -> Any:
 
 
 def _write_layer(directory: Path, name: str, matrix: Any) -> dict[str, str]:
-    """Write the canonical CSR kyto must store for ``matrix``; return its dtype entry."""
+    """Write the canonical CSR cytoplex must store for ``matrix``; return its dtype entry."""
     csr = _canonical_csr(matrix)
     integer = np.issubdtype(csr.dtype, np.integer)
     data = csr.data.astype("<u4" if integer else "<f4")
@@ -70,7 +70,7 @@ def _objects(series: Any) -> list[Any]:
 
 
 def _column_entry(name: str, series: Any) -> tuple[pl.Series, dict[str, Any]]:
-    """The expected kyto column and schema entry of one pandas column."""
+    """The expected cytoplex column and schema entry of one pandas column."""
     import pandas as pd
 
     dtype = series.dtype
@@ -97,7 +97,7 @@ def _column_entry(name: str, series: Any) -> tuple[pl.Series, dict[str, Any]]:
         return values, {"name": name, "dtype": str(values.dtype)}
     if dtype.kind in "OUS" or isinstance(dtype, pd.StringDtype):
         values = pl.Series(name, _objects(series), dtype=pl.String)
-        # kyto stores plain strings as an Enum of the sorted distinct values.
+        # cytoplex stores plain strings as an Enum of the sorted distinct values.
         categories = sorted(set(values.drop_nulls().to_list()))
         entry = {
             "name": name,
@@ -204,7 +204,7 @@ def _h5ad_cases(dataset: Dataset, out: Path) -> list[dict[str, Any]]:
         path = out / "inputs" / f"{dataset.name}_{variant}.h5ad"
         adata.write_h5ad(path, compression=compression)
         read: Any = ad.read_h5ad(path)
-        # anndata 0.13 lists X as layers[None]; kyto stores it as `counts`.
+        # anndata 0.13 lists X as layers[None]; cytoplex stores it as `counts`.
         names = sorted(name for name in read.layers if name is not None)
         layers = {"counts": read.X} | {name: read.layers[name] for name in names}
         case = f"{dataset.name}_h5ad_{variant}"

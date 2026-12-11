@@ -1,7 +1,7 @@
 # PyDESeq2 parity: emulate its optimiser, not just its model
 
 Task 6.20 (Dec 2, 2026). `differential_expression(method="deseq2")` matches PyDESeq2 0.7
-(`crates/kyto-algo/src/deseq2*.rs`, `filter_by_expression.rs`, `lbfgsb_1d.rs`).
+(`crates/cytoplex-algo/src/deseq2*.rs`, `filter_by_expression.rs`, `lbfgsb_1d.rs`).
 
 - **The dispersion MLE must stop where scipy's L-BFGS-B stops.** PyDESeq2 fits each
   gene's log-dispersion with `scipy.optimize.minimize(method="L-BFGS-B")` from the
@@ -13,7 +13,7 @@ Task 6.20 (Dec 2, 2026). `differential_expression(method="deseq2")` matches PyDE
   `y/s` curvature, Moré-Thuente `dcsrch`/`dcstep`, scipy's stopping rules) fixed it:
   mean-trend fixtures then agree to about 1e-7.
 - **The parametric trend is the remaining gap.** PyDESeq2 fits `a0 + a1/mean` with a
-  2-D L-BFGS-B on the gamma deviance that stops early; kyto solves it to convergence
+  2-D L-BFGS-B on the gamma deviance that stops early; cytoplex solves it to convergence
   (Fisher scoring). Fold changes within 1e-5, p-values within 1e-3 relative
   (`deseq2.*` tolerances). Porting the 2-D L-BFGS-B would close it.
 - **`max_disp` is `max(10, n_samples)`** in PyDESeq2 (`DeseqDataSet.__init__`), not 10: with more than 10 samples, genes at the bound change the mean trend for every gene. Read the constructor, not only the docs' defaults.

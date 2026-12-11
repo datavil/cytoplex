@@ -1,4 +1,4 @@
-"""Time kyto's PCA with its input held in memory and streamed (task 5.12).
+"""Time cytoplex's PCA with its input held in memory and streamed (task 5.12).
 
 Two cases, each run with the input held (the default) and streamed on every pass (a
 ``memory_limit`` that leaves no room to hold it, ``--isolated-limit`` and
@@ -7,7 +7,7 @@ Two cases, each run with the input held (the default) and streamed on every pass
 - ``isolated``: PCA alone, on a store of the workflow's HVG-filtered ``log1p`` layer
   (written once beforehand, not timed): one read of the stored layer and the passes.
 - ``workflow``: QC, filters, ``normalize_total``, ``log1p``, HVG, the HVG filter and
-  PCA from the converted counts store, as ``kyto_breakdown.py``'s ``pca`` prefix.
+  PCA from the converted counts store, as ``cytoplex_breakdown.py``'s ``pca`` prefix.
 - ``stage`` (not in the default ``--cases``): the ``isolated`` plan, held, run with no
   sink (``_execute``) after one warm-up run per thread count: the held read, the passes
   and the output's stream, without the handle terminal's temporary store (task 5.15).
@@ -15,7 +15,7 @@ Two cases, each run with the input held (the default) and streamed on every pass
 Prints, per run, seconds (median of ``--repeats``) and the progress total (cell rows:
 a held input adds one pass, so it tells which path ran), then whether every
 embedding of a case is bit-identical. Saves the isolated held embedding (most threads)
-as ``WORK/kyto_pca.npy``, for ``pca_scanpy.py`` to compare.
+as ``WORK/cytoplex_pca.npy``, for ``pca_scanpy.py`` to compare.
 """
 
 from __future__ import annotations
@@ -27,13 +27,13 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import kyto as ky
+import cytoplex as cp
 import numpy as np
-from kyto_breakdown import build_prefixes
+from cytoplex_breakdown import build_prefixes
 
 if TYPE_CHECKING:
     import numpy.typing as npt
-    from kyto._kyto import Atlas
+    from cytoplex._cytoplex import Atlas
 
 
 def timed(
@@ -109,7 +109,7 @@ def stage(plan: Atlas, thread_counts: list[int], repeats: int) -> None:
 def main() -> None:
     """Run the cases and print one JSON line per run, then the bit checks."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("store", help="the converted counts store (run_kyto.py)")
+    parser.add_argument("store", help="the converted counts store (run_cytoplex.py)")
     parser.add_argument("work", help="a directory for the HVG store and outputs")
     parser.add_argument("--threads", default="1,4,10")
     parser.add_argument("--repeats", type=int, default=3)
@@ -124,11 +124,11 @@ def main() -> None:
     work.mkdir(parents=True, exist_ok=True)
     thread_counts = [int(count) for count in arguments.threads.split(",")]
     prefixes = build_prefixes(arguments.store)
-    hvg_store = work / "hvg.kyto"
+    hvg_store = work / "hvg.cpx"
     if not hvg_store.exists():
         prefixes["hvg"].sink_zarr(str(hvg_store))
     plans = {
-        "isolated": ky.scan(str(hvg_store)).pca(
+        "isolated": cp.scan(str(hvg_store)).pca(
             layer="log1p", into="X_pca", n_components=50, seed=0
         ),
         "workflow": prefixes["pca"],
@@ -169,7 +169,7 @@ def main() -> None:
         }
         print(case, "bit-identical:", json.dumps(identical), flush=True)
         if case == "isolated":
-            np.save(work / "kyto_pca.npy", embeddings[f"held@{thread_counts[-1]}"])
+            np.save(work / "cytoplex_pca.npy", embeddings[f"held@{thread_counts[-1]}"])
 
 
 if __name__ == "__main__":

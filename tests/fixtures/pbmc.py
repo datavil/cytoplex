@@ -53,7 +53,7 @@ def _file_sha256(path: Path) -> str:
 def _request() -> urllib.request.Request:
     # The 10x CDN answers 403 to urllib's default User-Agent.
     return urllib.request.Request(
-        PBMC3K_URL, headers={"User-Agent": "kyto-test-fixtures"}
+        PBMC3K_URL, headers={"User-Agent": "cytoplex-test-fixtures"}
     )
 
 

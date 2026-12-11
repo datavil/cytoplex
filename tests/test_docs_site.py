@@ -1,6 +1,6 @@
 """The docs site's generated and hand-written pages against the real package (10.5).
 
-The migration table (``docs/migration.md``) names kyto calls: every name must exist and
+The migration table (``docs/migration.md``) names cytoplex calls: every name must exist and
 every call must bind to its signature, and the page's workflow must build a plan. The
 design rules page must hold R1 to R12 as the plan and AGENTS.md list them, and the API
 reference must show every public item of ``llms.txt``. ``mkdocs build --strict`` itself
@@ -20,10 +20,10 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-import kyto
-import kyto.qc
+import cytoplex
+import cytoplex.qc
 import pytest
-from kyto import _kyto
+from cytoplex import _cytoplex
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "docs" / "migration.md"
@@ -32,7 +32,7 @@ MIGRATION = ROOT / "docs" / "migration.md"
 def _script(name: str) -> ModuleType:
     """A module of ``scripts/``, imported by path."""
     spec = importlib.util.spec_from_file_location(
-        f"kyto_docs_{name}", ROOT / "scripts" / f"{name}.py"
+        f"cytoplex_docs_{name}", ROOT / "scripts" / f"{name}.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -43,18 +43,18 @@ def _script(name: str) -> ModuleType:
 
 # The migration table.
 
-# What a bare name in a kyto cell stands for.
-NAMES: dict[str, object] = {"ky": kyto, "qc": kyto.qc, "atlas": _kyto.Atlas}
+# What a bare name in a cytoplex cell stands for.
+NAMES: dict[str, object] = {"cp": cytoplex, "qc": cytoplex.qc, "atlas": _cytoplex.Atlas}
 # The public classes of the extension, by name: what a call may return.
 CLASSES: dict[str, type] = {
     name: value
-    for name, value in vars(_kyto).items()
+    for name, value in vars(_cytoplex).items()
     if isinstance(value, type) and not name.startswith("_")
 }
 
 
-def _kyto_cells() -> list[str]:
-    """Every code span in the kyto column of the page's tables, in order."""
+def _cytoplex_cells() -> list[str]:
+    """Every code span in the cytoplex column of the page's tables, in order."""
     snippets: list[str] = []
     for line in MIGRATION.read_text().splitlines():
         if not line.startswith("| ") or line.startswith(("| ---", "| AnnData")):
@@ -65,7 +65,7 @@ def _kyto_cells() -> list[str]:
     return snippets
 
 
-CELLS = _kyto_cells()
+CELLS = _cytoplex_cells()
 
 
 def _returns() -> dict[str, set[str]]:
@@ -89,16 +89,16 @@ RETURNS = _returns()
 
 def _prefix(owner: object) -> str:
     """How ``llms.txt`` qualifies a member of ``owner``."""
-    if owner is kyto:
+    if owner is cytoplex:
         return ""
-    if owner is kyto.qc:
+    if owner is cytoplex.qc:
         return "qc."
     assert isinstance(owner, type)
     return f"{owner.__name__}."
 
 
 def _returned(qualified: str) -> object | None:
-    """The kyto class a member returns, or ``None`` for any other value."""
+    """The cytoplex class a member returns, or ``None`` for any other value."""
     names = RETURNS.get(qualified, set())
     classes = {CLASSES[name] for name in names if name in CLASSES}
     return classes.pop() if len(classes) == 1 and len(names) == 1 else None
@@ -106,20 +106,24 @@ def _returned(qualified: str) -> object | None:
 
 def _member(owner: object | None, attribute: str, snippet: str) -> tuple[object, str]:
     """``owner.attribute`` and its qualified name; fails if it does not exist."""
-    assert owner is not None, f"{snippet}: .{attribute} on a value kyto does not type"
+    assert owner is not None, (
+        f"{snippet}: .{attribute} on a value cytoplex does not type"
+    )
     assert hasattr(owner, attribute), f"{snippet}: {owner!r} has no {attribute!r}"
     return getattr(owner, attribute), _prefix(owner) + attribute
 
 
 def _type(node: ast.expr, snippet: str) -> object | None:
     """Check every name and call under ``node``; return the class (or module) of
-    its value, as the stubs type it, or ``None`` for a value that is not kyto's."""
+    its value, as the stubs type it, or ``None`` for a value that is not cytoplex's."""
     if isinstance(node, ast.Call):
         for argument in [*node.args, *(keyword.value for keyword in node.keywords)]:
             _type(argument, snippet)
         if isinstance(node.func, ast.Name):
-            assert node.func.id in kyto.__all__, f"{snippet}: unknown {node.func.id}"
-            function, qualified = getattr(kyto, node.func.id), node.func.id
+            assert node.func.id in cytoplex.__all__, (
+                f"{snippet}: unknown {node.func.id}"
+            )
+            function, qualified = getattr(cytoplex, node.func.id), node.func.id
             method = False
         else:
             assert isinstance(node.func, ast.Attribute), snippet
@@ -173,11 +177,11 @@ def test_migration_names_exist_and_calls_bind(snippet: str) -> None:
     [
         "atlas.cells.to_scipy()",
         "atlas.layer('x').sink_h5ad('o')",
-        "ky.scan('x').count_cells().to_numpy()",
+        "cp.scan('x').count_cells().to_numpy()",
         "atlas.pca(into='pca', n_comps=50, seed=0)",
         "atlas.umapp(into='umap', seed=0)",
         "atlas.filter(cell_columnn('x') > 1)",
-        "ky.scan()",
+        "cp.scan()",
     ],
 )
 def test_migration_check_rejects_wrong_calls(snippet: str) -> None:
@@ -200,8 +204,8 @@ def _store(folder: Path) -> Path:
             b"ENSG03\tMS4A1\tGene Expression\n"
         )
     )
-    store = folder / "pbmc3k.kyto"
-    kyto.convert(source, store, layer="counts")
+    store = folder / "pbmc3k.cpx"
+    cytoplex.convert(source, store, layer="counts")
     return store
 
 
@@ -211,11 +215,11 @@ def test_migration_workflow_builds_a_plan(
     blocks = re.findall(r"```python\n(.*?)```", MIGRATION.read_text(), flags=re.DOTALL)
     assert len(blocks) == 1
     store = _store(tmp_path)
-    code = blocks[0].replace('"pbmc3k.kyto"', repr(str(store)))
+    code = blocks[0].replace('"pbmc3k.cpx"', repr(str(store)))
     namespace: dict[str, Any] = {}
     exec(compile(code, str(MIGRATION), "exec"), namespace)  # noqa: S102
     plan = namespace["plan"]
-    assert isinstance(plan, _kyto.Atlas)
+    assert isinstance(plan, _cytoplex.Atlas)
     printed = capsys.readouterr().out
     for step in ("pca", "neighbors", "umap", "leiden"):
         assert step in printed.lower()
@@ -256,14 +260,14 @@ def test_api_reference_shows_every_public_item() -> None:
                 parts[0] if parts[0] not in ("qc", "dtypes") else ".".join(parts[:2])
             )
             assert any(
-                target == f"kyto.{owner}" or target.endswith(f".{owner}")
+                target == f"cytoplex.{owner}" or target.endswith(f".{owner}")
                 for target in shown
             ), entry.name
 
 
 def test_links_outside_docs_point_at_the_repository(tmp_path: Path) -> None:
     hooks = _script("docs_hooks")
-    url = "https://github.com/datavil/kyto"
+    url = "https://github.com/datavil/cytoplex"
     docs = hooks.DOCS
     tutorials = docs / "tutorials"
     assert (
@@ -279,7 +283,7 @@ def test_links_outside_docs_point_at_the_repository(tmp_path: Path) -> None:
     )
     assert hooks._rewrite("../format.md", tutorials, tutorials, url) == "../format.md"
     assert hooks._rewrite("https://scanpy.org", docs, docs, url) == "https://scanpy.org"
-    assert hooks._rewrite("#ky-e101", docs, docs, url) == "#ky-e101"
+    assert hooks._rewrite("#cp-e101", docs, docs, url) == "#cp-e101"
     # A target that exists nowhere is left as written, for mkdocs to report.
     assert hooks._rewrite("../missing.md", docs, docs, url) == "../missing.md"
 
@@ -290,13 +294,13 @@ def test_api_reference_renders_every_member() -> None:
 
     hooks = _script("docs_hooks")
     package = griffe.load(
-        "kyto",
+        "cytoplex",
         search_paths=[str(ROOT / "python")],
         allow_inspection=False,
         extensions=griffe.load_extensions(hooks.OverloadOnlyMembers),
     )
     pages = "\n".join(hooks.api_pages().values())
-    targets = re.findall(r"^::: kyto\.(\S+)$", pages, flags=re.MULTILINE)
+    targets = re.findall(r"^::: cytoplex\.(\S+)$", pages, flags=re.MULTILINE)
     roots = {target.rsplit(".", 1)[-1]: target for target in targets}
     for section in _script("llms_txt").sections():
         for entry in section.entries:
@@ -312,8 +316,8 @@ def test_link_forms_are_rewritten_outside_code() -> None:
 
     hooks = _script("docs_hooks")
     page = SimpleNamespace(file=SimpleNamespace(src_uri="index.md"))
-    config = SimpleNamespace(repo_url="https://github.com/datavil/kyto")
-    blob = "https://github.com/datavil/kyto/blob/main"
+    config = SimpleNamespace(repo_url="https://github.com/datavil/cytoplex")
+    blob = "https://github.com/datavil/cytoplex/blob/main"
     markdown = (
         '[t](AGENTS.md "title") [s](<Implementation Plan.md>) [d](docs/format.md)\n'
         "`[c](AGENTS.md)` ``[c](AGENTS.md)``\n"

@@ -10,7 +10,7 @@ any future leaf that needs a whole-column statistic.
 **Run:** before the cell step's apply pass, `pipeline.rs` streams the operators below the
 step plus a gathering step whose columns are `\0is_outlier:{k}:value` and `:group` (the NUL
 keeps them clear of user names), collects each group's non-null, non-NaN values
-(`kyto-exec/src/outlier.rs`) and turns them into `OutlierLimits` (R's median: mean of the
+(`cytoplex-exec/src/outlier.rs`) and turns them into `OutlierLimits` (R's median: mean of the
 two middle values; `mad = constant * median|x - med|`). The step's evaluation then
 compares strictly. A median ignores the order, so flags are the same at any thread count
 (R11) without sorting by cell.

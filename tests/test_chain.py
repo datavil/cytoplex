@@ -5,7 +5,7 @@ built on a store whose matrix is deleted first. Arguments are checked when the p
 built, with coded errors (R10). ``collect`` and ``sink_zarr`` run the plan through
 ``run_plan`` (5.7) with a memory limit (5.5). The Done-when (the README pipeline on a
 fixture) is ``tests/test_readme.py``. The executor's results are checked in Rust
-(``crates/kyto-exec/tests/it/``); here, that the terminals hand them over unchanged.
+(``crates/cytoplex-exec/tests/it/``); here, that the terminals hand them over unchanged.
 """
 
 import ast
@@ -15,11 +15,11 @@ import gzip
 import shutil
 from pathlib import Path
 
-import kyto
-import kyto.qc
+import cytoplex
+import cytoplex.qc
 import polars as pl
 import pytest
-from kyto import _kyto, cell_column, gene_column
+from cytoplex import _cytoplex, cell_column, gene_column
 
 
 def _store(folder: Path) -> Path:
@@ -36,8 +36,8 @@ def _store(folder: Path) -> Path:
             b"ENSG03\tMS4A1\tGene Expression\n"
         )
     )
-    store = folder / "pbmc.kyto"
-    kyto.convert(source, store, layer="counts")
+    store = folder / "pbmc.cpx"
+    cytoplex.convert(source, store, layer="counts")
     return store
 
 
@@ -46,11 +46,11 @@ def store(tmp_path: Path) -> Path:
     return _store(tmp_path)
 
 
-def _chain(atlas: _kyto.Atlas) -> _kyto.Atlas:
+def _chain(atlas: _cytoplex.Atlas) -> _cytoplex.Atlas:
     """Every chain method once (no terminal)."""
     return (
         atlas.with_default_layer("counts")
-        .with_cells(n_counts=kyto.qc.total_counts())
+        .with_cells(n_counts=cytoplex.qc.total_counts())
         .with_genes(is_cd3e=gene_column("symbol") == "CD3E")
         .filter(cell_column("n_counts") > 0)
         .filter(gene_column("feature_type") == "Gene Expression")
@@ -70,7 +70,7 @@ def _chain(atlas: _kyto.Atlas) -> _kyto.Atlas:
 
 
 def test_chain_methods_read_nothing_and_leave_the_input_unchanged(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     before = str(atlas)
     # R1: no layer is read while the plan is built.
     shutil.rmtree(store / "layers")
@@ -96,136 +96,140 @@ def test_chain_methods_read_nothing_and_leave_the_input_unchanged(store: Path) -
 
 
 def test_filter_takes_cell_and_gene_predicates(store: Path) -> None:
-    atlas = _kyto.scan(store)
-    cells = atlas.filter(kyto.qc.total_counts(layer="counts") >= 6)
+    atlas = _cytoplex.scan(store)
+    cells = atlas.filter(cytoplex.qc.total_counts(layer="counts") >= 6)
     genes = atlas.filter(gene_column("symbol") == "CD4")
     assert str(cells).splitlines()[0].startswith("FILTER_CELLS ")
     assert str(genes).splitlines()[0].startswith("FILTER_GENES ")
     for wrong in (1, "symbol", cell_column("cell_id")):
-        with pytest.raises(kyto.ExpressionError) as raised:
+        with pytest.raises(cytoplex.ExpressionError) as raised:
             atlas.filter(wrong)  # pyright: ignore[reportCallIssue, reportArgumentType]
-        assert raised.value.code == "KY-E205"
+        assert raised.value.code == "CP-E205"
 
 
 def test_selections_and_columns_are_checked_when_built(store: Path) -> None:
-    atlas = _kyto.scan(store)
-    with pytest.raises(kyto.ResolutionError) as raised:
+    atlas = _cytoplex.scan(store)
+    with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.select_genes(["ENSG04"])
-    assert raised.value.code == "KY-E210"
+    assert raised.value.code == "CP-E210"
     assert "ENSG0" in str(raised.value)
-    with pytest.raises(kyto.PlanError) as raised:
+    with pytest.raises(cytoplex.PlanError) as raised:
         atlas.select_genes(["ENSG01", "ENSG01"])
-    assert raised.value.code == "KY-E215"
-    with pytest.raises(kyto.RemovedFeatureError) as raised:
+    assert raised.value.code == "CP-E215"
+    with pytest.raises(cytoplex.RemovedFeatureError) as raised:
         atlas.select_genes(["ENSG01"]).select_genes(["ENSG02"])
-    assert raised.value.code == "KY-E203"
-    with pytest.raises(kyto.ResolutionError) as raised:
+    assert raised.value.code == "CP-E203"
+    with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.take_cells([""])
-    assert raised.value.code == "KY-E210"
-    with pytest.raises(kyto.ExpressionError) as raised:
+    assert raised.value.code == "CP-E210"
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         atlas.with_cells(n=gene_column("symbol"))  # pyright: ignore[reportArgumentType]
-    assert raised.value.code == "KY-E205"
+    assert raised.value.code == "CP-E205"
     assert "'with_cells' needs a CellExpr" in str(raised.value)
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         atlas.with_genes(n=3)  # pyright: ignore[reportArgumentType]
-    assert raised.value.code == "KY-E205"
-    with pytest.raises(kyto.PlanError) as raised:
+    assert raised.value.code == "CP-E205"
+    with pytest.raises(cytoplex.PlanError) as raised:
         atlas.with_cells(cell_id=cell_column("cell_id"))
-    assert raised.value.code == "KY-E215"
-    with pytest.raises(kyto.ResolutionError) as raised:
+    assert raised.value.code == "CP-E215"
+    with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.with_cells(n=cell_column("n_counts"))
-    assert raised.value.code == "KY-E210"
+    assert raised.value.code == "CP-E210"
 
 
 def test_algorithm_arguments_are_coded(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     counts = atlas.with_default_layer("counts")
-    cases: list[tuple[type[kyto.KytoError], str, object]] = [
-        (kyto.ResolutionError, "KY-E211", lambda: atlas.log1p(into="log1p")),
-        (kyto.MissingMemberError, "KY-E109", lambda: atlas.log1p(layer="x", into="y")),
-        (kyto.PlanError, "KY-E215", lambda: counts.normalize_total(-1, into="n")),
-        (kyto.PlanError, "KY-E215", lambda: counts.scale(into="s", max_value=0)),
+    cases: list[tuple[type[cytoplex.CytoplexError], str, object]] = [
+        (cytoplex.ResolutionError, "CP-E211", lambda: atlas.log1p(into="log1p")),
         (
-            kyto.PlanError,
-            "KY-E215",
+            cytoplex.MissingMemberError,
+            "CP-E109",
+            lambda: atlas.log1p(layer="x", into="y"),
+        ),
+        (cytoplex.PlanError, "CP-E215", lambda: counts.normalize_total(-1, into="n")),
+        (cytoplex.PlanError, "CP-E215", lambda: counts.scale(into="s", max_value=0)),
+        (
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: counts.highly_variable_genes(flavor="pearson"),  # pyright: ignore[reportArgumentType]
         ),
         (
-            kyto.PlanError,
-            "KY-E215",
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: counts.highly_variable_genes(n_top_genes=-1),
         ),
-        (kyto.PlanError, "KY-E215", lambda: counts.pca(into="p", seed=-1)),
+        (cytoplex.PlanError, "CP-E215", lambda: counts.pca(into="p", seed=-1)),
         (
-            kyto.PlanError,
-            "KY-E215",
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: counts.pca(into="p", n_components=0, seed=0),
         ),
-        (kyto.MissingMemberError, "KY-E109", lambda: counts.neighbors("pca")),
+        (cytoplex.MissingMemberError, "CP-E109", lambda: counts.neighbors("pca")),
         (
-            kyto.PlanError,
-            "KY-E215",
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: counts.scrublet(expected_doublet_rate=1.5, seed=0),
         ),
         (
-            kyto.PlanError,
-            "KY-E215",
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: counts.scrublet(into=("score", "score"), seed=0),
         ),
         (
-            kyto.ResolutionError,
-            "KY-E210",
+            cytoplex.ResolutionError,
+            "CP-E210",
             lambda: counts.scrublet(batch_key="sample", seed=0),
         ),
         (
-            kyto.PlanError,
-            "KY-E215",
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: counts.pca(into="p", n_components=1, seed=0).neighbors(
                 "p",
                 metric="manhattan",  # pyright: ignore[reportArgumentType]
             ),
         ),
         (
-            kyto.PlanError,
-            "KY-E215",
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: counts.pca(into="p", n_components=1, seed=0).neighbors(
                 "p",
                 search="hnsw",  # pyright: ignore[reportArgumentType]
             ),
         ),
         (
-            kyto.PlanError,
-            "KY-E215",
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: counts.rank_genes_groups("cell_id", method="logreg"),  # pyright: ignore[reportArgumentType]
         ),
         (
-            kyto.PlanError,
-            "KY-E215",
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: counts.rank_genes_groups("cell_id", n_genes=0),
         ),
         (
-            kyto.PlanError,
-            "KY-E215",
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: counts.rank_genes_groups("cell_id", threads=0),
         ),
         (
-            kyto.MissingMemberError,
-            "KY-E109",
+            cytoplex.MissingMemberError,
+            "CP-E109",
             lambda: counts.rank_genes_groups("cluster"),
         ),
         (
-            kyto.ResolutionError,
-            "KY-E211",
+            cytoplex.ResolutionError,
+            "CP-E211",
             lambda: atlas.rank_genes_groups("cell_id"),
         ),
         (
-            kyto.ExpressionError,
-            "KY-E205",
+            cytoplex.ExpressionError,
+            "CP-E205",
             lambda: atlas.with_embedding("X_scvi", None),  # pyright: ignore[reportArgumentType]
         ),
         (
-            kyto.PlanError,
-            "KY-E215",
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: atlas.on(device="gpu"),  # pyright: ignore[reportArgumentType]
         ),
     ]
@@ -239,13 +243,13 @@ def test_algorithm_arguments_are_coded(store: Path) -> None:
 def test_sink_zarr_writes_the_plan_output(store: Path, tmp_path: Path) -> None:
     calls: list[tuple[int, int]] = []
     plan = (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .with_default_layer("counts")
-        .with_cells(n_counts=kyto.qc.total_counts())
+        .with_cells(n_counts=cytoplex.qc.total_counts())
         .filter(cell_column("n_counts") >= 7)
         .normalize_total(10, into="normalized")
     )
-    target = tmp_path / "out.kyto"
+    target = tmp_path / "out.cpx"
     result = plan.sink_zarr(
         target,
         memory_limit="64MiB",
@@ -254,7 +258,7 @@ def test_sink_zarr_writes_the_plan_output(store: Path, tmp_path: Path) -> None:
     )
     assert result is None
     assert calls[-1][0] == calls[-1][1] > 0
-    written = _kyto.scan(target)
+    written = _cytoplex.scan(target)
     assert str(written).endswith("(1 cells x 3 genes)")
     assert written.cells.names() == ["cell_id", "n_counts"]
     assert [layer["name"] for layer in written.cells.schema()["columns"]] == [
@@ -263,16 +267,16 @@ def test_sink_zarr_writes_the_plan_output(store: Path, tmp_path: Path) -> None:
     ]
     assert written.layer("normalized").schema()["dtype"] == "float32"
     # Never over an existing target without overwrite (7.3, tests/test_terminals.py).
-    with pytest.raises(kyto.StoreInputError) as raised:
+    with pytest.raises(cytoplex.StoreInputError) as raised:
         plan.sink_zarr(target)
-    assert raised.value.code == "KY-E118"
+    assert raised.value.code == "CP-E118"
     # A sink cannot be chained, and the plan itself is unchanged.
     assert not str(plan).startswith("SINK")
 
 
 def test_terminal_arguments_are_coded(store: Path, tmp_path: Path) -> None:
-    atlas = _kyto.scan(store)
-    target = tmp_path / "out.kyto"
+    atlas = _cytoplex.scan(store)
+    target = tmp_path / "out.cpx"
     for call in (
         lambda: atlas.sink_zarr(target, threads=0),
         lambda: atlas.sink_zarr(target, progress=3),  # pyright: ignore[reportArgumentType]
@@ -282,32 +286,32 @@ def test_terminal_arguments_are_coded(store: Path, tmp_path: Path) -> None:
         lambda: atlas.collect(memory_limit=-5),
         lambda: atlas.collect(memory_limit=1.5),  # pyright: ignore[reportArgumentType]
     ):
-        with pytest.raises(kyto.PlanError) as raised:
+        with pytest.raises(cytoplex.PlanError) as raised:
             call()
-        assert raised.value.code == "KY-E215"
-    with pytest.raises(kyto.MemoryLimitError) as raised:
+        assert raised.value.code == "CP-E215"
+    with pytest.raises(cytoplex.MemoryLimitError) as raised:
         atlas.sink_zarr(target, memory_limit=16)
-    assert raised.value.code == "KY-E401"
+    assert raised.value.code == "CP-E401"
     assert not target.exists()
     assert not target.exists()
     # Embeddings reach the store since 5.11 (``tests/test_embeddings_graphs.py``).
     atlas.with_default_layer("counts").pca(
         into="pca", n_components=1, seed=0
     ).sink_zarr(target)
-    assert _kyto.scan(target).embedding("pca").schema()["width"] == 1
+    assert _cytoplex.scan(target).embedding("pca").schema()["width"] == 1
 
 
 def test_collect_materializes_into_a_temporary_store(store: Path) -> None:
     plan = (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .with_default_layer("counts")
-        .filter(kyto.qc.total_counts() >= 7)
+        .filter(cytoplex.qc.total_counts() >= 7)
         .log1p(into="log1p")
     )
     collected = plan.collect(threads=1)
     lines = str(collected).splitlines()
     assert lines[0] == 'WITH_DEFAULT_LAYER "counts"'
-    assert lines[1].endswith('atlas.kyto" (1 cells x 3 genes)')
+    assert lines[1].endswith('atlas.cpx" (1 cells x 3 genes)')
     folder = Path(lines[1].split('"')[1]).parent
     assert folder.is_dir()
     # Plans built on it keep the store alive; it goes with the last one.
@@ -322,16 +326,16 @@ def test_collect_materializes_into_a_temporary_store(store: Path) -> None:
 
 
 def test_rank_genes_groups_runs_only_when_collected(store: Path) -> None:
-    atlas = _kyto.scan(store).with_default_layer("counts")
+    atlas = _cytoplex.scan(store).with_default_layer("counts")
     # A cell that does not exist is found only when the plan runs.
     lazy = atlas.take_cells(["AAAC-1", "missing"]).rank_genes_groups("cell_id")
-    with pytest.raises(kyto.ResolutionError) as raised:
+    with pytest.raises(cytoplex.ResolutionError) as raised:
         lazy.collect()
-    assert raised.value.code == "KY-E210"
+    assert raised.value.code == "CP-E210"
     # Two groups of one cell each: a group needs two cells (scanpy's rule).
-    with pytest.raises(kyto.PlanError) as raised:
+    with pytest.raises(cytoplex.PlanError) as raised:
         atlas.rank_genes_groups("cell_id").collect()
-    assert raised.value.code == "KY-E215"
+    assert raised.value.code == "CP-E215"
 
 
 def _docstrings() -> dict[str, tuple[str | None, str | None]]:
@@ -360,7 +364,7 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "sink_zarr",
         "sink_h5ad",
     )
-    stub = Path(_kyto.__file__).with_name("_kyto.pyi")
+    stub = Path(_cytoplex.__file__).with_name("_cytoplex.pyi")
     tree = ast.parse(stub.read_text(encoding="utf-8"))
     atlas = next(
         node
@@ -372,7 +376,8 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         if isinstance(item, ast.FunctionDef):  # of overloads, the documented one (7.6)
             stubs[item.name] = stubs.get(item.name) or ast.get_docstring(item)
     return {
-        name: (getattr(_kyto.Atlas, name).__doc__, stubs.get(name)) for name in methods
+        name: (getattr(_cytoplex.Atlas, name).__doc__, stubs.get(name))
+        for name in methods
     }
 
 
@@ -387,11 +392,11 @@ def test_docstring_examples_run(tmp_path: Path, source: str) -> None:
         folder = tmp_path / source / name
         folder.mkdir(parents=True)
         globs: dict[str, object] = {
-            "scan": _kyto.scan,
+            "scan": _cytoplex.scan,
             "store": _store(folder),
             "cell_column": cell_column,
             "gene_column": gene_column,
-            "total_counts": kyto.qc.total_counts,
+            "total_counts": cytoplex.qc.total_counts,
         }
         test = parser.get_doctest(docstring, globs, f"Atlas.{name}", None, 0)
         before = runner.tries
@@ -402,7 +407,7 @@ def test_docstring_examples_run(tmp_path: Path, source: str) -> None:
 
 def test_python_values_of_the_wrong_kind_are_coded(store: Path) -> None:
     """Bug-hunter: PyO3's own conversions raised uncoded TypeError/OverflowError."""
-    atlas = _kyto.scan(store).with_default_layer("counts")
+    atlas = _cytoplex.scan(store).with_default_layer("counts")
     pca = atlas.pca(into="p", n_components=1, seed=0)
     calls = [
         lambda: atlas.select_genes("ENSG01"),
@@ -439,17 +444,17 @@ def test_python_values_of_the_wrong_kind_are_coded(store: Path) -> None:
         lambda: pca.neighbors("p", n_neighbors=2).umap(into="u", seed=0, min_dist="0"),  # pyright: ignore[reportArgumentType]
     ]
     for number, call in enumerate(calls):
-        with pytest.raises(kyto.PlanError) as raised:
+        with pytest.raises(cytoplex.PlanError) as raised:
             call()
-        assert raised.value.code == "KY-E215", number
+        assert raised.value.code == "CP-E215", number
 
 
 def test_a_frame_keeps_a_collected_store_alive(store: Path) -> None:
     """Bug-hunter: the deferred DE held only the plan, not the temporary store."""
-    atlas = _kyto.scan(store).with_default_layer("counts")
+    atlas = _cytoplex.scan(store).with_default_layer("counts")
     frame = atlas.collect().rank_genes_groups("cell_id")
     gc.collect()
     # The plan runs (two one-cell groups are refused by the test, not by a lost store).
-    with pytest.raises(kyto.PlanError) as raised:
+    with pytest.raises(cytoplex.PlanError) as raised:
         frame.collect()
-    assert raised.value.code == "KY-E215"
+    assert raised.value.code == "CP-E215"

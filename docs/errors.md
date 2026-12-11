@@ -2,55 +2,55 @@
 
 # Error codes
 
-Every kyto error has a stable `KY-Exxx` code (R10). Its message says what was
+Every cytoplex error has a stable `CP-Exxx` code (R10). Its message says what was
 wrong and where, its hint how to fix it, and its `docs_url` links to its
 entry on this page. Codes are never reused or renumbered.
 
-Every error is a `kyto.KytoError` and an instance of a builtin exception, so
+Every error is a `cytoplex.CytoplexError` and an instance of a builtin exception, so
 `except ValueError` still catches a `ResolutionError`. Catch one code with
-`except kyto.KytoError as error` and test `error.code`; the structured fields
+`except cytoplex.CytoplexError as error` and test `error.code`; the structured fields
 below are attributes of the error.
 
 ```text
-KY-E101: the genes table has 2 IDs that occur more than once, first: 'A', 'B'
+CP-E101: the genes table has 2 IDs that occur more than once, first: 'A', 'B'
 hint: IDs on the genes axis must be unique (exact byte comparison); ...
-docs: https://github.com/datavil/kyto/blob/main/docs/errors.md#ky-e101
+docs: https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e101
 ```
 
 Ranges:
 
-- `KY-E1xx`: storage
-- `KY-E2xx`: names, axes and expressions (plan build)
-- `KY-E3xx`: lineage
-- `KY-E4xx`: memory
-- `KY-E5xx`: devices
-- `KY-E6xx`: not implemented yet (a documented method whose task is not done)
+- `CP-E1xx`: storage
+- `CP-E2xx`: names, axes and expressions (plan build)
+- `CP-E3xx`: lineage
+- `CP-E4xx`: memory
+- `CP-E5xx`: devices
+- `CP-E6xx`: not implemented yet (a documented method whose task is not done)
 
 ## Exception classes
 
 | Class | Builtin base | Raised when | Codes |
 | --- | --- | --- | --- |
-| `DuplicateIdError` | `ValueError` | Cell or gene IDs that must be unique are not. | [KY-E101](#ky-e101), [KY-E130](#ky-e130) |
-| `ResolutionError` | `ValueError` | A name or symbol does not resolve to exactly one feature. | [KY-E201](#ky-e201), [KY-E204](#ky-e204), [KY-E208](#ky-e208), [KY-E210](#ky-e210), [KY-E211](#ky-e211), [KY-E214](#ky-e214) |
-| `AxisError` | `TypeError` | An expression mixes the cells and genes axes (R5). | [KY-E202](#ky-e202) |
-| `RemovedFeatureError` | `ValueError` | A feature removed earlier in the plan is read again (R9). | [KY-E203](#ky-e203) |
-| `StaleColumnError` | `ValueError` | A derived column is read after its inputs changed upstream. | [KY-E301](#ky-e301) |
-| `LineageError` | `ValueError` | A column is asked to be recomputed but records no lineage to recompute it from. | [KY-E302](#ky-e302), [KY-E303](#ky-e303), [KY-E304](#ky-e304) |
-| `MemoryLimitError` | `MemoryError` | A plan cannot run within its memory limit. | [KY-E401](#ky-e401), [KY-E402](#ky-e402) |
-| `DeviceError` | `RuntimeError` | The requested device cannot run part of the plan. | [KY-E501](#ky-e501), [KY-E502](#ky-e502), [KY-E504](#ky-e504), [KY-E505](#ky-e505) |
-| `StoreInputError` | `ValueError` | Data, names, parameters or selections given to a store writer or reader break the store format (docs/format.md). | [KY-E102](#ky-e102), [KY-E103](#ky-e103), [KY-E104](#ky-e104), [KY-E105](#ky-e105), [KY-E106](#ky-e106), [KY-E111](#ky-e111), [KY-E112](#ky-e112), [KY-E114](#ky-e114), [KY-E117](#ky-e117), [KY-E118](#ky-e118), [KY-E119](#ky-e119), [KY-E123](#ky-e123), [KY-E124](#ky-e124), [KY-E125](#ky-e125), [KY-E128](#ky-e128) |
-| `CorruptStoreError` | `ValueError` | A store on disk breaks the store format (docs/format.md). | [KY-E107](#ky-e107), [KY-E113](#ky-e113), [KY-E116](#ky-e116), [KY-E122](#ky-e122), [KY-E126](#ky-e126), [KY-E127](#ky-e127) |
-| `FormatVersionError` | `ValueError` | A store has a format_version this kyto does not read (format.md section 11). | [KY-E115](#ky-e115) |
-| `StoreIOError` | `RuntimeError` | The file system or the Zarr layer failed while reading or writing a store. | [KY-E110](#ky-e110) |
-| `MissingMemberError` | `LookupError` | A layer, embedding, graph or modality is not in the store. | [KY-E109](#ky-e109) |
-| `LayerDtypeError` | `TypeError` | A layer is read with a value dtype other than the one it stores. | [KY-E108](#ky-e108) |
-| `ExpressionError` | `TypeError` | An expression is given an operand, or used in a context, that it does not support. | [KY-E205](#ky-e205), [KY-E206](#ky-e206), [KY-E207](#ky-e207), [KY-E209](#ky-e209), [KY-E212](#ky-e212), [KY-E213](#ky-e213) |
-| `InputFileError` | `ValueError` | An input file given to convert has a format, encoding or value kyto cannot import. | [KY-E120](#ky-e120), [KY-E121](#ky-e121) |
-| `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [KY-E129](#ky-e129), [KY-E215](#ky-e215), [KY-E216](#ky-e216), [KY-E217](#ky-e217), [KY-E218](#ky-e218), [KY-E219](#ky-e219), [KY-E220](#ky-e220) |
-| `RunCancelledError` | `RuntimeError` | A run was cancelled before it finished (Ctrl-C, or its progress callback raised). | [KY-E503](#ky-e503) |
-| `NotImplementedYetError` | `NotImplementedError` | A documented method is not implemented yet in this kyto version; its task in the implementation plan adds it. | [KY-E601](#ky-e601) |
+| `DuplicateIdError` | `ValueError` | Cell or gene IDs that must be unique are not. | [CP-E101](#cp-e101), [CP-E130](#cp-e130) |
+| `ResolutionError` | `ValueError` | A name or symbol does not resolve to exactly one feature. | [CP-E201](#cp-e201), [CP-E204](#cp-e204), [CP-E208](#cp-e208), [CP-E210](#cp-e210), [CP-E211](#cp-e211), [CP-E214](#cp-e214) |
+| `AxisError` | `TypeError` | An expression mixes the cells and genes axes (R5). | [CP-E202](#cp-e202) |
+| `RemovedFeatureError` | `ValueError` | A feature removed earlier in the plan is read again (R9). | [CP-E203](#cp-e203) |
+| `StaleColumnError` | `ValueError` | A derived column is read after its inputs changed upstream. | [CP-E301](#cp-e301) |
+| `LineageError` | `ValueError` | A column is asked to be recomputed but records no lineage to recompute it from. | [CP-E302](#cp-e302), [CP-E303](#cp-e303), [CP-E304](#cp-e304) |
+| `MemoryLimitError` | `MemoryError` | A plan cannot run within its memory limit. | [CP-E401](#cp-e401), [CP-E402](#cp-e402) |
+| `DeviceError` | `RuntimeError` | The requested device cannot run part of the plan. | [CP-E501](#cp-e501), [CP-E502](#cp-e502), [CP-E504](#cp-e504), [CP-E505](#cp-e505) |
+| `StoreInputError` | `ValueError` | Data, names, parameters or selections given to a store writer or reader break the store format (docs/format.md). | [CP-E102](#cp-e102), [CP-E103](#cp-e103), [CP-E104](#cp-e104), [CP-E105](#cp-e105), [CP-E106](#cp-e106), [CP-E111](#cp-e111), [CP-E112](#cp-e112), [CP-E114](#cp-e114), [CP-E117](#cp-e117), [CP-E118](#cp-e118), [CP-E119](#cp-e119), [CP-E123](#cp-e123), [CP-E124](#cp-e124), [CP-E125](#cp-e125), [CP-E128](#cp-e128) |
+| `CorruptStoreError` | `ValueError` | A store on disk breaks the store format (docs/format.md). | [CP-E107](#cp-e107), [CP-E113](#cp-e113), [CP-E116](#cp-e116), [CP-E122](#cp-e122), [CP-E126](#cp-e126), [CP-E127](#cp-e127) |
+| `FormatVersionError` | `ValueError` | A store has a format_version this cytoplex does not read (format.md section 11). | [CP-E115](#cp-e115) |
+| `StoreIOError` | `RuntimeError` | The file system or the Zarr layer failed while reading or writing a store. | [CP-E110](#cp-e110) |
+| `MissingMemberError` | `LookupError` | A layer, embedding, graph or modality is not in the store. | [CP-E109](#cp-e109) |
+| `LayerDtypeError` | `TypeError` | A layer is read with a value dtype other than the one it stores. | [CP-E108](#cp-e108) |
+| `ExpressionError` | `TypeError` | An expression is given an operand, or used in a context, that it does not support. | [CP-E205](#cp-e205), [CP-E206](#cp-e206), [CP-E207](#cp-e207), [CP-E209](#cp-e209), [CP-E212](#cp-e212), [CP-E213](#cp-e213) |
+| `InputFileError` | `ValueError` | An input file given to convert has a format, encoding or value cytoplex cannot import. | [CP-E120](#cp-e120), [CP-E121](#cp-e121) |
+| `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [CP-E129](#cp-e129), [CP-E215](#cp-e215), [CP-E216](#cp-e216), [CP-E217](#cp-e217), [CP-E218](#cp-e218), [CP-E219](#cp-e219), [CP-E220](#cp-e220) |
+| `RunCancelledError` | `RuntimeError` | A run was cancelled before it finished (Ctrl-C, or its progress callback raised). | [CP-E503](#cp-e503) |
+| `NotImplementedYetError` | `NotImplementedError` | A documented method is not implemented yet in this cytoplex version; its task in the implementation plan adds it. | [CP-E601](#cp-e601) |
 
-## KY-E101
+## CP-E101
 
 IDs written to a store are not unique.
 
@@ -62,7 +62,7 @@ IDs written to a store are not unique.
     - `n_duplicated` (int): How many distinct IDs occur more than once. Example: `12`.
     - `ids` (list[str]): The first duplicated IDs, in the order they repeat (at most 5). Example: `'ENSG01', 'ENSG02'`.
 
-## KY-E102
+## CP-E102
 
 A layer, embedding or graph name breaks the naming rules of format.md section 2.1.
 
@@ -74,7 +74,7 @@ A layer, embedding or graph name breaks the naming rules of format.md section 2.
     - `name` (str): The name as given. Example: `log1p/counts`.
     - `rule` (str): The rule it breaks. Example: `character '/' is not allowed`.
 
-## KY-E103
+## CP-E103
 
 A member with the same name, compared case-insensitively, is already in the store.
 
@@ -86,7 +86,7 @@ A member with the same name, compared case-insensitively, is already in the stor
     - `name` (str): The name as given. Example: `Counts`.
     - `existing` (str): The name already in the store. Example: `counts`.
 
-## KY-E104
+## CP-E104
 
 A store writer parameter (tile or chunk size, compression level) is out of range.
 
@@ -98,7 +98,7 @@ A store writer parameter (tile or chunk size, compression level) is out of range
     - `value` (str): The value given. Example: `1000`.
     - `accepted` (str): What the parameter accepts. Example: `a positive multiple of nnz_chunk_size (256)`.
 
-## KY-E105
+## CP-E105
 
 A size is above a limit of the store format (format.md section 4.5).
 
@@ -111,7 +111,7 @@ A size is above a limit of the store format (format.md section 4.5).
     - `limit` (int): The largest value allowed. Example: `4294967295`.
     - `advice` (str): How to get under the limit. Example: `use smaller cell_block_size or gene_block_size`.
 
-## KY-E106
+## CP-E106
 
 A sparse matrix given to a store writer is not valid CSR of the stated shape.
 
@@ -122,18 +122,18 @@ A sparse matrix given to a store writer is not valid CSR of the stated shape.
     - `layer` (str): The layer being written. Example: `counts`.
     - `problem` (str): What is wrong and where. Example: `row 4: gene index 7 follows 9; indices must be strictly increasing`.
 
-## KY-E107
+## CP-E107
 
 A stored layer breaks the tiled sparse format (format.md section 4).
 
 - Class: `CorruptStoreError`
 - Message: `layer '{layer}' is corrupt: {problem}`
-- Hint: `the store breaks docs/format.md section 4; rewrite the layer with kyto, or report a bug if kyto wrote it`
+- Hint: `the store breaks docs/format.md section 4; rewrite the layer with cytoplex, or report a bug if cytoplex wrote it`
 - Fields:
     - `layer` (str): The layer being read. Example: `counts`.
     - `problem` (str): The invariant that fails and where. Example: `tile (0, 2): indptr ends at 5 but tile_offsets gives 7 entries`.
 
-## KY-E108
+## CP-E108
 
 A layer is read with a value dtype other than the one it stores.
 
@@ -145,7 +145,7 @@ A layer is read with a value dtype other than the one it stores.
     - `stored` (str): The Zarr dtype of its data array. Example: `uint32`.
     - `requested` (str): The dtype asked for. Example: `float32`.
 
-## KY-E109
+## CP-E109
 
 A layer, embedding, graph or modality is not in the store.
 
@@ -155,10 +155,10 @@ A layer, embedding, graph or modality is not in the store.
 - Fields:
     - `kind` (str): The member kind: `layer`, `embedding`, `graph` or `modality`. Example: `layer`.
     - `name` (str): The name asked for. Example: `count`.
-    - `store` (str): The store path. Example: `pbmc.kyto`.
+    - `store` (str): The store path. Example: `pbmc.cpx`.
     - `suggestions` (suggestions): Up to three members of that kind whose names are closest to `name` (Jaro-Winkler, task 8.2), best first; empty when none is close. Example: `'counts'`.
 
-## KY-E110
+## CP-E110
 
 The file system or the Zarr layer failed while reading or writing a store.
 
@@ -167,10 +167,10 @@ The file system or the Zarr layer failed while reading or writing a store.
 - Hint: `check that the path exists, that you may read and write it, and that the disk is not full`
 - Fields:
     - `operation` (str): What was being done. Example: `write array`.
-    - `path` (str): The store path or node. Example: `pbmc.kyto/layers/counts/data`.
+    - `path` (str): The store path or node. Example: `pbmc.cpx/layers/counts/data`.
     - `detail` (str): The underlying error. Example: `No space left on device (os error 28)`.
 
-## KY-E111
+## CP-E111
 
 The ID column of a cell or gene table holds null or empty IDs.
 
@@ -183,7 +183,7 @@ The ID column of a cell or gene table holds null or empty IDs.
     - `problem` (str): What is wrong with them: `null` or `empty`. Example: `null`.
     - `rows` (list[str]): The first rows (0-based) with such an ID (at most 5). Example: `'3', '17'`.
 
-## KY-E112
+## CP-E112
 
 A column of a cell or gene table breaks format.md section 5 (name, dtype or position).
 
@@ -196,18 +196,18 @@ A column of a cell or gene table breaks format.md section 5 (name, dtype or posi
     - `problem` (str): What is wrong. Example: `has dtype Categorical, which v0 stores do not allow`.
     - `accepted` (str): What would be accepted. Example: `cast it to String or to an Enum with fixed categories`.
 
-## KY-E113
+## CP-E113
 
 A stored cell or gene table breaks format.md section 5.
 
 - Class: `CorruptStoreError`
 - Message: `table '{path}' is corrupt: {problem}`
-- Hint: `the store breaks docs/format.md section 5; rewrite the table with kyto, or report a bug if kyto wrote it`
+- Hint: `the store breaks docs/format.md section 5; rewrite the table with cytoplex, or report a bug if cytoplex wrote it`
 - Fields:
-    - `path` (str): The table file. Example: `pbmc.kyto/cells.parquet`.
+    - `path` (str): The table file. Example: `pbmc.cpx/cells.parquet`.
     - `problem` (str): The invariant that fails. Example: `the first column is 'barcode', not 'cell_id'`.
 
-## KY-E114
+## CP-E114
 
 A cell or gene selection given to the tile reader is out of range, unsorted or repeats a position.
 
@@ -219,30 +219,30 @@ A cell or gene selection given to the tile reader is out of range, unsorted or r
     - `problem` (str): What is wrong and where in the selection. Example: `position 2 is gene 7, which does not follow gene 9`.
     - `n_axis` (int): The axis length of the store. Example: `2000`.
 
-## KY-E115
+## CP-E115
 
-A store has a format_version this kyto does not read (format.md section 11).
+A store has a format_version this cytoplex does not read (format.md section 11).
 
 - Class: `FormatVersionError`
-- Message: `the store at '{store}' has format_version '{found}', but this kyto reads only {supported}`
-- Hint: `open the store with the kyto version that wrote it, or rewrite it with this one`
+- Message: `the store at '{store}' has format_version '{found}', but this cytoplex reads only {supported}`
+- Hint: `open the store with the cytoplex version that wrote it, or rewrite it with this one`
 - Fields:
-    - `store` (str): The store path. Example: `pbmc.kyto`.
+    - `store` (str): The store path. Example: `pbmc.cpx`.
     - `found` (str): The store's format_version. Example: `0.3`.
-    - `supported` (list[str]): The format versions this kyto reads. Example: `'0.1', '0.2'`.
+    - `supported` (list[str]): The format versions this cytoplex reads. Example: `'0.1', '0.2'`.
 
-## KY-E116
+## CP-E116
 
-A path is not a kyto store: its root zarr.json is missing or has no format_version (format.md section 3).
+A path is not a cytoplex store: its root zarr.json is missing or has no format_version (format.md section 3).
 
 - Class: `CorruptStoreError`
-- Message: `'{store}' is not a kyto store: {problem}`
-- Hint: `check the path; a kyto store has a root zarr.json with attributes.kyto.format_version, written last, so an interrupted write leaves none`
+- Message: `'{store}' is not a cytoplex store: {problem}`
+- Hint: `check the path; a cytoplex store has a root zarr.json with attributes.cytoplex.format_version, written last, so an interrupted write leaves none`
 - Fields:
-    - `store` (str): The store path. Example: `pbmc.kyto`.
+    - `store` (str): The store path. Example: `pbmc.cpx`.
     - `problem` (str): What is missing or wrong. Example: `no root zarr.json`.
 
-## KY-E117
+## CP-E117
 
 A CellBlock is not valid CSR, or does not fit the store or layer it is written to (format.md sections 4.8 and 10.2).
 
@@ -253,18 +253,18 @@ A CellBlock is not valid CSR, or does not fit the store or layer it is written t
     - `context` (str): Where the block was given: the constructor, or the writer layer. Example: `StoreWriter.push, layer 'counts'`.
     - `problem` (str): What is wrong and where (row, position). Example: `the block has 2000 genes but the store has 32738`.
 
-## KY-E118
+## CP-E118
 
 A store writer's target path already exists (format.md section 10.1).
 
 - Class: `StoreInputError`
 - Message: `cannot write a store to '{path}': {problem}`
-- Hint: `choose another path, remove the existing one first, or write with overwrite=True to replace an existing kyto store (it is replaced only after the new store is complete)`
+- Hint: `choose another path, remove the existing one first, or write with overwrite=True to replace an existing cytoplex store (it is replaced only after the new store is complete)`
 - Fields:
-    - `path` (str): The target path. Example: `pbmc.kyto`.
-    - `problem` (str): What is there. Example: `a kyto store already exists there`.
+    - `path` (str): The target path. Example: `pbmc.cpx`.
+    - `problem` (str): What is there. Example: `a cytoplex store already exists there`.
 
-## KY-E119
+## CP-E119
 
 A cell or gene table given to a store writer does not have one row per matrix row or column (format.md section 5.1).
 
@@ -276,19 +276,19 @@ A cell or gene table given to a store writer does not have one row per matrix ro
     - `n_rows` (int): Rows in the table. Example: `2699`.
     - `n_axis` (int): Length of the matrix axis. Example: `2700`.
 
-## KY-E120
+## CP-E120
 
-An input file given to convert has a format or an encoding kyto does not import.
+An input file given to convert has a format or an encoding cytoplex does not import.
 
 - Class: `InputFileError`
 - Message: `cannot import '{path}': {problem}`
-- Hint: `{accepted} (see the kyto.convert docstring for the inputs it reads)`
+- Hint: `{accepted} (see the cytoplex.convert docstring for the inputs it reads)`
 - Fields:
     - `path` (str): The input path, or the member inside it. Example: `pbmc.h5ad:/X`.
     - `problem` (str): What is not supported. Example: `encoding-type 'awkward-array' is not supported`.
     - `accepted` (str): What would be imported, and how to get there. Example: `store X as an array, csr_matrix or csc_matrix (anndata >= 0.8 writes these)`.
 
-## KY-E121
+## CP-E121
 
 An input file given to convert holds a value or a structure that breaks its own format or cannot be stored.
 
@@ -301,18 +301,18 @@ An input file given to convert holds a value or a structure that breaks its own 
     - `problem` (str): What is wrong. Example: `integer value -3 is negative`.
     - `advice` (str): How to fix it. Example: `integer matrices become uint32 layers; cast X to float32 in anndata before converting to keep negative values`.
 
-## KY-E122
+## CP-E122
 
 A store's schema.json is missing, is not JSON, or breaks format.md section 8.
 
 - Class: `CorruptStoreError`
 - Message: `schema.json of the store at '{store}' is invalid: {problem}`
-- Hint: `the store breaks docs/format.md section 8; write the store again with kyto, or report a bug if kyto wrote it`
+- Hint: `the store breaks docs/format.md section 8; write the store again with cytoplex, or report a bug if cytoplex wrote it`
 - Fields:
-    - `store` (str): The store path. Example: `pbmc.kyto`.
+    - `store` (str): The store path. Example: `pbmc.cpx`.
     - `problem` (str): What is wrong, with the line and column of the key. Example: ``it does not match the format (unknown variant `int64`, expected `float32` or `uint32` at line 7 column 40)``.
 
-## KY-E123
+## CP-E123
 
 An export's target path already exists (sink_h5ad, task 2.7).
 
@@ -323,7 +323,7 @@ An export's target path already exists (sink_h5ad, task 2.7).
     - `path` (str): The target path. Example: `pbmc.h5ad`.
     - `problem` (str): What is there. Example: `a file already exists there`.
 
-## KY-E124
+## CP-E124
 
 A store holds a name or value the export format cannot hold (sink_h5ad, task 2.7).
 
@@ -336,7 +336,7 @@ A store holds a name or value the export format cannot hold (sink_h5ad, task 2.7
     - `problem` (str): Why the format cannot hold it. Example: `h5ad names cannot contain '/'`.
     - `advice` (str): How to fix it. Example: `rename the column without '/'`.
 
-## KY-E125
+## CP-E125
 
 A remote store URL or one of its storage options cannot be used to open an object store (task 2.8).
 
@@ -344,23 +344,23 @@ A remote store URL or one of its storage options cannot be used to open an objec
 - Message: `cannot open remote store '{url}': {problem}`
 - Hint: `{advice}, then open the store again`
 - Fields:
-    - `url` (str): The store URL, with any password removed. Example: `s3://bucket/pbmc.kyto`.
+    - `url` (str): The store URL, with any password removed. Example: `s3://bucket/pbmc.cpx`.
     - `problem` (str): What is wrong with the URL or the options. Example: `unknown storage option 'aws_acess_key_id'`.
     - `advice` (str): How to fix it. Example: `use an option key object_store accepts for s3, such as aws_access_key_id, aws_secret_access_key, aws_region, aws_endpoint or allow_http`.
 
-## KY-E126
+## CP-E126
 
 A stored embedding or graph breaks the store format (format.md sections 6 and 7), or disagrees with schema.json.
 
 - Class: `CorruptStoreError`
 - Message: `{kind} '{name}' is corrupt: {problem}`
-- Hint: `the store breaks docs/format.md sections 6 and 7; write the {kind} again with kyto, or report a bug if kyto wrote it`
+- Hint: `the store breaks docs/format.md sections 6 and 7; write the {kind} again with cytoplex, or report a bug if cytoplex wrote it`
 - Fields:
     - `kind` (str): `embedding` or `graph`. Example: `graph`.
     - `name` (str): The member being read. Example: `connectivities`.
     - `problem` (str): The invariant that fails and where. Example: `row 4: index 7 follows 9; indices must be strictly increasing`.
 
-## KY-E127
+## CP-E127
 
 A store was changed on disk after a plan scanned it.
 
@@ -368,10 +368,10 @@ A store was changed on disk after a plan scanned it.
 - Message: `the store at '{store}' changed since it was scanned: {problem}`
 - Hint: `scan the store again and rebuild the plan; a plan answers from the store as it was when scanned`
 - Fields:
-    - `store` (str): The store path. Example: `pbmc.kyto`.
+    - `store` (str): The store path. Example: `pbmc.cpx`.
     - `problem` (str): What differs from the scan's snapshot. Example: `its schema.json is not the one the plan read`.
 
-## KY-E128
+## CP-E128
 
 The groups of an aggregate step cannot become the cells of the aggregated atlas.
 
@@ -382,7 +382,7 @@ The groups of an aggregate step cannot become the cells of the aggregated atlas.
     - `by` (str): The cell column grouped by. Example: `metacells`.
     - `problem` (str): Which group, and why it cannot be a cell. Example: `a group is named '' and a cell ID is never empty (format.md section 5.2)`.
 
-## KY-E129
+## CP-E129
 
 The samples of a pseudobulk test cannot be fitted (found when the plan runs).
 
@@ -394,7 +394,7 @@ The samples of a pseudobulk test cannot be fitted (found when the plan runs).
     - `problem` (str): What in the samples or counts prevents the fit. Example: `2 samples for 2 coefficients leave no replicate to estimate a dispersion`.
     - `fix` (str): How to change the samples or arguments. Example: `aggregate more samples per condition, or drop a covariate`.
 
-## KY-E130
+## CP-E130
 
 Two groups of a multi-column aggregate step have one name (their values joined with `_`).
 
@@ -407,7 +407,7 @@ Two groups of a multi-column aggregate step have one name (their values joined w
     - `first` (str): The first group's values, in `by` order. Example: `'s_1', 'T'`.
     - `second` (str): The second group's values, in `by` order. Example: `'s', '1_T'`.
 
-## KY-E201
+## CP-E201
 
 A feature name matches more than one feature.
 
@@ -418,7 +418,7 @@ A feature name matches more than one feature.
     - `name` (str): The name as written to feature(...). Example: `CD3E`.
     - `candidates` (list[str]): The full names it matches (docs/feature_names.md), each followed by its kind when two are written alike. Example: `'meta:CD3E', 'log1p:CD3E'`.
 
-## KY-E202
+## CP-E202
 
 A cell expression and a gene expression are combined.
 
@@ -430,7 +430,7 @@ A cell expression and a gene expression are combined.
     - `cell_expression` (str): The cell expression. Example: `cell_column('n_genes') > 200`.
     - `gene_expression` (str): The gene expression. Example: `gene_column('highly_variable')`.
 
-## KY-E203
+## CP-E203
 
 A gene removed by a filter is read later in the plan.
 
@@ -441,7 +441,7 @@ A gene removed by a filter is read later in the plan.
     - `gene` (str): The gene that was read. Example: `MALAT1`.
     - `removed_by` (str): The plan node that removed it. Example: `filter_genes`.
 
-## KY-E204
+## CP-E204
 
 A gene symbol matches more than one gene ID.
 
@@ -452,7 +452,7 @@ A gene symbol matches more than one gene ID.
     - `symbol` (str): The symbol as written. Example: `TBCE`.
     - `gene_ids` (list[str]): The gene IDs that carry this symbol. Example: `'ENSG00000284770', 'ENSG00000285053'`.
 
-## KY-E205
+## CP-E205
 
 An expression operation is given an operand of a dtype or type it does not accept.
 
@@ -465,7 +465,7 @@ An expression operation is given an operand of a dtype or type it does not accep
     - `got` (str): What it was given. Example: `a numeric expression`.
     - `operand` (str): The operand, written as code. Example: `cell_column('n_genes') + 1`.
 
-## KY-E206
+## CP-E206
 
 An expression is used where Python needs True or False.
 
@@ -475,9 +475,9 @@ An expression is used where Python needs True or False.
 - Fields:
     - `expression` (str): The expression, written as code. Example: `cell_column('n_genes') > 200`.
 
-## KY-E207
+## CP-E207
 
-An expression tree is deeper than kyto builds.
+An expression tree is deeper than cytoplex builds.
 
 - Class: `ExpressionError`
 - Message: `'{operation}' would make an expression {depth} levels deep; the limit is {limit}`
@@ -485,9 +485,9 @@ An expression tree is deeper than kyto builds.
 - Fields:
     - `operation` (str): The operator or method that would exceed the limit. Example: `+`.
     - `depth` (int): The depth the result would have. Example: `1001`.
-    - `limit` (int): The deepest expression kyto builds. Example: `1000`.
+    - `limit` (int): The deepest expression cytoplex builds. Example: `1000`.
 
-## KY-E208
+## CP-E208
 
 A feature name cannot name any feature.
 
@@ -498,7 +498,7 @@ A feature name cannot name any feature.
     - `name` (str): The name as written. Example: `log1p:`.
     - `problem` (str): What is wrong with it. Example: `nothing follows 'log1p:'`.
 
-## KY-E209
+## CP-E209
 
 An embedding component is not a non-negative int.
 
@@ -511,7 +511,7 @@ An embedding component is not a non-negative int.
     - `got` (str): What the component was. Example: `a negative int`.
     - `component` (str): The component, written as code. Example: `-1`.
 
-## KY-E210
+## CP-E210
 
 A name does not match any column, gene, cell, embedding component or feature of the plan.
 
@@ -525,7 +525,7 @@ A name does not match any column, gene, cell, embedding component or feature of 
     - `problem` (str): Why nothing matches. Example: `it is not a column of the cell table or a gene ID`.
     - `suggestions` (suggestions): Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a gene ID or a feature name reads `CD3E (gene symbol)`. Empty when none is close. Example: `'CD3E (gene symbol)', 'CD3D (gene symbol)', 'CD3G (gene symbol)'`.
 
-## KY-E211
+## CP-E211
 
 A gene or cell is read from the default layer, but the plan has none.
 
@@ -536,7 +536,7 @@ A gene or cell is read from the default layer, but the plan has none.
     - `expression` (str): The expression that reads it, as code. Example: `feature('CD3E')`.
     - `layers` (list[str]): The store's layers. Example: `'counts', 'log1p'`.
 
-## KY-E212
+## CP-E212
 
 An expression is compared with None, which is not a test for missing values.
 
@@ -548,7 +548,7 @@ An expression is compared with None, which is not a test for missing values.
     - `expression` (str): The comparison as written, as code. Example: `cell_column('cell_type') == None`.
     - `suggestion` (str): The null test to write instead, as code. Example: `cell_column('cell_type').is_null()`.
 
-## KY-E213
+## CP-E213
 
 `.recompute()` is called on an expression that is not a plain column read.
 
@@ -559,7 +559,7 @@ An expression is compared with None, which is not a test for missing values.
     - `expression` (str): The expression it was called on, as code. Example: `cell_column('n_genes') + 1`.
     - `example` (str): A plain column read of the same axis, as code. Example: `cell_column('n_genes').recompute()`.
 
-## KY-E214
+## CP-E214
 
 An argument that picks how a name is looked up is given a value it does not accept.
 
@@ -572,7 +572,7 @@ An argument that picks how a name is looked up is given a value it does not acce
     - `value` (str): The value given, as code. Example: `'name'`.
     - `accepted` (list[str]): The values it accepts. Example: `'id', 'symbol'`.
 
-## KY-E215
+## CP-E215
 
 A plan method is given an argument value outside what it accepts.
 
@@ -586,7 +586,7 @@ A plan method is given an argument value outside what it accepts.
     - `problem` (str): What is wrong with it. Example: `a PCA needs at least one component`.
     - `accepted` (str): What the argument accepts. Example: `an int from 1 to 2000`.
 
-## KY-E216
+## CP-E216
 
 A plan that ends in a sink is extended with another step.
 
@@ -597,7 +597,7 @@ A plan that ends in a sink is extended with another step.
     - `method` (str): The plan method called. Example: `log1p`.
     - `sink` (str): The sink that ends the plan. Example: `sink_zarr`.
 
-## KY-E217
+## CP-E217
 
 Text given to from_json is not a plan JSON, or breaks its format.
 
@@ -608,18 +608,18 @@ Text given to from_json is not a plan JSON, or breaks its format.
     - `location` (str): Where: the line and column, or the node and expression entry. Example: `node 2 (filter_cells), predicate entry 3`.
     - `problem` (str): What is wrong there. Example: `entry 3 reads entry 5, which is not written before it`.
 
-## KY-E218
+## CP-E218
 
-A plan JSON has a version this kyto does not read.
+A plan JSON has a version this cytoplex does not read.
 
 - Class: `PlanError`
-- Message: `the plan JSON has version {found}, but this kyto reads only version {supported}`
-- Hint: `load it with the kyto version that wrote it, or build the plan again with this one and write it with Atlas.to_json()`
+- Message: `the plan JSON has version {found}, but this cytoplex reads only version {supported}`
+- Hint: `load it with the cytoplex version that wrote it, or build the plan again with this one and write it with Atlas.to_json()`
 - Fields:
     - `found` (int): The version in the text. Example: `2`.
-    - `supported` (int): The version this kyto reads and writes. Example: `1`.
+    - `supported` (int): The version this cytoplex reads and writes. Example: `1`.
 
-## KY-E219
+## CP-E219
 
 peek() is called on a plan whose cell table cannot be read from metadata alone.
 
@@ -630,7 +630,7 @@ peek() is called on a plan whose cell table cannot be read from metadata alone.
     - `step` (str): The plan method whose step reads data. Example: `with_cells`.
     - `member` (str): What it reads, as kind:name. Example: `layer:counts`.
 
-## KY-E220
+## CP-E220
 
 A step called without into= would write its default name, which the plan already has.
 
@@ -643,7 +643,7 @@ A step called without into= would write its default name, which the plan already
     - `name` (str): The default name the step would write. Example: `log1p`.
     - `existing` (str): The plan's member of that name (compared ignoring case). Example: `log1p`.
 
-## KY-E301
+## CP-E301
 
 A derived column is read after an upstream step changed its inputs.
 
@@ -654,32 +654,32 @@ A derived column is read after an upstream step changed its inputs.
     - `column` (str): The derived column. Example: `n_genes`.
     - `changed_by` (str): The plan node that changed its inputs. Example: `filter_genes`.
 
-## KY-E302
+## CP-E302
 
 A column without lineage is asked to be recomputed.
 
 - Class: `LineageError`
 - Message: `{expression} asks to recompute {kind} '{column}', but the store records no lineage for it`
-- Hint: `only derived columns written by kyto record their lineage (schema.json); read '{column}' as stored, or compute it again from the matrix`
+- Hint: `only derived columns written by cytoplex record their lineage (schema.json); read '{column}' as stored, or compute it again from the matrix`
 - Fields:
     - `expression` (str): The expression, as code. Example: `cell_column('n_genes').recompute()`.
     - `kind` (str): `cell column` or `gene column`. Example: `cell column`.
     - `column` (str): The column. Example: `n_genes`.
 
-## KY-E303
+## CP-E303
 
 A column with lineage is asked to be recomputed, but the store does not hold the plan that computed it.
 
 - Class: `LineageError`
 - Message: `{expression} asks to recompute {kind} '{column}', but {problem}`
-- Hint: `only stores written by a kyto sink hold the plan that computed a column (provenance.json); read '{column}' as stored, or compute it again from the matrix`
+- Hint: `only stores written by a cytoplex sink hold the plan that computed a column (provenance.json); read '{column}' as stored, or compute it again from the matrix`
 - Fields:
     - `expression` (str): The expression, as code. Example: `cell_column('n_genes').recompute()`.
     - `kind` (str): `cell column` or `gene column`. Example: `cell column`.
     - `column` (str): The column. Example: `n_genes`.
     - `problem` (str): Why the recipe is missing. Example: `provenance.json records no plan (lineage names node 3)`.
 
-## KY-E304
+## CP-E304
 
 A store's provenance is asked for the plan that wrote it, but the store holds no such plan.
 
@@ -687,10 +687,10 @@ A store's provenance is asked for the plan that wrote it, but the store holds no
 - Message: `provenance() cannot rebuild the plan that wrote store '{store}': {problem}`
 - Hint: `only stores written by sink_zarr hold the plan that made them; a store from convert records its input file instead (metadata()['source'])`
 - Fields:
-    - `store` (str): The store's path. Example: `pbmc.kyto`.
-    - `problem` (str): Why there is no plan. Example: `provenance.json records no plan (the store was not written by a kyto sink)`.
+    - `store` (str): The store's path. Example: `pbmc.cpx`.
+    - `problem` (str): Why there is no plan. Example: `provenance.json records no plan (the store was not written by a cytoplex sink)`.
 
-## KY-E401
+## CP-E401
 
 A plan needs more memory than its limit, even with the smallest blocks.
 
@@ -701,7 +701,7 @@ A plan needs more memory than its limit, even with the smallest blocks.
     - `required_bytes` (int): The smallest peak memory the plan can run in, in bytes. Example: `6000000000`.
     - `limit_bytes` (int): The memory limit given, in bytes. Example: `4000000000`.
 
-## KY-E402
+## CP-E402
 
 A dense array is larger than the max_bytes its caller accepts (R8), or cannot be allocated.
 
@@ -715,7 +715,7 @@ A dense array is larger than the max_bytes its caller accepts (R8), or cannot be
     - `required_bytes` (int): Bytes of the dense array. Example: `353570400`.
     - `problem` (str): Why: max_bytes is smaller, or the system has no memory for it. Example: `max_bytes is 1000000`.
 
-## KY-E501
+## CP-E501
 
 The requested device has no kernel for an operation.
 
@@ -726,7 +726,7 @@ The requested device has no kernel for an operation.
     - `operation` (str): The operation without a kernel. Example: `leiden`.
     - `device` (str): The device requested. Example: `cuda`.
 
-## KY-E502
+## CP-E502
 
 The CPU executor cannot start the threads it was asked for.
 
@@ -737,7 +737,7 @@ The CPU executor cannot start the threads it was asked for.
     - `threads` (int): The number of threads asked for. Example: `64`.
     - `problem` (str): What the operating system said. Example: `Resource temporarily unavailable (os error 35)`.
 
-## KY-E503
+## CP-E503
 
 A run was cancelled before it finished.
 
@@ -748,7 +748,7 @@ A run was cancelled before it finished.
     - `done` (int): Cell rows streamed before the cancel, summed over the run's passes. Example: `4096`.
     - `total` (int): Cell rows the whole run streams, summed over its passes. Example: `16384`.
 
-## KY-E504
+## CP-E504
 
 The device a plan asks for is not on this machine, or not in this build.
 
@@ -757,10 +757,10 @@ The device a plan asks for is not on this machine, or not in this build.
 - Hint: `pass on(device='auto') to use the GPU found, if any, and the CPU for the rest, or on(device='cpu'); explain() shows each step's device`
 - Fields:
     - `device` (str): The device asked for with on(device=...). Example: `cuda`.
-    - `problem` (str): Why it is missing: no such GPU or driver, or a build without its feature. Example: `this kyto was built without the 'cuda' feature`.
+    - `problem` (str): Why it is missing: no such GPU or driver, or a build without its feature. Example: `this cytoplex was built without the 'cuda' feature`.
     - `found` (str): The devices found, as explain() names them. Example: `cpu, metal`.
 
-## KY-E505
+## CP-E505
 
 A GPU kernel or a copy to or from the GPU failed while a plan ran.
 
@@ -772,7 +772,7 @@ A GPU kernel or a copy to or from the GPU failed while a plan ran.
     - `operation` (str): The plan method whose kernel failed. Example: `log1p`.
     - `problem` (str): What the GPU runtime said. Example: `out of memory`.
 
-## KY-E601
+## CP-E601
 
 A documented method is called before the task that implements it is done.
 

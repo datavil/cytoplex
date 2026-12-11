@@ -55,7 +55,7 @@ re-cut the milestones to match the order work is really done in (see C1).
 "On every PR" or "CI posts/fails" appears in the Done-when of 1.4, 7.6, 8.6, 8.7, 9.7,
 10.1, 10.3, 10.5 and in the section 10 goal. There are no PRs and CI is on demand.
 AGENTS.md covers "CI fails if" (must be a gate command), but "CI posts a benchmark
-table on PRs" (10.3) and "runs on every PR that touches kyto-gpu" (9.7) cannot be met
+table on PRs" (10.3) and "runs on every PR that touches cytoplex-gpu" (9.7) cannot be met
 as written. Rewrite each as a gate command or an on-purpose command with a stored
 result file.
 
@@ -99,7 +99,7 @@ they can be answered in one sitting:
 | # | Decision | Where | Why it matters now |
 | --- | --- | --- | --- |
 | 1 | Pre-size the tile reader from tile nnz (use the pool) | 4.6 O2, 5.1 O1, 5.5 O5 | About halves peak memory on pbmc3k; cuts allocator overhead; open since 4.6 |
-| 2 | Thread count in `PhysicalOptions`, fix the decode term | 4.6 O3, 5.2 O2, 5.5 O4 | Estimate is +176% to +2970% off with many gene blocks, so the memory limit shrinks blocks or raises `KY-E401` too early |
+| 2 | Thread count in `PhysicalOptions`, fix the decode term | 4.6 O3, 5.2 O2, 5.5 O4 | Estimate is +176% to +2970% off with many gene blocks, so the memory limit shrinks blocks or raises `CP-E401` too early |
 | 3 | Allocator overhead factor (50% assumed, 70 to 95% measured at small blocks) | 5.5 O1 | The 5.5 check passes with 6% to spare; 5.8 already pushed it "past its margin" per the memory note |
 | 4 | Faster `f32` `log1p` (2x to 4x) vs correctly rounded | 5.3 O1 | A speed vs parity trade only the user can make |
 | 5 | Fix `make_reference.py` (`normalized = adata.X` aliases the in-place `log1p`, line 211) and regenerate | 6.2 O1 | A known-wrong reference file is in the fixtures |
@@ -180,19 +180,19 @@ and leave "every 6.x task links its parity test" as the closing check.
 
 ## D. Technical gaps to settle before section 6 continues
 
-**D1. `kyto-algo` depends on `kyto-exec`, so algorithms cannot live there.**
-`crates/kyto-algo/src` is a 12-line `lib.rs`. QC moved into `kyto-exec` during 5.8,
+**D1. `cytoplex-algo` depends on `cytoplex-exec`, so algorithms cannot live there.**
+`crates/cytoplex-algo/src` is a 12-line `lib.rs`. QC moved into `cytoplex-exec` during 5.8,
 HVG statistics were already there, and the memory note concludes "algorithms that run
-inside the stream belong in kyto-exec". But the repo map (plan and AGENTS.md) still
-says `kyto-algo` holds QC, HVG, PCA, kNN, clustering and DE, and section 6 is titled
-`kyto-algo`. If the executor must run `neighbors`, `leiden` or the small dense steps
+inside the stream belong in cytoplex-exec". But the repo map (plan and AGENTS.md) still
+says `cytoplex-algo` holds QC, HVG, PCA, kNN, clustering and DE, and section 6 is titled
+`cytoplex-algo`. If the executor must run `neighbors`, `leiden` or the small dense steps
 of PCA as stages, it needs to call them, which the current direction forbids. Decide
 before 6.3:
-- Option 1 (recommended): flip the edge. `kyto-algo` becomes pure, stream-free
+- Option 1 (recommended): flip the edge. `cytoplex-algo` becomes pure, stream-free
   numerics (moments to ranks, loess, SVD steps, kNN, Leiden, UMAP, test statistics)
-  depending on `kyto-core` and `kyto-error` only; `kyto-exec` depends on it and owns
-  streaming. The SIMD kernels would move down with it, or into a small `kyto-kernels`.
-- Option 2: retire `kyto-algo` and say so in the repo map.
+  depending on `cytoplex-core` and `cytoplex-error` only; `cytoplex-exec` depends on it and owns
+  streaming. The SIMD kernels would move down with it, or into a small `cytoplex-kernels`.
+- Option 2: retire `cytoplex-algo` and say so in the repo map.
 AGENTS.md says to stop and tell the user when the foundation fights the feature; this
 is that case, found by 5.8.
 

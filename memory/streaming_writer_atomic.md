@@ -6,7 +6,7 @@ chunk's bytes do not depend on the array shape. Build the real-shape arrays at `
 only to write `zarr.json`. `tests/it/store_writer.rs::bytes_do_not_depend_on_batching_or_threads`
 checks the layer files equal `write_layer`'s byte for byte.
 
-**Broke (by design review):** deleting another writer's `.kyto-tmp-` directory is not
+**Broke (by design review):** deleting another writer's `.cpx-tmp-` directory is not
 safe by name alone: zarrs' `FilesystemStore` recreates missing parent directories, so a
 live writer whose temporary was deleted mid-run would carry on and could rename a store
 with missing shards into place. Stale temporaries are told apart by an OS file lock

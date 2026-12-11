@@ -3,18 +3,18 @@
 Done when: tests cover all three cases.
 
 - An absent sparse value densifies to 0: no Python terminal reads the matrix yet
-  (``KY-E601`` until 7.3), so the rule is tested where it lives, on ``CellBlock`` in
-  ``crates/kyto-store/tests/it/missing_values.rs``, through the tile reader. Here, the
+  (``CP-E601`` until 7.3), so the rule is tested where it lives, on ``CellBlock`` in
+  ``crates/cytoplex-store/tests/it/missing_values.rs``, through the tile reader. Here, the
   stored layer of a converted ``.h5ad`` holds no null or ``NaN`` for its zeros.
 - Missing metadata is null: an ``.h5ad`` categorical code ``-1`` and masked nullable
   entries become Polars nulls in the store, and so does ``NaN`` in a float column
   (anndata has no nullable float; decided by the user, Nov 7, 2026; format.md §5.5),
   and expressions test for nulls with ``is_null()`` / ``is_not_null()``; ``x == None``
-  is ``KY-E212``, naming the null test to write. How nulls flow through operations is tested in
-  ``crates/kyto-core/tests/it/missing_values.rs``.
-- A gene removed by a filter raises ``KY-E203``: no plan node removes genes before
+  is ``CP-E212``, naming the null test to write. How nulls flow through operations is tested in
+  ``crates/cytoplex-core/tests/it/missing_values.rs``.
+- A gene removed by a filter raises ``CP-E203``: no plan node removes genes before
   task 4.1, so the resolver check is tested in Rust (``missing_values.rs`` in
-  kyto-core); here, the error class and its message.
+  cytoplex-core); here, the error class and its message.
 """
 
 # pandas and anndata ship without complete type information; strict pyright cannot see
@@ -27,12 +27,12 @@ import operator
 from collections.abc import Callable
 from pathlib import Path
 
-import kyto
+import cytoplex
 import numpy as np
 import polars as pl
 import pytest
-from kyto import _kyto, cell_column, dtypes, gene_column, gene_expression
-from kyto.dtypes import Unknown
+from cytoplex import _cytoplex, cell_column, dtypes, gene_column, gene_expression
+from cytoplex.dtypes import Unknown
 
 
 def _store(path: Path) -> Path:
@@ -60,12 +60,12 @@ def _store(path: Path) -> Path:
     )
     source = path.with_suffix(".h5ad")
     adata.write_h5ad(source)
-    kyto.convert(source, path, overwrite=True)
+    cytoplex.convert(source, path, overwrite=True)
     return path
 
 
 def test_missing_metadata_is_null(tmp_path: Path) -> None:
-    store = _store(tmp_path / "pbmc.kyto")
+    store = _store(tmp_path / "pbmc.cpx")
     frame = pl.read_parquet(store / "cells.parquet")
     for name in ["cell_type", "n_genes", "is_doublet", "score"]:
         # Categorical code -1, masked nullable entries and float NaN: null, where
@@ -84,15 +84,17 @@ def test_missing_metadata_is_null(tmp_path: Path) -> None:
 
 
 def test_absent_matrix_entries_are_not_stored_as_null_or_nan(tmp_path: Path) -> None:
-    store = _store(tmp_path / "pbmc.kyto")
-    schema = _kyto.scan(store).layer("counts").schema()
+    store = _store(tmp_path / "pbmc.cpx")
+    schema = _cytoplex.scan(store).layer("counts").schema()
     # Four stored values: every zero of the 4 x 3 matrix is absent, which reads as 0.
     assert schema["nnz"] == 4
 
 
 @pytest.mark.parametrize("constructor", [cell_column, gene_column])
 def test_null_tests_are_boolean_expressions(
-    constructor: Callable[[str], _kyto.CellExpr[Unknown] | _kyto.GeneExpr[Unknown]],
+    constructor: Callable[
+        [str], _cytoplex.CellExpr[Unknown] | _cytoplex.GeneExpr[Unknown]
+    ],
 ) -> None:
     name = constructor.__name__
     expr = constructor("cell_type")
@@ -104,7 +106,7 @@ def test_null_tests_are_boolean_expressions(
 
 
 def test_null_tests_resolve_against_the_schema(tmp_path: Path) -> None:
-    atlas = _kyto.scan(_store(tmp_path / "pbmc.kyto")).with_default_layer("counts")
+    atlas = _cytoplex.scan(_store(tmp_path / "pbmc.cpx")).with_default_layer("counts")
     keep = cell_column("n_genes").is_not_null() & (cell_column("n_genes") > 1)
     resolved = atlas.resolve(keep)
     assert repr(resolved) == repr(keep)
@@ -113,9 +115,9 @@ def test_null_tests_resolve_against_the_schema(tmp_path: Path) -> None:
     assert repr(atlas.resolve(gene_expression("CD3E").is_null())) == (
         "gene_expression('CD3E', layer='counts').is_null()"
     )
-    with pytest.raises(kyto.ResolutionError) as raised:
+    with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.resolve(cell_column("missing").is_null())
-    assert raised.value.code == "KY-E210"
+    assert raised.value.code == "CP-E210"
 
 
 @pytest.mark.parametrize(
@@ -133,14 +135,14 @@ def test_comparing_with_none_names_the_null_test(
     reversed_operands: bool,
 ) -> None:
     expr = cell_column("cell_type")
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         # `None == expr` falls back to `expr == None`.
         compare(None, expr) if reversed_operands else compare(expr, None)
-    assert raised.value.code == "KY-E212"
+    assert raised.value.code == "CP-E212"
     assert isinstance(raised.value, TypeError)
     message, hint = str(raised.value).splitlines()[:2]
     assert message == (
-        f"KY-E212: '{operation}' with None does not test for missing values: "
+        f"CP-E212: '{operation}' with None does not test for missing values: "
         f"cell_column('cell_type') {operation} None"
     )
     assert hint == (
@@ -150,7 +152,7 @@ def test_comparing_with_none_names_the_null_test(
 
 
 def test_comparing_an_operation_with_none_keeps_its_parentheses() -> None:
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         _ = (cell_column("n_genes") > 1) == None
     message, hint = str(raised.value).splitlines()[:2]
     assert message.endswith(": (cell_column('n_genes') > 1) == None")
@@ -158,14 +160,16 @@ def test_comparing_an_operation_with_none_keeps_its_parentheses() -> None:
 
 
 def test_other_operators_with_none_are_ky_e205() -> None:
-    with pytest.raises(kyto.ExpressionError) as raised:
+    with pytest.raises(cytoplex.ExpressionError) as raised:
         _ = cell_column("n_genes") + None  # pyright: ignore[reportOperatorIssue]
-    assert raised.value.code == "KY-E205"
+    assert raised.value.code == "CP-E205"
     assert "got a NoneType: None" in str(raised.value)
 
 
 def test_removed_gene_error() -> None:
-    error = kyto.RemovedFeatureError("KY-E203", gene="CD3E", removed_by="select_genes")
+    error = cytoplex.RemovedFeatureError(
+        "CP-E203", gene="CD3E", removed_by="select_genes"
+    )
     assert isinstance(error, ValueError)
-    assert error.code == "KY-E203"
+    assert error.code == "CP-E203"
     assert "gene 'CD3E' was removed by 'select_genes'" in str(error)

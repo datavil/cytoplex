@@ -1,0 +1,30 @@
+[package]
+name = "cytoplex-gpu"
+description = "GPU kernels (CubeCL) and CUDA bindings (cudarc) for cytoplex."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# GPU libraries are opt-in (task 9.1): the default build, and the default wheel, link
+# none of them, so the probe finds only the CPU. `wgpu` finds Metal (Apple), Vulkan and
+# DX12 adapters; `cuda` finds NVIDIA GPUs through the driver library, loaded at run time
+# (no CUDA toolkit needed to build). The versions are CubeCL 0.11's (task 9.2), so its
+# runtimes reuse them.
+[features]
+wgpu = ["dep:wgpu", "dep:pollster", "dep:cubecl", "cubecl/wgpu"]
+cuda = ["dep:cudarc", "dep:cubecl", "cubecl/cuda"]
+
+[dependencies]
+cytoplex-error = { path = "../cytoplex-error" }
+cudarc = { version = "0.19.10", optional = true, default-features = false, features = ["std", "driver", "fallback-dynamic-loading", "cuda-version-from-build-system", "fallback-latest"] }
+# The kernels (task 9.2): written once, compiled by its CUDA and wgpu runtimes.
+cubecl = { version = "0.11.4", optional = true, default-features = false, features = ["std"] }
+# Only the native backends: no WebGL, no GLES.
+wgpu = { version = "30.0.2", optional = true, default-features = false, features = ["metal", "vulkan", "dx12", "std"] }
+# Blocks on wgpu's async adapter request; the probe runs once, on the calling thread.
+pollster = { version = "0.4.0", optional = true }

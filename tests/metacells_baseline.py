@@ -24,9 +24,9 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
+from cytoplex import _cytoplex
 from fixtures.pbmc import _MEMBER_PREFIX, fetch_pbmc3k  # pyright: ignore[reportPrivateUsage]
-from kyto import _kyto
 
 #: The snapshot, next to this module.
 BASELINE = Path(__file__).with_name("metacells_baseline.json")
@@ -45,22 +45,22 @@ def pbmc3k_store(directory: Path) -> Path:
             member = archive.extractfile(_MEMBER_PREFIX + name)
             assert member is not None
             (matrix / name).write_bytes(member.read())
-    store = directory / "pbmc3k.kyto"
-    kyto.convert(matrix, store)
+    store = directory / "pbmc3k.cpx"
+    cytoplex.convert(matrix, store)
     return store
 
 
-def pipeline(store: Path) -> _kyto.Atlas:
+def pipeline(store: Path) -> _cytoplex.Atlas:
     """The plan without ``metacells``."""
     return (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .with_default_layer("counts")
-        .with_cells(total=kyto.qc.total_counts())
-        .filter(kyto.cell_column("total") >= 1000)
+        .with_cells(total=cytoplex.qc.total_counts())
+        .filter(cytoplex.cell_column("total") >= 1000)
         .normalize_total(1e4, into="normalized")
         .log1p(layer="normalized", into="log1p")
         .highly_variable_genes(layer="log1p", n_top_genes=1000)
-        .filter(kyto.gene_column("highly_variable"))
+        .filter(cytoplex.gene_column("highly_variable"))
         .pca(layer="log1p", into="X_pca", n_components=30, seed=0)
         .neighbors("X_pca", n_neighbors=15, seed=1)
         .leiden(into="leiden", seed=2)
@@ -71,7 +71,7 @@ def pipeline(store: Path) -> _kyto.Atlas:
 def checksums(store: Path, scanned: Path | None = None) -> dict[str, str]:
     """SHA-256 of every file of ``store`` by relative path, ``provenance.json``
     without ``run`` and ``source.path`` (as ``test_reproducibility``), without
-    ``kyto_version`` (a release changes it, not the plan: 10.6 moved it from 0.0.0)
+    ``cytoplex_version`` (a release changes it, not the plan: 10.6 moved it from 0.0.0)
     and with the
     ``scanned`` store's path in its plan as ``<store>``."""
     found: dict[str, str] = {}
@@ -83,7 +83,7 @@ def checksums(store: Path, scanned: Path | None = None) -> dict[str, str]:
         if name == "provenance.json":
             provenance = json.loads(data)
             del provenance["run"]
-            del provenance["kyto_version"]
+            del provenance["cytoplex_version"]
             if provenance["source"] is not None:
                 del provenance["source"]["path"]
             text = json.dumps(provenance)
@@ -112,7 +112,7 @@ def main() -> None:
     target = Path(sys.argv[1]) if len(sys.argv) > 1 else BASELINE
     with tempfile.TemporaryDirectory() as directory:
         store = pbmc3k_store(Path(directory))
-        found = snapshot(store, Path(directory) / "out.kyto")
+        found = snapshot(store, Path(directory) / "out.cpx")
     target.write_text(json.dumps(found, indent=1, sort_keys=True) + "\n")
     print(f"wrote {target}")
 

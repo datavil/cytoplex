@@ -1,0 +1,2004 @@
+//! The pipeline executor (task 5.2): turns one output of a physical plan into a chain
+//! of streamed operators and runs it.
+//!
+//! Does: walk from the output's node down to the scan, keep what the stream runs
+//! today (the scan's layers, `with_default_layer`, per-cell `normalize_total`/`log1p`
+//! maps, alone or fused, the cross-cell nodes of task 5.4: a median
+//! `normalize_total`, alone or first in a fused pass, and `highly_variable_genes`
+//! (with or without batches; its gene columns join the gene table, task 6.3) and
+//! `scale` (its apply pass writes the scaled layer, task 6.4), `pca` (its embedding,
+//! loadings and variances are statistics, task 6.5), and
+//! the steps of task 5.8: cell and gene filters, `select_genes`, `take_cells`,
+//! `with_cells` and `with_genes`), `neighbors` on the embedding of a `pca` below it
+//! (task 6.6: searched once that node's passes are done, in memory, its graph a
+//! statistic), `leiden`/`louvain` on a graph of a `neighbors` node below (task 6.8:
+//! clustered once that graph is built, in memory, its labels a computed cell column on
+//! every block after it), and refuse the rest with `CP-E601` naming the task
+//! that adds it, before anything is read. Cell steps run on every block
+//! (`cell_steps.rs`); gene steps run once, in plan order, between the statistics
+//! passes (`gene_steps.rs`: a step reading a cell's profile streams the store once to
+//! collect it), and leave a gene selection for the blocks after them. The cell and
+//! gene tables are read (from the scan's local store) only when a step needs them.
+//! [`Pipeline::run`] opens the scan's layers once, runs every
+//! cross-cell node's statistics passes in plan order (each pass streams the node's
+//! input again from the scan, through the stages below it; exactly the passes the
+//! physical plan gives the node; its blocks reduced in a fixed tree in block order,
+//! task 5.6), then starts the output's stream ([`BlockStream`],
+//! carrying the [`Statistics`]) on a thread pool of exactly the threads asked for
+//! ([`ExecuteOptions`], R7), with the plan's `blocks_in_flight` blocks read and
+//! computed at once. A cross-cell node without an apply pass (HVG) leaves the blocks as
+//! they are. The output's stream reads the store only when the output reads a layer
+//! (4.6's final pass); otherwise it streams the cells' rows alone.
+//! A plan ending in a sink keeps what it writes ([`crate::sink`], task 5.9;
+//! [`Pipeline::sink`] runs it).
+//! Does not: neighbours on an embedding read from the store or past a cell filter or
+//! `take_cells` above its `pca`, clusterings of a graph read from the store or past a
+//! cell filter or `take_cells` above its `neighbors` (5.11), expression leaves
+//! reading embeddings or recomputing stored columns (see the error each one gives), or
+//! memory limits (5.5). Tables of a remote store (`run_on` other storage)
+//! are still read from the scan's path (plan 5.8 Open).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::{NonZeroU64, NonZeroUsize};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use cytoplex_core::{AtlasSchema, Axis, CellExpr, ColumnDtype, ExprNode, Outlier, Source};
+use cytoplex_error::CytoplexError;
+use cytoplex_gpu::DeviceKernels;
+use cytoplex_plan::{
+    Blocks, Cluster, Columns, CrossCellOp, HarmonyIntegrate, Member, Members, Metacells, Metric,
+    NeighborSearch, Neighbors, Operation, PhysicalPlan, Plan, Predicate, Umap, WithEmbedding,
+    centroids_name, loadings_name,
+};
+use cytoplex_store::{FloatValues, LayerReader, TableAxis, TileGrid, read_table};
+use polars::prelude::DataFrame;
+use zarrs::filesystem::FilesystemStore;
+use zarrs::storage::ReadableStorageTraits;
+
+use crate::block_stream::{BlockStream, StreamSource};
+use crate::cell_steps::{CellLeaf, CellStep, Evaluation, Take, is_block_leaf};
+use crate::cluster_graph::CellGraph;
+use crate::cluster_labels::ClusterLabels;
+use crate::connectivities::{self, ConnectivityGraph};
+use crate::cross_cell::{Accumulator, CrossCellKind, CrossCellStage, starts_with_median};
+use crate::elementwise::ElementwiseMaps;
+use crate::expression::Prepared;
+use crate::gene_steps::{GeneStepKind, Genes, collect_inputs, pass_layers};
+use crate::harmony::{self, HarmonyStatistics};
+use crate::held_input::HeldInput;
+use crate::held_store::HeldStore;
+use crate::hvg;
+use crate::hvg_pass::BatchColumn;
+use crate::leiden::{self, ClusterStatistics};
+use crate::metacells::{self, MetacellStatistics};
+use crate::neighbors::{self, NeighborStatistics};
+use crate::operator::{Operator, kept_layers};
+use crate::outlier::{self, OutlierGroups, gathered_column};
+use crate::qc::{CellQc, GeneSet};
+use crate::recipe::Recipes;
+use crate::reduction::reduce_pass;
+use crate::run_control::RunControl;
+use crate::run_members::{
+    EmbeddingSource, GraphSource, Rows, StoredMembers, collect_cell_labels, collect_cells,
+};
+use crate::sink::SinkSpec;
+use crate::statistics::{GivenEmbedding, NodeStatistics, Statistics};
+use crate::umap::{self, UmapStatistics};
+
+/// How a pipeline runs, apart from the plan.
+#[derive(Debug, Clone)]
+pub struct ExecuteOptions {
+    /// Threads that read and compute blocks (a thread pool of its own per run; the
+    /// caller's thread consumes the stream). The output is the same on any number (R11).
+    pub threads: NonZeroUsize,
+    /// The run's cancel flag and progress counters (task 5.7); keep a clone to cancel
+    /// the run or read its progress from another thread.
+    pub control: RunControl,
+}
+
+impl ExecuteOptions {
+    /// Run on `threads` threads, with a control of its own (nobody else cancels it).
+    pub fn new(threads: NonZeroUsize) -> Self {
+        Self {
+            threads,
+            control: RunControl::new(),
+        }
+    }
+
+    /// The same options, cancelled and followed through `control` (task 5.7).
+    #[must_use]
+    pub fn with_control(self, control: RunControl) -> Self {
+        Self { control, ..self }
+    }
+}
+
+/// One step of a lowered pipeline, from the scan up.
+#[derive(Debug, Clone)]
+pub(crate) enum Stage {
+    /// Per-cell maps, run on every block as it streams by.
+    Maps(ElementwiseMaps),
+    /// A cross-cell node: statistics passes first.
+    CrossCell(CrossCellStage),
+    /// A cell filter, `take_cells` or `with_cells`, run on every block (task 5.8).
+    /// A cell step, with the GPU its QC leaves run on (task 9.10), `None` for the CPU.
+    Cells(CellStage, Option<DeviceKernels>),
+    /// A gene filter, `select_genes` or `with_genes`, run once with the statistics
+    /// passes the physical plan gives it (task 5.8).
+    Genes { kind: GeneStepKind, passes: u32 },
+    /// `neighbors` (tasks 6.6, 6.7), searched and weighted in memory once its embedding
+    /// is computed.
+    Neighbors(NeighborStage),
+    /// `leiden`/`louvain` (task 6.8), clustered in memory once its graph is built.
+    Cluster(ClusterStage),
+    /// `umap` (task 6.9), laid out in memory once its graph is computed.
+    Umap(UmapStage),
+    /// `with_embedding` (task 6.11): given values, keyed to the cells reaching it.
+    Embedding(EmbeddingStage),
+    /// `metacells` (task 6.16), grouped in memory once its embedding is computed.
+    Metacells(MetacellStage),
+    /// `harmony_integrate` (task 6.21), corrected in memory once its embedding is
+    /// computed, with the batch of each cell reaching it (one more pass).
+    Harmony(HarmonyStage),
+}
+
+/// A `harmony_integrate` node and where its embedding comes from.
+#[derive(Debug, Clone)]
+pub(crate) struct HarmonyStage {
+    /// The node's index in the optimized plan.
+    node: usize,
+    params: HarmonyIntegrate,
+    /// The embedding's source (resolved by `Pipeline::new`).
+    embedding: EmbeddingSource,
+}
+
+/// A `metacells` node and where its embedding comes from.
+#[derive(Debug, Clone)]
+pub(crate) struct MetacellStage {
+    /// The node's index in the optimized plan.
+    node: usize,
+    params: Metacells,
+    /// The embedding's source (resolved by `Pipeline::new`).
+    embedding: EmbeddingSource,
+    /// As [`NeighborStage::filtered`].
+    filtered: bool,
+}
+
+/// A `with_embedding` node.
+#[derive(Debug, Clone)]
+pub(crate) struct EmbeddingStage {
+    /// The node's index in the optimized plan.
+    node: usize,
+    params: WithEmbedding,
+    /// Whether a cell filter or `take_cells` lies below the node: the cells reaching
+    /// it are then found by one pass (task 5.11), else they are the store's, in order.
+    filtered: bool,
+}
+
+/// A clustering node and where its graph comes from.
+#[derive(Debug, Clone)]
+pub(crate) struct ClusterStage {
+    /// The node's index in the optimized plan.
+    node: usize,
+    params: Cluster,
+    /// The graph's source (resolved by `Pipeline::new`).
+    graph: GraphSource,
+    /// Whether a cell filter or `take_cells` lies between the graph and the node: the
+    /// graph is then re-indexed to the cells reaching it (task 5.11).
+    filtered: bool,
+}
+
+/// A `umap` node and where its graph comes from.
+#[derive(Debug, Clone)]
+pub(crate) struct UmapStage {
+    /// The node's index in the optimized plan.
+    node: usize,
+    params: Umap,
+    /// The graph's source (resolved by `Pipeline::new`).
+    graph: GraphSource,
+    /// As [`ClusterStage::filtered`].
+    filtered: bool,
+}
+
+/// A `neighbors` node and where its embedding comes from.
+#[derive(Debug, Clone)]
+pub(crate) struct NeighborStage {
+    /// The node's index in the optimized plan.
+    node: usize,
+    params: Neighbors,
+    /// The embedding's source (resolved by `Pipeline::new`).
+    embedding: EmbeddingSource,
+    /// Whether a cell filter or `take_cells` lies between the embedding and the node:
+    /// only the rows of the cells reaching it are searched (task 5.11).
+    filtered: bool,
+    /// The GPU exact search proposes candidates on (task 9.8), `None` on the CPU.
+    gpu: Option<DeviceKernels>,
+}
+
+impl Stage {
+    /// Whether the stage streams the cells reaching it once more, to know which they
+    /// are (task 5.11).
+    fn collects_cells(&self) -> bool {
+        match self {
+            Self::Neighbors(stage) => stage.filtered,
+            Self::Cluster(stage) => stage.filtered,
+            Self::Umap(stage) => stage.filtered,
+            Self::Embedding(stage) => stage.filtered,
+            Self::Metacells(stage) => stage.filtered,
+            // The pass that reads each cell's batch.
+            Self::Harmony(_) => true,
+            _ => false,
+        }
+    }
+}
+
+/// A cell step as the plan gives it, before its leaves are resolved against the genes
+/// present at its place.
+#[derive(Debug, Clone)]
+pub(crate) enum CellStage {
+    Filter(Prepared),
+    Take(Vec<String>),
+    Columns(Vec<(String, Prepared, ColumnDtype)>),
+}
+
+impl CellStage {
+    /// Its distinct outlier leaves (task 6.22): their medians take a statistics pass.
+    fn outliers(&self) -> Vec<Outlier> {
+        let prepared: Vec<&Prepared> = match self {
+            Self::Filter(prepared) => vec![prepared],
+            Self::Take(_) => Vec::new(),
+            Self::Columns(columns) => columns.iter().map(|(_, prepared, _)| prepared).collect(),
+        };
+        outlier::distinct(prepared.into_iter().flat_map(Prepared::outliers).cloned())
+    }
+}
+
+/// One output of a physical plan, lowered to a scan and a chain of streamed operators.
+#[derive(Debug, Clone)]
+pub struct Pipeline {
+    pub(crate) store: String,
+    pub(crate) grid: TileGrid,
+    /// The layers the scan reads.
+    pub(crate) layers: Vec<String>,
+    pub(crate) stages: Vec<Stage>,
+    /// The plan node ID of each stage (the first logical node of its optimized node),
+    /// for the timings in `provenance.json` (task 8.5).
+    pub(crate) stage_nodes: Vec<u64>,
+    /// The layers the output reads; the stream drops each other one as soon as no
+    /// later operator reads it (task 5.16).
+    pub(crate) output_layers: BTreeSet<String>,
+    pub(crate) blocks_in_flight: NonZeroUsize,
+    /// Cells per streamed block: the scan's execution's (the store's `C`, or fewer
+    /// under a memory limit, task 5.5).
+    pub(crate) block_cells: NonZeroU64,
+    /// Cells per read: `block_cells`, or more when blocks are cut in memory from what
+    /// is read (task 5.14, [`cytoplex_plan::PhysicalOptions::store_blocks_in_flight`]).
+    pub(crate) read_cells: NonZeroU64,
+    /// What the plan's sink writes, when the output ends in one (task 5.9).
+    pub(crate) sink: Option<SinkSpec>,
+    /// The source of each embedding of the plan at each stage, by stage (task 5.11).
+    pub(crate) embeddings_at: Vec<BTreeMap<String, EmbeddingSource>>,
+    /// The optimized nodes that hold their input in memory for their statistics
+    /// passes (task 5.12, [`cytoplex_plan::Execution::holds_input`]).
+    pub(crate) held: BTreeSet<usize>,
+    /// Whether the scan holds the store's layers in memory, read once for every pass
+    /// (task 12.10: a scan's [`cytoplex_plan::Execution::holds_input`]).
+    pub(crate) holds_store: bool,
+}
+
+impl Pipeline {
+    /// Lower output `output` of `plan` (its position in
+    /// `plan.optimized().outputs()`). Reads nothing.
+    ///
+    /// # Errors
+    /// - `CP-E215` if there is no output `output`.
+    /// - `CP-E504` if the plan asks for a device that was not found, `CP-E501` if a
+    ///   node of it has no kernel on the device asked for (or one placed on a GPU that
+    ///   this executor cannot dispatch there): never silently on the CPU.
+    /// - `CP-E505` if the GPU runtime of a node placed on a GPU does not start.
+    /// - `CP-E601` for a node the executor does not run yet, naming the task that adds it.
+    /// - `CP-E104` if the store's schema holds a tiling the reader rejects.
+    pub fn new(plan: &PhysicalPlan, output: usize) -> Result<Self, CytoplexError> {
+        let optimized = plan.optimized();
+        let outputs = optimized.outputs();
+        let Some(output_entry) = outputs.get(output) else {
+            return Err(CytoplexError::InvalidArgument {
+                function: "Pipeline::new".to_owned(),
+                parameter: "output".to_owned(),
+                value: output.to_string(),
+                problem: format!("the plan has {} outputs", outputs.len()),
+                accepted: format!("an output position below {}", outputs.len()),
+            });
+        };
+        let nodes = optimized.nodes();
+        let executions = plan.executions();
+        if let Some(error) = plan.device_error() {
+            return Err(error);
+        }
+        let mut gpus = GpuKernels::default();
+        let mut stages = Vec::new();
+        let mut stage_nodes = Vec::new();
+        let mut next = Some(output_entry.node());
+        let mut scan = None;
+        let mut block_cells = None;
+        let mut holds_store = false;
+        let mut sink = None;
+        while let Some(index) = next {
+            let node = &nodes[index];
+            let passes = executions[index].statistics_passes();
+            let gpu = gpus.for_node(node, executions[index].device())?;
+            let lowered = stages.len();
+            match node.operation() {
+                Operation::Scan { plan, reads } => {
+                    // An aggregated atlas runs on the store its aggregation writes:
+                    // its input is staged and the plan rebased first (task 6.19).
+                    if plan.root().aggregated().is_some() {
+                        return Err(CytoplexError::NotImplementedYet {
+                            method: "Pipeline::new on an aggregate not staged".to_owned(),
+                            task: "6.19 (stage it: run its input, aggregate_store, Plan::rebase)"
+                                .to_owned(),
+                        });
+                    }
+                    scan = Some((Arc::clone(plan), layer_names(reads).collect()));
+                    holds_store = executions[index].holds_input();
+                    if let Blocks::Cells(cells) = executions[index].blocks() {
+                        block_cells = NonZeroU64::new(cells);
+                    }
+                }
+                Operation::Fused { maps, writes } => {
+                    if starts_with_median(maps) {
+                        stages.push(Stage::CrossCell(CrossCellStage::new(
+                            index,
+                            passes,
+                            CrossCellKind::MedianNormalize {
+                                maps: maps.clone(),
+                                keep: Some(writes.clone()),
+                                gpu,
+                            },
+                        )));
+                    } else {
+                        stages.push(Stage::Maps(
+                            ElementwiseMaps::new(maps.clone(), Some(writes)).on_gpu(gpu),
+                        ));
+                    }
+                }
+                Operation::Node(logical) if matches!(**logical, Plan::Sink(_)) => {
+                    let mut spec = SinkSpec::new(logical, output_entry.reads())?;
+                    spec.device = run_device(nodes, executions, output_entry.node());
+                    spec.devices = Some(run_devices(plan, output_entry.node()));
+                    sink = Some(spec);
+                }
+                Operation::Node(logical) => {
+                    if let Some(stage) = lower_node(logical, index, passes, gpu)? {
+                        stages.push(stage);
+                    }
+                }
+            }
+            if stages.len() > lowered {
+                stage_nodes.push(node.origin().first().map_or(0, |id| id.0));
+            }
+            next = node.input();
+        }
+        // The arena's inputs end at a scan (OptimizedPlan's invariant).
+        let Some((scan, layers)) = scan else {
+            unreachable!("an optimized plan's nodes lead down to a scan")
+        };
+        stages.reverse();
+        stage_nodes.reverse();
+        let root = scan.root();
+        let schema = root.schema();
+        let members = resolve_members(&mut stages, nodes, schema)?;
+        substitute_recipes(&mut stages, &mut Recipes::new(root.source(), schema))?;
+        check_leaves(&stages)?;
+        if let Some(sink) = &mut sink {
+            sink.set_members(&members);
+        }
+        let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling)?;
+        // A scan streams in blocks of at most C cells (physical_plan.rs).
+        let store_cells = NonZeroU64::new(grid.cell_block_size()).unwrap_or(NonZeroU64::MIN);
+        let block_cells = block_cells.map_or(store_cells, |cells| cells.min(store_cells));
+        // Reading splits a cell block only for max_block_cells (a memory limit, 5.5);
+        // smaller blocks for many threads are cut in memory from it (task 5.14).
+        let read_cells = NonZeroU64::new(plan.options().scan_read_cells(store_cells.get()))
+            .unwrap_or(NonZeroU64::MIN)
+            .max(block_cells);
+        // At most one window of every block (as 4.6's estimate counts them), so a huge
+        // blocks_in_flight sizes nothing beyond the store; at least 1.
+        let n_blocks = grid.n_cell_blocks().saturating_mul(
+            grid.cell_block_size()
+                .min(grid.n_cells())
+                .div_ceil(block_cells.get()),
+        );
+        let blocks_in_flight = plan.options().blocks_in_flight.get().min(n_blocks);
+        let blocks_in_flight = usize::try_from(blocks_in_flight)
+            .ok()
+            .and_then(NonZeroUsize::new)
+            .unwrap_or(NonZeroUsize::MIN);
+        let output_layers = layer_names(output_entry.reads()).collect();
+        Ok(Self {
+            store: root.source().to_owned(),
+            grid,
+            layers,
+            stages,
+            stage_nodes,
+            output_layers,
+            blocks_in_flight,
+            block_cells,
+            read_cells,
+            sink,
+            embeddings_at: members.at_stage,
+            held: executions
+                .iter()
+                .enumerate()
+                .filter(|(_, execution)| execution.holds_input())
+                .map(|(index, _)| index)
+                .collect(),
+            holds_store,
+        })
+    }
+
+    /// Whether the output ends in a sink, written by [`Pipeline::sink`] (task 5.9).
+    pub fn is_sink(&self) -> bool {
+        self.sink.is_some()
+    }
+
+    /// The layers the scan reads, in name order.
+    pub fn layers(&self) -> &[String] {
+        &self.layers
+    }
+
+    /// The layers each block of the stream holds: those the output reads.
+    pub fn output_layers(&self) -> &BTreeSet<String> {
+        &self.output_layers
+    }
+
+    /// Cell blocks read and computed at once: the plan's `blocks_in_flight`, at most
+    /// the store's cell blocks (at least 1).
+    pub fn blocks_in_flight(&self) -> NonZeroUsize {
+        self.blocks_in_flight
+    }
+
+    /// Cells per streamed block: the store's `C`, or fewer when the physical plan
+    /// splits blocks (task 5.5, [`cytoplex_plan::PhysicalOptions::max_block_cells`]).
+    pub fn block_cells(&self) -> NonZeroU64 {
+        self.block_cells
+    }
+
+    /// Run on the store at the scan's source, a local directory.
+    ///
+    /// # Errors
+    /// Those of [`Pipeline::run_on`], and `CP-E110` if the directory cannot be opened.
+    pub fn run(&self, options: ExecuteOptions) -> Result<BlockStream, CytoplexError> {
+        let storage = FilesystemStore::new(Path::new(&self.store)).map_err(|error| {
+            CytoplexError::StoreIo {
+                operation: "open store".to_owned(),
+                path: self.store.clone(),
+                detail: error.to_string(),
+            }
+        })?;
+        self.run_on(Arc::new(storage), options)
+    }
+
+    /// Run on the store in `storage` (the scan's store, for example a remote one).
+    /// Opens every layer the scan reads, runs the statistics passes of the cross-cell
+    /// nodes (blocking: each streams the store once), then returns the output's stream,
+    /// which runs in a thread of its own (see [`BlockStream`]).
+    ///
+    /// # Errors
+    /// - Any error a statistics pass's stream gives (as the output's stream would).
+    /// - `CP-E116`, `CP-E115`, `CP-E109`, `CP-E107` or `CP-E110` if a layer cannot be
+    ///   opened ([`LayerReader::open`]).
+    /// - `CP-E502` if the threads cannot be started.
+    pub fn run_on<S>(
+        &self,
+        storage: Arc<S>,
+        options: ExecuteOptions,
+    ) -> Result<BlockStream, CytoplexError>
+    where
+        S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
+    {
+        let readers = Arc::new(
+            self.layers
+                .iter()
+                .map(|layer| LayerReader::open(Arc::clone(&storage), &self.store, layer, self.grid))
+                .collect::<Result<Vec<_>, _>>()?,
+        );
+        // Every statistics pass and the output's stream compute every cell once.
+        let control = options.control.clone();
+        let passes = self.stages.iter().fold(1_u64, |passes, stage| match stage {
+            // One pass to find the cells reaching it (task 5.11).
+            _ if stage.collects_cells() => passes.saturating_add(1),
+            // One pass for the medians of its outlier flags (task 6.22).
+            Stage::Cells(cell_stage, _) if !cell_stage.outliers().is_empty() => {
+                passes.saturating_add(1)
+            }
+            Stage::Maps(_)
+            | Stage::Cells(..)
+            | Stage::Neighbors(_)
+            | Stage::Cluster(_)
+            | Stage::Umap(_)
+            | Stage::Embedding(_)
+            | Stage::Metacells(_)
+            | Stage::Harmony(_) => passes,
+            // A held input (task 5.12) streams once more, to be held.
+            Stage::CrossCell(cross_cell) => passes
+                .saturating_add(u64::from(cross_cell.passes))
+                .saturating_add(u64::from(self.held.contains(&cross_cell.node))),
+            Stage::Genes { passes: more, .. } => passes.saturating_add(u64::from(*more)),
+        });
+        // The held store (task 12.10) is read in a pass of its own, when this output
+        // passes over the store's layers more than once (the plan's count covers all
+        // of its outputs): its statistics passes and, if it reads layers, its stream.
+        let store_passes = passes
+            .saturating_sub(1)
+            .saturating_add(u64::from(!self.output_layers.is_empty()));
+        let holds_store = self.holds_store && !self.layers.is_empty() && store_passes >= 2;
+        let passes = passes.saturating_add(u64::from(holds_store));
+        control.set_total(self.grid.n_cells().saturating_mul(passes));
+        control.check()?;
+        let thread_pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(options.threads.get())
+            .thread_name(|index| format!("cytoplex-exec-{index}"))
+            .build()
+            .map_err(|error| CytoplexError::ThreadStart {
+                threads: options.threads.get() as u64,
+                problem: error.to_string(),
+            })?;
+        let thread_pool = Arc::new(thread_pool);
+        let source = |readers: Arc<Vec<LayerReader<S>>>,
+                      operators: &[Operator],
+                      output_layers: BTreeSet<String>,
+                      held_store: &Option<Arc<HeldStore>>| {
+            let layers = if readers.is_empty() {
+                Vec::new()
+            } else {
+                self.layers.clone()
+            };
+            // A stream without layers needs no held blocks.
+            let held = if readers.is_empty() {
+                None
+            } else {
+                held_store.clone()
+            };
+            StreamSource {
+                readers,
+                layers,
+                grid: self.grid,
+                operators: operators.iter().map(Operator::fresh).collect(),
+                kept: kept_layers(operators, &output_layers),
+                output_layers,
+                window: self.blocks_in_flight,
+                block_cells: self.block_cells,
+                read_cells: self.read_cells,
+                store: self.store.clone(),
+                control: control.clone(),
+                held,
+            }
+        };
+        // The store's layers read once and held for every pass (task 12.10), if the
+        // physical plan holds them; dropped with the output's stream.
+        let held_store = if holds_store {
+            let every_layer = self.layers.iter().cloned().collect();
+            Some(Arc::new(HeldStore::read(
+                &source(Arc::clone(&readers), &[], every_layer, &None),
+                &thread_pool,
+            )?))
+        } else {
+            None
+        };
+
+        // The stages below each cross-cell node or gene step run as operators in its
+        // statistics passes.
+        let mut operators = Vec::new();
+        let mut statistics = Statistics::default();
+        let mut tables = RunTables::new(&self.store, self.grid.n_genes());
+        let mut members = StoredMembers::new(&self.store);
+        // The rows each `neighbors` node searched (row-major, width), for umap's
+        // placement of graph components.
+        let mut searched: BTreeMap<usize, Rows> = BTreeMap::new();
+        // One pass over the steps so far, keeping only the cells (task 5.11): the
+        // layers are read only if a cell step reads them.
+        let cells_source = |operators: &[Operator]| {
+            let reads_layers = operators.iter().any(|operator| match operator {
+                Operator::Cells(step) => step.reads_layers(),
+                _ => false,
+            });
+            let (readers, operators): (_, Vec<Operator>) = if reads_layers {
+                (Arc::clone(&readers), operators.to_vec())
+            } else {
+                let kept = operators
+                    .iter()
+                    .filter(|operator| !operator.reads_layers())
+                    .cloned()
+                    .collect();
+                (Arc::new(Vec::new()), kept)
+            };
+            source(readers, &operators, BTreeSet::new(), &held_store)
+        };
+        let cells_pass =
+            |operators: &[Operator]| collect_cells(&cells_source(operators), &thread_pool);
+        // The same pass, with each cell's label in a cell column (task 6.21).
+        let labels_pass = |operators: &[Operator], batch: &BatchColumn| {
+            collect_cell_labels(
+                &cells_source(operators),
+                &thread_pool,
+                "harmony_integrate",
+                batch,
+            )
+        };
+        let mut timings = BTreeMap::new();
+        for (position, stage) in self.stages.iter().enumerate() {
+            // Maps and cell steps run in later streams; the rest compute here.
+            let timed = !matches!(stage, Stage::Maps(_) | Stage::Cells(..));
+            let _timer = StageTimer {
+                node: self.stage_nodes.get(position).copied().filter(|_| timed),
+                timings: &mut timings,
+                started: Instant::now(),
+            };
+            let cross_cell = match stage {
+                Stage::Maps(maps) => {
+                    operators.push(Operator::Maps(maps.clone()));
+                    continue;
+                }
+                Stage::Cells(cell_stage, gpu) => {
+                    let embeddings = self.embedding_rows(position, &mut members, &statistics)?;
+                    // Outlier flags (task 6.22): one pass over the steps below gathers
+                    // each flag's values per group, for its limits.
+                    let outliers = cell_stage.outliers();
+                    let mut limits = Vec::new();
+                    if !outliers.is_empty() {
+                        let gather = tables.gather_step(&outliers, &embeddings, gpu.as_ref())?;
+                        let mut below = operators.clone();
+                        below.push(Operator::Cells(gather));
+                        let found = outlier::gather(
+                            &source(Arc::clone(&readers), &below, BTreeSet::new(), &held_store),
+                            &thread_pool,
+                            &outliers,
+                            &format!("{}/cells.parquet", self.store),
+                        )?;
+                        limits = outliers
+                            .into_iter()
+                            .zip(found.into_iter().map(Arc::new))
+                            .collect();
+                    }
+                    operators.push(Operator::Cells(tables.cell_step(
+                        cell_stage,
+                        &embeddings,
+                        gpu.as_ref(),
+                        &limits,
+                    )?));
+                    continue;
+                }
+                Stage::Genes { kind, passes } => {
+                    let profiles = kind.profiles();
+                    let qc_layers = kind.qc_layers();
+                    let mut values = Vec::new();
+                    let mut counts = Vec::new();
+                    if profiles.is_empty() && qc_layers.is_empty() {
+                        // A pass the plan counts that this step does not need (a gene
+                        // embedding leaf is read in memory): counted as done.
+                        control.add_done(self.grid.n_cells().saturating_mul(u64::from(*passes)));
+                    } else {
+                        let wanted = profiles
+                            .iter()
+                            .map(|(layer, cell_id)| {
+                                Ok((
+                                    layer.clone(),
+                                    tables.cell_position(cell_id, "a gene step's profile")?,
+                                ))
+                            })
+                            .collect::<Result<Vec<_>, CytoplexError>>()?;
+                        let n_genes = tables.genes()?.len();
+                        let found = collect_inputs(
+                            &source(
+                                Arc::clone(&readers),
+                                &operators,
+                                pass_layers(&profiles, &qc_layers),
+                                &held_store,
+                            ),
+                            &thread_pool,
+                            &wanted,
+                            &qc_layers,
+                            n_genes,
+                        )?;
+                        counts.extend(qc_layers.into_iter().zip(found.counts));
+                        for (profile, found) in profiles.into_iter().zip(found.profiles) {
+                            let Some(found) = found else {
+                                return Err(CytoplexError::UnknownName {
+                                    kind: "cell".to_owned(),
+                                    name: profile.1.clone(),
+                                    expression: format!(
+                                        "profile({:?}, layer={:?})",
+                                        profile.1, profile.0
+                                    ),
+                                    problem:
+                                        "an earlier step (a cell filter or take_cells) removed it"
+                                            .to_owned(),
+                                    suggestions: Box::default(),
+                                });
+                            };
+                            values.push((profile, found));
+                        }
+                    }
+                    let embeddings = self.embedding_rows(position, &mut members, &statistics)?;
+                    let genes = tables.genes()?;
+                    if let Some(selection) =
+                        kind.apply(genes, &values, &counts, &embeddings, &self.store)?
+                    {
+                        operators.push(Operator::Genes(selection));
+                    }
+                    continue;
+                }
+                Stage::Neighbors(stage) => {
+                    let rows = members.rows(&stage.embedding, &statistics)?;
+                    let (cells, values) = if stage.filtered {
+                        let kept = cells_pass(&operators)?;
+                        let values = rows.take(&kept, "embedding", &stage.params.embedding)?;
+                        (Arc::new(kept), values.to_f32())
+                    } else {
+                        (Arc::clone(&rows.keys), rows.values.to_f32())
+                    };
+                    let (graph, weights) = thread_pool.install(|| {
+                        neighbors::search(
+                            &values,
+                            rows.width,
+                            &stage.params,
+                            stage.gpu.as_ref(),
+                            &control,
+                        )
+                        .map(|graph| {
+                            let weights = connectivities::connectivities(&graph);
+                            (graph, weights)
+                        })
+                    })?;
+                    searched.insert(
+                        stage.node,
+                        Rows::new(Arc::clone(&cells), rows.width, FloatValues::F32(values)),
+                    );
+                    let found = NeighborStatistics {
+                        cells,
+                        distances: graph,
+                        connectivities: weights,
+                    };
+                    statistics
+                        .nodes
+                        .insert(stage.node, NodeStatistics::Neighbors(Box::new(found)));
+                    continue;
+                }
+                Stage::Cluster(stage) => {
+                    let graph = members.keyed_graph(&stage.graph, &statistics)?;
+                    let graph = if stage.filtered {
+                        Arc::new(graph.induced(&cells_pass(&operators)?, &stage.params.graph)?)
+                    } else {
+                        graph
+                    };
+                    let weights = graph.weights.to_f32();
+                    let cell_graph = CellGraph::new(&graph.indptr, &graph.indices, &weights)?;
+                    let clustering = leiden::run(cell_graph, &stage.params, &control)?;
+                    operators.push(Operator::Labels(ClusterLabels::new(
+                        &stage.params.into,
+                        &graph.cells,
+                        clustering.labels(),
+                        clustering.n_clusters(),
+                    )?));
+                    let found = ClusterStatistics {
+                        cells: Arc::clone(&graph.cells),
+                        clustering,
+                    };
+                    statistics
+                        .nodes
+                        .insert(stage.node, NodeStatistics::Cluster(Box::new(found)));
+                    continue;
+                }
+                Stage::Umap(stage) => {
+                    let graph = members.keyed_graph(&stage.graph, &statistics)?;
+                    let graph = if stage.filtered {
+                        Arc::new(graph.induced(&cells_pass(&operators)?, &stage.params.graph)?)
+                    } else {
+                        graph
+                    };
+                    let weights = graph.weights.to_f32();
+                    // Checked as clustering checks a graph (a stored one may be anything).
+                    CellGraph::new(&graph.indptr, &graph.indices, &weights)?;
+                    let connectivity = ConnectivityGraph::from_parts(
+                        graph.indptr.clone(),
+                        graph.indices.clone(),
+                        weights,
+                    );
+                    let data = self.neighbor_data(&stage.graph, &searched, &graph.cells)?;
+                    let layout = thread_pool.install(|| {
+                        umap::layout(
+                            &connectivity,
+                            data.as_ref()
+                                .map(|(values, width, metric)| (&values[..], *width, *metric)),
+                            &stage.params,
+                            &control,
+                        )
+                    })?;
+                    let found = UmapStatistics {
+                        cells: Arc::clone(&graph.cells),
+                        layout,
+                    };
+                    statistics
+                        .nodes
+                        .insert(stage.node, NodeStatistics::Umap(Box::new(found)));
+                    continue;
+                }
+                Stage::Embedding(stage) => {
+                    let cells: Vec<u64> = if stage.filtered {
+                        cells_pass(&operators)?
+                    } else {
+                        (0..self.grid.n_cells()).collect()
+                    };
+                    let n_rows = stage.params.n_rows();
+                    if cells.len() as u64 != n_rows {
+                        return Err(CytoplexError::InvalidArgument {
+                            function: "with_embedding".to_owned(),
+                            parameter: "values".to_owned(),
+                            value: format!("{n_rows} rows"),
+                            problem: format!(
+                                "{} cells reach the step when the plan runs",
+                                cells.len()
+                            ),
+                            accepted: "one row per cell of the plan, in its cell_ids() order"
+                                .to_owned(),
+                        });
+                    }
+                    let found = GivenEmbedding {
+                        cells: Arc::new(cells),
+                        width: usize::try_from(stage.params.width()).unwrap_or(usize::MAX),
+                        values: Arc::clone(stage.params.values()),
+                    };
+                    statistics
+                        .nodes
+                        .insert(stage.node, NodeStatistics::WithEmbedding(Box::new(found)));
+                    continue;
+                }
+                Stage::Metacells(stage) => {
+                    let rows = members.rows(&stage.embedding, &statistics)?;
+                    let (cells, values) = if stage.filtered {
+                        let kept = cells_pass(&operators)?;
+                        let values = rows.take(&kept, "embedding", &stage.params.embedding)?;
+                        (Arc::new(kept), values)
+                    } else {
+                        (Arc::clone(&rows.keys), rows.values.clone())
+                    };
+                    let values: Vec<f64> = match values {
+                        FloatValues::F32(values) => values.into_iter().map(f64::from).collect(),
+                        FloatValues::F64(values) => values,
+                    };
+                    let grouping = thread_pool.install(|| {
+                        metacells::group(&values, rows.width, &stage.params, &control)
+                    })?;
+                    let n_metacells = u32::try_from(grouping.n_metacells()).unwrap_or(u32::MAX);
+                    operators.push(Operator::Labels(ClusterLabels::new(
+                        &stage.params.into,
+                        &cells,
+                        grouping.labels(),
+                        n_metacells,
+                    )?));
+                    let found = MetacellStatistics { cells, grouping };
+                    statistics
+                        .nodes
+                        .insert(stage.node, NodeStatistics::Metacells(Box::new(found)));
+                    continue;
+                }
+                Stage::Harmony(stage) => {
+                    let rows = members.rows(&stage.embedding, &statistics)?;
+                    let batch = BatchColumn {
+                        name: stage.params.key.clone(),
+                        table: tables.cells()?,
+                        store: self.store.clone(),
+                    };
+                    let (cells, labels) = labels_pass(&operators, &batch)?;
+                    let values = rows.take(&cells, "embedding", &stage.params.embedding)?;
+                    let values = match values {
+                        FloatValues::F32(values) => values,
+                        // harmonypy's core works in float32.
+                        #[allow(clippy::cast_possible_truncation)]
+                        FloatValues::F64(values) => {
+                            values.into_iter().map(|value| value as f32).collect()
+                        }
+                    };
+                    let result = thread_pool.install(|| {
+                        harmony::harmony(&values, rows.width, &labels, &stage.params, &control)
+                    })?;
+                    let found = HarmonyStatistics {
+                        cells: Arc::new(cells),
+                        result,
+                    };
+                    statistics
+                        .nodes
+                        .insert(stage.node, NodeStatistics::Harmony(Box::new(found)));
+                    continue;
+                }
+                Stage::CrossCell(cross_cell) => cross_cell,
+            };
+            let n_genes = usize::try_from(tables.n_genes()).unwrap_or(usize::MAX);
+            let cells = match cross_cell.batch_key() {
+                Some(_) => Some(tables.cells()?),
+                None => None,
+            };
+            // The genes a `pca` over a gene set uses, among the genes present here (as
+            // a QC metric's gene set, task 6.14).
+            let gene_set = match cross_cell.gene_set() {
+                Some(genes) => Some(GeneSet::evaluate(
+                    tables.genes()?.table(),
+                    genes,
+                    &format!("{}/genes.parquet", self.store),
+                )?),
+                None => None,
+            };
+            let mut accumulator = cross_cell.accumulator(
+                n_genes,
+                cells,
+                &self.store,
+                gene_set.as_ref().map(GeneSet::mask),
+            );
+            let input = BTreeSet::from([cross_cell.input_layer().to_owned()]);
+            // The input read once and held for every pass (task 5.12), if the physical
+            // plan holds it; dropped when the passes end.
+            let held = if self.held.contains(&cross_cell.node) {
+                Some(HeldInput::read(
+                    &source(Arc::clone(&readers), &operators, input.clone(), &held_store),
+                    &thread_pool,
+                    cross_cell.input_layer(),
+                )?)
+            } else {
+                None
+            };
+            for pass in 0..cross_cell.passes {
+                if accumulator.skips(pass) {
+                    // Nothing left to compute (pca's basis stopped growing): counted as done.
+                    control.add_done(self.grid.n_cells());
+                    continue;
+                }
+                // A tree in block order over the store's cell blocks (task 5.6, R11),
+                // over the held blocks or streamed from the store: the same bits.
+                let reduced = match &held {
+                    Some(held) => {
+                        let reduced =
+                            held.reduce_pass(&thread_pool, &accumulator, pass, &control)?;
+                        // A pass over every cell, as a streamed one counts it.
+                        control.add_done(self.grid.n_cells());
+                        reduced
+                    }
+                    None => reduce_pass(
+                        &source(Arc::clone(&readers), &operators, input.clone(), &held_store),
+                        &thread_pool,
+                        cross_cell.input_layer(),
+                        &accumulator,
+                        pass,
+                    )?,
+                };
+                // On the run's pool: pca's dense steps run their products on it (5.15).
+                thread_pool.install(|| accumulator.end_pass(pass, reduced))?;
+            }
+            drop(held);
+            if let Accumulator::Rows(rows) = accumulator {
+                // Scrublet runs its search on the run's pool (task 6.12).
+                let (found, columns) = thread_pool.install(|| rows.finish(&control))?;
+                statistics
+                    .nodes
+                    .insert(cross_cell.node, NodeStatistics::Scrublet(Box::new(found)));
+                operators.push(Operator::Doublets(columns));
+                continue;
+            }
+            let (mut node_statistics, apply) = cross_cell.finish(accumulator);
+            if let NodeStatistics::Pca(pca) = &mut node_statistics {
+                // The genes its loadings' rows are (task 5.11).
+                pca.genes = Arc::new(tables.gene_positions());
+            }
+            if let (
+                NodeStatistics::HighlyVariableGenes(hvg),
+                CrossCellKind::HighlyVariableGenes { n_top_genes, .. },
+            ) = (&mut node_statistics, &cross_cell.kind)
+            {
+                // The gene columns (task 6.3), in the gene table later steps read.
+                let genes = tables.genes()?;
+                let ids = genes.ids(&self.store)?;
+                hvg.columns = hvg::columns(hvg, *n_top_genes, &ids)?;
+                genes.set_columns(&hvg.columns, &self.store)?;
+            }
+            statistics.nodes.insert(cross_cell.node, node_statistics);
+            operators.extend(apply);
+        }
+
+        // The output's stream reads the store only for the layers it outputs or a cell
+        // step reads; without any, it streams the cells' rows through the cell steps
+        // alone, with nothing to map.
+        let reads_layers = !self.output_layers.is_empty()
+            || operators.iter().any(|operator| match operator {
+                Operator::Cells(step) => step.reads_layers(),
+                _ => false,
+            });
+        let readers = if reads_layers {
+            readers
+        } else {
+            operators.retain(|operator| !operator.reads_layers());
+            Arc::new(Vec::new())
+        };
+        let mut stream = BlockStream::start(
+            source(readers, &operators, self.output_layers.clone(), &held_store),
+            thread_pool,
+            statistics,
+            tables.into_genes(),
+        )?;
+        stream.set_timings(timings);
+        Ok(stream)
+    }
+}
+
+/// Adds the seconds from its creation to its drop to `timings[node]` (task 8.5): a
+/// stage's time, however the loop body leaves it (`continue`, `?`).
+struct StageTimer<'a> {
+    node: Option<u64>,
+    timings: &'a mut BTreeMap<u64, f64>,
+    started: Instant,
+}
+
+impl Drop for StageTimer<'_> {
+    fn drop(&mut self) {
+        if let Some(node) = self.node {
+            *self.timings.entry(node).or_default() += self.started.elapsed().as_secs_f64();
+        }
+    }
+}
+
+/// The device a run of the chain below optimized node `top` computes on, as `explain`
+/// names it: the GPU of a step placed on one, else `cpu` (task 9.1; `provenance.json`).
+fn run_device(
+    nodes: &[cytoplex_plan::OptimizedNode],
+    executions: &[cytoplex_plan::Execution],
+    top: usize,
+) -> &'static str {
+    let mut next = Some(top);
+    let mut device = cytoplex_plan::Device::Cpu;
+    while let Some(index) = next {
+        if let Some(gpu) = executions[index].device().filter(|device| device.is_gpu()) {
+            device = gpu;
+        }
+        next = nodes[index].input();
+    }
+    device.name()
+}
+
+/// Where the chain below optimized node `top` of `plan` runs, for `provenance.json`'s
+/// `devices` (task 9.9): the device asked for and the devices found, as
+/// `explain(format="json")`'s `optimized.device` gives them, and each plan node's
+/// device and note, as its optimized node's entry gives them, keyed `n<ID>` in ID
+/// order (every logical node a fused pass came from gets the pass's placement).
+/// Nothing in it depends on the thread count.
+fn run_devices(plan: &PhysicalPlan, top: usize) -> serde_json::Value {
+    let nodes = plan.optimized().nodes();
+    let executions = plan.executions();
+    let mut placed = BTreeMap::new();
+    let mut next = Some(top);
+    while let Some(index) = next {
+        let placement = executions[index].placement();
+        for id in nodes[index].origin() {
+            placed.insert(id.0, placement);
+        }
+        next = nodes[index].input();
+    }
+    let steps: serde_json::Map<String, serde_json::Value> = placed
+        .into_iter()
+        .map(|(id, placement)| {
+            (
+                format!("n{id}"),
+                serde_json::json!({
+                    "device": placement.name(),
+                    "device_note": placement.note(),
+                }),
+            )
+        })
+        .collect();
+    serde_json::json!({
+        "requested": plan.device_request().name(),
+        "found": plan.options().devices.to_string(),
+        "nodes": steps,
+    })
+}
+
+/// The GPU kernels of a pipeline's nodes (task 9.2), one client per device, opened
+/// when the first node placed on it is lowered.
+#[derive(Debug, Default)]
+struct GpuKernels {
+    opened: Vec<DeviceKernels>,
+}
+
+impl GpuKernels {
+    /// The kernels `node` runs on when placed on `device`: `None` on the CPU.
+    ///
+    /// # Errors
+    /// - `CP-E501` if `node` is placed on a GPU but is not a step this executor runs
+    ///   there (only the per-cell maps, `normalize_total` and `log1p`, and the cell
+    ///   steps whose leaves are QC metrics and table columns, task 9.10, `pca` and
+    ///   exact `neighbors`, task 9.8, have GPU kernels; the kernel table and this check
+    ///   move together).
+    /// - `CP-E505` if the device's runtime does not start.
+    fn for_node(
+        &mut self,
+        node: &cytoplex_plan::OptimizedNode,
+        device: Option<cytoplex_plan::Device>,
+    ) -> Result<Option<DeviceKernels>, CytoplexError> {
+        let Some(device) = device.filter(|device| device.is_gpu()) else {
+            return Ok(None);
+        };
+        let runs_on_gpu = match node.operation() {
+            Operation::Fused { .. } => true,
+            Operation::Node(plan) => match &**plan {
+                Plan::MapElementwise(_) => true,
+                // Task 9.10: a cell step whose leaves are QC metrics and table columns.
+                Plan::Filter(filter) => match filter.params().predicate() {
+                    Predicate::Cells(predicate) => qc_leaves_only(predicate.node()),
+                    Predicate::Genes(_) => false,
+                },
+                Plan::WithColumns(with_columns) => match with_columns.params().columns() {
+                    Columns::Cells(columns) => {
+                        columns.iter().all(|(_, expr)| qc_leaves_only(expr.node()))
+                    }
+                    Columns::Genes(_) => false,
+                },
+                // Task 9.8: `pca`'s products and exact neighbours' candidates.
+                Plan::CrossCell(node) => matches!(node.params().op(), CrossCellOp::Pca { .. }),
+                Plan::Neighbors(node) => node.params().search == NeighborSearch::Exact,
+                _ => false,
+            },
+            Operation::Scan { .. } => false,
+        };
+        let operation = node_operation(node);
+        if !runs_on_gpu {
+            return Err(CytoplexError::MissingKernel {
+                operation: operation.to_owned(),
+                device: device.name().to_owned(),
+            });
+        }
+        if let Some(kernels) = self
+            .opened
+            .iter()
+            .find(|kernels| kernels.device() == device)
+        {
+            return Ok(Some(kernels.clone()));
+        }
+        let kernels = DeviceKernels::open(device, operation)?;
+        self.opened.push(kernels.clone());
+        Ok(Some(kernels))
+    }
+}
+
+/// Whether every leaf of the tree under `root` other than a table column is a QC metric
+/// (task 9.10: a cell step the GPU runs, its QC leaves through the row-sum and nnz
+/// kernels).
+fn qc_leaves_only(root: &Arc<ExprNode>) -> bool {
+    Prepared::new(root)
+        .leaves
+        .iter()
+        .all(|leaf| matches!(leaf, Source::Qc { .. }))
+}
+
+/// The plan method of an optimized node, as `CP-E501` names it: its logical node's, a
+/// fused pass's first map's, `scan`.
+fn node_operation(node: &cytoplex_plan::OptimizedNode) -> &'static str {
+    match node.operation() {
+        Operation::Scan { .. } => "scan",
+        Operation::Fused { maps, .. } => maps
+            .first()
+            .map_or("normalize_total", cytoplex_plan::LogicalNode::method),
+        Operation::Node(plan) => plan.node().method(),
+    }
+}
+
+/// The stage of logical node `index` (with the plan's statistics `passes`), `None`
+/// for one with no work at run time, or `CP-E601` for one the executor does not run
+/// yet.
+fn lower_node(
+    plan: &Plan,
+    index: usize,
+    passes: u32,
+    gpu: Option<DeviceKernels>,
+) -> Result<Option<Stage>, CytoplexError> {
+    match plan {
+        Plan::WithDefaultLayer(_) | Plan::OnDevice(_) => Ok(None),
+        Plan::MapElementwise(node) => {
+            let maps = vec![node.params().clone()];
+            if starts_with_median(&maps) {
+                let kind = CrossCellKind::MedianNormalize {
+                    maps,
+                    keep: None,
+                    gpu,
+                };
+                return Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))));
+            }
+            Ok(Some(Stage::Maps(
+                ElementwiseMaps::new(maps, None).on_gpu(gpu),
+            )))
+        }
+        Plan::CrossCell(node) => match node.params().op() {
+            CrossCellOp::HighlyVariableGenes {
+                layer,
+                flavor,
+                n_top_genes,
+                batch_key,
+            } => {
+                let kind = CrossCellKind::HighlyVariableGenes {
+                    layer: layer.clone(),
+                    flavor: *flavor,
+                    n_top_genes: *n_top_genes,
+                    batch_key: batch_key.clone(),
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::Scale {
+                layer,
+                into,
+                zero_center,
+                max_value,
+            } => {
+                let kind = CrossCellKind::Scale {
+                    layer: layer.clone(),
+                    into: into.clone(),
+                    zero_center: *zero_center,
+                    max_value: *max_value,
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::Pca {
+                layer,
+                n_components,
+                seed,
+                genes,
+                ..
+            } => {
+                let kind = CrossCellKind::Pca {
+                    layer: layer.clone(),
+                    n_components: *n_components,
+                    seed: *seed,
+                    genes: genes.clone(),
+                    gpu,
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::Scrublet { layer, params } => {
+                let kind = CrossCellKind::Scrublet {
+                    layer: layer.clone(),
+                    params: params.clone(),
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+        },
+        // Their sources are resolved by `resolve_members`.
+        Plan::Neighbors(node) => Ok(Some(Stage::Neighbors(NeighborStage {
+            node: index,
+            params: node.params().clone(),
+            embedding: EmbeddingSource::Pca { node: usize::MAX },
+            filtered: false,
+            gpu,
+        }))),
+        Plan::Cluster(node) => Ok(Some(Stage::Cluster(ClusterStage {
+            node: index,
+            params: node.params().clone(),
+            graph: GraphSource::Stored {
+                name: node.params().graph.clone(),
+            },
+            filtered: false,
+        }))),
+        Plan::Umap(node) => Ok(Some(Stage::Umap(UmapStage {
+            node: index,
+            params: node.params().clone(),
+            graph: GraphSource::Stored {
+                name: node.params().graph.clone(),
+            },
+            filtered: false,
+        }))),
+        Plan::Metacells(node) => Ok(Some(Stage::Metacells(MetacellStage {
+            node: index,
+            params: node.params().clone(),
+            embedding: EmbeddingSource::Pca { node: usize::MAX },
+            filtered: false,
+        }))),
+        Plan::HarmonyIntegrate(node) => Ok(Some(Stage::Harmony(HarmonyStage {
+            node: index,
+            params: node.params().clone(),
+            embedding: EmbeddingSource::Pca { node: usize::MAX },
+        }))),
+        Plan::WithEmbedding(node) => Ok(Some(Stage::Embedding(EmbeddingStage {
+            node: index,
+            params: node.params().clone(),
+            filtered: false,
+        }))),
+        Plan::Filter(node) => Ok(Some(match node.params().predicate() {
+            Predicate::Cells(predicate) => {
+                Stage::Cells(CellStage::Filter(Prepared::new(predicate.node())), gpu)
+            }
+            Predicate::Genes(predicate) => Stage::Genes {
+                kind: GeneStepKind::Filter(Prepared::new(predicate.node())),
+                passes,
+            },
+        })),
+        Plan::SelectGenes(node) => Ok(Some(Stage::Genes {
+            kind: GeneStepKind::Select(node.params().gene_ids().to_vec()),
+            passes,
+        })),
+        Plan::TakeCells(node) => Ok(Some(Stage::Cells(
+            CellStage::Take(node.params().cell_ids().to_vec()),
+            None,
+        ))),
+        Plan::WithColumns(node) => {
+            let schema = plan.output_schema();
+            let dtype = |axis: Axis, name: &str| {
+                schema
+                    .column(axis, name)
+                    .map(|column| column.dtype)
+                    .ok_or_else(|| CytoplexError::InvalidArgument {
+                        function: "Pipeline::new".to_owned(),
+                        parameter: "plan".to_owned(),
+                        value: name.to_owned(),
+                        problem: "a computed column is not in its node's output schema".to_owned(),
+                        accepted: "a plan built by cytoplex".to_owned(),
+                    })
+            };
+            Ok(Some(match node.params().columns() {
+                Columns::Cells(columns) => Stage::Cells(
+                    CellStage::Columns(
+                        columns
+                            .iter()
+                            .map(|(name, expr)| {
+                                Ok((
+                                    name.clone(),
+                                    Prepared::new(expr.node()),
+                                    dtype(Axis::Cells, name)?,
+                                ))
+                            })
+                            .collect::<Result<_, CytoplexError>>()?,
+                    ),
+                    gpu,
+                ),
+                Columns::Genes(columns) => Stage::Genes {
+                    kind: GeneStepKind::Columns(
+                        columns
+                            .iter()
+                            .map(|(name, expr)| {
+                                Ok((
+                                    name.clone(),
+                                    Prepared::new(expr.node()),
+                                    dtype(Axis::Genes, name)?,
+                                ))
+                            })
+                            .collect::<Result<_, CytoplexError>>()?,
+                    ),
+                    passes,
+                },
+            }))
+        }
+        // A sink is lowered by `Pipeline::new` (`SinkSpec`); a scan is the arena's
+        // `Operation::Scan`.
+        Plan::Scan(_) | Plan::Sink(_) => Ok(None),
+    }
+}
+
+/// Every leaf of a cell step is one the stream computes (table columns, a gene's
+/// values, a QC metric of a named layer, an embedding component), and every leaf of a
+/// gene step one the run computes (table columns, a cell's profile or a per-gene QC
+/// metric in a named layer,
+/// a gene embedding component). A resolved plan holds nothing else (R6), so another
+/// leaf means a plan not built by cytoplex: `CP-E215`.
+fn check_leaves(stages: &[Stage]) -> Result<(), CytoplexError> {
+    for stage in stages {
+        let (prepared, cells, method): (Vec<&Prepared>, bool, &str) = match stage {
+            Stage::Cells(CellStage::Filter(prepared), _) => (vec![prepared], true, "filter_cells"),
+            Stage::Cells(CellStage::Columns(columns), _) => (
+                columns.iter().map(|(_, prepared, _)| prepared).collect(),
+                true,
+                "with_cells",
+            ),
+            Stage::Genes { kind, .. } => (kind.prepared(), false, "a gene step"),
+            _ => continue,
+        };
+        for leaf in prepared
+            .iter()
+            .flat_map(|prepared| prepared.nested_leaves())
+        {
+            let leaf = &leaf;
+            let supported = match leaf {
+                Source::Embedding { .. } => true,
+                Source::Outlier(_) => cells,
+                Source::Expression { layer, .. } | Source::Qc { layer, .. } => {
+                    cells && layer.is_some() && is_block_leaf(leaf)
+                }
+                Source::Profile { layer, .. } | Source::GeneQc { layer, .. } => {
+                    !cells && layer.is_some()
+                }
+                _ => false,
+            };
+            if !supported {
+                return Err(CytoplexError::InvalidArgument {
+                    function: "Pipeline::new".to_owned(),
+                    parameter: "plan".to_owned(),
+                    value: format!("{leaf:?}"),
+                    problem: format!("an unresolved leaf in {method}"),
+                    accepted: "a plan built by cytoplex (names resolved, R6)".to_owned(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Replace every `.recompute()` leaf of the cell and gene steps by the expression that
+/// computed the column ([`Recipes`]).
+fn substitute_recipes(
+    stages: &mut [Stage],
+    recipes: &mut Recipes<'_>,
+) -> Result<(), CytoplexError> {
+    let mut substitute = |prepared: &mut Prepared, axis: Axis| -> Result<(), CytoplexError> {
+        // `nested_leaves`: a `.recompute()` inside an outlier's input is one too (6.22).
+        if prepared
+            .nested_leaves()
+            .iter()
+            .any(|leaf| matches!(leaf, Source::Recompute { .. }))
+        {
+            *prepared = Prepared::new(&recipes.substitute(&prepared.node, axis)?);
+        }
+        Ok(())
+    };
+    for stage in stages {
+        match stage {
+            Stage::Cells(CellStage::Filter(prepared), _) => substitute(prepared, Axis::Cells)?,
+            Stage::Cells(CellStage::Columns(columns), _) => {
+                for (_, prepared, _) in columns {
+                    substitute(prepared, Axis::Cells)?;
+                }
+            }
+            Stage::Genes { kind, .. } => {
+                for prepared in kind.prepared_mut() {
+                    substitute(prepared, Axis::Genes)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The cell and gene tables of a run, read when a step first needs them, and the
+/// genes present at the step being lowered.
+struct RunTables {
+    store: String,
+    n_genes: u64,
+    cells: Option<Arc<DataFrame>>,
+    genes: Option<Genes>,
+}
+
+impl RunTables {
+    fn new(store: &str, n_genes: u64) -> Self {
+        Self {
+            store: store.to_owned(),
+            n_genes,
+            cells: None,
+            genes: None,
+        }
+    }
+
+    /// The number of genes present.
+    fn n_genes(&self) -> u64 {
+        self.genes
+            .as_ref()
+            .map_or(self.n_genes, |genes| genes.len() as u64)
+    }
+
+    fn cells(&mut self) -> Result<Arc<DataFrame>, CytoplexError> {
+        if let Some(cells) = &self.cells {
+            return Ok(Arc::clone(cells));
+        }
+        let cells = Arc::new(read_table(Path::new(&self.store), TableAxis::Cells)?);
+        self.cells = Some(Arc::clone(&cells));
+        Ok(cells)
+    }
+
+    fn genes(&mut self) -> Result<&mut Genes, CytoplexError> {
+        if self.genes.is_none() {
+            self.genes = Some(Genes::read(&self.store)?);
+        }
+        match self.genes.as_mut() {
+            Some(genes) => Ok(genes),
+            None => unreachable!("set above"),
+        }
+    }
+
+    fn into_genes(self) -> Option<Genes> {
+        self.genes
+    }
+
+    /// The store positions of the genes present, in their order.
+    fn gene_positions(&self) -> Vec<u64> {
+        match &self.genes {
+            Some(genes) => genes.positions().to_vec(),
+            None => (0..self.n_genes).collect(),
+        }
+    }
+
+    /// The store positions of the cells `ids`, in their order; `CP-E210` for an ID
+    /// the store does not have (`expression` names the step).
+    fn cell_positions(
+        &mut self,
+        ids: &[String],
+        expression: &str,
+    ) -> Result<Vec<u64>, CytoplexError> {
+        let cells = self.cells()?;
+        let column = cells
+            .column("cell_id")
+            .and_then(|column| column.str().cloned())
+            .map_err(|error| CytoplexError::CorruptTable {
+                path: format!("{}/cells.parquet", self.store),
+                problem: error.to_string(),
+            })?;
+        let wanted: std::collections::HashMap<&str, usize> = ids
+            .iter()
+            .enumerate()
+            .map(|(order, id)| (id.as_str(), order))
+            .collect();
+        let mut positions = vec![None; ids.len()];
+        for (position, id) in column.iter().enumerate() {
+            if let Some(order) = id.and_then(|id| wanted.get(id)) {
+                positions[*order] = Some(position as u64);
+            }
+        }
+        positions
+            .into_iter()
+            .zip(ids)
+            .map(|(position, id)| {
+                position.ok_or_else(|| CytoplexError::UnknownName {
+                    kind: "cell".to_owned(),
+                    name: id.clone(),
+                    expression: expression.to_owned(),
+                    problem: "the store has no cell with this ID".to_owned(),
+                    suggestions: Box::default(),
+                })
+            })
+            .collect()
+    }
+
+    fn cell_position(&mut self, id: &str, expression: &str) -> Result<u64, CytoplexError> {
+        Ok(self.cell_positions(&[id.to_owned()], expression)?[0])
+    }
+
+    /// `stage` with its leaves resolved against the genes present, its embedding
+    /// leaves reading `embeddings` (by name), its QC leaves computed on `gpu` (`None`:
+    /// the CPU).
+    fn cell_step(
+        &mut self,
+        stage: &CellStage,
+        embeddings: &[(String, Arc<Rows>)],
+        gpu: Option<&DeviceKernels>,
+        limits: &[(Outlier, Arc<OutlierGroups>)],
+    ) -> Result<CellStep, CytoplexError> {
+        let table = self.cells()?;
+        Ok(match stage {
+            CellStage::Filter(predicate) => CellStep::filter(
+                self.evaluation(predicate, embeddings, gpu, limits)?,
+                table,
+                &self.store,
+            ),
+            CellStage::Take(ids) => {
+                let expression = format!("take_cells([{} IDs])", ids.len());
+                let positions = self.cell_positions(ids, &expression)?;
+                CellStep::take(Take::new(positions, ids), table, &self.store)
+            }
+            CellStage::Columns(columns) => {
+                let columns = columns
+                    .iter()
+                    .map(|(name, prepared, dtype)| {
+                        Ok((
+                            name.clone(),
+                            self.evaluation(prepared, embeddings, gpu, limits)?,
+                            *dtype,
+                        ))
+                    })
+                    .collect::<Result<_, CytoplexError>>()?;
+                CellStep::columns(columns, table, &self.store)
+            }
+        })
+    }
+
+    /// The step an outlier pass ends with (task 6.22): each of `outliers`' inputs as
+    /// `Float64` and group columns as text, under their [`gathered_column`] names.
+    fn gather_step(
+        &mut self,
+        outliers: &[Outlier],
+        embeddings: &[(String, Arc<Rows>)],
+        gpu: Option<&DeviceKernels>,
+    ) -> Result<CellStep, CytoplexError> {
+        let mut columns = Vec::new();
+        for (index, outlier) in outliers.iter().enumerate() {
+            let input = Prepared::new(outlier.input.node());
+            columns.push((
+                gathered_column(index, false),
+                self.evaluation(&input, embeddings, gpu, &[])?,
+                ColumnDtype::Float64,
+            ));
+            if let Some(by) = &outlier.by {
+                let by = Prepared::new(CellExpr::column(by.clone()).node());
+                columns.push((
+                    gathered_column(index, true),
+                    self.evaluation(&by, embeddings, gpu, &[])?,
+                    ColumnDtype::String,
+                ));
+            }
+        }
+        let table = self.cells()?;
+        Ok(CellStep::columns(columns, table, &self.store))
+    }
+
+    /// How a block computes each leaf of `prepared` (its QC leaves on `gpu`, `None`:
+    /// the CPU).
+    fn evaluation(
+        &mut self,
+        prepared: &Prepared,
+        embeddings: &[(String, Arc<Rows>)],
+        gpu: Option<&DeviceKernels>,
+        limits: &[(Outlier, Arc<OutlierGroups>)],
+    ) -> Result<Evaluation, CytoplexError> {
+        let store = self.store.clone();
+        let leaves = prepared
+            .leaves
+            .iter()
+            .map(|leaf| match leaf {
+                Source::Expression {
+                    layer: Some(layer),
+                    gene_id,
+                } => {
+                    let position = self.genes()?.position(gene_id).ok_or_else(|| {
+                        CytoplexError::UnknownName {
+                            kind: "gene".to_owned(),
+                            name: gene_id.clone(),
+                            expression: format!("expression({gene_id:?}, layer={layer:?})"),
+                            problem: "an earlier step (a gene filter or selection) removed it"
+                                .to_owned(),
+                            suggestions: Box::default(),
+                        }
+                    })?;
+                    Ok(CellLeaf::Gene {
+                        layer: layer.clone(),
+                        position,
+                    })
+                }
+                Source::Qc {
+                    layer: Some(layer),
+                    metric,
+                } => {
+                    // The gene set over the genes present at this step (6.1 Open).
+                    let gene_set = match metric.genes() {
+                        Some(genes) => Some(GeneSet::evaluate(
+                            self.genes()?.table(),
+                            genes,
+                            &format!("{store}/genes.parquet"),
+                        )?),
+                        None => None,
+                    };
+                    Ok(CellLeaf::Qc {
+                        layer: layer.clone(),
+                        qc: Box::new(CellQc::new(metric, gene_set).on_gpu(gpu.cloned())),
+                    })
+                }
+                Source::Embedding { name, component } => {
+                    let rows = embeddings
+                        .iter()
+                        .find(|(known, _)| known == name)
+                        .map(|(_, rows)| Arc::clone(rows))
+                        .ok_or_else(|| unexpected_leaf(leaf))?;
+                    Ok(CellLeaf::Embedding {
+                        rows,
+                        component: usize::try_from(*component).unwrap_or(usize::MAX),
+                    })
+                }
+                // An outlier flag with the limits its pass found (task 6.22).
+                Source::Outlier(outlier) => {
+                    let found = limits
+                        .iter()
+                        .find(|(known, _)| known == outlier.as_ref())
+                        .map(|(_, found)| Arc::clone(found))
+                        .ok_or_else(|| unexpected_leaf(leaf))?;
+                    let input = Prepared::new(outlier.input.node());
+                    let by = match &outlier.by {
+                        Some(by) => Some(Box::new(self.evaluation(
+                            &Prepared::new(CellExpr::column(by.clone()).node()),
+                            embeddings,
+                            gpu,
+                            &[],
+                        )?)),
+                        None => None,
+                    };
+                    Ok(CellLeaf::Outlier {
+                        input: Box::new(self.evaluation(&input, embeddings, gpu, &[])?),
+                        by,
+                        limits: found,
+                    })
+                }
+                other => Err(unexpected_leaf(other)),
+            })
+            .collect::<Result<Vec<_>, CytoplexError>>()?;
+        Ok(Evaluation::new(prepared.clone(), leaves))
+    }
+}
+
+/// `CP-E215` for a leaf no step computes (`check_leaves` refused it when the pipeline
+/// was built).
+fn unexpected_leaf(leaf: &Source) -> CytoplexError {
+    CytoplexError::InvalidArgument {
+        function: "Pipeline::run".to_owned(),
+        parameter: "plan".to_owned(),
+        value: format!("{leaf:?}"),
+        problem: "a leaf the cell steps do not compute".to_owned(),
+        accepted: "a plan built by cytoplex (names resolved, R6)".to_owned(),
+    }
+}
+
+/// The names of the layers among `members`, in name order.
+fn layer_names(members: &Members) -> impl Iterator<Item = String> + '_ {
+    members.iter().filter_map(|member| match member {
+        Member::Layer(name) => Some(name.clone()),
+        _ => None,
+    })
+}
+
+/// The sources of the plan's embeddings and graphs (task 5.11), as `resolve_members`
+/// finds them walking the stages.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ResolvedMembers {
+    /// The embeddings each stage sees (before it runs), by stage.
+    pub(crate) at_stage: Vec<BTreeMap<String, EmbeddingSource>>,
+    /// The embeddings and graphs after the last stage.
+    pub(crate) embeddings: BTreeMap<String, EmbeddingSource>,
+    pub(crate) graphs: BTreeMap<String, GraphSource>,
+}
+
+/// Point every `neighbors` stage at the source of its embedding, and every clustering
+/// and `umap` at the source of its graph: the nearest stage below that writes it (a
+/// `pca`, `umap` or `neighbors`; a later one of the same name replaces it) or the
+/// scanned store. Each records whether a cell filter or `take_cells` lies between
+/// (the run then streams the cells reaching it and uses the rows of those cells, task
+/// 5.11). `CP-E215` for a `umap` of a `distances` graph (umap lays out
+/// connectivities, as scanpy's `tl.umap`), or a member the plan does not have (a plan
+/// not built by cytoplex).
+fn resolve_members(
+    stages: &mut [Stage],
+    nodes: &[cytoplex_plan::OptimizedNode],
+    schema: &AtlasSchema,
+) -> Result<ResolvedMembers, CytoplexError> {
+    // name -> (source, whether cells were removed since it was written)
+    let mut embeddings: BTreeMap<String, (EmbeddingSource, bool)> = schema
+        .embeddings
+        .iter()
+        .map(|embedding| {
+            let source = EmbeddingSource::Stored {
+                name: embedding.name.clone(),
+                axis: embedding.axis,
+            };
+            (embedding.name.clone(), (source, false))
+        })
+        .collect();
+    let mut graphs: BTreeMap<String, (GraphSource, bool)> = schema
+        .graphs
+        .iter()
+        .map(|graph| {
+            let source = GraphSource::Stored {
+                name: graph.name.clone(),
+            };
+            (graph.name.clone(), (source, false))
+        })
+        .collect();
+    let missing = |kind: &str, name: &str, method: &str| CytoplexError::InvalidArgument {
+        function: method.to_owned(),
+        parameter: kind.to_owned(),
+        value: format!("'{name}'"),
+        problem: format!("the plan has no {kind} of that name at this step"),
+        accepted: "a plan built by cytoplex".to_owned(),
+    };
+    let mut at_stage = Vec::with_capacity(stages.len());
+    // Whether a cell filter or `take_cells` ran so far.
+    let mut cells_removed = false;
+    for stage in stages {
+        at_stage.push(
+            embeddings
+                .iter()
+                .map(|(name, (source, _))| (name.clone(), source.clone()))
+                .collect(),
+        );
+        match stage {
+            Stage::CrossCell(cross_cell) => {
+                if let Operation::Node(logical) = nodes[cross_cell.node].operation()
+                    && let Plan::CrossCell(node) = &**logical
+                    && let CrossCellOp::Pca { into, .. } = node.params().op()
+                {
+                    let node = cross_cell.node;
+                    embeddings.insert(into.clone(), (EmbeddingSource::Pca { node }, false));
+                    let loadings = EmbeddingSource::Loadings { node };
+                    embeddings.insert(loadings_name(into), (loadings, false));
+                }
+            }
+            Stage::Cells(CellStage::Filter(_) | CellStage::Take(_), _) => {
+                cells_removed = true;
+                for entry in embeddings.values_mut() {
+                    entry.1 = true;
+                }
+                for entry in graphs.values_mut() {
+                    entry.1 = true;
+                }
+            }
+            Stage::Neighbors(neighbors) => {
+                let name = &neighbors.params.embedding;
+                let (source, filtered) = embeddings
+                    .get(name)
+                    .ok_or_else(|| missing("embedding", name, "neighbors"))?;
+                neighbors.embedding = source.clone();
+                neighbors.filtered = *filtered;
+                let node = neighbors.node;
+                let (distances, connectivities) = neighbors.params.graph_names();
+                let source = |distances| GraphSource::Neighbors { node, distances };
+                graphs.insert(distances, (source(true), false));
+                graphs.insert(connectivities, (source(false), false));
+            }
+            Stage::Cluster(cluster) => {
+                let name = &cluster.params.graph;
+                let method = cluster.params.method.name();
+                let (source, filtered) = graphs
+                    .get(name)
+                    .ok_or_else(|| missing("graph", name, method))?;
+                cluster.graph = source.clone();
+                cluster.filtered = *filtered;
+            }
+            Stage::Umap(umap) => {
+                let name = &umap.params.graph;
+                let (source, filtered) = graphs
+                    .get(name)
+                    .ok_or_else(|| missing("graph", name, "umap"))?;
+                if let GraphSource::Neighbors {
+                    distances: true, ..
+                } = source
+                {
+                    return Err(CytoplexError::InvalidArgument {
+                        function: "umap".to_owned(),
+                        parameter: "graph".to_owned(),
+                        value: format!("'{name}'"),
+                        problem: "it is the distances graph of a neighbors step".to_owned(),
+                        accepted: "the connectivities graph of a neighbors step".to_owned(),
+                    });
+                }
+                umap.graph = source.clone();
+                umap.filtered = *filtered;
+                let layout = EmbeddingSource::Umap { node: umap.node };
+                embeddings.insert(umap.params.into.clone(), (layout, false));
+            }
+            Stage::Embedding(stage) => {
+                stage.filtered = cells_removed;
+                let given = EmbeddingSource::Given { node: stage.node };
+                embeddings.insert(stage.params.name().to_owned(), (given, false));
+            }
+            Stage::Metacells(stage) => {
+                let name = &stage.params.embedding;
+                let (source, filtered) = embeddings
+                    .get(name)
+                    .ok_or_else(|| missing("embedding", name, "metacells"))?;
+                stage.embedding = source.clone();
+                stage.filtered = *filtered;
+                let centroids = EmbeddingSource::Metacells { node: stage.node };
+                embeddings.insert(centroids_name(&stage.params.into), (centroids, false));
+            }
+            Stage::Harmony(stage) => {
+                let name = &stage.params.embedding;
+                let (source, _) = embeddings
+                    .get(name)
+                    .ok_or_else(|| missing("embedding", name, "harmony_integrate"))?;
+                stage.embedding = source.clone();
+                let corrected = EmbeddingSource::Harmony { node: stage.node };
+                embeddings.insert(stage.params.into.clone(), (corrected, false));
+            }
+            Stage::Maps(_) | Stage::Cells(..) | Stage::Genes { .. } => {}
+        }
+    }
+    Ok(ResolvedMembers {
+        at_stage,
+        embeddings: embeddings
+            .into_iter()
+            .map(|(name, (source, _))| (name, source))
+            .collect(),
+        graphs: graphs
+            .into_iter()
+            .map(|(name, (source, _))| (name, source))
+            .collect(),
+    })
+}
+
+impl Pipeline {
+    /// The rows of each embedding the leaves of stage `position` read, by name (task
+    /// 5.11): from the store, or from the statistics of the node that wrote it.
+    fn embedding_rows(
+        &self,
+        position: usize,
+        members: &mut StoredMembers,
+        statistics: &Statistics,
+    ) -> Result<Vec<(String, Arc<Rows>)>, CytoplexError> {
+        let prepared: Vec<&Prepared> = match &self.stages[position] {
+            Stage::Cells(CellStage::Filter(prepared), _) => vec![prepared],
+            Stage::Cells(CellStage::Columns(columns), _) => {
+                columns.iter().map(|(_, prepared, _)| prepared).collect()
+            }
+            Stage::Genes { kind, .. } => kind.prepared(),
+            _ => Vec::new(),
+        };
+        let mut found: Vec<(String, Arc<Rows>)> = Vec::new();
+        for leaf in prepared
+            .iter()
+            .flat_map(|prepared| prepared.nested_leaves())
+        {
+            let leaf = &leaf;
+            if let Source::Embedding { name, .. } = leaf
+                && !found.iter().any(|(known, _)| known == name)
+            {
+                let Some(source) = self.embeddings_at[position].get(name) else {
+                    return Err(CytoplexError::InvalidArgument {
+                        function: "Pipeline::run".to_owned(),
+                        parameter: "embedding".to_owned(),
+                        value: format!("'{name}'"),
+                        problem: "the plan has no embedding of that name at this step".to_owned(),
+                        accepted: "a plan built by cytoplex".to_owned(),
+                    });
+                };
+                found.push((name.clone(), members.rows(source, statistics)?));
+            }
+        }
+        Ok(found)
+    }
+
+    /// What the neighbours of a graph from `graph` were searched in, at the rows of
+    /// `cells` (the graph's), the leading columns the search used, and its metric: umap
+    /// places many graph components by their centroids in it. `None` for a graph read
+    /// from the store (components are then placed at random).
+    fn neighbor_data(
+        &self,
+        graph: &GraphSource,
+        searched: &BTreeMap<usize, Rows>,
+        cells: &[u64],
+    ) -> Result<Option<(Vec<f32>, usize, Metric)>, CytoplexError> {
+        let GraphSource::Neighbors { node, .. } = graph else {
+            return Ok(None);
+        };
+        let Some(stage) = self.stages.iter().find_map(|stage| match stage {
+            Stage::Neighbors(neighbors) if neighbors.node == *node => Some(neighbors),
+            _ => None,
+        }) else {
+            return Ok(None);
+        };
+        let Some(rows) = searched.get(node) else {
+            return Ok(None);
+        };
+        let width = rows.width;
+        let used = stage.params.n_components.map_or(width, |used| {
+            usize::try_from(used).unwrap_or(width).min(width)
+        });
+        let values = rows
+            .take(cells, "embedding", &stage.params.embedding)?
+            .to_f32();
+        let values = if used == width {
+            values
+        } else {
+            values
+                .chunks(width.max(1))
+                .flat_map(|row| row[..used].iter().copied())
+                .collect()
+        };
+        Ok(Some((values, used, stage.params.metric)))
+    }
+}

@@ -12,7 +12,7 @@ while the run computes. Ctrl-C is simulated in the main thread both ways it can 
 GIL (``check_signals`` raises it), and ``signal.raise_signal`` inside the progress
 callback (the callback raises it). After each cancel the same process runs the plan to
 the end. The executor side (cancel in a statistics pass, no reads after a cancel) is
-``crates/kyto-exec/tests/it/run_control.rs``. Skips where anndata has no wheels.
+``crates/cytoplex-exec/tests/it/run_control.rs``. Skips where anndata has no wheels.
 """
 
 import _thread
@@ -26,10 +26,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import numpy as np
 import pytest
-from kyto import _kyto, gene_column
+from cytoplex import _cytoplex, gene_column
 
 # pandas, scipy and anndata ship without complete type information; strict pyright
 # sees their members as unknown.
@@ -69,8 +69,8 @@ def store(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     source = work / "big.h5ad"
     adata.write_h5ad(source)
-    target = work / "big.kyto"
-    kyto.convert(source, target, layer="counts")
+    target = work / "big.cpx"
+    cytoplex.convert(source, target, layer="counts")
     source.unlink()
     return target
 
@@ -86,7 +86,7 @@ def default_sigint() -> Iterator[None]:
 def test_ctrl_c_while_computing_cancels_and_the_process_stays_usable(
     store: Path,
 ) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     calls: list[tuple[int, int]] = []
     started = threading.Event()
 
@@ -119,7 +119,7 @@ def test_ctrl_c_while_computing_cancels_and_the_process_stays_usable(
 
 
 def test_ctrl_c_in_the_progress_callback_cancels(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     calls: list[tuple[int, int]] = []
 
     def progress(done: int, total: int) -> None:
@@ -134,7 +134,7 @@ def test_ctrl_c_in_the_progress_callback_cancels(store: Path) -> None:
 
 
 def test_an_exception_from_the_callback_cancels_and_is_raised(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
 
     def progress(done: int, total: int) -> None:
         raise ValueError(f"stop at {done} of {total}")
@@ -145,7 +145,7 @@ def test_an_exception_from_the_callback_cancels_and_is_raised(store: Path) -> No
 
 
 def test_other_python_threads_run_while_the_plan_computes(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     counter = [0]
     stop = threading.Event()
 
@@ -180,7 +180,7 @@ def test_progress_counts_every_cell_once_per_pass(store: Path) -> None:
     def progress(done: int, total: int) -> None:
         calls.append((done, total))
 
-    assert _kyto.scan(store)._execute(threads=4, progress=progress) == N_CELLS
+    assert _cytoplex.scan(store)._execute(threads=4, progress=progress) == N_CELLS
     assert len(calls) >= 2
     dones = [done for done, _ in calls]
     assert dones == sorted(set(dones)), "progress only moves forward, once per change"
@@ -190,27 +190,27 @@ def test_progress_counts_every_cell_once_per_pass(store: Path) -> None:
 
 
 def test_execute_without_progress_and_on_any_threads(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     assert atlas._execute() == N_CELLS
     assert atlas._execute(threads=3, progress=None) == N_CELLS
 
 
 def test_arguments_and_unsupported_plans_are_coded(store: Path, tmp_path: Path) -> None:
-    atlas = _kyto.scan(store)
-    with pytest.raises(kyto.PlanError) as raised:
+    atlas = _cytoplex.scan(store)
+    with pytest.raises(cytoplex.PlanError) as raised:
         atlas._execute(threads=0)
-    assert raised.value.code == "KY-E215"
+    assert raised.value.code == "CP-E215"
     assert "threads" in str(raised.value)
-    with pytest.raises(kyto.PlanError) as raised:
+    with pytest.raises(cytoplex.PlanError) as raised:
         atlas._execute(progress=3)  # pyright: ignore[reportArgumentType]
-    assert raised.value.code == "KY-E215"
+    assert raised.value.code == "CP-E215"
     assert "not callable" in str(raised.value)
     # A gene filter runs since task 5.8 (every cell streams, over one gene).
     filtered = atlas.filter(gene_column("gene_id") == "g1")
     assert filtered._execute(threads=1) == N_CELLS
     # A sink writes its target since task 5.9 (built from plan JSON: Python has no sink
     # method yet), never over an existing one.
-    target = tmp_path / "out.kyto"
+    target = tmp_path / "out.cpx"
     plan = json.loads(filtered.to_json())
     plan["nodes"].append(
         {
@@ -219,12 +219,12 @@ def test_arguments_and_unsupported_plans_are_coded(store: Path, tmp_path: Path) 
             "step": {"method": "sink_zarr", "path": str(target)},
         }
     )
-    sink = kyto.from_json(json.dumps(plan))
+    sink = cytoplex.from_json(json.dumps(plan))
     assert sink._execute(threads=1) == N_CELLS
     assert json.loads((target / "schema.json").read_text())["n_genes"] == 1
-    with pytest.raises(kyto.KytoError) as raised:
+    with pytest.raises(cytoplex.CytoplexError) as raised:
         sink._execute(threads=1)
-    assert raised.value.code == "KY-E118"
+    assert raised.value.code == "CP-E118"
 
 
 def test_docstring_example_runs(tmp_path: Path) -> None:
@@ -239,13 +239,13 @@ def test_docstring_example_runs(tmp_path: Path) -> None:
             b"G1\tA\tGene Expression\nG2\tB\tGene Expression\nG3\tC\tGene Expression\n"
         )
     )
-    small = tmp_path / "small.kyto"
-    kyto.convert(source, small, layer="counts")
-    docstring = _kyto.Atlas._execute.__doc__
+    small = tmp_path / "small.cpx"
+    cytoplex.convert(source, small, layer="counts")
+    docstring = _cytoplex.Atlas._execute.__doc__
     assert docstring is not None
     parser = doctest.DocTestParser()
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
-    globs = {"scan": _kyto.scan, "store": small}
+    globs = {"scan": _cytoplex.scan, "store": small}
     runner.run(parser.get_doctest(docstring, globs, "Atlas._execute", None, 0))
     assert runner.failures == 0
     assert runner.tries == 3

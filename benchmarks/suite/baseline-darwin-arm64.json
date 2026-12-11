@@ -23,7 +23,7 @@
   ],
   "repeats": 3,
   "tools": [
-   "kyto",
+   "cytoplex",
    "scanpy",
    "rapids"
   ]
@@ -38,7 +38,7 @@
    "convert_seconds": 0.686,
    "threads": {
     "1": {
-     "kyto": {
+     "cytoplex": {
       "seconds": {
        "qc_filter": 0.471,
        "normalize_log1p": -0.115,
@@ -104,7 +104,7 @@
      }
     },
     "4": {
-     "kyto": {
+     "cytoplex": {
       "seconds": {
        "qc_filter": 0.312,
        "normalize_log1p": 0.064,
@@ -180,7 +180,7 @@
    "convert_seconds": 0.329,
    "threads": {
     "1": {
-     "kyto": {
+     "cytoplex": {
       "seconds": {
        "qc_filter": 0.221,
        "normalize_log1p": 0.051,
@@ -246,7 +246,7 @@
      }
     },
     "4": {
-     "kyto": {
+     "cytoplex": {
       "seconds": {
        "qc_filter": 0.098,
        "normalize_log1p": 0.023,

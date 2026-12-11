@@ -1,4 +1,4 @@
-"""Task 7.6: the ``_kyto.pyi`` stub matches what the extension exposes at run time.
+"""Task 7.6: the ``_cytoplex.pyi`` stub matches what the extension exposes at run time.
 
 ``scripts/stubs.py --check`` (the gate) proves the stub is what the bindings generate;
 this test proves the generated and hand-written parts describe the built extension:
@@ -14,9 +14,11 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from kyto import _kyto
+from cytoplex import _cytoplex
 
-_STUB = ast.parse(Path(_kyto.__file__).with_name("_kyto.pyi").read_text("utf-8"))
+_STUB = ast.parse(
+    Path(_cytoplex.__file__).with_name("_cytoplex.pyi").read_text("utf-8")
+)
 
 # Names the stub declares for type checkers only: none exists at run time (the dicts
 # methods return, and the DLPack protocol `with_embedding` reads, task 6.11).
@@ -92,12 +94,12 @@ def _callables() -> Iterator[tuple[str, object, list[ast.FunctionDef]]]:
     """Each runtime function and method with a stub ``def``, and its stub defs."""
     functions = _functions(_STUB.body)
     for name, defs in functions.items():
-        if hasattr(_kyto, name):
-            yield name, getattr(_kyto, name), defs
+        if hasattr(_cytoplex, name):
+            yield name, getattr(_cytoplex, name), defs
     for class_name, node in _stub_classes().items():
         if _is_type_only(node):
             continue
-        cls = getattr(_kyto, class_name)
+        cls = getattr(_cytoplex, class_name)
         for name, defs in _functions(node.body).items():
             if name in _STUB_ONLY_MEMBERS:
                 continue
@@ -108,7 +110,7 @@ _CALLABLES = sorted(_callables(), key=lambda item: item[0])
 
 
 def test_public_names_match() -> None:
-    runtime = {name for name in dir(_kyto) if not name.startswith("_")}
+    runtime = {name for name in dir(_cytoplex) if not name.startswith("_")}
     stub = {
         name
         for name, node in _stub_classes().items()
@@ -126,7 +128,7 @@ def test_public_names_match() -> None:
     ),
 )
 def test_class_members_match(name: str) -> None:
-    cls = getattr(_kyto, name)
+    cls = getattr(_cytoplex, name)
     assert (
         _members(_stub_classes()[name]) - _STUB_ONLY_MEMBERS
         == _runtime_members(cls) - _RUNTIME_ONLY_MEMBERS
@@ -236,7 +238,7 @@ def test_docstrings_match(
     documented = [doc for node in defs if (doc := ast.get_docstring(node))]
     assert documented, f"{name} has no stub docstring"
     if _is_slot(function):
-        pytest.skip(f"{name}: a slot keeps Python's docstring, the stub has kyto's")
+        pytest.skip(f"{name}: a slot keeps Python's docstring, the stub has cytoplex's")
     assert documented[0] == inspect.cleandoc(getattr(function, "__doc__", None) or "")
 
 
@@ -249,7 +251,7 @@ def test_docstrings_match(
     ),
 )
 def test_class_docstrings_match(name: str) -> None:
-    runtime = inspect.cleandoc(getattr(_kyto, name).__doc__ or "")
+    runtime = inspect.cleandoc(getattr(_cytoplex, name).__doc__ or "")
     assert ast.get_docstring(_stub_classes()[name]) == runtime
 
 
@@ -270,7 +272,7 @@ def test_final_and_properties_match(name: str) -> None:
     """``@final`` where the run time refuses subclasses, ``@property`` exactly on the
     run time's attributes (a getter), so ``atlas.cells()`` cannot type-check."""
     node = _stub_classes()[name]
-    cls: type = getattr(_kyto, name)
+    cls: type = getattr(_cytoplex, name)
     decorators = {ast.unparse(decorator) for decorator in node.decorator_list}
     final = bool(decorators & {"final", "typing.final"})
     assert final == (not cls.__flags__ & _SUBCLASSABLE), name

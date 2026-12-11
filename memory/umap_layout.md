@@ -1,7 +1,7 @@
 # UMAP layout: what umap-learn really runs under scanpy (task 6.9)
 
 **Works:** scanpy's `tl.umap` calls `simplicial_set_embedding` with `parallel=False`, so
-umap-learn's SGD is sequential: kyto's sequential SGD is the same algorithm, not a
+umap-learn's SGD is sequential: cytoplex's sequential SGD is the same algorithm, not a
 compromise for R11. Its layout is checked by trustworthiness (scikit-learn's, against
 `X_pca`, at 5 and 15 neighbours) inside umap-learn's own range over 5 seeds; layouts
 are never compared point by point (umap's seeds differ that much from each other).

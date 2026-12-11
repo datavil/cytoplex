@@ -1,6 +1,6 @@
 # The plan JSON Schema is checked, not trusted (task 8.4)
 
-**Works:** the published schema (`crates/kyto-plan/src/plan_json.schema.json`) is also
+**Works:** the published schema (`crates/cytoplex-plan/src/plan_json.schema.json`) is also
 the runtime shape check of `validate_plan` (`jsonschema` crate, no default features), so
 it cannot silently drift from what the validator enforces. Its drift from what `to_json`
 writes is caught because 4.3's corpus and random chains (`tests/it/plan_json.rs`
@@ -14,7 +14,7 @@ text serde reads. So `Option` keys are not `required` (serde reads them missing 
 modalities, but only on the scan, which replays first). A stricter check on a later
 node (an empty expression list was one) hides an earlier step's replay error, so the
 first code differs from `from_json`'s. Known gaps: serde reads a JSON array in place of
-an object (`["kyto-plan", 1, [...]]`) and an internally tagged variant by number
+an object (`["cytoplex-plan", 1, [...]]`) and an internally tagged variant by number
 (`{"op": 0}` is `column`); the schema refuses both, `to_json` writes neither.
 `anyOf` puts the error on the parent and dumps the whole value in the message: use
 `type: [..., "null"]` with `items` instead.

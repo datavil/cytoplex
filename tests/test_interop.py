@@ -1,6 +1,6 @@
 """Task 6.11: interop hooks, out through NumPy and DLPack, back with ``with_embedding``.
 
-Done when: a notebook example runs scvi on a kyto atlas and stores the latent space
+Done when: a notebook example runs scvi on a cytoplex atlas and stores the latent space
 back (``docs/tutorials/interop.py``, run here as a script).
 
 Round trips, always run: an embedding or a dense matrix exported through NumPy or
@@ -9,9 +9,9 @@ DLPack and handed back with ``with_embedding`` reads back bit for bit (``float32
 values are copied once; after a cell filter the rows are those of the kept cells.
 
 Parity, with the ``interop`` dependency group (scvi-tools, harmonypy) and scanpy:
-scvi-tools trained on kyto's export equals scvi-tools trained on scanpy's AnnData of
-the same cells and genes, bit for bit; Harmony on kyto's PCA is compared with Harmony
-on scanpy's PCA (tolerances ``interop.*``: kyto's PCA differs from scanpy's in the
+scvi-tools trained on cytoplex's export equals scvi-tools trained on scanpy's AnnData of
+the same cells and genes, bit for bit; Harmony on cytoplex's PCA is compared with Harmony
+on scanpy's PCA (tolerances ``interop.*``: cytoplex's PCA differs from scanpy's in the
 trailing components, and Harmony carries that through). Those tests skip, visibly,
 without the group (``uv sync --group interop``).
 """
@@ -26,12 +26,12 @@ import tarfile
 from pathlib import Path
 from typing import Any, cast
 
-import kyto
+import cytoplex
 import numpy as np
 import pytest
+from cytoplex import _cytoplex, cell_column, gene_column, qc
+from cytoplex.errors import ExpressionError, PlanError
 from fixtures.pbmc import fetch_pbmc3k
-from kyto import _kyto, cell_column, gene_column, qc
-from kyto.errors import ExpressionError, PlanError
 from numpy.typing import NDArray
 from parity import tolerance
 
@@ -63,14 +63,14 @@ def store(tmp_path: Path) -> Path:
     (source / "genes.tsv").write_text(
         "".join(f"ENSG{gene:02d}\tG{gene}\n" for gene in range(N_GENES))
     )
-    path = tmp_path / "atlas.kyto"
-    kyto.convert(source, path, layer="counts")
+    path = tmp_path / "atlas.cpx"
+    cytoplex.convert(source, path, layer="counts")
     return path
 
 
-def _pca(store: Path) -> _kyto.Atlas:
+def _pca(store: Path) -> _cytoplex.Atlas:
     return (
-        kyto.scan(store)
+        cytoplex.scan(store)
         .normalize_total(1e4, layer="counts")
         .log1p()
         .pca(n_components=4, seed=0)
@@ -115,11 +115,13 @@ def test_numpy_round_trip_is_bit_for_bit(store: Path) -> None:
     # float64, in Fortran order and as a strided view: rows and columns as indexed.
     awkward = _awkward_float64(N_CELLS, 6)
     for values in (awkward, np.asfortranarray(awkward), awkward[:, ::2]):
-        read = kyto.scan(store).with_embedding("X_given", values)
+        read = cytoplex.scan(store).with_embedding("X_given", values)
         assert _same_bits(
             read.embedding("X_given").to_numpy(), np.ascontiguousarray(values)
         )
-    schema = kyto.scan(store).with_embedding("X_given", awkward).embedding("X_given")
+    schema = (
+        cytoplex.scan(store).with_embedding("X_given", awkward).embedding("X_given")
+    )
     assert schema.schema()["dtype"] == "float64"
     assert schema.schema()["width"] == 6
 
@@ -156,16 +158,16 @@ def test_torch_round_trip_is_bit_for_bit(store: Path) -> None:
     assert _same_bits(back.embedding("X_torch").to_numpy(), tensor.numpy())
     # A transposed (non-contiguous) tensor and a float64 one.
     double = torch.from_numpy(_awkward_float64(6, N_CELLS)).T
-    read = kyto.scan(store).with_embedding("X_double", double)
+    read = cytoplex.scan(store).with_embedding("X_double", double)
     assert _same_bits(
         read.embedding("X_double").to_numpy(), double.contiguous().numpy()
     )
-    with pytest.raises(PlanError, match="KY-E215.*not float32 or float64"):
-        kyto.scan(store).with_embedding("X_half", tensor.to(torch.float16))
+    with pytest.raises(PlanError, match="CP-E215.*not float32 or float64"):
+        cytoplex.scan(store).with_embedding("X_half", tensor.to(torch.float16))
 
 
 def test_a_dense_matrix_export_comes_back_as_an_embedding(store: Path) -> None:
-    log1p = kyto.scan(store).normalize_total(1e4, layer="counts").log1p()
+    log1p = cytoplex.scan(store).normalize_total(1e4, layer="counts").log1p()
     dense = log1p.layer("log1p").to_dense(max_bytes=1 << 20)
     back = log1p.with_embedding("X_dense", dense)
     assert _same_bits(back.embedding("X_dense").to_numpy(), dense)
@@ -173,7 +175,7 @@ def test_a_dense_matrix_export_comes_back_as_an_embedding(store: Path) -> None:
 
 def test_values_are_copied_once(store: Path) -> None:
     values = np.ones((N_CELLS, 3), np.float32)
-    atlas = kyto.scan(store).with_embedding("X_given", values)
+    atlas = cytoplex.scan(store).with_embedding("X_given", values)
     values[:] = 7.0
     assert (atlas.embedding("X_given").to_numpy() == 1.0).all()
     exported = atlas.embedding("X_given").to_numpy()
@@ -191,12 +193,12 @@ def test_later_steps_sinks_and_plan_json_carry_it(store: Path, tmp_path: Path) -
         right = computed.graph(name).to_scipy()
         assert (left - right).count_nonzero() == 0
         assert (left.indices == right.indices).all()
-    given = kyto.scan(store).with_embedding("X_given", _awkward_float64(N_CELLS, 3))
+    given = cytoplex.scan(store).with_embedding("X_given", _awkward_float64(N_CELLS, 3))
     expected = given.embedding("X_given").to_numpy()
-    given.sink_zarr(tmp_path / "out.kyto")
-    stored = kyto.scan(tmp_path / "out.kyto").embedding("X_given").to_numpy()
+    given.sink_zarr(tmp_path / "out.cpx")
+    stored = cytoplex.scan(tmp_path / "out.cpx").embedding("X_given").to_numpy()
     assert _same_bits(stored, expected)
-    replayed = kyto.from_json(given.to_json())
+    replayed = cytoplex.from_json(given.to_json())
     assert replayed.to_json() == given.to_json()
     assert _same_bits(replayed.embedding("X_given").to_numpy(), expected)
     pytest.importorskip("anndata", reason="anndata is not installed on this platform")
@@ -206,12 +208,12 @@ def test_later_steps_sinks_and_plan_json_carry_it(store: Path, tmp_path: Path) -
 
 def test_after_a_cell_filter_rows_are_the_kept_cells(store: Path) -> None:
     first_half = cell_column("cell_id") < "C20"
-    kept = kyto.scan(store).filter(first_half)
+    kept = cytoplex.scan(store).filter(first_half)
     values = np.arange(20 * 2, dtype=np.float32).reshape(20, 2)
     atlas = kept.with_embedding("X_given", values)
     assert _same_bits(atlas.embedding("X_given").to_numpy(), values)
     # A filter after it keeps the rows of the cells it keeps.
-    later = kyto.scan(store).with_embedding(
+    later = cytoplex.scan(store).with_embedding(
         "X_given", np.arange(N_CELLS, dtype=np.float32).reshape(N_CELLS, 1)
     )
     rows = later.filter(first_half).embedding("X_given").to_numpy()
@@ -220,7 +222,7 @@ def test_after_a_cell_filter_rows_are_the_kept_cells(store: Path) -> None:
     wrong = kept.with_embedding("X_given", np.zeros((N_CELLS, 2), np.float32))
     with pytest.raises(PlanError) as raised:
         wrong.embedding("X_given").to_numpy()
-    assert raised.value.code == "KY-E215"
+    assert raised.value.code == "CP-E215"
     assert "20 cells reach the step when the plan runs" in str(raised.value)
 
 
@@ -247,32 +249,32 @@ def test_refuses_what_it_cannot_hold(
     store: Path, values: Any, error: type[Exception], part: str
 ) -> None:
     with pytest.raises(error) as raised:
-        kyto.scan(store).with_embedding("X_given", values)
-    assert getattr(raised.value, "code", None) in {"KY-E215", "KY-E205"}
+        cytoplex.scan(store).with_embedding("X_given", values)
+    assert getattr(raised.value, "code", None) in {"CP-E215", "CP-E205"}
     assert part in str(raised.value)
 
 
 def test_refuses_bad_names(store: Path) -> None:
     values = np.zeros((N_CELLS, 2), np.float32)
     for name in ("a/b", ""):
-        with pytest.raises(PlanError, match="KY-E215"):
-            kyto.scan(store).with_embedding(name, values)
-    with pytest.raises(PlanError, match="KY-E215.*gene embedding"):
+        with pytest.raises(PlanError, match="CP-E215"):
+            cytoplex.scan(store).with_embedding(name, values)
+    with pytest.raises(PlanError, match="CP-E215.*gene embedding"):
         _pca(store).with_embedding("X_pca_loadings", values)
 
 
 def test_masked_swapped_and_unaligned_arrays(store: Path) -> None:
     values = np.arange(2 * N_CELLS, dtype=np.float32).reshape(N_CELLS, 2)
-    with pytest.raises(PlanError, match="KY-E215.*mask would be ignored"):
-        kyto.scan(store).with_embedding("X", np.ma.masked_array(values))
-    with pytest.raises(PlanError, match="KY-E215.*other byte order"):
-        kyto.scan(store).with_embedding("X", values.astype(">f4"))
+    with pytest.raises(PlanError, match="CP-E215.*mask would be ignored"):
+        cytoplex.scan(store).with_embedding("X", np.ma.masked_array(values))
+    with pytest.raises(PlanError, match="CP-E215.*other byte order"):
+        cytoplex.scan(store).with_embedding("X", values.astype(">f4"))
     # An unaligned view is read through an aligned copy, values unchanged.
     buffer = np.zeros(values.nbytes + 1, np.uint8)
     unaligned = buffer[1:].view(np.float32).reshape(N_CELLS, 2)
     unaligned[:] = values
     assert not unaligned.flags.aligned
-    read = kyto.scan(store).with_embedding("X", unaligned)
+    read = cytoplex.scan(store).with_embedding("X", unaligned)
     assert _same_bits(read.embedding("X").to_numpy(), values)
 
 
@@ -310,7 +312,7 @@ def test_notebook_runs_scvi_and_stores_the_latent_space_back(
         check=False,
     )
     assert completed.returncode == 0, completed.stderr[-4000:]
-    stored = kyto.scan(output / "pbmc3k_integrated.kyto")
+    stored = cytoplex.scan(output / "pbmc3k_integrated.cpx")
     latent = stored.embedding("X_scVI").to_numpy()
     assert latent.shape == (2700, 10)
     assert latent.dtype == np.float32
@@ -324,16 +326,16 @@ def test_notebook_runs_scvi_and_stores_the_latent_space_back(
 
 @pytest.fixture(scope="module")
 def pbmc3k_pair(pbmc3k_folder: Path, tmp_path_factory: pytest.TempPathFactory) -> Any:
-    """kyto's plan of pbmc3k's 1200 ``seurat_v3`` genes, and scanpy's AnnData of them."""
+    """cytoplex's plan of pbmc3k's 1200 ``seurat_v3`` genes, and scanpy's AnnData of them."""
     _interop()
     sc = pytest.importorskip("scanpy", reason="scanpy is not installed")
     from fixtures.interop import to_anndata
     from fixtures.pbmc import load_pbmc3k
 
-    path = tmp_path_factory.mktemp("pbmc3k_store") / "pbmc3k.kyto"
-    kyto.convert(pbmc3k_folder, path, layer="counts")
+    path = tmp_path_factory.mktemp("pbmc3k_store") / "pbmc3k.cpx"
+    cytoplex.convert(pbmc3k_folder, path, layer="counts")
     variable = (
-        kyto.scan(path)
+        cytoplex.scan(path)
         .with_default_layer("counts")
         .filter(qc.genes_detected() >= 200)
         .filter(qc.cells_detected() >= 3)
@@ -356,7 +358,9 @@ def _scvi_latent(scvi: Any, adata: Any) -> NDArray[np.float32]:
     return model.get_latent_representation()
 
 
-def test_scvi_on_kytos_export_equals_scvi_on_scanpys_anndata(pbmc3k_pair: Any) -> None:
+def test_scvi_on_cytoplexs_export_equals_scvi_on_scanpys_anndata(
+    pbmc3k_pair: Any,
+) -> None:
     scvi, _ = _interop()
     variable, reference, _ = pbmc3k_pair
     exported = variable.to_anndata()
@@ -380,7 +384,7 @@ def _harmony(harmonypy: Any, components: NDArray[Any], batch: NDArray[Any]) -> A
     return corrected if corrected.shape == components.shape else corrected.T
 
 
-def test_harmony_on_kytos_pca_against_harmony_on_scanpys(pbmc3k_pair: Any) -> None:
+def test_harmony_on_cytoplexs_pca_against_harmony_on_scanpys(pbmc3k_pair: Any) -> None:
     _, harmonypy = _interop()
     variable, reference, sc = pbmc3k_pair
     from sklearn.neighbors import NearestNeighbors

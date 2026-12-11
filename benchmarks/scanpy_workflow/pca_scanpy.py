@@ -3,7 +3,7 @@
 Runs ``run_scanpy.py``'s steps up to the HVG subset (not timed), then
 ``sc.pp.pca(n_comps=50, random_state=0)`` ``--repeats`` times on a copy, at each
 ``--threads`` (BLAS and OpenMP pools capped by threadpoolctl), and prints the median
-seconds. With ``--kyto WORK/kyto_pca.npy`` it compares kyto's embedding: per leading
+seconds. With ``--cytoplex WORK/cytoplex_pca.npy`` it compares cytoplex's embedding: per leading
 component, the largest relative difference of the column (signs follow ``svd_flip`` in
 both), and the largest principal angle over the first 10 components.
 """
@@ -53,12 +53,12 @@ def hvg_matrix(input_path: str) -> Any:
 
 
 def main() -> None:
-    """Time the PCA, then compare with kyto's embedding if given."""
+    """Time the PCA, then compare with cytoplex's embedding if given."""
     parser = argparse.ArgumentParser()
     parser.add_argument("input", help="counts as .h5ad (make_data.py)")
     parser.add_argument("--threads", default="1,4,10")
     parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--kyto", help="kyto's embedding (.npy, pca_timing.py)")
+    parser.add_argument("--cytoplex", help="cytoplex's embedding (.npy, pca_timing.py)")
     arguments = parser.parse_args()
     matrix = hvg_matrix(arguments.input)
     print(
@@ -89,17 +89,17 @@ def main() -> None:
             ),
             flush=True,
         )
-    if arguments.kyto:
-        kyto = np.load(arguments.kyto).astype(np.float64)
+    if arguments.cpx:
+        cytoplex = np.load(arguments.cpx).astype(np.float64)
         scanpy = np.asarray(embedding, dtype=np.float64)
         columns = [
             float(
-                np.max(np.abs(kyto[:, column] - scanpy[:, column]))
+                np.max(np.abs(cytoplex[:, column] - scanpy[:, column]))
                 / np.max(np.abs(scanpy[:, column]))
             )
             for column in range(10)
         ]
-        left, _ = np.linalg.qr(kyto[:, :10])
+        left, _ = np.linalg.qr(cytoplex[:, :10])
         right, _ = np.linalg.qr(scanpy[:, :10])
         cosines = np.linalg.svd(left.T @ right, compute_uv=False)
         angle = float(np.arccos(np.clip(cosines.min(), -1.0, 1.0)))

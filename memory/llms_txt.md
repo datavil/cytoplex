@@ -3,8 +3,8 @@
 **Works:** `llms.txt` (signature, summary, example per public item) and `llms-full.txt`
 (whole docstrings) are generated, never edited: `uv run python scripts/llms_txt.py`
 (the gate runs it with `--check`). It reads only sources, by `ast`: the `__all__` of
-`kyto`, `kyto.qc`, `kyto.dtypes` followed through imports to the defining module
-(`_kyto.pyi` for the extension), and every public non-TypedDict class of `_kyto.pyi`
+`cytoplex`, `cytoplex.qc`, `cytoplex.dtypes` followed through imports to the defining module
+(`_cytoplex.pyi` for the extension), and every public non-TypedDict class of `_cytoplex.pyi`
 with its public methods and properties. `tests/test_llms_txt.py` holds it to the built
 package: the runtime surface equals the `### name` headings, every entry has an
 example (only `Modality`'s three methods may lack one), and every example runs as a
@@ -22,7 +22,7 @@ llms.txt, so a stale stub makes llms.txt stale too.
   `#[doc = concat!(" >>> ", $column, ...)]`. PyO3 strips one leading space from literal
   doc lines (`///` and `#[doc = "..."]`) but not from `concat!` ones, so every line of
   such an example, outputs too, must be a `concat!` (or doctest sees inconsistent
-  indentation). The hand-written copy in `crates/kyto-py/stubs/expressions.pyi` keeps
+  indentation). The hand-written copy in `crates/cytoplex-py/stubs/expressions.pyi` keeps
   the extra space (indent 9, not 8) so `test_stubs.py` sees the same docstring.
 - `ast.unparse(arguments)` writes `layer: str | None=None`; the script renders
   parameters itself (`name: type = default`).

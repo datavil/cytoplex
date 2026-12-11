@@ -1,7 +1,7 @@
 """Task 7.8: plotting through cellestial.
 
 Done when: the documented examples run in the doctests and produce each plot from a
-kyto result. ``docs/plotting.md`` (one example per plot of scanpy's clustering
+cytoplex result. ``docs/plotting.md`` (one example per plot of scanpy's clustering
 tutorial) runs here as a doctest on two halves of the pbmc3k fixture, and every plot it
 makes is built (ggrust's ``build``: scales trained, layer data computed; no pixels
 compared). Also ``Atlas.to_anndata``, the hand-off cellestial reads: scanpy's names
@@ -18,10 +18,10 @@ import warnings
 from pathlib import Path
 from typing import Any
 
-import kyto
+import cytoplex
 import numpy as np
 import pytest
-from kyto import _kyto
+from cytoplex import _cytoplex
 
 # anndata, pandas, cellestial and ggrust ship without complete type information.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
@@ -59,8 +59,8 @@ def _store(
         for index, symbol in enumerate(symbols)
     )
     (source / "features.tsv.gz").write_bytes(gzip.compress(rows))
-    store = folder / "pbmc.kyto"
-    kyto.convert(source, store, layer="counts")
+    store = folder / "pbmc.cpx"
+    cytoplex.convert(source, store, layer="counts")
     return store
 
 
@@ -81,9 +81,9 @@ def _built(plot: Any) -> list[dict[str, Any]]:
 
 def test_to_anndata_hands_over_the_plan_output(store: Path) -> None:
     atlas = (
-        kyto.scan(store)
+        cytoplex.scan(store)
         .with_default_layer("counts")
-        .with_cells(n_counts=kyto.qc.total_counts())
+        .with_cells(n_counts=cytoplex.qc.total_counts())
         .normalize_total(into="normalized")
     )
     adata = atlas.to_anndata(threads=1)
@@ -105,7 +105,7 @@ def test_to_anndata_hands_over_the_plan_output(store: Path) -> None:
 
 def test_cell_embeddings_take_scanpy_obsm_keys(store: Path) -> None:
     atlas = (
-        kyto.scan(store)
+        cytoplex.scan(store)
         .with_default_layer("counts")
         .pca(into="pca", n_components=1, seed=0)
         .pca(into="X_other", n_components=1, seed=0)
@@ -121,26 +121,26 @@ def test_cell_embeddings_take_scanpy_obsm_keys(store: Path) -> None:
 
 def test_two_embeddings_with_one_obsm_key_are_ky_e103(store: Path) -> None:
     atlas = (
-        kyto.scan(store)
+        cytoplex.scan(store)
         .with_default_layer("counts")
         .pca(into="pca", n_components=1, seed=0)
         .pca(into="X_pca", n_components=1, seed=0)
     )
-    with pytest.raises(kyto.StoreInputError) as raised:
+    with pytest.raises(cytoplex.StoreInputError) as raised:
         atlas.to_anndata(progress=lambda done, total: pytest.fail("ran"))
-    assert raised.value.code == "KY-E103"
+    assert raised.value.code == "CP-E103"
     assert "'pca'" in str(raised.value) and "'X_pca'" in str(raised.value)
 
 
 def test_var_names_by_symbol_are_unique_and_keep_gene_ids(tmp_path: Path) -> None:
     store = _store(tmp_path, (b"CD3E", b"CD3E", b"MS4A1"))
-    adata = kyto.scan(store).to_anndata(var_names="symbol")
+    adata = cytoplex.scan(store).to_anndata(var_names="symbol")
     assert list(adata.var_names) == ["CD3E", "CD3E-1", "MS4A1"]
     assert adata.var.index.name is None
     assert list(adata.var.columns[:2]) == ["gene_id", "symbol"]
     assert list(adata.var["gene_id"]) == ["ENSG01", "ENSG02", "ENSG03"]
     # The ID column itself changes nothing.
-    by_id = kyto.scan(store).to_anndata(var_names="gene_id")
+    by_id = cytoplex.scan(store).to_anndata(var_names="gene_id")
     assert list(by_id.var_names) == ["ENSG01", "ENSG02", "ENSG03"]
     assert "gene_id" not in by_id.var.columns
 
@@ -151,7 +151,7 @@ def test_suffixes_skip_names_genes_already_have(tmp_path: Path) -> None:
     store = _store(tmp_path, (b"A", b"A", b"A-1"))
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
-        adata = kyto.scan(store).to_anndata(var_names="symbol")
+        adata = cytoplex.scan(store).to_anndata(var_names="symbol")
     assert list(adata.var_names) == ["A", "A-2", "A-1"]
 
 
@@ -166,8 +166,8 @@ def test_a_gene_without_a_symbol_keeps_its_id(tmp_path: Path) -> None:
         var=var,
     )
     source.write_h5ad(tmp_path / "source.h5ad")
-    kyto.convert(tmp_path / "source.h5ad", tmp_path / "x.kyto", layer="counts")
-    adata = kyto.scan(tmp_path / "x.kyto").to_anndata(var_names="symbol")
+    cytoplex.convert(tmp_path / "source.h5ad", tmp_path / "x.cpx", layer="counts")
+    adata = cytoplex.scan(tmp_path / "x.cpx").to_anndata(var_names="symbol")
     assert list(adata.var_names) == ["CD3E", "ENSG02", "CD4"]
 
 
@@ -181,26 +181,28 @@ def test_a_gene_without_a_symbol_keeps_its_id(tmp_path: Path) -> None:
 def test_var_names_not_a_text_gene_column_is_ky_e215(
     store: Path, column: str, problem: str
 ) -> None:
-    atlas = kyto.scan(store).with_genes(is_cd3e=kyto.gene_column("symbol") == "CD3E")
-    with pytest.raises(kyto.PlanError) as raised:
+    atlas = cytoplex.scan(store).with_genes(
+        is_cd3e=cytoplex.gene_column("symbol") == "CD3E"
+    )
+    with pytest.raises(cytoplex.PlanError) as raised:
         atlas.to_anndata(var_names=column)
-    assert raised.value.code == "KY-E215"
+    assert raised.value.code == "CP-E215"
     assert problem in str(raised.value)
     assert "'gene_id', 'symbol'" in str(raised.value)
 
 
 def test_errors_leave_no_temporary_file(store: Path) -> None:
-    before = set(Path(tempfile.gettempdir()).glob("kyto-anndata-*"))
+    before = set(Path(tempfile.gettempdir()).glob("cytoplex-anndata-*"))
     # A cell that does not exist is found only when the plan runs.
-    atlas = kyto.scan(store).take_cells(["AAAC-1", "missing"])
-    with pytest.raises(kyto.ResolutionError):
+    atlas = cytoplex.scan(store).take_cells(["AAAC-1", "missing"])
+    with pytest.raises(cytoplex.ResolutionError):
         atlas.to_anndata()
-    kyto.scan(store).to_anndata()
-    assert set(Path(tempfile.gettempdir()).glob("kyto-anndata-*")) == before
+    cytoplex.scan(store).to_anndata()
+    assert set(Path(tempfile.gettempdir()).glob("cytoplex-anndata-*")) == before
 
 
 def _stub_docstring() -> str | None:
-    stub = Path(_kyto.__file__).with_name("_kyto.pyi")
+    stub = Path(_cytoplex.__file__).with_name("_cytoplex.pyi")
     tree = ast.parse(stub.read_text(encoding="utf-8"))
     atlas = next(
         node
@@ -219,14 +221,14 @@ def _stub_docstring() -> str | None:
 
 @pytest.mark.parametrize("source", ["runtime", "stub"])
 def test_docstring_examples_run(tmp_path: Path, source: str) -> None:
-    runtime = _kyto.Atlas.to_anndata.__doc__
+    runtime = _cytoplex.Atlas.to_anndata.__doc__
     stub = _stub_docstring()
     assert runtime is not None and stub is not None
     assert stub == runtime.strip()
     docstring = runtime if source == "runtime" else stub
     parser = doctest.DocTestParser()
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
-    globs: dict[str, object] = {"scan": _kyto.scan, "store": _store(tmp_path)}
+    globs: dict[str, object] = {"scan": _cytoplex.scan, "store": _store(tmp_path)}
     runner.run(parser.get_doctest(docstring, globs, "Atlas.to_anndata", None, 0))
     assert runner.tries > 0
     assert runner.failures == 0
@@ -235,7 +237,7 @@ def test_docstring_examples_run(tmp_path: Path, source: str) -> None:
 # docs/plotting.md
 
 
-def test_documented_plots_build_from_a_kyto_result(
+def test_documented_plots_build_from_a_cytoplex_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from fixtures.interop import to_anndata
@@ -246,8 +248,8 @@ def test_documented_plots_build_from_a_kyto_result(
     half = pbmc.n_obs // 2
     for name, cells in (("s1d1", slice(0, half)), ("s1d3", slice(half, None))):
         pbmc[cells].copy().write_h5ad(tmp_path / f"{name}.h5ad")
-        kyto.convert(
-            tmp_path / f"{name}.h5ad", tmp_path / f"{name}.kyto", layer="counts"
+        cytoplex.convert(
+            tmp_path / f"{name}.h5ad", tmp_path / f"{name}.cpx", layer="counts"
         )
     monkeypatch.chdir(tmp_path)
 

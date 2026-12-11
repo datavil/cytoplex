@@ -1,8 +1,8 @@
-"""Generate and check kyto's error code from errors.toml (task 8.1, R10).
+"""Generate and check cytoplex's error code from errors.toml (task 8.1, R10).
 
 Does: read and validate `errors.toml`, write the Rust enum
-(`crates/kyto-error/src/registry.rs`) and the Python classes
-(`python/kyto/errors.py`, `python/kyto/errors.pyi`) and the docs site's error page
+(`crates/cytoplex-error/src/registry.rs`) and the Python classes
+(`python/cytoplex/errors.py`, `python/cytoplex/errors.pyi`) and the docs site's error page
 (`docs/errors.md`, task 10.5) from it. With `--check` it writes
 nothing and fails if a generated file differs from what it would write, or if any
 Rust or Python source raises an error that is not registered (see `scan_rust` and
@@ -34,9 +34,9 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY_FILE = ROOT / "errors.toml"
-RUST_FILE = ROOT / "crates" / "kyto-error" / "src" / "registry.rs"
-PYTHON_FILE = ROOT / "python" / "kyto" / "errors.py"
-STUB_FILE = ROOT / "python" / "kyto" / "errors.pyi"
+RUST_FILE = ROOT / "crates" / "cytoplex-error" / "src" / "registry.rs"
+PYTHON_FILE = ROOT / "python" / "cytoplex" / "errors.py"
+STUB_FILE = ROOT / "python" / "cytoplex" / "errors.pyi"
 DOCS_FILE = ROOT / "docs" / "errors.md"
 
 FieldType = Literal["str", "int", "list[str]", "suggestions"]
@@ -69,8 +69,8 @@ RESERVED_FIELDS = frozenset(
     | set(keyword.kwlist)
     | set(keyword.softkwlist)
 )
-CODE_PATTERN = re.compile(r"KY-E\d{3}")
-ANY_CODE_PATTERN = re.compile(r"KY-E\d+")
+CODE_PATTERN = re.compile(r"CP-E\d{3}")
+ANY_CODE_PATTERN = re.compile(r"CP-E\d+")
 PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 # Plain printable ASCII without double quotes or backslashes: safe in Rust and Python
 # string literals, docstrings and doc comments without escaping.
@@ -131,8 +131,8 @@ class Registry:
         return frozenset(entry.code for entry in self.entries)
 
     def class_names(self) -> frozenset[str]:
-        """Return every Python class name, `KytoError` included."""
-        return frozenset({"KytoError"} | {item.name for item in self.classes})
+        """Return every Python class name, `CytoplexError` included."""
+        return frozenset({"CytoplexError"} | {item.name for item in self.classes})
 
 
 # ---------------------------------------------------------------------------
@@ -220,7 +220,7 @@ def parse(text: str) -> Registry:
     classes: list[ErrorClass] = []
     for name, raw in _table(document["classes"], "classes").items():
         where = f"classes.{name}"
-        if not re.fullmatch(r"[A-Z][A-Za-z0-9]*Error", name) or name == "KytoError":
+        if not re.fullmatch(r"[A-Z][A-Za-z0-9]*Error", name) or name == "CytoplexError":
             raise RegistryError(f"{where}: a CamelCase name ending in Error")
         table = _table(raw, where)
         _keys(table, {"base", "doc"}, where)
@@ -244,7 +244,7 @@ def parse(text: str) -> Registry:
         code = _text(table["code"], f"{where}.code")
         where = code
         if not CODE_PATTERN.fullmatch(code):
-            raise RegistryError(f"{where}: a code is KY-E and three digits")
+            raise RegistryError(f"{where}: a code is CP-E and three digits")
         if code in seen_codes:
             raise RegistryError(f"{where}: duplicate code")
         seen_codes.add(code)
@@ -356,17 +356,17 @@ def _rust_pattern(entry: Entry, used: set[str]) -> str:
 
 
 def render_rust(registry: Registry) -> str:
-    """Return the text of crates/kyto-error/src/registry.rs."""
+    """Return the text of crates/cytoplex-error/src/registry.rs."""
     out: list[str] = [
-        f"//! The registered kyto errors. {GENERATED_NOTE}",
+        f"//! The registered cytoplex errors. {GENERATED_NOTE}",
         "",
         "use crate::{FieldValue, did_you_mean, quoted_list};",
         "",
-        "/// Every kyto error: one variant per registered `KY-Exxx` code in `errors.toml`.",
+        "/// Every cytoplex error: one variant per registered `CP-Exxx` code in `errors.toml`.",
         "///",
-        "/// `Display` gives `KY-Exxx: <message>`; [`KytoError::hint`] says how to fix it.",
+        "/// `Display` gives `CP-Exxx: <message>`; [`CytoplexError::hint`] says how to fix it.",
         "#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]",
-        "pub enum KytoError {",
+        "pub enum CytoplexError {",
     ]
     for entry in registry.entries:
         message = _rust_format(f"{entry.code}: {entry.message}", entry.fields, ".")
@@ -379,7 +379,7 @@ def render_rust(registry: Registry) -> str:
                     "str": "String",
                     "int": "u64",
                     "list[str]": "Vec<String>",
-                    # Boxed: keeps KytoError within clippy's result_large_err size.
+                    # Boxed: keeps CytoplexError within clippy's result_large_err size.
                     "suggestions": "Box<[String]>",
                 }[item.type]
                 out.append(f"        /// {item.doc}")
@@ -391,13 +391,13 @@ def render_rust(registry: Registry) -> str:
     out.append("")
     count = len(registry.entries)
     out += [
-        "impl KytoError {",
+        "impl CytoplexError {",
         "    /// Every registered code, in `errors.toml` order.",
         f"    pub const CODES: [&'static str; {count}] = [",
         *[f'        "{entry.code}",' for entry in registry.entries],
         "    ];",
         "",
-        "    /// The stable `KY-Exxx` code.",
+        "    /// The stable `CP-Exxx` code.",
         "    pub fn code(&self) -> &'static str {",
         "        match self {",
         *[
@@ -407,7 +407,7 @@ def render_rust(registry: Registry) -> str:
         "        }",
         "    }",
         "",
-        "    /// The `kyto.errors` class this error converts to in Python.",
+        "    /// The `cytoplex.errors` class this error converts to in Python.",
         "    pub fn python_class(&self) -> &'static str {",
         "        match self {",
         *[
@@ -506,7 +506,7 @@ def _class_doc(registry: Registry, item: ErrorClass) -> list[str]:
     lines = [
         f'    """{item.doc}',
         "",
-        f"    Subclasses `KytoError` and `{item.base}`. Raised with these codes:",
+        f"    Subclasses `CytoplexError` and `{item.base}`. Raised with these codes:",
         "",
     ]
     for entry in registry.entries:
@@ -523,7 +523,7 @@ def _class_doc(registry: Registry, item: ErrorClass) -> list[str]:
     )
     lines += [
         "",
-        "    See `KytoError` for the parameters and attributes.",
+        "    See `CytoplexError` for the parameters and attributes.",
         "",
         "    Examples",
         "    --------",
@@ -559,15 +559,15 @@ def _python_fields(fields: tuple[Field, ...]) -> list[str]:
 
 
 def render_python(registry: Registry) -> str:
-    """Return the text of python/kyto/errors.py."""
-    names = ["KytoError", *[item.name for item in registry.classes]]
+    """Return the text of python/cytoplex/errors.py."""
+    names = ["CytoplexError", *[item.name for item in registry.classes]]
     out = [
-        '"""kyto exception classes (task 8.1, R10).',
+        '"""cytoplex exception classes (task 8.1, R10).',
         "",
         f"{GENERATED_NOTE}",
         "",
-        "Every kyto error has a stable ``KY-Exxx`` code, a message, a fix hint and a docs",
-        "link. Each class subclasses `KytoError` and the matching builtin, so for example",
+        "Every cytoplex error has a stable ``CP-Exxx`` code, a message, a fix hint and a docs",
+        "link. Each class subclasses `CytoplexError` and the matching builtin, so for example",
         "``except ValueError`` also catches a `ResolutionError`.",
         '"""',
         "",
@@ -637,23 +637,23 @@ def render_python(registry: Registry) -> str:
         "    return template.format_map(text)",
         "",
         "",
-        "class KytoError(Exception):",
-        '    """Base class of every kyto error.',
+        "class CytoplexError(Exception):",
+        '    """Base class of every cytoplex error.',
         "",
-        "    Catch it to handle any kyto error. Only its subclasses are raised, each with a",
-        "    registered ``KY-Exxx`` code.",
+        "    Catch it to handle any cytoplex error. Only its subclasses are raised, each with a",
+        "    registered ``CP-Exxx`` code.",
         "",
         "    Parameters",
         "    ----------",
         "    code : str",
-        "        A registered ``KY-Exxx`` code of this class.",
+        "        A registered ``CP-Exxx`` code of this class.",
         "    **fields : str | int | Sequence[str]",
         "        The structured fields of that code, by name.",
         "",
         "    Attributes",
         "    ----------",
         "    code : str",
-        "        The stable ``KY-Exxx`` code.",
+        "        The stable ``CP-Exxx`` code.",
         "    message : str",
         "        What was wrong and where, without the code.",
         "    hint : str",
@@ -667,15 +667,15 @@ def render_python(registry: Registry) -> str:
         "    ------",
         "    TypeError",
         "        If the code is not registered for this class, or a field is missing,",
-        "        unknown or of the wrong type (a bug in kyto, not in the caller's input).",
+        "        unknown or of the wrong type (a bug in cytoplex, not in the caller's input).",
         "",
         "    Examples",
         "    --------",
         "    >>> try:",
-        '    ...     raise ResolutionError("KY-E201", name="CD3E", candidates=["log1p:CD3E"])',
-        "    ... except KytoError as error:",
+        '    ...     raise ResolutionError("CP-E201", name="CD3E", candidates=["log1p:CD3E"])',
+        "    ... except CytoplexError as error:",
         '    ...     print(error.code, error.fields["name"])',
-        "    KY-E201 CD3E",
+        "    CP-E201 CD3E",
         '    """',
         "",
         "    code: str",
@@ -709,22 +709,22 @@ def render_python(registry: Registry) -> str:
         "        return (_rebuild, (type(self), self.code, dict(self.fields)))",
         "",
         "",
-        "def _class_name(cls: type[KytoError]) -> str:",
+        "def _class_name(cls: type[CytoplexError]) -> str:",
         '    """Return the registered class `cls` is or derives from (user subclasses too)."""',
         "    for parent in cls.__mro__:",
-        "        if parent.__module__ == __name__ and parent is not KytoError:",
+        "        if parent.__module__ == __name__ and parent is not CytoplexError:",
         "            return parent.__name__",
         '    return ""',
         "",
         "",
         "def _rebuild(",
-        "    cls: type[KytoError], code: str, fields: dict[str, FieldValue]",
-        ") -> KytoError:",
+        "    cls: type[CytoplexError], code: str, fields: dict[str, FieldValue]",
+        ") -> CytoplexError:",
         "    return cls(code, **fields)",
         "",
     ]
     for item in registry.classes:
-        out += ["", f"class {item.name}(KytoError, {item.base}):"]
+        out += ["", f"class {item.name}(CytoplexError, {item.base}):"]
         out += _class_doc(registry, item)
         out.append("")
     out += ["", "_REGISTRY: Final[dict[str, _Entry]] = {"]
@@ -743,10 +743,10 @@ def render_python(registry: Registry) -> str:
 
 
 def render_stub(registry: Registry) -> str:
-    """Return the text of python/kyto/errors.pyi."""
-    names = ["KytoError", *[item.name for item in registry.classes]]
+    """Return the text of python/cytoplex/errors.pyi."""
+    names = ["CytoplexError", *[item.name for item in registry.classes]]
     out = [
-        f'"""Type stub for `kyto.errors`. {GENERATED_NOTE}"""',
+        f'"""Type stub for `cytoplex.errors`. {GENERATED_NOTE}"""',
         "",
         "from collections.abc import Mapping, Sequence",
         "from typing import TypeAlias",
@@ -757,7 +757,7 @@ def render_stub(registry: Registry) -> str:
         "",
         "FieldValue: TypeAlias = str | int | tuple[str, ...]",
         "",
-        "class KytoError(Exception):",
+        "class CytoplexError(Exception):",
         "    code: str",
         "    message: str",
         "    hint: str",
@@ -767,7 +767,7 @@ def render_stub(registry: Registry) -> str:
         "",
     ]
     for item in registry.classes:
-        out.append(f"class {item.name}(KytoError, {item.base}): ...")
+        out.append(f"class {item.name}(CytoplexError, {item.base}): ...")
     out.append("")
     return "\n".join(out)
 
@@ -787,7 +787,7 @@ def _example_text(value: str | int | tuple[str, ...]) -> str:
 
 
 # A range in the `Ranges:` comment of errors.toml: a code prefix and its meaning.
-_RANGE = re.compile(r"(KY-E\dxx) (.+?)(?=\s{2,}KY-E|$)")
+_RANGE = re.compile(r"(CP-E\dxx) (.+?)(?=\s{2,}CP-E|$)")
 
 
 def code_ranges(header: str) -> list[tuple[str, str]]:
@@ -815,7 +815,7 @@ def code_ranges(header: str) -> list[tuple[str, str]]:
 def render_docs(registry: Registry, header: str) -> str:
     """Return the error-code page of the docs site (`docs/errors.md`, task 10.5).
 
-    Each code is a `## KY-Exxx` heading, so its anchor is the code in lower case:
+    Each code is a `## CP-Exxx` heading, so its anchor is the code in lower case:
     the `docs_url` every error carries points here. `header` is the text of
     errors.toml, whose header comment lists the code ranges.
     """
@@ -824,19 +824,19 @@ def render_docs(registry: Registry, header: str) -> str:
         "",
         "# Error codes",
         "",
-        "Every kyto error has a stable `KY-Exxx` code (R10). Its message says what was",
+        "Every cytoplex error has a stable `CP-Exxx` code (R10). Its message says what was",
         "wrong and where, its hint how to fix it, and its `docs_url` links to its",
         "entry on this page. Codes are never reused or renumbered.",
         "",
-        "Every error is a `kyto.KytoError` and an instance of a builtin exception, so",
+        "Every error is a `cytoplex.CytoplexError` and an instance of a builtin exception, so",
         "`except ValueError` still catches a `ResolutionError`. Catch one code with",
-        "`except kyto.KytoError as error` and test `error.code`; the structured fields",
+        "`except cytoplex.CytoplexError as error` and test `error.code`; the structured fields",
         "below are attributes of the error.",
         "",
         "```text",
-        "KY-E101: the genes table has 2 IDs that occur more than once, first: 'A', 'B'",
+        "CP-E101: the genes table has 2 IDs that occur more than once, first: 'A', 'B'",
         "hint: IDs on the genes axis must be unique (exact byte comparison); ...",
-        f"docs: {registry.docs_base}#ky-e101",
+        f"docs: {registry.docs_base}#cp-e101",
         "```",
         "",
         "Ranges:",
@@ -906,29 +906,32 @@ class Violation:
         return f"{shown}:{self.line}: {self.reason}"
 
 
-# Rust: only crates/kyto-error defines error types; nothing else builds an error or a
-# Python exception by hand (kyto-py converts a KytoError with `PyErr::from_value`).
+# Rust: only crates/cytoplex-error defines error types; nothing else builds an error or a
+# Python exception by hand (cytoplex-py converts a CytoplexError with `PyErr::from_value`).
 # Rules match across lines (a derive split by rustfmt); comments are stripped first.
 RUST_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bthiserror\b"), "define errors in errors.toml, not with thiserror"),
     (re.compile(r"#\[derive\([^)]*\bError\b"), "define errors in errors.toml"),
     (re.compile(r"\bError\s+for\b"), "define errors in errors.toml"),
-    (re.compile(r"\b(anyhow|eyre)\b"), "use KytoError, not anyhow or eyre"),
-    (re.compile(r"\bdyn\s+[\w:]*\bError\b"), "return KytoError, not dyn Error"),
+    (re.compile(r"\b(anyhow|eyre)\b"), "use CytoplexError, not anyhow or eyre"),
+    (re.compile(r"\bdyn\s+[\w:]*\bError\b"), "return CytoplexError, not dyn Error"),
     (
         re.compile(r"\bResult<[^;{]*,\s*(String|&(\'\w+\s*)?str)\s*>"),
-        "return KytoError",
+        "return CytoplexError",
     ),
-    (re.compile(r"\bErr\(\s*(\"|format!)"), "return a KytoError, not a string"),
-    (re.compile(r"::new_err\b"), "convert a KytoError, do not build a PyErr"),
+    (re.compile(r"\bErr\(\s*(\"|format!)"), "return a CytoplexError, not a string"),
+    (re.compile(r"::new_err\b"), "convert a CytoplexError, do not build a PyErr"),
     (
         re.compile(r"\bPyErr::(new|from_type)\b"),
-        "convert a KytoError, do not build a PyErr",
+        "convert a CytoplexError, do not build a PyErr",
     ),
-    (re.compile(r"\b(create|import)_exception!"), "exceptions live in kyto.errors"),
-    (re.compile(r"\b(panic|unimplemented)!\s*\("), "return a KytoError, do not panic"),
+    (re.compile(r"\b(create|import)_exception!"), "exceptions live in cytoplex.errors"),
+    (
+        re.compile(r"\b(panic|unimplemented)!\s*\("),
+        "return a CytoplexError, do not panic",
+    ),
 )
-RUST_ERROR_CRATE = ROOT / "crates" / "kyto-error"
+RUST_ERROR_CRATE = ROOT / "crates" / "cytoplex-error"
 
 
 def _rust_sources(root: Path) -> Iterator[Path]:
@@ -974,7 +977,7 @@ def scan_rust_text(path: Path, text: str) -> list[Violation]:
 
 
 def scan_codes_text(path: Path, text: str, codes: frozenset[str]) -> list[Violation]:
-    """Return every `KY-E...` code in a text that is not registered."""
+    """Return every `CP-E...` code in a text that is not registered."""
     found: list[Violation] = []
     for number, line in enumerate(text.splitlines(), start=1):
         for match in ANY_CODE_PATTERN.finditer(line):
@@ -998,7 +1001,7 @@ def scan_python_text(path: Path, text: str, classes: frozenset[str]) -> list[Vio
     """Return the rule violations in one Python source.
 
     A `raise` must raise a registered class (`raise ResolutionError(...)`) or re-raise
-    (`raise` alone). No class outside kyto/errors.py may subclass an exception.
+    (`raise` alone). No class outside cytoplex/errors.py may subclass an exception.
     """
     found: list[Violation] = []
     for node in ast.walk(ast.parse(text, filename=str(path))):
@@ -1048,7 +1051,7 @@ def scan(registry: Registry, root: Path = ROOT) -> list[Violation]:
             continue
         text = path.read_text(encoding="utf-8")
         found += scan_codes_text(path, text, codes)
-        if path.suffix == ".py" and path != root / "python" / "kyto" / "errors.py":
+        if path.suffix == ".py" and path != root / "python" / "cytoplex" / "errors.py":
             found += scan_python_text(path, text, registry.class_names())
     for directory in ("tests", "scripts"):
         for path in sorted((root / directory).rglob("*.py")):

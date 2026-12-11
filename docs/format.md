@@ -1,6 +1,6 @@
-# kyto store format, v0 (`format_version` "0.2")
+# cytoplex store format, v0 (`format_version` "0.2")
 
-Status: v0, task 2.1. This document is the contract between every kyto writer and
+Status: v0, task 2.1. This document is the contract between every cytoplex writer and
 reader. Cite it by section number, for example `format.md §4.3`. Section numbers are
 stable: new sections are appended, removed ones stay as "withdrawn". Inside this
 document `§4.3` means a section here, and a bare number such as `5.1` or `plan 5.1`
@@ -34,7 +34,7 @@ invalid. Readers are not required to validate everything, but they MUST check th
 cheap invariants: `format_version` (§11), `schema.json` against member shapes and
 dtypes on open (§8), `tile_offsets[n_tiles] == nnz` on open, and
 `indptr[b, g, C] == tile_offsets[t+1] - tile_offsets[t]` for every tile they read. A
-reader that detects a violation raises a coded `KY-E1xx` storage error (R10). The codes
+reader that detects a violation raises a coded `CP-E1xx` storage error (R10). The codes
 are registered by the task that implements the check, not by this spec.
 
 ### 1.3 Numbers and bytes
@@ -104,14 +104,14 @@ name; the feature resolver (3.5) tells them apart by kind
 ## 3. Root group and `format_version`
 
 The root `zarr.json` is a Zarr v3 group whose attributes carry the version under the
-`kyto` key:
+`cytoplex` key:
 
 ```json
 {
   "zarr_format": 3,
   "node_type": "group",
   "attributes": {
-    "kyto": {
+    "cytoplex": {
       "format_version": "0.2"
     }
   }
@@ -121,8 +121,8 @@ The root `zarr.json` is a Zarr v3 group whose attributes carry the version under
 - `format_version` is a string `"MAJOR.MINOR"`, both parts decimal integers without
   leading zeros. This document defines `"0.2"` and, where they differ, `"0.1"`
   (§11.1). Compatibility rules are in §11.
-- A directory is a kyto store only if the root `zarr.json` exists and has
-  `attributes.kyto.format_version`. Writers write the root `zarr.json` **last** (§10.2),
+- A directory is a cytoplex store only if the root `zarr.json` exists and has
+  `attributes.cytoplex.format_version`. Writers write the root `zarr.json` **last** (§10.2),
   so it doubles as the commit marker.
 - `format_version` lives only here. No other member repeats it.
 
@@ -148,7 +148,7 @@ shape and the same tiling, so tiles of two layers line up.
   input arrives in other batch sizes re-blocks it (§10.2).
 
 **Defaults.** The format has no default tile sizes; any valid `C` and `G` are
-readable. kyto's writers use `C = 4096` and `G = 1024`, with `K = 65,536`,
+readable. cytoplex's writers use `C = 4096` and `G = 1024`, with `K = 65,536`,
 `S = 1,048,576` and zstd level 3 (§4.4), chosen by task 10.4 (Dec 1, 2026).
 
 The study converted the same data into each candidate store. 50k cells x 20,000 genes,
@@ -185,7 +185,7 @@ to the chosen default; below 1 is faster. Full tables, 200k cells and method:
 ### 4.2 Arrays of a layer
 
 Layer `<layer>` is a Zarr group `layers/<layer>/` with attributes
-`{"kyto": {"kind": "tiled_csr"}}` and exactly these four arrays:
+`{"cytoplex": {"kind": "tiled_csr"}}` and exactly these four arrays:
 
 | Array | Shape | Dtype | `dimension_names` | Meaning |
 | --- | --- | --- | --- | --- |
@@ -240,7 +240,7 @@ Zarr v3 `sharding_indexed` codec; `tile_offsets` does not.
 
 - `K` (`nnz_chunk_size`) and `S` (`nnz_shard_size`) are writer parameters with
   `1 <= K`, `S` a multiple of `K`, and the same values for `indices` and `data` of one
-  layer. Readers take them from `zarr.json`. kyto's writers default to `K = 65,536`
+  layer. Readers take them from `zarr.json`. cytoplex's writers default to `K = 65,536`
   and `S = 1,048,576` (10.4, §4.1): a default tile holds about 300,000 entries at 7%
   density, so `K` sits well below a tile and a tile read decodes few neighbouring
   entries.
@@ -265,7 +265,7 @@ Zarr v3 `sharding_indexed` codec; `tile_offsets` does not.
   ```
 
   `tile_offsets` uses `[bytes(little), zstd(L)]` directly. The zstd level `L` is a
-  writer parameter recorded in each `zarr.json`. kyto's writers default to 3 (10.4,
+  writer parameter recorded in each `zarr.json`. cytoplex's writers default to 3 (10.4,
   §4.1).
 - Writers MUST NOT store a chunk or inner chunk whose values all equal the fill value
   (Zarr reads a missing chunk as fill values). This keeps empty tiles free and makes
@@ -348,7 +348,7 @@ fit a memory limit); tiles stay the storage unit.
 
 - The first column of `cells.parquet` is `cell_id`; of `genes.parquet`, `gene_id`.
 - Its dtype is `String`. Values are non-null, non-empty and **unique** (exact byte
-  comparison, no normalisation). Writers check this and raise `KY-E101` on duplicates
+  comparison, no normalisation). Writers check this and raise `CP-E101` on duplicates
   (plan 2.3).
 - `cell_id` and `gene_id` are reserved: no other column of either table may use them.
 - `symbol` is reserved in `genes.parquet` for gene symbols (plan 3.9). It is optional;
@@ -373,7 +373,7 @@ Polars `Enum`.**
   `ordered` flag (§8), so a column with millions of categories (barcodes, free text)
   does not bloat it. `ordered` is kept for a lossless round trip to anndata, and it
   decides comparisons in expressions: ordering (`<`, `<=`, `>`, `>=`) an unordered
-  Enum is `KY-E205`, an ordered one compares in category order
+  Enum is `CP-E205`, an ordered one compares in category order
   ([feature_names.md](feature_names.md) §5, task 3.5).
 - An Enum with zero categories (an all-null column) is valid. The empty string is a
   valid category.
@@ -384,7 +384,7 @@ Polars `Enum`.**
 ### 5.5 Nulls
 
 - Any non-ID column may hold nulls. Null means missing (R9).
-- `NaN` in a float column is a value, not null. kyto's own writers (the store writer,
+- `NaN` in a float column is a value, not null. cytoplex's own writers (the store writer,
   plan sinks) never turn one into the other.
 - Importers map their source's missing values to null (§12). The `.h5ad` importer also
   makes `NaN` in an `obs` or `var` float column null: anndata has no nullable float
@@ -411,7 +411,7 @@ Embedding `<embedding>` is a Zarr array `embeddings/<embedding>`:
 
 | Field | Value |
 | --- | --- |
-| attributes | `{"kyto": {"axis": "cells"}}` or `{"kyto": {"axis": "genes"}}` |
+| attributes | `{"cytoplex": {"axis": "cells"}}` or `{"cytoplex": {"axis": "genes"}}` |
 | shape | `[n_cells, width]` or `[n_genes, width]`, `width >= 1` |
 | dtype | `float32` or `float64` |
 | `dimension_names` | `["cell", "component"]` or `["gene", "component"]` |
@@ -427,7 +427,7 @@ Embedding `<embedding>` is a Zarr array `embeddings/<embedding>`:
 ## 7. Graphs
 
 Graph `<graph>` is a Zarr group `graphs/<graph>/` with attributes
-`{"kyto": {"kind": "csr", "axis": "cells"}}`: an `n_cells x n_cells` sparse matrix in
+`{"cytoplex": {"kind": "csr", "axis": "cells"}}`: an `n_cells x n_cells` sparse matrix in
 plain (untiled) CSR. v0 has cell graphs only (`axis` is always `"cells"`).
 
 | Array | Shape | Dtype | Chunks |
@@ -480,13 +480,13 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
   layer and plan node it came from. Node IDs are the stable, deterministic IDs of the
   plan JSON (4.3), so lineage does not break 8.7. Its use (3.8): a cell column with
   `lineage` was computed over every gene of the store, so a plan that changes the gene
-  axis (`filter_genes`) refuses to read it as stored (`KY-E301`) and reads it
+  axis (`filter_genes`) refuses to read it as stored (`CP-E301`) and reads it
   recomputed on request (`cell_column(name).recompute()`, which needs `lineage`:
-  `KY-E302`). A kyto sink writes `lineage` for a column a `with_cells`/`with_genes`
+  `CP-E302`). A cytoplex sink writes `lineage` for a column a `with_cells`/`with_genes`
   computed from exactly one layer it also writes unchanged, naming that `with_columns`
   node; a column carried over from the scanned store keeps that store's `lineage`. To
   recompute, the executor (5.11) reads the plan back from `provenance.json` (§9) and
-  takes the expression of node `node` for the column (`KY-E303` when the plan is
+  takes the expression of node `node` for the column (`CP-E303` when the plan is
   missing or that node does not compute it). Importers write no `lineage`.
 - JSON integers (`nnz`, counts) can exceed `2^53`; readers MUST parse them as `u64`,
   not as floating point.
@@ -502,7 +502,7 @@ How the store was made (task 8.5; 4.3 defines the plan JSON). v0 keys:
 
 ```json
 {
-  "kyto_version": "0.1.0",
+  "cytoplex_version": "0.1.0",
   "dependencies": {"polars": "1.x.y", "zarrs": "0.x.y", "zstd": "1.x.y"},
   "plan": null,
   "source": {"kind": "h5ad", "path": "pbmc3k.h5ad", "sha256": "..."},
@@ -515,9 +515,9 @@ How the store was made (task 8.5; 4.3 defines the plan JSON). v0 keys:
 
 | Key | Required | Meaning |
 | --- | --- | --- |
-| `kyto_version` | yes | kyto package version that wrote the store |
+| `cytoplex_version` | yes | cytoplex package version that wrote the store |
 | `dependencies` | yes | versions of libraries that affect the bytes or the numbers, name to version string |
-| `plan` | yes | the plan JSON (4.3) whose output the store holds, without its sink step (a kyto sink writes it, 5.11; the target path is not recorded, so it does not vary with where the store is written, 8.5), or `null` for a plain import. Stores written before 8.5 recorded the sink step too; readers drop a trailing sink step |
+| `plan` | yes | the plan JSON (4.3) whose output the store holds, without its sink step (a cytoplex sink writes it, 5.11; the target path is not recorded, so it does not vary with where the store is written, 8.5), or `null` for a plain import. Stores written before 8.5 recorded the sink step too; readers drop a trailing sink step |
 | `source` | yes | for an import: input kind, path as given, and the SHA-256 of the input file (computed while streaming it); otherwise `null` |
 | `seeds` | yes | plan node ID to seed, for every seeded node of `plan` (a step with an integer `seed` argument), keyed `n<ID>` in ID order (`{}` if none). The seeds are also in `plan`; this is the summary |
 | `device` | yes | the device the run computed on, as `explain()` names it: `"cpu"`, or the GPU (`"cuda"`, `"metal"`, `"vulkan"`, `"dx12"`) a step was placed on (9.1); the device asked for is the plan's `on` step |
@@ -528,7 +528,7 @@ How the store was made (task 8.5; 4.3 defines the plan JSON). v0 keys:
 excludes them when comparing stores (§10.3). Unknown keys: see §11.
 
 `Atlas.provenance()` (8.5) rebuilds `plan` into a plan; sinking it again with the same
-kyto version and `dependencies` writes the same store, `run` aside (§10.3). Its scan
+cytoplex version and `dependencies` writes the same store, `run` aside (§10.3). Its scan
 reads the store at the path the original plan's scan recorded.
 
 ## 10. Writing a store
@@ -537,32 +537,32 @@ reads the store at the path the original plan's scan recorded.
 
 1. The writer creates a temporary directory next to the target, in the same parent
    directory (so the rename stays on one filesystem):
-   `<parent>/.<target name>.kyto-tmp-<random>`.
+   `<parent>/.<target name>.cpx-tmp-<random>`.
 2. It writes the whole store there (order in §10.2), then fsyncs every file and
    directory in it, so a power loss after step 3 cannot expose truncated files.
 3. It renames the temporary directory to the target path and fsyncs the parent
    directory. Only then does the target exist. If the target already exists the writer
    fails before step 1, unless the caller asked to overwrite. Overwrite renames the old
-   store aside to `<parent>/.<target name>.kyto-old-<random>`, renames the new one in,
+   store aside to `<parent>/.<target name>.cpx-old-<random>`, renames the new one in,
    then deletes the old one (never rename onto an existing directory: Windows refuses,
    POSIX only allows it when empty). 2.5 implements this.
 4. On any failure it removes the temporary directory (best effort). A leftover
-   `.kyto-tmp-` directory never has a target name, is never a valid store, and is safe
+   `.cpx-tmp-` directory never has a target name, is never a valid store, and is safe
    to delete.
 5. **Stale temporaries** (a killed writer runs no cleanup). `<random>` is 16 lowercase
    hex digits. While it writes, a writer holds an OS file lock on
-   `<parent>/.<target name>.kyto-tmp-<random>.lock`, created before the directory and
+   `<parent>/.<target name>.cpx-tmp-<random>.lock`, created before the directory and
    deleted after the rename. The OS releases the lock when the process dies, even by
    SIGKILL. A writer starting on a target first deletes every
-   `.<target name>.kyto-tmp-<random>` directory of that target whose lock it can take,
+   `.<target name>.cpx-tmp-<random>` directory of that target whose lock it can take,
    and lock files left without a directory; directories whose lock is held belong to a
-   live writer and are kept. `.kyto-old-` directories are never deleted automatically:
+   live writer and are kept. `.cpx-old-` directories are never deleted automatically:
    after a kill between the two renames of an overwrite, the old store there is the only
    copy.
 
-Implemented by `kyto_store::StoreWriter` (2.5). If the target exists, it fails with
-`KY-E118`; with overwrite it replaces only a kyto store (a directory whose root
-`zarr.json` has `attributes.kyto.format_version`), never another file or directory.
+Implemented by `cytoplex_store::StoreWriter` (2.5). If the target exists, it fails with
+`CP-E118`; with overwrite it replaces only a cytoplex store (a directory whose root
+`zarr.json` has `attributes.cytoplex.format_version`), never another file or directory.
 Writes to one target from two processes at once are safe (each has its own temporary
 directory) but only the first rename succeeds. A symbolic link at the target is not
 followed: overwrite replaces the link itself with the new store and leaves what it
@@ -601,7 +601,7 @@ marker (§3).
 
 ### 10.3 Determinism (R11, 8.7)
 
-The same input, plan and seed, written by the same kyto version with the same
+The same input, plan and seed, written by the same cytoplex version with the same
 `dependencies` (zstd and Parquet writer versions change bytes), MUST give
 byte-identical files for every member except the `run` object and `source.path` of
 `provenance.json`, on any thread count. This follows from: fixed
@@ -616,7 +616,7 @@ file, keyed by its path relative to the store root, is the same, with one except
 out: every data member (layer, embedding and graph chunks and `zarr.json` files,
 `cells.parquet`, `genes.parquet`, `schema.json`, the root `zarr.json`) is compared
 byte for byte, and the two stores must hold the same set of paths. An `.h5ad` written
-by a kyto sink is compared as one file, every byte: the HDF5 writer records no object
+by a cytoplex sink is compared as one file, every byte: the HDF5 writer records no object
 creation or modification times (no `obj_track_times` on the file, its groups or its
 datasets), so the same store exports to the same bytes. `tests/test_reproducibility.py`
 applies the rule to a pipeline on pbmc3k that writes every kind of member, at one
@@ -641,10 +641,10 @@ thread and at one thread per core, in both sinks (local gate and CI).
 
 | Version | Change | Written by | Read by |
 | --- | --- | --- | --- |
-| 0.1 | First version (task 2.1) | kyto before task 10.4 | every kyto 0.1.x |
-| 0.2 | A layer's `indices` are `uint16` when `G <= 65536` (§4.2), a new allowed dtype, so a minor bump. Everything else as 0.1. | kyto from task 10.4 (Dec 1, 2026) | kyto from task 10.4 |
+| 0.1 | First version (task 2.1) | cytoplex before task 10.4 | every cytoplex 0.1.x |
+| 0.2 | A layer's `indices` are `uint16` when `G <= 65536` (§4.2), a new allowed dtype, so a minor bump. Everything else as 0.1. | cytoplex from task 10.4 (Dec 1, 2026) | cytoplex from task 10.4 |
 
-kyto from task 10.4 reads 0.1 and 0.2 and writes 0.2. A 0.1 store is read as it is
+cytoplex from task 10.4 reads 0.1 and 0.2 and writes 0.2. A 0.1 store is read as it is
 and never rewritten. `tests/fixtures/stores/format_0_1` holds a store written by the
 0.1 writer, and tests check that it reads as its source converted today does.
 
@@ -654,9 +654,9 @@ anndata stores `X`, `layers`, `obs`, `var`, `obsm`, `varm`, `obsp`, `varp`, `uns
 `raw` as Zarr nodes with `encoding-type` attributes: dense matrices as arrays, sparse
 ones (`csr_matrix`, `csc_matrix`) as groups, dataframes as groups. CSR may hold
 unsorted or duplicate indices; categoricals use code `-1` for missing; nullable
-integers and booleans carry a mask. kyto maps them as follows.
+integers and booleans carry a mask. cytoplex maps them as follows.
 
-| anndata | kyto v0 | Note |
+| anndata | cytoplex v0 | Note |
 | --- | --- | --- |
 | `X` | a named layer | No unnamed matrix (R4). `convert` (2.6) names it by its `layer` argument, default `counts`. |
 | `layers/*` | `layers/<name>` | Tiled canonical CSR only (§4); dense, CSC, unsorted and duplicate-index inputs are converted on import (duplicates summed, as scipy does). |

@@ -26,8 +26,8 @@ from typing import Any
 import numpy as np
 import polars as pl
 import pytest
-from kyto import _kyto, cell_column
-from kyto.errors import PlanError, ResolutionError, StoreInputError
+from cytoplex import _cytoplex, cell_column
+from cytoplex.errors import PlanError, ResolutionError, StoreInputError
 from metacells_baseline import pbmc3k_store
 from numpy.typing import NDArray
 from parity import tolerance
@@ -53,10 +53,10 @@ def pbmc3k(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return pbmc3k_store(tmp_path_factory.mktemp("pbmc3k"))
 
 
-def _metacells(store: Path) -> _kyto.Atlas:
+def _metacells(store: Path) -> _cytoplex.Atlas:
     """pbmc3k normalised, log1p, a 20-component PCA and 52 metacells."""
     return (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .with_default_layer("counts")
         .normalize_total(1e4, into="normalized")
         .log1p(layer="normalized", into="log1p")
@@ -199,10 +199,10 @@ def _small(path: Path) -> Path:
     )
     source = path / "small.h5ad"
     adata.write_h5ad(source)
-    store = path / "small.kyto"
-    import kyto
+    store = path / "small.cpx"
+    import cytoplex
 
-    kyto.convert(source, store)
+    cytoplex.convert(source, store)
     return store
 
 
@@ -224,7 +224,7 @@ def _reference(store: Path, by: str, func: str = "sum") -> Any:
 def test_groups_follow_scanpys_order_without_nulls(
     small: Path, by: str, names: list[str]
 ) -> None:
-    atlas = _kyto.scan(small).with_default_layer("counts").aggregate(by)
+    atlas = _cytoplex.scan(small).with_default_layer("counts").aggregate(by)
     frame = atlas.cells.to_polars()
     assert frame["cell_id"].to_list() == names
     reference = _reference(small, by)
@@ -242,7 +242,9 @@ def test_groups_follow_scanpys_order_without_nulls(
 
 def test_means_of_uint32_counts_are_float32(small: Path) -> None:
     result = (
-        _kyto.scan(small).aggregate("sample", layer="counts", how="mean").to_anndata()
+        _cytoplex.scan(small)
+        .aggregate("sample", layer="counts", how="mean")
+        .to_anndata()
     )
     assert _dtype(result.X) == np.float32
     reference = _reference(small, "sample", "mean")
@@ -252,16 +254,16 @@ def test_means_of_uint32_counts_are_float32(small: Path) -> None:
 
 
 def test_cells_after_a_filter_and_a_sink(small: Path, tmp_path: Path) -> None:
-    target = tmp_path / "pseudobulk.kyto"
+    target = tmp_path / "pseudobulk.cpx"
     (
-        _kyto.scan(small)
+        _cytoplex.scan(small)
         .with_default_layer("counts")
         .filter(cell_column("score") >= 1)
         .aggregate("sample")
         .filter(cell_column("n_cells") >= 2)
         .sink_zarr(target)
     )
-    written = _kyto.scan(target)
+    written = _cytoplex.scan(target)
     assert written.schema()["n_cells"] == 1
     frame = written.cells.to_polars()
     assert frame["cell_id"].to_list() == ["b"]
@@ -272,7 +274,7 @@ def test_cells_after_a_filter_and_a_sink(small: Path, tmp_path: Path) -> None:
 def test_centroids_must_be_one_row_per_group(small: Path) -> None:
     rows = np.array([[1, 1], [2, 2], [9, 9], [1, 1], [2, 3], [2, 2]], dtype=np.float32)
     atlas = (
-        _kyto.scan(small)
+        _cytoplex.scan(small)
         .with_default_layer("counts")
         .with_embedding("plate_centroids", rows[:, :1])
         .with_embedding("sample_centroids", rows)
@@ -282,11 +284,11 @@ def test_centroids_must_be_one_row_per_group(small: Path) -> None:
     assert [embedding["name"] for embedding in by_plate.schema()["embeddings"]] == [
         "plate_centroids"
     ]
-    with pytest.raises(StoreInputError, match="KY-E128") as raised:
+    with pytest.raises(StoreInputError, match="CP-E128") as raised:
         by_plate.cells.to_polars()
     assert "group '2'" in str(raised.value)
     # Cell c4 has another row than the rest of sample b.
-    with pytest.raises(StoreInputError, match="KY-E128") as raised:
+    with pytest.raises(StoreInputError, match="CP-E128") as raised:
         atlas.aggregate("sample").cells.to_polars()
     assert "group 'b'" in str(raised.value)
     assert "sample_centroids" in str(raised.value)
@@ -304,25 +306,25 @@ def test_centroids_must_be_one_row_per_group(small: Path) -> None:
 
 
 def test_errors_are_coded(small: Path) -> None:
-    atlas = _kyto.scan(small).with_default_layer("counts")
-    with pytest.raises(ResolutionError, match="KY-E210") as raised:
+    atlas = _cytoplex.scan(small).with_default_layer("counts")
+    with pytest.raises(ResolutionError, match="CP-E210") as raised:
         atlas.aggregate("smaple")
     assert "sample" in str(raised.value)
-    with pytest.raises(PlanError, match="KY-E215") as raised:
+    with pytest.raises(PlanError, match="CP-E215") as raised:
         atlas.aggregate("score")
     assert "Float64" in str(raised.value)
-    with pytest.raises(PlanError, match="KY-E215"):
+    with pytest.raises(PlanError, match="CP-E215"):
         atlas.aggregate("sample", how="median")  # pyright: ignore[reportArgumentType]
-    with pytest.raises(StoreInputError, match="KY-E128") as raised:
+    with pytest.raises(StoreInputError, match="CP-E128") as raised:
         atlas.aggregate("empty").collect()
     assert "''" in str(raised.value)
-    with pytest.raises(PlanError, match="KY-E219"):
+    with pytest.raises(PlanError, match="CP-E219"):
         atlas.aggregate("plate").peek()
 
 
 def test_plan_json_round_trips_and_runs(small: Path) -> None:
     atlas = (
-        _kyto.scan(small)
+        _cytoplex.scan(small)
         .with_default_layer("counts")
         .aggregate("plate")
         .filter(cell_column("n_cells") >= 2)
@@ -335,7 +337,7 @@ def test_plan_json_round_trips_and_runs(small: Path) -> None:
         "aggregate",
         "filter_cells",
     ]
-    again = _kyto.from_json(text)
+    again = _cytoplex.from_json(text)
     assert again.to_json() == text
     assert again.cells.to_polars().equals(atlas.cells.to_polars())
     assert str(again) == str(atlas)

@@ -6,7 +6,7 @@ tutorial's ``pooch`` registry points at; 22.8 MB and 20.4 MB), into the gitignor
 fixture cache, and checks each file's SHA-256 (the MD5 figshare publishes was checked
 when the digests were recorded). Task 10.7 runs the tutorial on them.
 
-What it does not: parse the files (``kyto.convert``/``kyto.concat`` and
+What it does not: parse the files (``cytoplex.convert``/``cytoplex.concat`` and
 ``scanpy.read_10x_h5`` read them) or commit raw data.
 """
 
@@ -125,7 +125,7 @@ def _download_once(sample: TutorialSample, path: Path) -> None:
     handle, temporary_name = tempfile.mkstemp(dir=path.parent, suffix=".part")
     temporary = Path(temporary_name)
     request = urllib.request.Request(
-        sample.url, headers={"User-Agent": "kyto-test-fixtures"}
+        sample.url, headers={"User-Agent": "cytoplex-test-fixtures"}
     )
     try:
         with (

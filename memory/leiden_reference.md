@@ -15,7 +15,7 @@ unweighted on the directed graph, as scanpy's `tl.louvain` defaults.
 an adjusted Rand index plus the partition quality (modularity with resolution,
 `sum_c (W_c - γ K_out K_in / m) / m`, the same formula in `make_reference.py` and
 `partition_quality`). Louvain partitions vary much more with the node order than
-Leiden's (two kyto seeds: ARI 0.75 vs 0.95 on pbmc3k), so its ARI floor is lower.
+Leiden's (two cytoplex seeds: ARI 0.75 vs 0.95 on pbmc3k), so its ARI floor is lower.
 
 **Lock:** this machine's uv 0.11.7 rewrites `uv.lock` `revision = 5` as `revision = 3`
 on any relock (content equivalent).

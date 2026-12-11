@@ -2,7 +2,7 @@
 
 **Works:**
 
-- **The forced extension rebuild is already cheap.** `uv sync --reinstall-package kyto`
+- **The forced extension rebuild is already cheap.** `uv sync --reinstall-package cytoplex`
   runs maturin, whose cargo build in `target/` is incremental: about 2 s when nothing
   changed. Its cargo fingerprints (dep-info, so `include_str!` files such as
   `plan_json.schema.json` count) are a more reliable staleness check than uv's

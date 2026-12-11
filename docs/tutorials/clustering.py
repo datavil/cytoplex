@@ -1,10 +1,10 @@
 # %% [markdown]
-# # Preprocessing and clustering, in kyto
+# # Preprocessing and clustering, in cytoplex
 #
 # scanpy's basic clustering tutorial
 # (https://scanpy.scverse.org/en/stable/tutorials/basics/clustering.html), step for
-# step, in kyto (task 10.7). Every plot goes through cellestial (`pip install
-# "kyto[plot]"`). Where kyto cannot do a step yet, the cell says so and what stands in;
+# step, in cytoplex (task 10.7). Every plot goes through cellestial (`pip install
+# "cytoplex[plot]"`). Where cytoplex cannot do a step yet, the cell says so and what stands in;
 # [clustering.md](clustering.md) lists those gaps, the comparison with scanpy's own run
 # of the tutorial, and the timings.
 #
@@ -15,11 +15,11 @@
 # uv run python docs/tutorials/clustering.py s1d1.h5 s1d3.h5 <output folder>
 # ```
 #
-# The output folder (replaced) receives the combined store, `kyto.h5ad` (the clustered
+# The output folder (replaced) receives the combined store, `cytoplex.h5ad` (the clustered
 # cells), `ranked.parquet` (the marker ranking), `run.json` (timings, peak memory, the genes kept) and one PNG per plot.
 # `tests/test_clustering_tutorial.py` runs it in the gate. The only change from the
 # tutorial's loading is where the two files come from: the test fetches them into
-# kyto's verified fixture cache instead of `pooch`'s.
+# cytoplex's verified fixture cache instead of `pooch`'s.
 
 # %%
 import json
@@ -31,9 +31,9 @@ from pathlib import Path
 from typing import Any
 
 import cellestial as cl
-import kyto as ky
+import cytoplex as cp
+from cytoplex import cell_column, gene_column, qc
 from ggrust import aes
-from kyto import cell_column, gene_column, qc
 
 # anndata, cellestial and ggrust ship without complete type information.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
@@ -45,7 +45,7 @@ if len(sys.argv) != 4:
 samples = {"s1d1": Path(sys.argv[1]), "s1d3": Path(sys.argv[2])}
 output = Path(sys.argv[3])
 # The folder is replaced: refuse one that is not empty and not an earlier run's.
-if output.exists() and any(output.iterdir()) and not (output / "samples.kyto").exists():
+if output.exists() and any(output.iterdir()) and not (output / "samples.cpx").exists():
     raise SystemExit(f"{output} is not empty and not an earlier run's output folder")
 shutil.rmtree(output, ignore_errors=True)
 output.mkdir(parents=True)
@@ -75,17 +75,17 @@ def lap(stage: str) -> None:
 # %% [markdown]
 # ## Reading and combining the samples
 #
-# `ky.concat` writes both samples into one store with a `sample` column (scanpy:
+# `cp.concat` writes both samples into one store with a `sample` column (scanpy:
 # `ad.concat(adatas, label="sample")`). Repeated barcodes get `-1` suffixes, as
-# `obs_names_make_unique()` gives. kyto imports every 10x feature and keys genes by ID
+# `obs_names_make_unique()` gives. cytoplex imports every 10x feature and keys genes by ID
 # (no `var_names_make_unique` needed); the tutorial's `read_10x_h5` keeps only "Gene
 # Expression" features, so the plan filters on `feature_type`.
 
 # %%
-store = output / "samples.kyto"
-ky.concat(list(samples.values()), store, keys=list(samples), on_duplicate_ids="suffix")
+store = output / "samples.cpx"
+cp.concat(list(samples.values()), store, keys=list(samples), on_duplicate_ids="suffix")
 atlas = (
-    ky.scan(store)
+    cp.scan(store)
     .filter(gene_column("feature_type") == "Gene Expression")
     .with_default_layer("counts")
 )
@@ -96,7 +96,7 @@ lap("concat")
 #
 # QC metrics are expressions computed on read (scanpy: `calculate_qc_metrics(qc_vars=
 # ["mt", "ribo", "hb"])`). The haemoglobin pattern `^HB[^(P)]` is "starts with HB, not
-# with HBP": kyto's string expressions have no regular expressions, and no symbol is
+# with HBP": cytoplex's string expressions have no regular expressions, and no symbol is
 # `HB` alone. The `log1p_` variants are `.log1p()` on the same expressions.
 
 # %%
@@ -163,11 +163,11 @@ lap("scrublet, normalize, log1p, hvg")
 # ## PCA, neighbours, UMAP, Leiden
 #
 # scanpy's `pca` uses the highly variable genes and keeps every gene in the data
-# (`mask_var`). kyto's `pca` does the same when asked (`genes=`, task 6.14; there is
+# (`mask_var`). cytoplex's `pca` does the same when asked (`genes=`, task 6.14; there is
 # no implicit default, R7): the components come from the highly variable genes and
 # the plan keeps every gene, so the marker ranking and the marker plots below read
 # all of them from this one plan. The tutorial's first Leiden runs igraph's flavour
-# with `n_iterations=2`; kyto's runs until no move improves (deviations.md "Leiden and
+# with `n_iterations=2`; cytoplex's runs until no move improves (deviations.md "Leiden and
 # Louvain parameters not provided"). `pca_variance_ratio` cannot be drawn: PCA's
 # variances do not reach Python (7.8 Open (2)).
 
@@ -271,7 +271,7 @@ for group, gene_id in (
 # and 3-4, UMAP by sample, cluster, doublet calls and QC, the three resolutions, the marker
 # dotplots at 0.02 and 0.5 (cellestial has no `standard_scale="var"`), the top five
 # ranked genes of each 0.5 cluster (`sc.pl.rank_genes_groups_dotplot`) and the UMAP of
-# cluster 7's top genes (cluster labels are arbitrary: kyto's 7 is not scanpy's).
+# cluster 7's top genes (cluster labels are arbitrary: cytoplex's 7 is not scanpy's).
 
 # %%
 plots: dict[str, Any] = {
@@ -324,7 +324,7 @@ lap("plots")
 # timings (peak memory is the process's `ru_maxrss`).
 
 # %%
-adata.write_h5ad(output / "kyto.h5ad")
+adata.write_h5ad(output / "cytoplex.h5ad")
 ranked.write_parquet(output / "ranked.parquet")
 (output / "run.json").write_text(
     json.dumps(

@@ -11,6 +11,6 @@ the commit anyway.
 (then inspect the log), or `set -o pipefail`. If a bad commit slipped out, fix forward
 in a new commit and say so.
 
-**Also (kyto, 1.5):** `pre-commit run --all-files` only checks files git tracks. New
+**Also (cytoplex, 1.5):** `pre-commit run --all-files` only checks files git tracks. New
 untracked files are skipped, so a local pass can still fail in CI. `git add` new files
 before running the hooks.

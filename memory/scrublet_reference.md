@@ -1,7 +1,7 @@
 # Scrublet: what scanpy 1.12.5 really runs (task 6.12)
 
 **Works:** given scanpy's simulated doublets (`uns["scrublet"]["doublet_parents"]`),
-kyto's scores equal scanpy's exactly (worst difference 0) on pbmc3k and on every
+cytoplex's scores equal scanpy's exactly (worst difference 0) on pbmc3k and on every
 synthetic batch. The route: per batch, `filter_genes(min_cells=3)`,
 `filter_cells(min_genes=3)`, `normalize_total` to the median in `float32` steps
 ([scanpy_normalize_float32_steps.md](scanpy_normalize_float32_steps.md)), `log1p`,
@@ -32,4 +32,4 @@ Python's half-to-even rounding; `k_adj = round(k * (1 + n_sim / n_obs))`, lowere
   by-batch cells (the automatic threshold moves with the draws). Measure scanpy's own
   seed spread before chasing an agreement number.
 - The fixture's `.npz` stores NaN scores for filtered cells; scanpy's call there is
-  `False`, kyto's null.
+  `False`, cytoplex's null.

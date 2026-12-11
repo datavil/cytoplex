@@ -15,19 +15,19 @@ compared differently. **Works:** the shared `support/mod.rs` rounds each map out
 `float32` and skips zero totals; the 4.4 tests are unchanged by it (both runs use it).
 
 **Also:**
-- kyto-algo depends on kyto-exec, so the executor cannot call kyto-algo: the per-cell
-  QC code (`qc.rs`) moved into kyto-exec, kyto-algo re-exports it. Algorithms that run
-  inside the stream belong in kyto-exec (as 5.4's HVG statistics already did).
+- cytoplex-algo depends on cytoplex-exec, so the executor cannot call cytoplex-algo: the per-cell
+  QC code (`qc.rs`) moved into cytoplex-exec, cytoplex-algo re-exports it. Algorithms that run
+  inside the stream belong in cytoplex-exec (as 5.4's HVG statistics already did).
 - Reading an `Enum` column with many categories through `read_table` (Polars
   `ParquetReader`) peaks far above what it holds: pbmc3k `symbol` (32 738 categories)
   +54 MB peak for 5 MB held; `gene_id` (String) +2.5 MB. Gene steps read the gene table,
   so this lands in their peak memory. Fixed and estimated by task 5.10
   ([estimate_table_reads.md](estimate_table_reads.md)).
-- Linking Polars' lazy engine into kyto-exec raised the test binaries' baseline RSS by
+- Linking Polars' lazy engine into cytoplex-exec raised the test binaries' baseline RSS by
   about 5 MB on macOS (more code kept by the linker), which took 5.5's RSS check past
   its margin; the user raised `ALLOCATOR_OVERHEAD_PERCENT` to 100 (Nov 12, 2026).
 - `uint32` leaves (matrix reads, detected genes) enter Polars as `Float64` in both
-  `kyto_plan::column_dtype`'s stand-ins and the executor (`cell_steps::widen`,
+  `cytoplex_plan::column_dtype`'s stand-ins and the executor (`cell_steps::widen`,
   `gene_steps::dense_row`), so arithmetic does not wrap; a plain read is cast back to
   `UInt32`. Keep the two in step: the declared dtype comes from the stand-ins.
 - `take_cells` counts the cells it meets per stream (`Operator::fresh` gives every

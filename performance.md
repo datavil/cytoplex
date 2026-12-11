@@ -9,33 +9,33 @@ in [benchmarks/suite/README.md](benchmarks/suite/README.md)); stored as
 
 - **Provisional, noisy:** Apple M4 (10 cores, 16 GB) with two other agents' builds running:
   1-minute load average 23.3 at the start, 16 to 27 during the run.
-  Several kyto step differences came out negative (marked `(noise)`); the regression check
+  Several cytoplex step differences came out negative (marked `(noise)`); the regression check
   compares times through each step, which stay positive. Re-take on a quiet machine at the
   start of task 12.1.
 - **scanpy warm-up:** scanpy warms up on the whole dataset. With 10.8's 6,000-cell warm-up,
   scanpy's timed neighbours at 10k took 46.8 s against 0.28 s (it was still compiling
   pynndescent). scanpy at 10k was re-measured with the full warm-up after the run. **The
   10.8 table below used the 6,000-cell warm-up at 50k: its scanpy neighbours (9.8 s) may
-  include compilation, so kyto's neighbours ratios there may be too favourable to kyto.**
+  include compilation, so cytoplex's neighbours ratios there may be too favourable to cytoplex.**
   Re-measure in 12.1.
-- kyto loses at pbmc3k on every step but UMAP at 4 threads (per-process start-up and plan
+- cytoplex loses at pbmc3k on every step but UMAP at 4 threads (per-process start-up and plan
   costs dominate a 2,700-cell run), and at 10k on neighbours (exact search: 0.94 s against
-  scanpy's 0.41 s at 1 thread). kyto's peak RSS is below scanpy's everywhere.
+  scanpy's 0.41 s at 1 thread). cytoplex's peak RSS is below scanpy's everywhere.
 - rapids-singlecell: skipped (no CUDA on this Mac).
-- Ratio = kyto / scanpy warm. scanpy's peak RSS is from its cold run; both include the
-  interpreter and imports. kyto's total is the full plan run by `sink_zarr` (convert not
+- Ratio = cytoplex / scanpy warm. scanpy's peak RSS is from its cold run; both include the
+  interpreter and imports. cytoplex's total is the full plan run by `sink_zarr` (convert not
   included); scanpy's is read through write.
 
 #### pbmc3k (2,700 cells x 32,738 genes)
 
-| Step | 1 thread: scanpy s | kyto s | ratio | scanpy MB | kyto MB | 4 threads: scanpy s | kyto s | ratio | scanpy MB | kyto MB |
+| Step | 1 thread: scanpy s | cytoplex s | ratio | scanpy MB | cytoplex MB | 4 threads: scanpy s | cytoplex s | ratio | scanpy MB | cytoplex MB |
 |---|---|---|---|---|---|---|---|---|---|---|
 | read (scanpy) | 0.03 |  |  | 348 |  | 0.03 |  |  | 347 |  |
 | QC + filters | 0.03 | 0.47 | 18.84 | 405 | 181 | 0.03 | 0.31 | 11.14 | 404 | 165 |
 | normalize + log1p | 0.01 | -0.12 | (noise) | 481 | 193 | 0.01 | 0.06 | 9.14 | 479 | 187 |
 | HVG + keep HVGs | 0.03 | 0.06 | 1.78 | 522 | 199 | 0.03 | 0.09 | 2.69 | 523 | 204 |
 | PCA | 0.09 | 0.69 | 7.48 | 537 | 223 | 0.09 | 0.42 | 4.50 | 538 | 243 |
-| neighbours (kyto exact) | 0.02 | 0.54 | 22.38 | 703 | 222 | 0.02 | -0.08 | (noise) | 709 | 232 |
+| neighbours (cytoplex exact) | 0.02 | 0.54 | 22.38 | 703 | 222 | 0.02 | -0.08 | (noise) | 709 | 232 |
 | Leiden | 0.03 | 0.11 | 4.07 | 711 | 233 | 0.03 | 0.20 | 6.90 | 717 | 230 |
 | UMAP | 1.92 | 5.92 | 3.09 | 713 | 226 | 2.07 | 1.92 | 0.92 | 720 | 242 |
 | write | 0.02 | -0.77 | (noise) | 716 | 238 | 0.06 | 0.21 | 3.22 | 722 | 258 |
@@ -43,14 +43,14 @@ in [benchmarks/suite/README.md](benchmarks/suite/README.md)); stored as
 
 #### 10k synthetic (10,000 cells x 20,000 genes)
 
-| Step | 1 thread: scanpy s | kyto s | ratio | scanpy MB | kyto MB | 4 threads: scanpy s | kyto s | ratio | scanpy MB | kyto MB |
+| Step | 1 thread: scanpy s | cytoplex s | ratio | scanpy MB | cytoplex MB | 4 threads: scanpy s | cytoplex s | ratio | scanpy MB | cytoplex MB |
 |---|---|---|---|---|---|---|---|---|---|---|
 | read (scanpy) | 0.22 |  |  | 442 |  | 0.07 |  |  | 442 |  |
 | QC + filters | 0.14 | 0.22 | 1.53 | 799 | 326 | 0.10 | 0.10 | 0.94 | 799 | 551 |
 | normalize + log1p | 0.10 | 0.05 | 0.50 | 873 | 371 | 0.04 | 0.02 | 0.52 | 873 | 602 |
 | HVG + keep HVGs | 0.26 | 0.36 | 1.38 | 1,038 | 398 | 0.12 | 0.15 | 1.29 | 1,038 | 625 |
 | PCA | 0.85 | 1.26 | 1.48 | 1,056 | 492 | 0.43 | 0.33 | 0.77 | 1,056 | 624 |
-| neighbours (kyto exact) | 0.41 | 0.94 | 2.31 | 1,335 | 475 | 0.20 | 0.36 | 1.80 | 1,370 | 627 |
+| neighbours (cytoplex exact) | 0.41 | 0.94 | 2.31 | 1,335 | 475 | 0.20 | 0.36 | 1.80 | 1,370 | 627 |
 | Leiden | 0.18 | -0.24 | (noise) | 1,353 | 475 | 0.13 | 0.02 | 0.18 | 1,390 | 654 |
 | UMAP | 13.35 | 10.90 | 0.82 | 1,356 | 490 | 8.47 | 10.54 | 1.24 | 1,394 | 643 |
 | write | 0.09 | -0.71 | (noise) | 1,357 | 575 | 0.08 | -0.87 | (noise) | 1,396 | 692 |
@@ -68,8 +68,8 @@ git history.
 
 - **Machine:** Apple M4 Mac, 10 cores (4 performance + 6 efficiency), 16 GB RAM, macOS
   27.2. A game client sat idle in the background. **1-minute load average:** 4.3 at the
-  start of kyto's exact runs and 5.3 at their end; 4.9 falling to 1.8 across scanpy's runs;
-  1.8 to 2.4 across kyto's approximate runs.
+  start of cytoplex's exact runs and 5.3 at their end; 4.9 falling to 1.8 across scanpy's runs;
+  1.8 to 2.4 across cytoplex's approximate runs.
 - **Data:** `make_data.py 50000`, seeded synthetic counts, 50,000 cells x 20,000 genes,
   71.2M nonzeros, 8 clusters. Filters keep 49,888 cells; 2,000 HVGs.
 - **Workflow, both tools:** QC (genes detected, percent mitochondrial), filters
@@ -92,9 +92,9 @@ git history.
     `NUMBA_CACHE_DIR`.
   - **Peak memory** is from the cold run. The warm runs peak 220 to 580 MB higher because of
     what the warm-up leaves behind. Both sides include their interpreter and import baseline.
-- **kyto:** `ky.convert` (1.80 s, once; not a step: scanpy's matching cost is the earlier
+- **cytoplex:** `cp.convert` (1.80 s, once; not a step: scanpy's matching cost is the earlier
   `.h5ad` write), then one lazy plan from the store. Exact neighbour search (the default)
-  unless stated. `kyto_steps.py`: each plan prefix (QC + filters, + normalize/log1p,
+  unless stated. `cytoplex_steps.py`: each plan prefix (QC + filters, + normalize/log1p,
   + HVG, ..., + UMAP) runs in a fresh process, streamed to nowhere (`_execute`, every pass
   and embedding computed, nothing written). Median of 3. Runs repeat within about 2% (QC at 4 and 10
   threads within 0.02 s; one approximate-search UMAP run at 10 threads +7%), so
@@ -105,31 +105,31 @@ git history.
   running the plan up to that step. scanpy's is the process's peak RSS after the step.
   Both are cumulative.
 - **Outputs checked** (`compare_labels.py`, by cell ID): both keep 49,888 cells and find
-  **8 Leiden clusters with the same sizes**. **ARI against scanpy = 1.0** (kyto exact,
+  **8 Leiden clusters with the same sizes**. **ARI against scanpy = 1.0** (cytoplex exact,
   at 1 and 10 threads; against scanpy's warm 1- and 10-thread and cold runs). Against
-  the generator's true clusters, scanpy and kyto exact both have ARI 1.0. kyto's
+  the generator's true clusters, scanpy and cytoplex exact both have ARI 1.0. cytoplex's
   **approximate** search gives ARI 0.983 (8 clusters, 370 cells misassigned): see
   finding 3.
 
 ### Per step, 50k cells (seconds; peak RSS in MB)
 
-Ratio = kyto / scanpy warm; **bold** where kyto takes more than 1.2x scanpy's time.
+Ratio = cytoplex / scanpy warm; **bold** where cytoplex takes more than 1.2x scanpy's time.
 
-| Step | 1 thread: scanpy warm (cold) | kyto | ratio | 4 threads: scanpy warm (cold) | kyto | ratio | 10 threads: scanpy warm (cold) | kyto | ratio |
+| Step | 1 thread: scanpy warm (cold) | cytoplex | ratio | 4 threads: scanpy warm (cold) | cytoplex | ratio | 10 threads: scanpy warm (cold) | cytoplex | ratio |
 |---|---|---|---|---|---|---|---|---|---|
-| read (scanpy) / convert (kyto, once) | 0.11 | (1.80) | | 0.11 | (1.80) | | 0.11 | (1.80) | |
+| read (scanpy) / convert (cytoplex, once) | 0.11 | (1.80) | | 0.11 | (1.80) | | 0.11 | (1.80) | |
 | QC + filters | 0.41 (0.42) | 0.89 | **2.14** | 0.41 (0.42) | 0.29 | 0.70 | 0.42 (0.41) | 0.21 | 0.50 |
 | normalize + log1p | 0.21 (1.59) | 0.25 | 1.18 | 0.18 (1.24) | 0.09 | 0.53 | 0.17 (1.24) | 0.07 | 0.43 |
 | HVG + keep HVGs | 0.53 (1.17) | 1.68 | **3.15** | 0.45 (1.04) | 0.57 | **1.29** | 0.44 (1.00) | 0.45 | 1.01 |
 | PCA | 1.92 (5.10) | 2.95 | **1.54** | 1.92 (2.12) | 1.04 | 0.54 | 2.02 (2.12) | 0.75 | 0.37 |
-| neighbours (kyto exact) | 9.80 (38.16) | 29.03 | **2.96** | 9.30 (36.22) | 8.19 | 0.88 | 9.25 (36.10) | 4.58 | 0.50 |
-| neighbours (kyto approximate) | | 20.94 | **2.14** | | 13.95 | **1.50** | | 13.42 | **1.45** |
+| neighbours (cytoplex exact) | 9.80 (38.16) | 29.03 | **2.96** | 9.30 (36.22) | 8.19 | 0.88 | 9.25 (36.10) | 4.58 | 0.50 |
+| neighbours (cytoplex approximate) | | 20.94 | **2.14** | | 13.95 | **1.50** | | 13.42 | **1.45** |
 | Leiden | 0.67 (0.87) | ~0.12 | ~0.2 | 0.66 (0.70) | ~0.13 | ~0.2 | 0.66 (0.71) | ~0.17 | ~0.3 |
 | UMAP | 14.16 (14.44) | 16.36 | 1.16 | 14.18 (14.45) | 16.28 | 1.15 | 14.21 (14.47) | 16.35 | 1.15 |
 | write | 0.13 (0.13) | 0.70 | **5.36** | 0.14 (0.13) | ~0.37 | (noise) | 0.13 (0.13) | ~0.04 | (noise) |
-| **total** (scanpy read → write; kyto run) | **28.07 (61.99)** | **51.98** | **1.85** | **27.40 (56.44)** | **26.96** | 0.98 | **27.41 (56.29)** | **22.61** | 0.82 |
+| **total** (scanpy read → write; cytoplex run) | **28.07 (61.99)** | **51.98** | **1.85** | **27.40 (56.44)** | **26.96** | 0.98 | **27.41 (56.29)** | **22.61** | 0.82 |
 
-| Peak RSS through the step (MB) | 1 thread: scanpy | kyto | 4 threads: scanpy | kyto | 10 threads: scanpy | kyto |
+| Peak RSS through the step (MB) | 1 thread: scanpy | cytoplex | 4 threads: scanpy | cytoplex | 10 threads: scanpy | cytoplex |
 |---|---|---|---|---|---|---|
 | read | 913 | | 913 | | 913 | |
 | QC + filters | 2,689 | 353 | 2,689 | 590 | 2,690 | 572 |
@@ -141,21 +141,21 @@ Ratio = kyto / scanpy warm; **bold** where kyto takes more than 1.2x scanpy's ti
 | UMAP | 3,882 | 685 | 3,883 | 972 | 3,882 | 945 |
 | write (whole run) | **3,882** | **853** | **3,883** | **1,087** | **3,882** | **1,044** |
 
-The single plan run end to end (`run_kyto.py`, all 10 cores, exact): convert 1.80 s + run
+The single plan run end to end (`run_cytoplex.py`, all 10 cores, exact): convert 1.80 s + run
 22.09 s, peak RSS 1,110 MB.
 
 ### Findings
 
-1. **On 4 and 10 threads kyto's whole workflow is as fast as or faster than warm
+1. **On 4 and 10 threads cytoplex's whole workflow is as fast as or faster than warm
    scanpy (0.98x and 0.82x) and about 2x faster than cold scanpy, in 28% and 27% of
-   scanpy's peak memory** (1.09 / 1.04 GB against 3.88 GB). On 1 thread kyto takes 1.85x
+   scanpy's peak memory** (1.09 / 1.04 GB against 3.88 GB). On 1 thread cytoplex takes 1.85x
    warm scanpy's time (0.84x cold), mostly in exact neighbours.
-2. **Neighbours on 1 thread (2.96x):** kyto's exact search is blocked brute force,
+2. **Neighbours on 1 thread (2.96x):** cytoplex's exact search is blocked brute force,
    O(n²); scanpy's pynndescent is approximate. Exact search scales with threads (29.0 →
    8.2 → 4.6 s), and pynndescent barely does (9.8 → 9.3 s). scanpy's cold run spends about 27 s
    compiling numba here, almost all of its 29 to 34 s cold-over-warm gap.
-3. **kyto's approximate search is broken at 50k cells** (a correctness bug, not a
-   difference from scanpy; fixed by task 6.17, below). Against kyto's exact neighbours, 986 of 49,888 cells (2.0%)
+3. **cytoplex's approximate search is broken at 50k cells** (a correctness bug, not a
+   difference from scanpy; fixed by task 6.17, below). Against cytoplex's exact neighbours, 986 of 49,888 cells (2.0%)
    get recall 0 and 997 get recall below 0.5. Those cells' HNSW neighbours lie in
    other clusters (neighbour purity 0.21), so Leiden misassigns 370 cells (ARI 0.983 against both
    scanpy and the true clusters). scanpy's pynndescent has a lower mean recall (0.889)
@@ -163,14 +163,14 @@ The single plan run end to end (`run_kyto.py`, all 10 cores, exact): convert 1.8
    pbmc3k (2.7k cells). HNSW is also slower than exact search from 4 threads up (14 s,
    flat across threads: insertion is sequential for R11).
 4. **Preprocessing on 1 thread:** QC + filters 2.1x and HVG 3.2x scanpy's time (HVG
-   1.29x at 4 threads). kyto decodes the store on every pass; scanpy holds the matrix in
+   1.29x at 4 threads). cytoplex decodes the store on every pass; scanpy holds the matrix in
    memory after a 0.11 s read (from the page cache). From 4 threads up QC and normalize are 0.4 to 0.7x, HVG
    1.29x at 4 threads and 1.01x at 10.
 5. **PCA in the workflow on 1 thread (1.54x):** PCA alone is at par (0.95x, task 5.15).
    The workflow step also holds the HVG-filtered input from a stream pass.
 6. **UMAP (1.15x)** is single-threaded on both sides and below the 1.2x line; task 6.15
    (UMAP's `pow`) targets it.
-7. **write on 1 thread (5.4x):** not equal work. kyto writes the `counts`
+7. **write on 1 thread (5.4x):** not equal work. cytoplex writes the `counts`
    and `log1p` layers compressed, plus the cell table, embeddings and graphs. scanpy
    writes `X` (log1p) uncompressed with its `obsm` and `obsp`. On 4 and 10 threads
    the difference (0.37 s, 0.04 s) is inside the UMAP prefix's run-to-run spread
@@ -187,16 +187,16 @@ New tasks for the steps over 1.2x (added Nov 20, 2026, from this measurement): 5
 
 A feature task (opt-in `metacells`), not a speed task: its times are recorded as AGENTS.md
 asks, nothing was tuned for speed (M6). Data: pbmc3k (2,638 cells after QC) and 10.8's
-50k atlas (`make_data.py 50000`, 49,888 cells after QC), 50 PCA components from kyto's
+50k atlas (`make_data.py 50000`, 49,888 cells after QC), 50 PCA components from cytoplex's
 `pca`, Apple M4 (4P+6E), Nov 27, 2026, **load average about 9 (other agent sessions)**.
 Training MSE: mean squared distance of a cell to its group's mean. Lloyd: scikit-learn
 `KMeans(init="random", n_init=1, max_iter=25, tol=0, algorithm="lloyd")`, the same k and
-seeds. e-means: kyto's `metacells`, 3 epochs, the paper's batch and step laws (Eq. 6, 7).
+seeds. e-means: cytoplex's `metacells`, 3 epochs, the paper's batch and step laws (Eq. 6, 7).
 
 ### Training MSE against epochs (open point 1), relative to Lloyd at 25 iterations
 
 The NumPy reference (`tests/parity/emeans.py`, `fast=True`), 20 seeds each side; the
-paper's recipe against kyto's (2-cell revival threshold and a final assignment pass,
+paper's recipe against cytoplex's (2-cell revival threshold and a final assignment pass,
 deviations.md "Metacells"). Negative: lower error than Lloyd.
 
 | Data | k | Lloyd@25 MSE | Recipe | 1 ep | 2 ep | 3 ep | 4 ep | 5 ep |
@@ -204,37 +204,37 @@ deviations.md "Metacells"). Negative: lower error than Lloyd.
 | pbmc3k | 13 | 55.509 | paper | +7.57% | +2.93% | +2.17% | +2.37% | +2.02% |
 | pbmc3k | 13 | 55.509 | paper + final assignment | +2.80% | +1.91% | +1.30% | +2.00% | +1.74% |
 | pbmc3k | 13 | 55.509 | paper + 2-cell revival | +5.61% | +0.21% | +0.04% | -0.15% | -0.76% |
-| pbmc3k | 13 | 55.509 | **kyto** | +1.46% | -0.11% | -0.08% | -0.22% | -0.81% |
+| pbmc3k | 13 | 55.509 | **cytoplex** | +1.46% | -0.11% | -0.08% | -0.22% | -0.81% |
 | pbmc3k | 52 | 49.254 | paper | +9.22% | +0.82% | -0.28% | -0.48% | -0.68% |
-| pbmc3k | 52 | 49.254 | **kyto** | +1.22% | +0.15% | -0.35% | -0.45% | -0.65% |
+| pbmc3k | 52 | 49.254 | **cytoplex** | +1.22% | +0.15% | -0.35% | -0.45% | -0.65% |
 | 50k | 249 | 40.378 | paper | +6.21% | +0.73% | +0.06% | -0.18% | -0.33% |
-| 50k | 249 | 40.378 | **kyto** | +1.44% | +0.34% | -0.08% | -0.22% | -0.38% |
+| 50k | 249 | 40.378 | **cytoplex** | +1.44% | +0.34% | -0.08% | -0.22% | -0.38% |
 | 50k | 997 | 36.872 | paper | +11.57% | +0.60% | -0.35% | -0.66% | -0.94% |
-| 50k | 997 | 36.872 | **kyto** | +1.63% | +0.20% | -0.44% | -0.68% | -0.91% |
+| 50k | 997 | 36.872 | **cytoplex** | +1.63% | +0.20% | -0.44% | -0.68% | -0.91% |
 
 - **The paper's step and batch laws hold on single-cell PCA.** A grid over batch size (32
   to 16,384) and first step (0.005 to 1) at 1 to 3 epochs put the best first step at
   about `0.65 B / sqrt(n k)`, the paper's Eq. 6 (`0.73` at 3 epochs, exponents within
   0.1); the MSE is flat over a wide band of batch sizes once the step follows them, and
   the paper's Eq. 7 batches (128 on pbmc3k, 2,048 on 50k) sit in that band. A refit
-  (`B = n/100`, `0.7 B / sqrt(n k)`) did no better, so kyto keeps the paper's constants.
+  (`B = n/100`, `0.7 B / sqrt(n k)`) did no better, so cytoplex keeps the paper's constants.
 - **What failed was the revival threshold at k = n/200 on pbmc3k**: the paper revives a
   group below 10% of the mean count, 20 cells at n/k = 200, so pbmc3k's small real
   populations (about 14 platelets) were split away again and again. Reviving below the
   lower of 10% and two cells' worth fixes it and changes nothing where n/k <= 20.
 - **One epoch is not enough** on this data (+1.2% to +1.6% even with the final pass), and
   two are borderline; three reach Lloyd at 25 iterations in every case.
-- Over 100 seeds (kyto's exact recipe, pbmc3k): k = 13: -1.07% +- 0.29% (s.e.), e-means'
+- Over 100 seeds (cytoplex's exact recipe, pbmc3k): k = 13: -1.07% +- 0.29% (s.e.), e-means'
   spread is smaller (sd 0.85 against 1.36); k = 52: -0.32% +- 0.04%. Ten seeds can rank
   them either way at k = 13 (seeds 0 to 9: +0.78%), so `tests/test_metacells.py` uses 50.
 
-### kyto's `metacells` on the 50k atlas (`benchmarks/scanpy_workflow/metacells.py`)
+### cytoplex's `metacells` on the 50k atlas (`benchmarks/scanpy_workflow/metacells.py`)
 
-The plan's `X_pca` held by `collect`; kyto's seconds are a `pull` of the label column
+The plan's `X_pca` held by `collect`; cytoplex's seconds are a `pull` of the label column
 (the plan's run: reading the held embedding, e-means, the column); scikit-learn's are
 `fit`. Median over the seeds.
 
-| k | Threads | Seeds | e-means MSE | Lloyd@25 MSE | Relative | kyto (s) | scikit-learn (s) |
+| k | Threads | Seeds | e-means MSE | Lloyd@25 MSE | Relative | cytoplex (s) | scikit-learn (s) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 997 (n/50) | 10 | 10 | 36.709 | 36.881 | -0.46% | 0.78 | 1.02 |
 | 249 (n/200) | 10 | 10 | 40.343 | 40.386 | -0.11% | 0.28 | 0.35 |
@@ -243,7 +243,7 @@ The plan's `X_pca` held by `collect`; kyto's seconds are a `pull` of the label c
 
 - Labels and centroids are bit-identical at 1, 4 and 10 threads (both k).
 - About as fast as scikit-learn's Lloyd at 25 iterations, which uses BLAS for its
-  distances; kyto's assignment is a plain `f64` loop per cell (the same bits on any
+  distances; cytoplex's assignment is a plain `f64` loop per cell (the same bits on any
   thread count), parallel over the cells of a batch. 3.3 assignment passes against 25.
   Peak memory not measured (the held `n x d` embedding in `f64` plus `k x d` sums).
 
@@ -253,29 +253,29 @@ A feature task (native `harmony_integrate`), not a speed task: times recorded as
 asks, nothing tuned for speed (M6). Data: the 50-component PCA of the two tutorial
 samples (`s1d1`, `s1d3`, 17,041 cells, a donor batch effect) and that PCA tiled six
 times with 1% noise (102,246 cells, same two batches); harmonypy 2.1.0 (`run_harmony`,
-`ncores` = threads), kyto `harmony_integrate`, both harmonypy's defaults, seed 0.
+`ncores` = threads), cytoplex `harmony_integrate`, both harmonypy's defaults, seed 0.
 `benchmarks/scanpy_workflow/harmony.py` under `interleave.py`, 5 rounds, fresh processes,
 Apple M4 (4P+6E), Dec 2, 2026, **load average 23 to 49 (other agent sessions)**.
-Each arm has a `--load-only` twin (imports, data, batch labels; kyto also holds the
+Each arm has a `--load-only` twin (imports, data, batch labels; cytoplex also holds the
 imported PCA); Harmony's cost is the arm minus its twin. Medians:
 
-| Cells | Threads | harmonypy wall (s) | kyto wall (s) | kyto / harmonypy | harmonypy CPU (s) | kyto CPU (s) | harmonypy +RSS (MB) | kyto +RSS (MB) |
+| Cells | Threads | harmonypy wall (s) | cytoplex wall (s) | cytoplex / harmonypy | harmonypy CPU (s) | cytoplex CPU (s) | harmonypy +RSS (MB) | cytoplex +RSS (MB) |
 |---|---|---|---|---|---|---|---|---|
 | 17,041 | 1 | 0.99 | 1.38 | 1.39 | 0.58 | 0.75 | +36 | +38 |
 | 17,041 | 10 | 0.65 | 1.11 | 1.72 | 0.78 | 0.87 | +34 | +35 |
 | 102,246 | 1 | 3.56 | 5.43 | 1.53 | 2.99 | 3.95 | +212 | +116 |
 | 102,246 | 10 | 1.08 | 2.12 | 1.96 | 3.41 | 4.62 | +212 | +121 |
 
-- **kyto loses on time**, 1.4x to 2.0x, more at 10 threads: it spreads less of the work
-  (at 102k, 10 threads cut kyto's wall 2.6x, harmonypy's 3.3x). Likely causes, not yet
+- **cytoplex loses on time**, 1.4x to 2.0x, more at 10 threads: it spreads less of the work
+  (at 102k, 10 threads cut cytoplex's wall 2.6x, harmonypy's 3.3x). Likely causes, not yet
   profiled (the release `.so` is stripped): the block reassignment runs per run of one
   batch's cells (few, short parallel tasks per block, 20 blocks per clustering round),
   the seeding draws and picks serially per centroid, and the distances are per-cell
   dot products where harmonypy calls one matrix product per round. A candidate for M6.
-- **kyto wins on Harmony's own memory** at 102k (+116 MB against +212 MB).
+- **cytoplex wins on Harmony's own memory** at 102k (+116 MB against +212 MB).
 - **Not Harmony's: `with_embedding` at scale.** Pulling a 102,246 x 50 embedding imported
   with `with_embedding` through a plan took 4.4 s and peaked at 1.3 GB (the 20 MB
-  array; the load-only arms above hold it at 1.6 s and 1.56 GB peak). Harmony on kyto's
+  array; the load-only arms above hold it at 1.6 s and 1.56 GB peak). Harmony on cytoplex's
   own `pca` does not take this path. Recorded as a follow-up of 6.11.
 
 Reproduce: `uv run python harmony.py prepare DIR`, then the `interleave.py` line in its
@@ -284,7 +284,7 @@ docstring for each size and thread count, with `--load-only` twins.
 ## Approximate neighbours without lost cells (task 6.17)
 
 An accuracy fix, not a speed task (speed waits for M6, task 6.18); its time cost is
-recorded as AGENTS.md asks. `neighbors(search="approximate")` now builds kyto's own HNSW
+recorded as AGENTS.md asks. `neighbors(search="approximate")` now builds cytoplex's own HNSW
 index (`neighbors_hnsw.rs`) instead of `hnsw_rs` 0.3.5; every cell's search starts at its
 own node. Data: 10.8's 50k atlas (`make_data.py 50000`, 49,888 cells after QC, 50 PCA
 components, `n_neighbors=15`), Apple M4 (4P+6E), Nov 22, 2026. **The machine was shared
@@ -296,10 +296,10 @@ embedding's `to_numpy`, each in a fresh process.
 | Search | Threads | Runs (s) | Median (s) |
 | --- | --- | --- | --- |
 | HNSW, `hnsw_rs` (before) | 1 | 37.80, 29.88, 26.15 | 29.88 |
-| HNSW, kyto's (6.17) | 1 | 13.35, 10.57, 10.41 | 10.57 |
+| HNSW, cytoplex's (6.17) | 1 | 13.35, 10.57, 10.41 | 10.57 |
 | exact | 1 | 30.21, 36.71, 38.37 | 36.71 |
 | HNSW, `hnsw_rs` (before) | 10 | 54.30, 42.32, 31.56 | 42.32 |
-| HNSW, kyto's (6.17) | 10 | 20.42, 22.50, 13.96 | 20.42 |
+| HNSW, cytoplex's (6.17) | 10 | 20.42, 22.50, 13.96 | 20.42 |
 | exact | 10 | 14.87, 11.92, 11.78 | 11.92 |
 
 - **The fix costs no time: it is 2.8x faster on 1 thread and 2.1x on 10** than `hnsw_rs`
@@ -308,7 +308,7 @@ embedding's `to_numpy`, each in a fresh process.
 - Insertion is still sequential (R11), so on 10 threads HNSW stays slower than exact
   search (20.4 s against 11.9 s here; 10.8 measured exact at 4.6 s on a quiet machine).
   That is 6.18's question.
-- Accuracy against kyto's exact search on the same data: mean recall 0.97935 → 0.99950,
+- Accuracy against cytoplex's exact search on the same data: mean recall 0.97935 → 0.99950,
   cells below recall 0.5: 997 → 0 (recall 0: 986 → 0), minimum 0.857, Leiden ARI
   0.983147 → 1.000000. Peak memory was not re-measured (the new index holds a `u32` per
   link, about 28 links a row at layer 0: ~6 MB at 50k, less than `hnsw_rs`'s `Arc` per
@@ -325,10 +325,10 @@ Measured Nov 19, 2026, on the task 5.12 tree (base `c08894b`; release extension 
 - **Work, both tools:** PCA of that HVG `log1p` matrix, 50 components, seed 0, implicit
   centring, `float32` embedding out. scanpy: `sc.pp.pca(n_comps=50, random_state=0)`
   (sparse `arpack`) on the matrix in memory, threads capped with threadpoolctl and
-  `sc.settings.n_jobs`; second run reported (the first, cold, took 5.2 s). kyto:
+  `sc.settings.n_jobs`; second run reported (the first, cold, took 5.2 s). cytoplex:
   `scan(hvg_store).pca(...)` to the embedding, so it also reads and decodes the stored
   HVG layer once (`isolated`); and the whole plan from the counts store, QC through PCA
-  (`workflow`, the HVG pass included). kyto sums in `f64` (6.5); scanpy runs ARPACK on
+  (`workflow`, the HVG pass included). cytoplex sums in `f64` (6.5); scanpy runs ARPACK on
   the `float32` matrix.
 - **Held vs streamed:** held is the default. Streamed is forced with a `memory_limit`
   that leaves no room to hold the input (180 MB isolated, 1 GB workflow); that limit
@@ -340,22 +340,22 @@ Measured Nov 19, 2026, on the task 5.12 tree (base `c08894b`; release extension 
 | Seconds | 1 thread | 4 threads | 10 threads |
 |---|---|---|---|
 | scanpy `pp.pca` (matrix in memory) | 1.96 | 1.96 | 1.95 |
-| kyto PCA, isolated, held | 2.82 (1.44x) | 1.31 (0.67x) | 1.13 (0.58x) |
-| kyto PCA, isolated, streamed | 6.07 | 4.06 | 3.95 |
-| kyto QC through PCA (workflow), held | 6.62 | 3.03 | 2.67 |
-| kyto QC through PCA (workflow), streamed | 25.37 | 16.60 | 15.30 |
+| cytoplex PCA, isolated, held | 2.82 (1.44x) | 1.31 (0.67x) | 1.13 (0.58x) |
+| cytoplex PCA, isolated, streamed | 6.07 | 4.06 | 3.95 |
+| cytoplex QC through PCA (workflow), held | 6.62 | 3.03 | 2.67 |
+| cytoplex QC through PCA (workflow), streamed | 25.37 | 16.60 | 15.30 |
 
 | Peak memory (process) | |
 |---|---|
 | scanpy read through PCA | 2,853 MB (2,802 MB before PCA: reading the `.h5ad`) |
-| kyto PCA isolated, held / streamed | 408 MB / 304 MB |
-| kyto QC through PCA, held (no limit) / streamed (1 GB limit) | 1,315 MB / 485 MB |
+| cytoplex PCA isolated, held / streamed | 408 MB / 304 MB |
+| cytoplex QC through PCA, held (no limit) / streamed (1 GB limit) | 1,315 MB / 485 MB |
 
 - **Bit identity (R11):** the embedding is bit-identical held and streamed, at 1, 4 and 10
   threads, in both cases (`pca_timing.py`).
-- **Parity:** kyto's first 10 components against scanpy's: worst column difference
+- **Parity:** cytoplex's first 10 components against scanpy's: worst column difference
   2.9e-5 relative to the column, largest principal angle 1.7e-5 rad.
-- **Where kyto loses:** on one thread PCA alone is 1.44x scanpy's time (it decodes the
+- **Where cytoplex loses:** on one thread PCA alone is 1.44x scanpy's time (it decodes the
   stored layer, which scanpy has in memory; inside the 1.5x target). Holding costs
   memory: about 100 MB more than streaming at isolated PCA (71 MB of entries plus
   allocator slack). The estimate holds the layer's schema size, an upper bound: 570 MB
@@ -372,14 +372,14 @@ Measured Nov 19, 2026, on the task 5.13 tree (base `d0d471d`; release extension 
 
 - **Change:** a run without `memory_limit` streams one cell block per thread at once
   (was 2). With a limit, the fit starts there and tries fewer until the plan fits.
-- **Work, kyto:** from the converted counts store. `preprocessing` is QC, the three
+- **Work, cytoplex:** from the converted counts store. `preprocessing` is QC, the three
   filters, `normalize_total(1e4)`, `log1p`, 2,000 `seurat` HVGs and the HVG filter,
   streamed to nowhere (`_execute`); `QC through PCA` adds PCA (50 components, seed 0) to the
   embedding; `PCA alone` is the 5.12 isolated case. Each run reads and decodes the store.
 - **Work, scanpy:** the same steps on the `.h5ad` read into memory (read 0.09 s, not
   included), threads capped with threadpoolctl and `sc.settings.n_jobs`, second run.
 - **Times:** median of 5 runs after a warm-up (`thread_scaling.py --repeats 5`, final tree). **Peak memory:**
-  `ru_maxrss` of a fresh process running one configuration once (kyto); scanpy's is 5.12's
+  `ru_maxrss` of a fresh process running one configuration once (cytoplex); scanpy's is 5.12's
   read-through-PCA run.
 - **Before** is the same tree with the old default (2 blocks in flight), rebuilt; its
   times are medians of 3.
@@ -389,17 +389,17 @@ Measured Nov 19, 2026, on the task 5.13 tree (base `d0d471d`; release extension 
 
 | Seconds (speedup over 1 thread) | 1 thread | 2 | 4 | 10 | 10, before |
 |---|---|---|---|---|---|
-| kyto preprocessing | 2.90 | 1.56 | 1.05 | 0.80 (3.6x) | 1.15 (2.5x) |
+| cytoplex preprocessing | 2.90 | 1.56 | 1.05 | 0.80 (3.6x) | 1.15 (2.5x) |
 | scanpy preprocessing (in memory) | 0.99 | | | 0.96 | |
-| kyto QC through PCA | 6.50 | 3.71 | 2.64 | 2.15 (3.02x) | 2.67 (2.5x) |
-| kyto PCA alone (held input) | 2.72 | 1.67 | 1.30 | 1.12 (2.4x) | 1.13 (2.5x) |
+| cytoplex QC through PCA | 6.50 | 3.71 | 2.64 | 2.15 (3.02x) | 2.67 (2.5x) |
+| cytoplex PCA alone (held input) | 2.72 | 1.67 | 1.30 | 1.12 (2.4x) | 1.13 (2.5x) |
 | scanpy `pp.pca` (in memory) | 2.02 | | | 1.93 | |
 
 | Peak memory, MB | 1 thread | 4 threads | 10 threads |
 |---|---|---|---|
-| kyto preprocessing, before / after | 1,001 / 958 | 1,268 / 1,622 | 1,265 / **2,404** |
-| kyto QC through PCA, before / after | 1,126 / 1,096 | 1,362 / 1,756 | 1,364 / **2,616** |
-| kyto PCA alone, before / after | | | 408 / 570 |
+| cytoplex preprocessing, before / after | 1,001 / 958 | 1,268 / 1,622 | 1,265 / **2,404** |
+| cytoplex QC through PCA, before / after | 1,126 / 1,096 | 1,362 / 1,756 | 1,364 / **2,616** |
+| cytoplex PCA alone, before / after | | | 408 / 570 |
 | scanpy read through PCA | | | 2,853 |
 
 - **Run to run:** an earlier run (median of 3, before the memory-limit fit change, which
@@ -416,12 +416,12 @@ Measured Nov 19, 2026, on the task 5.13 tree (base `d0d471d`; release extension 
   13) took 0.83 s and 0.90 s against 0.82 s. PCA alone does not change: its passes over
   the held input fold leaves in chunks of the thread count (13 leaves: 10, then 3) with
   serial dense steps between passes (task 5.15).
-- **Where kyto loses:** peak memory nearly doubles at 10 threads (QC through PCA 1,364 to
+- **Where cytoplex loses:** peak memory nearly doubles at 10 threads (QC through PCA 1,364 to
   2,616 MB, close to scanpy's 2,853 MB): every thread holds a 4,096-cell block of every
   layer. Smaller blocks undo most of it at the same speed (preprocessing at 10 threads:
-  1,785 MB with 2,048-cell blocks, 1,205 MB with 1,024; task 5.14). On 1 thread kyto's
-  preprocessing is 2.9x scanpy's time, which has the matrix in memory (kyto decodes the
-  store); kyto matches scanpy at about 4 threads (1.05 s vs 0.96 s) and is 1.2x faster
+  1,785 MB with 2,048-cell blocks, 1,205 MB with 1,024; task 5.14). On 1 thread cytoplex's
+  preprocessing is 2.9x scanpy's time, which has the matrix in memory (cytoplex decodes the
+  store); cytoplex matches scanpy at about 4 threads (1.05 s vs 0.96 s) and is 1.2x faster
   at 10.
 
 ## Smaller blocks on many threads, cut from whole reads (task 5.14)
@@ -443,8 +443,8 @@ by `uv sync`), same machine, data and scripts as 5.13 above.
 
 | Seconds, 10 threads | 5.13 (whole blocks) | split reads (first try) | 5.14 (cut from whole reads) |
 |---|---|---|---|
-| kyto preprocessing | 0.815 / 0.799 | 0.961 to 0.976 | **0.805** |
-| kyto QC through PCA | 2.170 / 2.182 | 2.385 to 2.406 | **2.161** |
+| cytoplex preprocessing | 0.815 / 0.799 | 0.961 to 0.976 | **0.805** |
+| cytoplex QC through PCA | 2.170 / 2.182 | 2.385 to 2.406 | **2.161** |
 | QC through PCA peak, MB | 2,606 / 2,547 | 1,269 to 1,308 | **1,336** |
 
 - **Split reads** (the first try, not kept) read each 820-cell part from the store on
@@ -457,17 +457,17 @@ by `uv sync`), same machine, data and scripts as 5.13 above.
 
 | Seconds (speedup over 1 thread) | 1 thread | 2 | 4 | 10 |
 |---|---|---|---|---|
-| kyto preprocessing | 2.90 | 1.56 | 1.06 | 0.81 (3.6x) |
+| cytoplex preprocessing | 2.90 | 1.56 | 1.06 | 0.81 (3.6x) |
 | scanpy preprocessing (in memory, 5.13) | 0.99 | | | 0.96 |
-| kyto QC through PCA | 6.49 | 3.71 | 2.69 | 2.16 (3.0x) |
-| kyto PCA alone (held input) | 2.72 | 1.68 | 1.29 | 1.11 (2.4x) |
+| cytoplex QC through PCA | 6.49 | 3.71 | 2.69 | 2.16 (3.0x) |
+| cytoplex PCA alone (held input) | 2.72 | 1.68 | 1.29 | 1.11 (2.4x) |
 | scanpy `pp.pca` (in memory, 5.13) | 2.02 | | | 1.93 |
 
 | Peak memory, MB | 1 thread | 4 threads | 10 threads |
 |---|---|---|---|
-| kyto preprocessing, 5.13 / 5.14 | 958 / 959 | 1,622 / 1,178 | 2,404 / **1,158** |
-| kyto QC through PCA, 5.13 / 5.14 | 1,096 / 1,096 | 1,756 / 1,304 | 2,616 / **1,336** |
-| kyto PCA alone, 5.13 / 5.14 | | not measured / 450 | 570 / 478 |
+| cytoplex preprocessing, 5.13 / 5.14 | 958 / 959 | 1,622 / 1,178 | 2,404 / **1,158** |
+| cytoplex QC through PCA, 5.13 / 5.14 | 1,096 / 1,096 | 1,756 / 1,304 | 2,616 / **1,336** |
+| cytoplex PCA alone, 5.13 / 5.14 | | not measured / 450 | 570 / 478 |
 | scanpy read through PCA (5.12) | | | 2,853 |
 
 - **Bit identity (R11):** the HVG gene table, the cell table and both embeddings are
@@ -476,8 +476,8 @@ by `uv sync`), same machine, data and scripts as 5.13 above.
   reads). Its peak is high for cut parts: 1,498 MB modelled against 1,158 MB measured for
   preprocessing at 10 threads. On the fixtures it runs up to 70% high and is never low
   (`estimate_fixtures.rs`), because the reading term assumes every tile decodes at once.
-- **Where kyto loses:** on 1 thread kyto's preprocessing is 2.9x scanpy's time, which
-  has the matrix in memory (kyto decodes the store); kyto catches up at about 4 threads
+- **Where cytoplex loses:** on 1 thread cytoplex's preprocessing is 2.9x scanpy's time, which
+  has the matrix in memory (cytoplex decodes the store); cytoplex catches up at about 4 threads
   and is 1.2x faster at 10. PCA alone is 1.35x scanpy's time on 1 thread (inside 5.12's
   1.5x target) and 0.58x at 10. QC through PCA now peaks at 47% of scanpy's read-through-PCA
   peak at 10 threads (it was 92% after 5.13).
@@ -525,19 +525,19 @@ run of C gave:
 
 | Seconds (speedup over 1 thread) | 1 thread | 2 | 4 | 10 |
 |---|---|---|---|---|
-| kyto PCA stage (`_execute`) | 2.311 | 1.251 | 0.903 | **0.661 (3.50x)** |
-| kyto PCA alone, end to end, base (5.14) | 2.70 | 1.69 | 1.28 | 1.11 (2.43x) |
-| kyto PCA alone, end to end, 5.15 | 2.466 | 1.487 | 1.163 | 0.937 (2.63x) |
-| kyto PCA alone, streamed (`memory_limit` 180MB) | 5.72 | 3.51 | 2.89 | 2.55 |
-| kyto QC through PCA, base (5.14) | 6.47 | 3.70 | 2.69 | 2.16 (3.0x) |
-| kyto QC through PCA, 5.15 | 6.25 | 3.53 | 2.60 | 2.00 (3.13x) |
+| cytoplex PCA stage (`_execute`) | 2.311 | 1.251 | 0.903 | **0.661 (3.50x)** |
+| cytoplex PCA alone, end to end, base (5.14) | 2.70 | 1.69 | 1.28 | 1.11 (2.43x) |
+| cytoplex PCA alone, end to end, 5.15 | 2.466 | 1.487 | 1.163 | 0.937 (2.63x) |
+| cytoplex PCA alone, streamed (`memory_limit` 180MB) | 5.72 | 3.51 | 2.89 | 2.55 |
+| cytoplex QC through PCA, base (5.14) | 6.47 | 3.70 | 2.69 | 2.16 (3.0x) |
+| cytoplex QC through PCA, 5.15 | 6.25 | 3.53 | 2.60 | 2.00 (3.13x) |
 | scanpy `pp.pca` (matrix in memory) | 1.95 | | 1.94 | 1.94 |
 
 | Peak memory at 10 threads, MB (median of 3) | base (5.14) | 5.15 |
 |---|---|---|
-| kyto PCA stage | 380 | 372 |
-| kyto PCA alone, end to end | 461 | 464 |
-| kyto QC through PCA | 1,332 | 1,297 |
+| cytoplex PCA stage | 380 | 372 |
+| cytoplex PCA alone, end to end | 461 | 464 |
+| cytoplex QC through PCA | 1,332 | 1,297 |
 | scanpy read through PCA (5.12) | | 2,853 |
 
 At 1 thread the stage peaks at 274 MB (base 276 MB).
@@ -547,9 +547,9 @@ At 1 thread the stage peaks at 274 MB (base 276 MB).
   from 5.14's by at most 1.2e-7: the Rayleigh-Ritz products are cut differently.
 - **Parity with scanpy:** first 10 components, worst column difference 2.9e-5 relative to
   the column, largest principal angle 1.7e-5 rad (as in 5.12).
-- **Where kyto loses:** on 1 thread PCA alone takes 1.27x scanpy's time (scanpy has the
-  matrix in memory; kyto decodes the stored layer and writes the temporary store). From 2
-  threads kyto is faster, 0.48x scanpy's time at 10. End to end, PCA alone scales only
+- **Where cytoplex loses:** on 1 thread PCA alone takes 1.27x scanpy's time (scanpy has the
+  matrix in memory; cytoplex decodes the stored layer and writes the temporary store). From 2
+  threads cytoplex is faster, 0.48x scanpy's time at 10. End to end, PCA alone scales only
   2.63x: the temporary store's 0.35 s is the largest serial part left (task 5.17). The
   stage reaches 3.5x of a 5.8x hardware ceiling: the QR and the eigen solve between passes
   stay serial, and the folds are bound by L2 bandwidth (each stored value reads a 480-byte
@@ -591,8 +591,8 @@ last operator is the maps, where the old code dropped the same layers).
 
 | Peak memory at 10 threads, MB (5 runs, median) | base 5.15 | 5.16 |
 |---|---|---|
-| kyto QC through PCA | 1,294 to 1,342 (**1,318**) | 1,274 to 1,310 (**1,290**) |
-| kyto preprocessing (`_execute`) | 1,082 to 1,126 (1,120) | 1,059 to 1,157 (1,131) |
+| cytoplex QC through PCA | 1,294 to 1,342 (**1,318**) | 1,274 to 1,310 (**1,290**) |
+| cytoplex preprocessing (`_execute`) | 1,082 to 1,126 (1,120) | 1,059 to 1,157 (1,131) |
 | scanpy read through PCA (5.12, not re-run) | | 2,853 |
 
 - **Where the peak is:** RSS traced by progress (QC through PCA, 10 threads): the first pass
@@ -609,8 +609,8 @@ last operator is the maps, where the old code dropped the same layers).
   cut blocks stay high, never low by more than 25%.
 - **scanpy** is not re-run (5.12's and 5.13's numbers: preprocessing 0.99 s on 1 thread and
   0.96 s on 10, `pp.pca` 1.94 s, read through PCA peak 2,853 MB).
-- **Where kyto loses:** on 1 thread preprocessing takes 2.9x scanpy's time (scanpy has the
-  matrix in memory, kyto decodes the store); kyto is faster from about 4 threads. The peak at
+- **Where cytoplex loses:** on 1 thread preprocessing takes 2.9x scanpy's time (scanpy has the
+  matrix in memory, cytoplex decodes the store); cytoplex is faster from about 4 threads. The peak at
   10 threads is 45% of scanpy's, but this task did not lower it much: the first pass's RSS
   growth and the output's three full-width layers set it.
 
@@ -627,7 +627,7 @@ final write and reading the embedding back. **Peak memory:** `ru_maxrss` of a fr
 running PCA alone end to end once at 10 threads, 3 alternating runs per build.
 
 - **Change:** each shard of a layer array (1M stored values of `indices` or `data`, or a cell
-  block's `indptr`) is now written by kyto: its 16 inner chunks are compressed with zstd in
+  block's `indptr`) is now written by cytoplex: its 16 inner chunks are compressed with zstd in
   parallel and placed in chunk order, then the index, the same bytes zarrs writes on one
   thread. `indices` and `data` shards are written at once.
 - **Finding 1, three layers:** the temporary store behind `embedding()` holds every layer the
@@ -644,24 +644,24 @@ running PCA alone end to end once at 10 threads, 3 alternating runs per build.
 
 | Seconds (median of 5), base 5.16 / 5.17 | 1 thread | 4 threads | 10 threads |
 |---|---|---|---|
-| kyto PCA alone, end to end | 2.408 / 2.391 | 1.150 / **1.054** | 0.932 / **0.833** |
-| kyto PCA stage (`_execute`) | 2.285 / 2.276 | 0.877 / 0.881 | 0.650 / 0.652 |
+| cytoplex PCA alone, end to end | 2.408 / 2.391 | 1.150 / **1.054** | 0.932 / **0.833** |
+| cytoplex PCA stage (`_execute`) | 2.285 / 2.276 | 0.877 / 0.881 | 0.650 / 0.652 |
 | after the PCA (end to end minus stage) | 0.131 / 0.109 | 0.273 / **0.176** | 0.281 / **0.181 (1.55x)** |
 | scanpy `pp.pca` (5.15, not re-run) | 1.95 | 1.94 | 1.94 |
 
 | Peak memory at 10 threads, MB (3 runs) | base 5.16 | 5.17 |
 |---|---|---|
-| kyto PCA alone, end to end | 471, 479, 450 | 451, 453, 446 |
-| kyto PCA alone, 5.15 (its run) | | 464 |
+| cytoplex PCA alone, end to end | 471, 479, 450 | 451, 453, 446 |
+| cytoplex PCA alone, 5.15 (its run) | | 464 |
 
 - **Byte identity (R11):** `sink_zarr` of PCA alone at 1, 4 and 10 threads, base and 5.17: all
   136 files identical except `provenance.json` (target path, timestamps). Unit tests compare
   every file with zarrs' one-thread encoder on pools of 1, 3 and 8 threads.
 - **scanpy** has no step that writes a store in the middle of PCA; its `pp.pca` (matrix in
   memory) is 5.15's number.
-- **Where kyto loses:** on 1 thread PCA alone takes 1.23x scanpy's `pp.pca` (kyto decodes the
+- **Where cytoplex loses:** on 1 thread PCA alone takes 1.23x scanpy's `pp.pca` (cytoplex decodes the
   stored layer and writes three layers it does not need to its temporary store); from 4
-  threads kyto is faster (0.43x scanpy's time at 10). At 10 threads the time after the PCA is
+  threads cytoplex is faster (0.43x scanpy's time at 10). At 10 threads the time after the PCA is
   still 22% of the end-to-end time, mostly zstd on layers nobody reads (5.19).
 
 ## Handle terminals write only what they read (task 5.19)
@@ -691,15 +691,15 @@ PCA alone end to end once, 5 alternating runs per build and thread count.
 
 | Seconds (median of 5), base 5.17 / 5.19, load 4.1 to 7.9 | 1 thread | 4 threads | 10 threads |
 |---|---|---|---|
-| kyto PCA alone, end to end | 2.409 / **1.879** | 1.056 / **0.769** | 0.837 / **0.585** |
-| kyto PCA stage (`_execute`, the whole output) | 2.281 / 2.306 | 0.883 / 0.902 | 0.652 / 0.664 |
+| cytoplex PCA alone, end to end | 2.409 / **1.879** | 1.056 / **0.769** | 0.837 / **0.585** |
+| cytoplex PCA stage (`_execute`, the whole output) | 2.281 / 2.306 | 0.883 / 0.902 | 0.652 / 0.664 |
 | end to end minus stage | 0.120 / **-0.427** | 0.176 / **-0.121** | 0.188 / **-0.079** |
 | scanpy `pp.pca` (re-run, load 4.8; matrix in memory) | 2.056 | 2.048 | 2.049 |
 
 | Peak memory, MB (5 runs, median) | base 5.17 | 5.19 |
 |---|---|---|
-| kyto PCA alone, end to end, 10 threads | 451 to 461 (**455**) | 322 to 327 (**326**) |
-| kyto PCA alone, end to end, 1 thread | 377 to 387 (**379**) | 276 to 282 (**279**) |
+| cytoplex PCA alone, end to end, 10 threads | 451 to 461 (**455**) | 322 to 327 (**326**) |
+| cytoplex PCA alone, end to end, 1 thread | 377 to 387 (**379**) | 276 to 282 (**279**) |
 
 `thread_scaling.py` (median of 5, one run per build, base then 5.19; load 3.8 to 6.6):
 
@@ -713,9 +713,9 @@ PCA alone end to end once, 5 alternating runs per build and thread count.
   gene table, are bit-identical between base and 5.19 at 1, 4 and 10 threads, and across
   thread counts (`thread_scaling.py` on both builds). Against scanpy (`pca_scanpy.py`): worst
   relative difference of the first 10 columns 2.9e-5, largest angle 1.7e-5 rad, as before.
-- **Where kyto wins and loses:** PCA alone, end to end, is now faster than scanpy's `pp.pca`
+- **Where cytoplex wins and loses:** PCA alone, end to end, is now faster than scanpy's `pp.pca`
   on 1 thread too (0.91x scanpy's time), and takes 0.29x at 10 threads. Here scanpy has the
-  matrix in memory, while kyto decodes the stored layer. The PCA stage itself still takes
+  matrix in memory, while cytoplex decodes the stored layer. The PCA stage itself still takes
   1.12x scanpy's time on 1 thread. Preprocessing on 1 thread is still 2.9x scanpy's (5.16).
   PCA alone scales 3.2x from 1 to 10 threads end to end; the held read and the passes
   (the stage) are what is left. The sink's writes still run on rayon's global pool, not the
@@ -739,7 +739,7 @@ alternating runs per build and thread count.
   chunks, zarrs' decodes) went to rayon's global pool, one thread per core, whatever
   `threads` was (R7). The producer now enters the pool per window and hands blocks over
   from outside it, so the writes interleave with the windows on the same threads.
-- **Thread count, checked:** `crates/kyto-exec/tests/sink_threads.rs` holds every thread of
+- **Thread count, checked:** `crates/cytoplex-exec/tests/sink_threads.rs` holds every thread of
   rayon's global pool with a waiting job, then sinks a two-layer plan to a store and to an
   `.h5ad` at 1 and 4 threads. Work that reached the global pool would never run; every sink
   finishes. On the base build the same test hangs at 1 thread (its 120 s deadline fails it).
@@ -751,13 +751,13 @@ alternating runs per build and thread count.
 
 | Seconds (median of 5), base 5.19 / 5.20, load 5.0 to 6.5 | 1 thread | 4 threads | 10 threads |
 |---|---|---|---|
-| kyto PCA alone, end to end (`embedding("X_pca").to_numpy()`) | 1.884 / 1.860 | 0.768 / 0.755 | 0.587 / 0.575 |
-| kyto PCA stage (`_execute`, the whole output) | 2.306 / 2.282 | 0.889 / 0.880 | 0.660 / 0.654 |
+| cytoplex PCA alone, end to end (`embedding("X_pca").to_numpy()`) | 1.884 / 1.860 | 0.768 / 0.755 | 0.587 / 0.575 |
+| cytoplex PCA stage (`_execute`, the whole output) | 2.306 / 2.282 | 0.889 / 0.880 | 0.660 / 0.654 |
 | scanpy `pp.pca` (re-run, load 4.5; matrix in memory) | 1.955 | 1.948 | 1.940 |
 
 | Seconds (median of 5), base 5.19 / 5.20, load 3.4 to 5.4 | 1 thread | 4 threads | 10 threads |
 |---|---|---|---|
-| kyto PCA alone, `sink_zarr` (3 layers, embedding, tables) | 2.376 / **2.849** (+20%) | 1.047 / **1.094** (+4.5%) | 0.827 / 0.818 |
+| cytoplex PCA alone, `sink_zarr` (3 layers, embedding, tables) | 2.376 / **2.849** (+20%) | 1.047 / **1.094** (+4.5%) | 0.827 / 0.818 |
 
 `thread_scaling.py` (median of 5, one run per build, base then 5.20; load 3.8 to 6.4):
 
@@ -779,7 +779,7 @@ alternating runs per build and thread count.
   embedding, and QC through PCA's embedding and HVG gene table (`thread_scaling.py`), are
   bit-identical across builds and thread counts. Against scanpy (`pca_scanpy.py`): worst
   relative difference of the first 10 columns 2.9e-5, largest angle 1.7e-5 rad, as before.
-- **Where kyto wins and loses:** PCA alone end to end takes 0.95x scanpy's `pp.pca` time on 1
+- **Where cytoplex wins and loses:** PCA alone end to end takes 0.95x scanpy's `pp.pca` time on 1
   thread and 0.30x at 10. A `sink_zarr` that writes layers is now 20% slower on 1 thread than
   before: the price of R7. The 4- and 10-thread peaks of QC through PCA are 1.0% and 0.7%
   higher, within the spread of the 5 runs (1037 to 1084 MB at 4 threads, 1100 to 1145 MB
@@ -807,7 +807,7 @@ fresh process: for time, a warm-up and then one timed run; for peak, one run and
   blocks' buffers, so each window parked about one window of read buffers in it, while the
   next window's reads allocated new ones, until the cap or the pass's end. The same happened
   in the output's last stream.
-- **Change:** `kyto_store::BlockBuffers` (implemented by `CellBlockPool`) and
+- **Change:** `cytoplex_store::BlockBuffers` (implemented by `CellBlockPool`) and
   `CellBlocks::with_buffers`: every stream's reader joins its blocks into buffers taken from
   the stream's pool, so a block's buffers go round (read, operators, consumer, pool, the next
   read) and no stream allocates block buffers after its first window. The values written
@@ -872,7 +872,7 @@ Done-when's reference); it is 23% of scanpy's peak for the same workflow.
   layer (LIFO: it may be a dense `scale` block's). Estimate against the measured heap on
   that store: -1% to -11% at 512 x 2, 1,024 x 1 and x 2, 2,048 x 1 (base +13% to +20%);
   the fit now chooses 1,024 x 1 and peak RSS is 38.1 to 38.5 MB.
-- **Where kyto loses:** preprocessing on 1 thread is still 2.9x scanpy's time (5.16), and
+- **Where cytoplex loses:** preprocessing on 1 thread is still 2.9x scanpy's time (5.16), and
   PCA alone's 4-thread gap above.
 
 ## A short stream's last block in the estimate (task 5.21)
@@ -923,7 +923,7 @@ Not a benchmark (speed work is M6): one run each, recorded so M6 starts from a n
 Apple M4 (10 cores), Metal through wgpu, release build, all threads, pbmc3k (2,700 cells;
 6.5's steps: `normalize_total` -> `log1p` -> 2,000 HVGs -> `pca(50)`; neighbours `k = 15` on the
 CPU's 50-component embedding), from
-`uv run cargo test --release -p kyto-exec --features wgpu --test it -- gpu_matrix::pca_on --nocapture`.
+`uv run cargo test --release -p cytoplex-exec --features wgpu --test it -- gpu_matrix::pca_on --nocapture`.
 
 | step | cpu (s) | metal (s) | result on metal |
 | --- | ---: | ---: | --- |
@@ -931,7 +931,7 @@ CPU's 50-component embedding), from
 | neighbors exact, Euclidean | 0.023 | 0.057 | equal to the cpu |
 | neighbors exact, cosine | 0.017 | 0.049 | equal to the cpu |
 
-kyto loses on both at this size. Each GPU call makes one round trip (9.6's rule 5: blocks
+cytoplex loses on both at this size. Each GPU call makes one round trip (9.6's rule 5: blocks
 on the host), PCA's `X^T D` builds a CSC copy of each fold on the host and the kernels are
 one thread per output value without tiling or shared memory; neighbours copy every point
 for each 4,096-query call and re-rank candidates on the host; on heavily tied data (small integers) most rows fail the candidate check and are searched again on the CPU, so the GPU is as slow as the CPU there (bug-hunter, 9,000 cells: 4.4-5.8 s against 4.8-6.2 s). Keeping blocks on the
@@ -941,8 +941,8 @@ device (12.2), cuSPARSE/cuBLAS on CUDA (9.3) and tiled kernels are where M6 woul
 
 Measured Nov 27, 2026, at `374d9ad` (release extension with the Metal kernels, `--features wgpu`),
 by `benchmarks/scanpy_workflow/measure_12_1.sh`. The first pass was stopped during its
-last job (kyto at 1M cells on Metal). A second pass on Nov 28, 2026, at `819bfb4` (same
-build flags), added what it left out: scanpy at 1M cells (it does not fit in 16 GB), kyto on
+last job (cytoplex at 1M cells on Metal). A second pass on Nov 28, 2026, at `819bfb4` (same
+build flags), added what it left out: scanpy at 1M cells (it does not fit in 16 GB), cytoplex on
 Metal at 1M, the kNN recall, and one `samply` profile per ranked step with its hotspots
 (sections below the tables). In the 1M columns scanpy's side stays `-`: it never got past
 reading the file.
@@ -952,34 +952,34 @@ reading the file.
   across the 1M jobs (logged in `raw/load.log`).
 - **Data:** `make_data.py`, seeded synthetic counts, 20,000 genes, 8 clusters: 50,000 cells,
   and 1,000,000 cells (1.42 billion nonzeros, 11.5 GB as `.h5ad`, written with `--stream`).
-- **Workflow:** as in the 10.8 table above. 50k steps are `kyto_steps.py` medians of 3 runs
-  (fresh process per prefix); 1M steps come from one `run_kyto_timed.py` run each, split by
+- **Workflow:** as in the 10.8 table above. 50k steps are `cytoplex_steps.py` medians of 3 runs
+  (fresh process per prefix); 1M steps come from one `run_cytoplex_timed.py` run each, split by
   the store's provenance node timings, so QC and normalize fall inside the HVG pass there.
-- `read` compares scanpy's `read_h5ad` with kyto's one-off `ky.convert` to its store; they
+- `read` compares scanpy's `read_h5ad` with cytoplex's one-off `cp.convert` to its store; they
   are not the same work, and the row is not counted in the totals.
 
-Seconds, `kyto / scanpy (kyto/scanpy)`; **bold** where kyto takes more than 1.2x.
+Seconds, `cytoplex / scanpy (cytoplex/scanpy)`; **bold** where cytoplex takes more than 1.2x.
 
 | Step | 50k, 1 thr | 50k, 4 thr | 50k, 10 thr | 1M, 1 thr | 1M, 4 thr | 1M, 10 thr |
 |---|---|---|---|---|---|---|
-| read (scanpy) / convert (kyto, once per dataset) | 1.14 / 0.11 (**10.02x**) | 1.14 / 0.11 (**10.02x**) | 1.14 / 0.11 (**10.02x**) | 41.29 / - | 41.29 / - | 41.29 / - |
+| read (scanpy) / convert (cytoplex, once per dataset) | 1.14 / 0.11 (**10.02x**) | 1.14 / 0.11 (**10.02x**) | 1.14 / 0.11 (**10.02x**) | 41.29 / - | 41.29 / - | 41.29 / - |
 | QC + filters | 0.88 / 0.41 (**2.18x**) | 0.29 / 0.40 (0.71x) | 0.21 / 0.41 (0.51x) | (fused) | (fused) | (fused) |
 | normalize + log1p | 0.25 / 0.21 (1.18x) | 0.10 / 0.17 (0.55x) | 0.07 / 0.17 (0.41x) | (fused) | (fused) | (fused) |
 | HVG + keep HVGs (1M: the HVG pass, QC and normalize fused in) | 1.67 / 0.53 (**3.14x**) | 0.60 / 0.45 (**1.34x**) | 0.45 / 0.44 (1.03x) | 31.93 / - | 11.39 / - | 8.14 / - |
 | PCA | 2.91 / 1.91 (**1.52x**) | 1.02 / 2.01 (0.51x) | 0.76 / 1.91 (0.40x) | 57.01 / - | 18.41 / - | 12.76 / - |
-| neighbours, kyto exact | 25.26 / 0.93 (**27.30x**) | 7.18 / 0.42 (**17.05x**) | 4.12 / 0.33 (**12.34x**) | - | - | 1,652 / - |
-| neighbours, kyto approximate (HNSW) | 8.12 / 0.93 (**8.78x**) | 5.57 / 0.42 (**13.23x**) | 5.29 / 0.33 (**15.84x**) | 842 / - | 596 / - | 573 / - |
+| neighbours, cytoplex exact | 25.26 / 0.93 (**27.30x**) | 7.18 / 0.42 (**17.05x**) | 4.12 / 0.33 (**12.34x**) | - | - | 1,652 / - |
+| neighbours, cytoplex approximate (HNSW) | 8.12 / 0.93 (**8.78x**) | 5.57 / 0.42 (**13.23x**) | 5.29 / 0.33 (**15.84x**) | 842 / - | 596 / - | 573 / - |
 | Leiden | 0.16 / 0.66 (0.24x) | 0.21 / 0.67 (0.32x) | 0.17 / 0.67 (0.26x) | 6.63 / - | 6.64 / - | 6.87 / - |
 | UMAP | 16.03 / 14.04 (1.14x) | 15.68 / 14.10 (1.11x) | 15.93 / 14.10 (1.13x) | 348 / - | 342 / - | 336 / - |
-| write: kyto `sink_zarr` (1M: stream + write) / scanpy `write_h5ad` | 0.67 / 0.13 (**5.27x**) | 0.20 / 0.13 (**1.60x**) | 0.07 / 0.14 (0.48x) | 44.61 / - | 14.82 / - | 10.81 / - |
-| write: kyto `sink_h5ad` / scanpy `write_h5ad` | 1.25 / 0.13 (**9.76x**) | 0.75 / 0.13 (**5.84x**) | 0.64 / 0.14 (**4.47x**) | - | - | - |
+| write: cytoplex `sink_zarr` (1M: stream + write) / scanpy `write_h5ad` | 0.67 / 0.13 (**5.27x**) | 0.20 / 0.13 (**1.60x**) | 0.07 / 0.14 (0.48x) | 44.61 / - | 14.82 / - | 10.81 / - |
+| write: cytoplex `sink_h5ad` / scanpy `write_h5ad` | 1.25 / 0.13 (**9.76x**) | 0.75 / 0.13 (**5.84x**) | 0.64 / 0.14 (**4.47x**) | - | - | - |
 | rank_genes_groups (t-test) | 0.28 / 0.08 (**3.45x**) | 0.23 / 0.07 (**3.33x**) | 0.23 / 0.07 (**3.29x**) | - | - | - |
 | rank_genes_groups (wilcoxon) | 0.55 / 2.27 (0.24x) | 0.51 / 0.98 (0.52x) | 0.51 / 0.77 (0.66x) | - | - | - |
-| metacells (kyto only, opt-in) | 0.78 / - | 0.22 / - | 0.19 / - | - | - | - |
-| **total**, exact (scanpy read through write; kyto the plan to `sink_zarr`) | 47.83 / 18.93 (**2.53x**) | 25.27 / 18.46 (**1.37x**) | 21.77 / 18.29 (1.19x) | - | - | 2,018 / - |
-| **total**, kyto approximate | 30.69 / 18.93 (**1.62x**) | 23.98 / 18.46 (**1.30x**) | 23.11 / 18.29 (**1.26x**) | 1,332 / - | 991 / - | 950 / - |
+| metacells (cytoplex only, opt-in) | 0.78 / - | 0.22 / - | 0.19 / - | - | - | - |
+| **total**, exact (scanpy read through write; cytoplex the plan to `sink_zarr`) | 47.83 / 18.93 (**2.53x**) | 25.27 / 18.46 (**1.37x**) | 21.77 / 18.29 (1.19x) | - | - | 2,018 / - |
+| **total**, cytoplex approximate | 30.69 / 18.93 (**1.62x**) | 23.98 / 18.46 (**1.30x**) | 23.11 / 18.29 (**1.26x**) | 1,332 / - | 991 / - | 950 / - |
 
-Metal (`on(device="auto")` before task 12.7, which now keeps every step on the CPU: QC, normalize, log1p, PCA and exact neighbours on the GPU, as `device="metal"` still runs them), 50k, seconds `kyto Metal / kyto CPU`:
+Metal (`on(device="auto")` before task 12.7, which now keeps every step on the CPU: QC, normalize, log1p, PCA and exact neighbours on the GPU, as `device="metal"` still runs them), 50k, seconds `cytoplex Metal / cytoplex CPU`:
 
 | Step | 1 thr | 4 thr | 10 thr |
 |---|---|---|---|
@@ -992,7 +992,7 @@ Metal (`on(device="auto")` before task 12.7, which now keeps every step on the C
 | umap | 16.73 / cpu 16.03 (1.04x) | 16.39 / cpu 15.68 (1.05x) | 16.41 / cpu 15.93 (1.03x) |
 | write | 0.66 / cpu 0.67 (0.99x) | 0.35 / cpu 0.20 (**1.71x**) | 0.01 / cpu 0.07 (0.12x) |
 
-Peak RSS (MB) of the run through each step, `kyto / scanpy`:
+Peak RSS (MB) of the run through each step, `cytoplex / scanpy`:
 
 | Step | 50k, 1 thr | 50k, 4 thr | 50k, 10 thr | 1M approx, 1 thr | 1M approx, 4 thr | 1M approx, 10 thr |
 |---|---|---|---|---|---|---|
@@ -1010,12 +1010,12 @@ Peak RSS (MB) of the run through each step, `kyto / scanpy`:
 Each entry is its own optimization task (12.4 to 12.10 in the plan): profile it, propose a
 strategy with a stop condition for the user's approval, then implement and re-measure.
 
-| Rank | Step | kyto / scanpy | Why it ranks here | Hotspot (profile below) |
+| Rank | Step | cytoplex / scanpy | Why it ranks here | Hotspot (profile below) |
 |---|---|---|---|---|
 | 1 | Neighbours, exact | 4.12 / 0.33 s (12x slower; 27x on one thread) | Almost the whole gap to scanpy; 1,652 s of 2,018 s at 1M | The all-pairs distance kernel (`kernels::RowPairs`), 94% of the step: brute force, O(n²) |
 | 2 | Neighbours, approximate (HNSW) | 5.29 / 0.33 s (16x slower) | 573 s of 950 s at 1M; slower than exact at 50k | Distances (`RowPairs`) 41% and `Index::search_layer` 40%, the candidate heaps 14% |
 | 3 | UMAP | 15.9 / 14.1 s (1.1x slower) | The largest share of the 50k time, about 340 s at 1M | `umap::layout` (the SGD) 43% and libm (`pow`) about 20%, on one thread |
-| 4 | Metal paths | slower than kyto's CPU on every step but one | Host round trips per block (9.6 rule 5); untiled kernels (9.8) | Host copies (`memmove`) 33%, CubeCL submits 39%, waits on the GPU 16% |
+| 4 | Metal paths | slower than cytoplex's CPU on every step but one | Host round trips per block (9.6 rule 5); untiled kernels (9.8) | Host copies (`memmove`) 33%, CubeCL submits 39%, waits on the GPU 16% |
 | 5 | `sink_h5ad` | 0.64 / 0.14 s (4.5x slower) | `sink_zarr` is 2x faster than scanpy's write on the same data | Little CPU (0.15 s): serial `pwrite` and re-reading the written store |
 | 6 | `rank_genes_groups`, t-test | 0.23 / 0.07 s (3.3x slower) | Flat across threads; Wilcoxon is already faster than scanpy | Reading the layer (`read` 27%); the moments themselves 6% |
 | 7 | One-thread preprocessing | QC 2.2x, HVG 3.1x, PCA 1.5x slower | Faster than scanpy from 4 threads up; matters for small machines | Tile decode (zstd) 21%, PCA's f64 fold 25%, gene selection 7%, log1p 6% |
@@ -1035,29 +1035,29 @@ game client idling at about 70% of one core throughout.
 | scanpy, try 1 | finished `read_h5ad`, then failed in `calculate_qc_metrics`: `make_data.py --stream` wrote an int64 `indptr` beside int32 indices, which scipy's kernels refuse. `run_scanpy.py` now casts `indptr` to int32 after reading (the dtype scipy picks itself when nnz < 2³¹; about 4 MB) | 106 | 4.6 GB | 0.5 GB |
 | scanpy, try 2 | **killed during `read_h5ad`**, swap cap 2 GB | 66 | 5.1 GB | 2.3 GB |
 | scanpy, try 3 | **killed during `read_h5ad`**, swap cap 4 GB | 114 | 6.8 GB | 4.0 GB |
-| kyto CPU, exact (first pass) | finished | 2,018 | 6.0 GB | - |
-| kyto CPU, approximate (first pass) | finished | 950 | 6.1 GB | - |
-| kyto Metal (`device="auto"` before 12.7), exact | **killed at the 60-minute limit**, no output: about 5 minutes of CPU work, then about 55 minutes GPU-bound (the process at about 1% CPU) in exact neighbours | 3,600 | 3.7 GB | 0 |
+| cytoplex CPU, exact (first pass) | finished | 2,018 | 6.0 GB | - |
+| cytoplex CPU, approximate (first pass) | finished | 950 | 6.1 GB | - |
+| cytoplex Metal (`device="auto"` before 12.7), exact | **killed at the 60-minute limit**, no output: about 5 minutes of CPU work, then about 55 minutes GPU-bound (the process at about 1% CPU) in exact neighbours | 3,600 | 3.7 GB | 0 |
 
 So at 1M cells on this 16 GB Mac, scanpy cannot hold the data (RSS reads low because macOS
 compresses memory before it swaps; each try was stopped while swap was climbing at
-about 2 GB a minute), and kyto finishes in 6 GB. On Metal, the exact search at 1M is at least
+about 2 GB a minute), and cytoplex finishes in 6 GB. On Metal, the exact search at 1M is at least
 2x slower than on the CPU (more than about 3,300 s against 1,652 s), matching 2.2x at 50k.
-Raw files: `raw/scanpy-1m*.json` and `raw/kyto-1m-metal-guard.json`.
+Raw files: `raw/scanpy-1m*.json` and `raw/cytoplex-1m-metal-guard.json`.
 
 ### kNN recall at 50k
 
-`neighbor_recall.py`, per cell, against kyto's exact graph (k = 15):
+`neighbor_recall.py`, per cell, against cytoplex's exact graph (k = 15):
 
 | Graph | Mean recall | Minimum | Cells below 0.5 | Cells below 0.9 |
 |---|---|---|---|---|
 | scanpy (pynndescent) | 0.889 | 0.286 | 50 | 21,871 |
-| kyto HNSW | 0.9995 | 0.857 | 0 | 6 |
+| cytoplex HNSW | 0.9995 | 0.857 | 0 | 6 |
 
 scanpy's graph comes from scanpy's own PCA, so its number also holds PCA differences
-(within 6.5's tolerance); kyto's two graphs share one PCA. So scanpy's 0.33 s search does
-less exact work than either kyto search: kyto's HNSW meets 12.5's recall bar of 0.99, and
-a faster kyto search could trade some of that recall away and still match scanpy's accuracy.
+(within 6.5's tolerance); cytoplex's two graphs share one PCA. So scanpy's 0.33 s search does
+less exact work than either cytoplex search: cytoplex's HNSW meets 12.5's recall bar of 0.99, and
+a faster cytoplex search could trade some of that recall away and still match scanpy's accuracy.
 
 ### Hotspots per step (50k, `samply`)
 
@@ -1084,10 +1084,10 @@ Leiden, for scale: 0.17 to 0.21 CPU s in every workflow profile (`Optimiser::mov
 
 ### Profile (phase 1, Nov 28, 2026)
 
-`samply` on the `neighbors` prefix of `kyto_steps.py` (QC through exact neighbours, k = 15, 50
+`samply` on the `neighbors` prefix of `cytoplex_steps.py` (QC through exact neighbours, k = 15, 50
 components), 50k data from 12.1, release build with line tables, at `b659899`. The machine was
 not quiet (1-minute load average 7.9 and 6.1 before the runs; task 1.7's gate was running), so
-the proportions count, not the seconds. Profiles: `kyto-12-4/profiles/` on the ZKT7 volume.
+the proportions count, not the seconds. Profiles: `cytoplex-12-4/profiles/` on the ZKT7 volume.
 
 | Threads | Neighbours, CPU s | `RowPairs` (distance kernel) | `exact` closure (top-k insert) | `memmove` |
 |---|---|---|---|---|
@@ -1116,12 +1116,12 @@ far less work (pynndescent, approximate, recall 0.889).
 
 ### Options
 
-Prototype numbers come from NumPy on the real 50k embedding (`kyto-12-4/proto/`; NumPy here
+Prototype numbers come from NumPy on the real 50k embedding (`cytoplex-12-4/proto/`; NumPy here
 links Accelerate), load average 4 to 5.
 
 | # | Option | Expected gain (50k) | Accuracy risk under section 12's rule |
 |---|---|---|---|
-| A | **`f32` GEMM filter, exact re-rank.** Per query block and point tile, approximate keys `‖q‖² + ‖p‖² - 2 q·p` from an `f32` matrix product (Accelerate `cblas_sgemm` on macOS, which runs on the M4's matrix unit; `faer`'s `f32` matmul elsewhere). Keep, per query, every row whose approximate key is at most the `k`-th smallest approximate key plus twice a proven error bound `E`; compute those candidates' keys with today's `f64` kernel (`Space::keys`) and rank them by (key, row) with today's `Nearest`. | Measured: the `f32` product of all 50k x 50k pairs takes 0.40 s with Accelerate capped at 1 thread (617 GFLOP/s), 0.35 s uncapped; `f64` 1.7 s. Candidates per row: mean 14.0, max 16 (k - 1 = 14), so the exact re-rank is about 0.8 million pairs, under 10 ms. Estimate with a fused threshold select: about 0.8 to 1.2 s on 1 thread (20-30x), 0.3 to 0.5 s on 10 (8-14x; the matrix unit is shared per cluster, so it scales less than NEON). At 1M: about 150 to 250 s against 1,652 s (the product is 1e14 flops). | **None on the output: bit-identical**, if the bound holds. The final keys, ranking and tie order are today's code on a set proven to contain the true `k` nearest: any true neighbour has exact key ≤ (the `k`-th exact key) ≤ (`k`-th approximate key + `E`), so its approximate key ≤ `k`-th approximate + `2E`; ties at the `k`-th key are all inside the set, so (key, row) picks the same rows. Independent of the BLAS's summation order, FMA or thread count (R11). `E` = `2 (w + 4) u (‖q‖ + max‖p‖)²` (`u` = 2⁻²⁴, the standard dot-product bound, doubled), plus an absolute term for subnormals. Measured: `2E` is 0.02% of the median `k`-th key; 0 of 2,000 sampled rows missed a true neighbour. Risks and guards: (1) a BLAS that silently uses lower precision would break the bound, so every re-ranked candidate also checks `|exact - approximate| ≤ E`, and a row that fails is searched by brute force; (2) heavily tied data (small integers) gives large candidate sets, which costs time, never correctness (the set grows instead of falling back); (3) Accelerate's own threads must be off inside kyto's pool (`BLASSetThreading` single-threaded, or one call per rayon task), so "1 thread" stays one CPU thread (golden rule 8). Cosine: the same with the dot products and a bound of `2 (w + 4) u` on `1 - cos`. |
+| A | **`f32` GEMM filter, exact re-rank.** Per query block and point tile, approximate keys `‖q‖² + ‖p‖² - 2 q·p` from an `f32` matrix product (Accelerate `cblas_sgemm` on macOS, which runs on the M4's matrix unit; `faer`'s `f32` matmul elsewhere). Keep, per query, every row whose approximate key is at most the `k`-th smallest approximate key plus twice a proven error bound `E`; compute those candidates' keys with today's `f64` kernel (`Space::keys`) and rank them by (key, row) with today's `Nearest`. | Measured: the `f32` product of all 50k x 50k pairs takes 0.40 s with Accelerate capped at 1 thread (617 GFLOP/s), 0.35 s uncapped; `f64` 1.7 s. Candidates per row: mean 14.0, max 16 (k - 1 = 14), so the exact re-rank is about 0.8 million pairs, under 10 ms. Estimate with a fused threshold select: about 0.8 to 1.2 s on 1 thread (20-30x), 0.3 to 0.5 s on 10 (8-14x; the matrix unit is shared per cluster, so it scales less than NEON). At 1M: about 150 to 250 s against 1,652 s (the product is 1e14 flops). | **None on the output: bit-identical**, if the bound holds. The final keys, ranking and tie order are today's code on a set proven to contain the true `k` nearest: any true neighbour has exact key ≤ (the `k`-th exact key) ≤ (`k`-th approximate key + `E`), so its approximate key ≤ `k`-th approximate + `2E`; ties at the `k`-th key are all inside the set, so (key, row) picks the same rows. Independent of the BLAS's summation order, FMA or thread count (R11). `E` = `2 (w + 4) u (‖q‖ + max‖p‖)²` (`u` = 2⁻²⁴, the standard dot-product bound, doubled), plus an absolute term for subnormals. Measured: `2E` is 0.02% of the median `k`-th key; 0 of 2,000 sampled rows missed a true neighbour. Risks and guards: (1) a BLAS that silently uses lower precision would break the bound, so every re-ranked candidate also checks `|exact - approximate| ≤ E`, and a row that fails is searched by brute force; (2) heavily tied data (small integers) gives large candidate sets, which costs time, never correctness (the set grows instead of falling back); (3) Accelerate's own threads must be off inside cytoplex's pool (`BLASSetThreading` single-threaded, or one call per rayon task), so "1 thread" stays one CPU thread (golden rule 8). Cosine: the same with the dot products and a bound of `2 (w + 4) u` on `1 - cos`. |
 | B | Symmetric tiles: compute only tiles J ≥ I and offer each pair to both rows. | 2x on whatever computes keys (A's product, or today's kernel) | None: `(a - b)²` = `(b - a)²` bit for bit, and a top-k by (key, row) is the same whatever order its offers come in. Needs per-thread lists merged, more code. |
 | C | Tuned direct `f64` kernel: widen the query once, 4 point rows per pass for more independent add chains, same lane order. | 1.5 to 2.5x (about 10 to 15 s on 1 thread) | None (same per-pair operations and order). Does not reach scanpy (above). |
 | D | Partial top-k / vectorized select. Today's insert is already partial; after A, the select over n² approximate keys becomes a main cost, so it should be a vectorized compare against the row's current threshold, with rare inserts. | Part of A's estimate (about 0.1 to 0.3 s on 1 thread at 50k) | None (selection on the filter side only). |
@@ -1144,7 +1144,7 @@ the CPU path the same candidate-then-re-rank shape with a tighter, ties-safe rul
 
 ### Stop condition (approved by the user, Nov 28, 2026, with A + D)
 
-- **Target:** 50k exact neighbours (step time in `kyto_steps.py`) at most **1.2 s on 1 thread**
+- **Target:** 50k exact neighbours (step time in `cytoplex_steps.py`) at most **1.2 s on 1 thread**
   (1.3x scanpy's 0.93 s, from 25.3 s) and at most **0.40 s on 10 threads** (1.2x scanpy's
   0.33 s, from 4.12 s), graph bit-identical to today's on 1, 4 and 10 threads; 1M at 10 threads
   measured if time allows (expected under 300 s against 1,652 s).
@@ -1161,7 +1161,7 @@ was not vectorized: 0.98 of 1.29 CPU s); and the top-k of approximate keys kept 
 insertion loop (`Vec::insert` made `memmove` a quarter of the remaining time). Tried and
 dropped: 512 x 512 blocks with keys kept in registers (no change in the step's CPU time).
 
-Measured by `kyto-12-4/proto/time_12_4.sh` (on the ZKT7 volume) on the release extension of
+Measured by `cytoplex-12-4/proto/time_12_4.sh` (on the ZKT7 volume) on the release extension of
 12.1's build flags: the step is the `neighbors` prefix's median minus the `pca` prefix's
 median (3 runs each, fresh processes), as in 12.1. 1-minute load average 2.5 to 3.4 at 50k
 and 3.4 before the 1M run, with a game client using about 0.6 of a core; task 1.7 was paused.
@@ -1173,17 +1173,17 @@ Before: 12.1's numbers (Nov 27, load 1.7 to 4.4).
 | **50k, after** | **0.99 s** | **0.37 s** | **0.27 s** |
 | speed-up | 25.5x | 19.4x | 15.3x |
 | scanpy (pynndescent, approximate, recall 0.889) | 0.93 s | 0.42 s | 0.33 s |
-| kyto / scanpy, after | 1.07x | **0.88x** | **0.82x** |
+| cytoplex / scanpy, after | 1.07x | **0.88x** | **0.82x** |
 | peak RSS through neighbours, before / after | 616 / 625 MB | 921 / 890 MB | 883 / 894 MB |
 
-At 1M cells, 10 threads (`run_kyto_timed.py`, the exact workflow, provenance timings):
+At 1M cells, 10 threads (`run_cytoplex_timed.py`, the exact workflow, provenance timings):
 neighbours **84.4 s against 1,652 s (19.6x)**, the whole exact run 461 s against 2,018 s, peak
 RSS 5,991 MB against 5,989 MB. The exact run is now faster than 12.1's approximate run
 (950 s), and UMAP (334 s) is its largest step.
 
 Profile of the step on 1 thread after the change (`after4-neighbors-1`, load about 6):
 about 0.94 CPU s, of which the key scan 0.40 s, Accelerate's `sgemm` 0.31 s (in `libBLAS`, on
-kyto's own thread: Accelerate started no threads of its own) and the top-k updates 0.17 s;
+cytoplex's own thread: Accelerate started no threads of its own) and the top-k updates 0.17 s;
 the exact `f64` re-rank (`RowPairs`) is 0.01 s.
 
 - **Stop condition met:** 0.99 s ≤ 1.2 s on 1 thread and 0.27 s ≤ 0.40 s on 10 threads, inside
@@ -1206,9 +1206,9 @@ the exact `f64` re-rank (`RowPairs`) is 0.01 s.
 ### Profile and measurements (phase 1, Nov 28, 2026)
 
 At `32e92e4` (12.4 landed), release extension with 12.1's build flags (`--features wgpu`, line
-tables). Data: 12.1's 50k store (`kyto_out.kyto`, its `X_pca`, 49,888 x 50) and the first
-50k and 200k cells of the 1M run's `X_pca` (`out-exact-124.kyto`). Time: the neighbour search
-alone (`kyto-12-5/proto/knn_only.py` on the ZKT7 volume: the `X_pca` read timed apart and
+tables). Data: 12.1's 50k store (`cytoplex_out.cpx`, its `X_pca`, 49,888 x 50) and the first
+50k and 200k cells of the 1M run's `X_pca` (`out-exact-124.cpx`). Time: the neighbour search
+alone (`cytoplex-12-5/proto/knn_only.py` on the ZKT7 volume: the `X_pca` read timed apart and
 subtracted). **The machine was not quiet** (1-minute load average 4 to 9; another session was
 compiling, and a game client was idle), so the seconds are rough. The build/query split comes
 from a temporary timer and counters in a scratch build; that patch was reverted.
@@ -1232,7 +1232,7 @@ the re-ranking of overfull reverse lists). The query makes 126 million (about 2,
 in all; 12.4's exact search computes 2.5 billion pairs, but as an `f32` matrix product on the
 matrix unit.
 
-`samply` (`kyto-12-5/profiles/hnsw-{1,10}.json.gz`), self time inside the search:
+`samply` (`cytoplex-12-5/profiles/hnsw-{1,10}.json.gz`), self time inside the search:
 
 | Threads | CPU s | `Index::search_layer` | `RowPairs` (distance kernel) | heap pops | `into_sorted_vec` | `select` | `squared_distances` (dispatch) |
 |---|---|---|---|---|---|---|---|
@@ -1343,12 +1343,12 @@ operations run in the same order: the sorted result comes from sorting distinct 
 row) pairs, as `into_sorted_vec` did.
 
 **Graph:** byte-identical to `32e92e4`. SHA-256 of `indptr`, `indices` and `data`
-(`kyto-12-5/proto/digests.sh`), equal on 1, 4 and 10 threads for three cases: the 50k suite data
+(`cytoplex-12-5/proto/digests.sh`), equal on 1, 4 and 10 threads for three cases: the 50k suite data
 (Euclidean and cosine) and 50k cells of the 1M embedding. No `deviations.md` row: the output
 is unchanged, and recall stays 6.17's 0.9995 at 50k.
 
-**Time:** `kyto-12-5/proto/time_12_5.sh --no-1m` (on the ZKT7 volume). The HNSW step of the
-12.1 benchmark (`kyto_steps.py`: the `neighbors` prefix's median minus the `pca` prefix's, 3 runs
+**Time:** `cytoplex-12-5/proto/time_12_5.sh --no-1m` (on the ZKT7 volume). The HNSW step of the
+12.1 benchmark (`cytoplex_steps.py`: the `neighbors` prefix's median minus the `pca` prefix's, 3 runs
 each, fresh processes), with the release extensions of `32e92e4` (old) and of this change (new)
 swapped in run by run, Nov 28, 2026, 22:44 to 22:48. The game client was closed and 12.6 paused;
 the 1-minute load average logged before each run was 3.9 to 10, including the benchmark's own
@@ -1378,10 +1378,10 @@ threads.
 
 ### Profile (phase 1, Nov 28, 2026)
 
-`samply` on the `umap` prefix of `kyto_steps.py` (QC through UMAP, exact neighbours), 50k data
+`samply` on the `umap` prefix of `cytoplex_steps.py` (QC through UMAP, exact neighbours), 50k data
 from 12.1, release build with line tables, at `32e92e4`. The machine was not quiet (1-minute
 load average 5.3 and 4.3 before the two runs; task 12.5 was running), so the proportions count,
-not the seconds. Profiles and scripts: `kyto-12-6/{profiles,proto}` on the ZKT7 volume.
+not the seconds. Profiles and scripts: `cytoplex-12-6/{profiles,proto}` on the ZKT7 volume.
 
 | Threads | UMAP, CPU s | SGD (`umap::optimize`, inlined into `layout`) | of which libm `pow` | of which the loop itself | spectral start (`umap_spectral`) |
 |---|---|---|---|---|---|
@@ -1408,7 +1408,7 @@ The work, counted by replaying `umap.rs`'s schedule on the 50k graph (`proto/sch
 
 umap-learn under scanpy (layouts.py, 0.5.12) runs the same loop: `parallel=False`, numba
 `fastmath=True`, `pow` in `f64` (since `a` and `b` are Python floats). Its 14.1 s against
-kyto's 15.9 s is the same algorithm at the same cost: 200 epochs above 10,000 cells, 5 negative
+cytoplex's 15.9 s is the same algorithm at the same cost: 200 epochs above 10,000 cells, 5 negative
 samples per positive. Its parallel mode is Hogwild, which is not reproducible, and its docs
 say so. umappp (C++, LTLA) runs the SGD in parallel with output identical to its serial run.
 It schedules whole observations to threads and logs which vertices each one touches, to find
@@ -1439,9 +1439,9 @@ parallel, so 1 and 10 threads cost the same, and 1M cells cost 20x more (336 s).
 
 | # | Option | Expected gain (50k) | Accuracy risk under section 12's rule |
 |---|---|---|---|
-| A | **6.15's power kernel, built for this input.** `pow_f32(d, b)` for the `f32` squared distance: `2^(b e)` from a table over the 254 normal exponents, `c^b` from a table over 256 mantissa buckets, `(1 + r)^b` by a degree-6 series (Estrin), with `r = m · (1/c) - 1` by FMA (no division). The tables are built once per layout for the run's `b` and `b - 1`, by kyto's own double-double `exp`/`ln`, never by libm. A positive sample takes both powers from one table index. Zero and subnormal `d` keep their current branches (`d > 0` tests, and subnormals take the plain path). | Prototype: 15.9 against 23.8 ns on a chain, with a division still in it. Expected about 2x on `pow`'s 7.6 s, so the SGD goes from 14.7 to about 10.5 s. At 1M about 30% off the SGD's time too. | **Changes the layout's bits once**: about 1 to 2 ulp from libm in `x^b`, and the SGD carries any difference into a different, equally valid layout, as a different seed would. That is an algorithm change under the rule. It needs: (1) the 10.2 UMAP entries unchanged, with the parity test's trustworthiness inside umap-learn's seed range (`umap.trustworthiness_margin`); (2) on the 50k data, kNN preservation (the share of each cell's 15 nearest in `X_pca` kept among its 15 nearest in the layout, all cells) and trustworthiness on 5 fixed 5,000-cell subsets, both inside the range of today's layout over seeds 0 to 4; (3) the `deviations.md` UMAP row updated. The cluster labels cannot change: Leiden runs before UMAP and does not read it. **Gain for R11:** today the layout differs between macOS and Linux, because their libm `pow`s differ. With A it has the same bits on every platform (6.15's aim), checked by a test against stored values of the kernel. |
+| A | **6.15's power kernel, built for this input.** `pow_f32(d, b)` for the `f32` squared distance: `2^(b e)` from a table over the 254 normal exponents, `c^b` from a table over 256 mantissa buckets, `(1 + r)^b` by a degree-6 series (Estrin), with `r = m · (1/c) - 1` by FMA (no division). The tables are built once per layout for the run's `b` and `b - 1`, by cytoplex's own double-double `exp`/`ln`, never by libm. A positive sample takes both powers from one table index. Zero and subnormal `d` keep their current branches (`d > 0` tests, and subnormals take the plain path). | Prototype: 15.9 against 23.8 ns on a chain, with a division still in it. Expected about 2x on `pow`'s 7.6 s, so the SGD goes from 14.7 to about 10.5 s. At 1M about 30% off the SGD's time too. | **Changes the layout's bits once**: about 1 to 2 ulp from libm in `x^b`, and the SGD carries any difference into a different, equally valid layout, as a different seed would. That is an algorithm change under the rule. It needs: (1) the 10.2 UMAP entries unchanged, with the parity test's trustworthiness inside umap-learn's seed range (`umap.trustworthiness_margin`); (2) on the 50k data, kNN preservation (the share of each cell's 15 nearest in `X_pca` kept among its 15 nearest in the layout, all cells) and trustworthiness on 5 fixed 5,000-cell subsets, both inside the range of today's layout over seeds 0 to 4; (3) the `deviations.md` UMAP row updated. The cluster labels cannot change: Leiden runs before UMAP and does not read it. **Gain for R11:** today the layout differs between macOS and Linux, because their libm `pow`s differ. With A it has the same bits on every platform (6.15's aim), checked by a test against stored values of the kernel. |
 | B | **Cheaper bookkeeping, same bits as A.** `u32` heads and tails, and one array of per-edge records (`epochs_per_sample`, the next sample, the next negative sample, epochs per negative sample: today these are 4 `f64` arrays and 2 `usize` arrays, 48 bytes an edge); the 234 million due-checks made branch-free, or a per-epoch due list kept in CSR order; `rem_euclid(n)` by a multiply with a precomputed reciprocal, exact for every `i32` (off the chain, so a small gain). | 5 to 10% of the SGD (0.5 to 1.5 s) | None: the same operations on the same values in the same order. Checked by equality of the layout's bits with A's. |
-| C | **Exact parallel SGD (dependence-preserving), umappp's idea.** In kyto, everything a sample touches is known before it runs. Negative targets come from the head's own Tausworthe state (`states[j]`, advanced only by `j`'s own samples). The due edges and the negative counts depend only on the schedule, never on positions. So the sequential order can be split into units: one head's due edges in one epoch, in CSR order. Each unit writes its head and its tails and reads its negative targets. A unit can run as soon as every earlier unit that writes something it touches, or reads something it writes, has run. Planned as a wavefront: a planner pass gives each unit its level, and the levels run one after another; inside a level the units run on the pool in any order. The planner draws the negative targets in a copy of the generator states, then the units re-draw them, or store them. | Simulated on the 50k graph (`schedule.py`): 9.9 million units over 200 epochs, at 1,643 levels an epoch and 30 units a level on average. At about 1.5 µs a unit, a level on 10 threads costs about 3 units' time plus a barrier (1 to 2 µs): about **3 to 4 s on 10 threads**, 3.5 to 5x on top of A. (The bound at edge grain without barriers is 39x parallelism.) The planner's pass is sequential, but it does no `pow` and can run one level window ahead of the workers. It does not help 1 thread. At 1M cells random negatives collide less, so levels hold more units: the gain should be close to the thread count. | **None on the output: bit-identical to the sequential SGD** (A's bits), at any thread count, if the conflict rule is right. Every value a unit reads was written by the same earlier units in the same order. `alpha` per epoch is a value the unit carries. Guards: tests compare the parallel layout with the sequential one bit for bit on 1, 2, 4 and 10 threads (random graphs, a star graph where every unit conflicts, duplicate edges, `negative_sample_rate` 0, tiny graphs), plus the 50k layout's SHA-256 at 1, 4 and 10 threads. The cost is more code (a planner, a level runner, generator states copied for planning), and cancellation now checked per window of levels. |
+| C | **Exact parallel SGD (dependence-preserving), umappp's idea.** In cytoplex, everything a sample touches is known before it runs. Negative targets come from the head's own Tausworthe state (`states[j]`, advanced only by `j`'s own samples). The due edges and the negative counts depend only on the schedule, never on positions. So the sequential order can be split into units: one head's due edges in one epoch, in CSR order. Each unit writes its head and its tails and reads its negative targets. A unit can run as soon as every earlier unit that writes something it touches, or reads something it writes, has run. Planned as a wavefront: a planner pass gives each unit its level, and the levels run one after another; inside a level the units run on the pool in any order. The planner draws the negative targets in a copy of the generator states, then the units re-draw them, or store them. | Simulated on the 50k graph (`schedule.py`): 9.9 million units over 200 epochs, at 1,643 levels an epoch and 30 units a level on average. At about 1.5 µs a unit, a level on 10 threads costs about 3 units' time plus a barrier (1 to 2 µs): about **3 to 4 s on 10 threads**, 3.5 to 5x on top of A. (The bound at edge grain without barriers is 39x parallelism.) The planner's pass is sequential, but it does no `pow` and can run one level window ahead of the workers. It does not help 1 thread. At 1M cells random negatives collide less, so levels hold more units: the gain should be close to the thread count. | **None on the output: bit-identical to the sequential SGD** (A's bits), at any thread count, if the conflict rule is right. Every value a unit reads was written by the same earlier units in the same order. `alpha` per epoch is a value the unit carries. Guards: tests compare the parallel layout with the sequential one bit for bit on 1, 2, 4 and 10 threads (random graphs, a star graph where every unit conflicts, duplicate edges, `negative_sample_rate` 0, tiny graphs), plus the 50k layout's SHA-256 at 1, 4 and 10 threads. The cost is more code (a planner, a level runner, generator states copied for planning), and cancellation now checked per window of levels. |
 | D | Interleave two units of one level on one thread (or NEON `f64x2` over two units), to hide `pow`'s and the division's latency. | Up to about 1.5x per thread, 1 thread included, since the chain is latency-bound | None (same as C: independent units). Needs C's levels first. Only if C plus A miss the 1-thread or 10-thread target. |
 | E | Hogwild or synchronous (Jacobi) parallel SGD, as umap-learn's `parallel=True` or cuML. | Near-linear in threads | Hogwild breaks R11 (races). Synchronous updates change the algorithm's dynamics (all gradients from the epoch's start positions) and would need a deviation and a quality study. C gets the parallelism exactly. **Not proposed.** |
 | F | `f32` gradients and `powf`. | Little on scalar latency, more with SIMD | Changes the precision (umap-learn computes the gradient in `f64`). A gets the speed without it. **Not proposed.** |
@@ -1451,7 +1451,7 @@ parallel, so 1 and 10 threads cost the same, and 1M cells cost 20x more (336 s).
 
 ### Recommended order
 
-1. **A** (6.15): the kernel in `kyto-exec`, either a new `umap_power.rs` or under `kernels/`,
+1. **A** (6.15): the kernel in `cytoplex-exec`, either a new `umap_power.rs` or under `kernels/`,
    tested against a double-double reference (at most 2 ulp over every `f32` exponent and
    mantissa bucket), with stored values for the same bits on every platform. Then the
    quality check above against today's layout and its seeds 0 to 4, the parity test, and the
@@ -1464,7 +1464,7 @@ parallel, so 1 and 10 threads cost the same, and 1M cells cost 20x more (336 s).
 
 ### Stop condition (approved by the user, Nov 28, 2026: "Approve A+B+C")
 
-- **Target:** the UMAP step in `kyto_steps.py` (the `umap` prefix's median minus the `leiden`
+- **Target:** the UMAP step in `cytoplex_steps.py` (the `umap` prefix's median minus the `leiden`
   prefix's, 3 runs each) at 50k:
   - at most **11 s on 1 thread** (from 16.0 s; scanpy 14.0 s);
   - at most **4.5 s on 10 threads** (from 15.9 s; scanpy 14.1 s, so about 3x faster than scanpy);
@@ -1481,7 +1481,7 @@ parallel, so 1 and 10 threads cost the same, and 1M cells cost 20x more (336 s).
 Taken: A (`umap_power.rs`), B (`umap_sgd.rs`: one record per edge, Lemire's fastmod for
 Python's `%` on the draws) and I (the spectral start's dot products and Gram-Schmidt update in
 parallel over fixed 4,096-row chunks, the chunk sums added in row order). The SGD stays
-sequential. Timed by `kyto-12-6/proto/time_12_6.sh` on the 12.1 benchmark on a quiet machine
+sequential. Timed by `cytoplex-12-6/proto/time_12_6.sh` on the 12.1 benchmark on a quiet machine
 (load average 2.0 to 3.4, nothing else running), release build with `wgpu`, at `32e92e4` plus
 this change. The UMAP step is the `umap` prefix's median minus the `leiden` prefix's, 3 fresh
 processes each.
@@ -1520,7 +1520,7 @@ C was built and is correct: the layout had A + B's bits at 2, 3, 4 and 10 thread
 graphs, a star graph, self loops, several planner chunks and negative rates 0 and 20, and on
 the 50k data. It missed the fallback rule's 2x over A + B, so the user chose A + B alone ("Land
 A+B, C later") and C's code is not in the branch (a copy is kept in
-`kyto-12-6/c-parallel/` on the ZKT7 volume). Follow-up: plan 12.12.
+`cytoplex-12-6/c-parallel/` on the ZKT7 volume). Follow-up: plan 12.12.
 
 What was built: units are one head's due edges in one epoch. A planner (one job of a
 `rayon::scope`, pipelined one chunk of about a million edges ahead of the workers) samples the
@@ -1560,7 +1560,7 @@ average about 4.8, so not the final numbers):
 
 ### 12.12: a parallel SGD that holds up on a busy machine (strategy, Nov 29, 2026)
 
-Phase 1 worked from 12.6's code and a scratch crate, `kyto-12-12/proto` on the ZKT7 volume. The
+Phase 1 worked from 12.6's code and a scratch crate, `cytoplex-12-12/proto` on the ZKT7 volume. The
 crate holds the SGD of `9b3ad2b` (A + B), a schedule simulator, and four exact parallel
 executors, run on 12.6's 50k graph and on the 1M exact graph. All timings are the SGD alone,
 in seconds. The machine was **not quiet**: mediaanalysisd, a game client and others held 2 to 4
@@ -1732,7 +1732,7 @@ threads). Chunks of at most 4M edges (`CHUNK_EDGES`, about six a 1M epoch) broug
 for 5 s more of a 40 s SGD (8M edges: 3.32 GB). The plans' buffers are reused from chunk to
 chunk; allocating them afresh cost 355 MB more at 50k.
 
-Timed by `kyto-12-12/scripts/time_12_12.sh` (12.6's script) on the 12.1 benchmark, release build
+Timed by `cytoplex-12-12/scripts/time_12_12.sh` (12.6's script) on the 12.1 benchmark, release build
 with `wgpu`, at `9b3ad2b` plus this change. **The machine was not quiet**: the other sessions
 were paused, but a video call and a Jellyfin `ffmpeg` transcode ran throughout, `ffmpeg` alone
 holding about 2 cores. The load average is the 1-minute value logged around each run; it
@@ -1753,7 +1753,7 @@ includes the benchmark's own threads.
 The quiet rerun (the user's choice, after the 4.95 s above) ran the 10-thread step alone, 5
 fresh processes each prefix, with the transcode stopped and the other sessions paused; a gate
 held each run until no `rustc`, `cargo`, test or other session's process was alive, and none
-was alive before or after any run (`kyto-12-12/scripts/rerun_50k_10.sh`).
+was alive before or after any run (`cytoplex-12-12/scripts/rerun_50k_10.sh`).
 
 The 1-thread `leiden` prefix's first run took 51 s (a cold cache; the median leaves it out),
 and the others varied by 2.7 s, so the 1-thread step is the least certain value.
@@ -1786,15 +1786,15 @@ reproducibility tests and stored layouts are unchanged.
 
 ### Profile (phase 1, Nov 29, 2026)
 
-`samply` on `scan(kyto_out).rank_genes_groups("leiden", method="t-test", layer="log1p")`, the
+`samply` on `scan(cytoplex_out).rank_genes_groups("leiden", method="t-test", layer="log1p")`, the
 50k output of 12.1 (49,888 cells, 2,000 HVGs, 8.74 million stored values, `log1p` 17 MB
 compressed and 70 MB decoded), release build with line tables, at `9b3ad2b`. The machine was
 busy (1-minute load average 8 to 25; 12.11, 12.12 and 6.19 running), so the proportions count,
-not the seconds. Profiles and scripts: `kyto-12-9/{profiles,scratch}` on the ZKT7 volume.
+not the seconds. Profiles and scripts: `cytoplex-12-9/{profiles,scratch}` on the ZKT7 volume.
 
 **Most of 12.1's 0.23 s is not the step.** The harness (`extra_steps.py --child
-kyto_rank:t-test`) times a fresh process, so its clock includes the first `import polars`,
-which kyto's binding does inside `rank_genes_groups` (`py.import("polars")` for `pl.defer`).
+cytoplex_rank:t-test`) times a fresh process, so its clock includes the first `import polars`,
+which cytoplex's binding does inside `rank_genes_groups` (`py.import("polars")` for `pl.defer`).
 scanpy's side is timed after its read and a warm-up call, so it pays no imports. Split by
 `split2.py` (one process: import, then 8 calls; seconds):
 
@@ -1804,18 +1804,18 @@ scanpy's side is timed after its read and a warm-up call, so it pays no imports.
 | 4 | 0.053 | 0.060 | 0.057 | - | - |
 | 10 | 0.053 | 0.055 | 0.052 | 0.11 | 0.068 |
 
-- The first call costs what a later one does: no warm-up effect inside kyto.
+- The first call costs what a later one does: no warm-up effect inside cytoplex.
 - `import polars` is 0.055 s with cached bytecode and 0.41 s without. Agent shells here set
   `PYTHONDONTWRITEBYTECODE=1`, and with it the harness gave 0.72 to 0.96 s: the polars import
   compiled from source in every fresh process (`Py_CompileStringObject` 0.37 s of the profile).
   I could not reproduce 12.1's 0.23 s exactly; it sits between these two cases.
-- So once polars is loaded, kyto is already faster than scanpy on 10 threads (0.052 s against
-  0.068 s, 0.76x) and slower on one (about 1.4x). Peak RSS: kyto 105 to 139 MB, scanpy 540 MB.
+- So once polars is loaded, cytoplex is already faster than scanpy on 10 threads (0.052 s against
+  0.068 s, 0.76x) and slower on one (about 1.4x). Peak RSS: cytoplex 105 to 139 MB, scanpy 540 MB.
 
 **Equal work (golden rule 8).** scanpy's 0.07 s is `tl.rank_genes_groups` plus
 `get.rank_genes_groups_df` on a CSR matrix already in memory (its `read_h5ad` is outside the
-clock). kyto's clock holds `scan` (open the store, read the gene table and its 20,000 symbols),
-reading and decoding the layer, the moments, the tests and the frame. kyto does more work inside
+clock). cytoplex's clock holds `scan` (open the store, read the gene table and its 20,000 symbols),
+reading and decoding the layer, the moments, the tests and the frame. cytoplex does more work inside
 its clock; the comparison below keeps that and only moves the polars import out.
 
 Where a warm call's time goes (`rank-ttest-loop-{1,10}`, 30 calls each, per call):
@@ -1858,8 +1858,8 @@ per-cell overhead on the calling thread.
 
 | # | Option | Expected gain (50k, harness time) | Accuracy risk |
 |---|---|---|---|
-| A | **Import polars outside the clock.** In `extra_steps.py`, `import polars` before `start` for the kyto task, as scanpy's side is timed after its imports; state it in the docstring. Also print a warning when `sys.dont_write_bytecode` is set. | -0.055 s at every thread count (0.16 to about 0.11 s on 1 thread, 0.11 to about 0.052 s on 10, under load) | None: no kyto code changes. |
-| B | **A leaner per-cell loop.** Fold straight from the block's `indices` and `f32`/`u32` values (no `(usize, f64)` buffer per cell); turn the block's labels into slots once per block from the column's codes (an `Enum`'s physical codes map to slots by a small table; text and numbers keep `LabelCodes`), not one `String` and one hash per cell; read only the `groupby` column of the cell table, not the whole table (polars `with_columns` inside `group_labels.rs`, no change to `kyto-store`). | About -10 ms on the caller (31 to about 20 ms on 10 threads); on 10 threads about 0.045 s | None: the same values reach the same Welford updates in the same order, so the frame is bit-identical. Same widening `f32 -> f64` per value. |
+| A | **Import polars outside the clock.** In `extra_steps.py`, `import polars` before `start` for the cytoplex task, as scanpy's side is timed after its imports; state it in the docstring. Also print a warning when `sys.dont_write_bytecode` is set. | -0.055 s at every thread count (0.16 to about 0.11 s on 1 thread, 0.11 to about 0.052 s on 10, under load) | None: no cytoplex code changes. |
+| B | **A leaner per-cell loop.** Fold straight from the block's `indices` and `f32`/`u32` values (no `(usize, f64)` buffer per cell); turn the block's labels into slots once per block from the column's codes (an `Enum`'s physical codes map to slots by a small table; text and numbers keep `LabelCodes`), not one `String` and one hash per cell; read only the `groupby` column of the cell table, not the whole table (polars `with_columns` inside `group_labels.rs`, no change to `cytoplex-store`). | About -10 ms on the caller (31 to about 20 ms on 10 threads); on 10 threads about 0.045 s | None: the same values reach the same Welford updates in the same order, so the frame is bit-identical. Same widening `f32 -> f64` per value. |
 | C | **Fold the groups in parallel.** Per block, list each slot's rows in order (one stable pass), then fold the slots on the run's threads, each slot's rows in cell order. Every (group, gene) Welford chain sees the same values in the same order, whatever the thread count. | `add_cell` 17 ms to about 4 to 5 ms on 10 threads (the largest of the 8 Leiden groups holds about a quarter of the cells); the reader then bounds the step: about 0.035 to 0.040 s on 10 threads, about 0.045 s on 4. Nothing on 1 thread. | None: bit-identical (R11), the same argument as B. Imbalance with one dominant group only costs speed. |
 | D | Accumulate per block and merge (Chan's combine), in parallel inside the stream. | Like C | **Changes the bits** (merged moments are not sequential Welford): an algorithm change needing a `deviations.md` row and tolerance checks, for no gain over C. **Not proposed.** |
 | E | Sums of `x` and `x²` instead of Welford, or `delta * (1/n)` instead of `delta / n`. | 2 to 5 ms | Changes the bits and the numerics against scanpy's Welford. **Not proposed.** |
@@ -1867,7 +1867,7 @@ per-cell overhead on the calling thread.
 
 ### Recommended order
 
-1. **A**, then re-measure: it is most of the gap and touches no kyto code.
+1. **A**, then re-measure: it is most of the gap and touches no cytoplex code.
 2. **B** in `rank_genes.rs` and `group_labels.rs`. Wilcoxon goes through the same per-cell loop
    (`Run::block`), so it gets B too; its output must stay bit-identical as well.
 3. **C** only if 10 threads are still above target after B.
@@ -1892,25 +1892,25 @@ under the 10.2 tolerances (no entry touched).
 `extra_steps.py rank` on the 12.1 50k data, median of 3 fresh processes, in a quiet window
 given by the maestro session (1-minute load average 3.1 to 3.5; other sessions idle), at
 `fba6280` plus this change. "Before" is main's build (`d2971a7`, the binding of 6.19) timed in
-the same window by swapping the extension. Raw: `kyto-12-9/timed/` on the ZKT7 volume.
+the same window by swapping the extension. Raw: `cytoplex-12-9/timed/` on the ZKT7 volume.
 
 | `rank_genes_groups`, t-test | 1 thread | 4 threads | 10 threads |
 |---|---|---|---|
-| kyto, before, 12.1's harness (`import polars` on the clock) | 0.152 | 0.107 | 0.105 |
-| kyto, before, harness with A | 0.108 | 0.058 | 0.054 |
-| **kyto, after (A + B + C)** | **0.103** | **0.042** | **0.039** |
+| cytoplex, before, 12.1's harness (`import polars` on the clock) | 0.152 | 0.107 | 0.105 |
+| cytoplex, before, harness with A | 0.108 | 0.058 | 0.054 |
+| **cytoplex, after (A + B + C)** | **0.103** | **0.042** | **0.039** |
 | scanpy (after its read and a warm-up call) | 0.079 | 0.067 | 0.068 |
-| kyto / scanpy | 1.30x | **0.63x** | **0.57x** |
-| peak RSS, kyto / scanpy (MB) | 103 / 540 | 125 / 541 | 138 / 541 |
+| cytoplex / scanpy | 1.30x | **0.63x** | **0.57x** |
+| peak RSS, cytoplex / scanpy (MB) | 103 / 540 | 125 / 541 | 138 / 541 |
 
-Wilcoxon, kyto only, before / after: 0.382 / 0.377, 0.342 / 0.349, 0.341 / 0.338 s at 1 / 4 / 10
+Wilcoxon, cytoplex only, before / after: 0.382 / 0.377, 0.342 / 0.349, 0.341 / 0.338 s at 1 / 4 / 10
 threads (unchanged; it keeps its sequential fold).
 
 - **The 10- and 4-thread targets are met; the 1-thread target (0.090 s) is not**: 0.103 s. On
   one thread the read of the layer sets the time (decode and file opens on the executor's
   thread while the caller waits), and that is store code shared by every step, left to 12.10
   (option F). The user took the result with the miss: "Land, 1 thread to 12.10" (Nov 29,
-  2026), and 12.10 carries the 1-thread read cost. From 4 threads up kyto is faster than scanpy
+  2026), and 12.10 carries the 1-thread read cost. From 4 threads up cytoplex is faster than scanpy
   with 4x less memory, while doing more inside its clock (scan, read and decode).
 - **Bits:** the frames of 10 cases (both methods; `log1p` (`f32`) and `counts` (`u32`) layers;
   listed groups against a reference and against the rest; a computed boolean `groupby` from
@@ -1923,7 +1923,7 @@ threads (unchanged; it keeps its sequential fold).
   - **B:** cells are folded straight from the block's `indices` and values (`CellRow`, no
     `(usize, f64)` copy per cell); the labels of a block come as one text column, not a `String`
     per cell (the planned `Enum` code table was not needed: the hash lookup is 0.6 ms a call); a
-    stored `groupby` column is read alone through a new `kyto_store::read_table_column`, with the
+    stored `groupby` column is read alone through a new `cytoplex_store::read_table_column`, with the
     store's dtype and row checks (task 12.9, at the maestro's choice; 6.19 may reuse it), not the
     whole cell table.
   - **C** (needed: B alone gained about 5% on 10 threads, 0.080 to 0.075 s in an A/B on a busy
@@ -1940,12 +1940,12 @@ threads (unchanged; it keeps its sequential fold).
 
 ### Measurements (phase 1, Nov 29, 2026)
 
-Prototype: NumPy with Accelerate, `kyto-12-11/proto/f_proto.py` on the ZKT7 volume (output
-in `kyto-12-11/out-*.json`). Lloyd's k-means with `ceil(sqrt(n))` clusters, 10 iterations,
+Prototype: NumPy with Accelerate, `cytoplex-12-11/proto/f_proto.py` on the ZKT7 volume (output
+in `cytoplex-12-11/out-*.json`). Lloyd's k-means with `ceil(sqrt(n))` clusters, 10 iterations,
 seeded initial rows, `f32` products for the assignment. Then, for 30 to 60 sampled clusters
 (each a whole query block), the exact 14 nearest other rows by brute force, against which both
 variants are scored. Data: the 50k suite `X_pca`, the first 200k and all 997,730 cells of the
-1M run's `X_pca` (`out-exact-124.kyto`), and one real set: the clustering tutorial's 17,041
+1M run's `X_pca` (`out-exact-124.cpx`), and one real set: the clustering tutorial's 17,041
 bone-marrow cells (scanpy's 50-component `X_pca`). **The 50k and 1M data are synthetic: 8
 clusters of near-Gaussian cells in 50 dimensions** (`make_data.py`). **The machine was heavily
 loaded** (1-minute load average 10 to 49, other sessions building), so no wall-clock time below
@@ -2088,7 +2088,7 @@ row whose cluster searches fewer than `k` other rows, or whose filter fails a gu
 searched against every row. With 40 non-empty clusters or fewer (about 1,600 cells), every
 cluster is searched, so the result is exact search's.
 
-**Accuracy** (`kyto-12-11/proto/check_1211.py`, against `search="exact"`, release extension):
+**Accuracy** (`cytoplex-12-11/proto/check_1211.py`, against `search="exact"`, release extension):
 
 | Data | Mean recall | Minimum | Cells below 0.5 | below 0.9 | SHA-256 on 1, 4, 10 threads |
 |---|---|---|---|---|---|
@@ -2114,10 +2114,10 @@ generator at 3,000 and at 50,000 cells.
   - The cluster-ordered rows now go before the result is copied back to row order (200 MB
     less at the peak at 1M).
 
-**Time** (`kyto-12-11/proto/time_12_11.sh` on the ZKT7 volume, at `fba6280` plus this change,
-release extension). At 50k: the neighbours step of the 12.1 benchmark (`kyto_steps.py`, the
+**Time** (`cytoplex-12-11/proto/time_12_11.sh` on the ZKT7 volume, at `fba6280` plus this change,
+release extension). At 50k: the neighbours step of the 12.1 benchmark (`cytoplex_steps.py`, the
 `neighbors` prefix's median minus the `pca` prefix's, 3 runs each, fresh processes), with
-approximate and exact search interleaved run by run. At 1M: one `run_kyto_timed.py` run, with
+approximate and exact search interleaved run by run. At 1M: one `run_cytoplex_timed.py` run, with
 provenance timings. Before each run, a gate waited until no other session's test, `rustc`,
 `cargo` or `nextest` was running and the 1-minute load average was under 4. The load logged
 before the runs was 2.2 to 2.7. A first window, Nov 29, 11:55, was discarded: 12.9's gate ran
@@ -2169,10 +2169,10 @@ embedding read; load average 4 to 5, so not the quiet benchmark):
 ### Profile (phase 1, Nov 30, 2026)
 
 At `1e5a3ea`, release extension with `--features wgpu` and line tables, 50k suite data,
-`kyto_steps.py` (median of 3, fresh process per prefix). Before each timed run, a gate waited
+`cytoplex_steps.py` (median of 3, fresh process per prefix). Before each timed run, a gate waited
 until no `rustc`, `cargo`, `nextest` or 12.10 process was running and the 1-minute load was
-under 4. No run overlapped one (`kyto-12-7/phase1/overlap.log` is empty). Load 1.6 to 3.6.
-Script: `kyto-12-7/profile_12_7.sh` on the ZKT7 volume.
+under 4. No run overlapped one (`cytoplex-12-7/phase1/overlap.log` is empty). Load 1.6 to 3.6.
+Script: `cytoplex-12-7/profile_12_7.sh` on the ZKT7 volume.
 
 | Step, 50k (s) | auto before the change (Metal) / cpu, 1 thread | auto before (Metal) / cpu, 10 threads |
 |---|---|---|
@@ -2193,7 +2193,7 @@ the CPU are 10x faster than on Metal on 1 thread, and 38x faster on 10 threads.
 | 1 thread | 1.53 of 6.1 | `memmove` 0.84 s; waits 0.65 s |
 | PCA stage, 10 threads | 2.21 | `submit_inner` 0.63 s, `memmove` 0.58 s, waits 0.37 s, `pca::gpu::fold` (the per-fold CSR copy) 0.21 s, the per-fold CSC build 0.13 s |
 
-**Metal timing** (`kyto-12-7/metal_timing.rs` on the ZKT7 volume, run as an example of `kyto-gpu`; not committed). Per call, a block of
+**Metal timing** (`cytoplex-12-7/metal_timing.rs` on the ZKT7 volume, run as an example of `cytoplex-gpu`; not committed). Per call, a block of
 1,420 values a row, wgpu on Metal, median of 15, in milliseconds:
 
 | Rows | GPU row sums | GPU divide | GPU `log1p` | host row sums (scalar `f64`, 1 thread) |
@@ -2241,7 +2241,7 @@ passes' folds take about 0.35 s for two products a pass.
 
 | | Option | Expected gain | Accuracy risk | Effort |
 |---|---|---|---|---|
-| A | **`auto` keeps a step on the CPU where Metal is measured slower.** A table per device, `auto` picks, beside "has a kernel" (`kyto-gpu/src/backend.rs`), read by rule 3 of `device_placement.rs`. On wgpu Metal (unified memory) it starts empty: every step measured above is slower. CUDA unchanged (unmeasured, secondary). `explain` says why: `cpu (auto: faster than metal)`. A named device (`on(device="metal")`) still runs every kernel, and its rules (4, `KY-E501`) are unchanged | `auto` on a Mac runs at the CPU's times: normalize + log1p 3.3x, QC 1.8x, PCA 1.7x, neighbours 10x to 38x faster than today's `auto` | None. `auto` gives the CPU's bits, so the output is identical to `device="cpu"`. The table is fixed per device, never per thread count, because a thread-dependent device would break R11 (GPU PCA is within tolerance of the CPU, not equal) | Small |
+| A | **`auto` keeps a step on the CPU where Metal is measured slower.** A table per device, `auto` picks, beside "has a kernel" (`cytoplex-gpu/src/backend.rs`), read by rule 3 of `device_placement.rs`. On wgpu Metal (unified memory) it starts empty: every step measured above is slower. CUDA unchanged (unmeasured, secondary). `explain` says why: `cpu (auto: faster than metal)`. A named device (`on(device="metal")`) still runs every kernel, and its rules (4, `CP-E501`) are unchanged | `auto` on a Mac runs at the CPU's times: normalize + log1p 3.3x, QC 1.8x, PCA 1.7x, neighbours 10x to 38x faster than today's `auto` | None. `auto` gives the CPU's bits, so the output is identical to `device="cpu"`. The table is fixed per device, never per thread count, because a thread-dependent device would break R11 (GPU PCA is within tolerance of the CPU, not equal) | Small |
 | B | **Cheaper explicit Metal maps.** One upload per block for normalize + `log1p` (fused, no row-index array), buffers reused, one lock around the device instead of a queue, and CubeCL's native Metal runtime (`metal-native`: shared-storage buffers, one `memcpy` each way, no wgpu staging) | GPU maps from 1.8-3.3x the CPU to about 1-1.5x. Still not faster (cause 3), so `auto` stays on the CPU | Low. Same kernels. A runtime change needs 9.2's fast-math check again | Medium |
 | C | **PCA with its held input resident on Metal.** Upload the held CSR and its CSC once per run, not per fold and pass; each leaf one launch; sums kept on the device; tiled kernels | Kernels perhaps 3x faster (to be prototyped). Wins clearly only on 1 thread (2.9 s to maybe 1.2 s); about even on 10. Since `auto` cannot depend on threads (R11), it serves only `device="metal"` | Low: the per-leaf pair sums give today's GPU bits. **Memory:** a device copy of the held input (CSR + CSC) on unified memory, about +200 to 400 MB peak RSS at 50k and +1 to 1.5 GB at 200k, against the memory goal | Large (days) |
 | D | **Exact neighbours on Metal.** Either keep 9.8's path for a named device and leave it out of `auto` (in A), or retire it (`neighbors_gpu.rs`, `nearest_keys`). Porting 12.4's filter to the GPU means an `f32` GEMM there; on unified memory it can at best tie Accelerate's `sgemm` | Retiring: less code; no speed change once A is in | None | Small |
@@ -2249,7 +2249,7 @@ passes' folds take about 0.35 s for two products a pass.
 ### Recommendation
 
 **A, with D's first form** (keep the Metal neighbours for a named device; `auto` leaves them out).
-On this Mac no Metal path can beat kyto's own 10-thread CPU at the current numerics. A makes
+On this Mac no Metal path can beat cytoplex's own 10-thread CPU at the current numerics. A makes
 `auto` stop paying for that, and it gives the Done-when ("`auto` never picks a GPU path that is
 slower than the CPU") at no accuracy risk. B and C only make the explicit `device="metal"` paths
 less slow. C would be the one GPU win (PCA on 1 thread), but it costs memory, which is the other
@@ -2271,7 +2271,7 @@ unscheduled task 12.13.
 ### Result (phase 3, Nov 30, 2026)
 
 **What changed:** A, with D's first form.
-- `kyto-gpu` keeps a per-device list of the kernels `auto` may pick (`METAL_AUTO_KERNELS`, empty)
+- `cytoplex-gpu` keeps a per-device list of the kernels `auto` may pick (`METAL_AUTO_KERNELS`, empty)
   and `Device::auto_picks`.
 - Rule 3 of `device_placement.rs` places a step that has a Metal kernel on the CPU, as
   `Placement::CpuFaster`. `explain` and provenance note it as `auto: cpu faster than metal`.
@@ -2279,11 +2279,11 @@ unscheduled task 12.13.
   wgpu backends are unchanged.
 
 **How it was run:** release extension with `--features wgpu`, the same harness and the same
-process gate as phase 1. Script: `kyto-12-7/measure_12_7.sh`.
+process gate as phase 1. Script: `cytoplex-12-7/measure_12_7.sh`.
 - First window, 01:59 to 02:19: load 1.9 to 3.7 at each run's start.
 - In that window, the 50k 1-thread `cpu` and `auto` runs overlapped a 12.10 release build and
   a 12.10 benchmark (`overlap.log`). Both are discarded.
-- Rerun 03:40 to 03:47 (`kyto-12-7/rerun_12_7.sh`): the 1-thread pair, and the 4-thread pair
+- Rerun 03:40 to 03:47 (`cytoplex-12-7/rerun_12_7.sh`): the 1-thread pair, and the 4-thread pair
   again. No overlap; load 1.6 to 3.5 at each start.
 
 Each cell is `auto` / `cpu` in seconds. Total is the whole prefix through UMAP. Peak is peak RSS
@@ -2332,12 +2332,12 @@ exact-neighbour path stays for a named device.
 
 ### Profile (phase 1, Nov 30, 2026)
 
-`samply` on `kyto_steps.py --child {qc_filter,hvg,pca} 1` on 12.1's 50k store (50,000 cells x
+`samply` on `cytoplex_steps.py --child {qc_filter,hvg,pca} 1` on 12.1's 50k store (50,000 cells x
 20,000 genes, 71.2 million stored `float32` counts; 13 cell blocks of 4,096 cells x 20 gene
 blocks of 1,000 genes; `indices` and `data` in shards of 2^20 entries holding zstd-3 inner
 chunks of 2^16 entries), release build with line tables, at `1e5a3ea`. The machine was busy
 (1-minute load average 6 to 12; 12.7 running), so the proportions count, not the seconds.
-Profiles: `kyto-12-10/profiles` on the ZKT7 volume.
+Profiles: `cytoplex-12-10/profiles` on the ZKT7 volume.
 
 **Where the passes are.** `explain()` and the store's provenance timings of the PCA prefix:
 
@@ -2388,8 +2388,8 @@ same read path on the `log1p` layer (zstd 75 ms, opens 20 ms, join 15 ms, `check
 
 ### Cause
 
-On one thread kyto pays for its store reads in every pass, and scanpy pays once (0.11 s to
-read the `.h5ad`, then everything runs on the matrix in memory). Three things make each kyto
+On one thread cytoplex pays for its store reads in every pass, and scanpy pays once (0.11 s to
+read the `.h5ad`, then everything runs on the matrix in memory). Three things make each cytoplex
 pass dearer than it has to be: the read path's overhead around zstd (one file open and one
 shard-index read per array per tile, boundary chunks decoded twice, a per-entry lookup in the
 join), copies and re-checks between operators, and normalize and `log1p` computed on genes that
@@ -2425,7 +2425,7 @@ selections, split blocks, counted tile reads, the remote store suite) unchanged.
 
 ### Proposed stop condition
 
-- **Targets** (`kyto_steps.py`, 50k, median of 3, quiet machine; 5.22's and 5.23's Done-whens):
+- **Targets** (`cytoplex_steps.py`, 50k, median of 3, quiet machine; 5.22's and 5.23's Done-whens):
   the `hvg` prefix (QC through HVG) at most **1.5 s on 1 thread**; the HVG step at most 1.2x
   scanpy's on 4 threads; the PCA step (the `pca` prefix minus the `hvg` prefix) at most **2.3 s
   on 1 thread**; `rank_genes_groups` t-test at most **0.090 s on 1 thread** (12.9's leftover);
@@ -2444,14 +2444,14 @@ above (Nov 30). After A to C missed the `hvg` target, the user approved E ("Yes,
 (Recommended)"): hold only when it fits the memory limit, keep the bits identical, and record
 peak RSS at 50k and 200k.
 
-- **A** (`kyto-store/src/tile_reader.rs`): a cell block's adjacent selected tiles are read as
+- **A** (`cytoplex-store/src/tile_reader.rs`): a cell block's adjacent selected tiles are read as
   one run. Each run is one `indptr` read, then `indices` and `data` split only at their shard
   boundaries. Each shard's piece is read in parallel, so a run never holds zarrs' decoded
   bytes and the converted values of more than one shard at once (reading a whole run in one
   call raised the 1-thread peak RSS by 34 to 68 MB). The per-tile checks run on the run's
   slices. A gene pick covering its whole gene block copies a row's entries with an offset
   added (`BlockPick::range_shift`).
-- **B** (`kyto-exec/src/elementwise.rs`, `kyto-store/src/cell_block.rs`): a mapped layer's
+- **B** (`cytoplex-exec/src/elementwise.rs`, `cytoplex-store/src/cell_block.rs`): a mapped layer's
   structure is checked against its input's with two `memcmp`s
   (`CellBlock::from_parts_like`) instead of the O(nnz) walk.
 - **C** (`elementwise.rs`, `block_stream.rs`): when per-cell maps are followed by a gene
@@ -2468,7 +2468,7 @@ peak RSS at 50k and 200k.
   Without FMA contraction (which would change the bits), the loops are bound by
   floating-point adds and by the L2 traffic 5.15 already tiled for. The products stay as
   they are.
-- **E** (`kyto-exec/src/held_store.rs`, `kyto-plan/src/physical_plan.rs`): a plan that passes
+- **E** (`cytoplex-exec/src/held_store.rs`, `cytoplex-plan/src/physical_plan.rs`): a plan that passes
   over the store more than once holds the scanned layers in the scan, as read
   (`Execution::holds_input` of a scan; `explain()` shows `input held` on the `SCAN` line).
   - The store is read once. Every later pass (statistics passes, held inputs' reads, the
@@ -2493,15 +2493,15 @@ peak RSS at 50k and 200k.
 build and scanpy are interleaved run by run, 5 repeats each at 50k and 3 at 200k. The
 1-minute load ran from 3 to 20, since another session's test gate shared the machine, and
 one run of 145 at 50k was dropped for a load swing above 3. Each run records its own seconds
-(`kyto_steps.py --child`, one prefix per process), the child's CPU time and the peak RSS.
+(`cytoplex_steps.py --child`, one prefix per process), the child's CPU time and the peak RSS.
 The stop condition is judged on the median after/before ratio applied to the quiet
 baseline measured before the change (`1e5a3ea`, load 2.9 to 6.6, with 12.1's harness;
 it agrees with 12.1's own table within 5%). The CPU-time ratio
-(user + sys) agrees within 0.03 on every 1-thread row. Scripts: `kyto-12-10/scratch/interleave_runs.py`
+(user + sys) agrees within 0.03 on every 1-thread row. Scripts: `cytoplex-12-10/scratch/interleave_runs.py`
 and `analyse.py` on the ZKT7 volume. Outputs are bit-identical to `1e5a3ea`'s at 1, 4 and
 10 threads: 765 files, the `hvg` and `pca` prefixes' stores and the `rank_genes_groups` frames.
 
-50k cells (`kyto_steps.py` prefixes; "quiet" is the baseline times the ratio):
+50k cells (`cytoplex_steps.py` prefixes; "quiet" is the baseline times the ratio):
 
 | Threads | Measure | Before (quiet) | Ratio after/before (wall, CPU) | After (quiet x ratio) | Peak RSS before -> after |
 |---|---|---|---|---|---|
@@ -2518,7 +2518,7 @@ and `analyse.py` on the ZKT7 volume. Outputs are bit-identical to `1e5a3ea`'s at
 | 10 | PCA step | 0.831 s | 0.936 | 0.78 s | 810 -> 1,278 MB |
 | 10 | `rank_genes_groups` t-test | 0.042 s | 0.976 | 0.041 s | 136 -> 135 MB |
 
-- **HVG step at 4 threads against scanpy**, interleaved in one group: kyto 0.342 s, scanpy
+- **HVG step at 4 threads against scanpy**, interleaved in one group: cytoplex 0.342 s, scanpy
   0.465 s (0.74x; it was 1.34x before in the same group), within the 1.2x target. scanpy
   in that group: QC 0.433 s, normalize 0.182 s, PCA 2.023 s, peak RSS about 3.5 GB.
 - **200k cells** (12.7's store, read-only; 5 interleaved rounds, 5 of 60 runs dropped).
@@ -2556,14 +2556,14 @@ first.
 
 ### Equal work first (5.24's rule, Dec 1, 2026)
 
-12.1's `write` rows compared kyto's whole output with scanpy writing `X` alone. kyto's sink
+12.1's `write` rows compared cytoplex's whole output with scanpy writing `X` alone. cytoplex's sink
 of the 10.8 workflow writes three layers (`counts` as `X`, `normalized`, `log1p`; 49,888
 cells x 2,000 HVGs, 8.74M entries each), `X_pca`, its loadings, `X_umap`, both neighbour
 graphs and the tables. `scanpy_write.py` now times anndata writing exactly that: it reads
-kyto's `sink_h5ad` of the workflow into memory (not timed) and writes it with `write_h5ad`
-(uncompressed, as `sink_h5ad`) or `write_zarr` with zstd level 3 on every array (kyto's
-codec and level; anndata 0.13 shards zarr v3 arrays as kyto does: 68 MB against kyto's 70
-MB). `kyto_sink.py` runs kyto's sinks on the workflow's output store
+cytoplex's `sink_h5ad` of the workflow into memory (not timed) and writes it with `write_h5ad`
+(uncompressed, as `sink_h5ad`) or `write_zarr` with zstd level 3 on every array (cytoplex's
+codec and level; anndata 0.13 shards zarr v3 arrays as cytoplex does: 68 MB against cytoplex's 70
+MB). `cytoplex_sink.py` runs cytoplex's sinks on the workflow's output store
 (`scan(...).with_default_layer("counts")`), so a sink's own cost is its arm minus the same
 plan streamed to nowhere (`--sink none`); scanpy's is its arm minus the read alone
 (`--format none`). `interleave.py`, 7 rounds, all six arms interleaved, 1-minute load 3.4
@@ -2571,7 +2571,7 @@ to 4.5 (a game client at about 65% of a core throughout), Apple M4, 50k data of 
 
 Write cost in seconds (arm median minus its read-only arm; CPU seconds in brackets):
 
-| 50k | kyto `sink_zarr` | anndata `write_zarr` (zstd 3) | kyto `sink_h5ad` | anndata `write_h5ad` |
+| 50k | cytoplex `sink_zarr` | anndata `write_zarr` (zstd 3) | cytoplex `sink_h5ad` | anndata `write_h5ad` |
 |---|---|---|---|---|
 | 1 thread | **0.72** (0.73) | 0.81 (0.77) | 1.30 (1.07) | **0.29** (0.08) |
 | 4 threads | **0.37** (0.81) | 0.79 (0.78) | 0.74 (1.21) | **0.29** (0.09) |
@@ -2585,9 +2585,9 @@ Write cost in seconds (arm median minus its read-only arm; CPU seconds in bracke
 
 ### Profile (phase 1, Dec 1, 2026)
 
-`samply` of 6 sinks in one process on 1 thread (`kyto-12-8/scratch/drive.py`), release build
+`samply` of 6 sinks in one process on 1 thread (`cytoplex-12-8/scratch/drive.py`), release build
 with line tables. `hotspots.py` weighs samples by CPU time, which hides waiting; the split
-below (`kyto-12-8/scratch/wall.py`) weighs every sample of kyto's threads by its wall-time
+below (`cytoplex-12-8/scratch/wall.py`) weighs every sample of cytoplex's threads by its wall-time
 step, blocked or not. Seconds per sink:
 
 | Part (frames on the stack) | `sink_zarr` | `sink_h5ad` | Top leaves |
@@ -2603,7 +2603,7 @@ step, blocked or not. Seconds per sink:
 
 ### Cause
 
-`sink_h5ad` writes the whole output as a kyto store in a hidden temporary directory
+`sink_h5ad` writes the whole output as a cytoplex store in a hidden temporary directory
 (compressing all three layers, 0.55 s on 1 thread), fsyncs it, then streams it back
 through the tile reader (decompressing all three, 0.27 s) into the uncompressed `.h5ad`, and
 deletes the store. About 0.9 s of its 1.3 s on 1 thread is compressing and decompressing
@@ -2627,14 +2627,14 @@ the store writer's shard buffers.
 
 | | Option | Expected gain (50k) | Accuracy risk |
 |---|---|---|---|
-| A | **`.h5ad` straight from the stream.** A `kyto_store::H5adWriter` beside `StoreWriter` with the same shape (`create`, `push` per block, `add_embedding`, `add_graph`, `finish_checked`): `push` appends each layer's rows to its `X` or `layers/<name>` CSR datasets (`data`, `indices`, `indptr`, int32 as now), `finish` writes `obs`/`var` from the same frames the store would get (2.7's `write_table`), `obsm`/`varm`/`obsp` from memory, closes and renames (`atomic_file`, the same last cancel check). nnz is not known up front, so the datasets are chunked and grown (uncompressed; anndata itself writes chunked datasets, `(17069,)` here), written in whole chunks from a buffer of less than one chunk per array. No temporary store, no encode, no decode. | `sink_h5ad` 1.30 -> about 0.40 s on 1 thread (3.2x), 0.69 -> about 0.30 s on 10 (2.3x): about 1.3x anndata's on 1 thread and par from 4 | None on the content: the same values, dtypes, encodings and attributes; only the HDF5 storage layout (chunked instead of contiguous) differs, which readers do not see. Checked by comparing every dataset and attribute with the current export at 1, 4 and 10 threads. The `.h5ad` becomes cancellable per block, as `sink_zarr` (5.7 Open (2)) |
+| A | **`.h5ad` straight from the stream.** A `cytoplex_store::H5adWriter` beside `StoreWriter` with the same shape (`create`, `push` per block, `add_embedding`, `add_graph`, `finish_checked`): `push` appends each layer's rows to its `X` or `layers/<name>` CSR datasets (`data`, `indices`, `indptr`, int32 as now), `finish` writes `obs`/`var` from the same frames the store would get (2.7's `write_table`), `obsm`/`varm`/`obsp` from memory, closes and renames (`atomic_file`, the same last cancel check). nnz is not known up front, so the datasets are chunked and grown (uncompressed; anndata itself writes chunked datasets, `(17069,)` here), written in whole chunks from a buffer of less than one chunk per array. No temporary store, no encode, no decode. | `sink_h5ad` 1.30 -> about 0.40 s on 1 thread (3.2x), 0.69 -> about 0.30 s on 10 (2.3x): about 1.3x anndata's on 1 thread and par from 4 | None on the content: the same values, dtypes, encodings and attributes; only the HDF5 storage layout (chunked instead of contiguous) differs, which readers do not see. Checked by comparing every dataset and attribute with the current export at 1, 4 and 10 threads. The `.h5ad` becomes cancellable per block, as `sink_zarr` (5.7 Open (2)) |
 | B | Keep the temporary store, but write it cheaply: zstd level 1 and no fsync for the throwaway store, and the export's three layers decoded in parallel | 1.30 -> about 0.9 s on 1 thread, 0.69 -> about 0.45 s on 10 | None on the content; but still twice the I/O, and a second write path to keep |
 | C | `sink_zarr`: plain `fsync` instead of `F_FULLFSYNC` | 0.01 to 0.02 s | Weaker durability on power loss (format.md §10.1); not worth it |
 | D | `sink_zarr`: a lower zstd level, or bigger inner chunks | 10 to 30% of the encode | Not equal work against anndata's zstd 3, and the format's defaults are 10.4's (tile sizes); left to 10.4 |
 
 ### Recommendation
 
-**A only.** It removes the whole gap that is kyto's own (the throwaway compress and
+**A only.** It removes the whole gap that is cytoplex's own (the throwaway compress and
 decompress), keeps the content identical, and leaves one `.h5ad` path. B is a smaller
 version of the same win with more code kept. `sink_zarr` needs nothing: under equal work it
 already wins at every thread count; C and D are not worth their risk.
@@ -2644,9 +2644,9 @@ already wins at every thread count; C and D are not worth their risk.
 - **Target:** `sink_h5ad`'s write cost (the arm minus `--sink none`, interleaved with the
   pre-12.8 build and anndata, at least 5 rounds) at most **1.5x anndata's equal-content
   `write_h5ad` on 1 thread and at most 1.0x on 4 and 10 threads**. Judged on the ratios
-  (after / before, and kyto / anndata) applied to 12.1's quiet baseline (1.25 / 0.75 / 0.64
+  (after / before, and cytoplex / anndata) applied to 12.1's quiet baseline (1.25 / 0.75 / 0.64
   s at 1 / 4 / 10 threads), stated so in this file. The workflow's `write` row
-  (`kyto_steps.py --only-write --sink h5ad`) re-measured interleaved, before and after.
+  (`cytoplex_steps.py --only-write --sink h5ad`) re-measured interleaved, before and after.
 - **No regression:** `sink_zarr` within 5% of today at 1, 4 and 10 threads; peak RSS of the
   workflow's `sink_h5ad` no higher than today's.
 - **Content:** every dataset and attribute of the `.h5ad` equal to the pre-12.8 export of
@@ -2661,7 +2661,7 @@ The maestro approved **A only**, with the stop condition above and three points:
 reads back with anndata, scanpy and h5py with every dataset and attribute equal (a test);
 anndata's read of the chunked layout is not notably slower; peak RSS at or below today's.
 
-**What changed.** `kyto_store::H5adWriter` (`h5ad_writer.rs`) takes the sink's blocks
+**What changed.** `cytoplex_store::H5adWriter` (`h5ad_writer.rs`) takes the sink's blocks
 directly: each layer's `data`, `indices` and `indptr` are uncompressed chunked datasets
 grown as rows arrive (chunks of at most 2^18 values, written whole from a buffer of less
 than one chunk, with HDF5's chunk cache off since it only copied each chunk once more:
@@ -2678,7 +2678,7 @@ fits; a full-gene sink of 200k cells (4e9) does not and is not faster.
 
 **Content.** The 50k workflow's `.h5ad` equals the pre-12.8 export in all 45 objects (every
 attribute, dtype, shape and value) at 1, 4 and 10 threads, with one SHA-256 for all three.
-Tests: `crates/kyto-store/tests/it/h5ad_writer.rs` (the export's content with explicit
+Tests: `crates/cytoplex-store/tests/it/h5ad_writer.rs` (the export's content with explicit
 zeros, uneven blocks and chunks of 4 and 5 values; the same bytes for three block splits;
 coded errors and nothing left behind) and `tests/test_reproducibility.py::
 test_h5ad_streamed_equals_the_export_of_its_store` (pbmc3k's reference pipeline: every
@@ -2688,7 +2688,7 @@ compared the two paths on 11 more plans (no cells kept, empty layers, no default
 every column encoding, `aggregate`, `inf` and underflow values): all identical.
 
 **Timing** (`interleave.py`, 7 rounds; before = `d502677`, after = this commit). Write cost
-of `kyto_sink.py` (arm minus `--sink none`) beside anndata's equal-content `write_h5ad`
+of `cytoplex_sink.py` (arm minus `--sink none`) beside anndata's equal-content `write_h5ad`
 (arm minus the read):
 
 | 50k | before | after | after / before | anndata | after / anndata (target) | 12.1 quiet x after / before |
@@ -2703,7 +2703,7 @@ CPU seconds of the write on 10 threads: before 1.55, after 0.16, anndata 0.07.
 
 What is left is the operating system's: the `pwrite`s and the `close` that waits while
 macOS writes about 240 MB back to the external SSD (0.24 of 0.31 s on 10 threads, in the
-profile), the same for anndata, plus kyto's fsync of the finished file (the atomic write's
+profile), the same for anndata, plus cytoplex's fsync of the finished file (the atomic write's
 durability, 2.7) and a 1.7% larger file (the last, partial chunk of each of the 9 CSR
 arrays). The 10-thread target needs a cut below the disk's own write time, so it was not
 chased further.
@@ -2711,7 +2711,7 @@ chased further.
 `sink_zarr` is no slower (write cost after / before 0.98, 0.95 and 0.92 at 1, 4 and 10
 threads; its code path only moved behind the shared writer).
 
-**The workflow's `write` row** (`kyto_steps.py --child write` with `--sink h5ad` minus
+**The workflow's `write` row** (`cytoplex_steps.py --child write` with `--sink h5ad` minus
 `--child umap`, before and after interleaved, 5 rounds; load 2.1 to 11 while a bug hunter
 ran): 1 thread 1.40 -> **0.33 s**, 4 threads 0.84 -> **0.33 s**, 10 threads 0.84 ->
 **0.27 s**.
@@ -2729,17 +2729,17 @@ s, a file anndata wrote itself 0.071 s. Not notably slower.
 ### Measurements (phase 1, Dec 1, 2026)
 
 **Method.** Each candidate is a store converted from the same `.h5ad` with
-`crates/kyto-store/examples/tile_study.rs convert` (any `C`, `G`, `K`, `S`, zstd level). The
+`crates/cytoplex-store/examples/tile_study.rs convert` (any `C`, `G`, `K`, `S`, zstd level). The
 `4096 x 1024, K 64 Ki, S 1 Mi, level 3` store is byte-identical to 12.1's 50k store and
 12.7's 200k store. All of a group's stores are arms of one interleaved run
 (`scratch/drive.py`, after `interleave.py`: the bench lock, arms rotated round by round, 5
 rounds, CPU time from `wait4`, runs dropped on a load swing above 3). No run was dropped.
 1-minute load: 2.5 to 9.6 (50k), 2.6 to 6.2 (200k). The release build is `514becb`.
 Ratios are to the current default (first row). Seconds are what each child reports for its
-timed call. Raw runs and scripts: `kyto-10-4/{runs,scratch}` on the ZKT7 volume.
+timed call. Raw runs and scripts: `cytoplex-10-4/{runs,scratch}` on the ZKT7 volume.
 
 Workloads:
-- `qc_filter`: one store pass (`kyto_steps.py --child qc_filter`).
+- `qc_filter`: one store pass (`cytoplex_steps.py --child qc_filter`).
 - `pca`: the QC-to-PCA prefix (one store read, then 12.10's held store).
 - `lookup`: 1 or 20 genes, spread over the table, read through the tile reader with the
   gene selection pushed into the read (`tile_study lookup`).
@@ -2903,7 +2903,7 @@ gene-selection pushdown became plan task 12.14.
   `indices` as `uint16` when `G <= 65,536` (`LayerArrays::indices`,
   `store_index_shard`, `store_index_1d`).
 - Readers take the dtype from the store's version (`open_layer`): 0.1 is always `uint32`,
-  0.2 follows `G`, and any other dtype is `KY-E107`.
+  0.2 follows `G`, and any other dtype is `CP-E107`.
 - The tile reader widens to `u32` as it copies each shard piece out
   (`read_entries_widened`). The join, the CellBlock, the held store and every operator
   are unchanged.
@@ -2918,7 +2918,7 @@ gene-selection pushdown became plan task 12.14.
 **Method.** The same interleaving as phase 1: 5 rounds, the bench lock, no run dropped,
 1-minute load 3.8 to 10.6.
 - "Before" is `514becb`'s extension: main's build at `b4b9004`, whose commits after
-  `514becb` touch only docs. It is frozen in `kyto-10-4/before`, reading 12.1's 0.1 stores.
+  `514becb` touch only docs. It is frozen in `cytoplex-10-4/before`, reading 12.1's 0.1 stores.
 - "After" is this change, reading the same data converted to 0.2.
 - `pca@1` at 50k moved with the load in the first run (rounds 0 to 2 after slower, 3 and 4
   faster). It was re-run with 9 rounds, and that row is given.
@@ -2963,7 +2963,7 @@ What was timed: per-cell QC metrics (total counts, genes detected, percent in th
 genes and in the top 20 genes) and the sc-best-practices book's four outlier flags
 (log1p total counts, log1p genes detected and top-20 percent at 5 MADs, MT percent at
 3 MADs), from the file on disk to the per-cell table in memory.
-[`outlier_qc.py`](benchmarks/scanpy_workflow/outlier_qc.py): kyto runs one plan
+[`outlier_qc.py`](benchmarks/scanpy_workflow/outlier_qc.py): cytoplex runs one plan
 (`qc.is_outlier` x 4 and `qc.percent_counts_in_top_genes(20)` in one `with_cells`);
 scanpy reads the `.h5ad`, runs `calculate_qc_metrics` and the book's `is_outlier`. Both
 flag the same cells (281 on pbmc3k, 13,624 on the 100k data). Apple M4, 10 cores,
@@ -2979,25 +2979,25 @@ compare:
 | Data | Arm | Process wall (s) | Process CPU (s) | Without imports, wall (s) | Without imports, CPU (s) | Peak RSS (MB) |
 |---|---|---|---|---|---|---|
 | pbmc3k | scanpy, 1 thread | 17.95 | 7.01 | 1.39 | 0.55 | 388 |
-| pbmc3k | kyto, 1 thread | 2.75 | 1.15 | 1.60 | 0.85 | 208 |
-| pbmc3k | kyto, all | 2.06 | 1.21 | 1.53 | 0.92 | 206 |
+| pbmc3k | cytoplex, 1 thread | 2.75 | 1.15 | 1.60 | 0.85 | 208 |
+| pbmc3k | cytoplex, all | 2.06 | 1.21 | 1.53 | 0.92 | 206 |
 | 100k x 20k | scanpy, 1 thread | 20.72 | 10.40 | 6.36 | 3.79 | 2,613 |
-| 100k x 20k | kyto, 1 thread | 13.53 | 5.60 | 13.02 | 5.33 | 327 |
-| 100k x 20k | kyto, all | 4.52 | 6.63 | 3.84 | 6.34 | 544 |
+| 100k x 20k | cytoplex, 1 thread | 13.53 | 5.60 | 13.02 | 5.33 | 327 |
+| 100k x 20k | cytoplex, all | 4.52 | 6.63 | 3.84 | 6.34 | 544 |
 
 An earlier `interleave.py` run at lower load (8.5 to 13.5; whole process only) gave the
-same order: pbmc3k kyto 0.61 s against scanpy 3.91 s on 1 thread; 100k kyto 3.71 s on 1
+same order: pbmc3k cytoplex 0.61 s against scanpy 3.91 s on 1 thread; 100k cytoplex 3.71 s on 1
 thread and 1.66 s on all cores against scanpy 5.15 s; peak RSS 342 and 594 MB against
 2,813 MB. (A first draft of this section put that run's whole-process times beside an
 import-free loop run later at higher load and outside the lock; the two disagreed, so
 both columns now come from each run.)
 
-**Where kyto loses:** without the imports, on one thread, kyto uses about 1.5x scanpy's
+**Where cytoplex loses:** without the imports, on one thread, cytoplex uses about 1.5x scanpy's
 CPU time (0.85 s against 0.55 s on pbmc3k, 5.33 s against 3.79 s at 100k). The outlier
 flags need the whole column's median, so the step holding them gets a statistics pass
 (`CellScope::CrossCell`): the matrix is read and the metrics computed twice, once to
 gather each flag's values and once to apply. scanpy holds the matrix in memory (2.6 GB at
-100k against kyto's 0.33 GB) and reads it once. As a whole process kyto is faster on
+100k against cytoplex's 0.33 GB) and reads it once. As a whole process cytoplex is faster on
 every row (scanpy's import costs about 2 to 3 s of CPU), and on all cores it is faster
 without imports too (3.84 s against 6.36 s wall at 100k). Not optimized here (speed work
 waits for M6); the options are to keep the gathered metric columns from the statistics
@@ -3021,7 +3021,7 @@ every minute) is stated with each run; the runs are not quiet-machine numbers.
 | Whole gate (wall) | 1485 s (24.8 min) | 1000 s (16.7 min) |
 | Rust tests | 1215 s (`cargo test`) | 792 s (`cargo nextest` + `cargo test --doc`) |
 | GPU features: clippy + tests | 0 s + 1 s warm; 50 s + 46 s cold (deps built twice) | 6 s warm (one build) |
-| Extension sync | 0 s + 2 s (`uv sync`, then the forced rebuild) | 3 s (`uv sync --reinstall-package kyto` alone) |
+| Extension sync | 0 s + 2 s (`uv sync`, then the forced rebuild) | 3 s (`uv sync --reinstall-package cytoplex` alone) |
 | pytest | 208 s | 98 s |
 | Load average (1 min), min to max (mean) | 4.7 to 27.2 (11.9) | 2.6 to 14.8 (5.9) |
 
@@ -3030,13 +3030,13 @@ Per command (seconds; the commands are AGENTS.md "Run by CI", in order):
 | Before | s | After | s |
 | --- | ---: | --- | ---: |
 | `uv sync` | 0 | merged into the next line (it implies `uv sync`) | |
-| `uv sync --reinstall-package kyto` | 2 | `uv sync --reinstall-package kyto` | 3 |
+| `uv sync --reinstall-package cytoplex` | 2 | `uv sync --reinstall-package cytoplex` | 3 |
 | `uv run cargo build --workspace --locked` | 7 | same | 46 |
 | `uv run cargo test --workspace --locked` | 1215 | `uv run python scripts/rust_tests.py --workspace --locked` (nextest, then `cargo test --doc`) | 792 |
 | `uv run python scripts/remote_store_tests.py` | 0 | same | 0 |
 | `uv run cargo clippy --workspace --all-targets --locked -- -D warnings` | 1 | same | 19 |
-| `uv run cargo clippy -p kyto-gpu --all-targets --all-features --locked -- -D warnings` | 0 | one line: `cargo test -p kyto-gpu --all-targets --all-features` compiled through `clippy-driver` with `-D warnings`, then `--doc` | 6 |
-| `uv run cargo test -p kyto-gpu --all-features --locked` | 1 | (same line as above) | |
+| `uv run cargo clippy -p cytoplex-gpu --all-targets --all-features --locked -- -D warnings` | 0 | one line: `cargo test -p cytoplex-gpu --all-targets --all-features` compiled through `clippy-driver` with `-D warnings`, then `--doc` | 6 |
+| `uv run cargo test -p cytoplex-gpu --all-features --locked` | 1 | (same line as above) | |
 | `cargo fmt --all` | 1 | same | 0 |
 | `uv run ruff check --fix && uv run ruff format` | 0 | same | 0 |
 | `uv run pyright` | 7 | same | 7 |
@@ -3081,7 +3081,7 @@ A feature task, not a speed task: times recorded as AGENTS.md asks, nothing tune
 `benchmarks/scanpy_workflow/pseudobulk_de.py`: synthetic pseudobulk counts (two
 conditions, negative-binomial genes with a parametric dispersion trend, 10% changed,
 20,000 genes), each arm one process from start to result (imports, reading, edgeR's
-`filterByExpr`, the fit, the Wald test). kyto: `scan(...).differential_expression(...)`
+`filterByExpr`, the fit, the Wald test). cytoplex: `scan(...).differential_expression(...)`
 collected; PyDESeq2 0.7: decoupler's `filter_by_expr`, `deseq2()`, `summary()` with
 `n_cpus` as the threads. `interleave.py`, 3 rounds, Apple M4 (4P+6E), Dec 2, 2026,
 **load average 34 to 50 (other agent sessions)**, so CPU time is the steadier figure;
@@ -3090,18 +3090,18 @@ one PyDESeq2 run per arm was dropped for a load swing.
 | Samples | Genes tested | Arm | Wall (s) | CPU (s) | Peak RSS (MB) |
 | --- | --- | --- | --- | --- | --- |
 | 20 | 12,924 | PyDESeq2, 1 CPU | 56.7 | 22.0 | 368 |
-| 20 | 12,924 | kyto, 1 thread | 0.96 | 0.59 | 122 |
+| 20 | 12,924 | cytoplex, 1 thread | 0.96 | 0.59 | 122 |
 | 20 | 12,924 | PyDESeq2, 10 CPUs | 30.8 | 59.4 | 400 |
-| 20 | 12,924 | kyto, 10 threads | 0.73 | 0.81 | 122 |
+| 20 | 12,924 | cytoplex, 10 threads | 0.73 | 0.81 | 122 |
 | 100 | 13,025 | PyDESeq2, 1 CPU | 42.3 | 23.7 | 475 |
-| 100 | 13,025 | kyto, 1 thread | 2.20 | 1.66 | 244 |
+| 100 | 13,025 | cytoplex, 1 thread | 2.20 | 1.66 | 244 |
 | 100 | 13,025 | PyDESeq2, 10 CPUs | 26.3 | 61.4 | 517 |
-| 100 | 13,025 | kyto, 10 threads | 0.83 | 1.81 | 252 |
+| 100 | 13,025 | cytoplex, 10 threads | 0.83 | 1.81 | 252 |
 
-- kyto takes 3% to 7% of PyDESeq2's CPU time and about half its peak memory. Most of
+- cytoplex takes 3% to 7% of PyDESeq2's CPU time and about half its peak memory. Most of
   PyDESeq2's time is per-gene Python and scipy calls (one `minimize` per gene and step);
-  kyto's fit is plain `f64` loops per gene, in parallel over genes.
-- PyDESeq2 on 10 CPUs uses more CPU than on one (joblib workers); kyto's results are
+  cytoplex's fit is plain `f64` loops per gene, in parallel over genes.
+- PyDESeq2 on 10 CPUs uses more CPU than on one (joblib workers); cytoplex's results are
   the same bits at any thread count (R11).
-- kyto's peak includes Python, Polars and the extension (about 100 MB before the run);
+- cytoplex's peak includes Python, Polars and the extension (about 100 MB before the run);
   the fit holds the samples x kept genes counts in `f64`.

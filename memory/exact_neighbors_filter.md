@@ -15,7 +15,7 @@ rule, not "top-m candidates then prove" (9.8's GPU path), which falls back on ti
   otherwise hold n candidates per query.
 
 **Profiling gotcha:** samply cannot unwind through Accelerate, so `libBLAS` samples are not
-under kyto's stage frames in `hotspots.py --stage`: add the `libBLAS` self time by hand.
+under cytoplex's stage frames in `hotspots.py --stage`: add the `libBLAS` self time by hand.
 Accelerate's `sgemm` ran on the calling thread (no BLAS threads), so a 1-thread run stays one
 thread. `Vec::insert` on a 14-element list showed up as `memmove` (a quarter of the time):
 use an insertion loop.

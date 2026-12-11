@@ -1,0 +1,137 @@
+//! cytoplex-exec: the streaming CPU executor.
+//!
+//! Does: run physical plans over a stream of `CellBlock`s within a memory limit,
+//! deterministically, with SIMD kernels. Blocks take their 64-byte aligned buffers from
+//! a [`CellBlockPool`] (task 5.1). [`Pipeline`] (task 5.2) lowers one output of a
+//! physical plan to a scan and a chain of streamed operators and runs it as a pull-based
+//! [`BlockStream`]: rayon over blocks on a pool of the threads asked for
+//! ([`ExecuteOptions`]), a bounded channel for backpressure, the same blocks on any
+//! thread count (R11). [`Kernels`] (task 5.3) are the SIMD kernels the operators run on
+//! (runtime dispatch through `pulp`, the same bits on every instruction set).
+//! Cross-cell nodes (task 5.4) run their statistics passes before the output's stream
+//! (exactly the passes the physical plan gives them) and hand their results over as
+//! [`Statistics`]; each pass folds its blocks in parallel and combines them in a tree
+//! of fixed shape in block order (task 5.6), the same bits on any thread count and any
+//! block size. A memory limit (task 5.5, [`fit_memory_limit`]) bounds the
+//! process's resident memory: the plan's blocks shrink until its estimate, with the
+//! allocator's overhead, fits beside what the process already holds, or `CP-E401`.
+//! A run is cancelled and followed through its [`RunControl`] (task 5.7): it stops at
+//! its next block with `CP-E503`, and counts the cell rows it has computed.
+//! Filters, `select_genes`, `take_cells` and computed columns (task 5.8) run in the
+//! stream: cell steps on every block (with per-cell QC metrics, [`CellQc`], task 6.1),
+//! gene steps once before the output's stream, leaving the genes present ([`Genes`]).
+//! A plan ending in a sink (task 5.9) is written by [`Pipeline::sink`]: its stream into
+//! cytoplex-store's `StoreWriter` (an `.h5ad` through a temporary store and `sink_h5ad`).
+//! Highly variable genes (task 6.3) take their moments from those passes (with
+//! batches, `seurat_v3`'s loess fit, [`loess_fitted`]) and write their gene columns
+//! into the gene table later steps read. `scale` (task 6.4) takes per-gene moments
+//! from one pass and z-scores the layer in its apply pass ([`ScaleStatistics`]).
+//! `neighbors` (task 6.6) searches the embedding of the `pca` below it, exactly or
+//! by cluster blocks (task 12.11), and leaves its distance graph and its UMAP connectivities
+//! (task 6.7) as [`NeighborStatistics`] ([`nearest_neighbors`] runs the same search
+//! on any embedding, [`connectivities`] weights any neighbour graph). `leiden` and
+//! `louvain` (task 6.8) cluster the graph of the `neighbors` node below them
+//! ([`cluster`] on any [`CellGraph`]) and add their labels as a cell column
+//! ([`ClusterStatistics`]). `umap` (task 6.9) lays out a `neighbors` node's
+//! connectivities ([`UmapStatistics`]; [`umap_layout`] lays out any connectivity
+//! graph). `metacells` (task 6.16, opt-in) groups an embedding's cells by e-means
+//! into a label column and a centroid embedding ([`MetacellStatistics`]; [`metacells`]
+//! on any rows). `aggregate` (task 6.19) writes a store whose cells are the groups of
+//! a cell column of another ([`aggregate_store`]: sums or means of a layer, the
+//! metacell centroids carried over). `harmony_integrate` (task 6.21) corrects a cell
+//! embedding for the batches of a cell column with Harmony ([`HarmonyStatistics`];
+//! [`harmony`] on any rows).
+//! Does not: build or optimize plans, or implement algorithms (see cytoplex-algo).
+//!
+//! `unsafe` is allowed here, only in kernels, each block with a `// SAFETY:` note.
+
+mod aggregate;
+mod block_stream;
+mod cell_block_pool;
+mod cell_steps;
+mod cluster_graph;
+mod cluster_labels;
+mod connectivities;
+mod cross_cell;
+mod elementwise;
+mod expression;
+mod gene_qc;
+mod gene_steps;
+mod harmony;
+mod harmony_random;
+mod held_input;
+mod held_store;
+mod hvg;
+mod hvg_pass;
+mod kernels;
+mod leiden;
+mod loess;
+mod memory_limit;
+mod metacells;
+mod neighbors;
+mod neighbors_clusters;
+mod neighbors_exact;
+mod neighbors_gpu;
+mod operator;
+mod outlier;
+mod pca;
+mod pca_dense;
+mod pipeline;
+mod pipeline_block;
+/// Fixed seed and case count of the property tests (task 10.1), shared by every crate.
+#[cfg(test)]
+#[path = "../../../tests/property_cases.rs"]
+mod property_cases;
+mod qc;
+mod recipe;
+mod reduction;
+mod run_control;
+mod run_members;
+mod scale;
+mod scrublet;
+mod scrublet_pass;
+mod scrublet_threshold;
+mod sink;
+mod statistics;
+mod umap;
+mod umap_power;
+mod umap_sgd;
+mod umap_sgd_parallel;
+mod umap_spectral;
+
+pub use aggregate::aggregate_store;
+pub use block_stream::BlockStream;
+pub use cell_block_pool::CellBlockPool;
+pub use cluster_graph::CellGraph;
+pub use connectivities::{
+    ConnectivityGraph, MIN_K_DIST_SCALE, SMOOTH_K_ITERATIONS, SMOOTH_K_TOLERANCE, connectivities,
+};
+pub use gene_steps::Genes;
+pub use harmony::{HarmonyResult, HarmonyStatistics, harmony};
+pub use kernels::{KernelValue, Kernels, SUM_LANES, combine_lanes, log1p};
+pub use leiden::{ClusterStatistics, Clustering, cluster, partition_quality};
+pub use loess::loess_fitted;
+pub use memory_limit::{
+    ALLOCATOR_OVERHEAD_PERCENT, fit_memory_limit, fit_memory_limit_with, process_resident_bytes,
+};
+pub use metacells::{MetacellGrouping, MetacellStatistics, metacells};
+pub use neighbors::{NeighborGraph, NeighborStatistics, nearest_neighbors};
+pub use neighbors_clusters::{APPROXIMATE_PROBES, CLUSTER_ITERATIONS};
+pub use pca::PcaStatistics;
+pub use pipeline::{ExecuteOptions, Pipeline};
+pub use pipeline_block::PipelineBlock;
+pub use qc::{CellQc, GeneSet, QcValues};
+pub use recipe::provenance_plan;
+pub use run_control::{Progress, RunControl};
+pub use scrublet::{Doublets, ScrubletBatch, ScrubletResult, scrublet};
+pub use scrublet_pass::ScrubletStatistics;
+pub use statistics::{
+    BatchStatistics, ClippedMoments, GeneMoments, GivenEmbedding, HighlyVariableGeneStatistics,
+    HvgValues, NodeStatistics, ScaleStatistics, Statistics,
+};
+pub use umap::{UMAP_SMALL_GRAPH_CELLS, UmapLayout, UmapStatistics, find_ab_params, umap_layout};
+// The block type lives in cytoplex-store (the tile reader builds it, the writer consumes
+// it); the executor names it from here.
+pub use cytoplex_store::{
+    AlignedBuffer, BUFFER_ALIGNMENT, CellBlock, CellBlockParts, CellData, CellValues, ValueDtype,
+};

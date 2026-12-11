@@ -11,8 +11,8 @@ threads parked in rayon or waiting on a channel count for nothing. Prints, as JS
 - ``self``: the functions with the most self time (the leaf frame), all threads;
 - ``stages``: for each ``--stage NAME=REGEX``, the CPU seconds of the samples with a
   frame matching ``REGEX`` (the first matching stage wins, in the order given) and the
-  top self functions inside it. Stage names come from kyto's own functions
-  (``kyto_exec::umap``, ``kyto_algo::neighbors``, ...), so a kernel inlined into its
+  top self functions inside it. Stage names come from cytoplex's own functions
+  (``cytoplex_exec::umap``, ``cytoplex_algo::neighbors``, ...), so a kernel inlined into its
   caller shows under the caller.
 
 Release builds inline aggressively, so a "function" here is the outermost non-inlined

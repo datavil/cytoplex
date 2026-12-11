@@ -18,3 +18,6 @@ build/
 
 # Downloaded test data (tests/fixtures/pbmc.py); never committed
 /.cache/
+
+# Local tutorial notebook and its data; never committed
+/tutorial/

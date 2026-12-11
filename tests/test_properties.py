@@ -10,14 +10,14 @@ Two properties, each with a fixed seed (``derandomize``) and a small number of c
 - **Random chains of valid methods never crash.** A chain of chain methods drawn with
   valid arguments (names that exist, numbers in range) on a small store, then every
   plan-only terminal and a ``collect`` on 1 thread and on more. Each step either works
-  or raises a coded ``KytoError`` (R10): never another exception, never a Rust panic.
+  or raises a coded ``CytoplexError`` (R10): never another exception, never a Rust panic.
   Runs that succeed give the same bits on any number of threads (R11).
 
 The Rust properties (storage round trips, kernels, threads and block sizes, optimized
 against logical plans) are the crates' proptests, configured by
 ``tests/property_cases.rs``. Both suites read two environment variables for long runs:
-``KYTO_PROPERTY_SCALE`` multiplies the number of cases, ``KYTO_PROPERTY_SEED`` draws
-other cases (``KYTO_PROPERTY_SCALE=20 uv run pytest tests/test_properties.py``).
+``CYTOPLEX_PROPERTY_SCALE`` multiplies the number of cases, ``CYTOPLEX_PROPERTY_SEED`` draws
+other cases (``CYTOPLEX_PROPERTY_SCALE=20 uv run pytest tests/test_properties.py``).
 """
 
 # scipy ships without complete type information; strict pyright cannot see its types.
@@ -33,14 +33,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, TypeVar
 
-import kyto
-import kyto.qc
+import cytoplex
+import cytoplex.qc
 import numpy as np
 import pytest
+from cytoplex import _cytoplex, gene_column
 from hypothesis import HealthCheck, event, given, seed, settings
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
-from kyto import _kyto, gene_column
 from numpy.typing import NDArray
 from polars.testing import assert_frame_equal
 
@@ -59,30 +59,30 @@ def _positive(name: str, default: int) -> int:
 
 
 def _property(base_examples: int) -> Callable[[_F], _F]:
-    """Settings of a property: ``base_examples`` times ``KYTO_PROPERTY_SCALE`` cases,
-    derandomized unless ``KYTO_PROPERTY_SEED`` is set (then seeded with it), no example
+    """Settings of a property: ``base_examples`` times ``CYTOPLEX_PROPERTY_SCALE`` cases,
+    derandomized unless ``CYTOPLEX_PROPERTY_SEED`` is set (then seeded with it), no example
     database (nothing written into the repo), no deadline (a run's time varies)."""
 
     def decorate(test: _F) -> _F:
         configured = settings(
-            max_examples=base_examples * _positive("KYTO_PROPERTY_SCALE", 1),
-            derandomize="KYTO_PROPERTY_SEED" not in os.environ,
+            max_examples=base_examples * _positive("CYTOPLEX_PROPERTY_SCALE", 1),
+            derandomize="CYTOPLEX_PROPERTY_SEED" not in os.environ,
             database=None,
             deadline=None,
             suppress_health_check=[HealthCheck.too_slow],
         )(test)
-        if "KYTO_PROPERTY_SEED" in os.environ:
-            configured = seed(_positive("KYTO_PROPERTY_SEED", 1))(configured)
+        if "CYTOPLEX_PROPERTY_SEED" in os.environ:
+            configured = seed(_positive("CYTOPLEX_PROPERTY_SEED", 1))(configured)
         return configured
 
     return decorate
 
 
-_CODE = re.compile(r"KY-E\d{3}")
+_CODE = re.compile(r"CP-E\d{3}")
 
 
 def _attempt(action: Callable[[], _T]) -> _T | None:
-    """Run ``action``; return ``None`` if it raised a coded ``KytoError`` (R10).
+    """Run ``action``; return ``None`` if it raised a coded ``CytoplexError`` (R10).
 
     Any other exception (a ``TypeError`` from the bindings, a Rust panic, which PyO3
     raises as a ``BaseException``) fails the test.
@@ -93,7 +93,7 @@ def _attempt(action: Callable[[], _T]) -> _T | None:
         raise
     # A Rust panic reaches Python as PyO3's PanicException, a BaseException.
     except BaseException as error:  # noqa: BLE001
-        if not isinstance(error, kyto.KytoError):
+        if not isinstance(error, cytoplex.CytoplexError):
             pytest.fail(
                 f"uncoded error {type(error).__module__}.{type(error).__name__}: {error}"
             )
@@ -143,8 +143,8 @@ def _write_store(folder: Path, counts: NDArray[np.uint32]) -> Path:
             ).encode()
         )
     )
-    store = folder / f"store{number}.kyto"
-    kyto.convert(source, store, layer="counts")
+    store = folder / f"store{number}.cpx"
+    cytoplex.convert(source, store, layer="counts")
     return store
 
 
@@ -157,7 +157,7 @@ def _same_csr(first: Any, second: Any) -> None:
     assert first.data.tobytes() == second.data.tobytes()
 
 
-def _same_bits(first: _kyto.Atlas, second: _kyto.Atlas) -> None:
+def _same_bits(first: _cytoplex.Atlas, second: _cytoplex.Atlas) -> None:
     """Two materialized plans with the same schema and the same bits in every member."""
     schema = first.schema()
     assert schema == second.schema()
@@ -226,7 +226,7 @@ def test_counts_round_trip_and_lazy_log1p_equals_eager(
     threads: int,
 ) -> None:
     store = _write_store(tmp_path_factory.mktemp("round_trip"), counts)
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     assert (atlas.count_cells(), atlas.count_genes()) == counts.shape
     stored = atlas.layer("counts").to_scipy()
     assert stored.dtype == np.uint32
@@ -273,7 +273,7 @@ def chain_store(tmp_path_factory: pytest.TempPathFactory) -> Path:
 class _Chain:
     """A plan and what it holds so far, for drawing the next step's valid arguments."""
 
-    atlas: _kyto.Atlas
+    atlas: _cytoplex.Atlas
     layers: tuple[str, ...] = ("counts",)
     cell_embeddings: tuple[tuple[str, int], ...] = ()
     graphs: tuple[str, ...] = ()
@@ -282,7 +282,7 @@ class _Chain:
     has_hvg: bool = False
     steps: tuple[str, ...] = field(default=())
 
-    def add(self, atlas: _kyto.Atlas, step: str, **changes: Any) -> "_Chain":
+    def add(self, atlas: _cytoplex.Atlas, step: str, **changes: Any) -> "_Chain":
         return replace(self, atlas=atlas, steps=(*self.steps, step), **changes)
 
 
@@ -297,25 +297,25 @@ def _into(data: st.DataObject, chain: _Chain) -> tuple[str, tuple[str, ...]]:
     return into, tuple(dict.fromkeys((*chain.layers, into)))
 
 
-def _cell_metric(data: st.DataObject, chain: _Chain) -> _kyto.CellExpr[Any]:
+def _cell_metric(data: st.DataObject, chain: _Chain) -> _cytoplex.CellExpr[Any]:
     layer = _layer(data, chain)
     mitochondrial = gene_column("symbol").str.starts_with("MT-")
     choices = [
-        lambda: kyto.qc.total_counts(layer=layer),
-        lambda: kyto.qc.genes_detected(layer=layer),
-        lambda: kyto.qc.percent_counts_in(mitochondrial, layer=layer),
-        lambda: kyto.qc.total_counts_in(mitochondrial, layer=layer).log1p(),
+        lambda: cytoplex.qc.total_counts(layer=layer),
+        lambda: cytoplex.qc.genes_detected(layer=layer),
+        lambda: cytoplex.qc.percent_counts_in(mitochondrial, layer=layer),
+        lambda: cytoplex.qc.total_counts_in(mitochondrial, layer=layer).log1p(),
     ]
     return data.draw(st.sampled_from(choices), label="cell metric")()
 
 
-def _gene_metric(data: st.DataObject, chain: _Chain) -> _kyto.GeneExpr[Any]:
+def _gene_metric(data: st.DataObject, chain: _Chain) -> _cytoplex.GeneExpr[Any]:
     layer = _layer(data, chain)
     choices = [
-        lambda: kyto.qc.cells_detected(layer=layer),
-        lambda: kyto.qc.gene_total_counts(layer=layer),
-        lambda: kyto.qc.gene_mean_counts(layer=layer),
-        lambda: kyto.qc.percent_dropout(layer=layer),
+        lambda: cytoplex.qc.cells_detected(layer=layer),
+        lambda: cytoplex.qc.gene_total_counts(layer=layer),
+        lambda: cytoplex.qc.gene_mean_counts(layer=layer),
+        lambda: cytoplex.qc.percent_dropout(layer=layer),
     ]
     return data.draw(st.sampled_from(choices), label="gene metric")()
 
@@ -548,7 +548,7 @@ def _plan_terminals(chain: _Chain) -> None:
     _attempt(lambda: atlas.peek(3))
     text = _attempt(atlas.to_json)
     if text is not None:
-        rebuilt = _attempt(lambda: kyto.from_json(text))
+        rebuilt = _attempt(lambda: cytoplex.from_json(text))
         assert rebuilt is not None, "a plan's own JSON must load"
         assert rebuilt.to_json() == text
 
@@ -583,7 +583,7 @@ def test_random_chains_never_crash(
     data: st.DataObject,
     threads: int,
 ) -> None:
-    chain = _Chain(atlas=_kyto.scan(chain_store).with_default_layer("counts"))
+    chain = _Chain(atlas=_cytoplex.scan(chain_store).with_default_layer("counts"))
     stages = [
         data.draw(st.sampled_from(stage), label="stage step")
         for stage in _STAGES
@@ -614,9 +614,9 @@ def test_random_chains_never_crash(
     )
     if many is not None:
         _same_bits(single, many)
-    sunk = tmp_path_factory.mktemp("sink") / "sunk.kyto"
+    sunk = tmp_path_factory.mktemp("sink") / "sunk.cpx"
     chain.atlas.sink_zarr(sunk, threads=threads)
-    _same_bits(single, _kyto.scan(sunk))
+    _same_bits(single, _cytoplex.scan(sunk))
     if chain.labels:
         groupby = data.draw(st.sampled_from(chain.labels), label="groupby")
         method = data.draw(st.sampled_from(("t-test", "wilcoxon")), label="method")
@@ -636,21 +636,21 @@ def test_random_chains_never_crash(
 
 
 def test_settings_read_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``KYTO_PROPERTY_SCALE`` must be a positive integer: a typo fails loudly."""
-    monkeypatch.setenv("KYTO_PROPERTY_SCALE", "3")
-    assert _positive("KYTO_PROPERTY_SCALE", 1) == 3
-    monkeypatch.setenv("KYTO_PROPERTY_SCALE", "0")
+    """``CYTOPLEX_PROPERTY_SCALE`` must be a positive integer: a typo fails loudly."""
+    monkeypatch.setenv("CYTOPLEX_PROPERTY_SCALE", "3")
+    assert _positive("CYTOPLEX_PROPERTY_SCALE", 1) == 3
+    monkeypatch.setenv("CYTOPLEX_PROPERTY_SCALE", "0")
     with pytest.raises(ValueError, match="positive integer"):
-        _positive("KYTO_PROPERTY_SCALE", 1)
-    monkeypatch.delenv("KYTO_PROPERTY_SCALE")
-    assert _positive("KYTO_PROPERTY_SCALE", 1) == 1
+        _positive("CYTOPLEX_PROPERTY_SCALE", 1)
+    monkeypatch.delenv("CYTOPLEX_PROPERTY_SCALE")
+    assert _positive("CYTOPLEX_PROPERTY_SCALE", 1) == 1
 
 
 def test_t_test_ranking_without_genes_does_not_panic(chain_store: Path) -> None:
     """Found by the chain property (seed 5): a t-test over a plan with no genes left
     panicked (``unreachable!``) instead of ranking nothing."""
     plan = (
-        _kyto.scan(chain_store)
+        _cytoplex.scan(chain_store)
         .with_default_layer("counts")
         .pca(into="pca", n_components=1, seed=7)
         .neighbors("pca", n_neighbors=2, seed=3)

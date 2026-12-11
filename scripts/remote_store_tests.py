@@ -2,12 +2,12 @@
 
 Does: start MinIO on a free local port, from a native `minio` binary on PATH (in a
 temporary data directory) or else from a pinned image in a container runtime (docker
-or podman, as in CI); create a test bucket; run `cargo test -p kyto-store --test
-it -- tile_reader:: remote_storage::` with the `KYTO_TEST_S3_*` variables set (the
+or podman, as in CI); create a test bucket; run `cargo test -p cytoplex-store --test
+it -- tile_reader:: remote_storage::` with the `CYTOPLEX_TEST_S3_*` variables set (the
 suites then run every test on the local, HTTP and S3 backends); and stop MinIO and
 remove its data. With neither a `minio` binary nor a working container runtime it
 prints a visible SKIPPED notice and exits 0, so the local gate stays green on
-machines without one; set `KYTO_REQUIRE_MINIO=1` to fail instead.
+machines without one; set `CYTOPLEX_REQUIRE_MINIO=1` to fail instead.
 
 Does not: install MinIO or a container runtime, or test GCS (no emulator; see the
 plan).
@@ -38,9 +38,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # Pinned: the community MinIO images are no longer published, so this tag stays put.
 IMAGE = "docker.io/minio/minio:RELEASE.2025-04-22T22-12-26Z"
-USER = "kyto-test"
-PASSWORD = "kyto-test-secret"
-BUCKET = "kyto-test"
+USER = "cytoplex-test"
+PASSWORD = "cytoplex-test-secret"
+BUCKET = "cytoplex-test"
 REGION = "us-east-1"
 READY_TIMEOUT_SECONDS = 90.0
 
@@ -160,7 +160,7 @@ def native_minio(binary: str, port: int) -> Generator[str, None, None]:
     str
         A description of the server, for the log.
     """
-    with tempfile.TemporaryDirectory(prefix="kyto-minio-") as data:
+    with tempfile.TemporaryDirectory(prefix="cytoplex-minio-") as data:
         process = subprocess.Popen(
             [binary, "server", data, "--address", f"127.0.0.1:{port}", "--quiet"],
             env={
@@ -244,7 +244,7 @@ def main() -> int:
             "suite still ran on the local and HTTP backends in `cargo test`."
         )
         print(f"\n{'!' * 78}\n{notice}\n{'!' * 78}\n", flush=True)
-        return 1 if os.environ.get("KYTO_REQUIRE_MINIO") == "1" else 0
+        return 1 if os.environ.get("CYTOPLEX_REQUIRE_MINIO") == "1" else 0
     endpoint = f"http://127.0.0.1:{port}"
     with server as description:
         wait_ready(endpoint)
@@ -252,17 +252,17 @@ def main() -> int:
         print(f"MinIO ({description}) at {endpoint}, bucket {BUCKET}", flush=True)
         environment = {
             **os.environ,
-            "KYTO_TEST_S3_ENDPOINT": endpoint,
-            "KYTO_TEST_S3_BUCKET": BUCKET,
-            "KYTO_TEST_S3_ACCESS_KEY_ID": USER,
-            "KYTO_TEST_S3_SECRET_ACCESS_KEY": PASSWORD,
-            "KYTO_TEST_REQUIRE_S3": "1",
+            "CYTOPLEX_TEST_S3_ENDPOINT": endpoint,
+            "CYTOPLEX_TEST_S3_BUCKET": BUCKET,
+            "CYTOPLEX_TEST_S3_ACCESS_KEY_ID": USER,
+            "CYTOPLEX_TEST_S3_SECRET_ACCESS_KEY": PASSWORD,
+            "CYTOPLEX_TEST_REQUIRE_S3": "1",
         }
         command = [
             "cargo",
             "test",
             "-p",
-            "kyto-store",
+            "cytoplex-store",
             "--locked",
             "--test",
             "it",

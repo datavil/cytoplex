@@ -8,7 +8,7 @@ every run to ``--out``.
 
     uv run python outlier_qc_rounds.py --pbmc3k DIR --large DIR [--repeats 5]
 
-Each folder holds ``store.kyto`` and ``counts.h5ad``; ``--large`` may be omitted.
+Each folder holds ``store.cpx`` and ``counts.h5ad``; ``--large`` may be omitted.
 """
 
 import argparse
@@ -30,10 +30,10 @@ def arms(folders: dict[str, Path]) -> dict[str, list[str]]:
     """Each arm's arguments to ``outlier_qc.py``, by name."""
     found: dict[str, list[str]] = {}
     for data, folder in folders.items():
-        store, h5ad = str(folder / "store.kyto"), str(folder / "counts.h5ad")
+        store, h5ad = str(folder / "store.cpx"), str(folder / "counts.h5ad")
         found[f"{data} scanpy, 1 thread"] = ["scanpy", h5ad, "--threads", "1"]
-        found[f"{data} kyto, 1 thread"] = ["kyto", store, "--threads", "1"]
-        found[f"{data} kyto, all"] = ["kyto", store]
+        found[f"{data} cytoplex, 1 thread"] = ["cytoplex", store, "--threads", "1"]
+        found[f"{data} cytoplex, all"] = ["cytoplex", store]
     return found
 
 

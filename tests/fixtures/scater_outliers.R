@@ -30,7 +30,7 @@ flag_fixture <- function(fixture) {
     subsets = list(Mito = startsWith(symbols, "MT-")),
     percent.top = 20
   )
-  # Each case: the metric, then isOutlier's arguments (kyto's test names the same).
+  # Each case: the metric, then isOutlier's arguments (cytoplex's test names the same).
   cases <- list(
     log1p_total_counts = list(log1p(metrics$sum), 5, "both"),
     log1p_genes_detected = list(log1p(metrics$detected), 5, "both"),

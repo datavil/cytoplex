@@ -5,17 +5,17 @@ From Python, the plans that can be built are scans, ``with_default_layer`` and
 ``filter_genes`` (on gene metadata, or on ``cell_profile``, which needs a statistics
 pass over all cells). Each optimized node line ends with its device and passes.
 Nothing is read: the store is deleted before ``explain()`` runs. Every node kind and
-rule is covered by the Rust tests (``crates/kyto-plan/tests/it/physical_plan.rs``), and the
-text and JSON snapshots of 5 reference pipelines by ``crates/kyto-plan/tests/it/explain.rs``.
+rule is covered by the Rust tests (``crates/cytoplex-plan/tests/it/physical_plan.rs``), and the
+text and JSON snapshots of 5 reference pipelines by ``crates/cytoplex-plan/tests/it/explain.rs``.
 """
 
 import gzip
 import shutil
 from pathlib import Path
 
-import kyto
+import cytoplex
 import pytest
-from kyto import _kyto, cell_profile, gene_column
+from cytoplex import _cytoplex, cell_profile, gene_column
 
 
 @pytest.fixture
@@ -32,12 +32,12 @@ def store(tmp_path: Path) -> Path:
         b"ENSG03\tMS4A1\tAntibody Capture\n"
     )
     (source / "features.tsv.gz").write_bytes(gzip.compress(features))
-    target = tmp_path / "pbmc.kyto"
-    kyto.convert(source, target, layer="counts")
+    target = tmp_path / "pbmc.cpx"
+    cytoplex.convert(source, target, layer="counts")
     return target
 
 
-def _node_lines(atlas: _kyto.Atlas) -> list[str]:
+def _node_lines(atlas: _cytoplex.Atlas) -> list[str]:
     """The optimized node lines of ``explain()`` (after the output line), unindented."""
     text = atlas.explain()
     assert text.startswith("logical plan\n")
@@ -48,7 +48,7 @@ def _node_lines(atlas: _kyto.Atlas) -> list[str]:
 
 
 def test_every_node_shows_device_and_passes(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     plans = [
         atlas,
         atlas.with_default_layer("counts"),
@@ -64,7 +64,7 @@ def test_every_node_shows_device_and_passes(store: Path) -> None:
 
 
 def test_passes_per_node(store: Path) -> None:
-    atlas = _kyto.scan(store).with_default_layer("counts")
+    atlas = _cytoplex.scan(store).with_default_layer("counts")
     metadata = atlas.filter(gene_column("feature_type") == "Gene Expression")
     profile = atlas.filter(cell_profile("AAAC-1") > 0)
     assert _node_lines(metadata) == [
@@ -83,7 +83,9 @@ def test_passes_per_node(store: Path) -> None:
 
 
 def test_explain_leaves_the_plan_unchanged(store: Path) -> None:
-    atlas = _kyto.scan(store).filter(gene_column("feature_type") == "Gene Expression")
+    atlas = _cytoplex.scan(store).filter(
+        gene_column("feature_type") == "Gene Expression"
+    )
     before = atlas.to_json()
     assert atlas.explain() == atlas.explain()
     assert atlas.to_json() == before
@@ -91,7 +93,7 @@ def test_explain_leaves_the_plan_unchanged(store: Path) -> None:
 
 def test_text_snapshot(store: Path) -> None:
     atlas = (
-        _kyto.scan(store)
+        _cytoplex.scan(store)
         .with_default_layer("counts")
         .filter(cell_profile("AAAC-1") > 0)
     )
@@ -112,7 +114,9 @@ def test_text_snapshot(store: Path) -> None:
 
 
 def test_json_is_the_same_as_a_dict(store: Path) -> None:
-    atlas = _kyto.scan(store).filter(gene_column("feature_type") == "Gene Expression")
+    atlas = _cytoplex.scan(store).filter(
+        gene_column("feature_type") == "Gene Expression"
+    )
     explained = atlas.explain(format="json")
     path = str(store)
     assert explained == {
@@ -189,10 +193,10 @@ def test_json_is_the_same_as_a_dict(store: Path) -> None:
 
 
 def test_unknown_format_is_ky_e215(store: Path) -> None:
-    atlas = _kyto.scan(store)
-    with pytest.raises(kyto.PlanError) as raised:
+    atlas = _cytoplex.scan(store)
+    with pytest.raises(cytoplex.PlanError) as raised:
         atlas.explain(format="xml")  # pyright: ignore[reportCallIssue, reportArgumentType]
-    assert raised.value.code == "KY-E215"
+    assert raised.value.code == "CP-E215"
     assert isinstance(raised.value, ValueError)
     message = str(raised.value)
     assert "explain(..., format='xml')" in message
@@ -203,7 +207,9 @@ def test_unknown_format_is_ky_e215(store: Path) -> None:
 
 def test_threads_show_the_runs_blocks(store: Path) -> None:
     """Task 5.14: ``threads`` shows a run's blocks, smaller on more than 2 threads."""
-    atlas = _kyto.scan(store).filter(gene_column("feature_type") == "Gene Expression")
+    atlas = _cytoplex.scan(store).filter(
+        gene_column("feature_type") == "Gene Expression"
+    )
 
     def block_cells(threads: int | None) -> list[int | None]:
         explained = atlas.explain(format="json", threads=threads)
@@ -217,7 +223,7 @@ def test_threads_show_the_runs_blocks(store: Path) -> None:
     assert "blocks=820 cells" in atlas.explain(threads=10)
     assert atlas.explain(threads=2) == atlas.explain()
     for threads in (0, -1):
-        with pytest.raises(kyto.PlanError) as raised:
+        with pytest.raises(cytoplex.PlanError) as raised:
             atlas.explain(threads=threads)
-        assert raised.value.code == "KY-E215"
+        assert raised.value.code == "CP-E215"
         assert "explain(..., threads=" in str(raised.value)

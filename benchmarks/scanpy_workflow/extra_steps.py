@@ -1,25 +1,25 @@
-"""Time the steps the workflow scripts leave out, kyto and scanpy (task 12.1).
+"""Time the steps the workflow scripts leave out, cytoplex and scanpy (task 12.1).
 
 Usage::
 
     extra_steps.py read H5AD WORK [--repeats 3]
-    extra_steps.py rank KYTO_OUT SCANPY_OUT [--threads 1,4,10] [--repeats 3]
-    extra_steps.py metacells KYTO_OUT [--threads 1,4,10] [--repeats 3]
+    extra_steps.py rank CYTOPLEX_OUT SCANPY_OUT [--threads 1,4,10] [--repeats 3]
+    extra_steps.py metacells CYTOPLEX_OUT [--threads 1,4,10] [--repeats 3]
 
-``--kyto-only`` skips scanpy's measurements.
+``--cytoplex-only`` skips scanpy's measurements.
 
-- ``read``: kyto's ``ky.convert`` of the ``.h5ad`` into a store under ``WORK`` against
-  scanpy's ``read_h5ad`` (not equal work: kyto writes a compressed store once, scanpy
+- ``read``: cytoplex's ``cp.convert`` of the ``.h5ad`` into a store under ``WORK`` against
+  scanpy's ``read_h5ad`` (not equal work: cytoplex writes a compressed store once, scanpy
   loads the matrix into memory each session; both are each tool's entry cost).
 - ``rank``: ``rank_genes_groups`` by ``leiden`` (``t-test`` and ``wilcoxon``) on each
   tool's own processed output (the workflow's ``log1p`` HVG matrix and its Leiden
-  labels, which are the same partition: ARI 1.0): kyto
-  ``scan(KYTO_OUT).rank_genes_groups(..., layer="log1p").collect()``, scanpy
+  labels, which are the same partition: ARI 1.0): cytoplex
+  ``scan(CYTOPLEX_OUT).rank_genes_groups(..., layer="log1p").collect()``, scanpy
   ``tl.rank_genes_groups`` then ``get.rank_genes_groups_df`` (the same table). scanpy is
-  timed after its read and after one warm-up call in the same process (numba); kyto after
+  timed after its read and after one warm-up call in the same process (numba); cytoplex after
   ``import polars``, which its binding otherwise does inside the first call (0.055 s with
   cached bytecode, 0.4 s without; neither side's clock holds an import, task 12.9).
-- ``metacells``: kyto's opt-in ``metacells`` (6.16) on ``X_pca``, ``n / 200`` metacells,
+- ``metacells``: cytoplex's opt-in ``metacells`` (6.16) on ``X_pca``, ``n / 200`` metacells,
   3 epochs, streamed to nowhere; scanpy has no such step.
 
 Every measurement runs in a fresh process; time is the median of ``--repeats``, peak
@@ -77,8 +77,8 @@ def child(task: str, threads: int, paths: list[str]) -> dict[str, Any]:
     Parameters
     ----------
     task : str
-        ``kyto_convert``, ``scanpy_read``, ``kyto_rank:<method>``,
-        ``scanpy_rank:<method>`` or ``kyto_metacells``.
+        ``cytoplex_convert``, ``scanpy_read``, ``cytoplex_rank:<method>``,
+        ``scanpy_rank:<method>`` or ``cytoplex_metacells``.
     threads : int
         Threads of the run.
     paths : list[str]
@@ -92,12 +92,12 @@ def child(task: str, threads: int, paths: list[str]) -> dict[str, Any]:
     extra: dict[str, Any] = {}
     if task.startswith("scanpy") and threads > 0:  # 0: the read, no cap
         cap_scanpy_threads(threads)
-    if task == "kyto_convert":
-        import kyto as ky
+    if task == "cytoplex_convert":
+        import cytoplex as cp
 
         shutil.rmtree(paths[1], ignore_errors=True)
         start = time.perf_counter()
-        ky.convert(paths[0], paths[1], layer="counts")
+        cp.convert(paths[0], paths[1], layer="counts")
         seconds = time.perf_counter() - start
     elif task == "scanpy_read":
         import scanpy as sc
@@ -106,10 +106,10 @@ def child(task: str, threads: int, paths: list[str]) -> dict[str, Any]:
         annotated = sc.read_h5ad(paths[0])
         seconds = time.perf_counter() - start
         extra["n_cells"] = int(annotated.n_obs)
-    elif task.startswith("kyto_rank:"):
+    elif task.startswith("cytoplex_rank:"):
         import importlib
 
-        import kyto as ky
+        import cytoplex as cp
 
         importlib.import_module(
             "polars"
@@ -118,7 +118,7 @@ def child(task: str, threads: int, paths: list[str]) -> dict[str, Any]:
         method = task.split(":", 1)[1]
         start = time.perf_counter()
         frame = (
-            ky.scan(paths[0])
+            cp.scan(paths[0])
             .rank_genes_groups(
                 "leiden",
                 method=method,  # pyright: ignore[reportArgumentType]
@@ -140,10 +140,10 @@ def child(task: str, threads: int, paths: list[str]) -> dict[str, Any]:
         frame = sc.get.rank_genes_groups_df(annotated, group=None)
         seconds = time.perf_counter() - start
         extra["rows"] = int(frame.shape[0])
-    elif task == "kyto_metacells":
-        import kyto as ky
+    elif task == "cytoplex_metacells":
+        import cytoplex as cp
 
-        plan = ky.scan(paths[0])
+        plan = cp.scan(paths[0])
         n_metacells = max(1, plan.count_cells() // 200)
         plan = plan.metacells("X_pca", n_metacells=n_metacells, seed=0, into="meta")
         start = time.perf_counter()
@@ -198,7 +198,7 @@ def main() -> None:
     if sys.dont_write_bytecode:
         print(
             "warning: PYTHONDONTWRITEBYTECODE is set; every fresh process compiles its "
-            "imports from source (unset it to time scanpy's side and kyto's first imports)",
+            "imports from source (unset it to time scanpy's side and cytoplex's first imports)",
             file=sys.stderr,
         )
     if sys.argv[1:2] == ["--child"]:
@@ -212,7 +212,7 @@ def main() -> None:
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--methods", default="t-test,wilcoxon")
     parser.add_argument(
-        "--kyto-only",
+        "--cytoplex-only",
         action="store_true",
         help="skip scanpy (12.1: at 1M cells scanpy runs under guard.py instead)",
     )
@@ -221,20 +221,21 @@ def main() -> None:
     jobs: list[tuple[str, int, list[str]]] = []
     if arguments.mode == "read":
         h5ad, work = arguments.paths
-        store = str(Path(work) / "convert.kyto")
-        jobs = [("kyto_convert", 0, [h5ad, store]), ("scanpy_read", 0, [h5ad])]
+        store = str(Path(work) / "convert.cpx")
+        jobs = [("cytoplex_convert", 0, [h5ad, store]), ("scanpy_read", 0, [h5ad])]
     elif arguments.mode == "rank":
-        kyto_out, scanpy_out = arguments.paths
+        cytoplex_out, scanpy_out = arguments.paths
         for threads in thread_counts:
             for method in arguments.methods.split(","):
-                jobs.append((f"kyto_rank:{method}", threads, [kyto_out]))
+                jobs.append((f"cytoplex_rank:{method}", threads, [cytoplex_out]))
                 jobs.append((f"scanpy_rank:{method}", threads, [scanpy_out]))
     else:
         jobs = [
-            ("kyto_metacells", count, arguments.paths[:1]) for count in thread_counts
+            ("cytoplex_metacells", count, arguments.paths[:1])
+            for count in thread_counts
         ]
-    if arguments.kyto_only:
-        jobs = [job for job in jobs if job[0].startswith("kyto")]
+    if arguments.cytoplex_only:
+        jobs = [job for job in jobs if job[0].startswith("cytoplex")]
     for task, threads, paths in jobs:
         print(json.dumps(measure(task, threads, paths, arguments.repeats)), flush=True)
 

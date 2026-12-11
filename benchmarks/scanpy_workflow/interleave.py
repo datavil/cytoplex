@@ -1,6 +1,6 @@
 """Time several commands fairly on a busy machine (decided by the user, Nov 30, 2026).
 
-The Mac that runs kyto's benchmarks is also the user's daily machine, so a quiet machine
+The Mac that runs cytoplex's benchmarks is also the user's daily machine, so a quiet machine
 cannot be assumed. Instead of waiting for one, this script:
 
 - runs the arms interleaved, round by round (A B C, then B C A, ...), so background load
@@ -15,8 +15,8 @@ cannot be assumed. Instead of waiting for one, this script:
 Usage::
 
     uv run python interleave.py --repeats 5 --out times.json \\
-        --arm before='builds/before/bin/python kyto_steps.py store.kyto o1 --threads 1' \\
-        --arm after='.venv/bin/python kyto_steps.py store.kyto o2 --threads 1'
+        --arm before='builds/before/bin/python cytoplex_steps.py store.cpx o1 --threads 1' \\
+        --arm after='.venv/bin/python cytoplex_steps.py store.cpx o2 --threads 1'
 
 Each ``--arm NAME=COMMAND`` is split with ``shlex``. The first arm is the reference for
 the ratios. The result JSON holds every run; stdout gets a Markdown table of medians.
@@ -36,7 +36,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-DEFAULT_LOCK = Path("/Volumes/ZKT7/LIFE/dev/datavil/kyto-bench.lock")
+DEFAULT_LOCK = Path("/Volumes/ZKT7/LIFE/dev/datavil/cytoplex-bench.lock")
 
 
 @dataclass

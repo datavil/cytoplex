@@ -1,9 +1,9 @@
 # Counting allocations: `stats_alloc`, one test per binary, bound growth not zero (task 5.1)
 
-**Works:** `stats_alloc` (dev-dependency, no `unsafe` in kyto) as `#[global_allocator]
+**Works:** `stats_alloc` (dev-dependency, no `unsafe` in cytoplex) as `#[global_allocator]
 static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;`, then
 `Region::new(GLOBAL).change()` gives `allocations` and `reallocations` since the
-region began (`crates/kyto-exec/tests/cell_block_stream.rs`). Record the cumulative
+region began (`crates/cytoplex-exec/tests/cell_block_stream.rs`). Record the cumulative
 count after each block and assert it stops changing; print the vector on failure.
 
 **Watch out:**

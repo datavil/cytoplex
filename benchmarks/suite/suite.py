@@ -1,4 +1,4 @@
-"""kyto's benchmark suite against scanpy and rapids-singlecell (task 10.3).
+"""cytoplex's benchmark suite against scanpy and rapids-singlecell (task 10.3).
 
 Usage (from the repo root, see README.md)::
 
@@ -8,29 +8,29 @@ Usage (from the repo root, see README.md)::
     uv run python benchmarks/suite/suite.py --update-baseline
 
 What it does: for each dataset size, prepares the data once (``.h5ad`` and a converted
-kyto store, cached under ``--data-dir``), then measures the basic workflow per step,
+cytoplex store, cached under ``--data-dir``), then measures the basic workflow per step,
 time and peak RSS, with task 10.8's scripts (``benchmarks/scanpy_workflow``), each run
 in fresh processes:
 
-- kyto: ``kyto_steps.py`` (each plan prefix streamed to nowhere, median of the repeats,
+- cytoplex: ``cytoplex_steps.py`` (each plan prefix streamed to nowhere, median of the repeats,
   steps as differences; ``write`` is the full ``sink_zarr`` minus the UMAP prefix).
 - scanpy: ``run_scanpy.py`` warm (warmed up in-process on the whole dataset, median of
   the repeats) for time,
   plus one cold run (empty ``NUMBA_CACHE_DIR``) for peak RSS, as 10.8 reports it.
 - rapids-singlecell: ``run_rapids.py``, only where it imports and finds a CUDA device;
   otherwise skipped with a notice in the table.
-- the criterion kernel benches (``cargo bench -p kyto-exec --bench kernels``), unless
+- the criterion kernel benches (``cargo bench -p cytoplex-exec --bench kernels``), unless
   ``--no-kernels``.
 
 It writes ``results.json`` and ``results.md`` to ``--output``, prints the table, and
-compares kyto's numbers with the baseline (``baseline-<platform>.json`` here) when the
-baseline comes from the same platform, CPU and core count. Exit status 1 when a kyto
+compares cytoplex's numbers with the baseline (``baseline-<platform>.json`` here) when the
+baseline comes from the same platform, CPU and core count. Exit status 1 when a cytoplex
 number regressed past the thresholds of ``benchmark_report.THRESHOLDS``, 2 on a usage
 error, 3 when a benchmark command fails, 0 otherwise (also when no comparable baseline
 exists: the table says so).
 
 What it does not: optimise anything, judge scanpy's numbers, or run in the default gate
-beyond ``--smoke`` (a 500-cell kyto-only run that checks the harness works).
+beyond ``--smoke`` (a 500-cell cytoplex-only run that checks the harness works).
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from benchmark_report import comparable, compare, kyto_numbers, markdown, missing
+from benchmark_report import comparable, compare, cytoplex_numbers, markdown, missing
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = Path(__file__).resolve().parent
@@ -64,7 +64,7 @@ SIZES: dict[str, int | None] = {
     "100k": 100_000,
 }
 DEFAULT_SIZES = "pbmc3k,10k"
-TOOLS = ("kyto", "scanpy", "rapids")
+TOOLS = ("cytoplex", "scanpy", "rapids")
 
 
 def machine() -> dict[str, Any]:
@@ -134,7 +134,7 @@ def _run(command: list[str], environment: dict[str, str] | None = None) -> str:
 
 
 def prepare(size: str, data_dir: Path) -> dict[str, Any]:
-    """Write the size's ``.h5ad`` and kyto store once; return their paths and shape.
+    """Write the size's ``.h5ad`` and cytoplex store once; return their paths and shape.
 
     Parameters
     ----------
@@ -152,7 +152,7 @@ def prepare(size: str, data_dir: Path) -> dict[str, Any]:
     folder = data_dir / size
     folder.mkdir(parents=True, exist_ok=True)
     h5ad = folder / "counts.h5ad"
-    store = folder / "store.kyto"
+    store = folder / "store.cpx"
     shape_file = folder / "shape.json"
     if not shape_file.exists():
         h5ad.unlink(missing_ok=True)
@@ -166,14 +166,14 @@ def prepare(size: str, data_dir: Path) -> dict[str, Any]:
         shape_file.write_text(json.dumps(_shape(h5ad)))
     convert_seconds: float | None = None
     if not store.exists():
-        import kyto as ky
+        import cytoplex as cp
 
         # Convert next to the store and rename, so an interrupted convert never
         # leaves a half-written store that later runs would take as cached.
-        partial = folder / "store.kyto.partial"
+        partial = folder / "store.cpx.partial"
         shutil.rmtree(partial, ignore_errors=True)
         start = time.perf_counter()
-        ky.convert(str(h5ad), str(partial), layer="counts")
+        cp.convert(str(h5ad), str(partial), layer="counts")
         convert_seconds = round(time.perf_counter() - start, 3)
         partial.rename(store)
     return {
@@ -208,10 +208,10 @@ def _shape(h5ad: Path) -> dict[str, int]:
     return _json_lines(_run(command))[-1]
 
 
-def run_kyto(
+def run_cytoplex(
     data: dict[str, Any], work: Path, threads: list[int], repeats: int
 ) -> dict[str, dict[str, Any]]:
-    """Measure kyto per step with ``kyto_steps.py``, one result per thread count.
+    """Measure cytoplex per step with ``cytoplex_steps.py``, one result per thread count.
 
     Parameters
     ----------
@@ -232,9 +232,9 @@ def run_kyto(
     """
     command = [
         sys.executable,
-        str(WORKFLOW / "kyto_steps.py"),
+        str(WORKFLOW / "cytoplex_steps.py"),
         str(data["store"]),
-        str(work / "kyto_out.kyto"),
+        str(work / "cytoplex_out.cpx"),
         "--threads",
         ",".join(str(count) for count in threads),
         "--repeats",
@@ -378,7 +378,7 @@ def run_kernels() -> dict[str, float]:
         run wrote (older results under ``target/criterion`` are ignored).
     """
     started = time.time()
-    _run(["cargo", "bench", "-p", "kyto-exec", "--bench", "kernels", "--locked"])
+    _run(["cargo", "bench", "-p", "cytoplex-exec", "--bench", "kernels", "--locked"])
     metadata = _output(["cargo", "metadata", "--format-version", "1", "--no-deps"])
     target = Path(json.loads(metadata)["target_directory"])
     kernels: dict[str, float] = {}
@@ -420,12 +420,12 @@ def main() -> int:
     parser.add_argument(
         "--smoke",
         action="store_true",
-        help="500 cells, kyto only, 1 thread, 1 repeat, no kernels, no baseline",
+        help="500 cells, cytoplex only, 1 thread, 1 repeat, no kernels, no baseline",
     )
     arguments = parser.parse_args()
     if arguments.smoke:
         arguments.sizes, arguments.threads, arguments.repeats = "smoke", "1", 1
-        arguments.tools, arguments.no_kernels = "kyto", True
+        arguments.tools, arguments.no_kernels = "cytoplex", True
     sizes = arguments.sizes.split(",")
     tools = arguments.tools.split(",")
     for name, accepted in ((sizes, SIZES), (tools, TOOLS)):
@@ -438,12 +438,12 @@ def main() -> int:
         parser.error(f"--threads must be a comma list of integers: {arguments.threads}")
     if arguments.update_baseline and (
         arguments.smoke
-        or "kyto" not in tools
+        or "cytoplex" not in tools
         or arguments.no_kernels
         or not set(DEFAULT_SIZES.split(",")) <= set(sizes)
     ):
         parser.error(
-            "--update-baseline needs a full run: kyto, the kernels and at least the "
+            "--update-baseline needs a full run: cytoplex, the kernels and at least the "
             f"sizes {DEFAULT_SIZES} (a partial baseline would stop checking the rest)"
         )
     baseline_path: Path = arguments.baseline or SUITE / (
@@ -495,9 +495,11 @@ def main() -> int:
             "convert_seconds": data["convert_seconds"],
             "threads": {str(count): {} for count in threads},
         }
-        if "kyto" in tools:
-            for count, run in run_kyto(data, work, threads, arguments.repeats).items():
-                size_result["threads"][count]["kyto"] = run
+        if "cytoplex" in tools:
+            for count, run in run_cytoplex(
+                data, work, threads, arguments.repeats
+            ).items():
+                size_result["threads"][count]["cytoplex"] = run
         for count in threads:
             tools_result = size_result["threads"][str(count)]
             if "scanpy" in tools:
@@ -530,10 +532,10 @@ def main() -> int:
         else:
             changes = compare(result, baseline)
             absent = missing(result, baseline)
-            unpaired = len(kyto_numbers(result)) - len(changes)
+            unpaired = len(cytoplex_numbers(result)) - len(changes)
             if unpaired:
                 notices.append(
-                    f"{unpaired} kyto numbers have no baseline counterpart (a size, "
+                    f"{unpaired} cytoplex numbers have no baseline counterpart (a size, "
                     "thread count or bench the baseline did not run): not compared."
                 )
             if baseline.get("provisional"):

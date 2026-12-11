@@ -1,0 +1,33 @@
+[package]
+name = "cytoplex-algo"
+description = "Single-cell algorithms (QC, HVG, PCA, kNN, clustering, DE) for cytoplex."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cytoplex-core = { path = "../cytoplex-core" }
+cytoplex-error = { path = "../cytoplex-error" }
+# The per-cell QC metrics (task 6.1) live in the executor, which computes them (task 5.8).
+cytoplex-exec = { path = "../cytoplex-exec" }
+# The gene table a QC gene set is evaluated on (task 6.1).
+cytoplex-store = { path = "../cytoplex-store" }
+# Differential expression (task 6.10) runs a plan's output through the executor.
+cytoplex-plan = { path = "../cytoplex-plan" }
+# rank_genes_groups folds the t-test's groups in parallel on the run's pool (task 12.9);
+# the version cytoplex-exec locks.
+rayon = "1.12.0"
+# erf, erfc and lgamma for the tests' p-values (task 6.10); the version already locked.
+libm = "0.2.16"
+# Evaluates a gene-set predicate on the gene table; same version as cytoplex-core.
+polars = { version = "0.55.2", default-features = false, features = ["lazy", "strings", "dtype-categorical"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+serde_json = "1.0.154"
+polars = { version = "0.55.2", default-features = false }

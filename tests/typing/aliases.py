@@ -10,9 +10,9 @@ is on for this file), every other line must type-check.
 
 from typing import assert_type
 
-from kyto import cell_col, cell_column, gene_col, gene_column
-from kyto._kyto import Atlas, CellExpr, GeneExpr
-from kyto.dtypes import Boolean, Unknown
+from cytoplex import cell_col, cell_column, gene_col, gene_column
+from cytoplex._cytoplex import Atlas, CellExpr, GeneExpr
+from cytoplex.dtypes import Boolean, Unknown
 
 
 def accepted(atlas: Atlas) -> None:

@@ -3,17 +3,17 @@
 From Python, the plans that can be built are scans, ``with_default_layer`` and
 ``filter_genes``. Nothing is read: the store is deleted before ``estimate()`` runs.
 The model and every node kind are covered by the Rust tests
-(``crates/kyto-plan/tests/it/estimate.rs``), and the check against measured memory on
-the fixtures by ``crates/kyto-exec/tests/estimate_fixtures.rs`` (the executor, task 5.5).
+(``crates/cytoplex-plan/tests/it/estimate.rs``), and the check against measured memory on
+the fixtures by ``crates/cytoplex-exec/tests/estimate_fixtures.rs`` (the executor, task 5.5).
 """
 
 import gzip
 import shutil
 from pathlib import Path
 
-import kyto
+import cytoplex
 import pytest
-from kyto import _kyto, cell_profile, gene_column
+from cytoplex import _cytoplex, cell_profile, gene_column
 
 # One pass over the 3-entry `uint32` layer: entries (8 bytes each), one tile's
 # `indptr` (4 097 x 4) and `tile_offsets` (2 x 8).
@@ -43,13 +43,13 @@ def store(tmp_path: Path) -> Path:
         b"ENSG03\tMS4A1\tAntibody Capture\n"
     )
     (source / "features.tsv.gz").write_bytes(gzip.compress(features))
-    target = tmp_path / "pbmc.kyto"
-    kyto.convert(source, target, layer="counts")
+    target = tmp_path / "pbmc.cpx"
+    cytoplex.convert(source, target, layer="counts")
     return target
 
 
 def test_estimates_read_nothing(store: Path) -> None:
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     plans = [
         atlas,
         atlas.with_default_layer("counts"),
@@ -79,7 +79,7 @@ def test_estimates_read_nothing(store: Path) -> None:
 
 
 def test_estimate_types(store: Path) -> None:
-    estimate = _kyto.scan(store).estimate()
+    estimate = _cytoplex.scan(store).estimate()
     assert list(estimate) == [
         "passes",
         "bytes_read",
@@ -99,12 +99,12 @@ def test_estimate_types(store: Path) -> None:
         )
     )
     # A new dict each call.
-    assert estimate is not _kyto.scan(store).estimate()
+    assert estimate is not _cytoplex.scan(store).estimate()
 
 
 def test_pca_holds_its_input(store: Path) -> None:
     """Task 5.12: ``pca`` holds its input; ``explain()`` and ``estimate()`` say so."""
-    atlas = _kyto.scan(store).log1p(layer="counts", into="log1p")
+    atlas = _cytoplex.scan(store).log1p(layer="counts", into="log1p")
     plan = atlas.pca(layer="log1p", into="X_pca", n_components=2, seed=0)
     shutil.rmtree(store)  # estimate() and explain() read nothing
     pca_line = next(
@@ -129,7 +129,7 @@ def test_pca_holds_its_input(store: Path) -> None:
 
 def test_threads_estimate_a_run(store: Path) -> None:
     """Task 5.14: ``threads`` estimates a run on that many threads."""
-    atlas = _kyto.scan(store)
+    atlas = _cytoplex.scan(store)
     shutil.rmtree(store)  # estimate() reads nothing
     assert atlas.estimate(threads=2) == atlas.estimate()
     one, many = atlas.estimate(threads=1), atlas.estimate(threads=10)
@@ -137,6 +137,6 @@ def test_threads_estimate_a_run(store: Path) -> None:
     assert {key: one[key] for key in ("passes", "bytes_read")} == {
         key: many[key] for key in ("passes", "bytes_read")
     }
-    with pytest.raises(kyto.PlanError) as raised:
+    with pytest.raises(cytoplex.PlanError) as raised:
         atlas.estimate(threads=0)
-    assert raised.value.code == "KY-E215"
+    assert raised.value.code == "CP-E215"

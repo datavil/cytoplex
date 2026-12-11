@@ -1,13 +1,13 @@
 # AGENTS.md
 
 Read this file fully before touching the code. It is the contract for every agent
-(human or AI) working on **kyto**. The roadmap and task list live in
+(human or AI) working on **cytoplex**. The roadmap and task list live in
 [Implementation Plan.md](Implementation%20Plan.md). Lessons learned live in
 [memory/](memory/README.md).
 
 ## Vision
 
-kyto is a lazy, streaming single-cell analysis library **written in Rust, used from
+cytoplex is a lazy, streaming single-cell analysis library **written in Rust, used from
 Python**.
 
 - Chained methods build a plan; nothing reads the matrix until a terminal
@@ -34,7 +34,7 @@ These are copied from the plan. Reviews and commit messages cite them by number.
 - **R7 No hidden state.** Layer, seed, device and memory limit are arguments; there are no global settings.
 - **R8 No implicit dense arrays.** Dense output only through `to_dense(max_bytes=...)`.
 - **R9 Zeros are not nulls.** An absent sparse value is 0, missing metadata is null, a removed gene raises an error.
-- **R10 Coded errors.** Every error has a stable `KY-Exxx` code and a suggested fix.
+- **R10 Coded errors.** Every error has a stable `CP-Exxx` code and a suggested fix.
 - **R11 Deterministic.** The same input, plan and seed give identical output on any number of threads.
 - **R12 Documented surface.** Every public item has a NumPy docstring, a `.pyi` stub and a runnable example.
 
@@ -86,7 +86,7 @@ decision recorded in the plan.
   and deletes the branch, local and remote. No stale worktrees or branches stay behind.
 - **Performance.** Work that is critical for speed or memory is benchmarked against
   scanpy or Seurat (time and peak memory, under golden rule 8). The numbers go in
-  [performance.md](performance.md) in the same commit, including the cases where kyto
+  [performance.md](performance.md) in the same commit, including the cases where cytoplex
   loses.
 - **Timing on a busy machine (decided by the user, Nov 30, 2026).** The benchmark Mac
   is also the user's daily machine: never ask the user to close apps, and don't wait
@@ -104,7 +104,7 @@ decision recorded in the plan.
   Run background builds and tests under `nice -n 10` (or `taskpolicy -b`).
 - **Parity.** The results of workflows and functions are compared with scanpy or Seurat
   to check correctness. They are references, not ground truth. If you are confident in
-  kyto's approach and the results still differ, ask the user, or start another agent to
+  cytoplex's approach and the results still differ, ask the user, or start another agent to
   argue it out, before deciding. Record the outcome in [deviations.md](deviations.md).
 
 ## Parity with scanpy (and when not to copy it)
@@ -122,11 +122,11 @@ reference output or behaviour looks wrong:
 3. **Still unsure? Ask the user.** Do not decide a deviation on your own when it is
    not obvious.
 
-**Record every deviation, no exceptions.** Any place where kyto gives different
+**Record every deviation, no exceptions.** Any place where cytoplex gives different
 results or semantics than scanpy or anndata gets a row in
 [deviations.md](deviations.md), in the same commit that introduces it: big or small,
 on purpose or a known gap left for later. Each row says what the reference does,
-what kyto does, why, and when and by whom it was decided. Tolerances live in the
+what cytoplex does, why, and when and by whom it was decided. Tolerances live in the
 parity table (`tests/parity/tolerances.toml`, task 10.2), not in individual tests.
 
 Parity covers results and semantics only. It does **not** cover API shape (the design
@@ -154,7 +154,7 @@ error messages are held to the bar below, not the reference's).
    a file in `memory/` and add it to the index in [memory/README.md](memory/README.md).
 8. **Never cheat benchmarks.** Same data, same work, same output on both sides, same
    precision (f32 vs f64), same thread count stated. Report time and peak memory
-   honestly, including the cases where kyto loses.
+   honestly, including the cases where cytoplex loses.
 9. **Format and test before every commit.** `cargo fmt --all`, `ruff format`,
    `ruff check --fix`. Tests must pass at each commit.
 10. Mindset of an industry lead: elegant yet robust. Robustness over flexibility.
@@ -168,7 +168,7 @@ error messages are held to the bar below, not the reference's).
   `qc`, `nnz`, `csr`). Polars frames are named `frame`.
 - **Aliases (decided by the user, Dec 2, 2026, task 7.11).** Full words stay the rule.
   A short list of approved aliases may exist as thin delegates: `Atlas.hvg`
-  (`highly_variable_genes`), `kyto.cell_col` and `kyto.gene_col` (`cell_column`,
+  (`highly_variable_genes`), `cytoplex.cell_col` and `cytoplex.gene_col` (`cell_column`,
   `gene_column`) and `Atlas.agg` (`aggregate`). An alias calls its original with the
   same signature and is never a second implementation; the full name is canonical
   everywhere the library prints a name (`explain()`, plan JSON, `repr`, errors,
@@ -177,7 +177,7 @@ error messages are held to the bar below, not the reference's).
   the original's. A new alias needs the user's approval.
 - Rust: `rustfmt`, `clippy -D warnings`. Errors via `thiserror`, no `unwrap()` on
   user-controlled input. Functions return one type (use `Result`/enums, not
-  shape-shifting). `unsafe` only in `kyto-exec` kernels and `kyto-gpu`, each block
+  shape-shifting). `unsafe` only in `cytoplex-exec` kernels and `cytoplex-gpu`, each block
   with a `// SAFETY:` note.
 - Python: `ruff format`, `ruff check` with import sorting, polars over pandas.
   Functions return a single type (R3).
@@ -195,11 +195,11 @@ error messages are held to the bar below, not the reference's).
 
 Errors are part of the API, Rust style: typed, informative and solution-oriented.
 
-- Every error has a stable `KY-Exxx` code registered in `errors.toml` (R10). The Rust
+- Every error has a stable `CP-Exxx` code registered in `errors.toml` (R10). The Rust
   enum and the Python classes are generated from it; never raise an unregistered error.
   To add one: add an entry to `errors.toml` (its header states the rules), run
-  `uv run python scripts/error_registry.py`, return the new `KytoError` variant from
-  Rust (`kyto_error`), and convert it in `kyto-py` with `errors::to_py_err`. CI fails
+  `uv run python scripts/error_registry.py`, return the new `CytoplexError` variant from
+  Rust (`cytoplex_error`), and convert it in `cytoplex-py` with `errors::to_py_err`. CI fails
   on drift and on any error built outside the registry (`--check`).
 - Every error says **what** was wrong, **where** (which method, argument, column,
   gene, layer or plan node), **what was accepted**, and **how to fix it** (a
@@ -207,7 +207,7 @@ Errors are part of the API, Rust style: typed, informative and solution-oriented
   'CD3D', 'CD3G'?`).
 - Rust: one `thiserror` enum per crate boundary, variants with structured fields, no
   stringly-typed catch-alls. Never panic or `unwrap()` on user input.
-- Python: specific exception classes under `KytoError`, each subclassing the matching
+- Python: specific exception classes under `CytoplexError`, each subclassing the matching
   builtin (`ValueError`, `TypeError`, `MemoryError`, ...) and each with a docstring.
 - **Fail early.** Name, type and axis errors fire when the plan is built, before any
   data is read (R5, R6). Memory-limit errors fire before execution starts.
@@ -220,15 +220,15 @@ leave a backlog: write hints, docstrings and coded errors as you go.
 
 | Path | Holds |
 | --- | --- |
-| `crates/kyto-error` | `KytoError`, generated from `errors.toml`; every crate returns it |
-| `crates/kyto-store` | Zarr layout, tile I/O, importers |
-| `crates/kyto-core` | Schema, expressions, name resolver, handles |
-| `crates/kyto-plan` | Logical plan, optimizer, `explain`, `estimate` |
-| `crates/kyto-exec` | Streaming CPU executor, SIMD kernels |
-| `crates/kyto-algo` | QC, HVG, PCA, kNN, clustering, DE |
-| `crates/kyto-gpu` | CubeCL kernels, cudarc bindings |
-| `crates/kyto-py` | PyO3 bindings only. Thin: convert, call core, return. |
-| `python/kyto` | Python package and `.pyi` stubs |
+| `crates/cytoplex-error` | `CytoplexError`, generated from `errors.toml`; every crate returns it |
+| `crates/cytoplex-store` | Zarr layout, tile I/O, importers |
+| `crates/cytoplex-core` | Schema, expressions, name resolver, handles |
+| `crates/cytoplex-plan` | Logical plan, optimizer, `explain`, `estimate` |
+| `crates/cytoplex-exec` | Streaming CPU executor, SIMD kernels |
+| `crates/cytoplex-algo` | QC, HVG, PCA, kNN, clustering, DE |
+| `crates/cytoplex-gpu` | CubeCL kernels, cudarc bindings |
+| `crates/cytoplex-py` | PyO3 bindings only. Thin: convert, call core, return. |
+| `python/cytoplex` | Python package and `.pyi` stubs |
 | `tests/` | pytest (API, parity, property tests) and fixtures |
 | `benchmarks/` | `suite/` (10.3): the benchmark suite vs scanpy and rapids-singlecell, per step, time and peak RSS, with a baseline regression check; `scanpy_workflow/` (10.8): the per-step scripts it runs |
 | `docs/` | docs site sources (10.5, `mkdocs.yml`): `format.md` store format spec (2.1), migration pages, guides; `errors.md` generated from `errors.toml`; index, design rules and API reference generated at build time by `scripts/docs_hooks.py` |
@@ -267,13 +267,13 @@ requires editing many unrelated files, the foundation is wrong: stop and tell th
 - **One Rust integration-test binary per crate.** Integration tests live in
   `crates/<crate>/tests/it/`, each file a module of `tests/it/main.rs`. A new test file
   is a new `mod` line there, never a new `tests/<name>.rs`: every such file is another
-  binary that links HDF5, Polars and kyto again (200 MB or more each). Shared helpers are
+  binary that links HDF5, Polars and cytoplex again (200 MB or more each). Shared helpers are
   modules of the same binary (`support.rs`, `backends.rs`). Filter by module path
-  (`cargo test -p kyto-exec --test it -- pca_parity::`); a test that re-runs its own
+  (`cargo test -p cytoplex-exec --test it -- pca_parity::`); a test that re-runs its own
   binary passes the full path (`store_writer_kill::child_writes_until_killed`). The one
   exception is a test that needs the process to itself (a counting or peak-tracking
   `#[global_allocator]`, or a check of the process's memory): it stays a separate
-  `tests/<name>.rs` (kyto-exec's `cell_block_stream`, `estimate_fixtures`,
+  `tests/<name>.rs` (cytoplex-exec's `cell_block_stream`, `estimate_fixtures`,
   `memory_limit`), and goes into the filter in `.config/nextest.toml`, so the gate's
   nextest run gives it the machine alone, as `cargo test` did (1.7).
 - Snapshot and reference files live next to the tests that own them. Update them
@@ -323,22 +323,22 @@ git working tree changed. Change a command here and CI follows; never copy one i
 ### Run by CI
 
 ```bash
-uv sync --reinstall-package kyto          # dev env, and the extension rebuilt through cargo's incremental build (~2 s when current; never mix in `maturin develop`)
+uv sync --reinstall-package cytoplex          # dev env, and the extension rebuilt through cargo's incremental build (~2 s when current; never mix in `maturin develop`)
 uv run cargo build --workspace --locked   # build all crates (uv run: PyO3 sees .venv python)
 uv run python scripts/rust_tests.py --workspace --locked   # Rust tests: cargo-nextest if installed, then the doctests (else cargo test); proptests with a fixed seed (Linux: libpython on LD_LIBRARY_PATH, see below)
 uv run python scripts/remote_store_tests.py   # tile reader suite on S3 in MinIO: native `minio` on PATH, else docker or podman (prints SKIPPED without any)
 uv run cargo clippy --workspace --all-targets --locked -- -D warnings   # Rust lint
-export RUSTC_WORKSPACE_WRAPPER=clippy-driver CLIPPY_ARGS=-D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__; uv run cargo test -p kyto-gpu --all-targets --all-features --locked && uv run cargo test -p kyto-gpu --doc --all-features --locked   # 9.1: lint the GPU features (wgpu, cuda; off in the workspace build) and run the device probe with them (finds none without a GPU), one build: clippy-driver compiles the tests, as `cargo clippy -- -D warnings` would lint them (1.7)
+export RUSTC_WORKSPACE_WRAPPER=clippy-driver CLIPPY_ARGS=-D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__; uv run cargo test -p cytoplex-gpu --all-targets --all-features --locked && uv run cargo test -p cytoplex-gpu --doc --all-features --locked   # 9.1: lint the GPU features (wgpu, cuda; off in the workspace build) and run the device probe with them (finds none without a GPU), one build: clippy-driver compiles the tests, as `cargo clippy -- -D warnings` would lint them (1.7)
 cargo fmt --all                           # Rust format
 uv run ruff check --fix && uv run ruff format   # Python lint (import sorting on) and format
 uv run pyright                            # Python type check (strict, set in pyproject.toml)
 uv run python scripts/error_registry.py --check   # errors.toml: generated code in sync, no unregistered error (R10)
-uv run python scripts/stubs.py --check    # python/kyto/_kyto.pyi is what the bindings generate (R12; drop --check to regenerate)
+uv run python scripts/stubs.py --check    # python/cytoplex/_cytoplex.pyi is what the bindings generate (R12; drop --check to regenerate)
 uv run python scripts/llms_txt.py --check  # llms.txt and llms-full.txt are what the stubs say (8.6; drop --check to regenerate)
 NO_MKDOCS_2_WARNING=1 uv run mkdocs build --strict   # 10.5: the docs site builds with zero warnings (into target/site, nothing deployed)
 uv run pytest                             # Python tests (API, parity, hypothesis properties with a fixed seed)
 uv run pytest tests/fixtures              # build fixtures (pbmc3k downloads once to .cache/), check digests
-uv run python benchmarks/suite/suite.py --smoke   # 10.3: the benchmark harness runs end to end (500 cells, kyto only, ~15 s)
+uv run python benchmarks/suite/suite.py --smoke   # 10.3: the benchmark harness runs end to end (500 cells, cytoplex only, ~15 s)
 uv run pre-commit install                 # run the hooks on every git commit (once)
 uv run pre-commit run --all-files         # fmt, clippy, ruff, pyright, before every commit
 ```
@@ -382,26 +382,26 @@ uv run --no-project python scripts/agents_commands.py --only "uv sync" "cargo bu
 
 ```bash
 uv run --directory tests python -m fixtures.make_reference   # regenerate scanpy references
-uv run cargo test --release -p kyto-exec --test it -- thread_scaling:: --ignored --nocapture   # 5.2 thread scaling on pbmc3k (timings)
-uv run cargo bench -p kyto-exec --bench kernels   # 5.3 SIMD kernel benches (criterion, timings)
+uv run cargo test --release -p cytoplex-exec --test it -- thread_scaling:: --ignored --nocapture   # 5.2 thread scaling on pbmc3k (timings)
+uv run cargo bench -p cytoplex-exec --bench kernels   # 5.3 SIMD kernel benches (criterion, timings)
 uv run python benchmarks/suite/suite.py   # 10.3 benchmark suite vs scanpy (pbmc3k, 10k; --sizes 50k,100k opt-in): table + baseline check, exit 1 on a regression
-uv run cargo test --release -p kyto-exec --test it -- kernels:: --ignored --nocapture   # 5.3 log1p over every f32 (~2.5 min)
-uv run cargo test -p kyto-gpu --features wgpu -- --ignored   # 9.1: the probe finds Metal (on an Apple GPU; CI's macOS runners have none)
-uv run cargo test -p kyto-exec --features wgpu --test it -- gpu_kernels:: --nocapture   # 9.2: each GPU kernel and normalize_total + log1p on pbmc3k vs the CPU, 1e-6 relative, with a timing (prints SKIPPED without a GPU; `--features cuda` for CUDA)
-uv run cargo test -p kyto-exec --features wgpu --test it -- gpu_matrix:: --nocapture   # 9.8: pca on the GPU vs the CPU (6.5 tolerances) and exact neighbours equal to the CPU, on pbmc3k, with timings (prints SKIPPED without a GPU; `--features cuda` for CUDA)
-KYTO_PROPERTY_SCALE=20 KYTO_PROPERTY_SEED=7 uv run cargo test --workspace   # 10.1 long proptest run: 20x the cases, other seed
-KYTO_PROPERTY_SCALE=20 KYTO_PROPERTY_SEED=7 uv run pytest tests/test_properties.py   # 10.1 long hypothesis run
+uv run cargo test --release -p cytoplex-exec --test it -- kernels:: --ignored --nocapture   # 5.3 log1p over every f32 (~2.5 min)
+uv run cargo test -p cytoplex-gpu --features wgpu -- --ignored   # 9.1: the probe finds Metal (on an Apple GPU; CI's macOS runners have none)
+uv run cargo test -p cytoplex-exec --features wgpu --test it -- gpu_kernels:: --nocapture   # 9.2: each GPU kernel and normalize_total + log1p on pbmc3k vs the CPU, 1e-6 relative, with a timing (prints SKIPPED without a GPU; `--features cuda` for CUDA)
+uv run cargo test -p cytoplex-exec --features wgpu --test it -- gpu_matrix:: --nocapture   # 9.8: pca on the GPU vs the CPU (6.5 tolerances) and exact neighbours equal to the CPU, on pbmc3k, with timings (prints SKIPPED without a GPU; `--features cuda` for CUDA)
+CYTOPLEX_PROPERTY_SCALE=20 CYTOPLEX_PROPERTY_SEED=7 uv run cargo test --workspace   # 10.1 long proptest run: 20x the cases, other seed
+CYTOPLEX_PROPERTY_SCALE=20 CYTOPLEX_PROPERTY_SEED=7 uv run pytest tests/test_properties.py   # 10.1 long hypothesis run
 ```
 
 - **Property tests (10.1):** every proptest takes its configuration from
   `tests/property_cases.rs` (`crate::property_cases::config(cases)`: fixed seed, no
   failure file) and the hypothesis suite is `tests/test_properties.py`; both read
-  `KYTO_PROPERTY_SCALE` (multiplies the cases) and `KYTO_PROPERTY_SEED` (draws other
+  `CYTOPLEX_PROPERTY_SCALE` (multiplies the cases) and `CYTOPLEX_PROPERTY_SEED` (draws other
   cases). A new proptest uses `config`, never `ProptestConfig` directly.
 
 - **Bench:** the suite (10.3, `benchmarks/suite/README.md`) runs 10.8's per-step scripts
   against scanpy (and rapids-singlecell where CUDA exists) plus 5.3's criterion kernel
-  bench, writes a Markdown table and compares kyto's numbers with
+  bench, writes a Markdown table and compares cytoplex's numbers with
   `benchmarks/suite/baseline-<platform>.json` (exit 1 past the thresholds stated there).
   The gate runs only its `--smoke` mode; the full suite runs by hand or with
   `gh workflow run benchmarks.yml`. The darwin-arm64 baseline is provisional until 12.1.

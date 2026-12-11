@@ -1625,6 +1625,136 @@ dependencies = [
 ]
 
 [[package]]
+name = "cytoplex-algo"
+version = "0.1.0"
+dependencies = [
+ "cytoplex-core",
+ "cytoplex-error",
+ "cytoplex-exec",
+ "cytoplex-plan",
+ "cytoplex-store",
+ "libm",
+ "polars",
+ "rayon",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "cytoplex-core"
+version = "0.1.0"
+dependencies = [
+ "cytoplex-error",
+ "polars",
+ "proptest",
+ "recursive",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cytoplex-error"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cytoplex-exec"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "cytoplex-core",
+ "cytoplex-error",
+ "cytoplex-gpu",
+ "cytoplex-plan",
+ "cytoplex-store",
+ "faer",
+ "hdf5-metno",
+ "peak_alloc",
+ "polars",
+ "proptest",
+ "pulp",
+ "rayon",
+ "serde_json",
+ "stats_alloc",
+ "sysinfo",
+ "tempfile",
+ "zarrs",
+]
+
+[[package]]
+name = "cytoplex-gpu"
+version = "0.1.0"
+dependencies = [
+ "cubecl",
+ "cudarc",
+ "cytoplex-error",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
+name = "cytoplex-plan"
+version = "0.1.0"
+dependencies = [
+ "cytoplex-core",
+ "cytoplex-error",
+ "cytoplex-gpu",
+ "cytoplex-store",
+ "jsonschema",
+ "polars",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cytoplex-py"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "cytoplex-algo",
+ "cytoplex-core",
+ "cytoplex-error",
+ "cytoplex-exec",
+ "cytoplex-gpu",
+ "cytoplex-plan",
+ "cytoplex-store",
+ "numpy",
+ "polars",
+ "polars-arrow",
+ "pyo3",
+ "pyo3-stub-gen",
+ "tempfile",
+]
+
+[[package]]
+name = "cytoplex-store"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "cytoplex-core",
+ "cytoplex-error",
+ "flate2",
+ "futures",
+ "hdf5-metno",
+ "object_store",
+ "peak_alloc",
+ "polars",
+ "proptest",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tokio",
+ "url",
+ "zarrs",
+ "zstd-safe",
+]
+
+[[package]]
 name = "darling"
 version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3400,136 +3530,6 @@ name = "khronos_api"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
-
-[[package]]
-name = "kyto-algo"
-version = "0.1.0"
-dependencies = [
- "kyto-core",
- "kyto-error",
- "kyto-exec",
- "kyto-plan",
- "kyto-store",
- "libm",
- "polars",
- "rayon",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "kyto-core"
-version = "0.1.0"
-dependencies = [
- "kyto-error",
- "polars",
- "proptest",
- "recursive",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "kyto-error"
-version = "0.1.0"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "kyto-exec"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "faer",
- "hdf5-metno",
- "kyto-core",
- "kyto-error",
- "kyto-gpu",
- "kyto-plan",
- "kyto-store",
- "peak_alloc",
- "polars",
- "proptest",
- "pulp",
- "rayon",
- "serde_json",
- "stats_alloc",
- "sysinfo",
- "tempfile",
- "zarrs",
-]
-
-[[package]]
-name = "kyto-gpu"
-version = "0.1.0"
-dependencies = [
- "cubecl",
- "cudarc",
- "kyto-error",
- "pollster",
- "wgpu",
-]
-
-[[package]]
-name = "kyto-plan"
-version = "0.1.0"
-dependencies = [
- "jsonschema",
- "kyto-core",
- "kyto-error",
- "kyto-gpu",
- "kyto-store",
- "polars",
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "kyto-py"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "kyto-algo",
- "kyto-core",
- "kyto-error",
- "kyto-exec",
- "kyto-gpu",
- "kyto-plan",
- "kyto-store",
- "numpy",
- "polars",
- "polars-arrow",
- "pyo3",
- "pyo3-stub-gen",
- "tempfile",
-]
-
-[[package]]
-name = "kyto-store"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "flate2",
- "futures",
- "hdf5-metno",
- "kyto-core",
- "kyto-error",
- "object_store",
- "peak_alloc",
- "polars",
- "proptest",
- "rayon",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "tokio",
- "url",
- "zarrs",
- "zstd-safe",
-]
 
 [[package]]
 name = "lalrpop-util"
