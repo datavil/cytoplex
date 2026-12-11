@@ -116,7 +116,8 @@ jobs:
           - { os: windows-2025, target: x64 }
           - { os: windows-11-arm, target: aarch64 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The Intel macOS runner needs more than 30 minutes for a release build.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
       - uses: PyO3/maturin-action@v1
@@ -134,8 +135,9 @@ jobs:
           # NumPy and SciPy publish no Windows ARM64 wheels for 3.10: the newest there.
           SMOKE_PYTHON: ${{ (runner.os == 'Windows' && matrix.target == 'aarch64') && '3.13' || '3.10' }}
         run: |
-          uv venv --python "$SMOKE_PYTHON" "$RUNNER_TEMP/wheel-env"
-          uv pip install --python "$RUNNER_TEMP/wheel-env" dist/*.whl
+          # --no-config: the repo's [tool.uv] overrides (dev env only) must not apply.
+          uv venv --no-config --python "$SMOKE_PYTHON" "$RUNNER_TEMP/wheel-env"
+          uv pip install --no-config --python "$RUNNER_TEMP/wheel-env" dist/*.whl
           cd "$RUNNER_TEMP"
           uv run --no-project --python "$RUNNER_TEMP/wheel-env" python -I "$GITHUB_WORKSPACE/scripts/wheel_smoke.py"
       - uses: actions/upload-artifact@v7
