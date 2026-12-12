@@ -11,8 +11,9 @@
 //! layer, named as the layer summed, holds the sums (`sum`: the layer's dtype; `mean`:
 //! `float32`); when `by` is one column and the plan has the cell embedding
 //! `<by>_centroids` (what `metacells(into=by)` writes), it is carried over, one row per
-//! group. The gene axis
-//! and table stay. The cell count is an upper bound: the input's cells, or fewer when a
+//! group. The gene axis and table stay, without the stored derived gene columns (those
+//! with lineage: statistics over the cells the groups replace), as a sink drops the
+//! columns whose inputs changed. The cell count is an upper bound: the input's cells, or fewer when a
 //! column of `by` is the label of a `metacells` step below (`n_metacells` labels). Nodes built on it
 //! resolve names against that schema (R6) and keep the genes removed below (R9).
 //! [`Plan::rebase`] replays the steps above the aggregate onto the store the
@@ -141,18 +142,14 @@ impl Aggregate {
     }
 
     /// What the aggregation reads of its input: the layer, the columns `by`, the
-    /// centroids and every gene table column (the aggregated atlas keeps the gene
-    /// table).
+    /// centroids and the gene table columns the aggregated atlas keeps
+    /// ([`kept_gene_columns`]).
     pub fn reads(&self) -> Vec<Member> {
         let mut reads = vec![Member::Layer(self.layer.clone())];
         reads.extend(self.by.iter().cloned().map(Member::CellColumn));
         reads.extend(self.centroids.iter().cloned().map(Member::Embedding));
         reads.extend(
-            self.input
-                .schema()
-                .genes
-                .columns
-                .iter()
+            kept_gene_columns(self.input.schema())
                 .map(|column| Member::GeneColumn(column.name.clone())),
         );
         reads
@@ -393,6 +390,17 @@ fn groups_by(dtype: &ColumnDtype) -> bool {
     )
 }
 
+/// The gene columns an aggregation of an atlas of `schema` keeps: all but the stored
+/// derived ones (with lineage), whose values are over the cells the groups replace. A
+/// column the plan itself computes has no lineage and stays, as after a cell filter.
+fn kept_gene_columns(schema: &AtlasSchema) -> impl Iterator<Item = &ColumnSchema> {
+    schema
+        .genes
+        .columns
+        .iter()
+        .filter(|column| column.lineage.is_none())
+}
+
 /// The schema the aggregation of `input` by `by` writes, sizes as upper bounds.
 fn aggregated_schema(
     input: &Plan,
@@ -433,7 +441,9 @@ fn aggregated_schema(
         n_genes,
         tiling: schema.tiling,
         cells: TableSchema { columns: cells },
-        genes: schema.genes.clone(),
+        genes: TableSchema {
+            columns: kept_gene_columns(schema).cloned().collect(),
+        },
         layers: vec![LayerSchema {
             name: layer.to_owned(),
             dtype: how.output_dtype(stored.0),

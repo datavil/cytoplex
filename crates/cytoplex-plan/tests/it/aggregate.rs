@@ -13,7 +13,8 @@ use std::sync::Arc;
 use cytoplex_core::{Axis, BinaryOp, CellExpr, ColumnDtype, GeneIds, LayerDtype, Literal};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    AggregateHow, Metacells, Metric, NeighborSearch, Neighbors, PhysicalOptions, Plan, SparseMember,
+    AggregateHow, Member, Metacells, Metric, NeighborSearch, Neighbors, PhysicalOptions, Plan,
+    SparseMember,
 };
 
 const SCHEMA: &str = r#"{
@@ -375,4 +376,30 @@ fn peek_is_refused_and_the_estimate_adds_the_input_run() {
         input.staged_estimate(options),
         input.physical(options).estimate()
     );
+}
+
+#[test]
+fn stored_derived_gene_columns_are_dropped() {
+    let mut schema: cytoplex_core::AtlasSchema = serde_json::from_str(SCHEMA).unwrap();
+    let mut derived = cytoplex_core::ColumnSchema::new("n_detected", ColumnDtype::Int64);
+    derived.lineage = Some(cytoplex_core::Lineage {
+        layer: "counts".to_owned(),
+        node: "n1".to_owned(),
+    });
+    schema.genes.columns.push(derived);
+    let gene_ids = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    let plan = Plan::scan("cells.cpx", schema, gene_ids)
+        .aggregate("sample", Some("counts"), AggregateHow::Sum)
+        .unwrap();
+    let names: Vec<&str> = plan
+        .schema()
+        .genes
+        .columns
+        .iter()
+        .map(|column| column.name.as_str())
+        .collect();
+    assert_eq!(names, ["gene_id", "symbol"]);
+    // The aggregation does not read it from its input either.
+    let reads = plan.root().aggregated().unwrap().reads();
+    assert!(!reads.contains(&Member::GeneColumn("n_detected".to_owned())));
 }

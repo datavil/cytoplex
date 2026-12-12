@@ -1536,7 +1536,10 @@ impl Atlas {
     /// ``cell_id`` (the group name), each column of ``by`` and ``n_cells`` (the cells
     /// in the group: drop small groups with ``filter(cell_column("n_cells") >= 10)``);
     /// its one layer, named ``layer``, holds the sums (sparse); its gene table is this
-    /// plan's. When ``by`` is one column and the plan has the cell embedding ``by +
+    /// plan's, without the stored columns computed from the cells (those ``with_genes``
+    /// derived from one layer before a ``collect()`` or sink), which the groups make
+    /// stale; a gene column this plan itself computes stays as computed, as after a cell
+    /// filter. When ``by`` is one column and the plan has the cell embedding ``by +
     /// "_centroids"`` (what ``metacells(into=by)`` writes) it is carried over, one row
     /// per group, and ``neighbors`` searches it by default. Every later step
     /// (``neighbors``, ``leiden``, ``rank_genes_groups``, ``deseq2``, the sinks) runs

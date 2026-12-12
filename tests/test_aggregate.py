@@ -356,3 +356,44 @@ def test_rank_genes_groups_runs_on_groups(pbmc3k: Path) -> None:
         "leiden", layer="log1p", method="t-test"
     ).collect()
     assert frame.height > 0
+
+
+def test_gene_columns_computed_over_the_cells_are_dropped(small: Path) -> None:
+    # Issue #5: a stored column computed from the cells the groups replace was read
+    # with its old values, or made the next terminal fail.
+    from cytoplex import gene_column, qc
+
+    atlas = (
+        _cytoplex.scan(small)
+        .with_default_layer("counts")
+        .with_genes(n_detected=qc.cells_detected(), kept=gene_column("gene_id"))
+        .collect()
+        .with_default_layer("counts")
+    )
+    for before in (atlas, atlas.filter(qc.total_counts() > 1)):
+        groups = before.aggregate("sample")
+        expected = ["gene_id", "kept"]
+        columns = groups.schema()["genes"]["columns"]
+        assert [column["name"] for column in columns] == expected
+        assert groups.genes.to_polars().columns == expected
+        assert groups.collect().genes.to_polars().columns == expected
+        with pytest.raises(ResolutionError, match="CP-E210"):
+            groups.resolve(gene_column("n_detected"))
+        # Computed again after the step, it is over the groups.
+        detected = groups.with_genes(n_detected=qc.cells_detected())
+        assert detected.collect().genes.to_polars()["n_detected"].max() == 2
+
+
+def test_a_gene_column_the_plan_computes_before_it_stays(small: Path) -> None:
+    from cytoplex import gene_column, qc
+
+    groups = (
+        _cytoplex.scan(small)
+        .with_default_layer("counts")
+        .with_genes(n_detected=qc.cells_detected())
+        .aggregate("sample")
+    )
+    values = [3, 3, 3]
+    assert groups.pull(gene_column("n_detected")).to_list() == values
+    written = groups.collect()
+    assert written.genes.to_polars()["n_detected"].to_list() == values
