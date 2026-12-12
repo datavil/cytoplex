@@ -326,15 +326,7 @@ impl Harmony {
                         *p = (-u.ln()) / (distance + 1e-10);
                     }
                 });
-            let max_prob = max_ignoring_nan(&prob);
-            for &cell in &chosen {
-                prob[cell] = max_prob;
-            }
-            let mut best = index_min(&prob);
-            while chosen.contains(&best) {
-                prob[best] = max_ignoring_nan(&prob);
-                best = index_min(&prob);
-            }
+            let best = index_min_unchosen(&prob, &chosen);
             chosen.insert(best);
             y[i * d..(i + 1) * d].copy_from_slice(&x[best * d..(best + 1) * d]);
         }
@@ -1149,27 +1141,20 @@ fn add_to(sum: &mut [f32], values: &[f32]) {
     }
 }
 
-/// The largest value, NaN skipped (negative infinity if all are NaN).
-fn max_ignoring_nan(values: &[f32]) -> f32 {
-    values.iter().fold(
-        f32::NEG_INFINITY,
-        |max, &value| {
-            if value > max { value } else { max }
-        },
-    )
-}
-
-/// The position of the first smallest value (0 if every value is NaN).
-fn index_min(values: &[f32]) -> usize {
-    let mut best = 0;
+/// The position of the first smallest value not in `chosen` (the first position not in
+/// `chosen` if all their values are NaN or infinite; 0 if every position is chosen).
+fn index_min_unchosen(values: &[f32], chosen: &BTreeSet<usize>) -> usize {
+    let mut best = None;
     let mut min = f32::INFINITY;
     for (position, &value) in values.iter().enumerate() {
-        if value < min {
-            min = value;
-            best = position;
+        if (value < min || best.is_none()) && !chosen.contains(&position) {
+            if value < min {
+                min = value;
+            }
+            best = Some(position);
         }
     }
-    best
+    best.unwrap_or(0)
 }
 
 fn invalid(parameter: &str, value: &str, problem: &str, accepted: &str) -> CytoplexError {
@@ -1279,6 +1264,50 @@ mod tests {
         let labels = vec!["a".to_owned(); values.len() / 10];
         let result = harmony(&values, 10, &labels, &params(), &RunControl::new()).unwrap();
         assert_eq!(result.corrected(), &values[..]);
+    }
+
+    #[test]
+    fn as_many_clusters_as_cells_finish() {
+        // The seeding's last free cell often holds the largest value too: the draw must
+        // still find it (it looped forever, issue #6). On a thread, so that a loop fails
+        // the test instead of hanging it.
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for n in 2..=12_usize {
+                for seed in 0..6_u32 {
+                    let mut rng = Mt19937::new(seed);
+                    let values: Vec<f32> = (0..n * 3).map(|_| rng.uniform_f32() - 0.5).collect();
+                    let labels: Vec<String> = (0..n).map(|cell| (cell % 3).to_string()).collect();
+                    let mut params = params();
+                    params.n_clusters = Some(n as u64);
+                    params.seed = u64::from(seed);
+                    let result = harmony(&values, 3, &labels, &params, &RunControl::new());
+                    let corrected = result.map(|result| result.corrected().to_vec());
+                    done.send((n, seed, corrected)).unwrap();
+                }
+            }
+        });
+        for _ in 0..11 * 6 {
+            let (n, seed, corrected) = finished
+                .recv_timeout(std::time::Duration::from_secs(60))
+                .expect("the seeding finishes");
+            let corrected = corrected.unwrap();
+            assert_eq!(corrected.len(), n * 3);
+            assert!(
+                corrected.iter().all(|value| value.is_finite()),
+                "{n} cells, seed {seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_smallest_value_is_taken_from_the_free_cells() {
+        let chosen = BTreeSet::from([0, 2]);
+        assert_eq!(index_min_unchosen(&[0.1, 3.0, 0.2, 2.0, 2.0], &chosen), 3);
+        // The one free cell holds the largest value, or no comparable one.
+        for last in [5.0, f32::INFINITY, f32::NAN] {
+            assert_eq!(index_min_unchosen(&[5.0, last, 5.0], &chosen), 1);
+        }
     }
 
     #[test]
