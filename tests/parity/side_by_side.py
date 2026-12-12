@@ -1,0 +1,491 @@
+"""Run one step on scanpy and cytoplex at once and compare the results.
+
+What it does: :class:`SideBySide` holds one dataset as an AnnData and as an atlas; each
+step method runs scanpy's function on the first and cytoplex's on the second with the
+same parameters, then asserts that they agree within ``tolerances.toml`` (cell and gene
+IDs in order, the matrix after the step, the columns it adds). Steps chain in any
+order, so a workflow is a list of calls and each of its steps is checked.
+
+How the steps that are free to differ are compared:
+
+- ``pca``: subspace angle and explained variance (the trailing components of a flat
+  spectrum rotate), and the leading components one by one;
+- ``neighbors``: on scanpy's embedding, so every row's neighbours must be equal;
+- ``leiden``: partition quality and agreement (ARI) over seeds.
+
+What it does not: compare UMAP or Scrublet (the Rust parity tests do), or say which
+side is right when they differ.
+
+The calls of ``tolerance`` are here and not in the test files because
+``tests/test_parity_suite.py`` asks the table to name every test file that calls it.
+"""
+
+# scanpy, pandas, scipy and scikit-learn ship without complete type information;
+# strict pyright cannot see their types, so the unknown-type checks are relaxed in
+# this file only.
+# pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
+# pyright: reportUnknownVariableType=false, reportUnknownArgumentType=false
+
+from itertools import product
+from pathlib import Path
+from typing import Literal
+
+import numpy as np
+import polars
+import scanpy as sc
+from anndata import AnnData
+from cytoplex import _cytoplex, cell_column, gene_column, qc
+from fixtures.make_reference import (
+    _rb_quality,  # pyright: ignore[reportPrivateUsage]
+)
+from numpy.typing import NDArray
+from scipy.linalg import subspace_angles
+from scipy.sparse import csr_matrix, issparse
+
+from parity import tolerance
+from parity.matrices import MatrixName, make_matrix, paired
+
+HvgFlavor = Literal["seurat", "cell_ranger", "seurat_v3"]
+TestMethod = Literal["t-test", "wilcoxon"]
+
+#: The columns `highly_variable_genes` writes on both sides, per flavor.
+_HVG_COLUMNS: dict[HvgFlavor, tuple[str, ...]] = {
+    "seurat": ("means", "dispersions", "dispersions_norm"),
+    "cell_ranger": ("means", "dispersions", "dispersions_norm"),
+    "seurat_v3": ("means", "variances", "variances_norm"),
+}
+
+
+def to_dense(matrix: object) -> NDArray[np.float64]:
+    """A sparse or dense matrix as a dense ``float64`` array."""
+    if issparse(matrix):
+        matrix = matrix.toarray()  # pyright: ignore[reportAttributeAccessIssue]
+    return np.asarray(matrix, dtype=np.float64)
+
+
+def column(frame: polars.DataFrame, name: str) -> NDArray[np.float64]:
+    """A numeric or boolean column as ``float64``, null as NaN."""
+    return frame[name].cast(polars.Float64).fill_null(float("nan")).to_numpy()
+
+
+def assert_close(
+    actual: object, expected: object, *, relative: float = 0.0, absolute: float = 0.0
+) -> None:
+    """Assert equal shapes, NaN positions and infinities, and values within the sum of
+    both tolerances."""
+    np.testing.assert_allclose(
+        np.asarray(actual, dtype=np.float64),
+        np.asarray(expected, dtype=np.float64),
+        rtol=relative,
+        atol=absolute,
+    )
+
+
+class SideBySide:
+    """One dataset in scanpy (``adata``) and in cytoplex (``atlas``).
+
+    ``adata.X`` and the atlas's default layer are always the same matrix; a step that
+    makes a new matrix moves both to it. ``counts`` stays available on the two sides
+    (``adata.layers["counts"]``, layer ``counts``).
+    """
+
+    def __init__(self, adata: AnnData, atlas: _cytoplex.Atlas) -> None:
+        self.adata = adata.copy()
+        self.adata.layers["counts"] = csr_matrix(self.adata.X, copy=True)  # pyright: ignore[reportCallIssue, reportArgumentType]
+        self.atlas = atlas
+        self.layer = "counts"
+        self._layers_made = 0
+
+    @classmethod
+    def of(cls, name: MatrixName, directory: Path) -> "SideBySide":
+        """Both sides of the matrix ``name`` (:mod:`parity.matrices`)."""
+        adata = make_matrix(name)
+        return cls(adata, paired(adata, directory / name))
+
+    def copy(self) -> "SideBySide":
+        """An independent copy, to branch a workflow."""
+        other = SideBySide.__new__(SideBySide)
+        other.__dict__.update(self.__dict__)
+        other.adata = self.adata.copy()
+        return other
+
+    def _new_layer(self, step: str) -> str:
+        self._layers_made += 1
+        return f"{step}_{self._layers_made}"
+
+    def _move_to(self, atlas: _cytoplex.Atlas, layer: str) -> None:
+        self.atlas = atlas.with_default_layer(layer)
+        self.layer = layer
+
+    def matrix(self) -> NDArray[np.float64]:
+        """cytoplex's current matrix, dense."""
+        return to_dense(self.atlas.layer(self.layer).to_scipy())
+
+    def check_matrix(self, *, relative: float = 0.0, absolute: float = 0.0) -> None:
+        """Assert the same cells, the same genes and the same matrix."""
+        assert self.atlas.cell_ids().to_list() == list(self.adata.obs_names)
+        assert self.atlas.gene_ids().to_list() == list(self.adata.var_names)
+        assert_close(
+            self.matrix(), to_dense(self.adata.X), relative=relative, absolute=absolute
+        )
+
+    # Quality control and filters.
+
+    def check_quality_control(self, gene_set: str, top: tuple[int, ...]) -> None:
+        """Compare ``calculate_qc_metrics`` of the current matrix, with the boolean
+        gene column ``gene_set`` and the ``top`` most expressed genes."""
+        metrics = sc.pp.calculate_qc_metrics(
+            self.adata,
+            qc_vars=[gene_set],
+            percent_top=list(top),
+            log1p=True,
+            inplace=False,
+        )
+        assert metrics is not None
+        cells, genes = metrics
+        flag = gene_column(gene_set)
+        obs = self.atlas.with_cells(
+            total=qc.total_counts(),
+            detected=qc.genes_detected(),
+            in_set=qc.total_counts_in(flag),
+            percent=qc.percent_counts_in(flag),
+            log_total=qc.total_counts().log1p(),
+            **{f"top_{n}": qc.percent_counts_in_top_genes(n) for n in top},
+        ).cells.to_polars()
+        values = tolerance("qc.values")
+        for name, reference in {
+            "total": "total_counts",
+            "detected": "n_genes_by_counts",
+            "in_set": f"total_counts_{gene_set}",
+            "percent": f"pct_counts_{gene_set}",
+            "log_total": "log1p_total_counts",
+        }.items():
+            assert_close(column(obs, name), cells[reference], relative=values)
+        for n in top:
+            assert_close(
+                column(obs, f"top_{n}"),
+                cells[f"pct_counts_in_top_{n}_genes"],
+                relative=tolerance("qc.top_genes"),
+            )
+        var = self.atlas.with_genes(
+            total=qc.gene_total_counts(),
+            mean=qc.gene_mean_counts(),
+            detected=qc.cells_detected(),
+            dropout=qc.percent_dropout(),
+        ).genes.to_polars()
+        for name, reference in {
+            "total": "total_counts",
+            "mean": "mean_counts",
+            "detected": "n_cells_by_counts",
+            "dropout": "pct_dropout_by_counts",
+        }.items():
+            assert_close(column(var, name), genes[reference], relative=values)
+
+    def filter_cells(
+        self, *, min_counts: float | None = None, min_genes: int | None = None
+    ) -> None:
+        """``sc.pp.filter_cells`` with the one limit that is given."""
+        if min_counts is not None:
+            sc.pp.filter_cells(self.adata, min_counts=min_counts)  # pyright: ignore[reportArgumentType]
+            self.atlas = self.atlas.filter(qc.total_counts() >= min_counts)
+        if min_genes is not None:
+            sc.pp.filter_cells(self.adata, min_genes=min_genes)
+            self.atlas = self.atlas.filter(qc.genes_detected() >= min_genes)
+
+    def filter_genes(
+        self, *, min_counts: float | None = None, min_cells: int | None = None
+    ) -> None:
+        """``sc.pp.filter_genes`` with the one limit that is given."""
+        if min_counts is not None:
+            sc.pp.filter_genes(self.adata, min_counts=min_counts)  # pyright: ignore[reportArgumentType]
+            self.atlas = self.atlas.filter(qc.gene_total_counts() >= min_counts)
+        if min_cells is not None:
+            sc.pp.filter_genes(self.adata, min_cells=min_cells)
+            self.atlas = self.atlas.filter(qc.cells_detected() >= min_cells)
+
+    def keep_cells(self, name: str, value: str) -> None:
+        """Keep the cells whose column ``name`` is ``value``."""
+        self.adata = self.adata[self.adata.obs[name] == value].copy()
+        self.atlas = self.atlas.filter(cell_column(name) == value)
+
+    def keep_highly_variable(self) -> None:
+        """Keep the genes flagged by the last :meth:`highly_variable_genes`."""
+        self.adata = self.adata[:, self.adata.var["highly_variable"]].copy()
+        self.atlas = self.atlas.filter(gene_column("highly_variable"))
+
+    # Steps that make a matrix.
+
+    def normalize_total(self, target_sum: float | None) -> None:
+        """``sc.pp.normalize_total``; a matrix of integers becomes ``float32``."""
+        self.adata.X = self.adata.X.astype(np.float32)  # pyright: ignore[reportOptionalMemberAccess, reportAttributeAccessIssue]
+        sc.pp.normalize_total(self.adata, target_sum=target_sum)
+        into = self._new_layer("normalized")
+        self._move_to(
+            self.atlas.normalize_total(target_sum, layer=self.layer, into=into), into
+        )
+        self.check_matrix(relative=tolerance("normalize_log1p.values"))
+
+    def log1p(self) -> None:
+        """``sc.pp.log1p``."""
+        self.adata.uns.pop("log1p", None)
+        sc.pp.log1p(self.adata)
+        into = self._new_layer("log1p")
+        self._move_to(self.atlas.log1p(layer=self.layer, into=into), into)
+        self.check_matrix(relative=tolerance("normalize_log1p.values"))
+
+    def scale(self, *, zero_center: bool = True, max_value: float | None = 10) -> None:
+        """``sc.pp.scale``."""
+        sc.pp.scale(self.adata, zero_center=zero_center, max_value=max_value)
+        into = self._new_layer("scaled")
+        self._move_to(
+            self.atlas.scale(
+                layer=self.layer,
+                into=into,
+                zero_center=zero_center,
+                max_value=max_value,
+            ),
+            into,
+        )
+        self.check_matrix(absolute=tolerance("scale.values"))
+
+    # Genes.
+
+    def highly_variable_genes(
+        self,
+        flavor: HvgFlavor,
+        n_top_genes: int | None,
+        batch_key: str | None = None,
+        *,
+        layer: str | None = None,
+    ) -> None:
+        """``sc.pp.highly_variable_genes`` on the current matrix, or on ``counts``."""
+        reference = sc.pp.highly_variable_genes(
+            self.adata,
+            layer=layer,
+            flavor=flavor,
+            n_top_genes=n_top_genes,
+            batch_key=batch_key,
+            inplace=False,
+        )
+        assert reference is not None
+        # Without `n_top_genes`, scanpy returns the batched table sorted by gene ID.
+        reference = reference.loc[self.adata.var_names]
+        self.adata.var["highly_variable"] = reference["highly_variable"].to_numpy()
+        self.atlas = self.atlas.highly_variable_genes(
+            layer=layer or self.layer,
+            flavor=flavor,
+            n_top_genes=n_top_genes,
+            batch_key=batch_key,
+        )
+        genes = self.atlas.genes.to_polars()
+        exact = ["highly_variable"]
+        if batch_key is not None:
+            exact.append("highly_variable_nbatches")
+        for name in exact:
+            assert_close(column(genes, name), reference[name])
+        statistics = tolerance("hvg.statistics")
+        for name in _HVG_COLUMNS[flavor]:
+            assert_close(
+                column(genes, name),
+                reference[name],
+                relative=statistics,
+                absolute=statistics if name.endswith("_norm") else 0.0,
+            )
+
+    # Embedding, graph, clusters.
+
+    def pca(self, n_components: int, *, n_leading: int = 2) -> None:
+        """``sc.pp.pca`` of every gene of the current matrix; both sides continue from
+        scanpy's embedding."""
+        sc.pp.pca(self.adata, n_comps=n_components, mask_var=None)
+        result = self.atlas.pca(
+            layer=self.layer, into="own_pca", n_components=n_components, seed=0
+        )
+        embedding = to_dense(result.embedding("own_pca").to_numpy())
+        loadings = to_dense(result.embedding("own_pca_loadings").to_numpy())
+        expected = to_dense(self.adata.obsm["X_pca"])
+        axes = to_dense(self.adata.varm["PCs"])
+        for columns, limit in (
+            (n_leading, tolerance("pca.leading_angle")),
+            (n_components, tolerance("pca.all_angle")),
+        ):
+            angle = subspace_angles(loadings[:, :columns], axes[:, :columns]).max()
+            assert angle <= limit, f"first {columns} components: {angle} rad"
+        assert_close(
+            embedding.var(axis=0, ddof=1),
+            self.adata.uns["pca"]["variance"],
+            relative=tolerance("pca.variance"),
+        )
+        assert_close(
+            loadings[:, :n_leading],
+            axes[:, :n_leading],
+            absolute=tolerance("pca.loadings"),
+        )
+        scale = np.abs(expected[:, :n_leading]).max()
+        assert_close(
+            embedding[:, :n_leading] / scale,
+            expected[:, :n_leading] / scale,
+            absolute=tolerance("pca.embedding"),
+        )
+        self.atlas = self.atlas.with_embedding(
+            "X_pca", np.asarray(self.adata.obsm["X_pca"], dtype=np.float32)
+        )
+
+    def neighbors(
+        self,
+        n_neighbors: int,
+        metric: Literal["euclidean", "cosine"] = "euclidean",
+        n_components: int | None = None,
+    ) -> None:
+        """``sc.pp.neighbors`` on ``X_pca``: the same neighbours in every row, and the
+        connectivities."""
+        sc.pp.neighbors(
+            self.adata,
+            n_neighbors=n_neighbors,
+            metric=metric,
+            use_rep="X_pca",
+            n_pcs=n_components,
+        )
+        self.atlas = self.atlas.neighbors(
+            "X_pca",
+            n_neighbors=n_neighbors,
+            metric=metric,
+            n_components=n_components,
+        )
+        distances = self.atlas.graph("distances").to_scipy().tocsr()
+        reference = csr_matrix(self.adata.obsp["distances"])
+        for row in range(reference.shape[0]):
+            own = distances.indices[distances.indptr[row] : distances.indptr[row + 1]]
+            other = reference.indices[reference.indptr[row] : reference.indptr[row + 1]]
+            assert set(own.tolist()) == set(other.tolist()), f"cell {row}"
+        assert_close(
+            to_dense(self.atlas.graph("connectivities").to_scipy()),
+            to_dense(self.adata.obsp["connectivities"]),
+            absolute=tolerance("connectivities.search_weights"),
+        )
+
+    def leiden(self, resolution: float, n_seeds: int = 3) -> None:
+        """``sc.tl.leiden``: the worst quality of cytoplex's partitions against the
+        best of scanpy's, and the mean ARI over pairs of seeds."""
+        from sklearn.metrics import adjusted_rand_score
+
+        graph = csr_matrix(self.adata.obsp["connectivities"])
+        reference: list[NDArray[np.int64]] = []
+        labels: list[NDArray[np.int64]] = []
+        for seed in range(n_seeds):
+            sc.tl.leiden(
+                self.adata,
+                resolution=resolution,
+                random_state=seed,
+                flavor="leidenalg",
+                key_added="clusters",
+            )
+            reference.append(self.adata.obs["clusters"].astype(int).to_numpy())
+            cells = self.atlas.leiden(
+                resolution=resolution, seed=seed, into="clusters"
+            ).cells.to_polars()
+            labels.append(
+                cells["clusters"].cast(polars.String).cast(polars.Int64).to_numpy()
+            )
+        best = max(_rb_quality(graph, member, resolution) for member in reference)
+        worst = min(_rb_quality(graph, member, resolution) for member in labels)
+        assert best - worst <= tolerance("cluster.quality_slack")
+        agreement = np.mean(
+            [adjusted_rand_score(a, b) for a, b in product(reference, labels)]
+        )
+        assert agreement >= tolerance("cluster.leiden_ari")
+
+    # Groups.
+
+    def rank_genes_groups(
+        self,
+        groupby: str,
+        method: TestMethod,
+        *,
+        reference: str = "rest",
+        groups: list[str] | None = None,
+        tie_correct: bool = False,
+    ) -> None:
+        """``sc.tl.rank_genes_groups`` of every gene, joined by group and gene (tied
+        scores may come in another order).
+
+        scanpy ranks cytoplex's matrix, which the step that made it compared with
+        scanpy's: a log fold change of scaled values magnifies the rounding of the two
+        (``float64`` there, ``float32`` here)."""
+        adata = self.adata.copy()
+        adata.X = self.matrix().astype(np.float32)
+        adata.uns.pop("log1p", None)
+        sc.tl.rank_genes_groups(
+            adata,
+            groupby,
+            method=method,
+            reference=reference,
+            groups=groups or "all",
+            n_genes=adata.n_vars,
+            tie_correct=tie_correct,
+            use_raw=False,
+        )
+        frames = [
+            polars.from_pandas(sc.get.rank_genes_groups_df(adata, group))
+            .with_columns(group=polars.lit(group))
+            .rename({"names": "gene_id"})
+            for group in adata.uns["rank_genes_groups"]["names"].dtype.names
+        ]
+        expected = polars.concat(frames)
+        result = self.atlas.rank_genes_groups(
+            groupby,
+            layer=self.layer,
+            method=method,
+            reference=None if reference == "rest" else reference,
+            groups=groups,
+            tie_correct=tie_correct,
+        ).collect()
+        assert (
+            result["group"].unique(maintain_order=True).to_list()
+            == expected["group"].unique(maintain_order=True).to_list()
+        )
+        assert result.height == expected.height
+        joined = expected.join(
+            result.with_columns(polars.col("group", "gene_id").cast(polars.String)),
+            on=["group", "gene_id"],
+            how="inner",
+        )
+        assert joined.height == expected.height
+        values = tolerance("rank_genes.values")
+        for own, other in (
+            ("statistic", "scores"),
+            ("log_fold_change", "logfoldchanges"),
+        ):
+            # scanpy stores these two as float32; relative to max(|reference|, 1).
+            wanted = column(joined, other)
+            unit = np.where(np.isfinite(wanted), np.maximum(np.abs(wanted), 1.0), 1.0)
+            actual = column(joined, own).astype(np.float32)
+            assert_close(actual / unit, wanted / unit, absolute=values)
+        for own, other in (
+            ("p_value", "pvals"),
+            ("adjusted_p_value", "pvals_adj"),
+        ):
+            assert_close(
+                column(joined, own),
+                column(joined, other),
+                relative=values,
+                absolute=1e-300,
+            )
+
+    def aggregate(self, by: list[str], how: Literal["sum", "mean"]) -> None:
+        """``sc.get.aggregate``; both sides continue with the groups as cells."""
+        result = sc.get.aggregate(self.adata, by, how)
+        atlas = self.atlas.aggregate(by, layer=self.layer, how=how)
+        cells = atlas.cells.to_polars()
+        for name in by:
+            assert cells[name].cast(polars.String).to_list() == list(
+                result.obs[name].astype(str)
+            )
+        actual = to_dense(atlas.layer(self.layer).to_scipy())
+        expected = to_dense(result.layers[how])
+        assert_close(actual, expected, relative=tolerance("aggregate.mean"))
+        result.X = expected.astype(np.float32)
+        result.obs_names = atlas.cell_ids().to_list()
+        del result.layers[how]
+        self.adata = result
+        self._move_to(atlas, self.layer)
