@@ -107,6 +107,32 @@ decision recorded in the plan.
   cytoplex's approach and the results still differ, ask the user, or start another agent to
   argue it out, before deciding. Record the outcome in [deviations.md](deviations.md).
 
+## Bugs: open an issue, then resolve it (decided by the user, Dec 12, 2026)
+
+Bugs found outside the task that introduced them are tracked as issues on
+[datavil/cytoplex](https://github.com/datavil/cytoplex/issues), not as plan tasks.
+(A bug that a task's own bug hunt finds is still fixed inside that task, golden rule 6.)
+
+1. **Hunt.** A bug-hunter session looks for bugs and reports to the maestro. It edits no
+   source, opens no issues and commits nothing.
+2. **Confirm.** The maestro reproduces every reported bug itself on current `main`. What
+   it cannot reproduce gets no issue. A known row in [deviations.md](deviations.md) is not
+   a bug.
+3. **Open an issue** per confirmed bug, after searching the existing ones
+   (`gh issue list --state all --search ...`). Label it `bug`. The body has the
+   reproduction, expected and actual behaviour, the `file:line` of the cause if known, the
+   commit it was seen on, and its size (small or big). The repository is public: no
+   private data, local paths or machine details. A security problem goes to the user
+   first, not into a public issue.
+4. **Resolve.** All small bugs (a local fix, no design choice) go to one session
+   together; each big bug gets a session of its own. "Orchestration" above applies: own
+   worktree and branch, at most 3-4 sessions at once, never two on the same files. A fix
+   that needs a design decision waits for the user's answer, asked in the issue's terms.
+5. **Land.** One issue = one commit on `main`, with a regression test that fails without
+   the fix. The message starts with the issue number and closes it: `[#12] short summary`,
+   and `Fixes #12` in the body. The gate and the push rule are the same as for a task.
+   After the push, check that the issue closed.
+
 ## Parity with scanpy (and when not to copy it)
 
 The default is **parity with scanpy and anndata**: same results on the fixtures,
