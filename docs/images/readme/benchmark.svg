@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -18 760 152" width="760" height="152" role="img" aria-label="100,000 cells, 10 threads. Time: cytoplex 11.3 s, scanpy 52.7 s. Peak memory: cytoplex 2.4 GB, scanpy 6.8 GB." font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect y="-18" width="760" height="152" rx="12" fill="#102a30"/>
+<text x="32" y="28" font-size="13" fill="#a9c4c4">Time</text>
+<text x="94" y="62" text-anchor="end" font-size="14" font-weight="600" fill="#f4fbfa">cytoplex</text>
+<path d="M104 46h42.1a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4H104z" fill="#ff8a6b"/>
+<text x="158.1" y="62" font-size="14" font-weight="600" fill="#f4fbfa">11.3 s</text>
+<text x="94" y="98" text-anchor="end" font-size="14" font-weight="400" fill="#f4fbfa">scanpy</text>
+<path d="M104 82h211.0a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4H104z" fill="#53727a"/>
+<text x="327.0" y="98" font-size="14" font-weight="400" fill="#f4fbfa">52.7 s</text>
+<text x="402" y="28" font-size="13" fill="#a9c4c4">Peak memory</text>
+<text x="464" y="62" text-anchor="end" font-size="14" font-weight="600" fill="#f4fbfa">cytoplex</text>
+<path d="M474 46h71.9a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4H474z" fill="#ff8a6b"/>
+<text x="557.9" y="62" font-size="14" font-weight="600" fill="#f4fbfa">2.4 GB</text>
+<text x="464" y="98" text-anchor="end" font-size="14" font-weight="400" fill="#f4fbfa">scanpy</text>
+<path d="M474 82h211.0a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4H474z" fill="#53727a"/>
+<text x="697.0" y="98" font-size="14" font-weight="400" fill="#f4fbfa">6.8 GB</text>
+</svg>

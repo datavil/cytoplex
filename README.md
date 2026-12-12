@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/logo/cytoplex-logo-dark.svg">
-  <img src="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/logo/cytoplex-logo-light.svg" alt="cytoplex logo" width="140">
-</picture>
+<img src="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/logo/cytoplex-logo-light.svg" alt="cytoplex logo" width="140">
 
 # cytoplex
 
@@ -21,10 +18,7 @@
 
 <br>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/readme/benchmark-dark.svg">
-  <img src="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/readme/benchmark-light.svg" alt="100,000 cells on 10 threads. Time: cytoplex 11.3 s, scanpy 52.7 s. Peak memory: cytoplex 2.4 GB, scanpy 6.8 GB." width="760">
-</picture>
+<img src="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/readme/benchmark.svg" alt="100,000 cells on 10 threads. Time: cytoplex 11.3 s, scanpy 52.7 s. Peak memory: cytoplex 2.4 GB, scanpy 6.8 GB." width="760">
 
 <sub>100,000 cells, QC to UMAP, 10 threads, Apple M4 with 16 GB. <a href="#benchmarks">Details</a></sub>
 
@@ -80,10 +74,7 @@ markers = (
 
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/readme/umap-dark.png">
-  <img src="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/readme/umap-light.png" alt="UMAP of the PBMC 3k cells, coloured by cell type" width="600">
-</picture>
+<img src="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/readme/umap.png" alt="UMAP of the PBMC 3k cells, coloured by cell type" width="600">
 
 <sub>The UMAP and Leiden clusters from this plan, named by their marker genes.</sub>
 
