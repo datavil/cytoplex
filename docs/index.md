@@ -44,7 +44,7 @@ atlas = (
     .log1p()
     .hvg(n_top_genes=2000)
 )
-atlas.explain()   # the plan: nothing read yet
+atlas.explain()  # the plan: nothing read yet
 atlas.estimate()  # bytes, passes, peak memory
 atlas.sink_zarr("pbmc3k_hvg.cpx", memory_limit="1GB")
 ```
@@ -60,13 +60,13 @@ give it, and the results match scanpy on the reference data.
 
 ## Fast and lean
 
-On scanpy's whole preprocessing and clustering workflow at 50,000 cells (Apple M4,
-10 threads, exact neighbours), against scanpy warmed up:
+The whole workflow, QC to UMAP, on 100,000 synthetic cells (Apple M4, 10 threads,
+exact neighbours), against scanpy:
 
 <div class="stats">
-  <div><strong>0.82x</strong><span>scanpy's time</span></div>
-  <div><strong>27%</strong><span>of scanpy's peak memory (1.04 GB vs 3.88 GB)</span></div>
-  <div><strong>2x</strong><span>faster than scanpy's first run</span></div>
+  <div><strong>4.6x</strong><span>faster (11.3 s vs 52.7 s)</span></div>
+  <div><strong>2.8x</strong><span>less peak memory (2.4 GB vs 6.8 GB)</span></div>
+  <div><strong>1.8x</strong><span>faster on one thread (29.6 s vs 54.3 s)</span></div>
 </div>
 
 Every number, including where cytoplex loses, is in

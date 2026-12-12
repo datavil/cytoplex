@@ -1,65 +1,185 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/logo/cytoplex-logo-dark.svg">
+  <img src="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/logo/cytoplex-logo-light.svg" alt="cytoplex logo" width="140">
+</picture>
+
 # cytoplex
 
-Lazy, streaming single-cell analysis, written in Rust, used from Python. Results match
-scanpy on the reference fixtures; the matrix is read in blocks, within a stated memory
-limit.
+**Lazy, streaming single-cell analysis. A Rust engine, a Python API.**
 
-Documentation: <https://cytoplex.datavil.org>
+[![PyPI](https://img.shields.io/pypi/v/cytoplex?color=ff7a59&label=pypi)](https://pypi.org/project/cytoplex/)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-1b4d55)](https://pypi.org/project/cytoplex/)
+[![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-1b4d55)](#license)
+[![Docs](https://img.shields.io/badge/docs-cytoplex.datavil.org-1b4d55)](https://cytoplex.datavil.org)
 
-Chained methods build a plan and read nothing. Only the terminals (`collect`,
-`sink_*`, `pull`, `select`, `to_*`) run it. Every method returns a new plan; layers,
-seeds, devices and memory limits are arguments, never global settings. The rules are
-in [AGENTS.md](AGENTS.md); the roadmap is [Implementation Plan.md](Implementation%20Plan.md).
+[Docs](https://cytoplex.datavil.org) ·
+[Get started](https://cytoplex.datavil.org/guide/getting-started/) ·
+[From scanpy](https://cytoplex.datavil.org/migration/) ·
+[Benchmarks](https://github.com/datavil/cytoplex/blob/main/performance.md)
 
-## Pipeline
+<br>
 
-The first steps of scanpy's PBMC 3k tutorial. `cytoplex.convert` turns an `.h5ad`, 10x
-`.h5` or Matrix Market file into a cytoplex store first:
-`cp.convert("pbmc3k.h5ad", "pbmc3k.cpx", layer="counts")`.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/readme/benchmark-dark.svg">
+  <img src="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/readme/benchmark-light.svg" alt="100,000 cells on 10 threads. Time: cytoplex 11.3 s, scanpy 52.7 s. Peak memory: cytoplex 2.4 GB, scanpy 6.8 GB." width="760">
+</picture>
+
+<sub>100,000 cells, QC to UMAP, 10 threads, Apple M4 with 16 GB. <a href="#benchmarks">Details</a></sub>
+
+</div>
+
+## Install
+
+```bash
+pip install cytoplex
+```
+
+## Quick start
+
+Convert your data once (`.h5ad`, 10x `.h5` or Matrix Market):
+`cp.convert("pbmc3k.h5ad", "pbmc3k.cpx", layer="counts")`. Then chain the steps:
 
 ```python
 import cytoplex as cp
-from cytoplex import cell_column, gene_column, qc
+from cytoplex import cell_col, gene_col, gene_expression, qc
 
-atlas = cp.scan("pbmc3k.cpx").with_default_layer("counts")
-mito = gene_column("symbol").str.starts_with("MT-")
-hvg = (
-    atlas.with_cells(
+plan = (
+    cp.scan("pbmc3k.cpx")
+    .with_default_layer("counts")
+    .with_cells(
         n_genes_by_counts=qc.genes_detected(),
-        total_counts=qc.total_counts(),
-        pct_counts_mt=qc.percent_counts_in(mito),
+        pct_counts_mt=qc.percent_counts_in(gene_col("symbol").str.starts_with("MT-")),
     )
-    .filter(
-        (cell_column("n_genes_by_counts") >= 200)
-        & (cell_column("n_genes_by_counts") < 2500)
-        & (cell_column("pct_counts_mt") < 5)
-    )
-    .normalize_total(1e4)  # writes the layer "normalized"
-    .log1p()  # reads "normalized", writes "log1p"
-    .highly_variable_genes(n_top_genes=2000)  # reads "log1p"
-    .filter(gene_column("highly_variable"))
+    .filter(cell_col("n_genes_by_counts") >= 200)
+    .filter(cell_col("n_genes_by_counts") < 2500)
+    .filter(cell_col("pct_counts_mt") < 5)
+    .normalize_total(1e4)
+    .log1p()
+    .hvg(n_top_genes=2000)
+    .filter(gene_col("highly_variable"))
+    .pca(n_components=50, seed=0)
+    .neighbors(n_neighbors=15)
+    .umap(seed=0)
+    .leiden(seed=0)
 )
-print(hvg.explain())  # the logical and optimized plans; nothing is read yet
-print(hvg.estimate())  # bytes read, peak memory and passes, before running
-hvg.sink_zarr("pbmc3k_hvg.cpx", memory_limit="1GB")  # runs the plan
+print(plan.explain())  # the optimized plan; the matrix is still unread
+print(plan.estimate())  # bytes, passes and peak memory, before you commit
+plan.sink_zarr("pbmc3k_hvg.cpx", memory_limit="1GB")  # now it runs
 
-result = cp.scan("pbmc3k_hvg.cpx").with_default_layer("log1p")
+# What sets NKG7+ cells apart? Comes back as a polars.DataFrame.
 markers = (
-    result.with_cells(high_counts=cell_column("total_counts") > 2500)
-    .rank_genes_groups("high_counts", method="wilcoxon", n_genes=5)
-    .collect()  # a polars.DataFrame
+    cp.scan("pbmc3k_hvg.cpx")
+    .with_default_layer("log1p")
+    .with_cells(nkg7_positive=gene_expression("NKG7", by="symbol") > 0)
+    .rank_genes_groups("nkg7_positive", method="wilcoxon", n_genes=5)
+    .collect()
 )
-print(markers)
-
-# PCA and neighbours build lazily too (sinks write their outputs; reading them from Python arrives with 7.3).
-graph = result.pca(
-    n_components=50, seed=0
-).neighbors()  # into "X_pca", then searches it
-print(graph.estimate())
 ```
 
-The full names above are canonical. The most-typed ones have short aliases that build
-the same plan: `cytoplex.cell_col` and `cytoplex.gene_col` (as Polars' `pl.col`) for
-`cell_column` and `gene_column`, `Atlas.hvg` for `highly_variable_genes` and
-`Atlas.agg` (as Polars' `agg`) for `aggregate`.
-`explain()`, plan JSON and error messages always show the full name.
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/readme/umap-dark.png">
+  <img src="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/readme/umap-light.png" alt="UMAP of the PBMC 3k cells, coloured by cell type" width="600">
+</picture>
+
+<sub>The UMAP and Leiden clusters from this plan, named by their marker genes.</sub>
+
+</div>
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Chained methods] --> B[Plan] --> C[Optimizer] --> D[Streaming engine]
+    S[(Store on disk)] -- blocks of cells --> D
+    D --> E[Polars · NumPy · SciPy · h5ad]
+```
+
+- **Lazy.** Nothing reads the matrix until `collect`, `sink_*`, `pull`, `select` or `to_*`.
+- **Bounded.** A plan stays within `memory_limit`, or refuses before it starts.
+- **Reproducible.** The same seed gives the same result on any number of threads.
+- **Helpful when it fails.** Every error has a code, a cause and a suggested fix.
+
+## Coming from scanpy
+
+| scanpy | cytoplex |
+| :-- | :-- |
+| `sc.read_h5ad("data.h5ad")` | `cp.convert("data.h5ad", "data.cpx")` once, then `cp.scan("data.cpx")` |
+| `adata[adata.obs["pct_counts_mt"] < 5]` | `atlas.filter(cell_col("pct_counts_mt") < 5)` |
+| `sc.pp.filter_genes(adata, min_cells=3)` | `atlas.filter(qc.cells_detected() >= 3)` |
+| `sc.pp.normalize_total(adata, target_sum=1e4)` | `atlas.normalize_total(1e4)` |
+| `sc.pp.highly_variable_genes(adata, n_top_genes=2000)` | `atlas.hvg(n_top_genes=2000)` |
+| `sc.pp.pca(adata, n_comps=50)` | `atlas.pca(n_components=50, seed=0)` |
+| `sc.tl.leiden(adata)` | `atlas.leiden(seed=0)` |
+| `sc.tl.rank_genes_groups(adata, "leiden")` | `atlas.rank_genes_groups("leiden")` |
+| `adata.obs` | `atlas.cells.to_polars()` |
+| `adata.obsm["X_umap"]` | `atlas.embedding("X_umap").to_numpy()` |
+
+> [!TIP]
+> Methods return a new plan and never change the old one, so write
+> `atlas = atlas.log1p()`. Need AnnData for plotting or another tool?
+> `atlas.to_anndata()` hands it over.
+
+The [migration guide](https://cytoplex.datavil.org/migration/) covers the rest, and
+[deviations.md](https://github.com/datavil/cytoplex/blob/main/deviations.md) lists every
+place where results differ from scanpy.
+
+## Benchmarks
+
+The whole workflow on 100,000 cells × 20,000 genes, median of 5 runs:
+
+| | cytoplex | scanpy | |
+| :-- | --: | --: | :-- |
+| Time, 10 threads | **11.3 s** | 52.7 s | 4.6× faster |
+| Time, 1 thread | **29.6 s** | 54.3 s | 1.8× faster |
+| Peak memory, 10 threads | **2.4 GB** | 6.8 GB | 2.8× less |
+
+Both tools keep the same 99,758 cells and find the same 8 clusters (ARI 1.0).
+
+<details>
+<summary><b>Step by step</b></summary>
+<br>
+
+10 threads, median of 3 runs, scanpy warmed up first:
+
+| Step | cytoplex | scanpy | Speedup |
+| :-- | --: | --: | --: |
+| Read | – | 0.33 s | |
+| QC and filter | 0.35 s | 0.82 s | 2.3× |
+| Normalize, log1p | 0.13 s | 0.34 s | 2.6× |
+| Variable genes | 0.58 s | 1.06 s | 1.8× |
+| PCA | 1.04 s | 3.84 s | 3.7× |
+| Neighbors | 0.98 s | 9.69 s | 9.9× |
+| Leiden | 0.40 s | 1.45 s | 3.6× |
+| UMAP | 7.11 s | 27.87 s | 3.9× |
+| Write `.h5ad` | 0.73 s | 0.26 s | 0.35× |
+| **Total** | **11.32 s** | **45.60 s** | **4.0×** |
+
+cytoplex writes two more layers than scanpy in the last step.
+
+</details>
+
+<details>
+<summary><b>One million cells on a 16 GB laptop</b></summary>
+<br>
+
+cytoplex finishes in 4 min 15 s with a 4.8 GB peak, after a 41 s `convert`. scanpy was still loading the file
+when it hit the benchmark's 4 GB swap cap, so there is no time to compare.
+
+</details>
+
+> [!NOTE]
+> The data is synthetic, with clear clusters. cytoplex's times leave out the one-off
+> `convert` (about 2 s here). On a few thousand cells scanpy is often faster, and on one
+> thread QC, variable genes and PCA are about even.
+
+[Full 100k report](https://github.com/datavil/cytoplex/blob/main/benchmarks/scanpy_workflow/profile_100k/REPORT.md) ·
+[every measurement, losses included](https://github.com/datavil/cytoplex/blob/main/performance.md)
+
+## License
+
+[MIT](https://github.com/datavil/cytoplex/blob/main/LICENSE-MIT) or
+[Apache 2.0](https://github.com/datavil/cytoplex/blob/main/LICENSE-APACHE), at your option.

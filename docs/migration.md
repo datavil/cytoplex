@@ -85,7 +85,7 @@ plan at the end of this page.
 | `adata.obs` | `atlas.cells.to_polars()` | A `pl.DataFrame`; `adata.var` is `atlas.genes.to_polars()`. |
 | `adata.layers["counts"]` | `atlas.layer("counts").to_scipy()` | A new SciPy CSR matrix. |
 | `adata.X.toarray()` | `atlas.layer("counts").to_dense(max_bytes=2**30)` | Dense only when asked, within a size you state (R8). |
-| `adata.obsm["X_pca"]` | `atlas.embedding("pca").to_numpy()` | |
+| `adata.obsm["X_pca"]` | `atlas.embedding("X_pca").to_numpy()` | |
 | `adata.obsp["connectivities"]` | `atlas.graph("connectivities").to_scipy()` | |
 | `adata.n_obs`, `adata.n_vars` | `atlas.count_cells()`, `atlas.count_genes()` | More in [Reading features](anndata_migration.md). |
 
