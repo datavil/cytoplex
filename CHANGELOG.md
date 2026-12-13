@@ -10,6 +10,15 @@ format versions it reads and writes.
 A release turns `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD` (the release
 workflow refuses a tag without that section, `scripts/release_version.py`).
 
+## [Unreleased]
+
+Store format: writes `format_version` "0.2", reads "0.1", "0.2".
+
+### Added
+
+- `cytoplex.Atlas`, the type `cytoplex.scan` returns, for annotations
+  (`data: AnnData | Atlas`) and `isinstance`. It still cannot be constructed directly.
+
 ## [0.1.0] - 2026-12-11
 
 The first release, 0.1.0. Store format: writes `format_version` "0.2", reads "0.1", "0.2".

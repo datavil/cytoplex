@@ -9,6 +9,7 @@ with ``cytoplex.convert`` from a tiny Matrix Market directory and opened with
 import doctest
 import gzip
 from pathlib import Path
+from typing import get_type_hints
 
 import cytoplex
 import pytest
@@ -63,6 +64,26 @@ def test_branches_do_not_affect_each_other(tmp_path: Path) -> None:
     assert first is not second and first is not base
     assert str(first) == str(second)
     assert len(str(base).splitlines()) == 1
+
+
+def test_atlas_is_exported_for_isinstance_and_annotations(store: Path) -> None:
+    """Issue 20: the type names itself ``cytoplex.Atlas``, so that name must exist."""
+    from cytoplex import Atlas
+
+    assert Atlas is _cytoplex.Atlas
+    assert getattr(cytoplex, Atlas.__name__) is Atlas
+    assert Atlas.__module__ == "cytoplex"
+    atlas = cytoplex.scan(store)
+    assert isinstance(atlas, Atlas)
+    assert isinstance(atlas.with_default_layer("counts"), Atlas)
+    assert not isinstance("pbmc.cpx", Atlas)
+
+    def plot(data: str | Atlas) -> None: ...
+
+    assert get_type_hints(plot)["data"] == str | Atlas
+    # Exported for its type only: `scan` and `from_json` build one.
+    with pytest.raises(TypeError, match="cannot create 'cytoplex.Atlas' instances"):
+        Atlas()
 
 
 def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:

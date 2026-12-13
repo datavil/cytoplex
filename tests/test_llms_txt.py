@@ -81,6 +81,16 @@ def test_every_public_item_has_an_entry() -> None:
     assert sorted(_ENTRIES.keys() - surface) == [], "in llms.txt, not public"
 
 
+def test_no_item_is_listed_twice() -> None:
+    """An exported class (`Atlas`, issue 20) keeps its one entry, among the classes."""
+    for path in (_LLMS, _LLMS.with_name("llms-full.txt")):
+        text = path.read_text(encoding="utf-8")
+        names = re.findall(r"^### (\S+)$", text, flags=re.MULTILINE)
+        assert len(names) == len(set(names)), path.name
+        classes = text.split("\n## Plans, handles and expressions\n")[1]
+        assert classes.split("\n## ")[0].count("\n### Atlas\n") == 1, path.name
+
+
 def test_every_entry_has_an_example() -> None:
     without = {name for name, entry in _ENTRIES.items() if example(entry) is None}
     assert without == NO_EXAMPLE

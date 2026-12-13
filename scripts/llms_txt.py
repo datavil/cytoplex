@@ -298,8 +298,19 @@ def sections() -> list[Section]:
     Raises
     ------
     LookupError
-        If a name of an `__all__` is defined nowhere in the package sources.
+        If a name of an `__all__` is defined nowhere in the package sources, or a name
+        of `cytoplex.__all__` has no section.
     """
+    classes: list[Entry] = []
+    class_names: set[str] = set()
+    for node in _parse(_module_path("cytoplex._cytoplex")).body:
+        if (
+            isinstance(node, ast.ClassDef)
+            and not node.name.startswith("_")
+            and not _is_typed_dict(node)
+        ):
+            classes.extend(_class_entries(node, node.name))
+            class_names.add(node.name)
     functions: list[Entry] = []
     exceptions: list[Entry] = []
     by_namespace: dict[str, list[Entry]] = {"cytoplex.qc": [], "cytoplex.dtypes": []}
@@ -319,18 +330,13 @@ def sections() -> list[Section]:
                 exceptions.append(_entry(name, [node]))
             elif isinstance(node, ast.FunctionDef):
                 functions.append(_entry(name, [node]))
+            elif module == "cytoplex._cytoplex" and exported in class_names:
+                continue  # an exported class (`Atlas`) is listed among the classes
             else:
                 raise LookupError(
-                    f"cytoplex.{exported}: not a function or an exception"
+                    f"cytoplex.{exported}: not a function, an exception or a class of "
+                    "the extension"
                 )
-    classes: list[Entry] = []
-    for node in _parse(_module_path("cytoplex._cytoplex")).body:
-        if (
-            isinstance(node, ast.ClassDef)
-            and not node.name.startswith("_")
-            and not _is_typed_dict(node)
-        ):
-            classes.extend(_class_entries(node, node.name))
     return [
         Section("Functions (`cytoplex`)", _aliases_after_originals(functions)),
         Section("Plans, handles and expressions", _aliases_after_originals(classes)),

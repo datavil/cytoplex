@@ -34,9 +34,11 @@ def test_extension_is_compiled() -> None:
 
 # Task 7.1: the top-level surface, checked in. `scan`, `convert`, `concat` (2.9),
 # `from_json`, the expression constructors (3.4, with the embedding constructors 3.4 added), the plan
-# JSON checks of 8.4 (`cp.validate_plan`, as that task names it, and its schema) and
-# the exception classes (8.1). Change it only on purpose, with the plan entry.
+# JSON checks of 8.4 (`cp.validate_plan`, as that task names it, and its schema), the
+# exception classes (8.1) and `Atlas`, for annotations and `isinstance` (issue 20).
+# Change it only on purpose, with the plan entry or the issue.
 EXPECTED_ALL = [
+    "Atlas",
     "AxisError",
     "CorruptStoreError",
     "CytoplexError",
@@ -120,7 +122,7 @@ def test_every_exception_class_is_exported() -> None:
         and issubclass(value, cytoplex.CytoplexError)
     }
     assert len(classes) == 20
-    assert classes == {name for name in EXPECTED_ALL if name[0].isupper()}
+    assert classes == {name for name in EXPECTED_ALL if name[0].isupper()} - {"Atlas"}
     for name in classes:
         assert getattr(cytoplex, name) is getattr(cytoplex.errors, name)
 
