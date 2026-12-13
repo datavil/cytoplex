@@ -1199,7 +1199,12 @@ class Atlas:
         plan's, without the stored columns computed from the cells (those ``with_genes``
         derived from one layer before a ``collect()`` or sink), which the groups make
         stale; a gene column this plan itself computes stays as computed, as after a cell
-        filter. When ``by`` is one column and the plan has the cell embedding ``by +
+        filter. The columns of ``highly_variable_genes`` (``highly_variable``, ``means``,
+        ``dispersions``, ...) stay too, stored or not, and still describe the cells, not
+        the groups: to keep only the variable genes, filter on
+        ``gene_column("highly_variable")`` before this step; for statistics of the
+        groups, run ``highly_variable_genes`` again after it, which replaces the columns
+        it writes. When ``by`` is one column and the plan has the cell embedding ``by +
         "_centroids"`` (what ``metacells(into=by)`` writes) it is carried over, one row
         per group, and ``neighbors`` searches it by default. Every later step
         (``neighbors``, ``leiden``, ``rank_genes_groups``, ``deseq2``, the sinks) runs
