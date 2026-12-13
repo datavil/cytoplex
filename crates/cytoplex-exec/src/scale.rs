@@ -5,7 +5,9 @@
 //! and squares in `f64` (fast_array_utils' `mean_var`: a `float32` value is squared in
 //! `float32`, a `uint32` count is cast to `float64` first, as scanpy casts integer
 //! data); mean `sum / n`, variance `(squares / n - mean^2) * n / (n - 1)`
-//! ([`GeneMoments`]), standard deviation its square root with 0 replaced by 1. The
+//! ([`GeneMoments`]), standard deviation its square root with 0 replaced by 1, also
+//! where rounding alone keeps the variance from 0 (scanpy then gives NaN or a tiny
+//! deviation, deviations.md). The
 //! apply pass computes in `f64` and rounds once to `float32`:
 //! - `zero_center`: `(x - mean) / std` for every gene of every cell (a dense row; the
 //!   exact zeros are not stored, R9), clipped to `[-max_value, max_value]`. scanpy
@@ -80,18 +82,26 @@ pub struct ScaleStatistics {
 
 impl ScaleStatistics {
     /// The statistics of `moments`: means, and standard deviations (`ddof=1`) with 0
-    /// replaced by 1, as scanpy's `std[std == 0] = 1`.
+    /// replaced by 1, as scanpy's `std[std == 0] = 1`. A variance is also 0 where
+    /// rounding made it negative, or where the gene is constant ([`is_constant`]).
     pub(crate) fn from_moments(moments: &GeneMoments) -> Self {
+        let n = moments.n_cells as f64;
+        let means = moments.means();
         let standard_deviations = moments
             .variances()
             .into_iter()
-            .map(|variance| {
-                let std = variance.sqrt();
-                if std == 0.0 { 1.0 } else { std }
+            .zip(&means)
+            .zip(&moments.sums_of_squares)
+            .map(|((variance, &mean), squares)| {
+                if variance <= 0.0 || is_constant(mean, squares / n) {
+                    1.0
+                } else {
+                    variance.sqrt()
+                }
             })
             .collect();
         Self {
-            means: Arc::new(moments.means()),
+            means: Arc::new(means),
             standard_deviations: Arc::new(standard_deviations),
         }
     }
@@ -106,6 +116,17 @@ impl ScaleStatistics {
     pub fn standard_deviations(&self) -> &[f64] {
         &self.standard_deviations
     }
+}
+
+/// Whether a gene of mean `mean` and mean square `mean_square` holds one value in every
+/// cell. The sums of one `float32` value are exact in `f64` (below 2^29 cells), so its
+/// mean is the value itself and its mean square the value's `float32` square. That
+/// square is rounded, so the variance is not 0 but about 1e-8 of it, of either sign.
+/// Counts are squared in `f64`: their constant genes have variance 0 already, up to
+/// values near 1e7 whose squares no longer sum exactly (the centred gene is still 0).
+fn is_constant(mean: f64, mean_square: f64) -> bool {
+    let value = mean as f32;
+    mean_square.is_finite() && f64::from(value) == mean && f64::from(value * value) == mean_square
 }
 
 /// The apply pass of `scale`: writes layer `into` from layer `layer`.
@@ -312,6 +333,35 @@ mod tests {
         assert_eq!(statistics.standard_deviations()[0], expected);
         assert_eq!(statistics.standard_deviations()[1], 2.0);
         assert_eq!(statistics.standard_deviations()[2], 1.0, "std 0 becomes 1");
+    }
+
+    #[test]
+    fn a_constant_gene_has_deviation_1_whatever_its_value_rounds_to() {
+        // Issue #12: the `float32` square rounds up or down, so the variance was just
+        // above or below 0 (NaN). Every cell holds the gene's value.
+        let values: Vec<f32> = [0.1, 1.386_294_4, -0.02, 2.7, 3.0, 1e-3, 123.456, 7.7].to_vec();
+        for n_cells in [2_usize, 3, 7, 300] {
+            let genes = values.len();
+            let block = CellBlock::from_f32(
+                (0..=n_cells).map(|row| (row * genes) as u64).collect(),
+                (0..n_cells).flat_map(|_| 0..genes as u32).collect(),
+                values.repeat(n_cells),
+                genes as u64,
+            )
+            .unwrap();
+            let statistics = statistics(&block);
+            assert_eq!(statistics.standard_deviations(), vec![1.0; genes]);
+            let centred = run(block, true, None);
+            assert_eq!(centred.indices().len(), 0, "{:?}", dense(&centred)[0]);
+        }
+    }
+
+    #[test]
+    fn a_gene_that_varies_a_little_keeps_its_deviation() {
+        let block =
+            CellBlock::from_f32(vec![0, 1, 2, 3], vec![0; 3], vec![1.0, 1.0, 1.01], 1).unwrap();
+        let std = statistics(&block).standard_deviations()[0];
+        assert!((std - 0.01 / 3.0_f64.sqrt()).abs() < 1e-4, "{std}");
     }
 
     #[test]
