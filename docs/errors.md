@@ -570,7 +570,7 @@ An argument that picks how a name is looked up is given a value it does not acce
     - `function` (str): The function or method called. Example: `gene_expression`.
     - `parameter` (str): The argument name. Example: `by`.
     - `value` (str): The value given, as code. Example: `'name'`.
-    - `accepted` (list[str]): The values it accepts. Example: `'id', 'symbol'`.
+    - `accepted` (list[str]): The values it accepts; of more than 5 groups of a column, the first 5 and '...'. Example: `'id', 'symbol'`.
 
 ## CP-E215
 

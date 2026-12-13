@@ -128,6 +128,9 @@ impl RankGenesGroups {
 
 const FUNCTION: &str = "rank_genes_groups";
 
+/// `CP-E214`'s hint lists at most this many of the column's groups.
+const SHOWN_GROUPS: usize = 5;
+
 fn invalid(parameter: &str, value: &str, problem: &str, accepted: &str) -> CytoplexError {
     CytoplexError::InvalidArgument {
         function: FUNCTION.to_owned(),
@@ -172,6 +175,7 @@ pub fn rank_genes_groups(
         physical,
     );
     let store = plan.root().source().to_owned();
+    let unmet = (0..selection.listed.as_ref().map_or(0, Vec::len)).collect();
     let mut run = Run {
         pipeline: Pipeline::new(&physical, 0)?,
         plan_gene_ids: plan.genes().to_vec(),
@@ -185,6 +189,8 @@ pub fn rank_genes_groups(
         ),
         selection,
         codes: LabelCodes::default(),
+        unmet,
+        unlisted: Vec::new(),
         slots: Vec::new(),
     };
     let mut first = run.first_pass(parameters)?;
@@ -449,6 +455,12 @@ struct Run<'a> {
     column: GroupColumn,
     selection: Selection,
     codes: LabelCodes,
+    /// The listed groups no cell had so far, by position.
+    unmet: Vec<usize>,
+    /// The first labels, in the column's order, of the cells in no listed group, for
+    /// `CP-E214`'s hint: taken only while a group is unmet (after that, none is refused),
+    /// and one more than [`SHOWN_GROUPS`] at most (a column can have a label per cell).
+    unlisted: Vec<String>,
     /// Each row's slot, reused across blocks.
     slots: Vec<u32>,
 }
@@ -459,14 +471,25 @@ impl Run<'_> {
         let Some(label) = label else {
             return REMAINDER;
         };
-        match &self.selection.listed {
-            Some(listed) => listed
-                .iter()
-                .position(|group| group == label)
-                .and_then(|position| u32::try_from(position).ok())
-                .unwrap_or(REMAINDER),
-            None => self.codes.code(label),
+        let Some(listed) = &self.selection.listed else {
+            return self.codes.code(label);
+        };
+        if let Some(position) = listed.iter().position(|group| group == label) {
+            if !self.unmet.is_empty() {
+                self.unmet.retain(|unmet| *unmet != position);
+            }
+            return u32::try_from(position).unwrap_or(REMAINDER);
         }
+        if !self.unmet.is_empty() && !self.unlisted.iter().any(|known| known == label) {
+            let position = self
+                .unlisted
+                .partition_point(|known| self.column.compare(known, label).is_lt());
+            if position <= SHOWN_GROUPS {
+                self.unlisted.insert(position, label.to_owned());
+                self.unlisted.truncate(SHOWN_GROUPS + 1);
+            }
+        }
+        REMAINDER
     }
 
     fn corrupt(&self, problem: String) -> CytoplexError {
@@ -622,24 +645,26 @@ impl Run<'_> {
                 .map(|(label, _)| label.clone())
                 .collect(),
         };
-        let all_labels = || {
-            let mut labels = match &self.selection.listed {
-                None => self.codes.labels().to_vec(),
-                Some(_) => seen.clone(),
-            };
+        if seen.is_empty() && self.unlisted.is_empty() {
+            return Err(invalid(
+                "groupby",
+                &format!("'{}'", parameters.groupby),
+                "no cell has a group (every value is null, or there are no cells)",
+                "a cell column with a value for at least two cells of a group",
+            ));
+        }
+        let column_groups = || {
+            let mut labels = seen.clone();
+            labels.extend_from_slice(&self.unlisted);
             labels.sort_by(|left, right| self.column.compare(left, right));
+            if labels.len() > SHOWN_GROUPS {
+                labels.truncate(SHOWN_GROUPS);
+                labels.push("...".to_owned());
+            }
             labels
         };
         let (order, labels): (Vec<usize>, Vec<String>) = match &self.selection.listed {
             None => {
-                if seen.is_empty() {
-                    return Err(invalid(
-                        "groupby",
-                        &format!("'{}'", parameters.groupby),
-                        "no cell has a group (every value is null, or there are no cells)",
-                        "a cell column with a value for at least two cells of a group",
-                    ));
-                }
                 let mut order: Vec<usize> = (0..seen.len()).collect();
                 order.sort_by(|left, right| self.column.compare(&seen[*left], &seen[*right]));
                 let labels = order.iter().map(|slot| seen[*slot].clone()).collect();
@@ -665,7 +690,7 @@ impl Run<'_> {
                         function: FUNCTION.to_owned(),
                         parameter: parameter.to_owned(),
                         value: format!("'{missing}'"),
-                        accepted: all_labels(),
+                        accepted: column_groups(),
                     });
                 }
                 ((0..listed.len()).collect(), listed.clone())
@@ -680,7 +705,7 @@ impl Run<'_> {
                         function: FUNCTION.to_owned(),
                         parameter: "reference".to_owned(),
                         value: format!("'{reference}'"),
-                        accepted: all_labels(),
+                        accepted: column_groups(),
                     });
                 }
             },

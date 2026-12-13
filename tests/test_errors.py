@@ -123,6 +123,23 @@ def test_ambiguous_name_message() -> None:
     assert error.fields["candidates"] == ("log1p:CD3", "meta:CD3")
 
 
+def test_a_shortened_list_ends_in_unquoted_dots() -> None:
+    for accepted, listed in [
+        (["a", "b", "..."], "'a', 'b', ..."),
+        # Not the mark: a group of that name.
+        (["..."], "'...'"),
+        (["...", "a"], "'...', 'a'"),
+    ]:
+        error = cytoplex.ResolutionError(
+            "CP-E214",
+            function="rank_genes_groups",
+            parameter="groups",
+            value="'x'",
+            accepted=accepted,
+        )
+        assert error.hint == f"groups takes one of {listed}"
+
+
 def test_suggestions_render_only_when_there_are_some() -> None:
     # Task 8.2: a `suggestions` field renders as "; did you mean ...?" or as nothing.
     def message(suggestions: list[str]) -> str:

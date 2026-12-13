@@ -13,7 +13,8 @@
 #   CP-E6xx not implemented yet (a documented method whose task is not done)
 #
 # Templates: `{field}` inserts a field. Field types are `str`, `int` (a non-negative
-# integer, u64 in Rust), `list[str]` (rendered as 'a', 'b', 'c') and `suggestions`
+# integer, u64 in Rust), `list[str]` (rendered as 'a', 'b', 'c'; a list shortened for
+# the message ends with the item ..., which then gets no quotes) and `suggestions`
 # (close matches for an unknown name, task 8.2: a list of strings rendered as
 # ; did you mean 'a', 'b', 'c'? or as nothing when empty; place it right after the
 # sentence naming the unknown name, with no space before it). Write the quotes around
@@ -667,7 +668,7 @@ fields = [
     { name = "function", type = "str", doc = "The function or method called.", example = "gene_expression" },
     { name = "parameter", type = "str", doc = "The argument name.", example = "by" },
     { name = "value", type = "str", doc = "The value given, as code.", example = "'name'" },
-    { name = "accepted", type = "list[str]", doc = "The values it accepts.", example = ["id", "symbol"] },
+    { name = "accepted", type = "list[str]", doc = "The values it accepts; of more than 5 groups of a column, the first 5 and '...'.", example = ["id", "symbol"] },
 ]
 
 [[errors]]

@@ -26,11 +26,19 @@ pub enum FieldValue {
     StrList(Vec<String>),
 }
 
-/// Render a list as `'a', 'b', 'c'`, the way every error message shows lists.
+/// Render a list as `'a', 'b', 'c'`, the way every error message shows lists. A
+/// `...` after other items, the mark of a shortened list, is not quoted.
 pub fn quoted_list(items: &[String]) -> String {
     items
         .iter()
-        .map(|item| format!("'{item}'"))
+        .enumerate()
+        .map(|(position, item)| {
+            if item == "..." && position > 0 && position + 1 == items.len() {
+                item.clone()
+            } else {
+                format!("'{item}'")
+            }
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -152,5 +160,12 @@ mod tests {
     fn quoted_list_handles_empty_and_single() {
         assert_eq!(quoted_list(&[]), "");
         assert_eq!(quoted_list(&["a".to_owned()]), "'a'");
+        assert_eq!(quoted_list(&["a".to_owned(), "...".to_owned()]), "'a', ...");
+        // Not the mark: an item of that name.
+        assert_eq!(quoted_list(&["...".to_owned()]), "'...'");
+        assert_eq!(
+            quoted_list(&["...".to_owned(), "a".to_owned()]),
+            "'...', 'a'"
+        );
     }
 }

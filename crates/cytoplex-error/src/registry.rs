@@ -432,7 +432,7 @@ pub enum CytoplexError {
         parameter: String,
         /// The value given, as code.
         value: String,
-        /// The values it accepts.
+        /// The values it accepts; of more than 5 groups of a column, the first 5 and '...'.
         accepted: Vec<String>,
     },
     /// CP-E215: A plan method is given an argument value outside what it accepts.
