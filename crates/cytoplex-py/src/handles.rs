@@ -266,7 +266,7 @@ impl PyTable {
             Axis::Genes => TableAxis::Genes,
         };
         let frame = py
-            .detach(|| cytoplex_store::read_table(&store.store, axis))
+            .detach(|| store.source.table(axis))
             .map_err(|error| to_py_err(py, &error))?;
         handoff::to_polars(py, frame)
     }
@@ -506,7 +506,7 @@ impl PyMatrix {
         let name = self.handle.schema().name.as_str();
         let dtype = self.handle.schema().dtype;
         py.detach(|| {
-            let schema = cytoplex_store::open_atlas_schema(&store.store)?;
+            let schema = store.source.schema()?;
             let (n_cells, n_genes, tiling) = (schema.n_cells, schema.n_genes, schema.tiling);
             // Both layer dtypes are 4 bytes a value.
             let bytes = handoff::dense_bytes::<u32>(n_cells, n_genes);
@@ -522,20 +522,12 @@ impl PyMatrix {
                 ));
             }
             Ok(match dtype {
-                LayerDtype::Float32 => Layer::Float32(cytoplex_store::read_layer(
-                    &store.store,
-                    name,
-                    n_cells,
-                    n_genes,
-                    tiling,
-                )?),
-                LayerDtype::Uint32 => Layer::Uint32(cytoplex_store::read_layer(
-                    &store.store,
-                    name,
-                    n_cells,
-                    n_genes,
-                    tiling,
-                )?),
+                LayerDtype::Float32 => {
+                    Layer::Float32(store.source.layer(name, n_cells, n_genes, tiling)?)
+                }
+                LayerDtype::Uint32 => {
+                    Layer::Uint32(store.source.layer(name, n_cells, n_genes, tiling)?)
+                }
             })
         })
         .map_err(|error: CytoplexError| to_py_err(py, &error))
@@ -906,7 +898,7 @@ impl PyEmbedding {
         )?;
         let name = self.handle.schema().name.as_str();
         let embedding = py
-            .detach(|| cytoplex_store::read_embedding(&store.store, name))
+            .detach(|| cytoplex_store::read_embedding(store.source.path(), name))
             .map_err(|error| to_py_err(py, &error))?;
         let (rows, width) = (embedding.n_rows(), embedding.width);
         match embedding.values {
@@ -1237,7 +1229,7 @@ impl PyGraph {
             progress,
         )?;
         let name = self.handle.schema().name.as_str();
-        py.detach(|| cytoplex_store::read_graph(&store.store, name))
+        py.detach(|| cytoplex_store::read_graph(store.source.path(), name))
             .map_err(|error| to_py_err(py, &error))
     }
 }

@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 mod aligned_buffer;
+mod atlas_source;
 mod atomic_dir;
 mod atomic_file;
 mod cell_block;
@@ -32,6 +33,10 @@ mod export_h5;
 mod export_h5ad;
 mod export_h5ad_table;
 mod graph_io;
+mod h5_chunks;
+mod h5_filters;
+mod h5ad_layer;
+mod h5ad_source;
 mod h5ad_writer;
 mod import_10x;
 mod import_convert;
@@ -65,6 +70,7 @@ mod write_options;
 mod zarr_arrays;
 
 pub use aligned_buffer::{AlignedBuffer, BUFFER_ALIGNMENT};
+pub use atlas_source::AtlasSource;
 pub use cell_block::{CellBlock, CellBlockParts, CellData, CellValues, DenseValues};
 pub use commit_check::CommitCheck;
 pub use concat::{ConcatOptions, concat};
@@ -75,6 +81,7 @@ pub use export_h5ad::{
     DEFAULT_EXPORT_BLOCKS_IN_FLIGHT, SinkH5adOptions, sink_h5ad, sink_h5ad_checked,
 };
 pub use graph_io::{Graph, read_graph};
+pub use h5ad_source::is_h5ad;
 pub use h5ad_writer::{H5AD_CHUNK_ENTRIES, H5adWriter};
 pub use import_convert::{ConvertOptions, DEFAULT_IMPORT_BUDGET_BYTES, convert};
 pub use import_ids::OnDuplicateIds;

@@ -62,7 +62,20 @@ Done (1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7): see [Implementation Plan - Done.md](Im
 
 Goal: a Zarr v3 store where reading a few genes costs about the same as reading a few cells.
 
-Done (2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9): see [Implementation Plan - Done.md](Implementation%20Plan%20-%20Done.md#2-storage-cytoplex-store).
+Done (2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9, 2.10): see [Implementation Plan - Done.md](Implementation%20Plan%20-%20Done.md#2-storage-cytoplex-store).
+
+- [ ] **2.11 Refuse a run on an edited `.h5ad`.** A plan over an `.h5ad` file (2.10) remembers the file's length and modification time, in its JSON too; a run on a file that changed since the scan is refused with a coded error. `.h5ad` sources only: a `.cpx` stays as it is. Saved plans without these fields still load and run. (decided by the user, Dec 14, 2026)
+  - Depends: 2.10
+  - Done when: tests cover a file edited in place, a file replaced at the same path and a saved plan without the fields.
+- [ ] **2.12 Benchmarks of native `.h5ad` scans.** An `.h5ad` arm in the `benchmarks/scanpy_workflow` workflow, a run with a cold file cache and a 1M-cell file. 2.10 measured up to 200k cells with the file cached. (added Dec 14, 2026)
+  - Depends: 2.10
+  - Done when: time and peak memory of each are in `performance.md`, with the cases where `.cpx` wins.
+- [ ] **2.13 Faster conversion of matrices stored by gene.** `convert` of a 50k-cell `csc_matrix` (71 million values, gzip) takes 9.4 s and 1,290 MB, and `scan` refuses such files (2.10), so this is the only way in for them. Profile it, write the strategy in `performance.md` and stop for the user's approval, as 12.4. (added Dec 14, 2026)
+  - Depends: none
+  - Done when: the cause is profiled, a target is agreed with the user and it is met; outputs bit-identical.
+- [ ] **2.14 `obsm` and `obsp` of `.h5ad` files.** `convert` and `scan` read the embeddings and graphs of an `.h5ad` alike (neither does today), so files from scanpy keep their PCA, UMAP and neighbour graphs. Set aside by the user, Dec 14, 2026 ("not now"), with remote `.h5ad` files and blosc. (added Dec 14, 2026)
+  - Depends: 2.10
+  - Done when: both give the same embeddings and graphs, equal to anndata's on the fixtures.
 
 ## 3. Data model (`cytoplex-core`)
 

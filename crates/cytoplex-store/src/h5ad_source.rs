@@ -1,0 +1,198 @@
+//! An `.h5ad` file in the place of a store (task 2.10).
+//!
+//! Does: tell an `.h5ad` path from a store's ([`is_h5ad`]), and give what a plan reads
+//! besides the matrices: the schema `convert` would write for the file
+//! ([`h5ad_schema`]) and its cell and gene tables as the store would hold them
+//! ([`h5ad_table`]: checked, strings as `Enum`, repeated IDs handled as asked).
+//! Does not: read matrix values (see `h5ad_layer`), write anything, or read `obsm`,
+//! `obsp`, `uns` or `raw` (`convert` does not either).
+//!
+//! The layer sizes (`nnz`) are the entries the file stores: an upper bound where it
+//! holds zeros or repeated entries, and cells x genes for a dense matrix. The exact
+//! count would need a pass over the values (decided by the user, Dec 14, 2026).
+
+use std::path::Path;
+
+use cytoplex_core::{AtlasSchema, ColumnDtype, H5adScan, LayerSchema, OnDuplicateIds};
+use cytoplex_error::CytoplexError;
+use polars::prelude::DataFrame;
+
+use crate::import_h5::{H5File, attr_string};
+use crate::import_h5ad::{read_dataframe, read_h5ad};
+use crate::import_ids::suffix_ids;
+use crate::names::validate_member_name;
+use crate::store_json::{StoreMembers, atlas_schema};
+use crate::table_axis::TableAxis;
+use crate::table_check::{PlainStrings, check_table};
+use crate::table_columns::table_columns;
+use crate::table_io::encode_strings;
+use crate::tiling::{TileGrid, Tiling};
+
+/// Whether `path` names an `.h5ad` file rather than a store (which is a directory).
+pub fn is_h5ad(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("h5ad"))
+        && !path.is_dir()
+}
+
+/// The schema of the store `convert` would write for the file at `path` with the same
+/// `options`.
+///
+/// # Errors
+/// What `convert` raises before it reads a matrix (`CP-E101` for repeated IDs,
+/// `CP-E103` for a layer name used twice, `CP-E110`, `CP-E112`, `CP-E120`, ...), and
+/// then `CP-E120` for a `csc_matrix`.
+pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema, CytoplexError> {
+    let file = H5File::open(path)?;
+    let members = h5ad_layers(&file, &options.layer)?;
+    // The importer's reading and checks. No matrix is read: no budget, one row.
+    let import = read_h5ad(&file, &options.layer, 1, 1)?;
+    let (n_cells, n_genes) = (import.cells.height() as u64, import.genes.height() as u64);
+    let describe = |axis: TableAxis, frame: DataFrame| {
+        let mut columns = table_columns(axis, &prepared(axis, frame, options)?)?;
+        for column in &mut columns {
+            if let ColumnDtype::Enum { ordered, .. } = &mut column.dtype {
+                *ordered = import
+                    .ordered
+                    .iter()
+                    .any(|(of, name)| *of == axis && *name == column.name);
+            }
+        }
+        Ok::<_, CytoplexError>(columns)
+    };
+    let cells = describe(TableAxis::Cells, import.cells)?;
+    let genes = describe(TableAxis::Genes, import.genes)?;
+    let tiling = Tiling::default();
+    TileGrid::new(n_cells, n_genes, tiling)?;
+    let mut layers: Vec<LayerSchema> = Vec::new();
+    for (layer, (_, member)) in import.layers.iter().zip(&members) {
+        validate_member_name("layer", &layer.name)?;
+        if let Some(earlier) = layers
+            .iter()
+            .find(|earlier| earlier.name.eq_ignore_ascii_case(&layer.name))
+        {
+            return Err(CytoplexError::MemberExists {
+                kind: "layer".to_owned(),
+                name: layer.name.clone(),
+                existing: earlier.name.clone(),
+            });
+        }
+        let nnz = match file.file.dataset(member) {
+            Ok(_) => n_cells.saturating_mul(n_genes),
+            Err(_) => file
+                .dataset(&format!("{member}/data"), "store the matrix as csr_matrix")?
+                .size() as u64,
+        };
+        layers.push(LayerSchema {
+            name: layer.name.clone(),
+            dtype: layer.source.dtype().into(),
+            nnz,
+        });
+    }
+    // Last: what `convert` refuses too would still be wrong after converting.
+    for (_, member) in &members {
+        refuse_csc(&file, member)?;
+    }
+    Ok(atlas_schema(
+        n_cells,
+        n_genes,
+        tiling,
+        cells,
+        genes,
+        StoreMembers {
+            layers,
+            embeddings: Vec::new(),
+            graphs: Vec::new(),
+        },
+    ))
+}
+
+/// The `axis` table of the file at `path`, as its store's would be read: every column,
+/// or the ID column and those named in `only`.
+///
+/// # Errors
+/// As [`h5ad_schema`], for this table.
+pub(crate) fn h5ad_table(
+    path: &Path,
+    axis: TableAxis,
+    only: Option<&[&str]>,
+    options: &H5adScan,
+) -> Result<DataFrame, CytoplexError> {
+    let member = match axis {
+        TableAxis::Cells => "obs",
+        TableAxis::Genes => "var",
+    };
+    let frame = read_dataframe(&H5File::open(path)?, member, axis, only, &mut Vec::new())?;
+    prepared(axis, frame, options)
+}
+
+/// `frame` checked and encoded as `convert` writes it.
+fn prepared(
+    axis: TableAxis,
+    mut frame: DataFrame,
+    options: &H5adScan,
+) -> Result<DataFrame, CytoplexError> {
+    if options.on_duplicate_ids == OnDuplicateIds::Suffix {
+        suffix_ids(&mut frame, axis)?;
+    }
+    check_table(axis, &frame, PlainStrings::Allowed)?;
+    encode_strings(axis, &frame)
+}
+
+/// Every matrix of the file, in the importer's order: the layer's name (`x_layer` for
+/// `X`) and its member.
+fn h5ad_layers(file: &H5File, x_layer: &str) -> Result<Vec<(String, String)>, CytoplexError> {
+    let mut layers = Vec::new();
+    if file.exists("X") {
+        layers.push((x_layer.to_owned(), "X".to_owned()));
+    }
+    if file.exists("layers") {
+        let names = file
+            .group("layers", "store layers as a dict group")?
+            .member_names()
+            .map_err(|error| file.read_error("layers", error))?;
+        layers.extend(names.into_iter().map(|name| {
+            let member = format!("layers/{name}");
+            (name, member)
+        }));
+    }
+    Ok(layers)
+}
+
+/// The member that holds layer `layer`.
+///
+/// # Errors
+/// `CP-E109` if there is none.
+pub(crate) fn h5ad_member(
+    file: &H5File,
+    layer: &str,
+    options: &H5adScan,
+) -> Result<String, CytoplexError> {
+    h5ad_layers(file, &options.layer)?
+        .into_iter()
+        .find(|(name, _)| name == layer)
+        .map(|(_, member)| member)
+        .ok_or_else(|| CytoplexError::MissingMember {
+            kind: "layer".to_owned(),
+            name: layer.to_owned(),
+            store: file.path.clone(),
+            suggestions: Box::default(),
+        })
+}
+
+/// `CP-E120` if `member` is a `csc_matrix`.
+pub(crate) fn refuse_csc(file: &H5File, member: &str) -> Result<(), CytoplexError> {
+    let kind = file
+        .file
+        .group(member)
+        .ok()
+        .and_then(|group| attr_string(&group, "encoding-type"));
+    if kind.as_deref() == Some("csc_matrix") {
+        return Err(file.unsupported(
+            member,
+            "it is stored by gene (csc_matrix), so reading one block of cells would read the whole matrix",
+            "convert the file once with cytoplex.convert and scan the store, or save the matrix as csr_matrix",
+        ));
+    }
+    Ok(())
+}

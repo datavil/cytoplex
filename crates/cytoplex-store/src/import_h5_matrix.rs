@@ -24,7 +24,7 @@ use crate::import_transpose::{EntryChunk, EntryScan};
 use crate::layer_open::ValueDtype;
 
 /// Advice for structurally broken sparse matrices.
-const SPARSE_ADVICE: &str =
+pub(crate) const SPARSE_ADVICE: &str =
     "the sparse matrix breaks the scipy format; re-save it with scipy, anndata or Cell Ranger";
 
 /// The `indptr`, `indices` and `data` datasets of a compressed sparse group.
@@ -97,7 +97,7 @@ impl SparseParts {
 
 /// Check an `indptr` slice that starts at major position `first`: non-decreasing,
 /// within the stored entries, starting at 0 when `first` is 0.
-fn check_indptr(
+pub(crate) fn check_indptr(
     file: &H5File,
     parts: &SparseParts,
     first: u64,

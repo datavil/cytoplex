@@ -268,10 +268,10 @@ The JSON Schema (draft 2020-12) of the plan JSON this cytoplex writes and reads.
 ### scan
 
 ```python
-scan(store: str | os.PathLike[str], /) -> Atlas
+scan(store: str | os.PathLike[str], /, *, layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] | None = None) -> Atlas
 ```
 
-Open the cytoplex store at ``store`` as the root of a lazy plan.
+Open the cytoplex store or ``.h5ad`` file at ``store`` as the root of a lazy plan.
 
 ```python
 >>> import tempfile
@@ -289,6 +289,9 @@ Open the cytoplex store at ``store`` as the root of a lazy plan.
 >>> convert(folder, folder / "pbmc.cpx")
 >>> atlas = scan(folder / "pbmc.cpx")
 >>> print(atlas)
+SCAN "..." (2 cells x 3 genes)
+>>> atlas.with_default_layer("counts").sink_h5ad(folder / "pbmc.h5ad")
+>>> print(scan(folder / "pbmc.h5ad", layer="umis"))
 SCAN "..." (2 cells x 3 genes)
 >>> scan(folder / "missing.cpx")
 Traceback (most recent call last):

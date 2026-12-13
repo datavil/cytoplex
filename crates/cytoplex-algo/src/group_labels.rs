@@ -10,18 +10,17 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::path::Path;
 
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::PipelineBlock;
-use cytoplex_store::{TableAxis, read_table_column};
+use cytoplex_store::{AtlasSource, TableAxis};
 use polars::prelude::{Column, DataType, IdxCa, IdxSize, StringChunked};
 
 /// The `groupby` cell column of one run and, once needed, its stored values.
 #[derive(Debug)]
 pub(crate) struct GroupColumn {
     name: String,
-    store: String,
+    source: AtlasSource,
     /// The store's cell count (`schema.json`), the stored column's length.
     n_stored_cells: u64,
     stored: Option<Column>,
@@ -41,12 +40,12 @@ enum LabelOrder {
 }
 
 impl GroupColumn {
-    /// The column `name` of the cells of the store at `store`, which holds
+    /// The column `name` of the cells of the scanned atlas `source`, which holds
     /// `n_stored_cells` cells.
-    pub(crate) fn new(name: &str, store: &str, n_stored_cells: u64) -> Self {
+    pub(crate) fn new(name: &str, source: &AtlasSource, n_stored_cells: u64) -> Self {
         Self {
             name: name.to_owned(),
-            store: store.to_owned(),
+            source: source.clone(),
             n_stored_cells,
             stored: None,
             order: LabelOrder::Text,
@@ -74,7 +73,7 @@ impl GroupColumn {
 
     fn corrupt(&self, problem: String) -> CytoplexError {
         CytoplexError::CorruptTable {
-            path: format!("{}/cells.parquet", self.store),
+            path: format!("{}/cells.parquet", self.source.path().display()),
             problem,
         }
     }
@@ -83,14 +82,13 @@ impl GroupColumn {
     /// `String` per cell, task 12.9).
     ///
     /// # Errors
-    /// As [`read_table_column`]; `CP-E113` if the column cannot be read or cast to text.
+    /// As [`AtlasSource::table_column`]; `CP-E113` if the column cannot be read or cast to text.
     pub(crate) fn labels(&mut self, block: &PipelineBlock) -> Result<StringChunked, CytoplexError> {
         let series = if let Ok(column) = block.columns.column(&self.name) {
             column.as_materialized_series().clone()
         } else {
             if self.stored.is_none() {
-                self.stored = Some(read_table_column(
-                    Path::new(&self.store),
+                self.stored = Some(self.source.table_column(
                     TableAxis::Cells,
                     &self.name,
                     self.n_stored_cells,

@@ -230,6 +230,12 @@ pub fn provenance_plan(store: &str) -> Result<Arc<Plan>, CytoplexError> {
 }
 
 fn read_plan(store: &str) -> StoredPlan {
+    if cytoplex_store::is_h5ad(Path::new(store)) {
+        return StoredPlan::Missing(
+            "it is an .h5ad file, which records no cytoplex plan; only a store written by sink_zarr does"
+                .to_owned(),
+        );
+    }
     let path = Path::new(store).join("provenance.json");
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,

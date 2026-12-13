@@ -3,8 +3,10 @@
 Install cytoplex with `pip install cytoplex` (or `uv add cytoplex`). Wheels need no
 system libraries.
 
-cytoplex works on its own store format, a folder of tiled sparse blocks that it reads in
-pieces. Convert once from `.h5ad`, 10x `.h5` or Matrix Market:
+cytoplex reads an `.h5ad` file in pieces, as it is: `cp.scan("pbmc3k.h5ad")`. Its own store
+format, a folder of tiled sparse blocks, is smaller on disk and faster to read on few
+threads. Convert once from `.h5ad`, 10x `.h5` or Matrix Market to work with the same data
+often:
 
 ```python
 import cytoplex as cp
@@ -12,15 +14,15 @@ import cytoplex as cp
 cp.convert("pbmc3k.h5ad", "pbmc3k.cpx", layer="counts")
 ```
 
-Chained methods then build a plan and read nothing. Only the terminals (`collect`,
+Both give the same results. [Which one to use](../migration.md#scanning-an-h5ad-file-or-converting-it)
+has the details. Chained methods then build a plan and read nothing. Only the terminals (`collect`,
 `sink_*`, `pull`, `select`, `to_*`) run it. Every method returns a new plan; layers,
 seeds, devices and memory limits are arguments, never global settings.
 
 ## A first pipeline
 
-The first steps of scanpy's PBMC 3k tutorial. `cytoplex.convert` turns an `.h5ad`, 10x
-`.h5` or Matrix Market file into a cytoplex store first:
-`cp.convert("pbmc3k.h5ad", "pbmc3k.cpx", layer="counts")`.
+The first steps of scanpy's PBMC 3k tutorial, on the store converted above
+(`cp.scan("pbmc3k.h5ad")` works as well).
 
 ```python
 import cytoplex as cp

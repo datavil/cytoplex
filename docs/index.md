@@ -126,8 +126,8 @@ Every number, including where cytoplex loses, is in
 
     ---
 
-    Import `.h5ad`, 10x `.h5` and Matrix Market; export `.h5ad`; hand embeddings to
-    scvi-tools and back; plot with cellestial.
+    Scan `.h5ad` files in place; import `.h5ad`, 10x `.h5` and Matrix Market; export
+    `.h5ad`; hand embeddings to scvi-tools and back; plot with cellestial.
 
     [:octicons-arrow-right-24: scvi-tools and Harmony](tutorials/interop.md)
 

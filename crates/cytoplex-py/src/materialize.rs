@@ -14,11 +14,13 @@
 //! of 7.3), or convert anything to
 //! Python objects (`handoff.rs`).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
+use cytoplex_exec::scan_source;
 use cytoplex_plan::{Member, Output, Plan, Sink};
+use cytoplex_store::AtlasSource;
 use pyo3::prelude::*;
 
 use crate::errors::to_py_err;
@@ -27,8 +29,8 @@ use crate::terminal;
 
 /// The store holding a plan's output, kept alive as long as this value.
 pub struct Materialized {
-    /// The store's path.
-    pub store: PathBuf,
+    /// The store, or the `.h5ad` file a bare scan reads (task 2.10).
+    pub source: AtlasSource,
     /// The temporary store this terminal wrote, deleted on drop (`None` for a bare
     /// scan).
     _scratch: Option<tempfile::TempDir>,
@@ -38,10 +40,12 @@ pub struct Materialized {
 
 /// The store `plan` scans, if the plan is a bare scan: a `SCAN` under nothing but
 /// `WITH_DEFAULT_LAYER` steps (they change no data).
-fn bare_scan(plan: &Plan) -> Option<&str> {
+fn bare_scan(plan: &Plan) -> Option<AtlasSource> {
     match plan {
         // An aggregated atlas's store is written by the run (task 6.19).
-        Plan::Scan(node) if node.params().aggregated().is_none() => Some(node.params().source()),
+        Plan::Scan(node) if node.params().aggregated().is_none() => {
+            Some(scan_source(node.params()))
+        }
         Plan::WithDefaultLayer(node) => node.input().and_then(|input| bare_scan(input)),
         _ => None,
     }
@@ -123,18 +127,10 @@ pub fn materialize(
         terminal::check_progress(py, function, progress)?;
         // The plan answers from the scan's snapshot (handles, estimates): a store
         // replaced since then is refused, never read as it is now (bug-hunter).
-        let stored = py
-            .detach(|| cytoplex_store::open_atlas_schema(Path::new(source)))
+        py.detach(|| source.check_schema(plan.schema()))
             .map_err(|error| to_py_err(py, &error))?;
-        if &stored != plan.schema() {
-            let error = CytoplexError::StoreChanged {
-                store: source.to_owned(),
-                problem: "its schema.json is not the one the plan read".to_owned(),
-            };
-            return Err(to_py_err(py, &error));
-        }
         return Ok(Materialized {
-            store: PathBuf::from(source),
+            source,
             _scratch: None,
             _collected: collected.cloned(),
         });
@@ -162,7 +158,7 @@ pub fn materialize(
         progress,
     )?;
     Ok(Materialized {
-        store,
+        source: AtlasSource::new(store, None),
         _scratch: Some(folder),
         _collected: None,
     })

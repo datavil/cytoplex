@@ -18,6 +18,12 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
 - `cytoplex.Atlas`, the type `cytoplex.scan` returns, for annotations
   (`data: AnnData | Atlas`) and `isinstance`. It still cannot be constructed directly.
+- `cytoplex.scan` takes an `.h5ad` file and reads it in place, without a conversion, with
+  the results of the store `convert` writes. `layer=` and `on_duplicate_ids=` are
+  `convert`'s, for `.h5ad` files only. Matrices stored by gene (`csc_matrix`) still need
+  `convert`. cytoplex 0.1.0 refuses a saved plan that scans an `.h5ad` file (`CP-E217`),
+  and cannot give the `provenance()` of a store written from one (`CP-E304`); it reads
+  such a store, and every plan on a store, as before.
 
 ## [0.1.0] - 2026-12-11
 

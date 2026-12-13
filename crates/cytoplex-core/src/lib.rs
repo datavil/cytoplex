@@ -14,7 +14,8 @@
 //! the [`RemovedGenes`] a resolver refuses to read (`CP-E203`). The format's name rules
 //! ([`member_name_problem`], [`column_name_problem`]), shared by store and plan (task 4.2). The JSON form of an expression, [`ExprJson`]
 //! (task 4.3, for the plan JSON). Per-cell QC metrics as expression leaves, [`QcMetric`]
-//! (task 6.1). Close-match suggestions for unknown names, [`suggest`] (task 8.2).
+//! (task 6.1). How a plan reads an `.h5ad` file it scans, [`H5adScan`] (task 2.10).
+//! Close-match suggestions for unknown names, [`suggest`] (task 8.2).
 #![forbid(unsafe_code)]
 
 mod expr;
@@ -25,6 +26,7 @@ mod expr_source;
 mod feature_name;
 mod gene_ids;
 mod gene_qc_metric;
+mod h5ad_scan;
 mod member_name;
 mod outlier;
 mod qc_metric;
@@ -44,6 +46,7 @@ pub use expr_source::Source;
 pub use feature_name::FeatureName;
 pub use gene_ids::GeneIds;
 pub use gene_qc_metric::GeneQcMetric;
+pub use h5ad_scan::{H5adScan, OnDuplicateIds};
 pub use member_name::{MAX_MEMBER_NAME_BYTES, column_name_problem, member_name_problem};
 pub use outlier::{Outlier, OutlierLimits, OutlierSide, holds_outlier};
 pub use qc_metric::QcMetric;

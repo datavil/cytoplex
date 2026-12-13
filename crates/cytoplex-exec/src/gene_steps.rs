@@ -17,12 +17,11 @@
 //! run time).
 
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::sync::Arc;
 
 use cytoplex_core::{ColumnDtype, GeneAxis, Source};
 use cytoplex_error::CytoplexError;
-use cytoplex_store::{CellBlock, CellData, CellValues, TableAxis, read_table};
+use cytoplex_store::{AtlasSource, CellBlock, CellData, CellValues, TableAxis};
 use polars::prelude::{DataFrame, IdxCa, IdxSize, NamedFrom, Series};
 use zarrs::storage::ReadableStorageTraits;
 
@@ -44,12 +43,12 @@ pub struct Genes {
 }
 
 impl Genes {
-    /// Every gene of the store at `store`, as stored.
+    /// Every gene of the scanned atlas, as stored.
     ///
     /// # Errors
-    /// As [`read_table`].
-    pub(crate) fn read(store: &str) -> Result<Self, CytoplexError> {
-        let table = read_table(Path::new(store), TableAxis::Genes)?;
+    /// As [`AtlasSource::table`].
+    pub(crate) fn read(source: &AtlasSource) -> Result<Self, CytoplexError> {
+        let table = source.table(TableAxis::Genes)?;
         Ok(Self {
             positions: (0..table.height() as u64).collect(),
             table,

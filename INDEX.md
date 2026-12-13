@@ -24,7 +24,7 @@ cytoplex is a lazy, streaming single-cell analysis library written in Rust and u
 Python through PyO3. Chained methods on an `Atlas` build a plan, and nothing reads data
 until a terminal (`collect`, `sink_zarr`, `sink_h5ad`, `pull`, `select`, `to_*`) runs it.
 The data lives in cytoplex's own Zarr store, which `cytoplex.convert` creates from `.h5ad`, 10x
-or Matrix Market files. Results match scanpy on the reference fixtures, and results are
+or Matrix Market files, or in an `.h5ad` file that `cytoplex.scan` reads in place. Results match scanpy on the reference fixtures, and results are
 bit-identical at any thread count (R11).
 
 **Aim** (from the user): beat scanpy on an Apple Silicon Mac with 16 GB, in both speed
@@ -58,7 +58,7 @@ The dependencies run top to bottom: `cytoplex-py` → `cytoplex-exec` / `cytople
 | Crate | What it holds | Main files |
 |---|---|---|
 | `crates/cytoplex-error` | `CytoplexError`, generated from `errors.toml` | `lib.rs`, `registry.rs` |
-| `crates/cytoplex-store` | The Zarr store layout, tile reads and writes, importers and exporters | Importers: `import_h5ad.rs`, `import_10x.rs`, `import_mtx.rs`, `import_convert.rs`. Tiles: `tile_reader.rs`, `tile_encode.rs`, `tile_decode.rs`, `tiling.rs`. Writers: `store_writer.rs`, `h5ad_writer.rs` (12.8's streamed `.h5ad`), `export_h5ad*.rs`. Also `remote_store.rs`, `concat*.rs`, `store_version.rs` (formats 0.1 and 0.2) |
+| `crates/cytoplex-store` | The Zarr store layout, tile reads and writes, importers and exporters | Importers: `import_h5ad.rs`, `import_10x.rs`, `import_mtx.rs`, `import_convert.rs`. Tiles: `tile_reader.rs`, `tile_encode.rs`, `tile_decode.rs`, `tiling.rs`. Writers: `store_writer.rs`, `h5ad_writer.rs` (12.8's streamed `.h5ad`), `export_h5ad*.rs`. Direct `.h5ad` scans (2.10): `atlas_source.rs`, `h5ad_source.rs`, `h5ad_layer.rs`, `h5_chunks.rs`, `h5_filters.rs`. Also `remote_store.rs`, `concat*.rs`, `store_version.rs` (formats 0.1 and 0.2) |
 | `crates/cytoplex-core` | The schema, expressions, name resolution and handles | `schema.rs`, `expr*.rs`, `resolve.rs`, `suggest.rs` (suggestions for misspelled names), `qc_metric.rs`, `gene_ids.rs` |
 | `crates/cytoplex-plan` | The logical plan, the optimizer, `explain`, `estimate` and plan JSON | `plan.rs`, `node.rs`, `optimize_*.rs` (predicate, projection, fusion, reuse), `physical_plan.rs`, `device_placement.rs`, `estimate*.rs`, `explain.rs`, `plan_json.rs` with `plan_json.schema.json`, one file per step (`neighbors.rs`, `umap.rs`, `metacells.rs`, ...) |
 | `crates/cytoplex-exec` | The streaming CPU executor and the algorithm implementations | Engine: `pipeline*.rs`, `block_stream.rs`, `cell_block_pool.rs`, `held_input.rs`, `held_store.rs`, `memory_limit.rs`, `run_control.rs`, `sink.rs`. Steps: `qc.rs`, `hvg*.rs`, `pca*.rs` (`pca/gpu.rs`), `neighbors*.rs`, `connectivities.rs`, `leiden.rs`, `umap*.rs`, `scale.rs`, `scrublet*.rs`, `metacells.rs`, `aggregate.rs`. SIMD kernels: `kernels/` |

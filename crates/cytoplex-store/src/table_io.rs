@@ -373,7 +373,10 @@ pub fn read_symbols(store: &Path, n_rows: u64) -> Result<Vec<Option<String>>, Cy
 
 /// `frame` with every non-ID `String` column cast to an `Enum` of its sorted distinct
 /// values.
-fn encode_strings(axis: TableAxis, frame: &DataFrame) -> Result<DataFrame, CytoplexError> {
+pub(crate) fn encode_strings(
+    axis: TableAxis,
+    frame: &DataFrame,
+) -> Result<DataFrame, CytoplexError> {
     let columns = frame
         .columns()
         .iter()

@@ -16,8 +16,8 @@
 use std::sync::Arc;
 
 use cytoplex_core::{
-    BinaryOp, CellExpr, Expr, ExprAxis, GeneExpr, GeneIds, GeneQcMetric, Literal, NullTest,
-    StrFunction,
+    BinaryOp, CellExpr, Expr, ExprAxis, GeneExpr, GeneIds, GeneQcMetric, H5adScan, Literal,
+    NullTest, OnDuplicateIds, StrFunction,
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
@@ -75,7 +75,7 @@ fn scan() -> Arc<Plan> {
     )
 }
 
-/// The same store without symbols, and one gene without a symbol.
+/// The same store without symbols, one gene without a symbol, and `.h5ad` files.
 fn scans() -> Vec<Arc<Plan>> {
     let schema = || serde_json::from_str(SCHEMA).unwrap();
     let ids = || GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
@@ -86,6 +86,17 @@ fn scans() -> Vec<Arc<Plan>> {
             "ünïcode/路径.cpx",
             schema(),
             ids().with_symbols([None, Some("TBCE".to_owned()), None]),
+        ),
+        // An `.h5ad` file with the default options, and with others (task 2.10).
+        Plan::scan_h5ad("pbmc.h5ad", schema(), ids(), Some(H5adScan::default())),
+        Plan::scan_h5ad(
+            "pbmc.h5ad",
+            schema(),
+            ids(),
+            Some(H5adScan {
+                layer: "umis".to_owned(),
+                on_duplicate_ids: OnDuplicateIds::Suffix,
+            }),
         ),
     ]
 }

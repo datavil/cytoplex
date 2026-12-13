@@ -40,7 +40,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU64, NonZeroUsize};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -49,10 +48,10 @@ use cytoplex_error::CytoplexError;
 use cytoplex_gpu::DeviceKernels;
 use cytoplex_plan::{
     Blocks, Cluster, Columns, CrossCellOp, HarmonyIntegrate, Member, Members, Metacells, Metric,
-    NeighborSearch, Neighbors, Operation, PhysicalPlan, Plan, Predicate, Umap, WithEmbedding,
+    NeighborSearch, Neighbors, Operation, PhysicalPlan, Plan, Predicate, Scan, Umap, WithEmbedding,
     centroids_name, loadings_name,
 };
-use cytoplex_store::{FloatValues, LayerReader, TableAxis, TileGrid, read_table_columns};
+use cytoplex_store::{AtlasSource, FloatValues, LayerReader, TableAxis, TileGrid};
 use polars::prelude::DataFrame;
 use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::ReadableStorageTraits;
@@ -254,10 +253,18 @@ impl CellStage {
     }
 }
 
+/// What `scan` reads: the store, or the `.h5ad` file with its options (task 2.10).
+pub fn scan_source(scan: &Scan) -> AtlasSource {
+    AtlasSource::new(scan.source(), scan.h5ad().cloned())
+}
+
 /// One output of a physical plan, lowered to a scan and a chain of streamed operators.
 #[derive(Debug, Clone)]
 pub struct Pipeline {
+    /// The scanned path, for errors and the store's members.
     pub(crate) store: String,
+    /// What the scan reads: a store or an `.h5ad` file (task 2.10).
+    pub(crate) source: AtlasSource,
     pub(crate) grid: TileGrid,
     /// The layers the scan reads.
     pub(crate) layers: Vec<String>,
@@ -418,6 +425,7 @@ impl Pipeline {
         let output_layers = layer_names(output_entry.reads()).collect();
         Ok(Self {
             store: root.source().to_owned(),
+            source: scan_source(root),
             grid,
             layers,
             stages,
@@ -465,19 +473,35 @@ impl Pipeline {
         self.block_cells
     }
 
-    /// Run on the store at the scan's source, a local directory.
+    /// Run on the store at the scan's source: a local directory, or an `.h5ad` file.
     ///
     /// # Errors
     /// Those of [`Pipeline::run_on`], and `CP-E110` if the directory cannot be opened.
     pub fn run(&self, options: ExecuteOptions) -> Result<BlockStream, CytoplexError> {
-        let storage = FilesystemStore::new(Path::new(&self.store)).map_err(|error| {
-            CytoplexError::StoreIo {
-                operation: "open store".to_owned(),
-                path: self.store.clone(),
-                detail: error.to_string(),
-            }
-        })?;
-        self.run_on(Arc::new(storage), options)
+        self.run_readers(self.local_readers()?, options)
+    }
+
+    /// A reader per scanned layer of the local store, or `.h5ad` file, at the scan's
+    /// source.
+    pub(crate) fn local_readers(&self) -> Result<Vec<LayerReader<FilesystemStore>>, CytoplexError> {
+        self.layers
+            .iter()
+            .map(|layer| self.source.layer_reader(layer, self.grid))
+            .collect()
+    }
+
+    /// A reader per scanned layer of the store in `storage`.
+    pub(crate) fn readers_on<S>(
+        &self,
+        storage: &Arc<S>,
+    ) -> Result<Vec<LayerReader<S>>, CytoplexError>
+    where
+        S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
+    {
+        self.layers
+            .iter()
+            .map(|layer| LayerReader::open(Arc::clone(storage), &self.store, layer, self.grid))
+            .collect()
     }
 
     /// Run on the store in `storage` (the scan's store, for example a remote one).
@@ -498,12 +522,19 @@ impl Pipeline {
     where
         S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
     {
-        let readers = Arc::new(
-            self.layers
-                .iter()
-                .map(|layer| LayerReader::open(Arc::clone(&storage), &self.store, layer, self.grid))
-                .collect::<Result<Vec<_>, _>>()?,
-        );
+        self.run_readers(self.readers_on(&storage)?, options)
+    }
+
+    /// [`Pipeline::run_on`] with the scanned layers' readers opened by the caller.
+    pub(crate) fn run_readers<S>(
+        &self,
+        readers: Vec<LayerReader<S>>,
+        options: ExecuteOptions,
+    ) -> Result<BlockStream, CytoplexError>
+    where
+        S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
+    {
+        let readers = Arc::new(readers);
         // Every statistics pass and the output's stream compute every cell once.
         let control = options.control.clone();
         let passes = self.stages.iter().fold(1_u64, |passes, stage| match stage {
@@ -592,7 +623,12 @@ impl Pipeline {
         // statistics passes.
         let mut operators = Vec::new();
         let mut statistics = Statistics::default();
-        let mut tables = RunTables::new(&self.store, self.grid.n_cells(), self.grid.n_genes());
+        let mut tables = RunTables::new(
+            &self.store,
+            &self.source,
+            self.grid.n_cells(),
+            self.grid.n_genes(),
+        );
         let mut members = StoredMembers::new(&self.store);
         // The rows each `neighbors` node searched (row-major, width), for umap's
         // placement of graph components.
@@ -1477,6 +1513,7 @@ fn substitute_recipes(
 /// lowered.
 struct RunTables {
     store: String,
+    source: AtlasSource,
     n_cells: u64,
     n_genes: u64,
     /// The cell columns read so far; steps lowered earlier keep the frame they got.
@@ -1485,9 +1522,10 @@ struct RunTables {
 }
 
 impl RunTables {
-    fn new(store: &str, n_cells: u64, n_genes: u64) -> Self {
+    fn new(store: &str, source: &AtlasSource, n_cells: u64, n_genes: u64) -> Self {
         Self {
             store: store.to_owned(),
+            source: source.clone(),
             n_cells,
             n_genes,
             cells: None,
@@ -1521,12 +1559,9 @@ impl RunTables {
         if missing.is_empty() {
             return Ok(known);
         }
-        let read = read_table_columns(
-            Path::new(&self.store),
-            TableAxis::Cells,
-            &missing,
-            self.n_cells,
-        )?;
+        let read = self
+            .source
+            .table_columns(TableAxis::Cells, &missing, self.n_cells)?;
         let cells = known
             .hstack(read.columns())
             .map(Arc::new)
@@ -1540,7 +1575,7 @@ impl RunTables {
 
     fn genes(&mut self) -> Result<&mut Genes, CytoplexError> {
         if self.genes.is_none() {
-            self.genes = Some(Genes::read(&self.store)?);
+            self.genes = Some(Genes::read(&self.source)?);
         }
         match self.genes.as_mut() {
             Some(genes) => Ok(genes),

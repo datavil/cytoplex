@@ -2552,6 +2552,67 @@ scanpy's 3.5 GB). At 200k it reaches 2.7 to 4.4 GB: the held store is 2.3 GB.
 hold it. A run that must stay small passes `memory_limit`, which drops the held store
 first.
 
+## Scanning an `.h5ad` file in place (task 2.10)
+
+`cp.scan("x.h5ad")` against scanning the converted store, converting first, and scanpy.
+Whole process from start to result (imports included), median of 7 interleaved rounds
+(`interleave.py`), files in the system's file cache, no other build running. Apple M4 Pro
+(12 cores, 24 GB), Dec 14, 2026, mains power. Synthetic counts of `make_data.py`: 20,000
+genes, 71 million stored values at 50k cells and 285 million at 200k. Work:
+`normalize_total`, `log1p`, `highly_variable_genes`, the gene table collected.
+
+| Source | pbmc3k, 10 threads | 50k, 10 threads | 50k, 1 thread | 200k, 10 threads |
+| --- | --- | --- | --- | --- |
+| `.h5ad`, uncompressed | 0.42 s, 210 MB | **0.47 s**, 692 MB | **0.82 s**, 504 MB | - |
+| `.h5ad`, gzip | 0.43 s, 206 MB | 0.56 s, 685 MB | 1.56 s, 508 MB | 1.66 s, 778 MB |
+| `.h5ad`, LZF | - | 0.56 s, 691 MB | 1.42 s, 505 MB | - |
+| existing `.cpx` | 0.52 s, 204 MB | 0.54 s, 711 MB | 1.21 s, 492 MB | **1.37 s**, 816 MB |
+| `convert` the gzip file, then scan | 0.70 s, 328 MB | 2.49 s, 1,134 MB | 3.15 s, 881 MB | 8.71 s, 1,138 MB |
+| scanpy, gzip | 3.98 s, 494 MB | 5.54 s, 2,174 MB | - | - |
+
+- scanpy's time includes a little over 2 s of imports; its read and work alone took 3.3 s
+  at 50k, against 0.53 s for the scanned gzip file.
+- `convert` picks its own threads: "1 thread" holds only for the scan after it.
+- With `memory_limit="400MB"` at 200k: gzip 2.28 s, 403 MB; `.cpx` 2.08 s, 393 MB;
+  convert, then scan 9.48 s, 991 MB.
+
+Other work at 50k, whole process:
+
+| Work | `.cpx` | `.h5ad`, uncompressed | `.h5ad`, gzip |
+| --- | --- | --- | --- |
+| Total counts, 10 threads | 0.27 s | 0.22 s | 0.29 s |
+| Total counts, 1 thread | 0.65 s | 0.29 s | 1.02 s |
+| One gene of every cell, 10 threads | 0.29 s | 0.23 s | 0.31 s |
+| The plan alone | 0.05 s | 0.06 s | 0.06 s |
+
+A dense `float32` matrix of 10k cells x 20,000 genes (7% nonzero), same work. Taken later
+the same day **on battery power**: compare within this table only.
+
+| Source | 10 threads | 1 thread |
+| --- | --- | --- |
+| dense `.h5ad`, uncompressed (765 MB) | 0.57 s, 653 MB | 0.63 s, 495 MB |
+| dense `.h5ad`, gzip (36 MB) | 1.43 s, 654 MB | 1.50 s, 521 MB |
+| the same counts as `csr_matrix` | 0.28 s, 504 MB | 0.35 s, 339 MB |
+| existing `.cpx` (21 MB) | 0.31 s, 519 MB | 0.43 s, 338 MB |
+| `convert` the uncompressed file, then scan | 1.04 s, 962 MB | 1.16 s, 796 MB |
+| scanpy, uncompressed | 3.23 s, 2,710 MB | - |
+
+**Where `.cpx` wins:**
+
+- Compressed files on one thread: gzip takes 1.3x (this work) to 1.6x (one pass) as long.
+- gzip at 200k cells on 10 threads: 1.2x.
+- Dense files: the HDF5 library reads them one at a time under its process-wide lock, so
+  threads hardly help. 1.9x as long as the store uncompressed, 4.7x gzip. Converting the
+  uncompressed file pays off from about the third run.
+- Matrices stored by gene are refused; converting the 50k one (CSC, gzip) took 9.4 s and
+  1,290 MB (task 2.13).
+- Disk: 105 MB against 162 MB (gzip) and 548 MB (uncompressed) at 50k.
+- Lookups of few genes, once 12.14 lands: a file has no gene blocks to skip.
+
+Why values are not read through the HDF5 library where it can be avoided: h5py reads the
+50k gzip matrix in 1.24 s on 1 thread and on 10; the whole pass here takes 0.22 s on 10.
+Not measured: a cold file cache, 1M cells (task 2.12).
+
 ## The sinks (task 12.8, with 5.24)
 
 ### Equal work first (5.24's rule, Dec 1, 2026)

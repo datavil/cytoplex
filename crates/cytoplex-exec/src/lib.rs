@@ -119,7 +119,7 @@ pub use metacells::{MetacellGrouping, MetacellStatistics, metacells};
 pub use neighbors::{NeighborGraph, NeighborStatistics, nearest_neighbors};
 pub use neighbors_clusters::{APPROXIMATE_PROBES, CLUSTER_ITERATIONS};
 pub use pca::PcaStatistics;
-pub use pipeline::{ExecuteOptions, Pipeline};
+pub use pipeline::{ExecuteOptions, Pipeline, scan_source};
 pub use pipeline_block::PipelineBlock;
 pub use qc::{CellQc, GeneSet, QcValues};
 pub use recipe::provenance_plan;

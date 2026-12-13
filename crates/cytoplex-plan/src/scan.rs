@@ -1,4 +1,5 @@
-//! The root node of every plan: a store, its schema and its gene IDs.
+//! The root node of every plan: a store (or an `.h5ad` file read in its place, task
+//! 2.10), its schema and its gene IDs.
 //!
 //! Does: hold the store location, and the `AtlasSchema` and gene IDs read from it when
 //! the plan was built (R6: the plan resolves names against this one fixed snapshot,
@@ -13,7 +14,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, Axis, GeneIds};
+use cytoplex_core::{AtlasSchema, Axis, GeneIds, H5adScan};
 
 use crate::aggregate::Aggregate;
 use crate::node::{CellScope, LogicalNode};
@@ -25,6 +26,8 @@ pub struct Scan {
     source: Arc<str>,
     schema: Arc<AtlasSchema>,
     gene_ids: Arc<GeneIds>,
+    /// How an `.h5ad` file is read in a store's place (task 2.10); `None` for a store.
+    h5ad: Option<H5adScan>,
     /// The aggregation that writes the store, for an aggregated atlas (task 6.19).
     origin: Option<Arc<Aggregate>>,
 }
@@ -37,8 +40,16 @@ impl Scan {
             source: Arc::from(source.into()),
             schema: Arc::new(schema),
             gene_ids: Arc::new(gene_ids),
+            h5ad: None,
             origin: None,
         }
+    }
+
+    /// This scan reading the `.h5ad` file at its source as `h5ad` says.
+    #[must_use]
+    pub(crate) fn with_h5ad(mut self, h5ad: Option<H5adScan>) -> Self {
+        self.h5ad = h5ad;
+        self
     }
 
     /// The root of an aggregated atlas (task 6.19): the store `origin` will write,
@@ -63,6 +74,11 @@ impl Scan {
     /// The store location as given to the scan.
     pub fn source(&self) -> &str {
         &self.source
+    }
+
+    /// How the `.h5ad` file at the source is read (task 2.10), or `None` for a store.
+    pub fn h5ad(&self) -> Option<&H5adScan> {
+        self.h5ad.as_ref()
     }
 
     /// The store's schema, as read when the plan was built.

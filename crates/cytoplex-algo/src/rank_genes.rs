@@ -25,7 +25,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
-use cytoplex_exec::{CellValues, ExecuteOptions, Pipeline, PipelineBlock};
+use cytoplex_exec::{CellValues, ExecuteOptions, Pipeline, PipelineBlock, scan_source};
 use cytoplex_plan::{Member, OptimizeOptions, Output, PhysicalOptions, Plan, physical_plan};
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
@@ -177,8 +177,12 @@ pub fn rank_genes_groups(
         plan_gene_ids: plan.genes().to_vec(),
         execute,
         layer,
-        store: store.clone(),
-        column: GroupColumn::new(&parameters.groupby, &store, plan.root().schema().n_cells),
+        store,
+        column: GroupColumn::new(
+            &parameters.groupby,
+            &scan_source(plan.root()),
+            plan.root().schema().n_cells,
+        ),
         selection,
         codes: LabelCodes::default(),
         slots: Vec::new(),

@@ -98,7 +98,18 @@ impl Plan {
         schema: cytoplex_core::AtlasSchema,
         gene_ids: cytoplex_core::GeneIds,
     ) -> Arc<Self> {
-        let scan = Scan::new(source, schema, gene_ids);
+        Self::scan_h5ad(source, schema, gene_ids, None)
+    }
+
+    /// [`Plan::scan`] of the `.h5ad` file at `source`, read as `h5ad` says (task 2.10);
+    /// `None` for a store.
+    pub fn scan_h5ad(
+        source: impl Into<String>,
+        schema: cytoplex_core::AtlasSchema,
+        gene_ids: cytoplex_core::GeneIds,
+        h5ad: Option<cytoplex_core::H5adScan>,
+    ) -> Arc<Self> {
+        let scan = Scan::new(source, schema, gene_ids).with_h5ad(h5ad);
         let state = NodeState::root(
             scan.shared_source(),
             scan.output_schema(),

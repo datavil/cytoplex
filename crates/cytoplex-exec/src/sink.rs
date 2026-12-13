@@ -54,11 +54,11 @@ use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, GeneExpr, Lineage, So
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{Columns, Member, Members, Plan, Sink, Transform, all_members};
 use cytoplex_store::{
-    CellBlock, CommitCheck, Embedding, Graph, H5adWriter, LayerSpec, LayerWriteOptions,
-    SinkH5adOptions, StoreWriter, TableAxis, Tiling, ValueDtype, read_table, sink_h5ad_checked,
+    CellBlock, CommitCheck, Embedding, Graph, H5adWriter, LayerReader, LayerSpec,
+    LayerWriteOptions, SinkH5adOptions, StoreWriter, TableAxis, Tiling, ValueDtype,
+    sink_h5ad_checked,
 };
 use polars::prelude::{Column, DataFrame, DataType, IdxCa, IdxSize, NamedFrom, Series};
-use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::ReadableStorageTraits;
 
 use crate::expression::{Prepared, cast};
@@ -381,14 +381,7 @@ impl Pipeline {
     /// # Errors
     /// Those of [`Pipeline::sink_on`], and `CP-E110` if the store cannot be opened.
     pub fn sink(&self, options: ExecuteOptions, overwrite: bool) -> Result<u64, CytoplexError> {
-        let storage = FilesystemStore::new(Path::new(&self.store)).map_err(|error| {
-            CytoplexError::StoreIo {
-                operation: "open store".to_owned(),
-                path: self.store.clone(),
-                detail: error.to_string(),
-            }
-        })?;
-        self.sink_on(Arc::new(storage), options, overwrite)
+        self.sink_readers(|| self.local_readers(), options, overwrite)
     }
 
     /// [`Pipeline::sink`] reading the store from `storage`. Blocks until the target is
@@ -412,6 +405,20 @@ impl Pipeline {
     where
         S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
     {
+        self.sink_readers(|| self.readers_on(&storage), options, overwrite)
+    }
+
+    /// [`Pipeline::sink_on`] with the scanned layers' readers opened by `open`, after
+    /// the checks that need none.
+    fn sink_readers<S>(
+        &self,
+        open: impl FnOnce() -> Result<Vec<LayerReader<S>>, CytoplexError>,
+        options: ExecuteOptions,
+        overwrite: bool,
+    ) -> Result<u64, CytoplexError>
+    where
+        S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
+    {
         let Some(spec) = &self.sink else {
             return Err(CytoplexError::InvalidArgument {
                 function: "Pipeline::sink".to_owned(),
@@ -428,7 +435,7 @@ impl Pipeline {
             Sink::Zarr { .. } => Destination::Store,
             Sink::H5ad { .. } => Destination::H5ad,
         };
-        self.write_output(spec, storage, options, &target, overwrite, destination)
+        self.write_output(spec, open()?, options, &target, overwrite, destination)
     }
 
     /// Stream the plan into `destination` at `target`; the cells written. Every write
@@ -438,7 +445,7 @@ impl Pipeline {
     fn write_output<S>(
         &self,
         spec: &SinkSpec,
-        storage: Arc<S>,
+        readers: Vec<LayerReader<S>>,
         options: ExecuteOptions,
         target: &Path,
         overwrite: bool,
@@ -449,12 +456,12 @@ impl Pipeline {
     {
         let control = options.control.clone();
         let started_at = SystemTime::now();
-        let mut stream = self.run_on(storage, options)?;
+        let mut stream = self.run_readers(readers, options)?;
         let streamed = Instant::now();
         let thread_pool = Arc::clone(stream.thread_pool());
         let genes = match stream.genes() {
             Some(genes) => genes.table().clone(),
-            None => read_table(Path::new(&self.store), TableAxis::Genes)?,
+            None => self.source.table(TableAxis::Genes)?,
         };
         let genes = select_columns(&genes, &spec.genes, None, TableAxis::Genes, &self.store)?;
         let mut writer = thread_pool.install(|| {
@@ -526,7 +533,9 @@ impl Pipeline {
         let statistics = stream.statistics();
         let timings = stream.timings();
         let n_cells = thread_pool.install(|| -> Result<u64, CytoplexError> {
-            let stored = read_table(Path::new(&self.store), TableAxis::Cells)?
+            let stored = self
+                .source
+                .table(TableAxis::Cells)?
                 .take(&IdxCa::new("cells".into(), positions))
                 .map_err(|error| corrupt(&self.store, &error.to_string()))?;
             let cells = select_columns(

@@ -20,16 +20,20 @@
 
 use std::collections::VecDeque;
 use std::num::{NonZeroU64, NonZeroUsize};
+use std::path::Path;
 use std::sync::Arc;
 
+use cytoplex_core::H5adScan;
 use cytoplex_error::CytoplexError;
 use rayon::prelude::*;
 use zarrs::array::Array;
 use zarrs::array_subset::ArraySubset;
+use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::ReadableStorageTraits;
 
 use crate::aligned_buffer::AlignedBuffer;
 use crate::cell_block::{CellBlock, CellBlockParts, CellData};
+use crate::h5ad_layer::{H5Value, H5adLayer};
 use crate::layer_open::{OpenedLayer, ValueDtype, open_layer};
 use crate::selection::{AxisSelection, BlockPick, block_picks};
 use crate::store_version::check_format_version;
@@ -55,7 +59,15 @@ pub trait BlockBuffers: Sync {
 pub struct LayerReader<S: ?Sized> {
     store: String,
     grid: TileGrid,
-    layer: OpenedLayer<S>,
+    layer: Backing<S>,
+}
+
+/// Where a [`LayerReader`]'s rows come from.
+enum Backing<S: ?Sized> {
+    /// The tiles of a stored layer.
+    Tiles(Box<OpenedLayer<S>>),
+    /// A matrix of an `.h5ad` file: each cell block is one tile over every gene.
+    H5ad(Box<H5adLayer>),
 }
 
 /// One cell block's selected rows (or, from [`LayerReader::cell_blocks_of_rows`], a
@@ -121,7 +133,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         Ok(Self {
             store: store.to_owned(),
             grid,
-            layer,
+            layer: Backing::Tiles(Box::new(layer)),
         })
     }
 
@@ -213,12 +225,11 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
             parts.into_iter().map(move |part| (part, split))
         })
         .collect();
-        let gene_picks = block_picks(
-            genes,
-            TableAxis::Genes,
-            grid.n_genes(),
-            grid.gene_block_size(),
-        )?;
+        let gene_block_size = match &self.layer {
+            Backing::Tiles(_) => grid.gene_block_size(),
+            Backing::H5ad(_) => grid.n_genes().max(1),
+        };
+        let gene_picks = block_picks(genes, TableAxis::Genes, grid.n_genes(), gene_block_size)?;
         let n_genes = gene_picks.iter().map(BlockPick::len).sum();
         Ok(CellBlocks {
             reader: self,
@@ -244,7 +255,11 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         part_rows: usize,
         buffers: Option<&dyn BlockBuffers>,
     ) -> Vec<Result<SelectedBlock, CytoplexError>> {
-        let block = match self.layer.dtype {
+        let dtype = match &self.layer {
+            Backing::Tiles(layer) => layer.dtype,
+            Backing::H5ad(layer) => layer.dtype,
+        };
+        let block = match dtype {
             ValueDtype::F32 => self
                 .read_parts_of::<f32>(cell_pick, *split, gene_picks, part_rows, buffers)
                 .map(|parts| {
@@ -290,7 +305,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
 
     /// [`LayerReader::read_parts`] for values of type `T`: each part's local rows and
     /// its joined block.
-    fn read_parts_of<T: LayerValue>(
+    fn read_parts_of<T: H5Value>(
         &self,
         cell_pick: &BlockPick,
         split: bool,
@@ -298,16 +313,28 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         part_rows: usize,
         buffers: Option<&dyn BlockBuffers>,
     ) -> Result<Vec<JoinedPart<T>>, CytoplexError> {
-        let runs = self.tile_runs(cell_pick, split, gene_picks);
-        let at = runs_at(gene_picks.len(), &runs);
-        // Collect every result in gene block order, then take the first error, so the
-        // error reported does not depend on the thread count (R11).
-        let read = runs
-            .par_iter()
-            .map(|run| self.read_run::<T>(cell_pick, split, &gene_picks[run.clone()]))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()?;
+        let (at, read) = match &self.layer {
+            Backing::Tiles(layer) => {
+                let runs = self.tile_runs(layer, cell_pick, split, gene_picks);
+                // Collect every result in gene block order, then take the first error, so
+                // the error reported does not depend on the thread count (R11).
+                let read = runs
+                    .par_iter()
+                    .map(|run| {
+                        self.read_run::<T>(layer, cell_pick, split, &gene_picks[run.clone()])
+                    })
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .collect::<Result<Vec<_>, _>>()?;
+                (runs_at(gene_picks.len(), &runs), read)
+            }
+            // No gene selected: rows without entries, nothing read.
+            Backing::H5ad(_) if gene_picks.is_empty() => (Vec::new(), Vec::new()),
+            Backing::H5ad(layer) => (
+                vec![Some((0, 0))],
+                vec![self.read_h5ad_rows::<T>(layer, cell_pick)?],
+            ),
+        };
         let tiles = run_tiles(&at, &read);
         let rows = cell_pick.locals();
         // An indexed parallel collect keeps the parts in cell order (R11).
@@ -320,6 +347,27 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
             .collect())
     }
 
+    /// The rows `cell_pick` spans of an `.h5ad` file's matrix, as a run of one tile over
+    /// every gene. `indptr` covers the cell block's rows up to the last one read.
+    fn read_h5ad_rows<T: H5Value>(
+        &self,
+        layer: &H5adLayer,
+        cell_pick: &BlockPick,
+    ) -> Result<TileRun<T>, CytoplexError> {
+        let first_cell = cell_pick.block * self.grid.cell_block_size();
+        let (first_row, last_row) = cell_pick.span();
+        let rows = layer
+            .read_rows::<T>(first_cell + u64::from(first_row)..first_cell + u64::from(last_row))?;
+        let mut indptr = vec![0; first_row as usize];
+        indptr.extend_from_slice(&rows.indptr);
+        Ok(TileRun {
+            indptr,
+            indices: rows.indices,
+            data: rows.data,
+            tiles: vec![(0, 0)],
+        })
+    }
+
     /// The runs of `gene_picks` (as ranges of their positions) whose tiles in
     /// `cell_pick`'s cell block are read together: adjacent gene blocks with non-empty
     /// tiles, each tile within its size bound (format.md §4.5). A tile over its bound
@@ -328,6 +376,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
     /// Fixed by the store and the selection, never by the thread count (R11).
     fn tile_runs(
         &self,
+        layer: &OpenedLayer<S>,
         cell_pick: &BlockPick,
         split: bool,
         gene_picks: &[BlockPick],
@@ -338,7 +387,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         // Whether the last run may grow by the next adjacent tile.
         let mut open = false;
         for (at, gene_pick) in gene_picks.iter().enumerate() {
-            let (start, end) = self.tile_entries(block, gene_pick.block);
+            let (start, end) = self.tile_entries(layer, block, gene_pick.block);
             if start == end {
                 open = false;
                 continue;
@@ -356,12 +405,9 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
 
     /// Tile `(block, gene_block)`'s entries in `indices` and `data`, from
     /// `tile_offsets` (checked on open).
-    fn tile_entries(&self, block: u64, gene_block: u64) -> (u64, u64) {
+    fn tile_entries(&self, layer: &OpenedLayer<S>, block: u64, gene_block: u64) -> (u64, u64) {
         let tile = (block * self.grid.n_gene_blocks() + gene_block) as usize;
-        (
-            self.layer.tile_offsets[tile],
-            self.layer.tile_offsets[tile + 1],
-        )
+        (layer.tile_offsets[tile], layer.tile_offsets[tile + 1])
     }
 
     /// Read and check the tiles `(block, g)` of a run from
@@ -372,17 +418,17 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
     /// `indptr` and then its rows, as reading them one by one did.
     fn read_run<T: LayerValue>(
         &self,
+        layer: &OpenedLayer<S>,
         cell_pick: &BlockPick,
         split: bool,
         run: &[BlockPick],
     ) -> Result<TileRun<T>, CytoplexError> {
         let block = cell_pick.block;
         let grid = &self.grid;
-        let layer = &self.layer;
         let rows = grid.rows(block);
         // A run of more than one tile has every tile within its bound (tile_runs).
         if let [gene_pick] = run {
-            let (start, end) = self.tile_entries(block, gene_pick.block);
+            let (start, end) = self.tile_entries(layer, block, gene_pick.block);
             let width = grid.width(gene_pick.block);
             // tile_offsets passed check_tile_offsets, so end >= start. Bound the tile
             // before allocating for it (format.md §4.5: tile nnz <= rows(b) * width(g)).
@@ -422,11 +468,11 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
             (0, rows as u32)
         };
         let (first_row, last_row) = (first_row as usize, last_row as usize);
-        let run_start = self.tile_entries(block, first.block).0;
+        let run_start = self.tile_entries(layer, block, first.block).0;
         // Each tile's first and last entry read, within the layer. A split tile's come
         // from its indptr, so check it before it sizes a read.
         let (read_start, read_end) = if split {
-            let (start, end) = self.tile_entries(block, first.block);
+            let (start, end) = self.tile_entries(layer, block, first.block);
             check_tile_indptr(
                 &layer.name,
                 (block, first.block),
@@ -439,7 +485,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
                 start + u64::from(indptr[last_row]),
             )
         } else {
-            (run_start, self.tile_entries(block, last.block).1)
+            (run_start, self.tile_entries(layer, block, last.block).1)
         };
         let (indices, data) = if read_start == read_end {
             (Vec::new(), Vec::new())
@@ -454,7 +500,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         };
         let mut tiles = Vec::with_capacity(run.len());
         for (place, gene_pick) in run.iter().enumerate() {
-            let (start, end) = self.tile_entries(block, gene_pick.block);
+            let (start, end) = self.tile_entries(layer, block, gene_pick.block);
             let tile_id = (block, gene_pick.block);
             let tile_indptr = &indptr[place * row_len..(place + 1) * row_len];
             check_tile_indptr(
@@ -484,6 +530,26 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
             indices,
             data,
             tiles,
+        })
+    }
+}
+
+impl LayerReader<FilesystemStore> {
+    /// Open layer `layer` of the `.h5ad` file at `path`, read with `options` (see
+    /// `h5ad_layer`). The storage type is only a placeholder: the file has no storage.
+    ///
+    /// # Errors
+    /// Those of [`H5adLayer::open`].
+    pub(crate) fn open_h5ad(
+        path: &Path,
+        layer: &str,
+        grid: TileGrid,
+        options: &H5adScan,
+    ) -> Result<Self, CytoplexError> {
+        Ok(Self {
+            layer: Backing::H5ad(Box::new(H5adLayer::open(path, layer, &grid, options)?)),
+            store: path.display().to_string(),
+            grid,
         })
     }
 }

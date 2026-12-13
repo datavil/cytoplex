@@ -18,12 +18,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cytoplex_algo::{Deseq2, FilterByExpression, RankGenesGroups};
-use cytoplex_core::{CellExpr, GeneIds};
+use cytoplex_core::{CellExpr, GeneIds, H5adScan, OnDuplicateIds};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
     AggregateHow, ChainStep, Cluster, ClusterMethod, DeviceRequest, Explain, HarmonyIntegrate,
     Metacells, Neighbors, PhysicalOptions, Plan, Scrublet, Umap,
 };
+use cytoplex_store::AtlasSource;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString, PyTuple};
 use pyo3::{IntoPyObjectExt, PyAny};
@@ -3353,7 +3354,8 @@ impl Atlas {
     /// Raises
     /// ------
     /// StoreIOError
-    ///     ``CP-E110``: the store has no readable ``provenance.json``.
+    ///     ``CP-E110``: the store has no readable ``provenance.json``; a scanned
+    ///     ``.h5ad`` file never has one.
     /// LineageError
     ///     ``CP-E304``: its ``provenance.json`` is not JSON.
     ///
@@ -3384,8 +3386,8 @@ impl Atlas {
     /// Raises
     /// ------
     /// LineageError
-    ///     ``CP-E304``: the store holds no plan (an import from ``convert``), or its
-    ///     ``provenance.json`` cannot be read.
+    ///     ``CP-E304``: the store holds no plan (an import from ``convert``), its
+    ///     ``provenance.json`` cannot be read, or the plan scans an ``.h5ad`` file.
     ///
     /// Examples
     /// --------
@@ -3830,17 +3832,32 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
         .map_err(|error| to_py_err(py, &error))
 }
 
-/// Open the cytoplex store at ``store`` as the root of a lazy plan.
+/// Open the cytoplex store or ``.h5ad`` file at ``store`` as the root of a lazy plan.
 ///
 /// Reads the store's ``schema.json`` and its gene IDs (and gene symbols, when the gene
 /// table has a ``symbol`` column), so names can be resolved and checked when the plan
 /// is built (R6). Reads no matrix tile and no other column (R1). Every method of the
 /// returned ``Atlas`` builds a new plan on top of this one (R2).
 ///
+/// An ``.h5ad`` file is read in place, with no store written: every step and terminal
+/// gives what it gives on the store ``convert`` writes for that file with the same
+/// ``layer`` and ``on_duplicate_ids``. ``obs`` and ``var`` are read and checked by the
+/// scan; matrices only by a run, one block of cells at a time. Scan the file to work
+/// with it once or twice; ``convert`` it to work with it often, on few genes, or from a
+/// matrix stored by gene (see Notes).
+///
 /// Parameters
 /// ----------
 /// store : str or os.PathLike[str]
-///     Path of a local cytoplex store, as ``convert`` writes it.
+///     Path of a local cytoplex store, as ``convert`` writes it, or of a local
+///     ``.h5ad`` file written by anndata >= 0.8 (told by its name's ending).
+/// layer : str, optional
+///     For an ``.h5ad`` file only: the layer name of ``X``, as in ``convert``.
+///     Default: ``"counts"``. The file's ``layers`` keep their own names.
+/// on_duplicate_ids : {"error", "suffix"}, optional
+///     For an ``.h5ad`` file only: what happens to repeated cell or gene IDs, as in
+///     ``convert``. ``"error"`` (the default) refuses the file; ``"suffix"`` appends
+///     ``-1``, ``-2``, ... to later occurrences. The file itself is never changed.
 ///
 /// Returns
 /// -------
@@ -3855,7 +3872,38 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// FormatVersionError
 ///     ``CP-E115``: the store has a ``format_version`` this cytoplex does not read.
 /// StoreIOError
-///     ``CP-E110``: a file of the store cannot be read.
+///     ``CP-E110``: a file of the store, or the ``.h5ad`` file, cannot be read.
+/// PlanError
+///     ``CP-E215``: ``layer`` or ``on_duplicate_ids`` given for a cytoplex store.
+/// DuplicateIdError
+///     ``CP-E101``: repeated IDs in an ``.h5ad`` file, with ``on_duplicate_ids="error"``.
+/// InputFileError
+///     ``CP-E120``: an ``.h5ad`` file with an encoding or dtype that cannot be read, or
+///     a matrix stored by gene (``csc_matrix``). ``CP-E121``: invalid content.
+/// StoreInputError
+///     ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` file that already has a
+///     ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
+///     bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns.
+///
+/// Notes
+/// -----
+/// For an ``.h5ad`` file:
+///
+/// - ``obsm``, ``varm``, ``obsp``, ``varp``, ``uns`` and ``raw`` are not read, as in
+///   ``convert``.
+/// - A layer's ``nnz`` in ``schema()`` is the number of entries the file stores: an upper
+///   bound if it holds zeros or repeated entries, and cells x genes for a dense matrix.
+///   Values and results are those of the converted store; only estimates based on
+///   ``nnz`` are higher.
+/// - A store has its entries split by blocks of genes; a file does not, so a plan on few
+///   genes still reads whole cells.
+/// - Matrices compressed by gzip or LZF are decoded on all threads. Dense matrices,
+///   other filters and big-endian values are read by the HDF5 library, one read at a
+///   time.
+/// - A file anndata wrote with ``compression=hdf5plugin.FILTERS["zstd"]`` cannot be read
+///   (``CP-E110``), as by ``convert``: its tables are zstd too, which cytoplex's HDF5
+///   library lacks. Save it with ``compression="gzip"`` or ``"lzf"``. zstd on the
+///   matrices alone is read.
 ///
 /// Examples
 /// --------
@@ -3875,27 +3923,71 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// >>> atlas = scan(folder / "pbmc.cpx")
 /// >>> print(atlas)
 /// SCAN "..." (2 cells x 3 genes)
+/// >>> atlas.with_default_layer("counts").sink_h5ad(folder / "pbmc.h5ad")
+/// >>> print(scan(folder / "pbmc.h5ad", layer="umis"))
+/// SCAN "..." (2 cells x 3 genes)
 /// >>> scan(folder / "missing.cpx")
 /// Traceback (most recent call last):
 ///     ...
 /// cytoplex.errors.CorruptStoreError: CP-E116: ...
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (store, /))]
-pub fn scan(py: Python<'_>, store: PathBuf) -> PyResult<Atlas> {
+#[pyo3(signature = (store, /, *, layer=None, on_duplicate_ids=None))]
+pub fn scan(
+    py: Python<'_>,
+    store: PathBuf,
+    layer: Option<String>,
+    #[gen_stub(override_type(type_repr = "typing.Literal['error', 'suffix'] | None", imports = ("typing",)))]
+    on_duplicate_ids: Option<&str>,
+) -> PyResult<Atlas> {
+    let h5ad = if cytoplex_store::is_h5ad(&store) {
+        let mut options = H5adScan::default();
+        if let Some(layer) = layer {
+            options.layer = layer;
+        }
+        if let Some(value) = on_duplicate_ids {
+            options.on_duplicate_ids =
+                OnDuplicateIds::parse(value).map_err(|error| to_py_err(py, &error))?;
+        }
+        Some(options)
+    } else {
+        // A store's layers have their names and its IDs are unique: refused, so the
+        // argument is never silently without effect (decided by the user, Dec 14, 2026).
+        let given = [
+            ("layer", layer.as_deref()),
+            ("on_duplicate_ids", on_duplicate_ids),
+        ];
+        for (parameter, value) in given {
+            if let Some(value) = value {
+                let error = terminal::invalid(
+                    "scan",
+                    parameter,
+                    format!("{value:?}"),
+                    "it says how an .h5ad file is read, and this is not one",
+                    "nothing for a cytoplex store, or the path of an .h5ad file as store and a value",
+                );
+                return Err(to_py_err(py, &error));
+            }
+        }
+        None
+    };
     Ok(Atlas {
-        plan: open_plan(py, store)?,
+        plan: open_source(py, &AtlasSource::new(store, h5ad))?,
         collected: None,
     })
 }
 
-/// The root plan of the store at `store`: its schema, gene IDs and symbols (`scan`).
+/// The root plan of the store at `store` (`scan`).
 pub(crate) fn open_plan(py: Python<'_>, store: PathBuf) -> PyResult<Arc<Plan>> {
+    open_source(py, &AtlasSource::new(store, None))
+}
+
+/// The root plan of `source`: its schema, gene IDs and symbols.
+fn open_source(py: Python<'_>, source: &AtlasSource) -> PyResult<Arc<Plan>> {
     let (schema, gene_ids) = py
         .detach(|| {
-            let schema = cytoplex_store::open_atlas_schema(&store)?;
-            let gene_ids =
-                cytoplex_store::read_ids(&store, cytoplex_store::TableAxis::Genes, schema.n_genes)?;
+            let schema = source.schema()?;
+            let gene_ids = source.ids(cytoplex_store::TableAxis::Genes, schema.n_genes)?;
             let mut gene_ids = GeneIds::new(gene_ids);
             // Symbols for `by='symbol'` (task 3.9): read only when the gene table has a
             // string `symbol` column; otherwise the resolver says why there are none.
@@ -3904,13 +3996,17 @@ pub(crate) fn open_plan(py: Python<'_>, store: PathBuf) -> PyResult<Arc<Plan>> {
                     && matches!(column.dtype, cytoplex_core::ColumnDtype::Enum { .. })
             });
             if has_symbols {
-                gene_ids =
-                    gene_ids.with_symbols(cytoplex_store::read_symbols(&store, schema.n_genes)?);
+                gene_ids = gene_ids.with_symbols(source.symbols(schema.n_genes)?);
             }
             Ok::<_, cytoplex_error::CytoplexError>((schema, gene_ids))
         })
         .map_err(|error| to_py_err(py, &error))?;
-    Ok(Plan::scan(store.display().to_string(), schema, gene_ids))
+    Ok(Plan::scan_h5ad(
+        source.path().display().to_string(),
+        schema,
+        gene_ids,
+        source.h5ad().cloned(),
+    ))
 }
 
 /// The physical options `explain` and `estimate` show for `plan` (task 5.14): those

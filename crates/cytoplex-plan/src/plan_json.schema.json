@@ -98,14 +98,25 @@
       "additionalProperties": false,
       "properties": {
         "method": true,
-        "source": {"type": "string", "description": "The store location."},
+        "source": {"type": "string", "description": "The location of the store or .h5ad file."},
         "schema": {"$ref": "#/$defs/atlas_schema"},
         "gene_ids": {"$ref": "#/$defs/strings", "description": "Every gene ID, in store order, unique; as many as schema.n_genes."},
         "symbols": {
           "description": "One symbol per gene (null for none), or null when the store has no symbols.",
           "type": ["array", "null"],
           "items": {"$ref": "#/$defs/string_or_null"}
-        }
+        },
+        "h5ad": {"$ref": "#/$defs/h5ad_scan"}
+      }
+    },
+    "h5ad_scan": {
+      "description": "Only for an .h5ad source: how the file is read (task 2.10). Without it, as scan does by default. cytoplex 0.1.0 refuses a plan with this key (CP-E217).",
+      "type": ["object", "null"],
+      "required": ["layer", "on_duplicate_ids"],
+      "additionalProperties": false,
+      "properties": {
+        "layer": {"type": "string", "description": "The layer name of X."},
+        "on_duplicate_ids": {"enum": ["error", "suffix"], "description": "What happens to repeated cell or gene IDs, as in convert."}
       }
     },
     "with_default_layer": {

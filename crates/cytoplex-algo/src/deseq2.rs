@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
-use cytoplex_exec::{CellValues, ExecuteOptions, Pipeline};
+use cytoplex_exec::{CellValues, ExecuteOptions, Pipeline, scan_source};
 use cytoplex_plan::{Member, OptimizeOptions, Output, PhysicalOptions, Plan, physical_plan};
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 
@@ -200,7 +200,7 @@ fn collect(
     let n_stored = plan.root().schema().n_cells;
     let mut columns: Vec<GroupColumn> = std::iter::once(&parameters.condition)
         .chain(&parameters.covariates)
-        .map(|name| GroupColumn::new(name, &store, n_stored))
+        .map(|name| GroupColumn::new(name, &scan_source(plan.root()), n_stored))
         .collect();
     let corrupt = |problem: String| CytoplexError::CorruptTable {
         path: store.clone(),

@@ -20,9 +20,9 @@ use std::sync::Arc;
 
 use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, GeneExpr, Source};
 use cytoplex_error::CytoplexError;
-use cytoplex_exec::{ExecuteOptions, Genes, Pipeline};
+use cytoplex_exec::{ExecuteOptions, Genes, Pipeline, scan_source};
 use cytoplex_plan::{Columns, Member, Output, Plan, Scan};
-use cytoplex_store::TableAxis;
+use cytoplex_store::{AtlasSource, TableAxis};
 use polars::prelude::{Column, DataFrame, DataType, IntoColumn, NamedFrom, Series};
 use pyo3::exceptions::{PyRecursionError, PyValueError};
 use pyo3::prelude::*;
@@ -141,30 +141,22 @@ fn stream(
     })
 }
 
-/// The scanned store's path, after checking that its `schema.json` is still the one
+/// The scanned store or `.h5ad` file, after checking that its schema is still the one
 /// the plan read (`CP-E127` otherwise, as 7.3's terminals).
-fn checked_store<'p>(py: Python<'_>, plan: &'p Plan) -> PyResult<&'p str> {
+fn checked_source(py: Python<'_>, plan: &Plan) -> PyResult<AtlasSource> {
     let root = plan.root();
-    let source = root.source();
-    let stored = py
-        .detach(|| cytoplex_store::open_atlas_schema(Path::new(source)))
+    let source = scan_source(root);
+    py.detach(|| source.check_schema(root.schema()))
         .map_err(|error| to_py_err(py, &error))?;
-    if &stored != root.schema().as_ref() {
-        let error = CytoplexError::StoreChanged {
-            store: source.to_owned(),
-            problem: "its schema.json is not the one the plan read".to_owned(),
-        };
-        return Err(to_py_err(py, &error));
-    }
     Ok(source)
 }
 
 /// The cell IDs of the store at the store positions `cells`.
 fn cell_ids_at(py: Python<'_>, plan: &Plan, cells: &[u64]) -> PyResult<Vec<String>> {
-    let store = checked_store(py, plan)?;
+    let source = checked_source(py, plan)?;
     let n_cells = plan.root().schema().n_cells;
     let ids = py
-        .detach(|| cytoplex_store::read_ids(Path::new(store), TableAxis::Cells, n_cells))
+        .detach(|| source.ids(TableAxis::Cells, n_cells))
         .map_err(|error| to_py_err(py, &error))?;
     Ok(cells
         .iter()
@@ -174,9 +166,9 @@ fn cell_ids_at(py: Python<'_>, plan: &Plan, cells: &[u64]) -> PyResult<Vec<Strin
 
 /// Every cell ID of the store, in store order.
 fn all_cell_ids(py: Python<'_>, plan: &Plan) -> PyResult<Vec<String>> {
-    let store = checked_store(py, plan)?;
+    let source = checked_source(py, plan)?;
     let n_cells = plan.root().schema().n_cells;
-    py.detach(|| cytoplex_store::read_ids(Path::new(store), TableAxis::Cells, n_cells))
+    py.detach(|| source.ids(TableAxis::Cells, n_cells))
         .map_err(|error| to_py_err(py, &error))
 }
 
@@ -421,12 +413,7 @@ fn empty_column_dtype(py: Python<'_>, plan: &Plan, name: &str) -> PyResult<DataT
         Some(D::Enum { .. }) => {
             let (root, stored) = stored_column(plan, name);
             py.detach(|| {
-                cytoplex_store::read_table_column(
-                    Path::new(root.source()),
-                    TableAxis::Cells,
-                    stored,
-                    root.schema().n_cells,
-                )
+                scan_source(root).table_column(TableAxis::Cells, stored, root.schema().n_cells)
             })
             .map_err(|error| to_py_err(py, &error))?
             .dtype()
@@ -479,7 +466,7 @@ fn polars_error(py: Python<'_>, plan: &Plan, error: &polars::prelude::PolarsErro
 pub fn peek<'py>(py: Python<'py>, plan: &Arc<Plan>, n: usize) -> PyResult<Bound<'py, PyAny>> {
     plan.peek_output().map_err(|error| to_py_err(py, &error))?;
     // Before the tables are read: a replaced store is `CP-E127`, not a corrupt table.
-    checked_store(py, plan)?;
+    checked_source(py, plan)?;
     let args = RunArgs {
         memory_limit: None,
         threads: None,
@@ -647,9 +634,19 @@ pub fn features(plan: &Plan) -> Result<DataFrame, polars::prelude::PolarsError> 
 /// `json`.
 ///
 /// # Errors
-/// `CP-E110` if the file cannot be read, `CP-E304` if it is not JSON.
+/// `CP-E110` if the file cannot be read (an `.h5ad` file has none), `CP-E304` if it is
+/// not JSON.
 pub fn provenance<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'py, PyAny>> {
     let source = plan.root().source();
+    if plan.root().h5ad().is_some() || cytoplex_store::is_h5ad(Path::new(source)) {
+        let error = CytoplexError::StoreIo {
+            operation: "read provenance.json".to_owned(),
+            path: source.to_owned(),
+            detail: "it is an .h5ad file, which has no provenance.json; only a cytoplex store has"
+                .to_owned(),
+        };
+        return Err(to_py_err(py, &error));
+    }
     let path = Path::new(source).join("provenance.json");
     let text = py
         .detach(|| std::fs::read_to_string(&path))

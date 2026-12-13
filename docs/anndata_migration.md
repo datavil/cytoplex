@@ -29,7 +29,8 @@ atlas = (
 )
 ```
 
-`pbmc3k.cpx` is `cp.convert("pbmc3k.h5ad", "pbmc3k.cpx", layer="counts")`. Its gene
+`pbmc3k.cpx` is `cp.convert("pbmc3k.h5ad", "pbmc3k.cpx", layer="counts")`;
+`cp.scan("pbmc3k.h5ad")` gives the same without converting. Its gene
 IDs are Ensembl IDs, as `adata.var_names`, and the symbols are the gene table's `symbol`
 column.
 

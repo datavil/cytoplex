@@ -1,45 +1,16 @@
 //! Duplicate cell and gene IDs on import (task 2.6, format.md §5.2).
 //!
-//! Does: [`OnDuplicateIds`] picks between refusing duplicates (`CP-E101`, the default)
-//! and making them unique exactly as anndata's `obs_names_make_unique` /
-//! `var_names_make_unique` do ([`make_unique`]).
-//! Does not: touch null or empty IDs (they stay invalid, `CP-E111`).
+//! Does: make repeated IDs unique ([`OnDuplicateIds::Suffix`]) exactly as anndata's
+//! `obs_names_make_unique` / `var_names_make_unique` do ([`make_unique`]).
+//! Does not: refuse them (`check_table` does, `CP-E101`), or touch null or empty IDs (they stay invalid, `CP-E111`).
 
 use std::collections::{HashMap, HashSet};
 
+pub use cytoplex_core::OnDuplicateIds;
 use cytoplex_error::CytoplexError;
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 
 use crate::table_axis::TableAxis;
-
-/// What [`crate::convert`] does with IDs that occur more than once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum OnDuplicateIds {
-    /// Refuse the input with `CP-E101` before writing anything.
-    #[default]
-    Error,
-    /// Append `-1`, `-2`, ... to the second and later occurrences, skipping suffixes
-    /// that are already IDs (anndata's `make_index_unique` with `join="-"`).
-    Suffix,
-}
-
-impl OnDuplicateIds {
-    /// Parse the Python argument: `"error"` or `"suffix"`.
-    ///
-    /// # Errors
-    /// `CP-E104` for any other value.
-    pub fn parse(value: &str) -> Result<Self, CytoplexError> {
-        match value {
-            "error" => Ok(Self::Error),
-            "suffix" => Ok(Self::Suffix),
-            other => Err(CytoplexError::InvalidParameter {
-                parameter: "on_duplicate_ids".to_owned(),
-                value: other.to_owned(),
-                accepted: "'error' or 'suffix'".to_owned(),
-            }),
-        }
-    }
-}
 
 /// Make the non-null `ids` unique in place, as anndata's `make_index_unique`.
 pub(crate) fn make_unique(ids: &mut [Option<String>]) {

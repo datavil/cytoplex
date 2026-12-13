@@ -30,13 +30,36 @@ plan at the end of this page.
 
 | AnnData / scanpy | cytoplex | Notes |
 | --- | --- | --- |
-| `sc.read_h5ad("data.h5ad")` | `cp.convert("data.h5ad", "data.cpx")`, then `cp.scan("data.cpx")` | Import once into a cytoplex store, then scan it lazily; `scan` reads only the schema. |
+| `sc.read_h5ad("data.h5ad")` | `cp.scan("data.h5ad")` | Reads the file in place and lazily: `obs` and `var` at once, matrices when a terminal runs. |
+| `sc.read_h5ad("data.h5ad")`, for repeated work | `cp.convert("data.h5ad", "data.cpx")`, then `cp.scan("data.cpx")` | Import once into a cytoplex store, then scan that; same results ([which one](#scanning-an-h5ad-file-or-converting-it)). |
 | `sc.read_10x_h5("sample.h5")`, `sc.read_10x_mtx("folder")` | `cp.convert("sample.h5", "sample.cpx")` | `convert` reads `.h5ad`, 10x `.h5` and Matrix Market folders. |
 | `ad.concat(adatas, label="sample")` | `cp.concat(["a.h5ad", "b.h5ad"], "all.cpx", label="sample")` | Writes one store with a `sample` cell column; `on_duplicate_ids="suffix"` makes repeated barcodes unique. |
 | `adata.write_h5ad("out.h5ad")` | `atlas.sink_h5ad("out.h5ad")` | Runs the plan and writes its output. |
 | `adata.write_zarr("out.zarr")` | `atlas.sink_zarr("out.cpx")` | Writes a cytoplex store ([store format](format.md)), not AnnData's Zarr layout. |
 | `adata` (for plotting or other tools) | `atlas.to_anndata(var_names="symbol")` | Runs the plan and returns a new `AnnData` ([plotting](plotting.md)). |
 | `adata.copy()` | `atlas` | Plans are immutable (R2); there is nothing to copy. |
+
+### Scanning an `.h5ad` file or converting it
+
+`cp.scan("data.h5ad")` gives what `cp.convert("data.h5ad", "data.cpx")` and then
+`cp.scan("data.cpx")` give. `scan` takes `layer=` and `on_duplicate_ids=` with `convert`'s
+meaning, for `.h5ad` files only. Times are in
+[performance.md](https://github.com/datavil/cytoplex/blob/main/performance.md).
+
+Scan the file for a first look, or for one or two runs: nothing is converted first and no
+copy is written. With many threads it runs about as fast as the store. Convert it when:
+
+- you work with the same data often, above all on one thread: a compressed `.h5ad` then
+  takes longer to read than a store, which is usually smaller on disk too;
+- a matrix is dense: the file is then read by one thread at a time;
+- a matrix is stored by gene (`csc_matrix`): `scan` refuses it (`CP-E120`), since one
+  block of cells would need the whole matrix.
+
+For a file, the `nnz` of a layer in `schema()` is the number of entries stored: an upper
+bound if the matrix is dense or stores zeros or repeated entries. A store's is exact.
+
+Neither reads `obsm`, `varm`, `obsp`, `varp`, `uns` or `raw`. Neither reads a file anndata
+wrote with zstd (`CP-E110`): save it with `compression="gzip"` or `"lzf"`.
 
 ## Quality control and filtering
 

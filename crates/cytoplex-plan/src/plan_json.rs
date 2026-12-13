@@ -15,6 +15,11 @@
 //! Does not: open or check the store (the executor does when the plan runs), or carry
 //! state derived from the steps (output schemas, removed genes: rebuilt by replay).
 //!
+//! A scan of an `.h5ad` file also has the key `h5ad`, how the file is read (task 2.10).
+//! It is left out for a store, and a file's scan without it reads with the defaults. A
+//! cytoplex older than the key refuses it as unknown (`CP-E217`); such a version could
+//! not run the plan either, so the version stays 1.
+//!
 //! Versions: [`PLAN_JSON_VERSION`] is the one version written and read; another is
 //! `CP-E218`, checked first, as soon as the text parses as a JSON object. Any other
 //! problem with the text is `CP-E217`, naming the line and column or the node.
@@ -30,7 +35,7 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, ExprJson, FloatDtype, GeneIds};
+use cytoplex_core::{AtlasSchema, ExprJson, FloatDtype, GeneIds, H5adScan};
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
@@ -93,6 +98,10 @@ enum Step {
         gene_ids: Vec<String>,
         /// One per gene (`null` for none), or `null` when the store has no symbols.
         symbols: Option<Vec<Option<String>>>,
+        /// How an `.h5ad` source is read (task 2.10). Only written for one, so a
+        /// store's plan reads in a cytoplex without the key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        h5ad: Option<H5adScan>,
     },
     WithDefaultLayer {
         layer: String,
@@ -286,6 +295,7 @@ impl Step {
                             .map(|symbol| symbol.map(str::to_owned))
                             .collect()
                     }),
+                    h5ad: scan.h5ad().cloned(),
                 }
             }
             Plan::WithDefaultLayer(node) => Self::WithDefaultLayer {
@@ -937,6 +947,7 @@ fn scan(
     schema: AtlasSchema,
     gene_ids: Vec<String>,
     symbols: Option<Vec<Option<String>>>,
+    h5ad: Option<H5adScan>,
 ) -> Result<Arc<Plan>, Located> {
     let location = "node 0 (scan)";
     if let Some((pointer, problem)) = schema_problem(&schema) {
@@ -983,7 +994,7 @@ fn scan(
     if let Some(symbols) = symbols {
         ids = ids.with_symbols(symbols);
     }
-    Ok(Plan::scan(source, schema, ids))
+    Ok(Plan::scan_h5ad(source, schema, ids, h5ad))
 }
 
 /// What makes `schema` one no store has: the checks the store reader makes beyond
@@ -1229,8 +1240,9 @@ fn replay(json: PlanJson) -> Result<Arc<Plan>, Located> {
                     schema,
                     gene_ids,
                     symbols,
+                    h5ad,
                 },
-            ) => scan(source, schema, gene_ids, symbols)
+            ) => scan(source, schema, gene_ids, symbols, h5ad)
                 .map_err(|located| located.under(&step_pointer))?,
             (None, _) => {
                 return Err(Located::new(

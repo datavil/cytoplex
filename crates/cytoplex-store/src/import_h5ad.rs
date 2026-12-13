@@ -90,8 +90,8 @@ pub(crate) fn read_h5ad<'a>(
 ) -> Result<Import<'a>, CytoplexError> {
     checked_encoding(file, "/", &file.file, OLD_ANNDATA)?;
     let mut ordered = Vec::new();
-    let cells = read_dataframe(file, "obs", TableAxis::Cells, &mut ordered)?;
-    let genes = read_dataframe(file, "var", TableAxis::Genes, &mut ordered)?;
+    let cells = read_dataframe(file, "obs", TableAxis::Cells, None, &mut ordered)?;
+    let genes = read_dataframe(file, "var", TableAxis::Genes, None, &mut ordered)?;
     let shape = (cells.height() as u64, genes.height() as u64);
     let mut layers = Vec::new();
     if file.exists("X") {
@@ -124,7 +124,7 @@ pub(crate) fn read_h5ad<'a>(
 }
 
 /// A matrix member (`X` or a layer) as a row source.
-fn matrix<'a>(
+pub(crate) fn matrix<'a>(
     file: &'a H5File,
     member: &str,
     shape: (u64, u64),
@@ -217,11 +217,13 @@ fn expect_kind(
 }
 
 /// A dataframe group as a table: the index as the ID column, then the columns in
-/// `column-order`. Ordered categoricals are added to `ordered`.
-fn read_dataframe(
+/// `column-order` (those named in `only`, if given). Ordered categoricals are added to
+/// `ordered`.
+pub(crate) fn read_dataframe(
     file: &H5File,
     member: &str,
     axis: TableAxis,
+    only: Option<&[&str]>,
     ordered: &mut Vec<(TableAxis, String)>,
 ) -> Result<DataFrame, CytoplexError> {
     let accepted = "store obs and var as anndata dataframes";
@@ -237,6 +239,9 @@ fn read_dataframe(
     let n_rows = ids.len() as u64;
     let mut columns: Vec<Column> = vec![Series::new(axis.id_column().into(), ids).into_column()];
     for name in column_order {
+        if only.is_some_and(|only| !only.contains(&name.as_str())) {
+            continue;
+        }
         let column_member = format!("{member}/{name}");
         let (series, is_ordered) = column(file, &column_member, &name)?;
         if series.len() as u64 != n_rows {

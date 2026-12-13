@@ -32,8 +32,9 @@ pip install cytoplex
 
 ## Quick start
 
-Convert your data once (`.h5ad`, 10x `.h5` or Matrix Market):
-`cp.convert("pbmc3k.h5ad", "pbmc3k.cpx", layer="counts")`. Then chain the steps:
+Scan an `.h5ad` file directly, `cp.scan("pbmc3k.h5ad")`, or convert your data once (`.h5ad`,
+10x `.h5` or Matrix Market): `cp.convert("pbmc3k.h5ad", "pbmc3k.cpx", layer="counts")`. Then
+chain the steps:
 
 ```python
 import cytoplex as cp
@@ -98,7 +99,7 @@ flowchart LR
 
 | scanpy | cytoplex |
 | :-- | :-- |
-| `sc.read_h5ad("data.h5ad")` | `cp.convert("data.h5ad", "data.cpx")` once, then `cp.scan("data.cpx")` |
+| `sc.read_h5ad("data.h5ad")` | `cp.scan("data.h5ad")`, or `cp.convert("data.h5ad", "data.cpx")` once, then `cp.scan("data.cpx")` |
 | `adata[adata.obs["pct_counts_mt"] < 5]` | `atlas.filter(cell_col("pct_counts_mt") < 5)` |
 | `sc.pp.filter_genes(adata, min_cells=3)` | `atlas.filter(qc.cells_detected() >= 3)` |
 | `sc.pp.normalize_total(adata, target_sum=1e4)` | `atlas.normalize_total(1e4)` |
