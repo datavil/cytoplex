@@ -4311,7 +4311,7 @@ def percent_counts_in_top_genes(
     Raises
     ------
     PlanError
-        ``CP-E215`` if ``n`` is 0.
+        ``CP-E215`` if ``n`` is below 1 or above ``2**64 - 1``.
 
     Examples
     --------

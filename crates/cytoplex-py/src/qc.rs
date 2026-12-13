@@ -12,11 +12,13 @@
 
 use cytoplex_core::{CellExpr, GeneExpr, GeneQcMetric, OutlierSide, QcMetric};
 use cytoplex_error::CytoplexError;
+use pyo3::exceptions::PyOverflowError;
 use pyo3::prelude::*;
 use pyo3::types::PyString;
 use pyo3_stub_gen::derive::*;
 
 use crate::atlas::wrong_type;
+use crate::chain;
 use crate::errors::to_py_err;
 use crate::expr::{PyCellExpr, PyGeneExpr};
 
@@ -220,7 +222,7 @@ pub fn percent_counts_in(
 /// Raises
 /// ------
 /// PlanError
-///     ``CP-E215`` if ``n`` is 0.
+///     ``CP-E215`` if ``n`` is below 1 or above ``2**64 - 1``.
 ///
 /// Examples
 /// --------
@@ -232,9 +234,25 @@ pub fn percent_counts_in(
 #[gen_stub(override_return_type(type_repr = "CellExpr[Numeric]", imports = ()))]
 pub fn percent_counts_in_top_genes(
     py: Python<'_>,
-    n: u64,
+    #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] n: &Bound<'_, PyAny>,
     layer: Option<&str>,
 ) -> PyResult<PyCellExpr> {
+    // An int outside `u64` is refused as 0 is; a value that is not an int stays Python's
+    // `TypeError`.
+    let n = match n.extract::<u64>() {
+        Ok(n) => n,
+        Err(error) if error.is_instance_of::<PyOverflowError>(py) => {
+            let error = chain::refuse(
+                "percent_counts_in_top_genes",
+                "n",
+                n,
+                "it is negative or above 2^64 - 1",
+                "an integer, 1 or more",
+            )?;
+            return Err(to_py_err(py, &error));
+        }
+        Err(error) => return Err(error),
+    };
     qc(py, layer, QcMetric::PercentCountsInTopGenes { n })
 }
 

@@ -109,9 +109,12 @@ def test_constructors_and_their_checks() -> None:
         with pytest.raises(cytoplex.ExpressionError) as raised:
             is_outlier(bad_input, 3)  # pyright: ignore[reportArgumentType]
         assert raised.value.code == "CP-E205"
-    with pytest.raises(cytoplex.PlanError) as raised:
-        percent_counts_in_top_genes(0)
-    assert raised.value.code == "CP-E215"
+    # Issue #10: outside 64 bits it raised OverflowError.
+    for n in (0, -1, 2**64, -(10**30)):
+        with pytest.raises(cytoplex.PlanError) as raised:
+            percent_counts_in_top_genes(n)
+        assert raised.value.code == "CP-E215"
+        assert f"n={n})" in str(raised.value)
 
 
 def test_names_are_checked_when_the_plan_is_built(folder: Path) -> None:

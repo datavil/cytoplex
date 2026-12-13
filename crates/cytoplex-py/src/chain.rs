@@ -184,7 +184,7 @@ impl<'py> IntoPyObject<'py> for StringsArgument {
 }
 
 /// `CP-E215` for `value`, given as argument `parameter` of `function`.
-fn refuse(
+pub fn refuse(
     function: &str,
     parameter: &str,
     value: &Bound<'_, PyAny>,
