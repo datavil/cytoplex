@@ -69,6 +69,20 @@ task = "6.3"
 tests = ["crates/cytoplex-exec/tests/it/loess_parity.rs"]
 reason = "cytoplex's port of skmisc's loess runs the same float64 steps; only summation-order bits may differ (strict: worst < value)."
 
+[hvg.r_packages]
+value = 2e-5
+kind = "relative"
+task = "6.3"
+tests = ["tests/test_upstream_scanpy.py"]
+reason = "The limit of scanpy's own test, relative plus the same absolute, against the stored output of R's Seurat and Cell Ranger's R kit on pbmc68k_reduced; measured at most 3.5% of it (normalised dispersions 5.1e-6 absolute, the rest 1.7e-7 relative)."
+
+[hvg.seurat_v3_r]
+value = 1e-10
+kind = "relative"
+task = "6.3"
+tests = ["tests/test_upstream_scanpy.py"]
+reason = "Variances and standardised variances against the stored output of R's Seurat v3 on pbmc3k (both float64); measured 4.5e-13, scanpy's own test allows 2e-5."
+
 [scale.statistics_same_input]
 value = 1e-12
 kind = "relative"
@@ -132,6 +146,13 @@ task = "6.5"
 tests = ["crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs"]
 reason = "Each leading embedding column, relative to its largest value; follows the loadings' error (measured 2.2e-5 on pbmc3k)."
 
+[pca.small_embedding]
+value = 2e-5
+kind = "absolute"
+task = "6.5"
+tests = ["tests/test_upstream_scanpy.py"]
+reason = "The limit of scanpy's own test: Frobenius norm of the difference of absolute values over a stored 6 x 4 embedding; measured 4.2e-7 (float32 input)."
+
 [pca.other_seed]
 value = 1e-3
 kind = "relative"
@@ -152,6 +173,13 @@ kind = "absolute"
 task = "6.6"
 tests = ["crates/cytoplex-exec/tests/it/neighbors_parity.rs"]
 reason = "Lets two zero distances (duplicate cells) compare equal next to neighbors.distance."
+
+[neighbors.small_distances]
+value = 1e-7
+kind = "relative"
+task = "6.6"
+tests = ["tests/test_upstream_scanpy.py"]
+reason = "numpy's assert_allclose default, as in scanpy's own test, on four points in the plane; measured equal bit for bit."
 
 [neighbors.approximate_recall]
 value = 0.99
@@ -197,6 +225,13 @@ kind = "absolute"
 task = "6.7"
 tests = ["crates/cytoplex-exec/tests/it/connectivities_parity.rs"]
 reason = "Weights from cytoplex's own exact search, whose distances differ in the last bits (measured 1.1e-5 on pbmc3k)."
+
+[connectivities.small_weights]
+value = 1e-7
+kind = "relative"
+task = "6.7"
+tests = ["tests/test_upstream_scanpy.py"]
+reason = "numpy's assert_allclose default, as in scanpy's own test, on four points in the plane; measured 1.9e-8 (float32 weights)."
 
 [cluster.quality_formula]
 value = 1e-9
@@ -253,6 +288,27 @@ kind = "relative"
 task = "6.10"
 tests = ["crates/cytoplex-algo/tests/it/rank_genes_parity.rs"]
 reason = "6.10's Done-when; statistic and log fold change relative to max(|ref|, 1) in float32, p-values relative."
+
+[rank_genes.stored_scores]
+value = 1e-5
+kind = "relative"
+task = "6.10"
+tests = ["tests/test_upstream_scanpy.py"]
+reason = "The limit of scanpy's own test against its stored float32 scores; measured 2.7e-6 (t-test) and 4.2e-8 (Wilcoxon), next to rank_genes.stored_scores_floor."
+
+[rank_genes.stored_scores_floor]
+value = 1e-10
+kind = "absolute"
+task = "6.10"
+tests = ["tests/test_upstream_scanpy.py"]
+reason = "Lets scores near 0 compare next to rank_genes.stored_scores, as in scanpy's own test."
+
+[rank_genes.scipy_p_values]
+value = 1e-12
+kind = "relative"
+task = "6.10"
+tests = ["tests/test_upstream_scanpy.py"]
+reason = "Tie-corrected Wilcoxon p-values against scipy's mannwhitneyu on float64 values; scanpy's own test allows 1e-5 absolute because it passes float32, where scipy answers in float32."
 
 [scrublet.scores]
 value = 1e-5

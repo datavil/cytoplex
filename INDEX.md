@@ -78,6 +78,7 @@ such as memory limits and thread counts). Snapshot files are in
 | `tests/test_*.py` | pytest suites for the API, the docs and README, plan JSON, reproducibility and properties |
 | `tests/parity/` | `tolerances.toml`, the scanpy parity tolerance for each step. Every 6.x task must link its parity test here |
 | `tests/fixtures/` | Fixture datasets (pbmc3k, synthetic data), the scanpy reference outputs and their hashes |
+| `tests/upstream/` | Reference files of scanpy's and anndata's own tests, with their licences (`NOTICE.md`); `tests/test_upstream_*.py` holds the ported tests |
 | `tests/typing/` | A pyright check of the typed expression API |
 | `docs/` | The docs site: `format.md` (the store format spec), `errors.md` (generated), migration guides, `plotting.md`, `release.md` (the release checklist), and `tutorials/` (clustering and interop, each with runnable scripts) |
 | `scripts/agents_commands.py` | Runs the gate, the commands listed in AGENTS.md under "Commands". `--only TEXT` runs some of them; `--check-clean` also fails if the working tree changed |
