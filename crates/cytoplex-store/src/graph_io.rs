@@ -92,6 +92,13 @@ impl Graph {
             if pair[0] > pair[1] {
                 return Some(format!("row {row}: indptr decreases"));
             }
+            if pair[1] > self.nnz() {
+                return Some(format!(
+                    "row {row}: indptr points to edge {}, but there are {}",
+                    pair[1],
+                    self.indices.len()
+                ));
+            }
             let entries = &self.indices[pair[0] as usize..pair[1] as usize];
             if let Some(&index) = entries.iter().find(|&&index| u64::from(index) >= n_cells) {
                 return Some(format!(

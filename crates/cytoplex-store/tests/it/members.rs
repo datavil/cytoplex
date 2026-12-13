@@ -294,3 +294,19 @@ fn bad_members_get_coded_errors() {
         "CP-E126"
     );
 }
+
+#[test]
+fn an_offset_past_the_edges_is_reported() {
+    // Issue #8: slicing the edges by it panicked. The last offset is right, so only the
+    // row itself shows the damage.
+    for (row, offset) in [(0, 7), (2, 1_000_000), (3, u64::MAX)] {
+        let mut damaged = graph();
+        damaged.indptr[row + 1] = offset;
+        let problem = damaged.check(N_CELLS).unwrap();
+        assert!(
+            problem.contains(&format!("row {row}: indptr points to edge {offset}")),
+            "{problem}"
+        );
+    }
+    assert_eq!(graph().check(N_CELLS), None);
+}
