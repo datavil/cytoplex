@@ -1609,11 +1609,13 @@ sink stores it as any embedding). e-means is the mini-batch k-means of Bessa et
 al. (arXiv 2611.09501): ``n_metacells`` random cells start the centroids, each
 epoch visits the cells in a shuffled order in batches, every centroid is a
 running mean updated with a cosine-scheduled step, and nearly empty groups take
-half of a large one. The final centroids are the means of their cells, and each
-cell's metacell is its nearest centroid. Three epochs reach the training error of
-Lloyd's k-means at 25 iterations on pbmc3k and 50,000 cells (n/50 and n/200
-metacells). Only this method adds it: no default or other step does, and
-Leiden and Louvain stay the clustering. The run holds the embedding in memory.
+half of a large one. After the last epoch every cell joins its nearest centroid
+once more, and the centroids then become the means of their cells, so a few
+cells can lie nearer to another metacell's final centroid. Three epochs reach the
+training error of Lloyd's k-means at 25 iterations on pbmc3k and 50,000 cells
+(n/50 and n/200 metacells). Only this method adds it: no default or other step
+does, and Leiden and Louvain stay the clustering. The run holds the embedding in
+memory.
 
 Parameters
 ----------
