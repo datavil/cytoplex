@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use cytoplex_core::{ColumnDtype, Source};
+use cytoplex_core::{ColumnDtype, GeneAxis, Source};
 use cytoplex_error::CytoplexError;
 use cytoplex_store::{CellBlock, CellData, CellValues, TableAxis, read_table};
 use polars::prelude::{DataFrame, IdxCa, IdxSize, NamedFrom, Series};
@@ -231,6 +231,7 @@ impl GeneStepKind {
     ///
     /// # Errors
     /// - `CP-E210` if `select_genes` lists a gene an earlier step removed.
+    /// - `CP-E205` if an ordered column is compared with a label it does not have.
     /// - `CP-E113` if an expression cannot be evaluated or cast over the gene table.
     pub(crate) fn apply(
         &self,
@@ -287,7 +288,7 @@ impl GeneStepKind {
             } else {
                 frame
             };
-            prepared.evaluate(frame, leaves, &path)
+            prepared.evaluate::<GeneAxis>(frame, leaves, &path)
         };
         match self {
             Self::Filter(predicate) => {

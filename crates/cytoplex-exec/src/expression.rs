@@ -11,9 +11,11 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{ColumnDtype, ExprNode, Outlier, Source};
+use cytoplex_core::{ColumnDtype, ExprAxis, ExprNode, Outlier, Source};
 use cytoplex_error::CytoplexError;
 use polars::prelude::{DataFrame, DataType, IntoLazy, Series, col};
+
+use crate::compare_categories::compare_categories;
 
 /// A resolved expression and the table columns it reads.
 #[derive(Debug, Clone)]
@@ -71,12 +73,13 @@ impl Prepared {
 
     /// The values over `frame`'s rows, `frame` holding the columns it reads and
     /// `leaf_values` one series per leaf of [`Prepared::leaves`], in that order. `table`
-    /// names the table in errors.
+    /// names the table in errors and `A` is its axis.
     ///
     /// # Errors
-    /// `CP-E113` if Polars cannot evaluate it over the frame (a table that changed
+    /// `CP-E205` if it orders an `Enum` column against a label or a column its categories
+    /// do not cover ([`compare_categories`]); `CP-E113` if Polars cannot evaluate it over the frame (a table that changed
     /// since the plan was built), or the result does not have one value per row.
-    pub(crate) fn evaluate(
+    pub(crate) fn evaluate<A: ExprAxis>(
         &self,
         mut frame: DataFrame,
         leaf_values: Vec<Series>,
@@ -103,6 +106,7 @@ impl Prepared {
                     .map(|position| col(leaf_name(position))),
             })
             .ok_or_else(|| corrupt("the expression does not lower to Polars".to_owned()))?;
+        let lowered = compare_categories::<A>(&self.node, lowered, &frame)?;
         // Polars runs a one-row column as a scalar, through other float kernels than
         // longer columns (`x / c` rather than `x * (1 / c)`), so a block of one row
         // would give other bits (R11). One row is evaluated as two equal rows.

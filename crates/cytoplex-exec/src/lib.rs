@@ -51,6 +51,7 @@ mod cell_block_pool;
 mod cell_steps;
 mod cluster_graph;
 mod cluster_labels;
+mod compare_categories;
 mod connectivities;
 mod cross_cell;
 mod elementwise;

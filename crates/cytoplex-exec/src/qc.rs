@@ -27,12 +27,13 @@
 
 use std::path::Path;
 
-use cytoplex_core::{GeneExpr, QcMetric};
+use cytoplex_core::{GeneAxis, GeneExpr, QcMetric};
 use cytoplex_error::CytoplexError;
 use cytoplex_gpu::{DeviceKernels, RowValues};
 use cytoplex_store::{CellBlock, CellValues, TableAxis, read_table};
 use polars::prelude::{ChunkExpandAtIndex, DataFrame, IntoLazy};
 
+use crate::compare_categories::compare_categories;
 use crate::kernels::{KernelValue, Kernels};
 
 /// The genes of a gene set: one flag per gene of the store, in table order.
@@ -66,6 +67,7 @@ impl GeneSet {
     /// table in errors.
     ///
     /// # Errors
+    /// `CP-E205` if `genes` orders a categorical column against a label it does not have;
     /// `CP-E113` if `genes` does not lower to Polars or does not give one boolean per
     /// row of `table`.
     pub fn evaluate(
@@ -82,6 +84,7 @@ impl GeneSet {
                 "the gene set {genes} reads more than gene-table columns"
             ))
         })?;
+        let predicate = compare_categories::<GeneAxis>(genes.node(), predicate, table)?;
         let frame = table
             .clone()
             .lazy()

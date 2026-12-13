@@ -373,7 +373,8 @@ Polars `Enum`.**
   `ordered` flag (§8), so a column with millions of categories (barcodes, free text)
   does not bloat it. `ordered` is kept for a lossless round trip to anndata, and it
   decides comparisons in expressions: ordering (`<`, `<=`, `>`, `>=`) an unordered
-  Enum is `CP-E205`, an ordered one compares in category order
+  Enum is `CP-E205`, an ordered one compares in category order, and with a label or a column outside its
+  categories is `CP-E205` when the plan runs; `==` and `!=` compare labels
   ([feature_names.md](feature_names.md) §5, task 3.5).
 - An Enum with zero categories (an all-null column) is valid. The empty string is a
   valid category.

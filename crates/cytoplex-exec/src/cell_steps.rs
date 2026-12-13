@@ -19,7 +19,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cytoplex_core::{ColumnDtype, Source};
+use cytoplex_core::{CellAxis, ColumnDtype, Source};
 use cytoplex_error::CytoplexError;
 use cytoplex_store::{CellBlock, CellData, CellValues, DenseValues, FloatValues};
 use polars::prelude::{
@@ -217,6 +217,7 @@ impl CellStep {
     ///
     /// # Errors
     /// - `CP-E109` if a leaf's layer is not in the block (a plan trimmed wrongly).
+    /// - `CP-E205` if an ordered column is compared with a label it does not have.
     /// - `CP-E113` if an expression cannot be evaluated or cast over the cell table.
     /// - `CP-E117` if a QC gene set does not match the block's genes.
     pub(crate) fn apply(
@@ -313,7 +314,7 @@ impl CellStep {
             .iter()
             .map(|leaf| self.leaf_values(leaf, block))
             .collect::<Result<Vec<_>, CytoplexError>>()?;
-        prepared.evaluate(frame, leaves, &self.table_path)
+        prepared.evaluate::<CellAxis>(frame, leaves, &self.table_path)
     }
 
     /// The values of `leaf` over the rows of `block`.
