@@ -382,3 +382,85 @@ def test_repeated_boolean_entries_stay_true(tmp_path: Path, form: str) -> None:
     expected = np.zeros((2, 3), np.uint32)
     expected[(0, 1) if form == "csr" else (1, 0)] = 1
     np.testing.assert_array_equal(stored, expected)
+
+
+def _tenx_h5(path: Path, data: Any = None, **features: Any) -> Path:
+    """A 10x v3 ``.h5`` of 3 cells x 2 genes, with extra ``matrix/features`` columns."""
+    h5py = pytest.importorskip("h5py")
+    with h5py.File(path, "w") as file:
+        matrix = file.create_group("matrix")
+        matrix["barcodes"] = np.array([b"AAAC-1", b"AAAG-1", b"AAAT-1"])
+        matrix["data"] = np.array([5, 7, 9], np.int32) if data is None else data
+        matrix["indices"] = np.array([0, 1, 0], np.int64)
+        matrix["indptr"] = np.array([0, 1, 1, 3], np.int64)
+        matrix["shape"] = np.array([2, 3], np.int32)
+        group = matrix.create_group("features")
+        group["id"] = np.array([b"ENSG1|CD3E|a", b"ENSG1|CD3E|b"])
+        group["name"] = np.array([b"CD3E|a", b"CD3E|b"])
+        group["feature_type"] = np.array([b"Gene Expression"] * 2)
+        group["genome"] = np.array([b"GRCh38"] * 2)
+        for name, values in features.items():
+            group[name] = values
+    return path
+
+
+@pytest.mark.parametrize(
+    ("values", "dtype"),
+    [
+        (np.array([True, False]), pl.Boolean),
+        (np.array([-3, 4], np.int8), pl.Int8),
+        (np.array([3, 2**40], np.int64), pl.Int64),
+        (np.array([0, 2**32 - 1], np.uint32), pl.UInt32),
+        (np.array([0.5, 2.0], np.float64), pl.Float64),
+    ],
+)
+def test_10x_feature_columns_keep_their_type(
+    tmp_path: Path, values: Any, dtype: pl.DataType
+) -> None:
+    # Issue #15: any extra feature column that is not text was CP-E120.
+    source = _tenx_h5(tmp_path / "in.h5", extra=values)
+    cytoplex.convert(source, tmp_path / "out.cpx")
+    genes = cytoplex.scan(tmp_path / "out.cpx").genes.to_polars()
+    assert genes["extra"].dtype == dtype
+    assert genes["extra"].to_list() == values.tolist()
+
+
+def test_10x_gene_id_column_becomes_probe_gene_id(tmp_path: Path) -> None:
+    # Issue #15: the file's own gene_id column was CP-E110, "could not read input".
+    source = _tenx_h5(tmp_path / "in.h5", gene_id=np.array([b"ENSG1", b"ENSG1"]))
+    cytoplex.convert(source, tmp_path / "out.cpx")
+    genes = cytoplex.scan(tmp_path / "out.cpx").genes.to_polars()
+    assert genes["gene_id"].to_list() == ["ENSG1|CD3E|a", "ENSG1|CD3E|b"]
+    assert genes["probe_gene_id"].to_list() == ["ENSG1", "ENSG1"]
+    # Without a gene_id of its own, a file may use the name probe_gene_id.
+    source = _tenx_h5(tmp_path / "own.h5", probe_gene_id=np.array([b"P1", b"P2"]))
+    cytoplex.convert(source, tmp_path / "own.cpx")
+    genes = cytoplex.scan(tmp_path / "own.cpx").genes.to_polars()
+    assert genes["probe_gene_id"].to_list() == ["P1", "P2"]
+
+
+@pytest.mark.parametrize(
+    ("columns", "clash"),
+    [(["symbol"], "symbol"), (["gene_id", "probe_gene_id"], "probe_gene_id")],
+)
+def test_10x_feature_column_name_clashes(
+    tmp_path: Path, columns: list[str], clash: str
+) -> None:
+    # Issue #15: a clash with a column convert() makes read like a disk error.
+    extra = {name: np.array([b"a", b"b"]) for name in columns}
+    source = _tenx_h5(tmp_path / "in.h5", **extra)
+    with pytest.raises(cytoplex.InputFileError) as raised:
+        cytoplex.convert(source, tmp_path / "out.cpx")
+    message = _error(raised, "CP-E120")
+    assert f"in.h5:/matrix/features/{clash}" in message
+    assert "rename" in message
+    assert not (tmp_path / "out.cpx").exists()
+
+
+def test_10x_boolean_matrix_becomes_uint32(tmp_path: Path) -> None:
+    # Issue #11 fixed .h5ad matrices; a 10x .h5 takes the same path.
+    source = _tenx_h5(tmp_path / "in.h5", data=np.array([True, False, True]))
+    cytoplex.convert(source, tmp_path / "out.cpx")
+    stored = cytoplex.scan(tmp_path / "out.cpx").layer("counts").to_scipy()
+    assert stored.dtype == np.uint32
+    np.testing.assert_array_equal(stored.toarray(), [[1, 0], [0, 0], [1, 0]])

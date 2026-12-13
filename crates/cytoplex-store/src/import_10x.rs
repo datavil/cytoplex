@@ -4,7 +4,9 @@
 //! `features/{id,name,feature_type,genome,...}` and a genes x cells CSC matrix) and
 //! the v2 layout (one group per genome with `barcodes`, `genes`, `gene_names`). The
 //! matrix is stored by cell, so it streams one cell block at a time. Counts are
-//! integers and become a `uint32` layer.
+//! integers and become a `uint32` layer. Extra feature columns keep their own type; the
+//! `gene_id` column of a probe matrix (`raw_probe_bc_matrix.h5`), whose features are
+//! probes, becomes `probe_gene_id` (issue 15, deviations.md).
 //! Does not: filter features. `scanpy.read_10x_h5` keeps only "Gene Expression"
 //! features by default (`gex_only=True`) and indexes genes by symbol; cytoplex keeps every
 //! feature, with the feature ID as `gene_id` and the symbol in `symbol`
@@ -12,14 +14,20 @@
 //! scanpy or h5py first).
 
 use cytoplex_error::CytoplexError;
+use hdf5_metno::types::TypeDescriptor;
 use polars::prelude::{Column, DataFrame, IntoColumn, NamedFrom, Series};
 
 use crate::import_convert::{Import, ImportLayer};
-use crate::import_h5::{H5File, length_1d, matrix_dtype, read_all, read_strings};
+use crate::import_h5::{
+    H5File, descriptor, length_1d, matrix_dtype, numeric_series, read_all, read_strings,
+};
 use crate::import_h5_matrix::{CsrRows, SparseParts};
 
 /// Feature datasets that are not per-feature columns.
 const SKIPPED_FEATURES: [&str; 3] = ["id", "name", "_all_tag_keys"];
+
+/// The gene-table column of a file's own `gene_id` (decided by the user, issue 15).
+const PROBE_GENE_ID: &str = "probe_gene_id";
 
 /// Read a 10x `.h5` file; `layer` names its count matrix.
 pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, CytoplexError> {
@@ -39,9 +47,16 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
             }
             let member = format!("matrix/features/{name}");
             if file.file.dataset(&member).is_ok() {
+                // `id` is our `gene_id`: in a probe matrix it is the probe, the unique
+                // key, and the file's `gene_id` is the gene several probes share.
+                let name = match name.as_str() {
+                    "gene_id" => PROBE_GENE_ID.to_owned(),
+                    _ => name,
+                };
                 columns.push((name, member));
             }
         }
+        check_names(file, &columns)?;
         ("matrix".to_owned(), columns)
     } else {
         let names = file
@@ -100,10 +115,23 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
     let mut columns: Vec<Column> = Vec::with_capacity(gene_columns.len());
     for (name, member) in gene_columns {
         let dataset = file.dataset(&member, accepted)?;
-        length_1d(file, &member, &dataset)?;
-        let values = read_strings(file, &member, &dataset)?;
-        check_length(file, &member, values.len() as u64, n_genes, "features")?;
-        columns.push(Series::new(name.as_str().into(), values).into_column());
+        let length = length_1d(file, &member, &dataset)?;
+        check_length(file, &member, length, n_genes, "features")?;
+        // Only extra columns may hold numbers or booleans; IDs and symbols are strings.
+        let text = columns.len() < 2
+            || matches!(
+                descriptor(file, &member, &dataset)?,
+                TypeDescriptor::VarLenUnicode
+                    | TypeDescriptor::VarLenAscii
+                    | TypeDescriptor::FixedAscii(_)
+                    | TypeDescriptor::FixedUnicode(_)
+            );
+        let series = if text {
+            Series::new(name.as_str().into(), read_strings(file, &member, &dataset)?)
+        } else {
+            numeric_series(file, &member, &name, &dataset, None)?
+        };
+        columns.push(series.into_column());
     }
     let genes = DataFrame::new(n_genes as usize, columns)
         .map_err(|error| file.read_error(&group, error))?;
@@ -122,6 +150,28 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
             source: Box::new(CsrRows::new(file, parts, dtype)),
         }],
     })
+}
+
+/// `CP-E120` if a feature column of the file takes a gene-table name that another one
+/// already has: `symbol` (made from `name`) or `probe_gene_id` (made from `gene_id`).
+fn check_names(file: &H5File, columns: &[(String, String)]) -> Result<(), CytoplexError> {
+    for (position, (name, member)) in columns.iter().enumerate() {
+        let Some((_, other)) = columns[..position].iter().find(|(used, _)| used == name) else {
+            continue;
+        };
+        // Name the file's column of that name, not the one cytoplex renames.
+        let (clashing, source) = if member.ends_with(&format!("/{name}")) {
+            (member, other)
+        } else {
+            (other, member)
+        };
+        return Err(file.unsupported(
+            clashing,
+            &format!("the gene table already has a column '{name}', made from {source}"),
+            "rename this dataset in the file (h5py: file.move(old, new)), then convert again",
+        ));
+    }
+    Ok(())
 }
 
 /// `CP-E121` unless `member` has `expected` entries (the matrix shape).

@@ -389,9 +389,10 @@ Polars `Enum`.**
 - Importers map their source's missing values to null (§12). The `.h5ad` importer also
   makes `NaN` in an `obs` or `var` float column null: anndata has no nullable float
   encoding, so there `NaN` means missing (decided by the user, Nov 7, 2026, task 3.7).
-  Layer values are never changed: a `NaN` in a matrix stays a value. The 10x and mtx
-  importers read string metadata only. The `.h5ad` export writes float nulls as `NaN`,
-  so after a round trip through `.h5ad` a float `NaN` of a store comes back as null.
+  Layer values are never changed: a `NaN` in a matrix stays a value. The mtx importer
+  reads string metadata only; a 10x `.h5` feature column keeps its own type and values.
+  The `.h5ad` export writes float nulls as `NaN`, so after a round trip through `.h5ad`
+  a float `NaN` of a store comes back as null.
 
 ### 5.6 Column names
 

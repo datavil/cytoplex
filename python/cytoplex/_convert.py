@@ -27,11 +27,12 @@ def convert(
     ``scanpy.read_10x_h5(gex_only=False)`` and
     ``scanpy.read_10x_mtx(var_names="gene_ids", gex_only=False)`` read, with the
     differences listed in ``deviations.md``: every feature is kept, genes are keyed by
-    their ID (symbols go to the ``symbol`` column), string columns become categoricals,
-    integer and boolean (0 and 1) matrices become ``uint32`` layers and float matrices
-    ``float32``. Missing ``obs``/``var`` values become null: categorical code ``-1``,
-    masked nullable entries, and ``NaN`` in a float column (anndata has no nullable
-    float). A ``NaN`` in a matrix stays a value.
+    their ID (symbols go to the ``symbol`` column; in a 10x probe matrix the ID is the
+    probe's, and the file's ``gene_id`` goes to ``probe_gene_id``), string columns become
+    categoricals, integer and boolean (0 and 1) matrices become ``uint32`` layers and
+    float matrices ``float32``. Missing ``obs``/``var`` values become null: categorical
+    code ``-1``, masked nullable entries, and ``NaN`` in a float column (anndata has no
+    nullable float). A ``NaN`` in a matrix stays a value.
 
     Parameters
     ----------
