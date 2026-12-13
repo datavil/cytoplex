@@ -3344,6 +3344,8 @@ impl Atlas {
     /// ------
     /// StoreIOError
     ///     ``CP-E110``: the store has no readable ``provenance.json``.
+    /// LineageError
+    ///     ``CP-E304``: its ``provenance.json`` is not JSON.
     ///
     /// Examples
     /// --------
@@ -3351,8 +3353,7 @@ impl Atlas {
     /// 'mtx'
     #[gen_stub(override_return_type(type_repr = "dict[builtins.str, typing.Any]", imports = ("typing",)))]
     fn metadata<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let text = feature_access::provenance(py, &self.plan)?;
-        py.import("json")?.call_method1("loads", (text,))
+        feature_access::provenance(py, &self.plan)
     }
 
     /// The plan that wrote the scanned store, rebuilt from its ``provenance.json``

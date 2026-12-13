@@ -161,3 +161,20 @@ def test_an_unreadable_provenance_is_coded(tmp_path: Path) -> None:
     (store / "provenance.json").write_text("{not json")
     with pytest.raises(cytoplex.LineageError, match="CP-E304.*is not JSON"):
         _cytoplex.scan(store).provenance()
+
+
+@pytest.mark.parametrize(
+    "text",
+    ['{"format', "", "{not json", "[" * 200_000],
+    ids=["truncated", "empty", "garbage", "too deep"],
+)
+def test_metadata_of_an_unreadable_provenance_is_coded(
+    tmp_path: Path, text: str
+) -> None:
+    # Issue #9: it raised json.JSONDecodeError.
+    store = _store(tmp_path)
+    (store / "provenance.json").write_text(text)
+    with pytest.raises(cytoplex.LineageError, match=r"CP-E304.*is not JSON") as raised:
+        _cytoplex.scan(store).metadata()
+    assert raised.value.code == "CP-E304"
+    assert str(store / "provenance.json") in str(raised.value)

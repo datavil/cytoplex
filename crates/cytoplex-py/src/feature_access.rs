@@ -24,6 +24,7 @@ use cytoplex_exec::{ExecuteOptions, Genes, Pipeline};
 use cytoplex_plan::{Member, Output, Plan};
 use cytoplex_store::TableAxis;
 use polars::prelude::{Column, DataFrame, DataType, IntoColumn, NamedFrom, Series};
+use pyo3::exceptions::{PyRecursionError, PyValueError};
 use pyo3::prelude::*;
 
 use crate::errors::to_py_err;
@@ -597,16 +598,37 @@ pub fn features(plan: &Plan) -> Result<DataFrame, polars::prelude::PolarsError> 
     ])
 }
 
-/// The scanned store's `provenance.json` text (format.md section 9).
-pub fn provenance(py: Python<'_>, plan: &Plan) -> PyResult<String> {
+/// The scanned store's `provenance.json` (format.md section 9), parsed by Python's
+/// `json`.
+///
+/// # Errors
+/// `CP-E110` if the file cannot be read, `CP-E304` if it is not JSON.
+pub fn provenance<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'py, PyAny>> {
     let source = plan.root().source();
     let path = Path::new(source).join("provenance.json");
-    py.detach(|| std::fs::read_to_string(&path))
+    let text = py
+        .detach(|| std::fs::read_to_string(&path))
         .map_err(|error| {
             let error = CytoplexError::StoreIo {
                 operation: "read provenance.json".to_owned(),
                 path: path.display().to_string(),
                 detail: error.to_string(),
+            };
+            to_py_err(py, &error)
+        })?;
+    py.import("json")?
+        .call_method1("loads", (text,))
+        .map_err(|error| {
+            // `json.JSONDecodeError` is a `ValueError`; nesting too deep to parse is a
+            // `RecursionError`. Anything else is not the file's.
+            if !error.is_instance_of::<PyValueError>(py)
+                && !error.is_instance_of::<PyRecursionError>(py)
+            {
+                return error;
+            }
+            let error = CytoplexError::NoProvenancePlan {
+                store: source.to_owned(),
+                problem: format!("{} is not JSON ({})", path.display(), error.value(py)),
             };
             to_py_err(py, &error)
         })

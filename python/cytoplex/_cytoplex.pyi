@@ -2588,6 +2588,8 @@ class Atlas:
         ------
         StoreIOError
             ``CP-E110``: the store has no readable ``provenance.json``.
+        LineageError
+            ``CP-E304``: its ``provenance.json`` is not JSON.
 
         Examples
         --------
