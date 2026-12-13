@@ -12,12 +12,13 @@
 //! Memory: 24 bytes per chunk of the dataset, and while reading one stored and one
 //! decoded chunk per thread.
 
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::ops::Range;
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytemuck::Pod;
+use cytoplex_core::FileStamp;
 use cytoplex_error::CytoplexError;
 use hdf5_metno::Dataset;
 use hdf5_metno::datatype::ByteOrder;
@@ -34,7 +35,7 @@ const READ_BYTES: usize = 1 << 22;
 pub(crate) struct RawFile {
     file: File,
     path: String,
-    stamp: (u64, Option<SystemTime>),
+    stamp: FileStamp,
 }
 
 impl RawFile {
@@ -45,7 +46,10 @@ impl RawFile {
     pub(crate) fn open(path: &Path) -> Result<Self, CytoplexError> {
         let text = path.display().to_string();
         let file = File::open(path).map_err(|error| io_error(&text, &error.to_string()))?;
-        let stamp = stamp(&file).map_err(|error| io_error(&text, &error.to_string()))?;
+        let stamp = file
+            .metadata()
+            .map(|metadata| stamp(&metadata))
+            .map_err(|error| io_error(&text, &error.to_string()))?;
         Ok(Self {
             file,
             path: text,
@@ -53,18 +57,20 @@ impl RawFile {
         })
     }
 
-    /// `CP-E110` if the file was written to since it was opened: what was read may mix
+    /// The file's stamp when it was opened.
+    pub(crate) fn stamp(&self) -> FileStamp {
+        self.stamp
+    }
+
+    /// `CP-E127` if the file was written to since it was opened: what was read may mix
     /// old and new values, and chunk addresses may be stale. (A file *replaced* at its
     /// path is another file: this one still reads as it was.)
     pub(crate) fn check_unchanged(&self) -> Result<(), CytoplexError> {
-        let now = stamp(&self.file).map_err(|error| io_error(&self.path, &error.to_string()))?;
-        if now == self.stamp {
-            return Ok(());
-        }
-        Err(io_error(
-            &self.path,
-            "the file was changed while the plan read it; run the plan again once nothing writes to it",
-        ))
+        let metadata = self
+            .file
+            .metadata()
+            .map_err(|error| io_error(&self.path, &error.to_string()))?;
+        same_stamp(&self.path, self.stamp, stamp(&metadata))
     }
 
     #[cfg(unix)]
@@ -87,9 +93,49 @@ impl RawFile {
     }
 }
 
-fn stamp(file: &File) -> std::io::Result<(u64, Option<SystemTime>)> {
-    let metadata = file.metadata()?;
-    Ok((metadata.len(), metadata.modified().ok()))
+/// The [`FileStamp`] of the file now at `path`.
+///
+/// # Errors
+/// `CP-E110` if there is none, or it cannot be looked up.
+pub(crate) fn path_stamp(path: &Path) -> Result<FileStamp, CytoplexError> {
+    std::fs::metadata(path)
+        .map(|metadata| stamp(&metadata))
+        .map_err(|error| io_error(&path.display().to_string(), &error.to_string()))
+}
+
+/// `CP-E127` unless `now` is the stamp `before`, both of the file at `path`.
+pub(crate) fn same_stamp(
+    path: &str,
+    before: FileStamp,
+    now: FileStamp,
+) -> Result<(), CytoplexError> {
+    if before.matches(&now) {
+        return Ok(());
+    }
+    Err(CytoplexError::StoreChanged {
+        store: path.to_owned(),
+        problem: if before.bytes == now.bytes {
+            "the file was written to or replaced (its modification time is another)".to_owned()
+        } else {
+            format!(
+                "the file was written to or replaced (it had {} bytes, and has {})",
+                before.bytes, now.bytes
+            )
+        },
+    })
+}
+
+fn stamp(metadata: &Metadata) -> FileStamp {
+    let nanoseconds = |time: SystemTime| match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_nanos()).ok(),
+        Err(error) => i64::try_from(error.duration().as_nanos())
+            .ok()
+            .map(|before| -before),
+    };
+    FileStamp {
+        bytes: metadata.len(),
+        modified_ns: metadata.modified().ok().and_then(nanoseconds),
+    }
 }
 
 fn io_error(path: &str, detail: &str) -> CytoplexError {
@@ -637,7 +683,7 @@ mod tests {
             .unwrap();
         file.write_all(b"!").unwrap();
         let error = raw.check_unchanged().unwrap_err();
-        assert_eq!(error.code(), "CP-E110");
-        assert!(error.to_string().contains("changed while the plan read it"));
+        assert_eq!(error.code(), "CP-E127");
+        assert!(error.to_string().contains("it had 7 bytes, and has 8"));
     }
 }

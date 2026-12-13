@@ -263,10 +263,10 @@ pub enum CytoplexError {
         /// The invariant that fails and where.
         problem: String,
     },
-    /// CP-E127: A store was changed on disk after a plan scanned it.
-    #[error("CP-E127: the store at '{store}' changed since it was scanned: {problem}")]
+    /// CP-E127: A store or .h5ad file was changed on disk after a plan scanned it.
+    #[error("CP-E127: '{store}' changed since it was scanned: {problem}")]
     StoreChanged {
-        /// The store path.
+        /// The path of the store or .h5ad file.
         store: String,
         /// What differs from the scan's snapshot.
         problem: String,
@@ -1084,7 +1084,7 @@ impl CytoplexError {
                 format!("the store breaks docs/format.md sections 6 and 7; write the {kind} again with cytoplex, or report a bug if cytoplex wrote it")
             }
             Self::StoreChanged { .. } => {
-                String::from("scan the store again and rebuild the plan; a plan answers from the store as it was when scanned")
+                String::from("scan it again and rebuild the plan; a plan answers from the data as it was when scanned")
             }
             Self::AggregateGroups { .. } => {
                 String::from("change those values before aggregate (with_cells(...) to rename or recode them, filter(...) to drop their cells), or group by another column")

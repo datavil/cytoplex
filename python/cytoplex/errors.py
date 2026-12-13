@@ -386,7 +386,7 @@ class CorruptStoreError(CytoplexError, ValueError):
     - ``CP-E116``: A path is not a cytoplex store: its root zarr.json is missing or has no format_version (format.md section 3).
     - ``CP-E122``: A store's schema.json is missing, is not JSON, or breaks format.md section 8.
     - ``CP-E126``: A stored embedding or graph breaks the store format (format.md sections 6 and 7), or disagrees with schema.json.
-    - ``CP-E127``: A store was changed on disk after a plan scanned it.
+    - ``CP-E127``: A store or .h5ad file was changed on disk after a plan scanned it.
 
     See `CytoplexError` for the parameters and attributes.
 
@@ -870,8 +870,8 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     ),
     "CP-E127": _Entry(
         class_name="CorruptStoreError",
-        message="the store at '{store}' changed since it was scanned: {problem}",
-        hint="scan the store again and rebuild the plan; a plan answers from the store as it was when scanned",
+        message="'{store}' changed since it was scanned: {problem}",
+        hint="scan it again and rebuild the plan; a plan answers from the data as it was when scanned",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e127",
         fields=(
             _Field("store", "str"),

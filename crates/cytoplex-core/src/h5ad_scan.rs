@@ -1,7 +1,8 @@
 //! How a plan reads an `.h5ad` file it scans directly (task 2.10).
 //!
 //! Does: hold the two arguments `scan` shares with `convert`, the layer name of `X` and
-//! what happens to repeated IDs ([`OnDuplicateIds`]), as the plan and its JSON keep them.
+//! what happens to repeated IDs ([`OnDuplicateIds`]), and which version of the file was
+//! scanned ([`FileStamp`], task 2.11), as the plan and its JSON keep them.
 //! Does not: open or read the file (cytoplex-store does).
 
 use cytoplex_error::CytoplexError;
@@ -37,8 +38,32 @@ impl OnDuplicateIds {
     }
 }
 
+/// What tells a file from an edited or replaced one without reading it (task 2.11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileStamp {
+    /// Its length.
+    pub bytes: u64,
+    /// When it was last written to, in nanoseconds since the Unix epoch; `None` where
+    /// the file system does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified_ns: Option<i64>,
+}
+
+impl FileStamp {
+    /// Whether `other` may be the same version of the file: the same length, and the
+    /// same time where both have one.
+    pub fn matches(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+            && match (self.modified_ns, other.modified_ns) {
+                (Some(left), Some(right)) => left == right,
+                _ => true,
+            }
+    }
+}
+
 /// How a scanned `.h5ad` file is read as an atlas: the arguments of `convert` that say
-/// what its store would hold.
+/// what its store would hold, and which version of the file it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct H5adScan {
@@ -46,14 +71,19 @@ pub struct H5adScan {
     pub layer: String,
     /// What happens to repeated cell or gene IDs.
     pub on_duplicate_ids: OnDuplicateIds,
+    /// The file as it was when scanned: a run on another version is refused. `None`
+    /// (a plan saved without it) checks nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileStamp>,
 }
 
 impl Default for H5adScan {
-    /// `convert`'s defaults.
+    /// `convert`'s defaults, for any version of the file.
     fn default() -> Self {
         Self {
             layer: "counts".to_owned(),
             on_duplicate_ids: OnDuplicateIds::default(),
+            file: None,
         }
     }
 }

@@ -46,7 +46,7 @@ pub use expr_source::Source;
 pub use feature_name::FeatureName;
 pub use gene_ids::GeneIds;
 pub use gene_qc_metric::GeneQcMetric;
-pub use h5ad_scan::{H5adScan, OnDuplicateIds};
+pub use h5ad_scan::{FileStamp, H5adScan, OnDuplicateIds};
 pub use member_name::{MAX_MEMBER_NAME_BYTES, column_name_problem, member_name_problem};
 pub use outlier::{Outlier, OutlierLimits, OutlierSide, holds_outlier};
 pub use qc_metric::QcMetric;

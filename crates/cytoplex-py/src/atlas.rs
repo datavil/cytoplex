@@ -3889,6 +3889,9 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// -----
 /// For an ``.h5ad`` file:
 ///
+/// - The plan remembers the file's length and modification time, in ``to_json()`` too. A
+///   run on a file edited or replaced since the scan is refused (``CP-E127``): scan it
+///   again. A copy of the file has another modification time; moving it keeps the time.
 /// - ``obsm``, ``varm``, ``obsp``, ``varp``, ``uns`` and ``raw`` are not read, as in
 ///   ``convert``.
 /// - A layer's ``nnz`` in ``schema()`` is the number of entries the file stores: an upper
@@ -3940,7 +3943,7 @@ pub fn scan(
     #[gen_stub(override_type(type_repr = "typing.Literal['error', 'suffix'] | None", imports = ("typing",)))]
     on_duplicate_ids: Option<&str>,
 ) -> PyResult<Atlas> {
-    let h5ad = if cytoplex_store::is_h5ad(&store) {
+    let source = if cytoplex_store::is_h5ad(&store) {
         let mut options = H5adScan::default();
         if let Some(layer) = layer {
             options.layer = layer;
@@ -3949,7 +3952,7 @@ pub fn scan(
             options.on_duplicate_ids =
                 OnDuplicateIds::parse(value).map_err(|error| to_py_err(py, &error))?;
         }
-        Some(options)
+        AtlasSource::scan_h5ad(store, options).map_err(|error| to_py_err(py, &error))?
     } else {
         // A store's layers have their names and its IDs are unique: refused, so the
         // argument is never silently without effect (decided by the user, Dec 14, 2026).
@@ -3969,10 +3972,10 @@ pub fn scan(
                 return Err(to_py_err(py, &error));
             }
         }
-        None
+        AtlasSource::new(store, None)
     };
     Ok(Atlas {
-        plan: open_source(py, &AtlasSource::new(store, h5ad))?,
+        plan: open_source(py, &source)?,
         collected: None,
     })
 }

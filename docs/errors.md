@@ -362,13 +362,13 @@ A stored embedding or graph breaks the store format (format.md sections 6 and 7)
 
 ## CP-E127
 
-A store was changed on disk after a plan scanned it.
+A store or .h5ad file was changed on disk after a plan scanned it.
 
 - Class: `CorruptStoreError`
-- Message: `the store at '{store}' changed since it was scanned: {problem}`
-- Hint: `scan the store again and rebuild the plan; a plan answers from the store as it was when scanned`
+- Message: `'{store}' changed since it was scanned: {problem}`
+- Hint: `scan it again and rebuild the plan; a plan answers from the data as it was when scanned`
 - Fields:
-    - `store` (str): The store path. Example: `pbmc.cpx`.
+    - `store` (str): The path of the store or .h5ad file. Example: `pbmc.cpx`.
     - `problem` (str): What differs from the scan's snapshot. Example: `its schema.json is not the one the plan read`.
 
 ## CP-E128

@@ -20,12 +20,12 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use cytoplex_core::H5adScan;
+use cytoplex_core::{FileStamp, H5adScan};
 use cytoplex_error::CytoplexError;
 use rayon::prelude::*;
 
 use crate::cell_block::{CellBlock, CellValues};
-use crate::h5_chunks::{ArrayLayout, RawFile};
+use crate::h5_chunks::{ArrayLayout, RawFile, path_stamp, same_stamp};
 use crate::h5ad_source::{h5ad_member, refuse_csc};
 use crate::import_h5::{H5File, is_float64, read_all};
 use crate::import_h5_matrix::{SPARSE_ADVICE, SparseParts, check_indptr};
@@ -61,6 +61,8 @@ enum Source {
     /// Read by the importer through the HDF5 library; the lock keeps one slab at a time.
     Library {
         path: PathBuf,
+        /// The file as it was when opened: each read opens it again.
+        stamp: FileStamp,
         member: String,
         shape: (u64, u64),
         one_at_a_time: Mutex<()>,
@@ -89,6 +91,7 @@ impl H5adLayer {
     ) -> Result<Self, CytoplexError> {
         // Opened before the library reads the layout, so a change in between is noticed.
         let raw = RawFile::open(path)?;
+        let stamp = raw.stamp();
         let file = H5File::open(path)?;
         let member = h5ad_member(&file, layer, options)?;
         let shape = (grid.n_cells(), grid.n_genes());
@@ -100,6 +103,7 @@ impl H5adLayer {
             Some(source) => source,
             None => Source::Library {
                 path: path.to_owned(),
+                stamp,
                 member,
                 shape,
                 one_at_a_time: Mutex::new(()),
@@ -160,8 +164,8 @@ impl H5adLayer {
     /// The rows of `cells` (table positions within the grid), canonical.
     ///
     /// # Errors
-    /// `CP-E121` for values or indices `convert` refuses too, `CP-E110` if a read fails
-    /// or the file was changed since it was opened.
+    /// `CP-E121` for values or indices `convert` refuses too, `CP-E110` if a read fails,
+    /// `CP-E127` if the file was changed since it was opened.
     pub(crate) fn read_rows<T: H5Value>(
         &self,
         cells: Range<u64>,
@@ -229,17 +233,20 @@ impl H5adLayer {
             }
             Source::Library {
                 path,
+                stamp,
                 member,
                 shape,
                 one_at_a_time,
             } => {
                 let block = {
                     let _one = one_at_a_time.lock().unwrap_or_else(PoisonError::into_inner);
-                    let file = H5File::open(path)?;
-                    matrix(&file, member, *shape, LIBRARY_BUDGET_BYTES, 1)?
-                        .read_rows(cells.start, cells.end)?
+                    H5File::open(path).and_then(|file| {
+                        matrix(&file, member, *shape, LIBRARY_BUDGET_BYTES, 1)?
+                            .read_rows(cells.start, cells.end)
+                    })
                 };
-                self.rows_of(&block)
+                same_stamp(&path.display().to_string(), *stamp, path_stamp(path)?)?;
+                self.rows_of(&block?)
             }
         }
     }

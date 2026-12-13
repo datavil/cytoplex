@@ -116,7 +116,17 @@
       "additionalProperties": false,
       "properties": {
         "layer": {"type": "string", "description": "The layer name of X."},
-        "on_duplicate_ids": {"enum": ["error", "suffix"], "description": "What happens to repeated cell or gene IDs, as in convert."}
+        "on_duplicate_ids": {"enum": ["error", "suffix"], "description": "What happens to repeated cell or gene IDs, as in convert."},
+        "file": {
+          "description": "The file as it was when scanned (task 2.11): a run on another version is refused (CP-E127). Without it nothing is checked.",
+          "type": ["object", "null"],
+          "required": ["bytes"],
+          "additionalProperties": false,
+          "properties": {
+            "bytes": {"type": "integer", "minimum": 0, "description": "The length."},
+            "modified_ns": {"type": ["integer", "null"], "description": "The modification time, in nanoseconds since the Unix epoch."}
+          }
+        }
       }
     },
     "with_default_layer": {

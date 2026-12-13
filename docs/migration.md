@@ -58,6 +58,10 @@ copy is written. With many threads it runs about as fast as the store. Convert i
 For a file, the `nnz` of a layer in `schema()` is the number of entries stored: an upper
 bound if the matrix is dense or stores zeros or repeated entries. A store's is exact.
 
+A plan remembers the length and modification time of the `.h5ad` it scanned, also when it
+is saved with `to_json()`. If the file was edited or replaced since, a run is refused
+(`CP-E127`): scan it again. A copy has another modification time; a moved file keeps it.
+
 Neither reads `obsm`, `varm`, `obsp`, `varp`, `uns` or `raw`. Neither reads a file anndata
 wrote with zstd (`CP-E110`): save it with `compression="gzip"` or `"lzf"`.
 

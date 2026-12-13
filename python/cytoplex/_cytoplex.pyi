@@ -4451,6 +4451,9 @@ def scan(
     -----
     For an ``.h5ad`` file:
 
+    - The plan remembers the file's length and modification time, in ``to_json()`` too. A
+      run on a file edited or replaced since the scan is refused (``CP-E127``): scan it
+      again. A copy of the file has another modification time; moving it keeps the time.
     - ``obsm``, ``varm``, ``obsp``, ``varp``, ``uns`` and ``raw`` are not read, as in
       ``convert``.
     - A layer's ``nnz`` in ``schema()`` is the number of entries the file stores: an upper

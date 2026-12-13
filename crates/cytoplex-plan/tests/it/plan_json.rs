@@ -16,8 +16,8 @@
 use std::sync::Arc;
 
 use cytoplex_core::{
-    BinaryOp, CellExpr, Expr, ExprAxis, GeneExpr, GeneIds, GeneQcMetric, H5adScan, Literal,
-    NullTest, OnDuplicateIds, StrFunction,
+    BinaryOp, CellExpr, Expr, ExprAxis, FileStamp, GeneExpr, GeneIds, GeneQcMetric, H5adScan,
+    Literal, NullTest, OnDuplicateIds, StrFunction,
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
@@ -96,6 +96,22 @@ fn scans() -> Vec<Arc<Plan>> {
             Some(H5adScan {
                 layer: "umis".to_owned(),
                 on_duplicate_ids: OnDuplicateIds::Suffix,
+                file: Some(FileStamp {
+                    bytes: 1 << 40,
+                    modified_ns: Some(1_797_206_400_123_456_789),
+                }),
+            }),
+        ),
+        Plan::scan_h5ad(
+            "pbmc.h5ad",
+            schema(),
+            ids(),
+            Some(H5adScan {
+                file: Some(FileStamp {
+                    bytes: 0,
+                    modified_ns: None,
+                }),
+                ..H5adScan::default()
             }),
         ),
     ]

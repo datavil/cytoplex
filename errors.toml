@@ -444,11 +444,11 @@ fields = [
 code = "CP-E127"
 variant = "StoreChanged"
 class = "CorruptStoreError"
-summary = "A store was changed on disk after a plan scanned it."
-message = "the store at '{store}' changed since it was scanned: {problem}"
-hint = "scan the store again and rebuild the plan; a plan answers from the store as it was when scanned"
+summary = "A store or .h5ad file was changed on disk after a plan scanned it."
+message = "'{store}' changed since it was scanned: {problem}"
+hint = "scan it again and rebuild the plan; a plan answers from the data as it was when scanned"
 fields = [
-    { name = "store", type = "str", doc = "The store path.", example = "pbmc.cpx" },
+    { name = "store", type = "str", doc = "The path of the store or .h5ad file.", example = "pbmc.cpx" },
     { name = "problem", type = "str", doc = "What differs from the scan's snapshot.", example = "its schema.json is not the one the plan read" },
 ]
 

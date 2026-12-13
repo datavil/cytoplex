@@ -437,14 +437,107 @@ def test_the_scanned_file_is_never_the_target(tmp_path: Path) -> None:
     assert source.read_bytes() == before
 
 
+# Terminals that read the file: its tables, its matrices, or both.
+READS: dict[str, Callable[[_cytoplex.Atlas, Path], object]] = {
+    "cells": lambda atlas, _: atlas.cells.to_polars(),
+    "genes": lambda atlas, _: atlas.genes.to_polars(),
+    "layer": lambda atlas, _: atlas.layer("counts").to_scipy(),
+    "dense_layer": lambda atlas, _: atlas.layer("dense_float64").to_scipy(),
+    "pull_genes": lambda atlas, _: atlas.with_default_layer("counts").pull_genes(
+        [json.loads(atlas.to_json())["nodes"][0]["step"]["gene_ids"][0]]
+    ),
+    "sink_zarr": lambda atlas, folder: atlas.log1p(
+        layer="counts", into="log1p"
+    ).sink_zarr(folder / "out.cpx"),
+    "sink_h5ad": lambda atlas, folder: atlas.with_default_layer("counts").sink_h5ad(
+        folder / "out.h5ad"
+    ),
+}
+
+
+def _edit(path: Path) -> None:
+    """Double the counts in place: same length, same shape, other values."""
+    length = path.stat().st_size
+    with h5py.File(path, "r+") as file:
+        file["X/data"][...] = file["X/data"][...] * 2
+    assert path.stat().st_size == length
+
+
+@pytest.mark.parametrize("read", READS)
+@pytest.mark.parametrize("how", ["edited", "replaced"])
+def test_a_changed_file_is_refused(tmp_path: Path, how: str, read: str) -> None:
+    """Both changes keep the schema, so only the length and the time tell."""
+    source = tmp_path / "source.h5ad"
+    adata = _source("synthetic")
+    adata.write_h5ad(source)
+    atlas = cytoplex.scan(source)
+    READS[read](atlas, tmp_path)  # unchanged: runs
+    for written in ("out.cpx", "out.h5ad"):
+        assert (tmp_path / written).exists() == (written == _written(read))
+    if how == "edited":
+        _edit(source)
+    else:
+        other = tmp_path / "other.h5ad"
+        adata.X = adata.X * 2
+        adata.write_h5ad(other)
+        other.replace(source)
+    again = tmp_path / "again"
+    again.mkdir()
+    with pytest.raises(CytoplexError, match=r"source\.h5ad' changed since") as raised:
+        READS[read](atlas, again)
+    assert raised.value.code == "CP-E127"
+    assert list(again.iterdir()) == []
+    # Its JSON remembers the file too; a new scan reads the new one.
+    assert _code(lambda: READS[read](cytoplex.from_json(atlas.to_json()), again)) == (
+        "CP-E127"
+    )
+    READS[read](cytoplex.scan(source), again)
+
+
+def _written(read: str) -> str | None:
+    return {"sink_zarr": "out.cpx", "sink_h5ad": "out.h5ad"}.get(read)
+
+
+def test_a_plan_saved_without_the_stamp_still_runs(tmp_path: Path) -> None:
+    """Without the new fields, or with no ``h5ad`` key at all, nothing is checked."""
+    source = tmp_path / "source.h5ad"
+    _source("synthetic").write_h5ad(source)
+    text = cytoplex.scan(source).to_json()
+    before = cytoplex.from_json(text).layer("counts").to_scipy()
+    stamp = json.loads(text)["nodes"][0]["step"]["h5ad"]["file"]
+    assert stamp["bytes"] == source.stat().st_size
+    assert stamp["modified_ns"] == source.stat().st_mtime_ns
+    no_time, no_stamp, no_key = json.loads(text), json.loads(text), json.loads(text)
+    del no_time["nodes"][0]["step"]["h5ad"]["file"]["modified_ns"]
+    del no_stamp["nodes"][0]["step"]["h5ad"]["file"]
+    del no_key["nodes"][0]["step"]["h5ad"]
+    _edit(source)
+    for plan in (no_time, no_stamp, no_key):
+        saved = json.dumps(plan)
+        assert cytoplex.validate_plan(saved) == []
+        after = cytoplex.from_json(saved).layer("counts").to_scipy()
+        np.testing.assert_array_equal(after.data, before.data * 2)
+
+
+def test_a_moved_file_keeps_its_stamp_and_a_removed_one_is_missing(
+    tmp_path: Path,
+) -> None:
+    source, moved = tmp_path / "source.h5ad", tmp_path / "moved.h5ad"
+    _source("pbmc3k").write_h5ad(source)
+    atlas = cytoplex.scan(source)
+    source.rename(moved)
+    assert _code(atlas.cells.to_polars) == "CP-E110"
+    moved.rename(source)
+    atlas.cells.to_polars()
+
+
 def test_the_file_is_not_locked_after_a_scan(tmp_path: Path) -> None:
-    """No HDF5 handle or lock stays: the file can be written to between runs, and a
-    later run reads what it then holds."""
+    """No HDF5 handle or lock stays: the file can be written to after a run, and a new
+    scan reads what it then holds."""
     source = tmp_path / "source.h5ad"
     _source("synthetic").write_h5ad(source)
     atlas = cytoplex.scan(source)
     before = atlas.layer("counts").to_scipy()
-    with h5py.File(source, "r+") as file:
-        file["X/data"][...] = file["X/data"][...] * 2
-    after = atlas.layer("counts").to_scipy()
+    _edit(source)
+    after = cytoplex.scan(source).layer("counts").to_scipy()
     np.testing.assert_array_equal(after.data, before.data * 2)

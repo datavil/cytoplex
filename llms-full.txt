@@ -638,6 +638,9 @@ Notes
 -----
 For an ``.h5ad`` file:
 
+- The plan remembers the file's length and modification time, in ``to_json()`` too. A
+  run on a file edited or replaced since the scan is refused (``CP-E127``): scan it
+  again. A copy of the file has another modification time; moving it keeps the time.
 - ``obsm``, ``varm``, ``obsp``, ``varp``, ``uns`` and ``raw`` are not read, as in
   ``convert``.
 - A layer's ``nnz`` in ``schema()`` is the number of entries the file stores: an upper
@@ -5115,7 +5118,7 @@ Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 - ``CP-E116``: A path is not a cytoplex store: its root zarr.json is missing or has no format_version (format.md section 3).
 - ``CP-E122``: A store's schema.json is missing, is not JSON, or breaks format.md section 8.
 - ``CP-E126``: A stored embedding or graph breaks the store format (format.md sections 6 and 7), or disagrees with schema.json.
-- ``CP-E127``: A store was changed on disk after a plan scanned it.
+- ``CP-E127``: A store or .h5ad file was changed on disk after a plan scanned it.
 
 See `CytoplexError` for the parameters and attributes.
 

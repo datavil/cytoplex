@@ -3,7 +3,8 @@
 //! Does: give everything a run reads from the scanned atlas (its schema, tables,
 //! columns, IDs and layers), from the store's files or from the `.h5ad` file, so the
 //! callers need not know which it is. The file gives what the store `convert` would
-//! write for it gives.
+//! write for it gives. Reads of a file that is not the version scanned any more are
+//! refused with `CP-E127` (task 2.11); a store's are not checked.
 //! Does not: read embeddings or graphs (an `.h5ad` file's are not read, and a store's
 //! have their own readers), or decide what may be scanned (`cytoplex.scan` does).
 
@@ -18,6 +19,7 @@ use zarrs::filesystem::FilesystemStore;
 
 use crate::cell_block::CellValues;
 use crate::csr::CsrMatrix;
+use crate::h5_chunks::{path_stamp, same_stamp};
 use crate::h5ad_source::{h5ad_schema, h5ad_table, is_h5ad};
 use crate::layer_io::read_layer;
 use crate::selection::AxisSelection;
@@ -45,6 +47,20 @@ impl AtlasSource {
         Self { path, h5ad }
     }
 
+    /// The `.h5ad` file at `path` as it is now, read as `options` say: every later read
+    /// is refused once the file is another version (task 2.11).
+    ///
+    /// # Errors
+    /// `CP-E110` if there is no file.
+    pub fn scan_h5ad(path: impl Into<PathBuf>, options: H5adScan) -> Result<Self, CytoplexError> {
+        let path = path.into();
+        let file = Some(path_stamp(&path)?);
+        Ok(Self {
+            path,
+            h5ad: Some(H5adScan { file, ..options }),
+        })
+    }
+
     /// The path scanned.
     pub fn path(&self) -> &Path {
         &self.path
@@ -61,11 +77,11 @@ impl AtlasSource {
     ///
     /// # Errors
     /// Those of [`open_atlas_schema`]; for a file, what `convert` raises before it reads
-    /// a matrix, and `CP-E120` for a `csc_matrix`.
+    /// a matrix, `CP-E120` for a `csc_matrix`, and `CP-E127` if it changed.
     pub fn schema(&self) -> Result<AtlasSchema, CytoplexError> {
         match &self.h5ad {
             None => open_atlas_schema(&self.path),
-            Some(options) => h5ad_schema(&self.path, options),
+            Some(options) => self.unchanged(options, || h5ad_schema(&self.path, options)),
         }
     }
 
@@ -86,19 +102,21 @@ impl AtlasSource {
     /// The whole `axis` table, as [`read_table`].
     ///
     /// # Errors
-    /// Those of [`read_table`]; for a file, `convert`'s for a table.
+    /// Those of [`read_table`]; for a file, `convert`'s for a table, and `CP-E127` if it
+    /// changed.
     pub fn table(&self, axis: TableAxis) -> Result<DataFrame, CytoplexError> {
         match &self.h5ad {
             None => read_table(&self.path, axis),
-            Some(options) => h5ad_table(&self.path, axis, None, options),
+            Some(options) => {
+                self.unchanged(options, || h5ad_table(&self.path, axis, None, options))
+            }
         }
     }
 
     /// The IDs of the `axis`'s `n_rows` rows, as [`read_ids`].
     ///
     /// # Errors
-    /// Those of [`read_ids`]; for a file those of [`AtlasSource::table`], and `CP-E127`
-    /// if it has another number of rows.
+    /// Those of [`read_ids`]; for a file those of [`AtlasSource::table`].
     pub fn ids(&self, axis: TableAxis, n_rows: u64) -> Result<Vec<String>, CytoplexError> {
         match &self.h5ad {
             None => read_ids(&self.path, axis, n_rows),
@@ -180,7 +198,7 @@ impl AtlasSource {
     /// # Errors
     /// Those of [`LayerReader::open`]; for a file `CP-E109` without such a layer,
     /// `CP-E120` or `CP-E121` for a matrix that cannot be read, `CP-E110` if the file
-    /// cannot be.
+    /// cannot be, `CP-E127` if it changed.
     pub fn layer_reader(
         &self,
         layer: &str,
@@ -192,7 +210,9 @@ impl AtlasSource {
                     .map_err(|error| store_io("open store", &self.text(), error))?;
                 LayerReader::open(Arc::new(storage), &self.text(), layer, grid)
             }
-            Some(options) => LayerReader::open_h5ad(&self.path, layer, grid, options),
+            Some(options) => self.unchanged(options, || {
+                LayerReader::open_h5ad(&self.path, layer, grid, options)
+            }),
         }
     }
 
@@ -243,6 +263,24 @@ impl AtlasSource {
         Ok(out)
     }
 
+    /// What `read` gives, if the file is the version the plan scanned before and after
+    /// it: a change explains any other error, so it is reported first. Without a stamp
+    /// (a plan saved without one) the file is read as it is.
+    fn unchanged<T>(
+        &self,
+        options: &H5adScan,
+        read: impl FnOnce() -> Result<T, CytoplexError>,
+    ) -> Result<T, CytoplexError> {
+        let Some(scanned) = options.file else {
+            return read();
+        };
+        let check = || same_stamp(&self.text(), scanned, path_stamp(&self.path)?);
+        check()?;
+        let value = read();
+        check()?;
+        value
+    }
+
     /// The ID column and the columns `names` of the file's `axis` table, which must
     /// have `n_rows` rows.
     fn file_columns(
@@ -252,7 +290,9 @@ impl AtlasSource {
         n_rows: u64,
         options: &H5adScan,
     ) -> Result<DataFrame, CytoplexError> {
-        let frame = h5ad_table(&self.path, axis, Some(names), options)?;
+        let frame = self.unchanged(options, || {
+            h5ad_table(&self.path, axis, Some(names), options)
+        })?;
         if frame.height() as u64 == n_rows {
             return Ok(frame);
         }
