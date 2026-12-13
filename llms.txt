@@ -1122,7 +1122,7 @@ Write the plan as JSON text, to store it or send it elsewhere.
 >>> genes = gene_column("feature_type") == "Gene Expression"
 >>> atlas = scan(store).filter(genes)
 >>> text = atlas.to_json()
->>> text[:39]
+>>> text[:43]
 '{"format":"cytoplex-plan","version":1,"node'
 >>> print(from_json(text))
 FILTER_GENES gene_column('feature_type') == 'Gene Expression'
@@ -2063,6 +2063,22 @@ A store on disk breaks the store format (docs/format.md).
 True
 ```
 
+### CytoplexError
+
+```python
+class CytoplexError(Exception)
+```
+
+Base class of every cytoplex error.
+
+```python
+>>> try:
+...     raise ResolutionError("CP-E201", name="CD3E", candidates=["log1p:CD3E"])
+... except CytoplexError as error:
+...     print(error.code, error.fields["name"])
+CP-E201 CD3E
+```
+
 ### DeviceError
 
 ```python
@@ -2141,22 +2157,6 @@ An input file given to convert has a format, encoding or value cytoplex cannot i
 'CP-E120'
 >>> isinstance(error, ValueError)
 True
-```
-
-### CytoplexError
-
-```python
-class CytoplexError(Exception)
-```
-
-Base class of every cytoplex error.
-
-```python
->>> try:
-...     raise ResolutionError("CP-E201", name="CD3E", candidates=["log1p:CD3E"])
-... except CytoplexError as error:
-...     print(error.code, error.fields["name"])
-CP-E201 CD3E
 ```
 
 ### LayerDtypeError

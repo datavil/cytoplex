@@ -39,12 +39,12 @@ def test_extension_is_compiled() -> None:
 EXPECTED_ALL = [
     "AxisError",
     "CorruptStoreError",
+    "CytoplexError",
     "DeviceError",
     "DuplicateIdError",
     "ExpressionError",
     "FormatVersionError",
     "InputFileError",
-    "CytoplexError",
     "LayerDtypeError",
     "LineageError",
     "MemoryLimitError",

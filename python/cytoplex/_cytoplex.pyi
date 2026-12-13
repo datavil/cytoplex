@@ -2648,7 +2648,7 @@ class Atlas:
         >>> genes = gene_column("feature_type") == "Gene Expression"
         >>> atlas = scan(store).filter(genes)
         >>> text = atlas.to_json()
-        >>> text[:39]
+        >>> text[:43]
         '{"format":"cytoplex-plan","version":1,"node'
         >>> print(from_json(text))
         FILTER_GENES gene_column('feature_type') == 'Gene Expression'

@@ -3154,7 +3154,7 @@ Examples
 >>> genes = gene_column("feature_type") == "Gene Expression"
 >>> atlas = scan(store).filter(genes)
 >>> text = atlas.to_json()
->>> text[:39]
+>>> text[:43]
 '{"format":"cytoplex-plan","version":1,"node'
 >>> print(from_json(text))
 FILTER_GENES gene_column('feature_type') == 'Gene Expression'
@@ -5059,6 +5059,51 @@ Examples
 >>> isinstance(error, ValueError)
 True
 
+### CytoplexError
+
+```python
+class CytoplexError(Exception)
+```
+
+Base class of every cytoplex error.
+
+Catch it to handle any cytoplex error. Only its subclasses are raised, each with a
+registered ``CP-Exxx`` code.
+
+Parameters
+----------
+code : str
+    A registered ``CP-Exxx`` code of this class.
+**fields : str | int | Sequence[str]
+    The structured fields of that code, by name.
+
+Attributes
+----------
+code : str
+    The stable ``CP-Exxx`` code.
+message : str
+    What was wrong and where, without the code.
+hint : str
+    How to fix it.
+docs_url : str
+    The link to this code's documentation.
+fields : Mapping[str, FieldValue]
+    The structured fields, read-only (`list[str]` values as tuples).
+
+Raises
+------
+TypeError
+    If the code is not registered for this class, or a field is missing,
+    unknown or of the wrong type (a bug in cytoplex, not in the caller's input).
+
+Examples
+--------
+>>> try:
+...     raise ResolutionError("CP-E201", name="CD3E", candidates=["log1p:CD3E"])
+... except CytoplexError as error:
+...     print(error.code, error.fields["name"])
+CP-E201 CD3E
+
 ### DeviceError
 
 ```python
@@ -5178,51 +5223,6 @@ Examples
 'CP-E120'
 >>> isinstance(error, ValueError)
 True
-
-### CytoplexError
-
-```python
-class CytoplexError(Exception)
-```
-
-Base class of every cytoplex error.
-
-Catch it to handle any cytoplex error. Only its subclasses are raised, each with a
-registered ``CP-Exxx`` code.
-
-Parameters
-----------
-code : str
-    A registered ``CP-Exxx`` code of this class.
-**fields : str | int | Sequence[str]
-    The structured fields of that code, by name.
-
-Attributes
-----------
-code : str
-    The stable ``CP-Exxx`` code.
-message : str
-    What was wrong and where, without the code.
-hint : str
-    How to fix it.
-docs_url : str
-    The link to this code's documentation.
-fields : Mapping[str, FieldValue]
-    The structured fields, read-only (`list[str]` values as tuples).
-
-Raises
-------
-TypeError
-    If the code is not registered for this class, or a field is missing,
-    unknown or of the wrong type (a bug in cytoplex, not in the caller's input).
-
-Examples
---------
->>> try:
-...     raise ResolutionError("CP-E201", name="CD3E", candidates=["log1p:CD3E"])
-... except CytoplexError as error:
-...     print(error.code, error.fields["name"])
-CP-E201 CD3E
 
 ### LayerDtypeError
 
