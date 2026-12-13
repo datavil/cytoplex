@@ -463,11 +463,36 @@ where
     })
 }
 
-/// The layer dtype of a numeric matrix dataset: integers become `uint32`, floats
-/// `float32` (format.md §4.2, deviations.md).
+/// Whether `dataset` holds booleans (h5py stores `numpy.bool_` as an HDF5 enum).
+pub(crate) fn is_boolean(dataset: &Dataset) -> bool {
+    dataset
+        .dtype()
+        .and_then(|dtype| dtype.to_descriptor())
+        .is_ok_and(|descriptor| descriptor == TypeDescriptor::Boolean)
+}
+
+/// Elements `range` of a 1-d matrix value dataset as `f64`, booleans as 0 and 1
+/// (`boolean`: [`is_boolean`], asked once by the caller).
+pub(crate) fn read_values(
+    file: &H5File,
+    member: &str,
+    dataset: &Dataset,
+    boolean: bool,
+    range: Range<usize>,
+) -> Result<Vec<f64>, CytoplexError> {
+    if boolean {
+        let values = read_slice::<bool>(file, member, dataset, range)?;
+        Ok(values.into_iter().map(f64::from).collect())
+    } else {
+        read_slice::<f64>(file, member, dataset, range)
+    }
+}
+
+/// The layer dtype of a numeric matrix dataset: integers become `uint32`, as do
+/// booleans (0 and 1), floats `float32` (format.md §4.2, deviations.md).
 ///
 /// # Errors
-/// `CP-E120` for booleans, strings and other dtypes.
+/// `CP-E120` for strings and other dtypes.
 pub(crate) fn matrix_dtype(
     file: &H5File,
     member: &str,
@@ -475,12 +500,14 @@ pub(crate) fn matrix_dtype(
 ) -> Result<crate::layer_open::ValueDtype, CytoplexError> {
     use crate::layer_open::ValueDtype;
     match descriptor(file, member, dataset)? {
-        TypeDescriptor::Integer(_) | TypeDescriptor::Unsigned(_) => Ok(ValueDtype::U32),
+        TypeDescriptor::Boolean | TypeDescriptor::Integer(_) | TypeDescriptor::Unsigned(_) => {
+            Ok(ValueDtype::U32)
+        }
         TypeDescriptor::Float(_) => Ok(ValueDtype::F32),
         other => Err(file.unsupported(
             member,
             &format!("matrix values are {other}"),
-            "store matrix values as integers (imported as uint32) or floats (imported as float32)",
+            "store matrix values as integers or booleans (imported as uint32) or floats (imported as float32)",
         )),
     }
 }

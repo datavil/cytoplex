@@ -179,6 +179,7 @@ fn matrix<'a>(
         ))
     } else {
         let parts = SparseParts::open(file, member, n_genes, n_cells)?;
+        let booleans = parts.boolean;
         let entries = CscEntries::new(file, parts)?;
         Ok(Box::new(
             TransposedRows::new(
@@ -190,7 +191,8 @@ fn matrix<'a>(
                 budget_bytes,
                 block_rows,
             )?
-            .with_f32_sums(f32_sums),
+            .with_f32_sums(f32_sums)
+            .with_booleans(booleans),
         ))
     }
 }

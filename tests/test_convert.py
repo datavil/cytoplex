@@ -342,3 +342,43 @@ def test_invalid_utf8_ids(tmp_path: Path) -> None:
         cytoplex.convert(path, tmp_path / "out.cpx")
     assert "element 1" in _error(raised, "CP-E121")
     assert not (tmp_path / "out.cpx").exists()
+
+
+@pytest.mark.parametrize("form", ["csr", "csc", "dense"])
+def test_boolean_matrices_become_uint32(tmp_path: Path, form: str) -> None:
+    # Issue #11: they were refused with CP-E120.
+    anndata = pytest.importorskip("anndata")
+    import scipy.sparse as sp
+
+    values = np.random.default_rng(0).random((50, 20)) < 0.3
+    matrix = {"csr": sp.csr_matrix, "csc": sp.csc_matrix, "dense": np.asarray}[form](
+        values
+    )
+    adata = anndata.AnnData(matrix, layers={"mask": matrix})
+    adata.write_h5ad(tmp_path / "in.h5ad")
+    cytoplex.convert(tmp_path / "in.h5ad", tmp_path / "out.cpx")
+    atlas = cytoplex.scan(tmp_path / "out.cpx")
+    for layer in ("counts", "mask"):
+        stored = atlas.layer(layer).to_scipy()
+        assert stored.dtype == np.uint32
+        np.testing.assert_array_equal(stored.toarray(), values)
+
+
+@pytest.mark.parametrize("form", ["csr", "csc"])
+def test_repeated_boolean_entries_stay_true(tmp_path: Path, form: str) -> None:
+    def repeated(file: Any) -> None:
+        group = file.create_group("X")
+        group.attrs["encoding-type"] = f"{form}_matrix"
+        group.attrs["encoding-version"] = "0.1.0"
+        group.attrs["shape"] = np.array([2, 3])
+        majors = 2 if form == "csr" else 3
+        group["indptr"] = np.array([0, 3, 3, 3][: majors + 1], np.int32)
+        group["indices"] = np.array([1, 1, 0], np.int32)
+        group["data"] = np.array([True, True, False])
+
+    path = _h5ad_with_x(tmp_path / "in.h5ad", repeated)
+    cytoplex.convert(path, tmp_path / "out.cpx")
+    stored = cytoplex.scan(tmp_path / "out.cpx").layer("counts").to_scipy().toarray()
+    expected = np.zeros((2, 3), np.uint32)
+    expected[(0, 1) if form == "csr" else (1, 0)] = 1
+    np.testing.assert_array_equal(stored, expected)

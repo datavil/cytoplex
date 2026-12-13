@@ -56,6 +56,7 @@ pub(crate) struct TransposedRows<S> {
     budget_entries: u64,
     block_rows: u64,
     f32_sums: bool,
+    booleans: bool,
     range: Option<Range>,
 }
 
@@ -89,6 +90,7 @@ impl<S: EntryScan> TransposedRows<S> {
             budget_entries: (budget_bytes / ENTRY_BYTES).max(1),
             block_rows: block_rows.max(1),
             f32_sums: false,
+            booleans: false,
             range: None,
         })
     }
@@ -96,6 +98,12 @@ impl<S: EntryScan> TransposedRows<S> {
     /// Sum repeated entries in `float32` (as scipy does for `float32` data).
     pub(crate) fn with_f32_sums(mut self, yes: bool) -> Self {
         self.f32_sums = yes;
+        self
+    }
+
+    /// Store repeated entries as 1 (boolean data, as scipy keeps it).
+    pub(crate) fn with_booleans(mut self, yes: bool) -> Self {
+        self.booleans = yes;
         self
     }
 
@@ -160,7 +168,8 @@ impl<S: EntryScan> RowSource for TransposedRows<S> {
             self.fill(start, end)?;
         }
         let mut builder = BlockBuilder::new(self.dtype, self.n_genes, start, &self.source)
-            .with_f32_sums(self.f32_sums);
+            .with_f32_sums(self.f32_sums)
+            .with_booleans(self.booleans);
         if let Some(range) = self.range.as_mut() {
             for row in start..end {
                 let local = (row - range.start) as usize;

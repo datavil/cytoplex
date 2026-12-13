@@ -16,7 +16,9 @@ use cytoplex_error::CytoplexError;
 use hdf5_metno::Dataset;
 
 use crate::cell_block::CellBlock;
-use crate::import_h5::{H5File, READ_CHUNK, length_1d, read_all, read_slice};
+use crate::import_h5::{
+    H5File, READ_CHUNK, is_boolean, length_1d, read_all, read_slice, read_values,
+};
 use crate::import_rows::{BlockBuilder, RowSource};
 use crate::import_transpose::{EntryChunk, EntryScan};
 use crate::layer_open::ValueDtype;
@@ -32,6 +34,8 @@ pub(crate) struct SparseParts {
     pub indptr: Dataset,
     pub indices: Dataset,
     pub data: Dataset,
+    /// Whether `data` holds booleans.
+    pub boolean: bool,
     /// Length of the other axis: indices must be below it.
     pub n_minor: u64,
 }
@@ -79,6 +83,7 @@ impl SparseParts {
             member: member.to_owned(),
             indptr,
             indices,
+            boolean: is_boolean(&data),
             data,
             n_minor,
         })
@@ -192,9 +197,10 @@ impl RowSource for CsrRows<'_> {
         check_indptr(file, parts, start, &indptr)?;
         let (first, last) = (indptr[0] as usize, indptr[indptr.len() - 1] as usize);
         let indices = read_slice::<i64>(file, &parts.member, &parts.indices, first..last)?;
-        let data = read_slice::<f64>(file, &parts.member, &parts.data, first..last)?;
+        let data = read_values(file, &parts.member, &parts.data, parts.boolean, first..last)?;
         let mut builder = BlockBuilder::new(self.dtype, parts.n_minor, start, &self.label)
-            .with_f32_sums(self.f32_sums);
+            .with_f32_sums(self.f32_sums)
+            .with_booleans(parts.boolean);
         for (row, pair) in indptr.windows(2).enumerate() {
             let (from, to) = (pair[0] as usize - first, pair[1] as usize - first);
             self.entries.clear();
@@ -216,6 +222,7 @@ pub(crate) struct DenseRows<'a> {
     member: String,
     label: String,
     dataset: Dataset,
+    boolean: bool,
     dtype: ValueDtype,
     n_genes: u64,
     slab_rows: u64,
@@ -238,6 +245,7 @@ impl<'a> DenseRows<'a> {
             file,
             member: member.to_owned(),
             label: file.label(member),
+            boolean: is_boolean(&dataset),
             dataset,
             dtype,
             n_genes,
@@ -258,11 +266,17 @@ impl RowSource for DenseRows<'_> {
         while slab_start < end {
             let slab_end = (slab_start + self.slab_rows).min(end);
             let width = self.n_genes as usize;
+            let slab = (slab_start as usize..slab_end as usize, 0..width);
             let values = if width == 0 {
                 Vec::new()
+            } else if self.boolean {
+                self.dataset
+                    .read_slice_2d::<bool, _>(slab)
+                    .map(|array| array.iter().copied().map(f64::from).collect())
+                    .map_err(|error| self.file.read_error(&self.member, error))?
             } else {
                 self.dataset
-                    .read_slice_2d::<f64, _>((slab_start as usize..slab_end as usize, 0..width))
+                    .read_slice_2d::<f64, _>(slab)
                     // HDF5 fills the array in C order: take its buffer, no copy.
                     .map(|array| array.into_raw_vec_and_offset().0)
                     .map_err(|error| self.file.read_error(&self.member, error))?
@@ -318,7 +332,7 @@ impl EntryScan for CscEntries<'_> {
         while start < end {
             let stop = (start + READ_CHUNK).min(end);
             let indices = read_slice::<i64>(file, &parts.member, &parts.indices, start..stop)?;
-            let values = read_slice::<f64>(file, &parts.member, &parts.data, start..stop)?;
+            let values = read_values(file, &parts.member, &parts.data, parts.boolean, start..stop)?;
             cells.clear();
             genes.clear();
             for (offset, &index) in indices.iter().enumerate() {

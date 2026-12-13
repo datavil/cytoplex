@@ -41,6 +41,7 @@ pub(crate) struct BlockBuilder<'a> {
     floats: AlignedBuffer<f32>,
     integers: AlignedBuffer<u32>,
     f32_sums: bool,
+    booleans: bool,
 }
 
 impl<'a> BlockBuilder<'a> {
@@ -57,6 +58,7 @@ impl<'a> BlockBuilder<'a> {
             floats: AlignedBuffer::new(),
             integers: AlignedBuffer::new(),
             f32_sums: false,
+            booleans: false,
         }
     }
 
@@ -64,6 +66,13 @@ impl<'a> BlockBuilder<'a> {
     /// when `yes` and the layer is `float32`.
     pub(crate) fn with_f32_sums(mut self, yes: bool) -> Self {
         self.f32_sums = yes && self.dtype == ValueDtype::F32;
+        self
+    }
+
+    /// Store repeated entries as 1 when `yes` (the values are booleans, and scipy's
+    /// `sum_duplicates` keeps them so: `True + True` is `True`).
+    pub(crate) fn with_booleans(mut self, yes: bool) -> Self {
+        self.booleans = yes;
         self
     }
 
@@ -90,6 +99,9 @@ impl<'a> BlockBuilder<'a> {
             }
             if self.f32_sums {
                 sum = f64::from(narrow);
+            }
+            if self.booleans {
+                sum = sum.min(1.0);
             }
             // Zeros, `-0.0` included, are never stored (format.md §4.6).
             if sum == 0.0 {
