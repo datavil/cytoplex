@@ -38,7 +38,8 @@ use crate::run_members::Rows;
 #[derive(Debug, Clone)]
 pub(crate) struct CellStep {
     kind: CellStepKind,
-    /// The store's cell table (the rows blocks point into).
+    /// The store's cell table (the rows blocks point into), with at least the columns
+    /// the step reads.
     table: Arc<DataFrame>,
     /// The cell table's path, for errors.
     table_path: String,
@@ -90,6 +91,20 @@ impl Evaluation {
     /// `prepared` with `leaves`, one per [`Prepared::leaves`].
     pub(crate) fn new(prepared: Prepared, leaves: Vec<CellLeaf>) -> Self {
         Self { prepared, leaves }
+    }
+
+    /// Add the table columns it reads to `names`, those of its outlier leaves' inputs
+    /// and groups too. A column an earlier `with_cells` computes is named as well.
+    pub(crate) fn table_columns<'a>(&'a self, names: &mut Vec<&'a str>) {
+        names.extend(self.prepared.columns.iter().map(String::as_str));
+        for leaf in &self.leaves {
+            if let CellLeaf::Outlier { input, by, .. } = leaf {
+                input.table_columns(names);
+                if let Some(by) = by {
+                    by.table_columns(names);
+                }
+            }
+        }
     }
 
     /// Whether its leaves read the blocks' layers.

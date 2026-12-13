@@ -63,19 +63,36 @@ pub(crate) fn check_table(
             format!("put the IDs first, in a String column named '{id_name}'"),
         ));
     };
-    if id_column.dtype() != &DataType::String {
-        return Err(column_error(
-            id_name,
-            format!("has dtype {}, not String", id_column.dtype()),
-            format!("cast '{id_name}' to String"),
-        ));
-    }
+    check_id_dtype(axis, id_column)?;
     for column in &frame.columns()[1..] {
         check_column(column, plain_strings).map_err(|(problem, accepted)| {
             column_error(column.name().as_str(), problem, accepted)
         })?;
     }
     check_ids(axis, id_column)
+}
+
+/// Check the ID column on its own, wherever it is: a `String` column of non-null,
+/// non-empty, unique IDs (§5.2).
+///
+/// # Errors
+/// As [`check_table`].
+pub(crate) fn check_id_column(axis: TableAxis, id_column: &Column) -> Result<(), CytoplexError> {
+    check_id_dtype(axis, id_column)?;
+    check_ids(axis, id_column)
+}
+
+fn check_id_dtype(axis: TableAxis, id_column: &Column) -> Result<(), CytoplexError> {
+    if id_column.dtype() == &DataType::String {
+        return Ok(());
+    }
+    let id_name = axis.id_column();
+    Err(CytoplexError::InvalidTableColumn {
+        axis: axis.as_str().to_owned(),
+        column: id_name.to_owned(),
+        problem: format!("has dtype {}, not String", id_column.dtype()),
+        accepted: format!("cast '{id_name}' to String"),
+    })
 }
 
 /// Check the name and dtype of a non-ID column. Returns `(problem, accepted)`.

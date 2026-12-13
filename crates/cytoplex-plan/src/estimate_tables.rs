@@ -2,9 +2,10 @@
 //!
 //! Does: tell which of the store's tables a plan's run reads, as the executor (tasks
 //! 5.8, 5.9) reads them, and the bytes they hold and take while read, from
-//! `schema.json`'s columns alone ([`TableReads`]). The executor reads a whole table
-//! (every column) once per run, before the stream starts, and keeps it until the run
-//! ends:
+//! `schema.json`'s columns alone ([`TableReads`]). The executor reads a table before the
+//! stream starts and keeps it until the run ends. Every column is counted: an upper
+//! bound for the cell table, of which a run reads only the columns its steps use (issue
+//! 18; a sink reads them all once the stream has ended):
 //!
 //! - the cell table, for a cell filter, `take_cells`, `with_cells`, a gene step over a
 //!   cell's profile (it finds the cell's position) and a sink;

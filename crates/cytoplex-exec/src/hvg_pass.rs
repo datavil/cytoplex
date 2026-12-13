@@ -30,7 +30,8 @@ use crate::statistics::{
 /// The group of every cell when there is no `batch_key`.
 const ALL_CELLS: &str = "";
 
-/// The `batch_key` column and the stored cell table to read it from.
+/// The `batch_key` column and the stored cell table to read it from: it has that column
+/// (unless a step computes it) and `cell_id`, for the error of a cell without a batch.
 #[derive(Debug, Clone)]
 pub(crate) struct BatchColumn {
     pub(crate) name: String,

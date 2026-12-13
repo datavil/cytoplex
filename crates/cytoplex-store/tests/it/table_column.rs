@@ -1,10 +1,13 @@
 //! Task 12.9: `read_table_column` reads one column of a table (metadata, R1), as
-//! stored, with the store's dtype and row checks.
+//! stored, with the store's dtype and row checks. Issue 18: `read_table_columns` reads
+//! some of them, checking only those.
 #![allow(clippy::unwrap_used)]
 
 use std::path::Path;
 
-use cytoplex_store::{TableAxis, Tiling, read_table_column, write_table};
+use cytoplex_store::{
+    TableAxis, Tiling, read_table, read_table_column, read_table_columns, write_table,
+};
 use polars::prelude::{DataFrame, DataType, IntoColumn, NamedFrom, ParquetWriter, Series};
 
 const TILING: Tiling = Tiling {
@@ -62,4 +65,47 @@ fn a_bad_column_is_ky_e113_or_e110() {
     let error = read_table_column(store.path(), TableAxis::Cells, "leiden", 3).unwrap_err();
     assert_eq!(error.code(), "CP-E113");
     assert!(error.to_string().contains("only the ID column may"));
+}
+
+#[test]
+fn some_columns_are_read_in_table_order() {
+    let store = tempfile::tempdir().unwrap();
+    write_table(store.path(), TableAxis::Cells, &cells(), TILING).unwrap();
+    let read = |names: &[&str]| read_table_columns(store.path(), TableAxis::Cells, names, 3);
+
+    // A name the table does not have is left out, and a repeated one read once.
+    let frame = read(&["n_genes", "missing", "cell_id", "n_genes"]).unwrap();
+    assert_eq!(frame.get_column_names(), ["cell_id", "n_genes"]);
+    let whole = read_table(store.path(), TableAxis::Cells).unwrap();
+    assert!(frame.equals(&whole.select(["cell_id", "n_genes"]).unwrap()));
+    assert_eq!(read(&["missing"]).unwrap().shape(), (3, 0));
+}
+
+#[test]
+fn only_the_columns_read_are_checked() {
+    let read = |store: &Path, names: &[&str], n_rows: u64| {
+        read_table_columns(store, TableAxis::Cells, names, n_rows)
+    };
+    let store = tempfile::tempdir().unwrap();
+    assert_eq!(
+        read(store.path(), &["n_genes"], 3).unwrap_err().code(),
+        "CP-E110"
+    );
+
+    // A plain String column, and an ID twice.
+    let mut frame = cells();
+    frame
+        .with_column(Series::new("cell_id".into(), &["C1", "C2", "C1"]).into_column())
+        .unwrap();
+    write_foreign(store.path(), frame);
+    assert_eq!(read(store.path(), &["n_genes"], 3).unwrap().width(), 1);
+    for (names, n_rows, problem) in [
+        (["leiden"], 3, "only the ID column may"),
+        (["cell_id"], 3, "C1"),
+        (["n_genes"], 4, "it has 3 rows, but schema.json says 4"),
+    ] {
+        let error = read(store.path(), &names, n_rows).unwrap_err();
+        assert_eq!(error.code(), "CP-E113", "{names:?}");
+        assert!(error.to_string().contains(problem), "{error}");
+    }
 }

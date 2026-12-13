@@ -2,7 +2,8 @@
 //!
 //! Does: [`write_table`] checks a table, turns every non-ID `String` column into an
 //! `Enum` and writes `cells.parquet` or `genes.parquet` with the settings of §5.7;
-//! [`read_table`] reads one back and checks it; [`read_ids`] and [`read_symbols`] read
+//! [`read_table`] reads one back and checks it, [`read_table_columns`] only some of its
+//! columns; [`read_ids`] and [`read_symbols`] read
 //! only the ID column or the gene `symbol` column (metadata for plan build, tasks 3.5
 //! and 3.9).
 //! Does not: check the row count against the matrix, write `schema.json` or write
@@ -16,11 +17,11 @@ use std::path::Path;
 use cytoplex_error::CytoplexError;
 use polars::prelude::{
     Column, DataFrame, DataType, FrozenCategories, ParallelStrategy, ParquetCompression,
-    ParquetReader, ParquetWriter, SerReader, StatisticsOptions,
+    ParquetReader, ParquetWriter, PolarsError, SerReader, StatisticsOptions,
 };
 
 use crate::table_axis::TableAxis;
-use crate::table_check::{PlainStrings, check_column, check_table};
+use crate::table_check::{PlainStrings, check_column, check_id_column, check_table};
 use crate::table_columns::{ColumnSchema, table_columns};
 use crate::tiling::Tiling;
 use crate::zarr_arrays::store_io;
@@ -137,11 +138,9 @@ pub fn read_table(store: &Path, axis: TableAxis) -> Result<DataFrame, CytoplexEr
         .finish()
         .map_err(|error| store_io("read table", &path_text, error))?;
     check_table(axis, &frame, PlainStrings::Forbidden).map_err(|error| {
-        let message = error.to_string();
-        let prefix = format!("{}: ", error.code());
         CytoplexError::CorruptTable {
             path: path_text.clone(),
-            problem: message.strip_prefix(&prefix).unwrap_or(&message).to_owned(),
+            problem: problem_text(&error),
         }
     })?;
     Ok(frame)
@@ -251,6 +250,74 @@ pub fn read_table_column(
         )));
     }
     Ok(column)
+}
+
+/// Read the columns `names` of the `axis` table of the store at `store`, and only those
+/// (issue 18: a run needs a few cell columns, and one text column with a value per cell
+/// costs more to decode than all the others). `n_rows` is the axis length from
+/// `schema.json`.
+///
+/// Returns a new frame of `n_rows` rows the caller owns: the columns in table order, as
+/// stored (strings as `Enum`). A name the table does not have is left out, for the
+/// caller to report where it is used. What the table's other columns hold is not
+/// checked.
+///
+/// # Errors
+/// - `CP-E110` if the file cannot be opened or is not Parquet.
+/// - `CP-E113` if a column read breaks format.md §5.2 to §5.4 or §5.6 (the rules of
+///   [`read_table`]), or the table does not have `n_rows` rows.
+pub fn read_table_columns(
+    store: &Path,
+    axis: TableAxis,
+    names: &[&str],
+    n_rows: u64,
+) -> Result<DataFrame, CytoplexError> {
+    let path = store.join(axis.file_name());
+    let path_text = path.display().to_string();
+    let corrupt = |problem: String| CytoplexError::CorruptTable {
+        path: path_text.clone(),
+        problem,
+    };
+    let read_error = |error: PolarsError| store_io("read table", &path_text, error);
+    let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
+    let mut reader = table_reader(file);
+    let stored_rows = reader.num_rows().map_err(read_error)?;
+    if u64::try_from(stored_rows).ok() != Some(n_rows) {
+        return Err(corrupt(format!(
+            "it has {stored_rows} rows, but schema.json says {n_rows}"
+        )));
+    }
+    let columns: Vec<String> = reader
+        .schema()
+        .map_err(read_error)?
+        .iter_names()
+        .filter(|name| names.contains(&name.as_str()))
+        .map(ToString::to_string)
+        .collect();
+    if columns.is_empty() {
+        return Ok(DataFrame::empty_with_height(stored_rows));
+    }
+    let frame = reader
+        .with_columns(Some(columns))
+        .finish()
+        .map_err(read_error)?;
+    for column in frame.columns() {
+        if column.name() == axis.id_column() {
+            check_id_column(axis, column).map_err(|error| corrupt(problem_text(&error)))?;
+        } else {
+            check_column(column, PlainStrings::Forbidden).map_err(|(problem, _)| {
+                corrupt(format!("the column '{}' {problem}", column.name()))
+            })?;
+        }
+    }
+    Ok(frame)
+}
+
+/// The message of `error` without its code, as the problem of a `CP-E113`.
+fn problem_text(error: &CytoplexError) -> String {
+    let message = error.to_string();
+    let prefix = format!("{}: ", error.code());
+    message.strip_prefix(&prefix).unwrap_or(&message).to_owned()
 }
 
 /// Read the `symbol` column of the gene table of the store at `store`, and only that

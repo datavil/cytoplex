@@ -52,7 +52,7 @@ use cytoplex_plan::{
     NeighborSearch, Neighbors, Operation, PhysicalPlan, Plan, Predicate, Umap, WithEmbedding,
     centroids_name, loadings_name,
 };
-use cytoplex_store::{FloatValues, LayerReader, TableAxis, TileGrid, read_table};
+use cytoplex_store::{FloatValues, LayerReader, TableAxis, TileGrid, read_table_columns};
 use polars::prelude::DataFrame;
 use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::ReadableStorageTraits;
@@ -592,7 +592,7 @@ impl Pipeline {
         // statistics passes.
         let mut operators = Vec::new();
         let mut statistics = Statistics::default();
-        let mut tables = RunTables::new(&self.store, self.grid.n_genes());
+        let mut tables = RunTables::new(&self.store, self.grid.n_cells(), self.grid.n_genes());
         let mut members = StoredMembers::new(&self.store);
         // The rows each `neighbors` node searched (row-major, width), for umap's
         // placement of graph components.
@@ -888,7 +888,7 @@ impl Pipeline {
                     let rows = members.rows(&stage.embedding, &statistics)?;
                     let batch = BatchColumn {
                         name: stage.params.key.clone(),
-                        table: tables.cells()?,
+                        table: tables.cells(&["cell_id", &stage.params.key])?,
                         store: self.store.clone(),
                     };
                     let (cells, labels) = labels_pass(&operators, &batch)?;
@@ -917,7 +917,7 @@ impl Pipeline {
             };
             let n_genes = usize::try_from(tables.n_genes()).unwrap_or(usize::MAX);
             let cells = match cross_cell.batch_key() {
-                Some(_) => Some(tables.cells()?),
+                Some(batch_key) => Some(tables.cells(&["cell_id", batch_key])?),
                 None => None,
             };
             // The genes a `pca` over a gene set uses, among the genes present here (as
@@ -1472,19 +1472,23 @@ fn substitute_recipes(
     Ok(())
 }
 
-/// The cell and gene tables of a run, read when a step first needs them, and the
-/// genes present at the step being lowered.
+/// The cell and gene tables of a run, read when a step first needs them (the cell
+/// table only the columns the steps read), and the genes present at the step being
+/// lowered.
 struct RunTables {
     store: String,
+    n_cells: u64,
     n_genes: u64,
+    /// The cell columns read so far; steps lowered earlier keep the frame they got.
     cells: Option<Arc<DataFrame>>,
     genes: Option<Genes>,
 }
 
 impl RunTables {
-    fn new(store: &str, n_genes: u64) -> Self {
+    fn new(store: &str, n_cells: u64, n_genes: u64) -> Self {
         Self {
             store: store.to_owned(),
+            n_cells,
             n_genes,
             cells: None,
             genes: None,
@@ -1498,11 +1502,38 @@ impl RunTables {
             .map_or(self.n_genes, |genes| genes.len() as u64)
     }
 
-    fn cells(&mut self) -> Result<Arc<DataFrame>, CytoplexError> {
-        if let Some(cells) = &self.cells {
-            return Ok(Arc::clone(cells));
+    /// The cell table with at least its columns `names`, reading those not read yet
+    /// (issue 18: never the whole table). A name the store's table does not have (a
+    /// column a step computes) is left out; without names nothing is read.
+    fn cells(&mut self, names: &[&str]) -> Result<Arc<DataFrame>, CytoplexError> {
+        let known = match &self.cells {
+            Some(cells) => Arc::clone(cells),
+            None => {
+                let rows = usize::try_from(self.n_cells).unwrap_or(usize::MAX);
+                Arc::new(DataFrame::empty_with_height(rows))
+            }
+        };
+        let missing: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| known.column(name).is_err())
+            .collect();
+        if missing.is_empty() {
+            return Ok(known);
         }
-        let cells = Arc::new(read_table(Path::new(&self.store), TableAxis::Cells)?);
+        let read = read_table_columns(
+            Path::new(&self.store),
+            TableAxis::Cells,
+            &missing,
+            self.n_cells,
+        )?;
+        let cells = known
+            .hstack(read.columns())
+            .map(Arc::new)
+            .map_err(|error| CytoplexError::CorruptTable {
+                path: format!("{}/cells.parquet", self.store),
+                problem: error.to_string(),
+            })?;
         self.cells = Some(Arc::clone(&cells));
         Ok(cells)
     }
@@ -1536,7 +1567,7 @@ impl RunTables {
         ids: &[String],
         expression: &str,
     ) -> Result<Vec<u64>, CytoplexError> {
-        let cells = self.cells()?;
+        let cells = self.cells(&["cell_id"])?;
         let column = cells
             .column("cell_id")
             .and_then(|column| column.str().cloned())
@@ -1584,16 +1615,16 @@ impl RunTables {
         gpu: Option<&DeviceKernels>,
         limits: &[(Outlier, Arc<OutlierGroups>)],
     ) -> Result<CellStep, CytoplexError> {
-        let table = self.cells()?;
         Ok(match stage {
-            CellStage::Filter(predicate) => CellStep::filter(
-                self.evaluation(predicate, embeddings, gpu, limits)?,
-                table,
-                &self.store,
-            ),
+            CellStage::Filter(predicate) => {
+                let predicate = self.evaluation(predicate, embeddings, gpu, limits)?;
+                let table = self.cells_read_by([&predicate])?;
+                CellStep::filter(predicate, table, &self.store)
+            }
             CellStage::Take(ids) => {
                 let expression = format!("take_cells([{} IDs])", ids.len());
                 let positions = self.cell_positions(ids, &expression)?;
+                let table = self.cells(&[])?;
                 CellStep::take(Take::new(positions, ids), table, &self.store)
             }
             CellStage::Columns(columns) => {
@@ -1606,10 +1637,23 @@ impl RunTables {
                             *dtype,
                         ))
                     })
-                    .collect::<Result<_, CytoplexError>>()?;
+                    .collect::<Result<Vec<_>, CytoplexError>>()?;
+                let table = self.cells_read_by(columns.iter().map(|(_, column, _)| column))?;
                 CellStep::columns(columns, table, &self.store)
             }
         })
+    }
+
+    /// The cell table with the columns `evaluations` read.
+    fn cells_read_by<'a>(
+        &mut self,
+        evaluations: impl IntoIterator<Item = &'a Evaluation>,
+    ) -> Result<Arc<DataFrame>, CytoplexError> {
+        let mut names = Vec::new();
+        for evaluation in evaluations {
+            evaluation.table_columns(&mut names);
+        }
+        self.cells(&names)
     }
 
     /// The step an outlier pass ends with (task 6.22): each of `outliers`' inputs as
@@ -1637,7 +1681,7 @@ impl RunTables {
                 ));
             }
         }
-        let table = self.cells()?;
+        let table = self.cells_read_by(columns.iter().map(|(_, column, _)| column))?;
         Ok(CellStep::columns(columns, table, &self.store))
     }
 
