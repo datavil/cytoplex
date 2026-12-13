@@ -18,10 +18,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use cytoplex_core::{Axis, CellExpr, GeneExpr};
+use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, GeneExpr, Source};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::{ExecuteOptions, Genes, Pipeline};
-use cytoplex_plan::{Member, Output, Plan};
+use cytoplex_plan::{Columns, Member, Output, Plan, Scan};
 use cytoplex_store::TableAxis;
 use polars::prelude::{Column, DataFrame, DataType, IntoColumn, NamedFrom, Series};
 use pyo3::exceptions::{PyRecursionError, PyValueError};
@@ -365,8 +365,10 @@ fn cell_frame(
 }
 
 /// Column `name` of every streamed block, in stream order; an empty column of the
-/// declared dtype when nothing streamed (an `Enum` column is then `String`: its
-/// categories are known only from the data).
+/// declared dtype when nothing streamed, an `Enum` with the categories of the stored
+/// column it reads (issue 19). Labels the plan computes (`leiden`, `metacells`) are
+/// declared `String`, so without cells they are `String`: only a run that yields cells
+/// gives their categories. `plan` is the plan as built, before an aggregate is staged.
 fn column_values(
     py: Python<'_>,
     plan: &Arc<Plan>,
@@ -375,14 +377,7 @@ fn column_values(
 ) -> PyResult<Series> {
     let mut parts = blocks.iter().map(|frame| frame.column(name));
     let Some(first) = parts.next() else {
-        let dtype = plan
-            .schema()
-            .cells
-            .columns
-            .iter()
-            .find(|column| column.name == name)
-            .map(|column| empty_dtype(&column.dtype))
-            .unwrap_or(DataType::Null);
+        let dtype = empty_column_dtype(py, plan, name)?;
         return Ok(Series::new_empty(name.into(), &dtype));
     };
     let mut values = first
@@ -398,22 +393,72 @@ fn column_values(
     Ok(values)
 }
 
-/// The Polars dtype of an empty column of `dtype`.
-fn empty_dtype(dtype: &cytoplex_core::ColumnDtype) -> DataType {
-    use cytoplex_core::ColumnDtype as D;
-    match dtype {
-        D::Boolean => DataType::Boolean,
-        D::Int8 => DataType::Int8,
-        D::Int16 => DataType::Int16,
-        D::Int32 => DataType::Int32,
-        D::Int64 => DataType::Int64,
-        D::UInt8 => DataType::UInt8,
-        D::UInt16 => DataType::UInt16,
-        D::UInt32 => DataType::UInt32,
-        D::UInt64 => DataType::UInt64,
-        D::Float32 => DataType::Float32,
-        D::Float64 => DataType::Float64,
-        D::String | D::Enum { .. } => DataType::String,
+/// The Polars dtype of cell column `name` of `plan`'s output when no block streamed.
+fn empty_column_dtype(py: Python<'_>, plan: &Plan, name: &str) -> PyResult<DataType> {
+    use ColumnDtype as D;
+    let declared = plan
+        .schema()
+        .cells
+        .columns
+        .iter()
+        .find(|column| column.name == name)
+        .map(|column| column.dtype);
+    Ok(match declared {
+        None => DataType::Null,
+        Some(D::Boolean) => DataType::Boolean,
+        Some(D::Int8) => DataType::Int8,
+        Some(D::Int16) => DataType::Int16,
+        Some(D::Int32) => DataType::Int32,
+        Some(D::Int64) => DataType::Int64,
+        Some(D::UInt8) => DataType::UInt8,
+        Some(D::UInt16) => DataType::UInt16,
+        Some(D::UInt32) => DataType::UInt32,
+        Some(D::UInt64) => DataType::UInt64,
+        Some(D::Float32) => DataType::Float32,
+        Some(D::Float64) => DataType::Float64,
+        Some(D::String) => DataType::String,
+        // The schema holds the number of categories, not the categories.
+        Some(D::Enum { .. }) => {
+            let (root, stored) = stored_column(plan, name);
+            py.detach(|| {
+                cytoplex_store::read_table_column(
+                    Path::new(root.source()),
+                    TableAxis::Cells,
+                    stored,
+                    root.schema().n_cells,
+                )
+            })
+            .map_err(|error| to_py_err(py, &error))?
+            .dtype()
+            .clone()
+        }
+    })
+}
+
+/// The stored cell column that `plan`'s `Enum` column `name` holds the values of, and
+/// the scan of its store. A step declares an `Enum` only for a plain read of another one
+/// (`cytoplex_plan::column_dtype`), so each `with_cells` that computes the column names
+/// the one it reads. An aggregate keeps the columns it groups by, so the walk goes on in
+/// its input: the temporary store it is staged to has no categories for a computed
+/// column when no cell is left.
+fn stored_column<'p>(mut plan: &'p Plan, mut name: &'p str) -> (&'p Scan, &'p str) {
+    loop {
+        for node in plan.nodes() {
+            if let Plan::WithColumns(step) = node
+                && let Columns::Cells(columns) = step.params().columns()
+                && let Some((_, expression)) = columns.iter().find(|(column, _)| column == name)
+                && let ExprNode::Source(
+                    Source::Column { name: read } | Source::Recompute { name: read },
+                ) = &**expression.node()
+            {
+                name = read;
+            }
+        }
+        let root = plan.root();
+        match root.aggregated() {
+            Some(aggregate) => plan = aggregate.input(),
+            None => return (root, name),
+        }
     }
 }
 

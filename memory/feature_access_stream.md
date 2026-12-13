@@ -26,5 +26,10 @@ the progress callback (`os.walk`, since the writer's `.cpx-tmp-*` folders are hi
 `cell_axis_changed_by().is_none()` means the store's cell IDs are the output's.
 
 **Gotcha:** a stream that yields no block (no cell left) gives no column to take a dtype
-from: build the empty column from the plan's declared `ColumnDtype`; an `Enum` then has
-no categories (deviations.md, "Empty categorical feature").
+from: build the empty column from the plan's declared `ColumnDtype`. That holds only the
+number of an `Enum`'s categories, so read them from the stored column (issue 19), found by
+following plain reads through every `with_cells` down to the scan: a step may have put
+another column under a stored one's name. Go through an
+aggregate into its input, not to the store it is staged to: an empty run writes that one
+with no categories for a computed column. Labels the plan computes stay `String` (deviations.md, "Empty cluster
+labels").
