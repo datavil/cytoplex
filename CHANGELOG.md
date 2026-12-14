@@ -38,6 +38,14 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   (was `String`), without `n_categories`, which only the run finds. `pull` and `select` of
   such labels when no cell is left give an `Enum` without categories (was `String`). (#4)
 
+### Fixed
+
+- A store written after `aggregate()` records the whole plan that made it, from the store
+  or file you scanned, so `provenance()` gives a plan that runs, and identical runs write
+  the same `provenance.json`. Before, it recorded only the steps after the aggregate, over
+  a temporary store that no longer existed. Stores written by 0.1.0 keep that partial
+  record: their `.recompute()` works, their `provenance()` cannot run. (#3)
+
 ## [0.1.0] - 2026-12-11
 
 The first release, 0.1.0. Store format: writes `format_version` "0.2", reads "0.1", "0.2".

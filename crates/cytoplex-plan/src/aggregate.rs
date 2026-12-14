@@ -17,7 +17,8 @@
 //! column of `by` is the label of a `metacells` step below (`n_metacells` labels). Nodes built on it
 //! resolve names against that schema (R6) and keep the genes removed below (R9).
 //! [`Plan::rebase`] replays the steps above the aggregate onto the store the
-//! aggregation wrote, so the run never meets the virtual root.
+//! aggregation wrote, so the run never meets the virtual root; it keeps the node IDs and
+//! the plan JSON of the plan as built, which is what a sink records.
 //! Does not: run anything. The aggregation itself (the groups in category order, nulls
 //! left out, sums in `f64` in cell order per store cell block) is cytoplex-exec's
 //! `aggregate_store`, and staging it before a run (the input written to a temporary
@@ -309,24 +310,34 @@ impl Plan {
         Ok(by)
     }
 
-    /// This plan's steps above its root replayed onto `store`, a plan over the store
-    /// the root's aggregation wrote (task 6.19): `store` gets the aggregated layer as
-    /// its default layer, then every step above the root, from the bottom up, through
-    /// its builder (every check runs again on the real store). A plan whose root is a
-    /// store's scan is returned as it is.
+    /// This plan's steps above its root replayed onto `store`, the scan of the store
+    /// the root's aggregation wrote (task 6.19): the scan takes the root's place, with
+    /// its ID and the aggregated layer as its default layer, then gets every step above
+    /// the root, from the bottom up, through its builder (every check runs again on the
+    /// real store). The result runs on `store`, and every node has the ID it has in this
+    /// plan, whose JSON it also gives ([`Plan::to_json`]): what a sink records about a
+    /// run (the plan, its seeds, devices and timings, a column's lineage) is about the
+    /// plan the user built, not the temporary store. A plan whose root is a store's scan
+    /// is returned as it is.
     ///
     /// # Errors
     /// Any error a step's builder raises on the written store, such as `CP-E203` for a
     /// gene a data-dependent filter below the aggregate removed.
     pub fn rebase(self: &Arc<Self>, store: &Arc<Self>) -> Result<Arc<Self>, CytoplexError> {
-        let Some(origin) = self.root().aggregated() else {
+        if self.root().aggregated().is_none() {
+            return Ok(Arc::clone(self));
+        }
+        let mut above: Vec<&Arc<Self>> =
+            std::iter::successors(Some(self), |node| node.input()).collect();
+        // Every plan ends in its root: neither is ever missing.
+        let (Some(root), Some(written)) = (above.pop(), store.nodes().last()) else {
             return Ok(Arc::clone(self));
         };
-        let above: Vec<&Self> = self
-            .nodes()
-            .take_while(|node| !matches!(node, Self::Scan(_)))
-            .collect();
-        let mut plan = store.with_default_layer(origin.layer())?;
+        let mut plan = Arc::new(Self::Scan(Node::new(
+            Input::none(),
+            store.root().clone().standing_for(Arc::clone(root)),
+            NodeState::standing_for(written.state(), root.state()),
+        )));
         for node in above.into_iter().rev() {
             plan = crate::plan_json::replay_node(node, &plan)?;
         }
@@ -367,9 +378,20 @@ impl Plan {
     }
 
     /// Every node from this one down to the store's scan, across aggregates (the
-    /// logical plan `explain` and the plan JSON show).
+    /// logical plan `explain` and the plan JSON show). A rebased plan gives the nodes of
+    /// the plan it was made from.
     pub fn staged_nodes(&self) -> impl Iterator<Item = &Self> {
-        std::iter::successors(Some(self), |node| node.staged_input().map(|input| &**input))
+        std::iter::successors(Some(self.as_built()), |node| {
+            node.staged_input().map(|input| input.as_built())
+        })
+    }
+
+    /// This node, or the aggregated root it stands for in a plan [`Plan::rebase`] made.
+    fn as_built(&self) -> &Self {
+        match self {
+            Self::Scan(scan) => scan.params().stands_for().map_or(self, |root| &**root),
+            _ => self,
+        }
     }
 }
 

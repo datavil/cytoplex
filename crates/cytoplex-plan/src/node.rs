@@ -245,6 +245,18 @@ impl NodeState {
         }
     }
 
+    /// `store`, the state of the scan of the store an aggregation wrote, in the place
+    /// of the aggregated root whose state is `root` ([`Plan::rebase`]): the root's ID,
+    /// so every node above keeps the ID it was built with, and its default layer.
+    pub(crate) fn standing_for(store: &Self, root: &Self) -> Self {
+        Self {
+            id: root.id,
+            default_layer: root.default_layer.clone(),
+            chain_layer: root.chain_layer.clone(),
+            ..store.clone()
+        }
+    }
+
     /// The state of `node` built on a node whose state is `input`.
     pub(crate) fn child(input: &Self, node: &impl Transform) -> Self {
         let mut state = Self {

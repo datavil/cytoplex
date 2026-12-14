@@ -15,7 +15,7 @@ from typing import Any
 
 import cytoplex
 import pytest
-from cytoplex import _cytoplex, cell_column
+from cytoplex import _cytoplex, cell_column, gene_column
 from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
 
@@ -131,6 +131,90 @@ def test_provenance_of_a_plan_without_seeds(tmp_path: Path) -> None:
     assert _cytoplex.scan(target).provenance().to_json() == (
         _cytoplex.scan(store).log1p(layer="counts", into="log1p").to_json()
     )
+
+
+def _methods(provenance: dict[str, Any]) -> list[str]:
+    return [node["step"]["method"] for node in provenance["plan"]["nodes"]]
+
+
+def _assert_records(plan: _cytoplex.Atlas, folder: Path) -> Path:
+    """Sink ``plan`` twice: both stores record it whole, with the same bytes, and the
+    plan ``provenance()`` rebuilds writes the same store again. Returns the first."""
+    first, second, third = (folder / f"{name}.cpx" for name in ("one", "two", "three"))
+    plan.sink_zarr(first, threads=2)
+    plan.sink_zarr(second, threads=1)
+    assert _provenance(first)["plan"] == json.loads(plan.to_json())
+    assert _files(first) == _files(second)
+
+    rebuilt = _cytoplex.scan(first).provenance()
+    assert rebuilt.to_json() == plan.to_json()
+    rebuilt.sink_zarr(third)
+    assert _files(first) == _files(third)
+    return first
+
+
+@pytest.mark.parametrize("source", ["store.cpx", "source.h5ad"])
+def test_a_plan_with_an_aggregate_is_recorded_whole(
+    tmp_path: Path, source: str
+) -> None:
+    # Issue 3: the record scanned the aggregate's deleted temporary store.
+    _store(tmp_path)
+    plan = (
+        _cytoplex.scan(tmp_path / source)
+        .filter(cytoplex.qc.total_counts(layer="counts") > 5)
+        .aggregate("batch", layer="counts")
+        .normalize_total(layer="counts", into="norm")
+    )
+    provenance = _provenance(_assert_records(plan, tmp_path))
+    assert _methods(provenance) == [
+        "scan",
+        "filter_cells",
+        "aggregate",
+        "normalize_total",
+    ]
+    # The run's own record starts at the aggregate, whose store the run reads.
+    assert list(provenance["devices"]["nodes"]) == ["n2", "n3", "n4"]
+    assert set(provenance["run"]["timings"]) <= {"n3", "n4"}
+
+
+def test_aggregates_of_aggregates_are_recorded_whole(tmp_path: Path) -> None:
+    plan = (
+        _analysis(_store(tmp_path))
+        .aggregate("leiden", layer="counts")
+        .with_cells(group=cell_column("leiden"))
+        .aggregate("group", how="mean")
+        .log1p(layer="counts", into="log1p")
+    )
+    provenance = _provenance(_assert_records(plan, tmp_path))
+    assert provenance["seeds"] == {"n6": 3, "n7": 5, "n8": 7, "n9": 11}
+
+
+def test_a_column_computed_after_an_aggregate_is_recomputed(tmp_path: Path) -> None:
+    # Its lineage names a node of the recorded plan, in that plan's numbering.
+    plan = (
+        _cytoplex.scan(_store(tmp_path))
+        .filter(cytoplex.qc.total_counts(layer="counts") > 5)
+        .aggregate("batch", layer="counts")
+        .with_cells(depth=cytoplex.qc.total_counts(layer="counts"))
+        .with_genes(seen=cytoplex.qc.cells_detected(layer="counts"))
+    )
+    target = _assert_records(plan, tmp_path)
+    schema = json.loads((target / "schema.json").read_text())
+    lineage = {
+        column["name"]: column["lineage"]
+        for axis in ("cells", "genes")
+        for column in schema[axis]["columns"]
+        if "lineage" in column
+    }
+    assert lineage == {
+        "depth": {"layer": "counts", "node": "3"},
+        "seen": {"layer": "counts", "node": "4"},
+    }
+    written = _cytoplex.scan(target)
+    cells = written.with_cells(again=cell_column("depth").recompute()).cells.to_polars()
+    assert cells["again"].to_list() == cells["depth"].to_list()
+    genes = written.with_genes(again=gene_column("seen").recompute()).genes.to_polars()
+    assert genes["again"].to_list() == genes["seen"].to_list()
 
 
 def test_a_recorded_sink_step_is_dropped(tmp_path: Path) -> None:

@@ -8,7 +8,8 @@
 //! An aggregated atlas (task 6.19) is rooted on a scan with an [`Aggregate`] origin:
 //! a store not written yet, whose schema is the one the aggregation will write (cell
 //! count and `nnz` as upper bounds); `explain` names it `AGGREGATE`. A run writes that
-//! store first and replays the steps above onto it ([`crate::Plan::rebase`]).
+//! store first and replays the steps above onto it ([`crate::Plan::rebase`]); the scan of
+//! that store remembers the root it stands for, so the plan JSON shows the plan as built.
 //! Does not: open or read the store; the caller passes the schema and gene IDs in.
 
 use std::fmt;
@@ -18,6 +19,7 @@ use cytoplex_core::{AtlasSchema, Axis, GeneIds, H5adScan};
 
 use crate::aggregate::Aggregate;
 use crate::node::{CellScope, LogicalNode};
+use crate::plan::Plan;
 use crate::plan_schema::PlanSchema;
 
 /// Reads a store: the root of every plan.
@@ -30,6 +32,8 @@ pub struct Scan {
     h5ad: Option<H5adScan>,
     /// The aggregation that writes the store, for an aggregated atlas (task 6.19).
     origin: Option<Arc<Aggregate>>,
+    /// The aggregated root this scan of the written store replaces for a run.
+    stands_for: Option<Arc<Plan>>,
 }
 
 impl Scan {
@@ -42,6 +46,7 @@ impl Scan {
             gene_ids: Arc::new(gene_ids),
             h5ad: None,
             origin: None,
+            stands_for: None,
         }
     }
 
@@ -64,6 +69,18 @@ impl Scan {
             origin: Some(Arc::new(origin)),
             ..Self::new(source, schema, gene_ids)
         }
+    }
+
+    /// This scan of the store `root`'s aggregation wrote, in the place of `root`.
+    #[must_use]
+    pub(crate) fn standing_for(mut self, root: Arc<Plan>) -> Self {
+        self.stands_for = Some(root);
+        self
+    }
+
+    /// The aggregated root this scan replaces for a run ([`Plan::rebase`]), or `None`.
+    pub(crate) fn stands_for(&self) -> Option<&Arc<Plan>> {
+        self.stands_for.as_ref()
     }
 
     /// The aggregation this root comes from, or `None` for a store's scan.

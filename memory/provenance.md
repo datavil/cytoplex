@@ -11,6 +11,8 @@
   indices, so `Pipeline::stage_nodes` maps each stage to its optimized node's first
   origin. Per-cell maps and cell steps have no time of their own: they run fused in
   the sink's stream, timed under the sink node.
+- After an `aggregate` the run is of a rebased plan, but the record is of the plan as built
+  (issue 3): see [aggregate_staging.md](aggregate_staging.md).
 - Seeds are found generically (any step JSON with an integer `seed`), so a new seeded
   step needs no list update.
 - The scan path stays as given: a relative path rebuilds only from the same working

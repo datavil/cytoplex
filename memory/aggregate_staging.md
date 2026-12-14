@@ -17,6 +17,13 @@ cannot be fused into the streaming pipeline, so it is staged.
   terminal (sinks, `to_polars`, feature access, `rank_genes_groups`) must stage first;
   `Pipeline::new` on an unstaged aggregate is CP-E601, so a missed caller fails loudly.
   `Output::with_plan` re-targets the requested members onto the rebased plan.
+- **What a sink records is the plan as built** (issue 3, Dec 14, 2026; chosen by the user).
+  The rebased root takes the aggregate's node ID (no extra `with_default_layer` node), and
+  its `Scan::stands_for` holds the aggregated root, which `staged_nodes` follows. So
+  `to_json` of a rebased plan is the original plan's, and everything keyed by node ID
+  (lineage, seeds, devices, timings) already fits it. Keep the IDs equal: lineage with the
+  wrong ID is `CP-E303`. `device`, `devices.nodes` and timings cover only the last run (the
+  last aggregate and the steps above); the user chose to document that (format.md §9).
 - **Explain and JSON walk `staged_nodes()`**, not `nodes()`: the virtual scan hides the
   input chain, so `staged_nodes`/`staged_input` stitch it back (ids stay unique).
 - **Estimate composes**: `CostEstimate::then(later, held)`. Don't add a new estimate dict

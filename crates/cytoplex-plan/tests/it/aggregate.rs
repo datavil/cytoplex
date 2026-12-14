@@ -353,7 +353,16 @@ fn rebase_replays_the_steps_above_onto_the_written_store() {
     assert!(rebased.root().aggregated().is_none());
     assert_eq!(rebased.root().source(), "aggregated.cpx");
     let names: Vec<&str> = rebased.nodes().map(Plan::name).collect();
-    assert_eq!(names, ["FILTER_CELLS", "WITH_DEFAULT_LAYER", "SCAN"]);
+    assert_eq!(names, ["FILTER_CELLS", "SCAN"]);
+    assert_eq!(rebased.default_layer(), Some("counts"));
+    // What a sink records: the plan as built, under the IDs it was built with.
+    let ids = |plan: &Plan| -> Vec<u64> { plan.nodes().map(|node| node.id().0).collect() };
+    assert_eq!(ids(&rebased), [2, 1]);
+    assert_eq!(ids(&rebased), ids(&plan));
+    assert_eq!(rebased.to_json(), plan.to_json());
+    // A step added to the rebased plan is in its JSON too.
+    let more = |plan: &Arc<Plan>| plan.filter_cells(&gt("n_cells")).unwrap().to_json();
+    assert_eq!(more(&rebased), more(&plan));
     // A plan over a store comes back as it is.
     assert!(Arc::ptr_eq(&store.rebase(&store).unwrap(), &store));
 }
