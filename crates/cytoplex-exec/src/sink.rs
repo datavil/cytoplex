@@ -35,7 +35,9 @@
 //! recorded in `provenance.json` without its sink step (so the target path is not part
 //! of the store), with its seeds, the run's start and the seconds each node took (task
 //! 8.5: a node with its own passes or in-memory step, and the sink node for the
-//! output's stream and the writes), and a column a `with_cells`/`with_genes` computes from
+//! output's stream and the writes). After a `collect()` the recorded plan also has the steps
+//! before it ([`Plan::recorded`], issue #26), and every node ID written to the store is that
+//! plan's: the ID here plus [`SinkSpec::id_offset`]. A column a `with_cells`/`with_genes` computes from
 //! one layer gets `lineage` naming that layer and the node, so a later plan can
 //! recompute it (`recipe.rs`): only when the sink writes that layer and no node between
 //! the column and the sink rewrites it or changes the other axis, and the table columns
@@ -97,8 +99,12 @@ pub(crate) struct SinkSpec {
     /// the sink writes, without the sink step (its target path is not part of the
     /// store, format.md §9, task 8.5).
     pub(crate) plan: Option<serde_json::Value>,
-    /// The sink node's plan ID: the output's stream and the writes are timed under it.
+    /// The sink node's ID in this plan: the output's stream and the writes are timed
+    /// under it.
     pub(crate) node: u64,
+    /// What to add to a node ID of this plan for its ID in the recorded one: the steps
+    /// before a `collect()` (issue #26), else 0.
+    pub(crate) id_offset: u64,
     /// The device the run computes on (`provenance.json`, task 9.1): set by
     /// `Pipeline::new` from the output's placements.
     pub(crate) device: &'static str,
@@ -112,10 +118,15 @@ impl SinkSpec {
     /// handle terminal reads one, task 5.19). The ID columns are always written.
     ///
     /// # Errors
-    /// None today; the `Result` keeps room for checks of the plan.
+    /// Those of [`Plan::recorded`] (none for a plan built by cytoplex).
     pub(crate) fn new(plan: &Plan, reads: &Members) -> Result<Self, CytoplexError> {
         let Plan::Sink(node) = plan else {
             unreachable!("SinkSpec::new is called on sink nodes only")
+        };
+        let recorded = node.input().map(Plan::recorded).transpose()?;
+        let id_offset = match (&recorded, node.input()) {
+            (Some(recorded), Some(input)) => recorded.id().0 - input.id().0,
+            _ => 0,
         };
         let schema = plan.output_schema().atlas();
         // A table column outside every member (the ID column) always comes along.
@@ -136,9 +147,9 @@ impl SinkSpec {
             .default_layer()
             .filter(|name| layers.iter().any(|layer| layer.name == *name))
             .map(str::to_owned);
-        let mut cells = written_columns(plan, Axis::Cells, &layers);
+        let mut cells = written_columns(plan, Axis::Cells, &layers, id_offset);
         cells.retain(|column| written(Member::column(Axis::Cells, column.name.clone())));
-        let mut genes = written_columns(plan, Axis::Genes, &layers);
+        let mut genes = written_columns(plan, Axis::Genes, &layers, id_offset);
         genes.retain(|column| written(Member::column(Axis::Genes, column.name.clone())));
         Ok(Self {
             target: node.params().clone(),
@@ -158,10 +169,9 @@ impl SinkSpec {
                 .filter(|graph| written(Member::Graph(graph.name.clone())))
                 .map(|graph| (graph.name.clone(), None))
                 .collect(),
-            plan: node
-                .input()
-                .and_then(|input| serde_json::from_str(&input.to_json()).ok()),
+            plan: recorded.and_then(|recorded| serde_json::from_str(&recorded.to_json()).ok()),
             node: plan.id().0,
+            id_offset,
             device: "cpu",
             devices: None,
             layers,
@@ -181,14 +191,20 @@ impl SinkSpec {
 
 /// The columns of `axis` the sink `plan` writes: its schema's, in order, without the
 /// stored derived columns a read at the sink refuses as stale (`CP-E301`); a column the
-/// plan computes gets the lineage of [`computed_lineage`].
-fn written_columns(plan: &Plan, axis: Axis, layers: &[LayerSpec]) -> Vec<WrittenColumn> {
+/// plan computes gets the lineage of [`computed_lineage`], its node's ID raised by
+/// `id_offset`.
+fn written_columns(
+    plan: &Plan,
+    axis: Axis,
+    layers: &[LayerSpec],
+    id_offset: u64,
+) -> Vec<WrittenColumn> {
     plan.output_schema()
         .table(axis)
         .columns
         .iter()
         .filter_map(|column| {
-            let lineage = match computed_lineage(plan, axis, &column.name, layers) {
+            let lineage = match computed_lineage(plan, axis, &column.name, layers, id_offset) {
                 Some(lineage) => lineage,
                 None => {
                     let stale = column.lineage.is_some()
@@ -240,6 +256,7 @@ fn computed_lineage(
     axis: Axis,
     name: &str,
     layers: &[LayerSpec],
+    id_offset: u64,
 ) -> Option<Option<Lineage>> {
     let other = match axis {
         Axis::Cells => Axis::Genes,
@@ -290,7 +307,7 @@ fn computed_lineage(
                     })
                     .map(|layer| Lineage {
                         layer,
-                        node: node.id().to_string(),
+                        node: (node.id().0 + id_offset).to_string(),
                     });
                 return Some(lineage);
             }
@@ -584,6 +601,10 @@ impl Pipeline {
                 }
                 let mut timings = timings.clone();
                 timings.insert(spec.node, streamed.elapsed().as_secs_f64());
+                let timings = timings
+                    .into_iter()
+                    .map(|(node, seconds)| (node + spec.id_offset, seconds))
+                    .collect();
                 store.set_run(started_at, timings);
                 store.set_device(spec.device);
                 if let Some(devices) = &spec.devices {

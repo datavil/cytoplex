@@ -2184,7 +2184,9 @@ Atlas.on(*, device: Literal['cpu', 'auto', 'cuda', 'wgpu', 'metal']) -> Atlas
 Run the plan on a device (R7: the device is an argument, not a setting).
 
 Adds an ``ON_DEVICE`` step. The last ``on`` of a chain sets the device of the
-whole plan, the steps before it too; a plan without one runs on the CPU.
+whole plan, the steps before it too; a plan without one runs on the CPU. Steps
+before a ``collect()`` are not part of that plan: they have already run, on the
+device asked for before it.
 ``explain()`` names each step's device, by these fixed rules:
 
 1. Steps that only move or select data (``scan``, sinks, ``select_genes``,
@@ -2266,7 +2268,11 @@ last, and ``neighbors`` given no embedding searches ``X_pca``, not the latest
 ``pca``'s output (task 7.10); name them, or call ``with_default_layer`` before
 ``collect``. The store is deleted when the last ``Atlas`` built
 on it is garbage-collected, so ``to_json()`` of such a plan names a store that
-lives only as long as the plan. To keep the result, use ``sink_zarr``. The GIL is
+lives only as long as the plan. To keep the result, use ``sink_zarr``: the store it
+writes also records the steps before the ``collect`` (``provenance()``). A plan
+rebuilt from that record shows a ``COLLECT`` step, and running it runs the steps
+before it first, on the device they ran on (an ``on()`` after it does not reach
+them). The GIL is
 released while the plan computes; Ctrl-C cancels the run cleanly.
 
 Parameters
@@ -3201,7 +3207,8 @@ The plan that wrote the scanned store, rebuilt from its ``provenance.json``
 A store written by ``sink_zarr`` records the plan whose output it holds, with
 every name resolved (R6) and every seed (R7). This is that plan, without the
 sink: its scan reads the store the original plan read, at the path recorded
-then. Sinking it again with the same cytoplex version writes a store with the same
+then. After a ``collect()`` it has the steps on both sides, with a ``COLLECT``
+step between them. Sinking it again with the same cytoplex version writes a store with the same
 bytes, apart from the ``run`` object of ``provenance.json`` (start, end and
 per-step timings) (R11).
 

@@ -44,6 +44,7 @@ use crate::physical_plan::{PhysicalOptions, PhysicalPlan};
 use crate::plan::Plan;
 use crate::plan_schema::PlanSchema;
 use crate::scan::Scan;
+use crate::sink::Sink;
 
 /// The cell column of an aggregated atlas that counts the cells of each group.
 pub const GROUP_SIZE_COLUMN: &str = "n_cells";
@@ -311,9 +312,9 @@ impl Plan {
         Ok(by)
     }
 
-    /// This plan's steps above its root replayed onto `store`, the scan of the store
-    /// the root's aggregation wrote (task 6.19): the scan takes the root's place, with
-    /// its ID and the aggregated layer as its default layer, then gets every step above
+    /// This plan's steps above its root replayed onto `store`, the scan of the store the
+    /// root's aggregation (task 6.19) or `collect()` (issue #26) wrote: the scan takes the
+    /// root's place, with its ID and default layer, then gets every step above
     /// the root, from the bottom up, through its builder (every check runs again on the
     /// real store). The result runs on `store`, and every node has the ID it has in this
     /// plan, whose JSON it also gives ([`Plan::to_json`]): what a sink records about a
@@ -325,7 +326,7 @@ impl Plan {
     /// Any error a step's builder raises on the written store, such as `CP-E203` for a
     /// gene a data-dependent filter below the aggregate removed.
     pub fn rebase(self: &Arc<Self>, store: &Arc<Self>) -> Result<Arc<Self>, CytoplexError> {
-        if self.root().aggregated().is_none() {
+        if self.root().is_stored() {
             return Ok(Arc::clone(self));
         }
         let mut above: Vec<&Arc<Self>> =
@@ -334,9 +335,15 @@ impl Plan {
         let (Some(root), Some(written)) = (above.pop(), store.nodes().last()) else {
             return Ok(Arc::clone(self));
         };
+        // A sink records the store a replayed collect really wrote, should the plan below
+        // it have been edited since the record was made.
+        let stands_for = match self.root().collected() {
+            Some(input) => input.collect_root_of(store.root())?,
+            None => Arc::clone(root),
+        };
         let mut plan = Arc::new(Self::Scan(Node::new(
             Input::none(),
-            store.root().clone().standing_for(Arc::clone(root)),
+            store.root().clone().standing_for(stands_for),
             NodeState::standing_for(written.state(), root.state()),
         )));
         for node in above.into_iter().rev() {
@@ -349,14 +356,21 @@ impl Plan {
     /// plan over a store, [`Plan::physical`]'s estimate; for an aggregated atlas, the
     /// run of the aggregate's input (staged the same way, reading what the aggregation
     /// reads), the aggregation ([`Aggregate::estimate`]), then this plan over the
-    /// aggregated store, the groups at their upper bound.
+    /// aggregated store, the groups at their upper bound. For a replayed `collect()`, the
+    /// run that writes its store, then this plan over it.
     pub fn staged_estimate(self: &Arc<Self>, options: PhysicalOptions) -> CostEstimate {
         let later = self.physical(options).estimate();
-        let (Some(origin), Some(input)) = (self.root().aggregated(), self.staging_input()) else {
+        let Some(input) = self.staging_input() else {
             return later;
         };
+        let Some(origin) = self.root().aggregated() else {
+            let path = "collect.cpx".to_owned();
+            // A plan under a COLLECT root never ends in a sink.
+            let written = input.sink(Sink::Zarr { path }).unwrap_or(input);
+            return written.staged_estimate(options).then(later);
+        };
         let first = match Output::members(&input, origin.reads()) {
-            Ok(output) if input.root().aggregated().is_none() => {
+            Ok(output) if input.root().is_stored() => {
                 PhysicalPlan::new(optimize(&[output], OptimizeOptions::ALL), options).estimate()
             }
             // A staged input, or (never for a plan built by `aggregate`) reads it
@@ -382,16 +396,16 @@ impl Plan {
         (groups < origin.input().schema().n_cells).then_some(groups)
     }
 
-    /// The node below this one, across an aggregate: its input, or for an aggregated
-    /// root the plan it groups. `None` only for a store's scan.
+    /// The node below this one, across an aggregate or a replayed `collect()`: its input,
+    /// or for such a root the plan it groups or collects. `None` only for a store's scan.
     pub fn staged_input(&self) -> Option<&Arc<Self>> {
         match self {
-            Self::Scan(scan) => scan.params().aggregated().map(Aggregate::input),
+            Self::Scan(scan) => scan.params().origin_input(),
             _ => self.input(),
         }
     }
 
-    /// Every node from this one down to the store's scan, across aggregates (the
+    /// Every node from this one down to the store's scan, across those roots (the
     /// logical plan `explain` and the plan JSON show). A rebased plan gives the nodes of
     /// the plan it was made from.
     pub fn staged_nodes(&self) -> impl Iterator<Item = &Self> {
@@ -400,7 +414,7 @@ impl Plan {
         })
     }
 
-    /// This node, or the aggregated root it stands for in a plan [`Plan::rebase`] made.
+    /// This node, or the root it stands for in a plan [`Plan::rebase`] made.
     fn as_built(&self) -> &Self {
         match self {
             Self::Scan(scan) => scan.params().stands_for().map_or(self, |root| &**root),

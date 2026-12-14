@@ -10,6 +10,8 @@
 //! count and `nnz` as upper bounds); `explain` names it `AGGREGATE`. A run writes that
 //! store first and replays the steps above onto it ([`crate::Plan::rebase`]); the scan of
 //! that store remembers the root it stands for, so the plan JSON shows the plan as built.
+//! A replayed `collect()` (issue #26, `collect.rs`) is such a root too, named `COLLECT`,
+//! with the exact schema of the store it writes.
 //! Does not: open or read the store; the caller passes the schema and gene IDs in.
 
 use std::fmt;
@@ -30,10 +32,22 @@ pub struct Scan {
     gene_ids: Arc<GeneIds>,
     /// How an `.h5ad` file is read in a store's place (task 2.10); `None` for a store.
     h5ad: Option<H5adScan>,
-    /// The aggregation that writes the store, for an aggregated atlas (task 6.19).
-    origin: Option<Arc<Aggregate>>,
-    /// The aggregated root this scan of the written store replaces for a run.
+    /// What writes the store, when a run has to write it first.
+    origin: Option<Origin>,
+    /// The root with an origin that this scan of the written store replaces for a run.
     stands_for: Option<Arc<Plan>>,
+    /// The `COLLECT` root of the plan that wrote this temporary store, for a live
+    /// collected atlas (issue #26).
+    writer: Option<Arc<Plan>>,
+}
+
+/// What writes the store of a root that no run has written yet.
+#[derive(Debug, Clone, PartialEq)]
+enum Origin {
+    /// An aggregation (task 6.19).
+    Aggregate(Arc<Aggregate>),
+    /// A `collect()` of this plan (issue #26).
+    Collect(Arc<Plan>),
 }
 
 impl Scan {
@@ -47,6 +61,7 @@ impl Scan {
             h5ad: None,
             origin: None,
             stands_for: None,
+            writer: None,
         }
     }
 
@@ -66,26 +81,79 @@ impl Scan {
         origin: Aggregate,
     ) -> Self {
         Self {
-            origin: Some(Arc::new(origin)),
+            origin: Some(Origin::Aggregate(Arc::new(origin))),
             ..Self::new(source, schema, gene_ids)
         }
     }
 
-    /// This scan of the store `root`'s aggregation wrote, in the place of `root`.
+    /// The root of a replayed `collect()` of `input` (issue #26): the store it writes,
+    /// whose schema is `schema` and whose genes are `gene_ids`.
+    pub(crate) fn of_collect(
+        source: impl Into<String>,
+        schema: AtlasSchema,
+        gene_ids: GeneIds,
+        input: Arc<Plan>,
+    ) -> Self {
+        Self {
+            origin: Some(Origin::Collect(input)),
+            ..Self::new(source, schema, gene_ids)
+        }
+    }
+
+    /// This scan of the temporary store that the plan below the `COLLECT` root `root`
+    /// wrote.
+    #[must_use]
+    pub(crate) fn written_by(mut self, root: Arc<Plan>) -> Self {
+        self.writer = Some(root);
+        self
+    }
+
+    /// The `COLLECT` root of the plan that wrote this store, for a live collected atlas.
+    pub(crate) fn writer(&self) -> Option<&Arc<Plan>> {
+        self.writer.as_ref()
+    }
+
+    /// This scan of the store that `root`'s origin wrote, in the place of `root`.
     #[must_use]
     pub(crate) fn standing_for(mut self, root: Arc<Plan>) -> Self {
         self.stands_for = Some(root);
         self
     }
 
-    /// The aggregated root this scan replaces for a run ([`Plan::rebase`]), or `None`.
+    /// The root this scan replaces for a run ([`Plan::rebase`]), or `None`.
     pub(crate) fn stands_for(&self) -> Option<&Arc<Plan>> {
         self.stands_for.as_ref()
     }
 
     /// The aggregation this root comes from, or `None` for a store's scan.
     pub fn aggregated(&self) -> Option<&Aggregate> {
-        self.origin.as_deref()
+        match &self.origin {
+            Some(Origin::Aggregate(aggregate)) => Some(aggregate),
+            Some(Origin::Collect(_)) | None => None,
+        }
+    }
+
+    /// The plan a replayed `collect()` writes to this root's store (issue #26), or `None`
+    /// for any other root.
+    pub fn collected(&self) -> Option<&Arc<Plan>> {
+        match &self.origin {
+            Some(Origin::Collect(input)) => Some(input),
+            Some(Origin::Aggregate(_)) | None => None,
+        }
+    }
+
+    /// Whether the store exists and a run reads it as it is. `false` for an aggregated
+    /// atlas and a replayed `collect()`, whose store a run writes first.
+    pub fn is_stored(&self) -> bool {
+        self.origin.is_none()
+    }
+
+    /// The plan whose output this root's origin takes, or `None` for a store's scan.
+    pub(crate) fn origin_input(&self) -> Option<&Arc<Plan>> {
+        self.origin.as_ref().map(|origin| match origin {
+            Origin::Aggregate(aggregate) => aggregate.input(),
+            Origin::Collect(input) => input,
+        })
     }
 
     /// The store location as given to the scan.
@@ -121,23 +189,23 @@ impl Scan {
 
 impl LogicalNode for Scan {
     fn name(&self) -> &'static str {
-        if self.origin.is_some() {
-            "AGGREGATE"
-        } else {
-            "SCAN"
+        match self.origin {
+            Some(Origin::Aggregate(_)) => "AGGREGATE",
+            Some(Origin::Collect(_)) => "COLLECT",
+            None => "SCAN",
         }
     }
 
     fn method(&self) -> &'static str {
-        if self.origin.is_some() {
-            "aggregate"
-        } else {
-            "scan"
+        match self.origin {
+            Some(Origin::Aggregate(_)) => "aggregate",
+            Some(Origin::Collect(_)) => "collect",
+            None => "scan",
         }
     }
 
     fn changes_axis(&self) -> Option<Axis> {
-        self.origin.as_ref().map(|_| Axis::Cells)
+        self.aggregated().map(|_| Axis::Cells)
     }
 
     fn cell_scope(&self) -> CellScope {
@@ -145,15 +213,17 @@ impl LogicalNode for Scan {
     }
 
     fn describe(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(origin) = &self.origin {
-            return origin.describe(formatter, &self.schema);
+        match &self.origin {
+            Some(Origin::Aggregate(aggregate)) => {
+                return aggregate.describe(formatter, &self.schema);
+            }
+            Some(Origin::Collect(_)) => {}
+            None => write!(formatter, "{:?} ", self.source())?,
         }
         write!(
             formatter,
-            "{:?} ({} cells x {} genes)",
-            self.source(),
-            self.schema.n_cells,
-            self.schema.n_genes
+            "({} cells x {} genes)",
+            self.schema.n_cells, self.schema.n_genes
         )
     }
 }

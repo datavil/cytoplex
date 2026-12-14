@@ -42,10 +42,9 @@ pub struct Materialized {
 /// `WITH_DEFAULT_LAYER` steps (they change no data).
 fn bare_scan(plan: &Plan) -> Option<AtlasSource> {
     match plan {
-        // An aggregated atlas's store is written by the run (task 6.19).
-        Plan::Scan(node) if node.params().aggregated().is_none() => {
-            Some(scan_source(node.params()))
-        }
+        // The store of an aggregated atlas or a replayed collect is written by the run
+        // (task 6.19, issue #26).
+        Plan::Scan(node) if node.params().is_stored() => Some(scan_source(node.params())),
         Plan::WithDefaultLayer(node) => node.input().and_then(|input| bare_scan(input)),
         _ => None,
     }

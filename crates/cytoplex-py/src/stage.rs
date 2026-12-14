@@ -8,7 +8,8 @@
 //! the first, and replay the plan's steps above the aggregate onto the second
 //! ([`cytoplex_plan::Plan::rebase`]). The temporary stores (`cytoplex-aggregate-*` in the system
 //! temporary directory, as `collect()`'s) live as long as the [`Staged`] value. A plan
-//! over a store is returned as it is. `memory_limit`, `threads` and `progress` apply to
+//! over a store is returned as it is, and a replayed `collect()` is staged by
+//! `stage_collect.rs` (issue #26). `memory_limit`, `threads` and `progress` apply to
 //! each run (progress restarts for each).
 //!
 //! **The limit** (issue #2) holds for every stage, and what does not fit is refused before
@@ -32,14 +33,14 @@ use crate::{materialize, run, terminal};
 
 /// A plan ready to run on stores, and the temporary stores it reads.
 pub struct Staged {
-    /// The plan to run: the one given, or it rebased onto the aggregated store.
+    /// The plan to run: the one given, or it rebased onto the aggregated or collected store.
     pub plan: Arc<Plan>,
-    /// The aggregated store, deleted on drop (`None` for a plan over a store).
+    /// The aggregated or collected store, deleted on drop (`None` for a plan over a store).
     _store: Option<tempfile::TempDir>,
 }
 
 impl Staged {
-    /// Whether the plan was rebased (it had an aggregate at its root).
+    /// Whether the plan was rebased (it had an aggregate or a replayed `collect()` at its root).
     pub fn rebased(&self) -> bool {
         self._store.is_some()
     }
@@ -65,6 +66,20 @@ pub fn stage(
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Staged> {
+    if let Some((plan, store)) = crate::stage_collect::stage_collected(
+        py,
+        function,
+        plan,
+        later,
+        memory_limit,
+        threads,
+        progress,
+    )? {
+        return Ok(Staged {
+            plan,
+            _store: Some(store),
+        });
+    }
     let (Some(origin), Some(first)) = (plan.root().aggregated(), plan.staging_input()) else {
         return Ok(Staged {
             plan: Arc::clone(plan),
@@ -144,8 +159,8 @@ fn check_stages(
 ) -> Result<(), CytoplexError> {
     let mut checks = Vec::new();
     let mut densest = 100;
-    // An input that is aggregated too is staged, and checked, on its own.
-    if first.root().aggregated().is_none() {
+    // An input whose own root is staged (an aggregate, a replayed collect) is checked then.
+    if first.root().is_stored() {
         let sink = first.sink(materialize::zarr(Path::new("input.cpx")))?;
         let input = Output::members(&sink, origin.reads())?;
         densest = terminal::densest_block_percent(&optimize(

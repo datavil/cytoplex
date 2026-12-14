@@ -49,6 +49,17 @@ impl Plan {
                 member: Member::Layer(origin.layer().to_owned()).to_string(),
             });
         }
+        // Nor do those of a replayed collect, whose whole input runs first (issue #26).
+        if self.root().collected().is_some() {
+            let layer = self.root().schema().layers.first();
+            return Err(CytoplexError::PeekNeedsData {
+                step: "collect".to_owned(),
+                member: layer.map_or_else(
+                    || "every member of its input".to_owned(),
+                    |layer| Member::Layer(layer.name.clone()).to_string(),
+                ),
+            });
+        }
         let columns = self
             .schema()
             .cells

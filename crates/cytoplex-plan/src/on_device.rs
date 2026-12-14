@@ -78,11 +78,17 @@ impl Plan {
         Ok(self.extend(OnDevice { device }, Self::OnDevice))
     }
 
-    /// What a run of this aggregated plan runs first (task 6.19): the aggregate's input,
-    /// on the device this plan asks for, since the last `on` decides for the steps below
-    /// the aggregate too. `None` for a plan over a store.
+    /// What a run of this plan runs first when its root's store is not written yet: an
+    /// aggregate's input (task 6.19), on the device this plan asks for, since the last `on`
+    /// decides for the steps below the aggregate too; or the input of a replayed
+    /// `collect()` (issue #26), on its own device, which is where the `collect()` ran before
+    /// any later `on` was asked for. `None` for a plan over a store.
     pub fn staging_input(&self) -> Option<Arc<Self>> {
-        let input = self.root().aggregated()?.input();
+        let root = self.root();
+        if let Some(input) = root.collected() {
+            return Some(Arc::clone(input));
+        }
+        let input = root.aggregated()?.input();
         let device = self.device_request();
         Some(if input.device_request() == device {
             Arc::clone(input)

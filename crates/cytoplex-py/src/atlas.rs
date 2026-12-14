@@ -2101,7 +2101,9 @@ impl Atlas {
     /// Run the plan on a device (R7: the device is an argument, not a setting).
     ///
     /// Adds an ``ON_DEVICE`` step. The last ``on`` of a chain sets the device of the
-    /// whole plan, the steps before it too; a plan without one runs on the CPU.
+    /// whole plan, the steps before it too; a plan without one runs on the CPU. Steps
+    /// before a ``collect()`` are not part of that plan: they have already run, on the
+    /// device asked for before it.
     /// ``explain()`` names each step's device, by these fixed rules:
     ///
     /// 1. Steps that only move or select data (``scan``, sinks, ``select_genes``,
@@ -2189,7 +2191,11 @@ impl Atlas {
     /// ``pca``'s output (task 7.10); name them, or call ``with_default_layer`` before
     /// ``collect``. The store is deleted when the last ``Atlas`` built
     /// on it is garbage-collected, so ``to_json()`` of such a plan names a store that
-    /// lives only as long as the plan. To keep the result, use ``sink_zarr``. The GIL is
+    /// lives only as long as the plan. To keep the result, use ``sink_zarr``: the store it
+    /// writes also records the steps before the ``collect`` (``provenance()``). A plan
+    /// rebuilt from that record shows a ``COLLECT`` step, and running it runs the steps
+    /// before it first, on the device they ran on (an ``on()`` after it does not reach
+    /// them). The GIL is
     /// released while the plan computes; Ctrl-C cancels the run cleanly.
     ///
     /// Parameters
@@ -2245,29 +2251,18 @@ impl Atlas {
         threads: Option<&Bound<'_, PyAny>>,
         progress: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let folder = tempfile::Builder::new()
-            .prefix("cytoplex-collect-")
-            .tempdir()
-            .map_err(|error| {
-                let error = CytoplexError::StoreIo {
-                    operation: "create a temporary folder for collect()".to_owned(),
-                    path: std::env::temp_dir().display().to_string(),
-                    detail: error.to_string(),
-                };
-                to_py_err(py, &error)
-            })?;
-        let target = folder.path().join("atlas.cpx");
-        crate::materialize::sink(
+        let (store, folder) = crate::stage_collect::collect(
             py,
             "collect",
             &self.plan,
-            crate::materialize::zarr(&target),
-            false,
             memory_limit,
             threads,
             progress,
         )?;
-        let mut plan = open_plan(py, target)?;
+        let mut plan = self
+            .plan
+            .collected(&store)
+            .map_err(|error| to_py_err(py, &error))?;
         if let Some(layer) = self.plan.default_layer()
             && plan
                 .schema()
@@ -3405,7 +3400,8 @@ impl Atlas {
     /// A store written by ``sink_zarr`` records the plan whose output it holds, with
     /// every name resolved (R6) and every seed (R7). This is that plan, without the
     /// sink: its scan reads the store the original plan read, at the path recorded
-    /// then. Sinking it again with the same cytoplex version writes a store with the same
+    /// then. After a ``collect()`` it has the steps on both sides, with a ``COLLECT``
+    /// step between them. Sinking it again with the same cytoplex version writes a store with the same
     /// bytes, apart from the ``run`` object of ``provenance.json`` (start, end and
     /// per-step timings) (R11).
     ///

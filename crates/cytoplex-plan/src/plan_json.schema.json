@@ -43,7 +43,7 @@
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_genes", "select_genes", "take_cells",
             "normalize_total", "log1p", "scale", "highly_variable_genes", "pca", "with_cells",
-            "with_genes", "neighbors", "leiden", "louvain", "umap", "scrublet", "with_embedding", "metacells", "harmony_integrate", "aggregate", "sink_zarr", "sink_h5ad"
+            "with_genes", "neighbors", "leiden", "louvain", "umap", "scrublet", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
       ]
@@ -87,6 +87,7 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "metacells"}}}, "then": {"$ref": "#/$defs/metacells"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "harmony_integrate"}}}, "then": {"$ref": "#/$defs/harmony_integrate"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "aggregate"}}}, "then": {"$ref": "#/$defs/aggregate"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "collect"}}}, "then": {"$ref": "#/$defs/collect"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "sink_zarr"}}}, "then": {"$ref": "#/$defs/sink"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "sink_h5ad"}}}, "then": {"$ref": "#/$defs/sink"}}
       ]
@@ -311,6 +312,21 @@
         "epsilon_harmony": {"type": "number"},
         "seed": {"$ref": "#/$defs/uint", "description": "At most 2^32 - 1 (CP-E215)."},
         "into": {"type": "string", "description": "The cell embedding written."}
+      }
+    },
+    "collect": {
+      "description": "collect: the steps before it run into a temporary store, which the steps after it read (issue #26). It holds the snapshot of that store. Written by a sink after collect(); cytoplex 0.1.0 refuses a plan with this step (CP-E217).",
+      "required": ["schema", "gene_ids"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "schema": {"$ref": "#/$defs/atlas_schema"},
+        "gene_ids": {"$ref": "#/$defs/strings", "description": "Every gene ID of the collected store, in its order, unique; as many as schema.n_genes."},
+        "symbols": {
+          "description": "One symbol per gene (null for none), or null when the store has no symbols.",
+          "type": ["array", "null"],
+          "items": {"$ref": "#/$defs/string_or_null"}
+        }
       }
     },
     "aggregate": {

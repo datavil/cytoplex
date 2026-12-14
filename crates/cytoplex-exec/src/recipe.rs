@@ -165,8 +165,10 @@ impl<'a> Recipes<'a> {
                 )));
             }
         };
+        // A column computed before a collect() keeps its lineage, and that step is in the
+        // recorded plan below the collect (issue #26).
         let node = plan
-            .nodes()
+            .staged_nodes()
             .find(|node| node.id().to_string() == lineage.node);
         let found = match (node, axis) {
             (Some(Plan::WithColumns(node)), Axis::Cells) => match node.params().columns() {

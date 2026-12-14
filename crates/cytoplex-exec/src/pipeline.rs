@@ -338,12 +338,16 @@ impl Pipeline {
             let lowered = stages.len();
             match node.operation() {
                 Operation::Scan { plan, reads } => {
-                    // An aggregated atlas runs on the store its aggregation writes:
-                    // its input is staged and the plan rebased first (task 6.19).
-                    if plan.root().aggregated().is_some() {
+                    // An aggregated atlas runs on the store its aggregation writes, and a
+                    // replayed collect on the one it writes: the input is staged and the
+                    // plan rebased first (task 6.19, issue #26).
+                    if !plan.root().is_stored() {
                         return Err(CytoplexError::NotImplementedYet {
-                            method: "Pipeline::new on an aggregate not staged".to_owned(),
-                            task: "6.19 (stage it: run its input, aggregate_store, Plan::rebase)"
+                            method: format!(
+                                "Pipeline::new on a plan whose {} is not staged",
+                                plan.node().method()
+                            ),
+                            task: "6.19 (stage it: run its input, write the store, Plan::rebase)"
                                 .to_owned(),
                         });
                     }
@@ -373,7 +377,7 @@ impl Pipeline {
                 Operation::Node(logical) if matches!(**logical, Plan::Sink(_)) => {
                     let mut spec = SinkSpec::new(logical, output_entry.reads())?;
                     spec.device = run_device(nodes, executions, output_entry.node());
-                    spec.devices = Some(run_devices(plan, output_entry.node()));
+                    spec.devices = Some(run_devices(plan, output_entry.node(), spec.id_offset));
                     sink = Some(spec);
                 }
                 Operation::Node(logical) => {
@@ -1107,9 +1111,9 @@ fn run_device(
 /// `devices` (task 9.9): the device asked for and the devices found, as
 /// `explain(format="json")`'s `optimized.device` gives them, and each plan node's
 /// device and note, as its optimized node's entry gives them, keyed `n<ID>` in ID
-/// order (every logical node a fused pass came from gets the pass's placement).
-/// Nothing in it depends on the thread count.
-fn run_devices(plan: &PhysicalPlan, top: usize) -> serde_json::Value {
+/// order (every logical node a fused pass came from gets the pass's placement), the IDs
+/// raised by `id_offset` to the recorded plan's. Nothing in it depends on the thread count.
+fn run_devices(plan: &PhysicalPlan, top: usize, id_offset: u64) -> serde_json::Value {
     let nodes = plan.optimized().nodes();
     let executions = plan.executions();
     let mut placed = BTreeMap::new();
@@ -1117,7 +1121,7 @@ fn run_devices(plan: &PhysicalPlan, top: usize) -> serde_json::Value {
     while let Some(index) = next {
         let placement = executions[index].placement();
         for id in nodes[index].origin() {
-            placed.insert(id.0, placement);
+            placed.insert(id.0 + id_offset, placement);
         }
         next = nodes[index].input();
     }

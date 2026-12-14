@@ -20,11 +20,17 @@
 //! cytoplex older than the key refuses it as unknown (`CP-E217`); such a version could
 //! not run the plan either, so the version stays 1.
 //!
+//! A `collect` step (issue #26) is in the plan a sink records after `collect()`: the steps
+//! before it, then the snapshot (schema, gene IDs and symbols) of the temporary store it
+//! wrote, on which the steps after it were built. [`Plan::to_json`] of the collected atlas
+//! itself still scans that store. A cytoplex older than the step refuses it as an unknown
+//! method (`CP-E217`); the version stays 1, since the other plans read there as before.
+//!
 //! Versions: [`PLAN_JSON_VERSION`] is the one version written and read; another is
 //! `CP-E218`, checked first, as soon as the text parses as a JSON object. Any other
 //! problem with the text is `CP-E217`, naming the line and column or the node.
 //!
-//! What is checked: every step, by its builder; the scan's snapshot only as far as the
+//! What is checked: every step, by its builder; a scan's or a collect's snapshot only as far as the
 //! store reader checks a `schema.json` (no modalities, positive block sizes), plus
 //! unique names and gene IDs matching the schema. The rest of the snapshot is trusted,
 //! as a scan trusts the store it reads; the executor checks the store when it runs.
@@ -245,6 +251,14 @@ enum Step {
         layer: String,
         how: AggregateHow,
     },
+    /// A `collect()` whose store a run writes again (issue #26): the root of the plan
+    /// above it, with the snapshot of that store.
+    Collect {
+        schema: AtlasSchema,
+        gene_ids: Vec<String>,
+        /// As the scan's.
+        symbols: Option<Vec<Option<String>>>,
+    },
     SinkZarr {
         path: String,
     },
@@ -284,17 +298,26 @@ impl Step {
             },
             Plan::Scan(scan) => {
                 let scan = scan.params();
-                let gene_ids = scan.gene_ids();
+                let schema = AtlasSchema::clone(scan.schema());
+                let gene_ids = scan.gene_ids().ordered().to_vec();
+                let symbols = scan.gene_ids().symbols().map(|symbols| {
+                    symbols
+                        .into_iter()
+                        .map(|symbol| symbol.map(str::to_owned))
+                        .collect()
+                });
+                if scan.collected().is_some() {
+                    return Self::Collect {
+                        schema,
+                        gene_ids,
+                        symbols,
+                    };
+                }
                 Self::Scan {
                     source: scan.source().to_owned(),
-                    schema: AtlasSchema::clone(scan.schema()),
-                    gene_ids: gene_ids.ordered().to_vec(),
-                    symbols: gene_ids.symbols().map(|symbols| {
-                        symbols
-                            .into_iter()
-                            .map(|symbol| symbol.map(str::to_owned))
-                            .collect()
-                    }),
+                    schema,
+                    gene_ids,
+                    symbols,
                     h5ad: scan.h5ad().cloned(),
                 }
             }
@@ -572,6 +595,7 @@ impl Step {
             Self::Metacells { .. } => "metacells",
             Self::HarmonyIntegrate { .. } => "harmony_integrate",
             Self::Aggregate { .. } => "aggregate",
+            Self::Collect { .. } => "collect",
             Self::SinkZarr { .. } => "sink_zarr",
             Self::SinkH5ad { .. } => "sink_h5ad",
         }
@@ -802,6 +826,14 @@ impl Step {
                 };
                 input.aggregate_by(&by, Some(&layer), how)
             }
+            Self::Collect {
+                schema,
+                gene_ids,
+                symbols,
+            } => {
+                let gene_ids = snapshot(node, &schema, gene_ids, symbols)?;
+                input.collect_root(schema, gene_ids)
+            }
             Self::SinkZarr { path } => input.sink(Sink::Zarr { path }),
             Self::SinkH5ad { path } => input.sink(Sink::H5ad { path }),
         };
@@ -940,17 +972,15 @@ fn syntax(error: &serde_json::Error) -> CytoplexError {
     )
 }
 
-/// The scan of a `Step::Scan`, its gene IDs and symbols checked against its schema.
-/// Errors are located within the step.
-fn scan(
-    source: String,
-    schema: AtlasSchema,
+/// The gene IDs and symbols of the store snapshot of the step at `location` (a scan or a
+/// collect), checked against its schema. Errors are located within the step.
+fn snapshot(
+    location: &str,
+    schema: &AtlasSchema,
     gene_ids: Vec<String>,
     symbols: Option<Vec<Option<String>>>,
-    h5ad: Option<H5adScan>,
-) -> Result<Arc<Plan>, Located> {
-    let location = "node 0 (scan)";
-    if let Some((pointer, problem)) = schema_problem(&schema) {
+) -> Result<GeneIds, Located> {
+    if let Some((pointer, problem)) = schema_problem(schema) {
         return Err(Located::new(
             format!("/schema{pointer}"),
             invalid(location, problem),
@@ -994,7 +1024,7 @@ fn scan(
     if let Some(symbols) = symbols {
         ids = ids.with_symbols(symbols);
     }
-    Ok(Plan::scan_h5ad(source, schema, ids, h5ad))
+    Ok(ids)
 }
 
 /// What makes `schema` one no store has: the checks the store reader makes beyond
@@ -1127,7 +1157,7 @@ impl Plan {
 }
 
 /// `input` extended by `node`'s step, through its builder (task 6.19: the steps above
-/// an aggregate replayed onto the store it wrote).
+/// an aggregate replayed onto the store it wrote; issue #26: the steps after a `collect()`).
 ///
 /// # Errors
 /// Any error the step's builder raises on `input`.
@@ -1242,8 +1272,11 @@ fn replay(json: PlanJson) -> Result<Arc<Plan>, Located> {
                     symbols,
                     h5ad,
                 },
-            ) => scan(source, schema, gene_ids, symbols, h5ad)
-                .map_err(|located| located.under(&step_pointer))?,
+            ) => {
+                let gene_ids = snapshot(&location, &schema, gene_ids, symbols)
+                    .map_err(|located| located.under(&step_pointer))?;
+                Plan::scan_h5ad(source, schema, gene_ids, h5ad)
+            }
             (None, _) => {
                 return Err(Located::new(
                     format!("{step_pointer}/method"),

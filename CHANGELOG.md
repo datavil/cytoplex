@@ -71,6 +71,14 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   the same `provenance.json`. Before, it recorded only the steps after the aggregate, over
   a temporary store that no longer existed. Stores written by 0.1.0 keep that partial
   record: their `.recompute()` works, their `provenance()` cannot run. (#3)
+- A store written after `collect()` records every step that made it, the ones before the
+  `collect()` too, so `provenance()` gives a plan that runs and writes the same store again.
+  Before, it recorded only the steps after the `collect()`, over a temporary store that no
+  longer existed. `.recompute()` now also works on such a store for a column computed before
+  the `collect()`. The record has a new `collect` step ([docs/format.md](docs/format.md)
+  section 9): cytoplex 0.1.0 reads the data of these stores, but their `provenance()` raises
+  `CP-E304` there and their `.recompute()` `CP-E303`. Stores written by 0.1.0 keep their
+  partial record. (#26)
 - `pca` runs until its components have settled (every residual at most 1e-4 of the
   component's variance, at most 32 passes) instead of a fixed 11 passes. On scaled data,
   and on log data over every gene, its last components were wrong: 50 components of

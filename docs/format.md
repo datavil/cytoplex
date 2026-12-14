@@ -521,19 +521,44 @@ How the store was made (task 8.5; 4.3 defines the plan JSON). v0 keys:
 | --- | --- | --- |
 | `cytoplex_version` | yes | cytoplex package version that wrote the store |
 | `dependencies` | yes | versions of libraries that affect the bytes or the numbers, name to version string |
-| `plan` | yes | the plan JSON (4.3) whose output the store holds, without its sink step (a cytoplex sink writes it, 5.11; the target path is not recorded, so it does not vary with where the store is written, 8.5), or `null` for a plain import. Stores written before 8.5 recorded the sink step too; readers drop a trailing sink step. A plan with an `aggregate` is recorded whole, from its scan, under the node IDs it was built with; stores written before issue 3 was fixed (cytoplex 0.1.0) recorded only the steps after the aggregate, over a scan of a temporary store deleted since |
+| `plan` | yes | the plan JSON (4.3) whose output the store holds, without its sink step (a cytoplex sink writes it, 5.11; the target path is not recorded, so it does not vary with where the store is written, 8.5), or `null` for a plain import. Stores written before 8.5 recorded the sink step too; readers drop a trailing sink step. A plan with an `aggregate` is recorded whole, from its scan, under the node IDs it was built with; stores written before issue 3 was fixed (cytoplex 0.1.0) recorded only the steps after the aggregate, over a scan of a temporary store deleted since. A plan with a `collect()` is recorded whole too, with a `collect` step (below) |
 | `source` | yes | for an import: input kind, path as given, and the SHA-256 of the input file (computed while streaming it); otherwise `null` |
 | `seeds` | yes | plan node ID to seed, for every seeded node of `plan` (a step with an integer `seed` argument), keyed `n<ID>` in ID order (`{}` if none). The seeds are also in `plan`; this is the summary |
 | `device` | yes | the device the run computed on, as `explain()` names it: `"cpu"`, or the GPU (`"cuda"`, `"metal"`, `"vulkan"`, `"dx12"`) a step was placed on (9.1); the device asked for is the plan's `on` step |
-| `devices` | yes | where the plan ran (9.9), as `explain(format="json")` gives it: `requested` (the device asked for with `on`, `"cpu"` without one) and `found` (the devices found, `"cpu, metal"`), as its `optimized.device`, and `nodes`: plan node ID (keyed `n<ID>`, in ID order) to `{"device", "device_note"}`, as the optimized node it ran in gives them (every node a fused pass came from gets the pass's), for each node of the run, the sink included; a node with no work at run time (an `on` step) has no optimized node and is not listed. `found` depends on the machine and the build, not on the thread count. `null` when `plan` is (an import, a `concat`). After an `aggregate`, `device` and `nodes` cover the last run only: the last aggregate of `plan` and the steps after it. The steps before it ran on their own, and where they ran is not recorded |
-| `run` | yes | `started_at` and `finished_at` (RFC 3339, UTC, whole seconds) and `timings`: plan node ID (keyed `n<ID>`, in ID order) to seconds, for each node that runs its own passes or in-memory step (a cross-cell node such as a median `normalize_total`, `highly_variable_genes`, `scale`, `pca` or `scrublet`; a gene step; `neighbors`, `leiden`/`louvain`, `umap`) and for the sink node, whose time is the output's stream with the per-cell steps fused into it and the writes. After an `aggregate`, only the steps after the last one are timed. `{}` for an import |
+| `devices` | yes | where the plan ran (9.9), as `explain(format="json")` gives it: `requested` (the device asked for with `on`, `"cpu"` without one) and `found` (the devices found, `"cpu, metal"`), as its `optimized.device`, and `nodes`: plan node ID (keyed `n<ID>`, in ID order) to `{"device", "device_note"}`, as the optimized node it ran in gives them (every node a fused pass came from gets the pass's), for each node of the run, the sink included; a node with no work at run time (an `on` step) has no optimized node and is not listed. `found` depends on the machine and the build, not on the thread count. `null` when `plan` is (an import, a `concat`). After an `aggregate` or a `collect`, `device` and `nodes` cover the last run only: the last of those steps in `plan` and the steps after it. The steps before it ran on their own, and where they ran is not recorded |
+| `run` | yes | `started_at` and `finished_at` (RFC 3339, UTC, whole seconds) and `timings`: plan node ID (keyed `n<ID>`, in ID order) to seconds, for each node that runs its own passes or in-memory step (a cross-cell node such as a median `normalize_total`, `highly_variable_genes`, `scale`, `pca` or `scrublet`; a gene step; `neighbors`, `leiden`/`louvain`, `umap`) and for the sink node, whose time is the output's stream with the per-cell steps fused into it and the writes. After an `aggregate` or a `collect`, only the steps after the last one are timed. `{}` for an import |
 
 `run` and `source.path` are the only parts that vary between identical runs; 8.7
 excludes them when comparing stores (§10.3). Unknown keys: see §11.
 
+**The `collect` step** (issue 26). `collect()` writes a plan's output to a temporary store
+and starts a new plan on it. A sink after it records the steps before the `collect()`, a
+`collect` step and the steps after it, numbered as one plan from the first scan:
+
+```json
+{"id": 2, "input": 1, "step": {"method": "collect", "schema": {}, "gene_ids": [], "symbols": null}}
+```
+
+- `schema`, `gene_ids` and `symbols` are those of the temporary store, as a `scan` step
+  holds them; the store's path is not recorded, as the store is deleted with the atlas.
+- The step cannot be left out of a replay: sums over cells (`pca`, for one) are added up
+  per cell block, and a filtered atlas has other blocks once it is collected.
+- The steps after it start a new chain, as `collect()` does: the CPU without an `on` of
+  their own, and the default layer by a `with_default_layer` step. An `on` after it does
+  not reach the steps before it, which had already run.
+- Running such a plan writes the temporary store again first.
+
+`format_version` is the same with this step: only `plan` is affected, no data member. A
+cytoplex without it (0.1.0) reads the store's data as before, but refuses the recorded plan
+(`CP-E217`: an unknown step), so there `provenance()` of such a store raises `CP-E304` and
+`.recompute()` `CP-E303`. Stores that such a version wrote after a `collect()` recorded only
+the steps after it, over a scan of the deleted temporary store.
+
 `Atlas.provenance()` (8.5) rebuilds `plan` into a plan; sinking it again with the same
 cytoplex version and `dependencies` writes the same store, `run` aside (§10.3). Its scan
-reads the store at the path the original plan's scan recorded.
+reads the store at the path the original plan's scan recorded. Writing the result over that
+store, which a sink allows after a `collect()` or an `aggregate()`, replaces the input, so a
+record made that way cannot be replayed to the same store.
 
 ## 10. Writing a store
 

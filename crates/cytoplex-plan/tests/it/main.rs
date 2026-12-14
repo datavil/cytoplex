@@ -11,6 +11,7 @@ mod support;
 mod aggregate;
 mod build_validation;
 mod chain_defaults;
+mod collect;
 mod column_dtype_polars;
 mod devices;
 mod estimate;

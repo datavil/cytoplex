@@ -39,6 +39,7 @@
 mod aggregate;
 mod chain_defaults;
 mod cluster;
+mod collect;
 mod cross_cell;
 mod device_placement;
 mod estimate;

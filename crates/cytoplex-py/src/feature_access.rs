@@ -21,7 +21,7 @@ use std::sync::Arc;
 use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, GeneExpr, Source};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::{ExecuteOptions, Genes, Pipeline, scan_source};
-use cytoplex_plan::{Columns, Member, Output, Plan, Returned, Scan};
+use cytoplex_plan::{Aggregate, Columns, Member, Output, Plan, Returned, Scan};
 use cytoplex_store::{AtlasSource, TableAxis};
 use polars::prelude::{
     Column, DataFrame, DataType, FrozenCategories, IntoColumn, NamedFrom, Series,
@@ -364,10 +364,15 @@ fn cell_frame(
         streamed.cells.len().min(limit)
     });
     let ids = cell_ids_at(py, &streamed.staged.plan, &streamed.cells[..kept])?;
+    // A replayed collect's store holds the categories of the labels it wrote (issue #26).
+    let built = match computed.root().collected() {
+        Some(_) => &streamed.staged.plan,
+        None => &computed,
+    };
     let mut frame_columns: Vec<Column> = Vec::with_capacity(names.len() + 1);
     frame_columns.push(Series::new("cell_id".into(), ids).into_column());
     for (hidden_name, name) in hidden_names.iter().zip(&names) {
-        let values = column_values(py, &computed, &streamed.columns, hidden_name)?;
+        let values = column_values(py, built, &streamed.columns, hidden_name)?;
         let values = if kept < values.len() {
             values.head(Some(kept))
         } else {
@@ -433,12 +438,15 @@ fn empty_column_dtype(py: Python<'_>, plan: &Plan, name: &str) -> PyResult<DataT
         // Labels no cell has: no category either, as `cells.to_polars()` gives them.
         Some(D::Enum {
             n_categories: None, ..
-        }) => FrozenCategories::new(std::iter::empty::<&str>())
-            .map(DataType::from_frozen_categories)
-            .map_err(|error| polars_error(py, plan, &error))?,
+        }) => no_categories(py, plan)?,
         // The schema holds the number of categories, not the categories.
         Some(D::Enum { .. }) => {
             let (root, stored) = stored_column(plan, name);
+            let columns = &root.schema().cells.columns;
+            if !columns.iter().any(|column| column.name == stored) {
+                // Labels computed below a replayed collect that an aggregate grouped.
+                return no_categories(py, plan);
+            }
             py.detach(|| {
                 scan_source(root).table_column(TableAxis::Cells, stored, root.schema().n_cells)
             })
@@ -449,13 +457,21 @@ fn empty_column_dtype(py: Python<'_>, plan: &Plan, name: &str) -> PyResult<DataT
     })
 }
 
+/// An `Enum` without categories.
+fn no_categories(py: Python<'_>, plan: &Plan) -> PyResult<DataType> {
+    FrozenCategories::new(std::iter::empty::<&str>())
+        .map(DataType::from_frozen_categories)
+        .map_err(|error| polars_error(py, plan, &error))
+}
+
 /// The stored cell column that `plan`'s `Enum` column `name` holds the values of, and
 /// the scan of its store. A step declares an `Enum` with a number of categories only for
 /// a plain read of another one
 /// (`cytoplex_plan::column_dtype`), so each `with_cells` that computes the column names
 /// the one it reads. An aggregate keeps the columns it groups by, so the walk goes on in
 /// its input: the temporary store it is staged to has no categories for a computed
-/// column when no cell is left.
+/// column when no cell is left. A replayed collect below it keeps every column of its own
+/// input (issue #26), whose store is gone by then.
 fn stored_column<'p>(mut plan: &'p Plan, mut name: &'p str) -> (&'p Scan, &'p str) {
     loop {
         for node in plan.nodes() {
@@ -470,8 +486,8 @@ fn stored_column<'p>(mut plan: &'p Plan, mut name: &'p str) -> (&'p Scan, &'p st
             }
         }
         let root = plan.root();
-        match root.aggregated() {
-            Some(aggregate) => plan = aggregate.input(),
+        match root.aggregated().map(Aggregate::input).or(root.collected()) {
+            Some(input) => plan = input,
             None => return (root, name),
         }
     }
@@ -534,7 +550,8 @@ pub fn peek<'py>(py: Python<'py>, plan: &Arc<Plan>, n: usize) -> PyResult<Bound<
 }
 
 /// The cell IDs of `plan`'s output, in order: the store's when no step changes the
-/// cells (read in place, nothing runs), else from a run of the plan.
+/// cells (read in place, nothing runs), else from a run of the plan. The store of a
+/// replayed collect does not exist before a run writes it (issue #26).
 pub fn cell_ids(
     py: Python<'_>,
     function: &str,
@@ -542,7 +559,7 @@ pub fn cell_ids(
     args: RunArgs<'_, '_>,
 ) -> PyResult<Vec<String>> {
     let returned = Returned::Columns(Axis::Cells, 0);
-    if plan.cell_axis_changed_by().is_none() {
+    if plan.cell_axis_changed_by().is_none() && plan.root().is_stored() {
         args.check(py, function, returned.memory(plan))?;
         return all_cell_ids(py, plan);
     }
