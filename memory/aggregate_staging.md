@@ -24,6 +24,9 @@ cannot be fused into the streaming pipeline, so it is staged.
   (lineage, seeds, devices, timings) already fits it. Keep the IDs equal: lineage with the
   wrong ID is `CP-E303`. `device`, `devices.nodes` and timings cover only the last run (the
   last aggregate and the steps above); the user chose to document that (format.md §9).
+- **The device crosses the aggregate both ways** (issue 27): the rebased root takes the
+  aggregated root's device, and the first run is of `Plan::staging_input` (the input, on
+  the device of the whole plan), never of `Aggregate::input` directly.
 - **Explain and JSON walk `staged_nodes()`**, not `nodes()`: the virtual scan hides the
   input chain, so `staged_nodes`/`staged_input` stitch it back (ids stay unique).
 - **Estimate composes**: `CostEstimate::then(later, held)`. Don't add a new estimate dict

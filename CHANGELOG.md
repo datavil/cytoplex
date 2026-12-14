@@ -56,6 +56,10 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   pbmc3k's scaled variable genes shared 95% of each cell's neighbours with the exact PCA,
   and now share over 99.9%. A PCA that has not settled at the last pass gives its result
   with a `UserWarning`. (#1)
+- The last `on(device=...)` of a plan decides for every step around an `aggregate()`, as
+  `explain()` shows. Before, the steps after the aggregate ignored an `on()` before it and
+  ran on the CPU, and the steps before it ignored one after it. A plan that asks for a GPU
+  this way now runs on it, or raises `CP-E504` where there is none. (#27)
 
 ## [0.1.0] - 2026-12-11
 

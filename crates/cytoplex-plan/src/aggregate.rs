@@ -352,11 +352,10 @@ impl Plan {
     /// the `(u32, f64)` running sums).
     pub fn staged_estimate(self: &Arc<Self>, options: PhysicalOptions) -> CostEstimate {
         let later = self.physical(options).estimate();
-        let Some(origin) = self.root().aggregated() else {
+        let (Some(origin), Some(input)) = (self.root().aggregated(), self.staging_input()) else {
             return later;
         };
-        let input = origin.input();
-        let first = match Output::members(input, origin.reads()) {
+        let first = match Output::members(&input, origin.reads()) {
             Ok(output) if input.root().aggregated().is_none() => {
                 PhysicalPlan::new(optimize(&[output], OptimizeOptions::ALL), options).estimate()
             }

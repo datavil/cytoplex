@@ -78,6 +78,19 @@ impl Plan {
         Ok(self.extend(OnDevice { device }, Self::OnDevice))
     }
 
+    /// What a run of this aggregated plan runs first (task 6.19): the aggregate's input,
+    /// on the device this plan asks for, since the last `on` decides for the steps below
+    /// the aggregate too. `None` for a plan over a store.
+    pub fn staging_input(&self) -> Option<Arc<Self>> {
+        let input = self.root().aggregated()?.input();
+        let device = self.device_request();
+        Some(if input.device_request() == device {
+            Arc::clone(input)
+        } else {
+            input.extend(OnDevice { device }, Self::OnDevice)
+        })
+    }
+
     /// The device the plan asks for: its last `on`, or the CPU without one.
     pub fn device_request(&self) -> DeviceRequest {
         self.state().device

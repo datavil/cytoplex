@@ -247,12 +247,14 @@ impl NodeState {
 
     /// `store`, the state of the scan of the store an aggregation wrote, in the place
     /// of the aggregated root whose state is `root` ([`Plan::rebase`]): the root's ID,
-    /// so every node above keeps the ID it was built with, and its default layer.
+    /// so every node above keeps the ID it was built with, its default layer, and the
+    /// device asked for below the aggregate.
     pub(crate) fn standing_for(store: &Self, root: &Self) -> Self {
         Self {
             id: root.id,
             default_layer: root.default_layer.clone(),
             chain_layer: root.chain_layer.clone(),
+            device: root.device,
             ..store.clone()
         }
     }

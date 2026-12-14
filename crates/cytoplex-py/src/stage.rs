@@ -54,7 +54,7 @@ pub fn stage(
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Staged> {
-    let Some(origin) = plan.root().aggregated() else {
+    let (Some(origin), Some(first)) = (plan.root().aggregated(), plan.staging_input()) else {
         return Ok(Staged {
             plan: Arc::clone(plan),
             _store: None,
@@ -77,7 +77,7 @@ pub fn stage(
     materialize::sink_members(
         py,
         function,
-        origin.input(),
+        &first,
         materialize::zarr(&input),
         origin.reads(),
         memory_limit,

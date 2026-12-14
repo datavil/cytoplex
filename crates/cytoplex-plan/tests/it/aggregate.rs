@@ -13,8 +13,8 @@ use std::sync::Arc;
 use cytoplex_core::{Axis, BinaryOp, CellExpr, ColumnDtype, GeneIds, LayerDtype, Literal};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    AggregateHow, Member, Metacells, Metric, NeighborSearch, Neighbors, PhysicalOptions, Plan,
-    SparseMember,
+    AggregateHow, DeviceRequest, Member, Metacells, Metric, NeighborSearch, Neighbors,
+    PhysicalOptions, Plan, SparseMember,
 };
 
 const SCHEMA: &str = r#"{
@@ -319,13 +319,8 @@ fn plan_json_round_trips_across_aggregates() {
     );
 }
 
-#[test]
-fn rebase_replays_the_steps_above_onto_the_written_store() {
-    let plan = scan()
-        .aggregate("sample", Some("counts"), AggregateHow::Sum)
-        .unwrap()
-        .filter_cells(&gt("n_cells"))
-        .unwrap();
+/// The scan of the store the aggregation of [`scan`] by `sample` writes.
+fn written_store() -> Arc<Plan> {
     let written: cytoplex_core::AtlasSchema = serde_json::from_str(
         r#"{
   "n_cells": 2, "n_genes": 3,
@@ -344,11 +339,21 @@ fn rebase_replays_the_steps_above_onto_the_written_store() {
 }"#,
     )
     .unwrap();
-    let store = Plan::scan(
+    Plan::scan(
         "aggregated.cpx",
         written,
         GeneIds::new(["G1", "G2", "G3"].map(str::to_owned)),
-    );
+    )
+}
+
+#[test]
+fn rebase_replays_the_steps_above_onto_the_written_store() {
+    let plan = scan()
+        .aggregate("sample", Some("counts"), AggregateHow::Sum)
+        .unwrap()
+        .filter_cells(&gt("n_cells"))
+        .unwrap();
+    let store = written_store();
     let rebased = plan.rebase(&store).unwrap();
     assert!(rebased.root().aggregated().is_none());
     assert_eq!(rebased.root().source(), "aggregated.cpx");
@@ -365,6 +370,37 @@ fn rebase_replays_the_steps_above_onto_the_written_store() {
     assert_eq!(more(&rebased), more(&plan));
     // A plan over a store comes back as it is.
     assert!(Arc::ptr_eq(&store.rebase(&store).unwrap(), &store));
+}
+
+#[test]
+fn the_last_on_decides_for_the_steps_on_both_sides_of_the_aggregate() {
+    use DeviceRequest::{Auto, Cpu, Metal};
+    let aggregate = |plan: &Arc<Plan>| {
+        plan.aggregate("sample", Some("counts"), AggregateHow::Sum)
+            .unwrap()
+    };
+    let on = |plan: &Arc<Plan>, device| plan.on_device(device).unwrap();
+    let store = written_store();
+    let before = aggregate(&on(&scan(), Metal));
+    let after = on(&aggregate(&scan()), Metal);
+    let both = on(&aggregate(&on(&scan(), Metal)), Cpu);
+    let twice = on(&aggregate(&aggregate(&on(&scan(), Metal))), Auto);
+    for (plan, device) in [
+        (before, Metal),
+        (after, Metal),
+        (both, Cpu),
+        (twice, Auto),
+        (aggregate(&scan()), Cpu),
+    ] {
+        assert_eq!(plan.device_request(), device);
+        assert_eq!(plan.rebase(&store).unwrap().device_request(), device);
+        let mut first = plan;
+        while let Some(input) = first.staging_input() {
+            assert_eq!(input.device_request(), device);
+            first = input;
+        }
+    }
+    assert!(scan().staging_input().is_none());
 }
 
 #[test]

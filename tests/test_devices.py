@@ -19,6 +19,7 @@ covered by the Rust tests with an injected probe (``crates/cytoplex-plan/tests/i
 import gzip
 import json
 from pathlib import Path
+from typing import Literal
 
 import cytoplex
 import cytoplex.qc
@@ -173,6 +174,33 @@ def test_provenance_records_the_device_the_run_used(
     assert {"method": "on", "device": device} in steps
     rebuilt = cytoplex.scan(target).provenance()
     assert rebuilt.explain(format="json")["optimized"]["device"]["requested"] == device
+
+
+@pytest.mark.parametrize("device", ["cpu", "auto", "metal"])
+@pytest.mark.parametrize("position", ["before", "after", "both"])
+def test_the_last_on_holds_across_an_aggregate(
+    store: Path, tmp_path: Path, position: str, device: Literal["cpu", "auto", "metal"]
+) -> None:
+    # Issue 27: an `on` before an aggregate was forgotten by the steps after it, and
+    # one after it did not reach the steps before it.
+    atlas = cytoplex.scan(store).with_default_layer("counts")
+    if position != "after":
+        atlas = atlas.on(device=device if position == "before" else "wgpu")
+    atlas = atlas.log1p(layer="counts", into="log").aggregate("cell_id", layer="log")
+    if position != "before":
+        atlas = atlas.on(device=device)
+    plan = atlas.log1p(layer="log", into="log2")
+    explained = plan.explain(format="json")["optimized"]["device"]
+    assert explained["requested"] == device
+    target = tmp_path / "out.cpx"
+    if device == "metal" and "metal" not in explained["found"]:
+        with pytest.raises(cytoplex.DeviceError) as raised:
+            plan.sink_zarr(target)
+        assert raised.value.code == "CP-E504"
+        return
+    plan.sink_zarr(target)
+    provenance = json.loads((target / "provenance.json").read_text())
+    assert provenance["devices"]["requested"] == device
 
 
 def _files(store: Path) -> dict[str, bytes]:
