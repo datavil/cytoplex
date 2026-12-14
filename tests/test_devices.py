@@ -203,6 +203,24 @@ def test_the_last_on_holds_across_an_aggregate(
     assert provenance["devices"]["requested"] == device
 
 
+def test_a_missing_device_after_an_aggregate_is_refused_before_reading(
+    store: Path,
+) -> None:
+    # Issue 30: the steps before the aggregate ran first.
+    atlas = cytoplex.scan(store).aggregate("cell_id", layer="counts")
+    plan = atlas.log1p(layer="counts", into="log").on(device="metal")
+    if "metal" in plan.explain(format="json")["optimized"]["device"]["found"]:
+        pytest.skip("this build has the device")
+    for array in ("indices", "data"):
+        for chunk in (store / "layers" / "counts" / array / "c").rglob("*"):
+            if chunk.is_file():
+                chunk.write_bytes(bytes(chunk.stat().st_size))
+    for run in (plan.collect, plan.layer("log").to_scipy):
+        with pytest.raises(cytoplex.DeviceError) as raised:
+            run()
+        assert raised.value.code == "CP-E504"
+
+
 def _files(store: Path) -> dict[str, bytes]:
     """Every file of ``store`` by relative path, ``provenance.json`` without ``run``."""
     files: dict[str, bytes] = {}

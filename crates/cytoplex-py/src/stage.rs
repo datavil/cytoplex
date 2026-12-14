@@ -48,9 +48,10 @@ impl Staged {
 /// `plan` ready to run for the terminal `function`: as it is, or with its aggregate
 /// written to a temporary store and the steps above replayed onto it. `later` is what the
 /// terminal then runs of it and the bytes its result takes, to refuse a limit it cannot
-/// meet early (`None` for a terminal without a limit).
+/// meet, or a device that is missing, early (`None` for a terminal without a limit).
 ///
 /// # Errors
+/// `CP-E504` or `CP-E501` before anything runs if a later step cannot run on its device.
 /// Those of the input's run (`CP-E215`, `CP-E401`, `CP-E502`, `CP-E601`, a
 /// `KeyboardInterrupt`), of the aggregation (`CP-E128`, `CP-E503`), `CP-E110` if the
 /// temporary folder cannot be created, and any error a step above raises on the
@@ -72,6 +73,11 @@ pub fn stage(
     };
     let thread_count = terminal::threads(py, function, threads)?;
     let limit = terminal::memory_limit(py, function, memory_limit)?;
+    // A device the later steps ask for and cannot have is refused now (issue #30).
+    if let Some(error) = later.and_then(|(output, _)| terminal::device_error(output, thread_count))
+    {
+        return Err(to_py_err(py, &error));
+    }
     if let Some(limit) = limit {
         py.detach(|| check_stages(plan, origin, &first, later, thread_count, limit))
             .map_err(|error| to_py_err(py, &error))?;

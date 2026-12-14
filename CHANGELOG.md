@@ -58,6 +58,8 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
 - A run with a `memory_limit` stays within it, whatever the terminal, the number of threads
   and how unevenly the store is filled, embeddings and graphs included. (#2)
+- A step after `aggregate()` that asks for a GPU this machine does not have raises `CP-E504`
+  before anything is read, not after the steps before the `aggregate()` have run. (#30)
 - `aggregate()` keeps to the `memory_limit` too, and checks the steps after it before anything
   runs when the number of groups has a known bound. `explain()` and `estimate()` now take that
   bound from a categorical column's categories. (#2)

@@ -200,6 +200,17 @@ pub fn devices_for(plan: &Plan) -> Devices {
     }
 }
 
+/// The error a run of `output` would raise because a step cannot run on the device the plan
+/// asks for (`CP-E504`, `CP-E501`), before that run starts.
+pub fn device_error(output: &Output, threads: NonZeroUsize) -> Option<CytoplexError> {
+    let options = PhysicalOptions {
+        devices: devices_for(output.plan()),
+        ..PhysicalOptions::for_threads(threads)
+    };
+    let optimized = optimize(std::slice::from_ref(output), OptimizeOptions::ALL);
+    PhysicalPlan::new(optimized, options).device_error()
+}
+
 /// Check that a run of `output` that does not start now, such as a later stage's, will fit
 /// `limit` beside `result` bytes, with its densest cell block at `densest_block_percent` of
 /// the mean. Reads nothing.
