@@ -650,6 +650,8 @@ mod tests {
         // Two chunks never written, the last one partial.
         dataset.resize((14,)).unwrap();
         let layout = ArrayLayout::of(&dataset, "a.h5:/x".to_owned()).unwrap();
+        // The open dataset keeps the file open, and Windows then locks it.
+        drop(dataset);
         file.close().unwrap();
         let raw = RawFile::open(&path).unwrap();
         let wide = layout.read_f64(&raw, 1..14).unwrap();

@@ -95,7 +95,10 @@ impl AtomicFile {
     /// - `CP-E110` if the file system fails; the target is then as it was.
     pub(crate) fn commit(mut self, before_rename: CommitCheck<'_>) -> Result<(), CytoplexError> {
         let temporary_text = self.temporary.display().to_string();
-        std::fs::File::open(&self.temporary)
+        // Write access: Windows flushes only handles opened for writing.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&self.temporary)
             .and_then(|file| file.sync_all())
             .map_err(|error| store_io("sync", &temporary_text, error))?;
         before_rename()?;

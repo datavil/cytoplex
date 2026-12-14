@@ -268,9 +268,7 @@ fn append_row<T: LayerValue + H5Type + Copy>(
 /// Nothing exists at the target until [`H5adWriter::finish_checked`] succeeds;
 /// dropping the writer, or any error, deletes its temporary file.
 pub struct H5adWriter {
-    // Dropped (closed) before the temporary file is removed.
     out: H5Out,
-    file: AtomicFile,
     genes: DataFrame,
     names: Vec<String>,
     dtypes: Vec<ValueDtype>,
@@ -281,6 +279,9 @@ pub struct H5adWriter {
     embeddings: Vec<Embedding>,
     graphs: Vec<Graph>,
     failed: bool,
+    // Last, so dropped last: `out` and the datasets in `layers` keep the temporary file
+    // open, and Windows removes no open file.
+    file: AtomicFile,
 }
 
 impl H5adWriter {
