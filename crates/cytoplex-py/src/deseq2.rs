@@ -51,6 +51,7 @@ pub fn lazy_frame<'py>(
                 "differential_expression",
                 &plan,
                 None,
+                None,
                 Some(&threads_argument),
                 None,
             )?;

@@ -1,5 +1,8 @@
 """Task 4.6: ``Atlas.estimate()`` gives passes, bytes read, peak memory and device.
 
+``peak_memory`` is what ``collect()`` adds to the process (issue #2): the store writer and
+the allocator's share are in it.
+
 From Python, the plans that can be built are scans, ``with_default_layer`` and
 ``filter_genes``. Nothing is read: the store is deleted before ``estimate()`` runs.
 The model and every node kind are covered by the Rust tests
@@ -18,15 +21,35 @@ from cytoplex import _cytoplex, cell_profile, gene_column
 # One pass over the 3-entry `uint32` layer: entries (8 bytes each), one tile's
 # `indptr` (4 097 x 4) and `tile_offsets` (2 x 8).
 _PASS_BYTES = 3 * 8 + 4097 * 4 + 2 * 8
-# Opening the layer decodes one 65 536-value `tile_offsets` chunk and copies it; its
-# 2 `tile_offsets` values stay held.
-_PEAK = 2 * 65536 * 8 + 2 * 8
-# A gene filter reads the gene table (task 5.10), held until the run ends: `gene_id`
+# Opening the layer decodes one 65 536-value `tile_offsets` chunk and copies it.
+_BLOCKS = 2 * 65536 * 8
+# The store writer (issue #2): the 3 entries of the cell block it gathers and its 4 097 row
+# positions, a shard of 2^20 entries, the 3 entries compressed (10 bytes each), the
+# tile's `indptr` twice and `tile_offsets`.
+_WRITER = 3 * 8 + 4097 * 8 + 2**20 * 8 + 3 * 10 + 2 * 4097 * 4 + 2 * 8
+# Held until the run ends: the reader's 2 `tile_offsets`, and both tables, which a sink
+# writes (task 5.10). The gene table: `gene_id`
 # at 40 bytes a String value, and the Enum columns `symbol` (3 categories) and
 # `feature_type` (2) at a 4-byte code per gene and 160 bytes per category.
 _GENE_TABLE = 3 * 40 + (3 * 4 + 3 * 160) + (3 * 4 + 2 * 160)
-# Finding a profile's cell reads the cell table: `cell_id` of 2 cells.
+# The cell table: `cell_id` of 2 cells.
 _CELL_TABLE = 2 * 40
+_RESIDENT = 2 * 8 + _GENE_TABLE + _CELL_TABLE
+
+
+def _peak(resident: int) -> int:
+    """What a run with `resident` bytes held to its end adds to the process: 100% more
+    than the blocks and the writer, 15% more than what is held, and 10 MB."""
+    return 2 * _BLOCKS + 2 * _WRITER + (115 * resident + 99) // 100 + 10_000_000
+
+
+# 3 entries and 3 row positions of 8 bytes and the tables, a quarter more, 120 bytes a
+# row of an index, and 10 MB.
+_RESULT = (
+    (125 * (3 * 8 + 3 * 8 + _GENE_TABLE + _CELL_TABLE) + 99) // 100
+    + 120 * 5
+    + 10_000_000
+)
 
 
 @pytest.fixture
@@ -62,10 +85,10 @@ def test_estimates_read_nothing(store: Path) -> None:
     # indices, 8 bytes a cell of `indptr` and of position, 1 block.
     held = 3 * 8 + 2 * 8 + 512 + 2 * 8
     expected = [
-        (0, _PEAK),
-        (0, _PEAK),
-        (0, _PEAK + _GENE_TABLE),
-        (held, _PEAK + _GENE_TABLE + _CELL_TABLE + 3 * 8 + held),
+        (0, _peak(_RESIDENT)),
+        (0, _peak(_RESIDENT)),
+        (0, _peak(_RESIDENT)),
+        (held, _peak(_RESIDENT + 3 * 8 + held)),
     ]
     for plan, (held_memory, peak) in zip(plans, expected, strict=True):
         assert plan.estimate() == {
@@ -73,6 +96,8 @@ def test_estimates_read_nothing(store: Path) -> None:
             "bytes_read": _PASS_BYTES,
             "peak_memory": peak,
             "held_memory": held_memory,
+            # `to_anndata()`: the layer, both tables and the two indexes of pandas.
+            "result_memory": _RESULT,
             "passes_saved": 1 if held_memory else 0,
             "device": "cpu",
         }
@@ -85,6 +110,7 @@ def test_estimate_types(store: Path) -> None:
         "bytes_read",
         "peak_memory",
         "held_memory",
+        "result_memory",
         "passes_saved",
         "device",
     ]
@@ -95,6 +121,7 @@ def test_estimate_types(store: Path) -> None:
             "bytes_read",
             "peak_memory",
             "held_memory",
+            "result_memory",
             "passes_saved",
         )
     )

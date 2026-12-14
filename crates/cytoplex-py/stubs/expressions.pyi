@@ -117,6 +117,7 @@ class CostEstimate(TypedDict):
     bytes_read: int
     peak_memory: int
     held_memory: int
+    result_memory: int
     passes_saved: int
     device: Literal["cpu", "auto", "cuda", "wgpu", "metal"]
 

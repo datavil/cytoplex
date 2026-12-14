@@ -216,6 +216,32 @@ impl AtlasSource {
         }
     }
 
+    /// Entries of layer `layer`'s densest cell block, in percent of what a block of mean
+    /// density holds (rounded up, at least 100): how much more than the schema's `nnz`
+    /// suggests a run may hold at once (issue #2). Reads the layer's `tile_offsets` (an
+    /// `.h5ad` file's `indptr`), none of its entries.
+    ///
+    /// # Errors
+    /// Those of [`AtlasSource::layer_reader`].
+    pub fn densest_block_percent(&self, layer: &str, grid: TileGrid) -> Result<u64, CytoplexError> {
+        let reader = self.layer_reader(layer, grid)?;
+        let grid = reader.grid();
+        let entries = reader.cell_block_entries().unwrap_or_default();
+        let nnz: u128 = entries.iter().map(|&entries| u128::from(entries)).sum();
+        let percent = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(block, &entries)| {
+                // entries / (nnz x rows / n_cells), in percent.
+                let mean = nnz * u128::from(grid.rows(block as u64));
+                let scaled = u128::from(entries) * u128::from(grid.n_cells()) * 100;
+                (mean > 0).then(|| scaled.div_ceil(mean))
+            })
+            .max()
+            .unwrap_or(100);
+        Ok(u64::try_from(percent).unwrap_or(u64::MAX).max(100))
+    }
+
     /// Layer `name` whole, as [`read_layer`]; a file's one cell block after the other.
     ///
     /// # Errors

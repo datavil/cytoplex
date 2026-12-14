@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use cytoplex_core::{Axis, ColumnDtype};
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::{Plan, Sink};
+use cytoplex_plan::{Plan, Returned, Sink};
 use pyo3::prelude::*;
 
 use crate::errors::to_py_err;
@@ -57,7 +57,7 @@ pub fn to_anndata<'py>(
             to_py_err(py, &error)
         })?;
     let target = folder.path().join("atlas.h5ad");
-    crate::materialize::sink(
+    crate::materialize::sink_returning(
         py,
         "to_anndata",
         plan,
@@ -68,6 +68,7 @@ pub fn to_anndata<'py>(
         memory_limit,
         threads,
         progress,
+        Returned::AnnData.memory(plan),
     )?;
     // anndata reads the whole file into memory; the folder is deleted on return.
     py.import("cytoplex._anndata")?

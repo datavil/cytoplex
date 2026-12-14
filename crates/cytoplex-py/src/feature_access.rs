@@ -21,7 +21,7 @@ use std::sync::Arc;
 use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, GeneExpr, Source};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::{ExecuteOptions, Genes, Pipeline, scan_source};
-use cytoplex_plan::{Columns, Member, Output, Plan, Scan};
+use cytoplex_plan::{Columns, Member, Output, Plan, Returned, Scan};
 use cytoplex_store::{AtlasSource, TableAxis};
 use polars::prelude::{
     Column, DataFrame, DataType, FrozenCategories, IntoColumn, NamedFrom, Series,
@@ -51,12 +51,17 @@ pub struct RunArgs<'a, 'py> {
 }
 
 impl RunArgs<'_, '_> {
-    /// Check the arguments of a call that runs nothing (`CP-E215`), so they mean the
-    /// same on every plan.
-    fn check(&self, py: Python<'_>, function: &str) -> PyResult<()> {
-        terminal::memory_limit(py, function, self.memory_limit)?;
-        terminal::threads(py, function, self.threads)?;
-        terminal::check_progress(py, function, self.progress)
+    /// Check the arguments of a call that runs nothing and returns `result` bytes
+    /// (`CP-E215`, `CP-E401`), so they mean the same on every plan.
+    fn check(&self, py: Python<'_>, function: &str, result: u64) -> PyResult<()> {
+        terminal::check_unrun(
+            py,
+            function,
+            self.memory_limit,
+            self.threads,
+            self.progress,
+            result,
+        )
     }
 }
 
@@ -73,14 +78,16 @@ struct Streamed {
 }
 
 /// Run `plan`, reading only `reads`, keeping the cell positions, the cell columns in
-/// `reads` and the genes present.
+/// `reads` and the genes present. The memory limit holds the run beside `returned`.
 fn stream(
     py: Python<'_>,
     function: &str,
     plan: &Arc<Plan>,
     reads: Vec<Member>,
     args: RunArgs<'_, '_>,
+    returned: &Returned,
 ) -> PyResult<Streamed> {
+    let result = returned.memory(plan);
     let names: Vec<String> = reads
         .iter()
         .filter_map(|member| match member {
@@ -89,17 +96,21 @@ fn stream(
         })
         .collect();
     // An aggregated atlas runs on the store its aggregation writes (task 6.19).
+    let output = Output::members(plan, reads).map_err(|error| to_py_err(py, &error))?;
     let staged = stage(
         py,
         function,
         plan,
+        Some((&output, result)),
         args.memory_limit,
         args.threads,
         args.progress,
     )?;
     let plan = &staged.plan;
     let store = plan.root().source().to_owned();
-    let output = Output::members(plan, reads).map_err(|error| to_py_err(py, &error))?;
+    let output = output
+        .with_plan(plan)
+        .map_err(|error| to_py_err(py, &error))?;
     let run = terminal::output_run_arguments(
         py,
         function,
@@ -107,6 +118,7 @@ fn stream(
         args.memory_limit,
         args.threads,
         args.progress,
+        result,
     )?;
     let streamed = run_with(
         py,
@@ -261,6 +273,7 @@ pub fn pull_genes_column<'py>(
         &computed,
         vec![Member::GeneColumn(column.clone())],
         args,
+        &Returned::Columns(Axis::Genes, 1),
     )?;
     let Some(genes) = streamed.genes else {
         // A `with_genes` step always streams its gene table; a missing one is a bug.
@@ -339,7 +352,14 @@ fn cell_frame(
         .iter()
         .map(|name| Member::CellColumn(name.clone()))
         .collect();
-    let streamed = stream(py, function, &computed, reads, args)?;
+    let streamed = stream(
+        py,
+        function,
+        &computed,
+        reads,
+        args,
+        &Returned::Columns(Axis::Cells, names.len()),
+    )?;
     let kept = limit.map_or(streamed.cells.len(), |limit| {
         streamed.cells.len().min(limit)
     });
@@ -495,7 +515,14 @@ pub fn peek<'py>(py: Python<'py>, plan: &Arc<Plan>, n: usize) -> PyResult<Bound<
         }
     }
     let frame = if named.is_empty() {
-        let streamed = stream(py, "peek", plan, Vec::new(), args)?;
+        let streamed = stream(
+            py,
+            "peek",
+            plan,
+            Vec::new(),
+            args,
+            &Returned::Columns(Axis::Cells, 0),
+        )?;
         let kept = streamed.cells.len().min(n);
         let ids = cell_ids_at(py, plan, &streamed.cells[..kept])?;
         DataFrame::new_infer_height(vec![Series::new("cell_id".into(), ids).into_column()])
@@ -514,11 +541,12 @@ pub fn cell_ids(
     plan: &Arc<Plan>,
     args: RunArgs<'_, '_>,
 ) -> PyResult<Vec<String>> {
+    let returned = Returned::Columns(Axis::Cells, 0);
     if plan.cell_axis_changed_by().is_none() {
-        args.check(py, function)?;
+        args.check(py, function, returned.memory(plan))?;
         return all_cell_ids(py, plan);
     }
-    let streamed = stream(py, function, plan, Vec::new(), args)?;
+    let streamed = stream(py, function, plan, Vec::new(), args, &returned)?;
     cell_ids_at(py, &streamed.staged.plan, &streamed.cells)
 }
 
@@ -530,11 +558,12 @@ pub fn gene_ids(
     plan: &Arc<Plan>,
     args: RunArgs<'_, '_>,
 ) -> PyResult<Vec<String>> {
+    let returned = Returned::Columns(Axis::Genes, 0);
     if plan.output_schema().n_genes().is_some() {
-        args.check(py, function)?;
+        args.check(py, function, returned.memory(plan))?;
         return Ok(plan.genes().to_vec());
     }
-    let streamed = stream(py, function, plan, Vec::new(), args)?;
+    let streamed = stream(py, function, plan, Vec::new(), args, &returned)?;
     Ok(present_genes(
         &streamed.staged.plan,
         streamed.genes.as_ref(),
@@ -564,10 +593,12 @@ pub fn count(
     args: RunArgs<'_, '_>,
 ) -> PyResult<u64> {
     if let Some(known) = plan.output_schema().axis_len(axis) {
-        args.check(py, function)?;
+        args.check(py, function, 0)?;
         return Ok(known);
     }
-    let streamed = stream(py, function, plan, Vec::new(), args)?;
+    // The run keeps the position of each cell it streams.
+    let returned = Returned::Columns(Axis::Cells, 0);
+    let streamed = stream(py, function, plan, Vec::new(), args, &returned)?;
     Ok(match axis {
         Axis::Cells => streamed.cells.len() as u64,
         Axis::Genes => streamed

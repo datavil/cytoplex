@@ -31,9 +31,6 @@ zarrs = { version = "0.22.10", default-features = false, features = ["filesystem
 # SIMD kernels (task 5.3): runtime dispatch to AVX-512 (`x86-v4`), AVX2 (`x86-v3`, on by
 # default) or NEON, with a scalar fallback.
 pulp = { version = "0.22.3", features = ["x86-v4"] }
-# The process's resident memory for the memory limit (task 5.5); the version and
-# features polars already builds (`polars-utils`).
-sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 # Filters, selections and computed columns (task 5.8) evaluate resolved expressions; the
 # per-cell QC metrics they compute (task 6.1) moved here from cytoplex-algo.
 cytoplex-core = { path = "../cytoplex-core" }
@@ -53,6 +50,9 @@ serde_json = "1.0.154"
 stats_alloc = "0.1.10"
 # Peak heap bytes for the 5.5 memory-limit check, against the estimate (as cytoplex-plan's 4.6 check).
 peak_alloc = "0.3.0"
+# The resident memory a limited run starts from (issue #2); the version and features
+# polars already builds (`polars-utils`).
+sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 proptest = "1.11.0"
 # Reads back the `obsm`/`varm`/`obsp` a `.h5ad` sink writes (task 5.11); the version and
 # features cytoplex-store builds.

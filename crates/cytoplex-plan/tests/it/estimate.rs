@@ -15,9 +15,9 @@ use std::sync::Arc;
 use cytoplex_core::{AtlasSchema, CellExpr, GeneExpr, GeneIds};
 use cytoplex_plan::{
     ASSUMED_CATEGORY_BYTES, ASSUMED_NNZ_CHUNK_SIZE, ASSUMED_NNZ_SHARD_SIZE, ASSUMED_STRING_BYTES,
-    CostEstimate, DeviceRequest, HELD_BLOCK_BYTES, HvgFlavor, Member, Metacells, Metric,
-    NeighborSearch, Neighbors, OptimizeOptions, Output, PCA_MAX_POWER_ITERATIONS, PhysicalOptions,
-    Plan, Scrublet, Sink, physical_plan,
+    CostEstimate, DeviceRequest, H5AD_CHUNK_BYTES, HDF5_LIBRARY_BYTES, HELD_BLOCK_BYTES, HvgFlavor,
+    Member, Metacells, Metric, NeighborSearch, Neighbors, OptimizeOptions, Output,
+    PCA_MAX_POWER_ITERATIONS, PhysicalOptions, Plan, Scrublet, Sink, physical_plan,
 };
 
 const N_CELLS: u64 = 10_000;
@@ -104,12 +104,29 @@ const LAST_READ: u64 = (2 * 4_097 * 4 + 361_600 * 8) + 1_808 * 4 + 1_809 * 8 + 1
 /// pool keeps it: `indices` and values at the capacity pushing reaches, and `indptr`.
 const HELD_BLOCK: u64 = 1_048_576 * 8 + 4_097 * 8;
 
+/// What a run with these heap bytes adds to the process (issue #2, the module doc's
+/// "Memory of the process"): what a memory limit has to hold.
+fn process_bytes(blocks: u64, writer: u64, resident: u64) -> u64 {
+    2 * blocks + 2 * writer + (resident * 115).div_ceil(100) + 10_000_000
+}
+
+/// What the store writer holds for `counts` when its cell blocks hold `entries` (issue #2):
+/// the gathered cell block, a shard, writing it (`uint16` indices, then compressed chunks),
+/// an `indptr` shard twice, and the 7 `tile_offsets`.
+const fn zarr_writer(entries: u64) -> u64 {
+    entries * 8 + 4_097 * 8 + (1 << 20) * 8 + (1 << 20) * 10 + 2 * 2 * 4_097 * 4 + 7 * 8
+}
+
 /// The cell table in memory (task 5.10): `cell_id` at the assumed 40 bytes a `String`
 /// value, `score` 4 bytes a value.
 const CELL_TABLE: u64 = N_CELLS * 40 + N_CELLS * 4;
 
 /// The gene table in memory: `gene_id` at 40 bytes a value.
 const GENE_TABLE: u64 = N_GENES * 40;
+
+/// What an `.h5ad` sink of `counts` holds (issue #2): a chunk of each array of the layer,
+/// the HDF5 library, and its copy of both tables.
+const H5AD_WRITER: u64 = 3 * H5AD_CHUNK_BYTES + HDF5_LIBRARY_BYTES + CELL_TABLE + GENE_TABLE;
 
 #[test]
 fn a_scan_read_whole() {
@@ -125,7 +142,7 @@ fn a_scan_read_whole() {
         estimate.to_string(),
         format!(
             "passes=1 bytes_read={PASS_BYTES} peak_memory={} device=cpu",
-            2 * SCAN_BLOCK + 56
+            process_bytes(2 * SCAN_BLOCK, 0, 56)
         )
     );
 }
@@ -179,20 +196,23 @@ fn a_run_holds_one_block_in_flight_per_thread() {
     );
     // A limit with room for two full blocks only: halved from 8 (8, 4, 2) to 2, the
     // blocks kept whole.
-    let fits_two = 2 * SCAN_BLOCK + 56;
+    let fits_two = process_bytes(2 * SCAN_BLOCK, 0, 56);
     let fitted = PhysicalPlan::within_memory_limit(
         plan.optimize(),
         threads(8),
         MemoryLimit::new(NonZeroU64::new(fits_two).unwrap()),
+        0,
     )
     .unwrap();
     assert_eq!(fitted.options().blocks_in_flight.get(), 2);
-    assert_eq!(fitted.estimate().peak_memory(), fits_two);
+    assert_eq!(fitted.estimate().peak_memory(), 2 * SCAN_BLOCK + 56);
+    assert_eq!(fitted.estimate().process_memory(), fits_two);
     // From 3 threads too (3, 2, 1: not halved to 1, which would lose a block).
     let fitted = PhysicalPlan::within_memory_limit(
         plan.optimize(),
         threads(3),
         MemoryLimit::new(NonZeroU64::new(fits_two).unwrap()),
+        0,
     )
     .unwrap();
     assert_eq!(fitted.options().blocks_in_flight.get(), 2);
@@ -205,6 +225,7 @@ fn a_run_holds_one_block_in_flight_per_thread() {
         plan.optimize(),
         threads(3),
         MemoryLimit::new(NonZeroU64::new(u64::MAX).unwrap()),
+        0,
     )
     .unwrap();
     assert_eq!(roomy.options(), threads(3));
@@ -245,18 +266,20 @@ fn many_threads_share_two_cell_blocks() {
     assert_eq!(scan_cells(unshared), 4_096);
     // A limit with room for 2 full blocks: the fit's candidates are the store's
     // blocks, as before the share (5.13's 2 blocks in flight of 4096 cells).
-    let fits_two = 2 * SCAN_BLOCK + 56;
+    let fits_two = process_bytes(2 * SCAN_BLOCK, 0, 56);
     let fitted = PhysicalPlan::within_memory_limit(
         scan().optimize(),
         threads(8),
         MemoryLimit::new(NonZeroU64::new(fits_two).unwrap()),
+        0,
     )
     .unwrap();
-    assert!(fitted.estimate().peak_memory() <= fits_two);
+    assert!(fitted.estimate().process_memory() <= fits_two);
     let roomy = PhysicalPlan::within_memory_limit(
         scan().optimize(),
         threads(10),
         MemoryLimit::new(NonZeroU64::new(u64::MAX).unwrap()),
+        0,
     )
     .unwrap();
     assert_eq!(roomy.options(), threads(10));
@@ -636,16 +659,32 @@ fn in_memory_members_and_statistics_are_resident() {
 
 #[test]
 fn sinks_hold_their_buffers() {
-    let base = estimate_all(&scan()).block_memory();
+    let base = estimate_all(&scan());
+    assert_eq!(base.writer_memory(), 0);
     let zarr = scan()
         .sink(Sink::Zarr {
             path: "out.cpx".to_owned(),
         })
         .unwrap();
-    // One shard of `S` entries and one `indptr` shard, once.
+    let zarr = estimate_all(&zarr);
+    assert_eq!(zarr.writer_memory(), zarr_writer(819_200));
+    assert_eq!(zarr.block_memory(), base.block_memory());
+    // The sink writes both tables.
     assert_eq!(
-        estimate_all(&zarr).block_memory() - base,
-        (1 << 20) * 8 + 2 * 4_097 * 4
+        zarr.resident_memory(),
+        base.resident_memory() + CELL_TABLE + GENE_TABLE
+    );
+    assert_eq!(
+        zarr.peak_memory(),
+        zarr.block_memory() + zarr.writer_memory() + zarr.resident_memory()
+    );
+    assert_eq!(
+        zarr.process_memory(),
+        process_bytes(
+            zarr.block_memory(),
+            zarr.writer_memory(),
+            zarr.resident_memory()
+        )
     );
     let h5ad = scan()
         .sink(Sink::H5ad {
@@ -655,7 +694,170 @@ fn sinks_hold_their_buffers() {
     // Positions widened to 8 bytes, per block in flight, held with the joined block:
     // less than reading it.
     const { assert!(HELD_BLOCK + 819_200 * 8 < SCAN_BLOCK) };
-    assert_eq!(estimate_all(&h5ad).block_memory(), base);
+    let h5ad = estimate_all(&h5ad);
+    assert_eq!(h5ad.block_memory(), base.block_memory());
+    assert_eq!(h5ad.writer_memory(), H5AD_WRITER);
+}
+
+/// Issue #2: a sink copies the stored embeddings and graphs: each as read and as written,
+/// and the largest once more. What its output does not read it does not write, nor hold.
+#[test]
+fn a_sink_holds_the_members_it_writes() {
+    let mut schema: AtlasSchema =
+        serde_json::from_str(&schema_json(N_CELLS, N_GENES, 2_000_000)).unwrap();
+    schema.embeddings = serde_json::from_str(
+        r#"[{"name": "X_pca", "axis": "cells", "width": 50, "dtype": "float32"}]"#,
+    )
+    .unwrap();
+    schema.graphs = serde_json::from_str(
+        r#"[{"name": "distances", "axis": "cells", "dtype": "float32", "nnz": 150000}]"#,
+    )
+    .unwrap();
+    let genes: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
+    let plan = Plan::scan("members.cpx", schema, GeneIds::new(genes));
+    let embedding = N_CELLS * 50 * 4;
+    let graph = 150_000 * 8 + (N_CELLS + 1) * 8;
+    let zarr = Sink::Zarr {
+        path: "out.cpx".to_owned(),
+    };
+    let h5ad = Sink::H5ad {
+        path: "out.h5ad".to_owned(),
+    };
+    for (sink, writer) in [(&zarr, zarr_writer(819_200)), (&h5ad, H5AD_WRITER)] {
+        let estimate = estimate_all(&plan.sink(sink.clone()).unwrap());
+        assert_eq!(
+            estimate.writer_memory(),
+            writer + 2 * (embedding + graph) + embedding
+        );
+    }
+    // A terminal reading one member back writes that one alone.
+    let sink = plan.sink(zarr).unwrap();
+    let one = |member| estimate(&[Output::members(&sink, [member]).unwrap()]).writer_memory();
+    assert_eq!(one(Member::Embedding("X_pca".to_owned())), 3 * embedding);
+    assert_eq!(one(Member::Graph("distances".to_owned())), 3 * graph);
+    assert_eq!(
+        one(Member::Layer("counts".to_owned())),
+        zarr_writer(819_200)
+    );
+}
+
+/// Issue #2: positions that may not fit `int32` send an `.h5ad` sink through a temporary
+/// store, whose writer is held too.
+#[test]
+fn a_huge_h5ad_layer_holds_the_store_writer_too() {
+    let plan = scan_of(N_CELLS, N_GENES, 1 << 31)
+        .sink(Sink::H5ad {
+            path: "out.h5ad".to_owned(),
+        })
+        .unwrap();
+    let entries = (1_u64 << 31) * 4_096 / N_CELLS + 1;
+    assert_eq!(
+        estimate_all(&plan).writer_memory(),
+        H5AD_WRITER + zarr_writer(entries)
+    );
+}
+
+/// Issue #2: a store whose densest cell block holds twice the mean is priced at that
+/// block, in the stream and in the writer.
+#[test]
+fn a_dense_block_is_priced_at_its_own_entries() {
+    let sink = scan()
+        .sink(Sink::Zarr {
+            path: "out.cpx".to_owned(),
+        })
+        .unwrap();
+    let priced = |plan: &Arc<Plan>, densest_block_percent: u64| {
+        let options = PhysicalOptions {
+            densest_block_percent,
+            ..store_read_each_pass()
+        };
+        plan.physical(options).estimate()
+    };
+    assert_eq!(PhysicalOptions::default().densest_block_percent, 100);
+    let (mean, dense) = (priced(&sink, 100), priced(&sink, 200));
+    assert_eq!(mean, estimate_all(&sink));
+    assert_eq!(dense.writer_memory(), zarr_writer(2 * 819_200));
+    // At least the entries themselves, twice: the tiles and the joined block.
+    assert!(dense.block_memory() - mean.block_memory() >= 2 * 2 * 819_200 * 8);
+    // What a pass reads and what is held to the end do not depend on the spread.
+    assert_eq!(dense.bytes_read(), mean.bytes_read());
+    assert_eq!(dense.resident_memory(), mean.resident_memory());
+    // A block holds at most the layer's entries, however skewed.
+    assert_eq!(
+        priced(&sink, u64::MAX).writer_memory(),
+        zarr_writer(2_000_000)
+    );
+}
+
+/// Issue #2: a limit holds the run and what the terminal returns; a byte less is refused
+/// with the limit that would do.
+#[test]
+fn a_limit_holds_the_result_beside_the_run() {
+    use cytoplex_plan::{MemoryLimit, PhysicalPlan};
+
+    let fit = |bytes: u64, result: u64| {
+        PhysicalPlan::within_memory_limit(
+            scan().optimize(),
+            PhysicalOptions {
+                blocks_in_flight: NonZeroU64::MIN,
+                max_block_cells: Some(NonZeroU64::MIN),
+                ..store_read_each_pass()
+            },
+            MemoryLimit::new(NonZeroU64::new(bytes).unwrap()),
+            result,
+        )
+    };
+    let alone = fit(u64::MAX, 0).unwrap().estimate().process_memory();
+    assert!(fit(alone, 0).is_ok());
+    assert!(fit(alone + 5_000, 5_000).is_ok());
+    for (bytes, result) in [(alone - 1, 0), (alone + 4_999, 5_000)] {
+        let error = fit(bytes, result).unwrap_err();
+        assert_eq!(error.code(), "CP-E401");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("at least {} bytes", alone + result)),
+            "{error}"
+        );
+    }
+    // A terminal that runs nothing has only its result to hold.
+    let limit = MemoryLimit::new(NonZeroU64::new(7_000).unwrap());
+    assert!(limit.check(7_000).is_ok());
+    assert_eq!(limit.check(7_001).unwrap_err().code(), "CP-E401");
+}
+
+/// Issue #2: what each terminal takes to return its data, from the schema alone.
+#[test]
+fn results_are_priced_at_their_arrays() {
+    use cytoplex_core::Axis;
+    use cytoplex_plan::Returned;
+
+    const RUN: u64 = 10_000_000;
+    let plan = scan().pca(Some("counts"), "X_pca", 50, 0, None).unwrap();
+    let layer = 2_000_000 * 8 + (N_CELLS + 1) * 8;
+    let counts = || Member::Layer("counts".to_owned());
+    let memory = |returned: Returned| returned.memory(&plan);
+    assert_eq!(memory(Returned::Member(counts())), 3 * layer + RUN);
+    assert_eq!(
+        memory(Returned::Dense("counts".to_owned())),
+        3 * layer + N_CELLS * N_GENES * 4 + RUN
+    );
+    assert_eq!(
+        memory(Returned::Member(Member::Embedding("X_pca".to_owned()))),
+        3 * N_CELLS * 50 * 4 + RUN
+    );
+    assert_eq!(memory(Returned::Table(Axis::Cells)), 3 * CELL_TABLE + RUN);
+    assert_eq!(
+        memory(Returned::Columns(Axis::Genes, 2)),
+        3 * N_GENES * 3 * ASSUMED_STRING_BYTES + RUN
+    );
+    // Every member at once, and less often than the sum of its parts one by one.
+    let whole = memory(Returned::AnnData);
+    assert!(whole > layer + CELL_TABLE + N_CELLS * 50 * 4 + RUN);
+    assert!(whole < 3 * layer + RUN);
+    // Absurd sizes saturate.
+    let huge = scan_of(u64::from(u32::MAX), 1 << 20, 1 << 40);
+    assert!(Returned::Dense("counts".to_owned()).memory(&huge) > 1 << 53);
 }
 
 #[test]

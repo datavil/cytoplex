@@ -6,6 +6,9 @@ of the heap that the allocator keeps (freed buffers it caches, C zstd outside th
 allocator, thread stacks); the share is largest for small blocks. `/usr/bin/time -l`
 "maximum resident set size" is bytes on macOS; Linux `VmHWM` in `/proc/self/status`.
 
+**Reversed (user, Dec 14, 2026, issue #2):** `memory_limit` counts only what the plan adds to
+the process; see [the new model](memory_limit_counts_the_plan.md). What follows is history.
+
 **Decision (user, Nov 11, 2026):** `memory_limit` bounds the process RSS: the plan's
 estimate must fit `(limit - RSS now) / 2` (`cytoplex_exec::fit_memory_limit`,
 `ALLOCATOR_OVERHEAD_PERCENT = 100`, raised from 50 by the user, Nov 12, 2026, task

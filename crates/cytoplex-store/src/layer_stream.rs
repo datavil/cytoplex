@@ -1,18 +1,21 @@
 //! Stream rows of one layer into its tiled arrays (format.md §4, §10.2).
 //!
 //! Does: take rows in batches of any size, re-block them into cell blocks of exactly `C`
-//! rows, and per cell block write its `indptr` shard and append its tiles (gene blocks
-//! in increasing order, zeros dropped) to `indices` and `data`, writing each shard of `S`
-//! entries as soon as it fills. [`LayerStream::finish`] encodes the last, shorter cell
+//! rows, and per cell block write its `indptr` shard and its tiles (gene blocks in
+//! increasing order, zeros dropped) to `indices` and `data`, writing each shard of `S`
+//! entries the moment it fills. [`LayerStream::finish`] encodes the last, shorter cell
 //! block, writes the last shard (full shape, fill padded) and then, as format.md §10.2
 //! orders, each array's `zarr.json` and `tile_offsets`.
 //! Does not: check the rows (the store writer does, with `CellBlock`'s checks), write the
 //! layer group's `zarr.json`, or know about other layers.
 //!
-//! Memory: between calls a stream holds fewer than `C` buffered rows and fewer than `S`
-//! unwritten entries, plus `tile_offsets` (8 bytes per tile). While a batch is pushed it
-//! also holds a copy of that batch and one `indptr` shard (`n_gene_blocks * (C + 1) * 4`
-//! bytes). It never holds the whole layer.
+//! Memory (issue #2; `cytoplex-plan`'s estimate counts it): a stream holds fewer than `C`
+//! buffered rows, each batch's copy at its exact size (the rows that complete a cell block
+//! are encoded from the batch, never copied), one shard buffer of `S` entries,
+//! and `tile_offsets` (8 bytes per tile). While a cell block is written it also holds its
+//! `indptr` shard (`n_gene_blocks * (C + 1) * 4` bytes), and while a shard is written, the
+//! shard's compressed chunks twice (one by one, then joined) and its `uint16` indices. It
+//! never holds the whole layer.
 //!
 //! The bytes are those of [`crate::write_layer`] for the same matrix, however the rows
 //! were batched and on any thread count: chunk contents depend only on the tiles, and
@@ -24,8 +27,7 @@ use std::sync::Arc;
 use cytoplex_error::CytoplexError;
 use zarrs::filesystem::FilesystemStore;
 
-use crate::csr::CsrMatrix;
-use crate::tile_encode::{TiledEntries, encode_cell_block};
+use crate::tile_encode::{RowSlice, encode_cell_block};
 use crate::tiling::{TileGrid, Tiling};
 use crate::value::LayerValue;
 use crate::write_options::LayerWriteOptions;
@@ -39,6 +41,13 @@ const MAX_CELLS: u64 = u32::MAX as u64;
 /// Largest layer nnz (format.md §4.5); the same.
 const MAX_NNZ: u64 = i64::MAX as u64;
 
+/// A copy of consecutive rows of one batch, at their exact size: `indptr` from 0.
+struct PendingRows<T> {
+    indptr: Vec<u64>,
+    indices: Vec<u32>,
+    data: Vec<T>,
+}
+
 /// One layer being written, cell block by cell block.
 pub(crate) struct LayerStream<T> {
     storage: Arc<FilesystemStore>,
@@ -51,10 +60,15 @@ pub(crate) struct LayerStream<T> {
     indptr: StoreArray,
     indices: StoreArray,
     data: StoreArray,
-    /// Rows not yet in a full cell block, global gene indices; fewer than `C` between calls.
-    pending: CsrMatrix<T>,
-    /// All `tile_offsets` so far, and the entries not yet written in a shard.
-    entries: TiledEntries<T>,
+    /// Rows not yet in a full cell block, global gene indices, as they were pushed.
+    pending: Vec<PendingRows<T>>,
+    /// Rows in `pending`; fewer than `C`.
+    pending_rows: u64,
+    /// All `tile_offsets` so far.
+    tile_offsets: Vec<u64>,
+    /// The shard being filled: local gene indices and values of fewer than `S` entries.
+    shard_indices: Vec<u32>,
+    shard_data: Vec<T>,
     cell_blocks_written: u64,
     shards_written: u64,
 }
@@ -93,8 +107,11 @@ impl<T: LayerValue> LayerStream<T> {
             indptr,
             indices,
             data,
-            pending: empty_rows(n_genes),
-            entries: TiledEntries::new(),
+            pending: Vec::new(),
+            pending_rows: 0,
+            tile_offsets: vec![0],
+            shard_indices: Vec::new(),
+            shard_data: Vec::new(),
             cell_blocks_written: 0,
             shards_written: 0,
         })
@@ -111,38 +128,68 @@ impl<T: LayerValue> LayerStream<T> {
         indices: &[u32],
         data: &[T],
     ) -> Result<(), CytoplexError> {
-        let base = self.pending.nnz();
-        self.pending
-            .indptr
-            .extend(indptr.iter().skip(1).map(|&end| base + end));
-        self.pending.indices.extend_from_slice(indices);
-        self.pending.data.extend_from_slice(data);
-        self.pending.n_cells += indptr.len().saturating_sub(1) as u64;
-        let full_blocks = self.pending.n_cells / self.tiling.cell_block_size;
-        if full_blocks == 0 {
-            return Ok(());
+        let cell_block_size = self.tiling.cell_block_size;
+        let n_rows = indptr.len().saturating_sub(1);
+        let mut first = 0;
+        while first < n_rows {
+            // At most `C` rows, so the count fits `usize` whenever the rows do.
+            let missing = cell_block_size - self.pending_rows;
+            let rows = missing.min((n_rows - first) as u64) as usize;
+            let batch = RowSlice {
+                indptr: &indptr[first..=first + rows],
+                indices,
+                data,
+            };
+            if rows as u64 == missing {
+                self.encode(Some(batch))?;
+            } else {
+                self.keep(batch);
+            }
+            first += rows;
         }
-        let grid = TileGrid::new(self.pending.n_cells, self.n_genes, self.tiling)?;
-        for block in 0..full_blocks {
-            self.encode(&grid, block)?;
-        }
-
-        // Keep only the rows after the last full block.
-        let rows = (full_blocks * self.tiling.cell_block_size) as usize;
-        let consumed = self.pending.indptr[rows];
-        self.pending.indices.drain(..consumed as usize);
-        self.pending.data.drain(..consumed as usize);
-        self.pending.indptr.drain(..rows);
-        for start in &mut self.pending.indptr {
-            *start -= consumed;
-        }
-        self.pending.n_cells -= rows as u64;
         Ok(())
     }
 
-    /// Encode cell block `block` of the pending rows (laid out on `grid`) and write it.
-    fn encode(&mut self, grid: &TileGrid, block: u64) -> Result<(), CytoplexError> {
-        let shard = encode_cell_block(&self.pending, grid, block, &mut self.entries);
+    /// Copy `rows` until later rows complete their cell block.
+    fn keep(&mut self, rows: RowSlice<'_, T>) {
+        let (Some(&start), Some(&end)) = (rows.indptr.first(), rows.indptr.last()) else {
+            return;
+        };
+        let range = start as usize..end as usize;
+        self.pending_rows += rows.indptr.len() as u64 - 1;
+        self.pending.push(PendingRows {
+            indptr: rows.indptr.iter().map(|&row| row - start).collect(),
+            indices: rows.indices[range.clone()].to_vec(),
+            data: rows.data[range].to_vec(),
+        });
+    }
+
+    /// Encode the pending rows followed by `last` as the next cell block and write it.
+    fn encode(&mut self, last: Option<RowSlice<'_, T>>) -> Result<(), CytoplexError> {
+        let pending = std::mem::take(&mut self.pending);
+        self.pending_rows = 0;
+        let parts: Vec<RowSlice<'_, T>> = pending
+            .iter()
+            .map(|rows| RowSlice {
+                indptr: &rows.indptr,
+                indices: &rows.indices,
+                data: &rows.data,
+            })
+            .chain(last)
+            .collect();
+        // One cell block of `C` rows: fewer rows (the layer's last block) are padded.
+        let grid = TileGrid::new(self.tiling.cell_block_size, self.n_genes, self.tiling)?;
+        let mut tile_offsets = std::mem::take(&mut self.tile_offsets);
+        // A shard's final size at once: growing would hold the buffer twice as it moves.
+        let shard_len = self.options.nnz_shard_size as usize;
+        self.shard_indices
+            .reserve_exact(shard_len - self.shard_indices.len());
+        self.shard_data
+            .reserve_exact(shard_len - self.shard_data.len());
+        let shard = encode_cell_block(&parts, &grid, &mut tile_offsets, |index, value| {
+            self.append(index, value, shard_len)
+        })?;
+        self.tile_offsets = tile_offsets;
         if grid.n_gene_blocks() > 0 {
             store_shard(
                 &self.storage,
@@ -154,21 +201,28 @@ impl<T: LayerValue> LayerStream<T> {
             )?;
         }
         self.cell_blocks_written += 1;
-        let shard_len = self.options.nnz_shard_size as usize;
-        while self.entries.indices.len() >= shard_len {
-            self.write_shard(shard_len)?;
+        Ok(())
+    }
+
+    /// Append one entry to the shard being filled, and write the shard once it is full.
+    /// Called for every entry of the layer: nothing here but the two pushes and one test.
+    #[inline]
+    fn append(&mut self, index: u32, value: T, shard_len: usize) -> Result<(), CytoplexError> {
+        self.shard_indices.push(index);
+        self.shard_data.push(value);
+        if self.shard_indices.len() == shard_len {
+            return self.write_shard();
         }
         Ok(())
     }
 
-    /// Write the first `len` unwritten entries as the next shard, padded with the fill
-    /// value to the full shard shape (format.md §4.4).
-    fn write_shard(&mut self, len: usize) -> Result<(), CytoplexError> {
+    /// Write the entries gathered so far as the next shard, padded with the fill value to
+    /// the full shard shape (format.md §4.4), and empty the buffers.
+    #[cold]
+    fn write_shard(&mut self) -> Result<(), CytoplexError> {
         let shard_len = self.options.nnz_shard_size as usize;
-        let mut indices: Vec<u32> = self.entries.indices.drain(..len).collect();
-        let mut data: Vec<T> = self.entries.data.drain(..len).collect();
-        indices.resize(shard_len, 0);
-        data.resize(shard_len, T::zero());
+        self.shard_indices.resize(shard_len, 0);
+        self.shard_data.resize(shard_len, T::zero());
         let shard = [self.shards_written];
         let inner_len = self.options.nnz_chunk_size as usize;
         let level = self.options.zstd_level;
@@ -179,15 +233,26 @@ impl<T: LayerValue> LayerStream<T> {
                     &self.storage,
                     &self.indices,
                     &shard,
-                    &indices,
+                    &self.shard_indices,
                     inner_len,
                     level,
                 )
             },
-            || store_shard(&self.storage, &self.data, &shard, &data, inner_len, level),
+            || {
+                store_shard(
+                    &self.storage,
+                    &self.data,
+                    &shard,
+                    &self.shard_data,
+                    inner_len,
+                    level,
+                )
+            },
         );
         indices?;
         data?;
+        self.shard_indices.clear();
+        self.shard_data.clear();
         self.shards_written += 1;
         Ok(())
     }
@@ -199,14 +264,13 @@ impl<T: LayerValue> LayerStream<T> {
     /// # Errors
     /// `CP-E105` if `n_cells` is above the format limit, `CP-E110` if a write fails.
     pub(crate) fn finish(mut self, n_cells: u64) -> Result<u64, CytoplexError> {
-        if self.pending.n_cells > 0 {
-            let grid = TileGrid::new(self.pending.n_cells, self.n_genes, self.tiling)?;
-            self.encode(&grid, 0)?;
+        if self.pending_rows > 0 {
+            self.encode(None)?;
         }
-        if !self.entries.indices.is_empty() {
-            self.write_shard(self.entries.indices.len())?;
+        if !self.shard_indices.is_empty() {
+            self.write_shard()?;
         }
-        let nnz = self.entries.tile_offsets.last().copied().unwrap_or(0);
+        let nnz = self.tile_offsets.last().copied().unwrap_or(0);
         let grid = TileGrid::new(n_cells, self.n_genes, self.tiling)?;
         let arrays = LayerArrays {
             storage: &self.storage,
@@ -222,29 +286,14 @@ impl<T: LayerValue> LayerStream<T> {
         for array in [&indptr, &tile_offsets, &indices, &data] {
             store_metadata(array)?;
         }
-        store_1d(
-            &tile_offsets,
-            &self.entries.tile_offsets,
-            TILE_OFFSETS_CHUNK,
-            0,
-        )?;
+        store_1d(&tile_offsets, &self.tile_offsets, TILE_OFFSETS_CHUNK, 0)?;
         Ok(nnz)
     }
 
     /// Buffered rows and unwritten entries, for the memory bound test.
     #[cfg(test)]
     fn buffered(&self) -> (u64, usize) {
-        (self.pending.n_cells, self.entries.indices.len())
-    }
-}
-
-fn empty_rows<T>(n_genes: u64) -> CsrMatrix<T> {
-    CsrMatrix {
-        n_cells: 0,
-        n_genes,
-        indptr: vec![0],
-        indices: Vec::new(),
-        data: Vec::new(),
+        (self.pending_rows, self.shard_indices.len())
     }
 }
 

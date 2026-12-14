@@ -142,6 +142,39 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         &self.grid
     }
 
+    /// Entries of each cell block, or `None` for a matrix of an `.h5ad` file that does not
+    /// tell without being read (a dense one). Reads nothing: the positions were read when
+    /// the layer was opened.
+    pub(crate) fn cell_block_entries(&self) -> Option<Vec<u64>> {
+        let blocks = 0..self.grid.n_cell_blocks();
+        match &self.layer {
+            Backing::Tiles(layer) => {
+                let per_block = self.grid.n_gene_blocks() as usize;
+                Some(
+                    blocks
+                        .map(|block| {
+                            let first = block as usize * per_block;
+                            layer.tile_offsets[first + per_block] - layer.tile_offsets[first]
+                        })
+                        .collect(),
+                )
+            }
+            Backing::H5ad(layer) => {
+                let indptr = layer.indptr()?;
+                let size = self.grid.cell_block_size();
+                Some(
+                    blocks
+                        .map(|block| {
+                            let first = block * size;
+                            let end = first + self.grid.rows(block);
+                            indptr[end as usize].saturating_sub(indptr[first as usize])
+                        })
+                        .collect(),
+                )
+            }
+        }
+    }
+
     /// The store name given to [`LayerReader::open`].
     pub fn store(&self) -> &str {
         &self.store

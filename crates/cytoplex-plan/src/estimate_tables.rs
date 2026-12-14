@@ -159,7 +159,7 @@ fn any_leaf(root: &ExprNode, test: impl Fn(&Source) -> bool) -> bool {
 /// a moment: half again its largest column, or of all its `Enum` columns if more
 /// (columns decode in parallel, and each `Enum` column builds its categories again
 /// while read; an upper bound, as the thread count is not a plan argument).
-fn table_bytes(table: &TableSchema, rows: u64) -> (u128, u128) {
+pub(crate) fn table_bytes(table: &TableSchema, rows: u64) -> (u128, u128) {
     let rows = u128::from(rows);
     let (held, largest, enums) =
         table

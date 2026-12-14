@@ -66,8 +66,36 @@ pub fn sink(
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<()> {
+    sink_returning(
+        py,
+        function,
+        plan,
+        target,
+        overwrite,
+        memory_limit,
+        threads,
+        progress,
+        0,
+    )
+}
+
+/// [`sink`] for a terminal that then reads `result` bytes back to return them: the memory
+/// limit holds both (issue #2).
+#[allow(clippy::too_many_arguments)]
+pub fn sink_returning(
+    py: Python<'_>,
+    function: &str,
+    plan: &Arc<Plan>,
+    target: Sink,
+    overwrite: bool,
+    memory_limit: Option<&Bound<'_, PyAny>>,
+    threads: Option<&Bound<'_, PyAny>>,
+    progress: Option<&Bound<'_, PyAny>>,
+    result: u64,
+) -> PyResult<()> {
     let plan = plan.sink(target).map_err(|error| to_py_err(py, &error))?;
-    let run = terminal::run_arguments(py, function, &plan, memory_limit, threads, progress)?;
+    let run =
+        terminal::run_arguments(py, function, &plan, memory_limit, threads, progress, result)?;
     run_plan(py, &run.physical, run.threads, progress, overwrite).map(|_| ())
 }
 
@@ -84,10 +112,43 @@ pub(crate) fn sink_members(
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<()> {
+    sink_members_returning(
+        py,
+        function,
+        plan,
+        target,
+        reads,
+        memory_limit,
+        threads,
+        progress,
+        0,
+    )
+}
+
+/// [`sink_members`] for a terminal that then reads `result` bytes back to return them.
+#[allow(clippy::too_many_arguments)]
+fn sink_members_returning(
+    py: Python<'_>,
+    function: &str,
+    plan: &Arc<Plan>,
+    target: Sink,
+    reads: Vec<Member>,
+    memory_limit: Option<&Bound<'_, PyAny>>,
+    threads: Option<&Bound<'_, PyAny>>,
+    progress: Option<&Bound<'_, PyAny>>,
+    result: u64,
+) -> PyResult<()> {
     let plan = plan.sink(target).map_err(|error| to_py_err(py, &error))?;
     let output = Output::members(&plan, reads).map_err(|error| to_py_err(py, &error))?;
-    let run =
-        terminal::output_run_arguments(py, function, output, memory_limit, threads, progress)?;
+    let run = terminal::output_run_arguments(
+        py,
+        function,
+        output,
+        memory_limit,
+        threads,
+        progress,
+        result,
+    )?;
     run_plan(py, &run.physical, run.threads, progress, false).map(|_| ())
 }
 
@@ -101,7 +162,11 @@ pub fn zarr(path: &Path) -> Sink {
 /// The store holding the members `reads` of `plan`'s output, for the terminal
 /// `function` (`Class.method`).
 ///
-/// A bare scan is read in place (the run arguments are still checked: `CP-E215`);
+/// `result` is what the terminal takes to read the members back and return them
+/// ([`cytoplex_plan::Returned::memory`]); the memory limit holds it beside the run.
+///
+/// A bare scan is read in place (the run arguments are still checked: `CP-E215`,
+/// `CP-E401`);
 /// any other plan is run into a temporary store first, holding only `reads` (and the
 /// ID columns) of its output (task 5.19).
 ///
@@ -119,12 +184,11 @@ pub fn materialize(
     memory_limit: Option<&Bound<'_, PyAny>>,
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
+    result: u64,
 ) -> PyResult<Materialized> {
     if let Some(source) = bare_scan(plan) {
         // Nothing runs, but the arguments mean the same on every plan.
-        terminal::memory_limit(py, function, memory_limit)?;
-        terminal::threads(py, function, threads)?;
-        terminal::check_progress(py, function, progress)?;
+        terminal::check_unrun(py, function, memory_limit, threads, progress, result)?;
         // The plan answers from the scan's snapshot (handles, estimates): a store
         // replaced since then is refused, never read as it is now (bug-hunter).
         py.detach(|| source.check_schema(plan.schema()))
@@ -147,7 +211,7 @@ pub fn materialize(
             to_py_err(py, &error)
         })?;
     let store = folder.path().join("atlas.cpx");
-    sink_members(
+    sink_members_returning(
         py,
         function,
         plan,
@@ -156,6 +220,7 @@ pub fn materialize(
         memory_limit,
         threads,
         progress,
+        result,
     )?;
     Ok(Materialized {
         source: AtlasSource::new(store, None),

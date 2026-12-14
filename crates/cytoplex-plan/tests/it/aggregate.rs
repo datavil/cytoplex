@@ -13,7 +13,7 @@ use std::sync::Arc;
 use cytoplex_core::{Axis, BinaryOp, CellExpr, ColumnDtype, GeneIds, LayerDtype, Literal};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    AggregateHow, DeviceRequest, Member, Metacells, Metric, NeighborSearch, Neighbors,
+    AggregateHow, DeviceRequest, Member, MemoryLimit, Metacells, Metric, NeighborSearch, Neighbors,
     PhysicalOptions, Plan, SparseMember,
 };
 
@@ -83,7 +83,8 @@ fn the_aggregated_schema_has_the_groups_as_cells() {
     assert_eq!(column_names(&plan), ["cell_id", "sample", "n_cells"]);
     let schema = plan.output_schema();
     assert_eq!(schema.n_cells(), None, "the groups are known when it runs");
-    assert_eq!(schema.atlas().n_cells, 6);
+    assert_eq!(schema.atlas().n_cells, 2, "at most the sample's categories");
+    assert_eq!(plan.known_groups(), Some(2));
     assert_eq!(schema.n_genes(), Some(3));
     let layers = &schema.atlas().layers;
     assert_eq!(layers.len(), 1);
@@ -100,6 +101,10 @@ fn the_aggregated_schema_has_the_groups_as_cells() {
         .aggregate("plate", Some("counts"), AggregateHow::Mean)
         .unwrap();
     assert_eq!(mean.schema().layers[0].dtype, LayerDtype::Float32);
+    // Only a run counts the values of an integer column.
+    assert_eq!(mean.schema().n_cells, 6);
+    assert_eq!(mean.known_groups(), None);
+    assert_eq!(scan().known_groups(), None);
     let by_id = scan()
         .aggregate("cell_id", Some("log1p"), AggregateHow::Sum)
         .unwrap();
@@ -129,7 +134,7 @@ fn metacells_bound_the_groups_and_keep_their_centroids() {
     );
     // A later step writing the label again ends the bound.
     let replaced = metacells(&scan(), 2)
-        .with_cells([("metacells".to_owned(), CellExpr::column("sample"))])
+        .with_cells([("metacells".to_owned(), CellExpr::column("plate"))])
         .unwrap()
         .aggregate("metacells", Some("counts"), AggregateHow::Sum)
         .unwrap();
@@ -421,6 +426,44 @@ fn peek_is_refused_and_the_estimate_adds_the_input_run() {
         input.staged_estimate(options),
         input.physical(options).estimate()
     );
+}
+
+/// Issue #2: a limit holds the aggregation too. It reads whole cell blocks, two at once or
+/// one, and keeps 16 bytes per sum.
+#[test]
+fn a_limit_holds_the_aggregation() {
+    let plan = scan()
+        .aggregate("sample", Some("counts"), AggregateHow::Sum)
+        .unwrap();
+    let origin = plan.root().aggregated().unwrap();
+    let mut input = scan().schema().clone();
+    input.n_cells = 40_960;
+    input.n_genes = 2_000;
+    input.layers[0].nnz = 10_000_000;
+    let needed = |groups, blocks| {
+        origin
+            .estimate(&input, groups, 100, blocks)
+            .process_memory()
+    };
+    let (two, one) = (needed(100, 2), needed(100, 1));
+    assert!(one < two);
+    let limit = |bytes: u64| MemoryLimit::new(bytes.try_into().unwrap());
+    let within = |bytes| origin.blocks_within(&input, 100, 100, limit(bytes));
+    assert_eq!(within(two).unwrap(), 2);
+    assert_eq!(within(two - 1).unwrap(), 1);
+    assert_eq!(within(one).unwrap(), 1);
+    let error = within(one - 1).unwrap_err();
+    assert!(
+        matches!(error, CytoplexError::MemoryLimit { required_bytes, .. } if required_bytes == one),
+        "{error}"
+    );
+    // Every group's row is held at once, at most as many sums as the layer's entries.
+    let sums = |groups| origin.estimate(&input, groups, 100, 1).block_memory();
+    assert_eq!(sums(100) - sums(0), 100 * 2_000 * 16);
+    assert_eq!(sums(40_960) - sums(0), 10_000_000 * 16);
+    // No number of groups needs less than none.
+    assert!(needed(0, 1) < needed(1, 1));
+    assert_eq!(origin.estimate(&input, 100, 100, 1).passes(), 0);
 }
 
 #[test]

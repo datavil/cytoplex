@@ -12,9 +12,9 @@
 //! (exactly the passes the physical plan gives them) and hand their results over as
 //! [`Statistics`]; each pass folds its blocks in parallel and combines them in a tree
 //! of fixed shape in block order (task 5.6), the same bits on any thread count and any
-//! block size. A memory limit (task 5.5, [`fit_memory_limit`]) bounds the
-//! process's resident memory: the plan's blocks shrink until its estimate, with the
-//! allocator's overhead, fits beside what the process already holds, or `CP-E401`.
+//! block size. A memory limit (task 5.5) is met before a run starts: the physical
+//! plan's blocks are already small enough
+//! ([`cytoplex_plan::PhysicalPlan::within_memory_limit`]).
 //! A run is cancelled and followed through its [`RunControl`] (task 5.7): it stops at
 //! its next block with `CP-E503`, and counts the cell rows it has computed.
 //! Filters, `select_genes`, `take_cells` and computed columns (task 5.8) run in the
@@ -67,7 +67,6 @@ mod hvg_pass;
 mod kernels;
 mod leiden;
 mod loess;
-mod memory_limit;
 mod metacells;
 mod neighbors;
 mod neighbors_clusters;
@@ -112,9 +111,6 @@ pub use harmony::{HarmonyResult, HarmonyStatistics, harmony};
 pub use kernels::{KernelValue, Kernels, SUM_LANES, combine_lanes, log1p};
 pub use leiden::{ClusterStatistics, Clustering, cluster, partition_quality};
 pub use loess::loess_fitted;
-pub use memory_limit::{
-    ALLOCATOR_OVERHEAD_PERCENT, fit_memory_limit, fit_memory_limit_with, process_resident_bytes,
-};
 pub use metacells::{MetacellGrouping, MetacellStatistics, metacells};
 pub use neighbors::{NeighborGraph, NeighborStatistics, nearest_neighbors};
 pub use neighbors_clusters::{APPROXIMATE_PROBES, CLUSTER_ITERATIONS};

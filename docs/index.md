@@ -46,7 +46,7 @@ atlas = (
 )
 atlas.explain()  # the plan: nothing read yet
 atlas.estimate()  # bytes, passes, peak memory
-atlas.sink_zarr("pbmc3k_hvg.cpx", memory_limit="1GB")
+atlas.sink_zarr("pbmc3k_hvg.cpx", memory_limit="4GB")
 ```
 
 </div>
@@ -90,8 +90,9 @@ Every number, including where cytoplex loses, is in
 
     ---
 
-    The matrix lives on disk in a tiled sparse store and is read in cell blocks. A plan
-    runs within the `memory_limit` you set, or refuses before it starts.
+    The matrix lives on disk in a tiled sparse store and is read in cell blocks. A call
+    adds at most your `memory_limit` to the process, or refuses before it reads the
+    matrix.
 
     [:octicons-arrow-right-24: Store format](format.md)
 

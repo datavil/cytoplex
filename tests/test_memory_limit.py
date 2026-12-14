@@ -1,0 +1,475 @@
+"""Issue #2: a ``memory_limit`` bounds what a call adds to the process's memory.
+
+Done when: the memory a terminal adds in a fresh process (its peak resident memory during
+the call minus the resident memory when the call began) stays at or below any limit the
+terminal accepts, and a limit that cannot hold raises ``CP-E401`` before anything is read.
+
+Each case runs this file as a script in a process of its own: it imports what the terminal
+needs, notes its resident memory, calls the terminal with the limit and reports its peak
+and a digest of what it got. A busy machine does not raise that peak, which depends only
+on what the process itself touched. The peak is read on Linux (``VmHWM``) and macOS
+(``ru_maxrss``); elsewhere those tests skip.
+
+The limits are found, not written down: each terminal says in ``CP-E401`` what it needs at
+least, and the case gives it that plus room for blocks of a few hundred cells. The store's
+first cells are three times as full as the others, so a limit sized for the mean block
+would not hold.
+
+Does not: cover the Rust executor without Python, or every store shape
+(``crates/cytoplex-exec/tests/memory_limit.rs``), the model's numbers
+(``crates/cytoplex-plan/tests/it/estimate.rs``), or groups only a run can count.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import cytoplex
+import numpy as np
+import pytest
+from cytoplex import Atlas
+
+# pandas, scipy and anndata ship without complete type information; strict pyright
+# sees their members as unknown.
+# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
+# pyright: reportUnknownArgumentType=false, reportMissingTypeStubs=false
+anndata = pytest.importorskip("anndata")
+pandas = pytest.importorskip("pandas")
+scipy_sparse = pytest.importorskip("scipy.sparse")
+
+N_CELLS = 40_000
+N_GENES = 2_000
+# The first cell block (4096 cells) is three times as full as the others.
+N_FULL = 4_096
+# Room on top of the least a terminal needs: for blocks of some hundred cells, so that a
+# case takes seconds (at the least, every block is one cell).
+ROOM = 60_000_000
+
+TERMINALS = [
+    "sink_zarr",
+    "sink_h5ad",
+    "collect",
+    "to_anndata",
+    "to_scipy",
+    "to_dense",
+    "to_numpy",
+    "graph",
+    "to_polars",
+    "pull",
+    "count_cells",
+    "aggregate",
+]
+# A sink of a store as it is, its embedding and graph included: nothing but the writer.
+COPIES = ["copy_zarr", "copy_h5ad"]
+
+
+def _plan(store: Path) -> Atlas:
+    """``normalize_total`` then ``log1p``, as most workflows begin."""
+    return (
+        cytoplex.scan(str(store))
+        .with_default_layer("counts")
+        .normalize_total(1e4, into="normalized")
+        .log1p(layer="normalized", into="log1p")
+    )
+
+
+def _digest(*parts: Any) -> str:
+    digest = hashlib.sha256()
+    for part in parts:
+        digest.update(np.ascontiguousarray(part).tobytes())
+    return digest.hexdigest()
+
+
+def _files_digest(root: Path) -> str:
+    """Every file under `root` but the provenance, which says when the run was."""
+    digest = hashlib.sha256()
+    files = sorted(path for path in root.rglob("*") if path.is_file())
+    assert len(files) > 10
+    for path in files:
+        if path.name != "provenance.json":
+            digest.update(str(path.relative_to(root)).encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _anndata_digest(adata: Any) -> str:
+    # A member named None is `X`, in anndata releases that list it.
+    names = sorted(name for name in adata.layers if name is not None)
+    assert names
+    arrays = [
+        array
+        for matrix in (adata.layers[name] for name in names)
+        for array in (matrix.indptr, matrix.indices, matrix.data)
+    ]
+    return _digest(*arrays, adata.obs_names.to_numpy().astype("S"))
+
+
+def _call(
+    store: Path, terminal: str, target: Path, **run: Any
+) -> Callable[[], Callable[[], str]]:
+    """The call of `terminal`, which returns how to digest what it gave."""
+    plan = _plan(store)
+
+    def sink_zarr() -> Callable[[], str]:
+        plan.sink_zarr(target, **run)
+        return lambda: _files_digest(target)
+
+    def sink_h5ad() -> Callable[[], str]:
+        plan.sink_h5ad(target, **run)
+        return lambda: _anndata_digest(anndata.read_h5ad(target))
+
+    def collect() -> Callable[[], str]:
+        atlas = plan.collect(**run)
+        matrix = atlas.layer("log1p")
+        return lambda: _digest(matrix.to_scipy().data, matrix.to_scipy().indices)
+
+    def to_anndata() -> Callable[[], str]:
+        adata = plan.to_anndata(**run)
+        return lambda: _anndata_digest(adata)
+
+    def to_scipy() -> Callable[[], str]:
+        matrix = plan.layer("log1p").to_scipy(**run)
+        return lambda: _digest(matrix.indptr, matrix.indices, matrix.data)
+
+    def to_dense() -> Callable[[], str]:
+        array = plan.layer("log1p").to_dense(max_bytes=10**9, **run)
+        return lambda: _digest(array)
+
+    def to_numpy() -> Callable[[], str]:
+        atlas = plan.pca(layer="log1p", into="X_pca", n_components=10, seed=0)
+        array = atlas.embedding("X_pca").to_numpy(**run)
+        return lambda: _digest(array)
+
+    def graph() -> Callable[[], str]:
+        atlas = plan.pca(layer="log1p", into="X_pca", n_components=5, seed=0)
+        atlas = atlas.filter(cytoplex.cell_column("group") == "g0")
+        matrix = (
+            atlas.neighbors("X_pca", n_neighbors=5)
+            .graph("connectivities")
+            .to_scipy(**run)
+        )
+        return lambda: _digest(matrix.indptr, matrix.indices, matrix.data)
+
+    def to_polars() -> Callable[[], str]:
+        total = cytoplex.qc.total_counts(layer="log1p")
+        frame = plan.with_cells(total=total).cells.to_polars(**run)
+        return lambda: _digest(frame["total"].to_numpy())
+
+    def pull() -> Callable[[], str]:
+        series = plan.pull("log1p:G7", **run)
+        return lambda: _digest(series.to_numpy())
+
+    def count_cells() -> Callable[[], str]:
+        counted = cytoplex.qc.total_counts(layer="counts") > 5_000
+        count = plan.filter(counted).count_cells(**run)
+        return lambda: _digest(np.array([count]))
+
+    def aggregate() -> Callable[[], str]:
+        groups = cytoplex.scan(str(store)).aggregate("group", layer="counts")
+        matrix = groups.log1p(into="log1p").layer("log1p").to_scipy(**run)
+        return lambda: _digest(matrix.indptr, matrix.indices, matrix.data)
+
+    def copy_zarr() -> Callable[[], str]:
+        cytoplex.scan(str(store)).sink_zarr(target, **run)
+        return lambda: _files_digest(target)
+
+    def copy_h5ad() -> Callable[[], str]:
+        cytoplex.scan(str(store)).sink_h5ad(target, **run)
+        return lambda: _anndata_digest(anndata.read_h5ad(target))
+
+    calls = [
+        sink_zarr,
+        sink_h5ad,
+        collect,
+        to_anndata,
+        to_scipy,
+        to_dense,
+        to_numpy,
+        graph,
+        to_polars,
+        pull,
+        count_cells,
+        aggregate,
+        copy_zarr,
+        copy_h5ad,
+    ]
+    return next(call for call in calls if call.__name__ == terminal)
+
+
+def _needed(store: Path, terminal: str, target: Path, **run: Any) -> int:
+    """The least limit `terminal` says it accepts."""
+    with pytest.raises(cytoplex.MemoryLimitError) as raised:
+        _call(store, terminal, target, memory_limit=1, **run)()
+    assert raised.value.code == "CP-E401"
+    assert raised.value.fields["limit_bytes"] == 1
+    needed = raised.value.fields["required_bytes"]
+    assert isinstance(needed, int)
+    return needed
+
+
+def _write(target: Path, n_cells: int, n_full: int) -> None:
+    """`n_cells` cells of 200 entries, the first `n_full` of 600, as a store."""
+    generator = np.random.default_rng(2)
+    blocks = []
+    for first in range(0, n_cells, N_FULL):
+        rows = min(N_FULL, n_cells - first)
+        per_cell = 600 if first < n_full else 200
+        stripe = N_GENES // per_cell
+        indices = (
+            generator.integers(0, stripe, size=(rows, per_cell))
+            + np.arange(per_cell) * stripe
+        )
+        data = generator.integers(1, 50, size=rows * per_cell).astype(np.float32)
+        indptr = np.arange(rows + 1) * per_cell
+        blocks.append(
+            scipy_sparse.csr_matrix(
+                (data, indices.ravel().astype(np.int32), indptr), (rows, N_GENES)
+            )
+        )
+    cells = pandas.DataFrame(
+        {"group": pandas.Categorical([f"g{cell % 20}" for cell in range(n_cells)])},
+        index=[f"c{cell}" for cell in range(n_cells)],
+    )
+    genes = pandas.DataFrame(index=[f"G{gene}" for gene in range(N_GENES)])
+    source = target.with_suffix(".source.h5ad")
+    adata = anndata.AnnData(
+        scipy_sparse.vstack(blocks, format="csr"), obs=cells, var=genes
+    )
+    adata.write_h5ad(source)
+    cytoplex.convert(source, target, layer="counts")
+    source.unlink()
+
+
+@pytest.fixture(scope="module")
+def store(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    target = tmp_path_factory.mktemp("memory_limit") / "skewed.cpx"
+    _write(target, N_CELLS, N_FULL)
+    return target
+
+
+@pytest.fixture(scope="module")
+def full_store(store: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """`store` with an embedding of 50 components, its loadings and two graphs."""
+    target = tmp_path_factory.mktemp("memory_limit") / "members.cpx"
+    atlas = cytoplex.scan(str(store)).with_default_layer("counts")
+    atlas = atlas.pca(layer="counts", into="X_pca", n_components=50, seed=0)
+    atlas.neighbors("X_pca", n_neighbors=15).sink_zarr(target)
+    schema = json.loads((target / "schema.json").read_text())
+    assert (len(schema["embeddings"]), len(schema["graphs"])) == (2, 2)
+    return target
+
+
+def _without_entries(store: Path, target: Path) -> Path:
+    """A copy of `store` whose matrix chunks are gone: a run that reads them fails."""
+    shutil.copytree(store, target)
+    for array in ("indices", "data", "indptr"):
+        shutil.rmtree(target / "layers" / "counts" / array / "c")
+    return target
+
+
+def _in_fresh_process(
+    store: Path, terminal: str, target: Path, limit: int, runs: int
+) -> dict[str, Any]:
+    child = subprocess.run(
+        [
+            sys.executable,
+            __file__,
+            str(store),
+            terminal,
+            str(target),
+            str(limit),
+            str(runs),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert child.returncode == 0, child.stderr
+    return json.loads(child.stdout.splitlines()[-1])
+
+
+needs_peak = pytest.mark.skipif(
+    sys.platform not in ("linux", "darwin"),
+    reason="the peak of a process is read on Linux and macOS",
+)
+
+
+@needs_peak
+@pytest.mark.parametrize("terminal", TERMINALS)
+def test_a_terminal_adds_at_most_its_limit(
+    store: Path, tmp_path: Path, terminal: str
+) -> None:
+    limit = _needed(store, terminal, tmp_path / "never", threads=4) + ROOM
+    report = _in_fresh_process(store, terminal, tmp_path / "limited", limit, 1)
+    (run,) = report["runs"]
+    added = run["peak"] - run["start"]
+    print(f"{terminal}: limit {limit}, added {added}")
+    assert 0 < added <= limit, report
+    # The same bits as without a limit, on another number of threads (R11).
+    expected = _call(store, terminal, tmp_path / "unlimited", threads=3)()()
+    assert run["digest"] == expected
+
+
+@needs_peak
+@pytest.mark.parametrize("terminal", COPIES)
+def test_a_copy_of_a_full_store_adds_at_most_its_limit(
+    full_store: Path, tmp_path: Path, terminal: str
+) -> None:
+    """Stored embeddings and graphs count, with hardly any room for blocks to spare."""
+    limit = _needed(full_store, terminal, tmp_path / "never", threads=4) + 5_000_000
+    report = _in_fresh_process(full_store, terminal, tmp_path / "limited", limit, 1)
+    (run,) = report["runs"]
+    added = run["peak"] - run["start"]
+    print(f"{terminal}: limit {limit}, added {added}")
+    assert 0 < added <= limit, report
+    expected = _call(full_store, terminal, tmp_path / "unlimited", threads=3)()()
+    assert run["digest"] == expected
+
+
+@needs_peak
+@pytest.mark.parametrize("terminal", ["sink_zarr", "to_scipy"])
+def test_a_second_run_accepts_the_same_limit(
+    store: Path, tmp_path: Path, terminal: str
+) -> None:
+    """Freed memory the first run left with the allocator refuses nothing."""
+    limit = _needed(store, terminal, tmp_path / "never", threads=4) + ROOM
+    report = _in_fresh_process(store, terminal, tmp_path / "limited", limit, 3)
+    assert len({run["digest"] for run in report["runs"]}) == 1
+    before = 0
+    for run in report["runs"]:
+        # A peak below an earlier one is not seen; one above it is this run's.
+        assert run["peak"] <= max(before, run["start"] + limit), report
+        before = run["peak"]
+
+
+@pytest.mark.parametrize("terminal", TERMINALS)
+def test_a_limit_that_cannot_hold_is_refused_before_reading(
+    store: Path, tmp_path: Path, terminal: str
+) -> None:
+    emptied = _without_entries(store, tmp_path / "emptied.cpx")
+    target = tmp_path / "never"
+    needed = _needed(emptied, terminal, target, threads=4)
+    with pytest.raises(cytoplex.MemoryLimitError) as raised:
+        _call(emptied, terminal, target, memory_limit=needed - 1, threads=4)()
+    assert raised.value.fields["required_bytes"] == needed
+    # What the message asks for is accepted: the run starts, and misses the entries.
+    with pytest.raises(cytoplex.CytoplexError) as failed:
+        _call(emptied, terminal, target, memory_limit=needed, threads=4)()
+    assert failed.value.code != "CP-E401"
+    assert not target.exists()
+
+
+def test_a_result_counts(store: Path) -> None:
+    """A terminal needs room for what it returns, beside its run."""
+    plan = _plan(store)
+    layer = 8 * int(plan.layer("log1p").schema()["nnz"])
+
+    def needed(call: Callable[..., object]) -> int:
+        with pytest.raises(cytoplex.MemoryLimitError) as raised:
+            call(memory_limit=1)
+        return raised.value.fields["required_bytes"]  # pyright: ignore[reportReturnType]
+
+    counted = needed(
+        plan.filter(cytoplex.qc.total_counts(layer="log1p") > 1).count_cells
+    )
+    assert needed(plan.layer("log1p").to_scipy) > counted + 2 * layer
+    dense = N_CELLS * N_GENES * 4
+    to_dense = needed(partial(plan.layer("log1p").to_dense, max_bytes=dense))
+    assert to_dense == needed(plan.layer("log1p").to_scipy) + dense
+    assert needed(plan.to_anndata) > 3 * layer
+    # A stored layer is read, not run: only the result counts.
+    stored = cytoplex.scan(str(store)).layer("counts").to_scipy
+    assert 2 * layer < needed(stored) < needed(plan.layer("log1p").to_scipy)
+
+
+def test_estimate_agrees_with_what_is_refused(tmp_path: Path) -> None:
+    """``collect`` accepts ``estimate()``'s ``peak_memory``, writer and tables included."""
+    even = tmp_path / "even.cpx"
+    _write(even, 10_000, 0)
+    emptied = _without_entries(even, tmp_path / "emptied.cpx")
+    plan = _plan(emptied)
+    plans = [
+        plan,
+        plan.highly_variable_genes(n_top_genes=100, layer="log1p"),
+        plan.pca(layer="log1p", into="X_pca", n_components=10, seed=0),
+    ]
+    for one in plans:
+        estimate = one.estimate(threads=4)
+        # The entries are gone: an accepted limit fails on them, not on memory.
+        with pytest.raises(cytoplex.CytoplexError) as raised:
+            one.collect(memory_limit=estimate["peak_memory"], threads=4)
+        assert raised.value.code != "CP-E401"
+        needed = _refused(one)
+        assert needed <= estimate["peak_memory"]
+        with pytest.raises(cytoplex.MemoryLimitError):
+            one.collect(memory_limit=needed - 1, threads=4)
+        assert estimate["result_memory"] > 0
+
+
+def _refused(plan: Atlas) -> int:
+    with pytest.raises(cytoplex.MemoryLimitError) as raised:
+        plan.collect(memory_limit=1, threads=4)
+    needed = raised.value.fields["required_bytes"]
+    assert isinstance(needed, int)
+    return needed
+
+
+def _resident() -> int:
+    """This process's resident memory, in bytes."""
+    if sys.platform == "linux":
+        return _status("VmRSS")
+    text = subprocess.run(
+        ["ps", "-o", "rss=", "-p", str(os.getpid())],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return int(text) * 1024
+
+
+def _peak() -> int:
+    """This process's peak resident memory so far, in bytes."""
+    if sys.platform == "linux":
+        # Not `ru_maxrss`, which starts at the parent's.
+        return _status("VmHWM")
+    import resource
+
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+
+def _status(name: str) -> int:
+    lines = Path("/proc/self/status").read_text().splitlines()
+    line = next(line for line in lines if line.startswith(f"{name}:"))
+    return int(line.split()[1]) * 1024
+
+
+def _child(store: str, terminal: str, target: str, limit: str, runs: str) -> None:
+    """Run `terminal` `runs` times under `limit` and print what each added."""
+    import polars
+
+    assert polars
+    reports = []
+    for run in range(int(runs)):
+        call = _call(
+            Path(store),
+            terminal,
+            Path(f"{target}-{run}"),
+            memory_limit=int(limit),
+            threads=4,
+        )
+        start = _resident()
+        digest = call()
+        reports.append({"start": start, "peak": _peak(), "digest": digest()})
+        del digest
+    print(json.dumps({"runs": reports}))
+
+
+if __name__ == "__main__":
+    _child(*sys.argv[1:])

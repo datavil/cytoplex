@@ -3,7 +3,8 @@
 //!
 //! Does: check `threads` (at least 1, `None` for one per core) and `progress` (callable
 //! or `None`) with `CP-E215`; parse `memory_limit` (`"4GB"` or a byte count, task 5.5)
-//! and fit the physical plan to it (`CP-E401` before anything runs).
+//! and fit the physical plan to it beside what the terminal returns (`CP-E401` before
+//! anything runs, issue #2).
 //! An aggregated atlas is staged first (task 6.19, `stage.rs`): its input runs and is
 //! aggregated before the physical plan of the steps above is built.
 //! Does not: run the plan (`run::run_plan` does) or hold any state (R7).
@@ -11,10 +12,12 @@
 use std::num::{NonZeroU64, NonZeroUsize};
 
 use cytoplex_error::CytoplexError;
+use cytoplex_exec::scan_source;
 use cytoplex_plan::{
-    DeviceRequest, Devices, MemoryLimit, OptimizeOptions, Output, PhysicalOptions, PhysicalPlan,
-    Plan, optimize,
+    DeviceRequest, Devices, Member, MemoryLimit, Operation, OptimizeOptions, OptimizedPlan, Output,
+    PhysicalOptions, PhysicalPlan, Plan, optimize,
 };
+use cytoplex_store::TileGrid;
 use pyo3::prelude::*;
 use pyo3::types::PyString;
 use std::sync::Arc;
@@ -87,6 +90,47 @@ pub fn check_progress(
     }
 }
 
+/// How much denser than the mean the densest cell block of the layers `plan` scans is, in
+/// percent ([`PhysicalOptions::densest_block_percent`]): a memory limit has to hold for
+/// that block. Reads the layers' tile positions, never their entries.
+pub fn densest_block_percent(plan: &OptimizedPlan) -> Result<u64, CytoplexError> {
+    let mut densest = 100;
+    for node in plan.nodes() {
+        let Operation::Scan { plan, reads } = node.operation() else {
+            continue;
+        };
+        let scan = plan.root();
+        let schema = scan.schema();
+        let source = scan_source(scan);
+        let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling)?;
+        for layer in &schema.layers {
+            if layer.nnz > 0 && reads.contains(&Member::Layer(layer.name.clone())) {
+                densest = densest.max(source.densest_block_percent(&layer.name, grid)?);
+            }
+        }
+    }
+    Ok(densest)
+}
+
+/// Check the shared arguments of a call that runs nothing: it only reads `result` bytes
+/// the store already holds and returns them. The arguments mean the same on every plan:
+/// `CP-E215` for one that is not accepted, `CP-E401` for a limit below `result`.
+pub fn check_unrun(
+    py: Python<'_>,
+    function: &str,
+    limit: Option<&Bound<'_, PyAny>>,
+    threads_argument: Option<&Bound<'_, PyAny>>,
+    progress: Option<&Bound<'_, PyAny>>,
+    result: u64,
+) -> PyResult<()> {
+    let limit = memory_limit(py, function, limit)?;
+    threads(py, function, threads_argument)?;
+    check_progress(py, function, progress)?;
+    limit
+        .map_or(Ok(()), |limit| limit.check(result))
+        .map_err(|error| to_py_err(py, &error))
+}
+
 /// The memory limit: `None`, a size such as `"4GB"` (task 5.5's units) or a byte count
 /// of at least 1. `CP-E215` for anything else.
 pub fn memory_limit(
@@ -123,7 +167,9 @@ pub fn memory_limit(
 }
 
 /// Check a terminal's shared arguments and build the physical plan of `plan` (every
-/// optimizer rule, the CPU), fitted to the memory limit. Nothing is read.
+/// optimizer rule, the CPU), fitted to the memory limit beside `result` bytes: what the
+/// terminal takes after the run to return its data (0 if it returns none). Nothing is
+/// read.
 pub fn run_arguments(
     py: Python<'_>,
     function: &str,
@@ -131,6 +177,7 @@ pub fn run_arguments(
     limit: Option<&Bound<'_, PyAny>>,
     threads_argument: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
+    result: u64,
 ) -> PyResult<RunArguments> {
     output_run_arguments(
         py,
@@ -139,6 +186,7 @@ pub fn run_arguments(
         limit,
         threads_argument,
         progress,
+        result,
     )
 }
 
@@ -152,6 +200,28 @@ pub fn devices_for(plan: &Plan) -> Devices {
     }
 }
 
+/// Check that a run of `output` that does not start now, such as a later stage's, will fit
+/// `limit` beside `result` bytes, with its densest cell block at `densest_block_percent` of
+/// the mean. Reads nothing.
+///
+/// # Errors
+/// `CP-E401` with the smallest limit that run needs.
+pub fn check_run(
+    output: &Output,
+    threads: NonZeroUsize,
+    limit: MemoryLimit,
+    result: u64,
+    densest_block_percent: u64,
+) -> Result<(), CytoplexError> {
+    let options = PhysicalOptions {
+        devices: devices_for(output.plan()),
+        densest_block_percent,
+        ..PhysicalOptions::for_threads(threads)
+    };
+    let optimized = optimize(std::slice::from_ref(output), OptimizeOptions::ALL);
+    PhysicalPlan::within_memory_limit(optimized, options, limit, result).map(|_| ())
+}
+
 /// [`run_arguments`] for a terminal that reads only `output`'s members (task 7.4), so
 /// the optimizer leaves out what nothing reads.
 pub fn output_run_arguments(
@@ -161,6 +231,7 @@ pub fn output_run_arguments(
     limit: Option<&Bound<'_, PyAny>>,
     threads_argument: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
+    result: u64,
 ) -> PyResult<RunArguments> {
     let limit_argument = limit;
     let limit = memory_limit(py, function, limit)?;
@@ -171,6 +242,7 @@ pub fn output_run_arguments(
         py,
         function,
         output.plan(),
+        Some((&output, result)),
         limit_argument,
         threads_argument,
         progress,
@@ -190,7 +262,14 @@ pub fn output_run_arguments(
     let optimized = optimize(&[output], OptimizeOptions::ALL);
     let physical = match limit {
         None => PhysicalPlan::new(optimized, options),
-        Some(limit) => PhysicalPlan::within_memory_limit(optimized, options, limit)
+        Some(limit) => py
+            .detach(|| {
+                let options = PhysicalOptions {
+                    densest_block_percent: densest_block_percent(&optimized)?,
+                    ..options
+                };
+                PhysicalPlan::within_memory_limit(optimized, options, limit, result)
+            })
             .map_err(|error| to_py_err(py, &error))?,
     };
     Ok(RunArguments {

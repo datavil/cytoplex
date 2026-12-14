@@ -1,21 +1,25 @@
-//! Task 5.5 Done when: peak RSS stays under the limit on a dataset 4x larger than the
-//! limit; impossible plans raise `CP-E401` before running.
+//! Task 5.5 and issue #2 Done when: a run adds no more to the process's memory than the
+//! limit it was accepted under, whatever the sink; impossible plans raise `CP-E401`
+//! before running.
 //!
-//! The dataset: [`N_CELLS`] x [`N_GENES`] seeded `uint32` counts (about 20% of genes
-//! per cell) at the writer's default tiling (4096 x 1024), at least 4 x [`LIMIT`] bytes
-//! as CSR in memory (`nnz x 8 + (n_cells + 1) x 8`). The plan is `normalize_total(1e4)`
-//! then `log1p`, reading `log1p`, on 4 threads with the default 2 blocks in flight.
-//! [`cytoplex_exec::fit_memory_limit`] must shrink its blocks so the plan's estimate, with
-//! the allocator's overhead, fits beside what the process already holds. The
-//! limited run happens in a child process (this binary, running only
+//! What is measured is what a limit means (`cytoplex_plan`'s `memory_limit.rs`): the peak
+//! resident memory of a fresh process minus its resident memory when the run starts.
+//! Each [`Case`] runs in a child process (this binary, running only
 //! [`child_runs_the_plan_within_the_limit`]), so writing the store and the unlimited
 //! reference run do not count: on macOS the parent runs it under `/usr/bin/time -l`
 //! (its maximum resident set size), on Linux the child reads `VmHWM` from
-//! `/proc/self/status`; Windows has neither and skips the check. The child's whole
-//! process counts (the test harness, threads, allocator), so the RSS bound is stricter
-//! than the estimate's. The limited stream must give the unlimited stream's rows, bit
-//! for bit. The child also reports its peak heap bytes (`peak_alloc`) next to the
-//! estimate (task 4.6 Open (1), 5.2 Open (2)); `cargo test -- --nocapture` prints them.
+//! `/proc/self/status`; Windows has neither and skips the checks. A busy machine does not
+//! raise that peak: it depends on what the process itself touched. The child also reports
+//! its peak heap bytes (`peak_alloc`) and the model's number; `cargo test -- --nocapture`
+//! prints them.
+//!
+//! The stores: [`N_GENES`] genes of seeded `uint32` counts (about 20% of genes per cell)
+//! at the writer's default tiling (4096 x 1024); the skewed one's first tenth of cells
+//! holds four times as many, so its first blocks are far above the mean density. The plan
+//! is `normalize_total(1e4)` then `log1p` on 4 threads: streamed and dropped, or written to
+//! a store or an `.h5ad` file. Every case's limit is below what the plan takes unlimited.
+//! What a limited run gives is the unlimited run's, bit for bit (R11): the streamed rows,
+//! the files of the store.
 //!
 //! `CP-E401`: on a store whose matrix arrays are deleted (any read fails), a limit below
 //! the plan's smallest peak gives `CP-E401` with that peak, and that peak is exactly
@@ -24,22 +28,20 @@
 // A test crate: helpers outside `#[test]` fns may unwrap too (clippy.toml allows it in tests).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cytoplex_core::{GeneIds, Tiling};
-use cytoplex_exec::{
-    ALLOCATOR_OVERHEAD_PERCENT, CellValues, ExecuteOptions, Pipeline, fit_memory_limit,
-    fit_memory_limit_with, process_resident_bytes,
-};
+use cytoplex_exec::{CellValues, ExecuteOptions, Pipeline};
 use cytoplex_plan::{
-    Blocks, Member, MemoryLimit, OptimizeOptions, Output, PhysicalOptions, PhysicalPlan, Plan,
-    optimize,
+    Blocks, Member, MemoryLimit, Operation, OptimizeOptions, OptimizedPlan, Output,
+    PhysicalOptions, PhysicalPlan, Plan, Sink, optimize,
 };
 use cytoplex_store::{
-    CellBlock, LayerSpec, LayerWriteOptions, StoreWriter, TableAxis, ValueDtype, open_atlas_schema,
-    read_ids,
+    AtlasSource, CellBlock, LayerSpec, LayerWriteOptions, StoreWriter, TableAxis, TileGrid,
+    ValueDtype, open_atlas_schema, read_ids,
 };
 use peak_alloc::PeakAlloc;
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
@@ -47,15 +49,14 @@ use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 #[global_allocator]
 static ALLOCATOR: PeakAlloc = PeakAlloc;
 
-/// The memory limit of the Done-when check.
-const LIMIT: u64 = 64 << 20;
-const N_CELLS: usize = 84_000;
 const N_GENES: usize = 2_000;
 /// Cells written per `StoreWriter::push`.
 const WRITE_CELLS: usize = 4_096;
 const THREADS: usize = 4;
-/// Where the parent tells the child its store is.
+/// Where the parent tells the child its store is, what to do with it and the limit.
 const CHILD_STORE: &str = "CYTOPLEX_TEST_MEMORY_LIMIT_STORE";
+const CHILD_END: &str = "CYTOPLEX_TEST_MEMORY_LIMIT_END";
+const CHILD_LIMIT: &str = "CYTOPLEX_TEST_MEMORY_LIMIT_BYTES";
 /// The line the child prints its results on.
 const REPORT: &str = "cytoplex-memory-limit:";
 
@@ -72,9 +73,10 @@ impl Lcg {
     }
 }
 
-/// Write the counts as a store at `target` (genes 1 to 9 apart: mean density 20%).
+/// Write the counts as a store at `target` (genes 1 to 9 apart: mean density 20%; in the
+/// first `n_dense` cells 1 or 2 apart, three times as many).
 /// Returns the dataset's bytes as CSR in memory.
-fn write_store(target: &Path, n_cells: usize) -> u64 {
+fn write_store(target: &Path, n_cells: usize, n_dense: usize) -> u64 {
     let gene_ids: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
     let cell_ids: Vec<String> = (0..n_cells).map(|cell| format!("c{cell}")).collect();
     let genes = DataFrame::new(
@@ -98,13 +100,14 @@ fn write_store(target: &Path, n_cells: usize) -> u64 {
     for first in (0..n_cells).step_by(WRITE_CELLS) {
         let mut indptr = vec![0_u64];
         let (mut indices, mut data) = (Vec::new(), Vec::new());
-        for _ in first..(first + WRITE_CELLS).min(n_cells) {
-            let mut gene = random.next() % 9;
+        for cell in first..(first + WRITE_CELLS).min(n_cells) {
+            let gap = if cell < n_dense { 2 } else { 9 };
+            let mut gene = random.next() % gap;
             while gene < N_GENES as u64 {
                 let draw = random.next();
                 indices.push(gene as u32);
                 data.push(1 + (draw % 50) as u32);
-                gene += 1 + draw / 50 % 9;
+                gene += 1 + draw / 50 % gap;
             }
             indptr.push(indices.len() as u64);
         }
@@ -122,32 +125,74 @@ fn scan(store: &Path) -> Arc<Plan> {
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
-/// `normalize_total(1e4)` then `log1p`, reading `log1p` (all optimizer rules).
-fn output(store: &Path) -> Output {
+/// Where a run's blocks go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// To this test, which hashes and drops them.
+    Stream,
+    /// To a new store.
+    Zarr,
+    /// To a new `.h5ad` file.
+    H5ad,
+}
+
+impl End {
+    const ALL: [Self; 3] = [Self::Stream, Self::Zarr, Self::H5ad];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Stream => "stream",
+            Self::Zarr => "zarr",
+            Self::H5ad => "h5ad",
+        }
+    }
+
+    /// Where a sink writes, beside the store.
+    fn target(self, store: &Path, run: &str) -> PathBuf {
+        store.with_extension(format!("{run}.{}", self.name()))
+    }
+}
+
+/// `normalize_total(1e4)` then `log1p`, reading `log1p` or written to `target` (all
+/// optimizer rules).
+fn plan(store: &Path, end: End, target: &Path) -> OptimizedPlan {
     let plan = scan(store)
         .normalize_total(Some(1e4), Some("counts"), "norm")
         .unwrap()
         .log1p(Some("norm"), "log1p")
         .unwrap();
-    Output::members(&plan, [Member::Layer("log1p".to_owned())]).unwrap()
+    let path = target.display().to_string();
+    let output = match end {
+        End::Stream => Output::members(&plan, [Member::Layer("log1p".to_owned())]).unwrap(),
+        End::Zarr => Output::all(&plan.sink(Sink::Zarr { path }).unwrap()),
+        End::H5ad => Output::all(&plan.sink(Sink::H5ad { path }).unwrap()),
+    };
+    optimize(&[output], OptimizeOptions::default())
 }
 
 fn limit(bytes: u64) -> MemoryLimit {
     MemoryLimit::new(NonZeroU64::new(bytes).unwrap())
 }
 
-/// The plan fitted to `bytes` as if the process held `resident` bytes already.
-fn fitted(
-    store: &Path,
-    bytes: u64,
-    resident: u64,
-) -> Result<PhysicalPlan, cytoplex_error::CytoplexError> {
-    let optimized = optimize(&[output(store)], OptimizeOptions::default());
-    fit_memory_limit_with(
-        optimized,
-        PhysicalOptions::default(),
+/// The options of a run under a limit: the store's densest cell block, as the Python
+/// methods give it.
+fn limited_options(store: &Path) -> PhysicalOptions {
+    let schema = open_atlas_schema(store).unwrap();
+    let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling).unwrap();
+    let source = AtlasSource::new(store, None);
+    PhysicalOptions {
+        densest_block_percent: source.densest_block_percent("counts", grid).unwrap(),
+        ..PhysicalOptions::for_threads(NonZeroUsize::new(THREADS).unwrap())
+    }
+}
+
+/// The streamed plan fitted to `bytes`.
+fn fitted(store: &Path, bytes: u64) -> Result<PhysicalPlan, cytoplex_error::CytoplexError> {
+    PhysicalPlan::within_memory_limit(
+        plan(store, End::Stream, store),
+        limited_options(store),
         limit(bytes),
-        resident,
+        0,
     )
 }
 
@@ -195,6 +240,29 @@ fn run(plan: &PhysicalPlan) -> Streamed {
     streamed
 }
 
+/// Run `plan` to its end: its sink if it has one, else [`run`].
+fn finish(plan: &PhysicalPlan) -> Streamed {
+    let is_sink = matches!(
+        plan.optimized().nodes().last().unwrap().operation(),
+        Operation::Node(node) if matches!(node.as_ref(), Plan::Sink(_))
+    );
+    if !is_sink {
+        return run(plan);
+    }
+    Pipeline::new(plan, 0)
+        .unwrap()
+        .sink(
+            ExecuteOptions::new(NonZeroUsize::new(THREADS).unwrap()),
+            false,
+        )
+        .unwrap();
+    Streamed {
+        blocks: 0,
+        rows: 0,
+        hash: 0,
+    }
+}
+
 /// The scan's cells per block and the blocks in flight of `plan`.
 fn blocks_of(plan: &PhysicalPlan) -> (u64, u64) {
     let Blocks::Cells(cells) = plan.executions()[0].blocks() else {
@@ -203,28 +271,61 @@ fn blocks_of(plan: &PhysicalPlan) -> (u64, u64) {
     (cells, plan.options().blocks_in_flight.get())
 }
 
+/// The resident memory of this process, in bytes.
+fn resident_bytes() -> u64 {
+    let pid = sysinfo::get_current_pid().unwrap();
+    let mut system = sysinfo::System::new();
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[pid]),
+        false,
+        sysinfo::ProcessRefreshKind::nothing().with_memory(),
+    );
+    system.process(pid).unwrap().memory()
+}
+
 /// The child: run the fitted plan on the parent's store and report.
 #[test]
-#[ignore = "run by peak_rss_stays_under_the_limit in a child process"]
+#[ignore = "run by the tests below in a child process"]
 fn child_runs_the_plan_within_the_limit() {
     let Ok(store) = std::env::var(CHILD_STORE) else {
         return;
     };
     let store = Path::new(&store);
-    let optimized = optimize(&[output(store)], OptimizeOptions::default());
-    let plan = fit_memory_limit(optimized, PhysicalOptions::default(), limit(LIMIT)).unwrap();
-    let estimate = plan.estimate().peak_memory();
-    let baseline_rss = process_resident_bytes().unwrap_or(0);
+    let end = std::env::var(CHILD_END).unwrap();
+    let end = End::ALL
+        .into_iter()
+        .find(|known| known.name() == end)
+        .unwrap();
+    let bytes = std::env::var(CHILD_LIMIT).unwrap().parse().unwrap();
+    // A run on a tiny store first: the code of this binary that a run touches is then in
+    // memory. Built without optimization it is 500 MB, and its pages would count as the
+    // run's (the Python tests measure the released code from a cold start).
+    let tiny = store.with_extension(format!("tiny.{}", end.name()));
+    write_store(&tiny, 64, 0);
+    finish(&PhysicalPlan::new(
+        plan(&tiny, end, &end.target(&tiny, "warm")),
+        limited_options(&tiny),
+    ));
+    let start = resident_bytes();
     ALLOCATOR.reset_peak_usage();
     let before = ALLOCATOR.current_usage();
-    let streamed = run(&plan);
+    let plan = PhysicalPlan::within_memory_limit(
+        plan(store, end, &end.target(store, "limited")),
+        limited_options(store),
+        limit(bytes),
+        0,
+    )
+    .unwrap();
+    let streamed = finish(&plan);
     let peak_heap = ALLOCATOR.peak_usage() - before;
     let (cells, in_flight) = blocks_of(&plan);
     println!(
-        "{REPORT} blocks={} rows={} hash={} block_cells={cells} in_flight={in_flight} estimate={estimate} peak_heap={peak_heap} baseline_rss={baseline_rss} vm_hwm={}",
+        "{REPORT} blocks={} rows={} hash={} block_cells={cells} in_flight={in_flight} estimate={} heap_estimate={} peak_heap={peak_heap} start={start} vm_hwm={}",
         streamed.blocks,
         streamed.rows,
         streamed.hash,
+        plan.estimate().process_memory(),
+        plan.estimate().peak_memory(),
         linux_peak_rss().unwrap_or(0),
     );
 }
@@ -247,18 +348,16 @@ fn field(report: &str, key: &str) -> u64 {
 }
 
 #[test]
-fn impossible_limits_raise_ky_e401_before_reading() {
+fn impossible_limits_raise_cp_e401_before_reading() {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("small.cpx");
-    write_store(&store, 5_000);
-    // Without its matrix arrays, any read of the layer fails.
+    write_store(&store, 5_000, 0);
+    // Without the chunks of its matrix arrays, any read of the layer's cells fails; where
+    // its tiles start (`tile_offsets`) is all that fitting a plan reads.
     for array in ["indices", "data", "indptr"] {
-        std::fs::remove_dir_all(store.join("layers/counts").join(array)).unwrap();
+        std::fs::remove_dir_all(store.join("layers/counts").join(array).join("c")).unwrap();
     }
-    // As if the process held 20 MB: the plan gets half of what is left
-    // (`ALLOCATOR_OVERHEAD_PERCENT`).
-    let resident = 20_000_000;
-    let error = fitted(&store, resident + 100_000, resident).unwrap_err();
+    let error = fitted(&store, 100_000).unwrap_err();
     assert_eq!(error.code(), "CP-E401");
     let cytoplex_error::CytoplexError::MemoryLimit {
         required_bytes,
@@ -267,7 +366,7 @@ fn impossible_limits_raise_ky_e401_before_reading() {
     else {
         panic!("{error}")
     };
-    assert_eq!(limit_bytes, resident + 100_000);
+    assert_eq!(limit_bytes, 100_000);
     assert!(required_bytes > limit_bytes);
     let message = error.to_string();
     assert!(
@@ -278,64 +377,27 @@ fn impossible_limits_raise_ky_e401_before_reading() {
     );
     // The smallest peak is a limit that fits, with the smallest blocks; one byte less
     // does not.
-    let smallest = fitted(&store, required_bytes, resident).unwrap();
-    let plan_peak = smallest.estimate().peak_memory();
-    assert_eq!(
-        required_bytes,
-        resident + (plan_peak * (100 + ALLOCATOR_OVERHEAD_PERCENT)).div_ceil(100)
-    );
+    let smallest = fitted(&store, required_bytes).unwrap();
+    assert_eq!(smallest.estimate().process_memory(), required_bytes);
     assert_eq!(blocks_of(&smallest), (1, 1));
-    let error = fitted(&store, required_bytes - 1, resident).unwrap_err();
+    let error = fitted(&store, required_bytes - 1).unwrap_err();
     assert_eq!(error.code(), "CP-E401");
     assert!(
         error
             .to_string()
             .contains(&format!("at least {required_bytes} bytes"))
     );
-    // A limit below what the process holds fits nothing.
-    let error = fitted(&store, resident, resident).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains(&format!("at least {required_bytes} bytes"))
-    );
-    // Running would have read the store, and failed.
+    // Running reads the store, and fails.
     let pipeline = Pipeline::new(&smallest, 0).unwrap();
     let options = ExecuteOptions::new(NonZeroUsize::new(1).unwrap());
-    assert!(pipeline.run(options).is_err());
+    let mut stream = pipeline.run(options).unwrap();
+    assert!(stream.next().unwrap().is_err());
 }
 
-#[test]
-fn peak_rss_stays_under_the_limit() {
-    if cfg!(not(any(target_os = "linux", target_os = "macos"))) {
-        eprintln!("peak RSS is read on Linux and macOS only; skipped");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let store = dir.path().join("large.cpx");
-    let dataset = write_store(&store, N_CELLS);
-    assert!(
-        dataset >= 4 * LIMIT,
-        "dataset {dataset} B is not 4x {LIMIT} B"
-    );
-
-    // Unlimited, the plan does not fit; the limit shrinks its blocks.
-    let unlimited = PhysicalPlan::new(
-        optimize(&[output(&store)], OptimizeOptions::default()),
-        PhysicalOptions::default(),
-    );
-    assert!(unlimited.estimate().peak_memory() > LIMIT);
-    let expected = run(&unlimited);
-    assert_eq!(expected.rows, N_CELLS as u64);
-
+/// The child's report and what its run added to its resident memory, for `end` of the
+/// plan on `store` under `bytes`.
+fn run_child(store: &Path, end: End, bytes: u64) -> (String, u64) {
     let test = std::env::current_exe().unwrap();
-    let arguments = [
-        "child_runs_the_plan_within_the_limit",
-        "--exact",
-        "--ignored",
-        "--nocapture",
-        "--test-threads=1",
-    ];
     let mut command = if cfg!(target_os = "macos") {
         let mut command = std::process::Command::new("/usr/bin/time");
         command.arg("-l").arg(&test);
@@ -344,8 +406,16 @@ fn peak_rss_stays_under_the_limit() {
         std::process::Command::new(&test)
     };
     let child = command
-        .args(arguments)
-        .env(CHILD_STORE, &store)
+        .args([
+            "child_runs_the_plan_within_the_limit",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD_STORE, store)
+        .env(CHILD_END, end.name())
+        .env(CHILD_LIMIT, bytes.to_string())
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&child.stdout);
@@ -355,7 +425,7 @@ fn peak_rss_stays_under_the_limit() {
         .lines()
         .find_map(|line| line.split_once(REPORT).map(|(_, rest)| rest.to_owned()))
         .unwrap_or_else(|| panic!("no report from the child:\n{stdout}\n{stderr}"));
-    let peak_rss = if cfg!(target_os = "macos") {
+    let peak = if cfg!(target_os = "macos") {
         // `/usr/bin/time -l`: "  123456  maximum resident set size" (bytes).
         stderr
             .lines()
@@ -365,17 +435,114 @@ fn peak_rss_stays_under_the_limit() {
     } else {
         field(&report, "vm_hwm")
     };
-    println!(
-        "dataset {dataset} B, limit {LIMIT} B, peak RSS {peak_rss} B; child:{report}; unlimited estimate {} B",
-        unlimited.estimate().peak_memory()
+    let start = field(&report, "start");
+    assert!(start > 0 && peak > start, "peak {peak}, start {start}");
+    (report, peak - start)
+}
+
+/// Whether this system tells a process's peak resident memory to this test.
+fn peak_is_known() -> bool {
+    let known = cfg!(any(target_os = "linux", target_os = "macos"));
+    if !known {
+        eprintln!("peak RSS is read on Linux and macOS only; skipped");
+    }
+    known
+}
+
+/// Run `end` of the plan on `store` under `bytes` in a fresh process: it adds at most
+/// that, and less than the plan would take unlimited. Returns the child's report.
+fn check(store: &Path, end: End, bytes: u64) -> String {
+    let unlimited = PhysicalPlan::new(
+        plan(store, end, &end.target(store, "unlimited")),
+        PhysicalOptions::for_threads(NonZeroUsize::new(THREADS).unwrap()),
+    )
+    .estimate();
+    assert!(
+        unlimited.peak_memory() > bytes / 2,
+        "the limit does not bind"
     );
+    let (report, added) = run_child(store, end, bytes);
+    println!(
+        "{}: limit {bytes} B, added {added} B; child:{report}",
+        end.name()
+    );
+    assert!(field(&report, "estimate") <= bytes);
+    assert!(
+        added <= bytes,
+        "a {} run added {added} B under a limit of {bytes} B: {report}",
+        end.name()
+    );
+    report
+}
+
+/// Every file under `root`, but the provenance (it records when the run was).
+fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.file_name().unwrap() != "provenance.json" {
+                let name = path.strip_prefix(root).unwrap().to_owned();
+                found.insert(name, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn every_end_of_a_run_stays_within_its_limit() {
+    if !peak_is_known() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("large.cpx");
+    let small = 64 << 20;
+    // HDF5 holds some 20 MB of its own.
+    let for_h5ad = 100_000_000;
+    // The store writer needs a whole cell block and a shard, whatever the blocks.
+    let for_store = 220_000_000;
+    let dataset = write_store(&store, 84_000, 0);
+    assert!(dataset >= 4 * small, "dataset {dataset} B");
+
+    let threads = PhysicalOptions::for_threads(NonZeroUsize::new(THREADS).unwrap());
+    let expected = run(&PhysicalPlan::new(
+        plan(&store, End::Stream, &store),
+        threads,
+    ));
+    let report = check(&store, End::Stream, small);
     assert_eq!(field(&report, "rows"), expected.rows);
     assert_eq!(field(&report, "hash"), expected.hash, "limited rows differ");
     assert!(field(&report, "blocks") > expected.blocks);
     assert!(field(&report, "block_cells") < Tiling::default().cell_block_size);
-    assert!(peak_rss > 0);
-    assert!(
-        peak_rss < LIMIT,
-        "peak RSS {peak_rss} B is not under the limit {LIMIT} B: {report}"
-    );
+
+    check(&store, End::H5ad, for_h5ad);
+
+    let target = End::Zarr.target(&store, "unlimited");
+    finish(&PhysicalPlan::new(
+        plan(&store, End::Zarr, &target),
+        threads,
+    ));
+    check(&store, End::Zarr, for_store);
+    let (expected, limited) = (files(&target), files(&End::Zarr.target(&store, "limited")));
+    assert!(expected.len() > 50, "{} files", expected.len());
+    assert!(expected == limited, "the limited run's store differs");
+}
+
+#[test]
+fn a_skewed_store_stays_within_its_limit() {
+    if !peak_is_known() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("skewed.cpx");
+    write_store(&store, 60_000, 8_192);
+    let densest = limited_options(&store).densest_block_percent;
+    assert!(densest > 200, "densest block {densest}%");
+    for end in [End::Stream, End::H5ad] {
+        check(&store, end, 100_000_000);
+    }
 }

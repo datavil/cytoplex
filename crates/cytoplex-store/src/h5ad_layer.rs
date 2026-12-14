@@ -77,6 +77,14 @@ pub(crate) struct Rows<T> {
 }
 
 impl H5adLayer {
+    /// The row positions (one per cell, plus one), if they were read when it was opened.
+    pub fn indptr(&self) -> Option<&[u64]> {
+        match &self.source {
+            Source::Chunks { indptr, .. } => Some(indptr),
+            Source::Library { .. } => None,
+        }
+    }
+
     /// Open layer `layer` of the `.h5ad` file at `path`, whose shape must be `grid`'s.
     ///
     /// # Errors

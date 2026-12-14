@@ -1,0 +1,50 @@
+# memory_limit counts what the plan adds (issue #2)
+
+**Decision (user, Dec 14, 2026), reversing Nov 11, 2026:** a `memory_limit` bounds the
+process's peak RSS during the call minus its RSS when the call began. Nothing the process
+holds is subtracted from the limit, so a second run, a notebook and a script accept the same
+limit. Too small a limit: leaner writer, then smaller blocks, then `CP-E401`. A result handed
+back to Python is counted before the run starts.
+
+**Model** (`CostEstimate::process_memory`), calibrated on macOS in fresh processes, 1 to 8
+threads, stores of 0.1 to 45 million entries: blocks in flight +100%, a sink's writer +100%,
+what is held to the end +15%, and 10 MB. Runs added 20% to 95% of what was priced, never more.
+Linux (glibc) is checked by the same tests in CI only.
+
+**What was missing before:**
+- The writer. A tile holds all 4,096 rows of a cell block, so `sink_zarr` gathers a whole
+  cell block per layer whatever the stream's blocks are. It is the floor of a store sink.
+- Density. A block was priced at the mean; a store whose first tenth of cells was 5 times as
+  full went over by 52%. Under a limit `PhysicalOptions::densest_block_percent` is read from
+  the layers' `tile_offsets` (an `.h5ad` file's `indptr`), small arrays a run opens anyway.
+  Density inside a cell block is not known without reading entries.
+- HDF5. The library holds 15 to 25 MB of its own on files of 30 or more chunks, and a copy of
+  the tables' strings. `peak_alloc` does not see it (C `malloc`); only RSS shows it.
+- Results: `to_scipy` takes 2.5 to 2.6 times the matrix it returns, for a moment.
+
+- Embeddings and graphs. A sink holds each twice and the largest once more (bug-hunter: a
+  store with two of each went over by 64 MB). Calibrate with plans that only copy a store: the
+  slack of `normalize_total` and `log1p` hid both this and the writer's true overhead.
+- `aggregate()`'s middle stage. It reads whole cell blocks (splitting them would change the
+  last bits) and keeps a row per group: `estimate_aggregate.rs`. The number of groups is known
+  early only from categories or `metacells`.
+
+**Realistic limits only (user, Dec 14, 2026):** tune for what a laptop user sets, about 2 GB and
+up. A limit too small is refused; no work goes into making it fit. Checked at `"2GB"` on 40,000
+cells with 3,400 genes each, `normalize_total`, `log1p` and `pca`, 12 threads: `sink_zarr` added
+1,372 MB (3,717 without a limit), `sink_h5ad` 1,349 MB (3,700), same stored bytes. The model is
+far on the safe side there (it asks for 7.2 GB to run without shrinking): a tighter one would
+make such runs faster, they took 40 to 62 s instead of 28 to 30.
+
+**Open:** `pca` after `filter(highly_variable)` is priced at every gene of the store: 1,163 MB
+for the README's plan on pbmc3k, which adds 177 MB. `n_top_genes` is not a bound: `seurat` and
+`cell_ranger` flag every gene tied at the cutoff, as scanpy does.
+
+**Did not work:** giving freed memory back (`malloc_zone_pressure_relief` returned nothing),
+mimalloc (higher peaks), and subtracting the RSS a process already holds (a second run was
+refused for memory the first had freed).
+
+**Testing:** a debug test binary is 500 MB and the code pages it touches count as RSS (35 MB
+on an `.h5ad` sink): `crates/cytoplex-exec/tests/memory_limit.rs` runs the plan on a tiny store
+first. `tests/test_memory_limit.py` measures the released code from a cold start. On Linux
+read `VmHWM`, not `ru_maxrss`, which a child starts with its parent's.

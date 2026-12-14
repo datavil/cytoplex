@@ -61,7 +61,7 @@ plan = (
 )
 print(plan.explain())  # the optimized plan; the matrix is still unread
 print(plan.estimate())  # bytes, passes and peak memory, before you commit
-plan.sink_zarr("pbmc3k_hvg.cpx", memory_limit="1GB")  # now it runs
+plan.sink_zarr("pbmc3k_hvg.cpx", memory_limit="4GB")  # now it runs
 
 # What sets NKG7+ cells apart? Comes back as a polars.DataFrame.
 markers = (
@@ -91,7 +91,8 @@ flowchart LR
 ```
 
 - **Lazy.** Nothing reads the matrix until `collect`, `sink_*`, `pull`, `select` or `to_*`.
-- **Bounded.** A plan stays within `memory_limit`, or refuses before it starts.
+- **Bounded.** With a `memory_limit`, a call adds at most that much to your process's
+  memory, its result included, or refuses before it reads the matrix.
 - **Reproducible.** The same seed gives the same result on any number of threads.
 - **Helpful when it fails.** Every error has a code, a cause and a suggested fix.
 

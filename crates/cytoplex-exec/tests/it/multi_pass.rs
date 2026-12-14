@@ -736,7 +736,7 @@ fn a_held_pca_reads_the_store_once_and_a_tight_limit_streams() {
                     },
                 )
                 .estimate()
-                .peak_memory();
+                .process_memory();
                 smallest = smallest.min(peak);
             }
             cells = (block_cells > 1).then_some(block_cells / 2);
@@ -746,7 +746,7 @@ fn a_held_pca_reads_the_store_once_and_a_tight_limit_streams() {
     let streamed_peak = smallest(false);
     assert!(streamed_peak < smallest(true));
     let limit = MemoryLimit::new(Bytes::new(streamed_peak).unwrap());
-    let limited = PhysicalPlan::within_memory_limit(optimized, options(), limit).unwrap();
+    let limited = PhysicalPlan::within_memory_limit(optimized, options(), limit, 0).unwrap();
     assert!(!limited.executions()[pca_node].holds_input());
     assert!(
         !Explain::new(&plan, &limited)

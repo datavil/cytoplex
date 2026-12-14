@@ -10,6 +10,7 @@ mod backends;
 
 mod atlas_schema;
 mod concat;
+mod densest_block;
 mod export_h5ad;
 mod gene_symbols;
 mod h5ad_writer;

@@ -1170,8 +1170,8 @@ What running the plan would cost, from its schema alone (task 4.6).
 
 ```python
 >>> scan(store).estimate()  # doctest: +NORMALIZE_WHITESPACE
-{'passes': 1, 'bytes_read': 16428, 'peak_memory': 1048592, 'held_memory': 0,
- 'passes_saved': 0, 'device': 'cpu'}
+{'passes': 1, 'bytes_read': 16428, 'peak_memory': 29006624, 'held_memory': 0,
+ 'result_memory': 10001740, 'passes_saved': 0, 'device': 'cpu'}
 ```
 
 ### Embedding

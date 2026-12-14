@@ -35,6 +35,7 @@ use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
 use crate::estimate::CostEstimate;
+use crate::estimate_aggregate::AGGREGATE_BLOCKS_IN_FLIGHT;
 use crate::members::{Member, node_writes};
 use crate::metacells::centroids_name;
 use crate::node::{Input, Node, NodeState};
@@ -347,9 +348,8 @@ impl Plan {
     /// What running this plan would cost (task 6.19), from its schema alone: for a
     /// plan over a store, [`Plan::physical`]'s estimate; for an aggregated atlas, the
     /// run of the aggregate's input (staged the same way, reading what the aggregation
-    /// reads), then this plan over the aggregated store, its cells at their upper
-    /// bound, with the sums held between ([`CostEstimate::then`]: `nnz x 16` bytes,
-    /// the `(u32, f64)` running sums).
+    /// reads), the aggregation ([`Aggregate::estimate`]), then this plan over the
+    /// aggregated store, the groups at their upper bound.
     pub fn staged_estimate(self: &Arc<Self>, options: PhysicalOptions) -> CostEstimate {
         let later = self.physical(options).estimate();
         let (Some(origin), Some(input)) = (self.root().aggregated(), self.staging_input()) else {
@@ -363,8 +363,23 @@ impl Plan {
             // lacks: the whole input, staged.
             _ => input.staged_estimate(options),
         };
-        let nnz = self.schema().layers.first().map_or(0, |layer| layer.nnz);
-        first.then(later, nnz.saturating_mul(16))
+        let aggregation = origin.estimate(
+            input.schema(),
+            self.root().schema().n_cells,
+            options.densest_block_percent,
+            AGGREGATE_BLOCKS_IN_FLIGHT,
+        );
+        first.then(aggregation).then(later)
+    }
+
+    /// The most groups an aggregated root can have, when the plan knows better than one
+    /// per cell of the input: from the categories of the columns it groups by, or a
+    /// `metacells`' number. `None` when only a run tells (an integer column, labels a run
+    /// computes) and for a plan over a store.
+    pub fn known_groups(&self) -> Option<u64> {
+        let origin = self.root().aggregated()?;
+        let groups = self.root().schema().n_cells;
+        (groups < origin.input().schema().n_cells).then_some(groups)
     }
 
     /// The node below this one, across an aggregate: its input, or for an aggregated
@@ -484,10 +499,22 @@ fn aggregated_schema(
     }
 }
 
-/// The most groups `by` can have: the input's cells, or fewer when the nearest step
-/// writing `by` is a `metacells` (at most `n_metacells` labels).
+/// The most groups `by` can have: the input's cells, or fewer when its categories are
+/// known (a value outside them is never stored) or the nearest step writing `by` is a
+/// `metacells` (at most `n_metacells` labels).
 fn groups_bound(input: &Plan, by: &str) -> u64 {
-    let cells = input.schema().n_cells;
+    let mut cells = input.schema().n_cells;
+    let columns = &input.schema().cells.columns;
+    if let Some(ColumnDtype::Enum {
+        n_categories: Some(categories),
+        ..
+    }) = columns
+        .iter()
+        .find(|column| column.name == by)
+        .map(|column| &column.dtype)
+    {
+        cells = cells.min(*categories);
+    }
     let written = Member::CellColumn(by.to_owned());
     for node in input.nodes() {
         if node_writes(node).contains(&written) {

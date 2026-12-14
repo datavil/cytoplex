@@ -10,14 +10,21 @@
 //! temporary directory, as `collect()`'s) live as long as the [`Staged`] value. A plan
 //! over a store is returned as it is. `memory_limit`, `threads` and `progress` apply to
 //! each run (progress restarts for each).
+//!
+//! **The limit** (issue #2) holds for every stage, and what does not fit is refused before
+//! the first one runs as far as sizes are known by then ([`check_stages`]): the input's run, what
+//! any aggregation of the input holds, and, when the plan bounds the number of groups, the
+//! sums of that many and the run of the steps above. Otherwise (an integer column, labels
+//! the input computes) `CP-E401` comes once the input has run and the groups are counted.
 //! Does not: keep anything between calls (R7: each terminal stages again), or run the
 //! plan above the aggregate (the caller does, on [`Staged::plan`]).
 
-use std::path::PathBuf;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::Plan;
+use cytoplex_plan::{Aggregate, MemoryLimit, OptimizeOptions, Output, Plan, optimize};
 use pyo3::prelude::*;
 
 use crate::errors::to_py_err;
@@ -39,7 +46,9 @@ impl Staged {
 }
 
 /// `plan` ready to run for the terminal `function`: as it is, or with its aggregate
-/// written to a temporary store and the steps above replayed onto it.
+/// written to a temporary store and the steps above replayed onto it. `later` is what the
+/// terminal then runs of it and the bytes its result takes, to refuse a limit it cannot
+/// meet early (`None` for a terminal without a limit).
 ///
 /// # Errors
 /// Those of the input's run (`CP-E215`, `CP-E401`, `CP-E502`, `CP-E601`, a
@@ -50,6 +59,7 @@ pub fn stage(
     py: Python<'_>,
     function: &str,
     plan: &Arc<Plan>,
+    later: Option<(&Output, u64)>,
     memory_limit: Option<&Bound<'_, PyAny>>,
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
@@ -61,6 +71,11 @@ pub fn stage(
         });
     };
     let thread_count = terminal::threads(py, function, threads)?;
+    let limit = terminal::memory_limit(py, function, memory_limit)?;
+    if let Some(limit) = limit {
+        py.detach(|| check_stages(plan, origin, &first, later, thread_count, limit))
+            .map_err(|error| to_py_err(py, &error))?;
+    }
     let folder = tempfile::Builder::new()
         .prefix("cytoplex-aggregate-")
         .tempdir()
@@ -87,7 +102,7 @@ pub fn stage(
     let aggregate = origin.clone();
     let (from, to) = (input.clone(), output.clone());
     run::run_job(py, thread_count, progress, move |options| {
-        cytoplex_exec::aggregate_store(&from, &to, &aggregate, &options)
+        cytoplex_exec::aggregate_store(&from, &to, &aggregate, &options, limit)
     })?;
     // The input store is read; only the aggregated one is kept.
     py.detach(|| std::fs::remove_dir_all(&input))
@@ -105,4 +120,56 @@ pub fn stage(
         plan,
         _store: Some(folder),
     })
+}
+
+/// Check `limit` against every stage whose size is known before any runs: the run of the
+/// aggregate's input `first`, the aggregation, and what the terminal runs `later`.
+///
+/// # Errors
+/// `CP-E401` with the limit the most demanding stage needs, and the errors of reading the
+/// layers' tile positions.
+fn check_stages(
+    plan: &Plan,
+    origin: &Aggregate,
+    first: &Arc<Plan>,
+    later: Option<(&Output, u64)>,
+    threads: NonZeroUsize,
+    limit: MemoryLimit,
+) -> Result<(), CytoplexError> {
+    let mut checks = Vec::new();
+    let mut densest = 100;
+    // An input that is aggregated too is staged, and checked, on its own.
+    if first.root().aggregated().is_none() {
+        let sink = first.sink(materialize::zarr(Path::new("input.cpx")))?;
+        let input = Output::members(&sink, origin.reads())?;
+        densest = terminal::densest_block_percent(&optimize(
+            std::slice::from_ref(&input),
+            OptimizeOptions::ALL,
+        ))?;
+        checks.push(terminal::check_run(&input, threads, limit, 0, densest));
+    }
+    // Without a bound, what no number of groups can do without.
+    let groups = plan.known_groups();
+    checks.push(
+        origin
+            .blocks_within(first.schema(), groups.unwrap_or(0), densest, limit)
+            .map(|_| ()),
+    );
+    if let (Some(_), Some((output, result))) = (groups, later) {
+        // The aggregated store does not exist yet: its blocks are taken as even.
+        checks.push(terminal::check_run(output, threads, limit, result, 100));
+    }
+    let mut refused = None;
+    let mut most = 0;
+    for error in checks.into_iter().filter_map(Result::err) {
+        match error {
+            CytoplexError::MemoryLimit { required_bytes, .. } if required_bytes > most => {
+                most = required_bytes;
+                refused = Some(error);
+            }
+            CytoplexError::MemoryLimit { .. } => {}
+            other => return Err(other),
+        }
+    }
+    refused.map_or(Ok(()), Err)
 }

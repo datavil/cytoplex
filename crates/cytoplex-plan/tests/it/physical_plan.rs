@@ -476,8 +476,8 @@ fn a_memory_limit_below_the_held_input_streams() {
     );
     assert!(!streamed.executions()[pca_node].holds_input());
     let (held_peak, streamed_peak) = (
-        held.estimate().peak_memory(),
-        streamed.estimate().peak_memory(),
+        held.estimate().process_memory(),
+        streamed.estimate().process_memory(),
     );
     assert!(held_peak > streamed_peak);
     let limit = |bytes: u64| MemoryLimit::new(NonZeroU64::new(bytes).unwrap());
@@ -486,6 +486,7 @@ fn a_memory_limit_below_the_held_input_streams() {
         optimized.clone(),
         PhysicalOptions::default(),
         limit(held_peak),
+        0,
     )
     .unwrap();
     assert!(fitted.executions()[pca_node].holds_input());
@@ -501,7 +502,7 @@ fn a_memory_limit_below_the_held_input_streams() {
         },
     )
     .estimate()
-    .peak_memory();
+    .process_memory();
     assert!(
         streamed_peak < smallest_held,
         "{streamed_peak} {smallest_held}"
@@ -511,13 +512,15 @@ fn a_memory_limit_below_the_held_input_streams() {
         optimized.clone(),
         PhysicalOptions::default(),
         limit(below),
+        0,
     )
     .unwrap();
     assert!(!fitted.executions()[pca_node].holds_input());
     assert!(!fitted.options().hold_inputs);
     assert_eq!(fitted.estimate().passes(), 1 + PCA_MAX_POWER_ITERATIONS + 1);
     // Too small for either: CP-E401 with the smallest peak of both searches.
-    let error = PhysicalPlan::within_memory_limit(optimized, PhysicalOptions::default(), limit(1))
-        .unwrap_err();
+    let error =
+        PhysicalPlan::within_memory_limit(optimized, PhysicalOptions::default(), limit(1), 0)
+            .unwrap_err();
     assert_eq!(error.code(), "CP-E401");
 }

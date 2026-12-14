@@ -32,10 +32,13 @@ use std::sync::Arc;
 
 use cytoplex_core::{Axis, ColumnDtype, LayerDtype};
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::{Aggregate, AggregateHow, GROUP_SIZE_COLUMN};
+use cytoplex_plan::{
+    AGGREGATE_BLOCKS_IN_FLIGHT, Aggregate, AggregateHow, GROUP_SIZE_COLUMN, MemoryLimit,
+};
 use cytoplex_store::{
-    AxisSelection, CellBlock, CellValues, Embedding, FloatValues, LayerReader, LayerSpec,
-    LayerWriteOptions, StoreWriter, TableAxis, TileGrid, ValueDtype, read_embedding, read_table,
+    AtlasSource, AxisSelection, CellBlock, CellValues, Embedding, FloatValues, LayerReader,
+    LayerSpec, LayerWriteOptions, StoreWriter, TableAxis, TileGrid, ValueDtype, read_embedding,
+    read_table,
 };
 use polars::prelude::{Column, DataFrame, DataType, IdxCa, IdxSize, IntoColumn, NamedFrom, Series};
 use zarrs::filesystem::FilesystemStore;
@@ -223,9 +226,11 @@ impl Groups {
 /// Aggregate the store at `source` as `aggregate` says (its column `by`, layer, `how`
 /// and centroids) into a new store at `target`; the number of groups written. Reads
 /// the layer's tiles on `options.threads` threads; checks `options.control` for a
-/// cancel once per cell block. The result does not depend on the threads (R11).
+/// cancel once per cell block. The result does not depend on the threads (R11), nor on
+/// `limit`: with one, fewer cell blocks are read at once if that is what fits.
 ///
 /// # Errors
+/// - `CP-E401` if summing the groups found does not fit `limit`, before the layer is read.
 /// - `CP-E128` for a group named `''`, a `uint32` sum beyond its range, or centroids
 ///   that differ between two cells of a group.
 /// - `CP-E503` if the run is cancelled.
@@ -237,6 +242,7 @@ pub fn aggregate_store(
     target: &Path,
     aggregate: &Aggregate,
     options: &ExecuteOptions,
+    limit: Option<MemoryLimit>,
 ) -> Result<u64, CytoplexError> {
     let store = source.display().to_string();
     let schema = cytoplex_store::open_atlas_schema(source)?;
@@ -260,6 +266,18 @@ pub fn aggregate_store(
         })?;
     let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling)?;
     let reader = LayerReader::open(storage, &store, aggregate.layer(), grid)?;
+    let in_flight = match limit {
+        None => AGGREGATE_BLOCKS_IN_FLIGHT,
+        Some(limit) => {
+            let densest = AtlasSource::new(source.to_path_buf(), None)
+                .densest_block_percent(aggregate.layer(), grid)?;
+            aggregate.blocks_within(&schema, groups.len() as u64, densest, limit)?
+        }
+    };
+    let in_flight = usize::try_from(in_flight)
+        .ok()
+        .and_then(NonZeroUsize::new)
+        .unwrap_or(NonZeroUsize::MIN);
     let layer_dtype = schema
         .layers
         .iter()
@@ -269,11 +287,7 @@ pub fn aggregate_store(
     let control = &options.control;
     let sums = pool.install(|| {
         let mut sums = GroupSums::new(groups.len(), n_genes);
-        let blocks = reader.cell_blocks(
-            &AxisSelection::All,
-            &AxisSelection::All,
-            NonZeroUsize::MIN.saturating_add(1),
-        )?;
+        let blocks = reader.cell_blocks(&AxisSelection::All, &AxisSelection::All, in_flight)?;
         for block in blocks {
             control.check()?;
             let block = block?;

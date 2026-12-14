@@ -121,7 +121,7 @@ wrote with zstd (`CP-E110`): save it with `compression="gzip"` or `"lzf"`.
 | AnnData / scanpy | cytoplex | Notes |
 | --- | --- | --- |
 | `sc.settings.n_jobs = 8` | `atlas.collect(threads=8)` | Every terminal takes `threads=`, `memory_limit=` and `progress=`; results do not depend on the thread count (R11). |
-| no counterpart | `atlas.collect(memory_limit="4GB")` | Runs the plan within a memory limit, or fails before it starts (`CP-E4xx`). |
+| no counterpart | `atlas.collect(memory_limit="4GB")` | The run adds at most this much to the process's memory, or fails before it reads the matrix (`CP-E401`). See [Memory limits](guide/getting-started.md#memory-limits). |
 | `rsc.get.anndata_to_GPU(adata)` (rapids-singlecell) | `atlas.on(device="auto")` | Places the following steps on a device; `explain()` shows where each runs. |
 | no counterpart | `atlas.explain()`, `atlas.estimate()` | Show the plan, and its cost and peak memory, without reading the matrix. |
 

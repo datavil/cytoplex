@@ -68,6 +68,7 @@ pub fn lazy_frame<'py>(
                 "rank_genes_groups",
                 &plan,
                 None,
+                None,
                 Some(&threads_argument),
                 None,
             )?;

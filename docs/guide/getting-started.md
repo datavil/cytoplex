@@ -48,7 +48,7 @@ hvg = (
 )
 print(hvg.explain())  # the logical and optimized plans; nothing is read yet
 print(hvg.estimate())  # bytes read, peak memory and passes, before running
-hvg.sink_zarr("pbmc3k_hvg.cpx", memory_limit="1GB")  # runs the plan
+hvg.sink_zarr("pbmc3k_hvg.cpx", memory_limit="4GB")  # runs the plan
 
 result = cp.scan("pbmc3k_hvg.cpx").with_default_layer("log1p")
 markers = (
@@ -70,3 +70,31 @@ the same plan: `cytoplex.cell_col` and `cytoplex.gene_col` (as Polars' `pl.col`)
 `cell_column` and `gene_column`, `Atlas.hvg` for `highly_variable_genes` and
 `Atlas.agg` (as Polars' `agg`) for `aggregate`.
 `explain()`, plan JSON and error messages always show the full name.
+
+## Memory limits
+
+`memory_limit=` (`"4GB"`, `"16GiB"` or a number of bytes) is the most memory one call may
+add to your process: the process's peak resident memory while the call runs, minus what it
+held when the call began. What is counted:
+
+- **Counted:** everything the run needs, the files it writes, and the result it hands back
+  (`to_anndata()`, `to_scipy()`, `pull()`, ...).
+- **Not counted:** Python and other libraries, your own data, memory an earlier call left
+  behind, and a module the call has to import first (anndata, for `to_anndata()`).
+
+A smaller limit means smaller blocks and a slower run, never another result. A call that
+cannot fit raises `CP-E401` before it reads the matrix, and says how much it needs. Two things
+cannot shrink: what a step holds whole (an embedding, a graph, PCA's working matrices), and
+the group of cells a store writes at a time (4,096 cells of every layer). After a filter on
+data, such as `total_counts > 500` or `highly_variable`, how many cells or genes are left is
+only known once it has run, so what follows is counted as if it kept them all: `pca()` after
+such a filter can ask for several times what it ends up using.
+
+`aggregate()` runs in two parts, its input first and the steps after it second, and the limit
+holds for both. When cytoplex knows how many groups there can be (a categorical column, or
+`metacells`), both parts are checked before anything runs. When only the run can count them
+(an integer column, or labels such as `leiden` computes), `CP-E401` for the second part can
+come after the first has run.
+
+`estimate()` gives `peak_memory`, what `collect()` and `sink_zarr()` add without a limit, and
+`result_memory`, what `to_anndata()` needs to return the output.

@@ -29,7 +29,8 @@
 //! Explain (task 4.7): [`Explain`] ([`Plan::explanation`], [`Plan::explain`], [`Plan::explain_json`]) shows
 //! the logical and optimized trees with resolved names, as text or JSON. The memory
 //! limit (task 5.5): [`MemoryLimit`] and [`PhysicalPlan::within_memory_limit`] shrink
-//! the streamed blocks until the estimate fits, or give `CP-E401`. The one-line summary
+//! the streamed blocks until what the run adds to the process fits beside what the
+//! terminal returns ([`Returned`]), or give `CP-E401`. The one-line summary
 //! (task 7.7): [`Plan::summary`], node count, sizes and layers for `repr()`.
 //! Peek (task 8.3): [`Plan::peek_output`], the cell table as an output that the store's
 //! tables alone answer (`CP-E219` when it needs a layer, an embedding or a graph).
@@ -41,6 +42,7 @@ mod cluster;
 mod cross_cell;
 mod device_placement;
 mod estimate;
+mod estimate_aggregate;
 mod estimate_tables;
 mod explain;
 mod filter;
@@ -66,6 +68,7 @@ mod plan;
 mod plan_json;
 mod plan_schema;
 mod plan_validate;
+mod result_memory;
 mod scan;
 mod scrublet;
 mod select_genes;
@@ -84,9 +87,11 @@ pub use cross_cell::{CrossCell, CrossCellOp, HvgFlavor, hvg_columns, loadings_na
 pub use cytoplex_gpu::{Device, Devices, WgpuBackend};
 pub use device_placement::{BlockMoves, DEVICE_NAMES, DeviceRequest, Placement, place};
 pub use estimate::{
-    ASSUMED_NNZ_CHUNK_SIZE, ASSUMED_NNZ_SHARD_SIZE, CostEstimate, HELD_BLOCK_BYTES,
-    PCA_OVERSAMPLES, SCRUBLET_ASSUMED_GENES,
+    ASSUMED_NNZ_CHUNK_SIZE, ASSUMED_NNZ_SHARD_SIZE, BLOCK_OVERHEAD_PERCENT, CostEstimate,
+    H5AD_CHUNK_BYTES, HDF5_LIBRARY_BYTES, HELD_BLOCK_BYTES, PCA_OVERSAMPLES,
+    RESIDENT_OVERHEAD_PERCENT, RUN_OVERHEAD_BYTES, SCRUBLET_ASSUMED_GENES, WRITER_OVERHEAD_PERCENT,
 };
+pub use estimate_aggregate::AGGREGATE_BLOCKS_IN_FLIGHT;
 pub use estimate_tables::{ASSUMED_CATEGORY_BYTES, ASSUMED_STRING_BYTES};
 pub use explain::{DeviceEntry, Explain, LogicalEntry, OptimizedEntry, OutputEntry};
 pub use filter::{Filter, Predicate};
@@ -109,6 +114,7 @@ pub use plan::{Plan, PlanNodes};
 pub use plan_json::{PLAN_JSON_FORMAT, PLAN_JSON_VERSION};
 pub use plan_schema::{PlanSchema, SparseMember};
 pub use plan_validate::{PLAN_JSON_SCHEMA, PlanDiagnostic, validate_plan_json};
+pub use result_memory::Returned;
 pub use scan::Scan;
 pub use scrublet::Scrublet;
 pub use select_genes::SelectGenes;

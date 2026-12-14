@@ -21,7 +21,7 @@ use crate::layer_open::{LAYER_KIND, open_layer, read_all, read_all_indices};
 use crate::names::{find_case_insensitive, validate_member_name};
 use crate::store_version::check_format_version;
 use crate::tile_decode::decode_cell_block;
-use crate::tile_encode::{TiledEntries, encode_cell_block};
+use crate::tile_encode::{RowSlice, TiledEntries, encode_cell_block};
 use crate::tiling::{TileGrid, Tiling};
 use crate::value::LayerValue;
 use crate::write_options::LayerWriteOptions;
@@ -86,7 +86,22 @@ pub fn write_layer<T: LayerValue>(
     let indptr = arrays.indptr()?;
     let mut entries = TiledEntries::new();
     for block in 0..grid.n_cell_blocks() {
-        let shard = encode_cell_block(matrix, &grid, block, &mut entries);
+        let first = (block * grid.cell_block_size()) as usize;
+        let rows = RowSlice {
+            indptr: &matrix.indptr[first..=first + grid.rows(block) as usize],
+            indices: &matrix.indices,
+            data: &matrix.data,
+        };
+        let TiledEntries {
+            tile_offsets,
+            indices,
+            data,
+        } = &mut entries;
+        let shard = encode_cell_block(&[rows], &grid, tile_offsets, |index, value| {
+            indices.push(index);
+            data.push(value);
+            Ok(())
+        })?;
         if grid.n_gene_blocks() > 0 {
             store_chunk(&indptr, &[block, 0, 0], &shard)?;
         }

@@ -22,8 +22,8 @@
 //! [`run_with`] hands the stream to a caller's function instead of draining it (the
 //! feature-access terminals of task 7.4 keep the rows they read).
 //! Does not: convert the data (the terminals are 7.2/7.3/7.4: each drains its stream
-//! through [`run_plan`] or [`run_with`]), or apply a memory limit (5.5's `fit_memory_limit`
-//! is for 7.2's `collect(memory_limit=...)`).
+//! through [`run_plan`] or [`run_with`]), or apply a memory limit (`terminal.rs` fits the
+//! physical plan to it).
 
 use std::ffi::CString;
 use std::num::NonZeroUsize;

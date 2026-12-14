@@ -43,8 +43,27 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   `estimate()` counts that limit, so a small `memory_limit` that fitted before can now be
   refused, or make the plan stream its input. (#1)
 
+- `memory_limit` now bounds what a call adds to the process's memory: its peak resident
+  memory during the call minus what the process held when the call began. Before, it covered
+  only part of a run, and a call could take several times the limit. The result a call
+  returns (`to_anndata()`, `to_scipy()`, `pull()`, ...) and the files it writes are counted
+  too, so a limit that was accepted before can now be refused with `CP-E401`, before the
+  matrix is read; the error says what the call needs. See
+  [Memory limits](docs/guide/getting-started.md#memory-limits). (#2)
+- `estimate()`: `peak_memory` is what `collect()` and `sink_zarr()` add to the process, the
+  store writer and the memory allocator's share included, so it is higher than before. The
+  new key `result_memory` is the most `to_anndata()` takes to return the output. (#2)
+
 ### Fixed
 
+- A run with a `memory_limit` stays within it, whatever the terminal, the number of threads
+  and how unevenly the store is filled, embeddings and graphs included. (#2)
+- `aggregate()` keeps to the `memory_limit` too, and checks the steps after it before anything
+  runs when the number of groups has a known bound. `explain()` and `estimate()` now take that
+  bound from a categorical column's categories. (#2)
+- Writing a store takes less memory: the writer holds the entries of one group of 4,096 cells
+  and one shard per layer, not several copies of them. The files are the same, byte for
+  byte. (#2)
 - A store written after `aggregate()` records the whole plan that made it, from the store
   or file you scanned, so `provenance()` gives a plan that runs, and identical runs write
   the same `provenance.json`. Before, it recorded only the steps after the aggregate, over

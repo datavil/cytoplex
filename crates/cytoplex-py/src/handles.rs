@@ -21,7 +21,7 @@ use cytoplex_core::{
     LayerSchema, ModalitySchema, TableSchema,
 };
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::{Estimate, Member, Plan};
+use cytoplex_plan::{Estimate, Member, Plan, Returned};
 use cytoplex_store::{CsrMatrix, FloatValues, TableAxis};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
@@ -35,7 +35,7 @@ use crate::materialize::{Materialized, materialize};
 type Collected = Option<Arc<tempfile::TempDir>>;
 
 /// The store holding the members `reads` of `plan`'s output (task 5.19), for the
-/// terminal `method`, with the shared run arguments.
+/// terminal `method`, with the shared run arguments and what it returns.
 #[allow(clippy::too_many_arguments)]
 fn run(
     py: Python<'_>,
@@ -46,6 +46,7 @@ fn run(
     memory_limit: Option<&Bound<'_, PyAny>>,
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
+    returned: &Returned,
 ) -> PyResult<Materialized> {
     materialize(
         py,
@@ -56,6 +57,7 @@ fn run(
         memory_limit,
         threads,
         progress,
+        returned.memory(plan),
     )
 }
 
@@ -263,6 +265,7 @@ impl PyTable {
             memory_limit,
             threads,
             progress,
+            &Returned::Table(self.handle.axis()),
         )?;
         let axis = match self.handle.axis() {
             Axis::Cells => TableAxis::Cells,
@@ -343,8 +346,9 @@ impl PyTable {
     /// Parameters
     /// ----------
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it;
-    ///     the result is held in memory besides.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or genes a filter
+    ///     on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -395,8 +399,9 @@ impl PyTable {
     /// Parameters
     /// ----------
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it;
-    ///     the result is held in memory besides.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or genes a filter
+    ///     on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -507,6 +512,10 @@ impl PyMatrix {
             memory_limit,
             threads,
             progress,
+            &match max_bytes {
+                Some(_) => Returned::Dense(self.handle.schema().name.clone()),
+                None => Returned::Member(Member::Layer(self.handle.schema().name.clone())),
+            },
         )?;
         let name = self.handle.schema().name.as_str();
         let dtype = self.handle.schema().dtype;
@@ -638,8 +647,9 @@ impl PyMatrix {
     /// Parameters
     /// ----------
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it;
-    ///     the result is held in memory besides.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or genes a filter
+    ///     on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -700,8 +710,9 @@ impl PyMatrix {
     ///     default, so densifying is always a stated choice. ``estimate()["dense_bytes"]``
     ///     gives the size without reading the matrix.
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it;
-    ///     the result is held in memory besides.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or genes a filter
+    ///     on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -776,8 +787,9 @@ impl PyMatrix {
     /// max_bytes : int
     ///     The largest array, in bytes, the caller accepts, as ``to_dense`` takes it.
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it;
-    ///     the result is held in memory besides.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or genes a filter
+    ///     on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -900,6 +912,7 @@ impl PyEmbedding {
             memory_limit,
             threads,
             progress,
+            &Returned::Member(Member::Embedding(self.handle.schema().name.clone())),
         )?;
         let name = self.handle.schema().name.as_str();
         let embedding = py
@@ -976,8 +989,9 @@ impl PyEmbedding {
     /// Parameters
     /// ----------
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it;
-    ///     the result is held in memory besides.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or genes a filter
+    ///     on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -1034,8 +1048,9 @@ impl PyEmbedding {
     ///     A device PyTorch accepts, such as ``"cpu"``, ``"cuda"``, ``"cuda:1"`` or
     ///     ``"mps"``. Required (R7: the device is always an argument).
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it;
-    ///     the result is held in memory besides.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or genes a filter
+    ///     on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -1232,6 +1247,7 @@ impl PyGraph {
             memory_limit,
             threads,
             progress,
+            &Returned::Member(Member::Graph(self.handle.schema().name.clone())),
         )?;
         let name = self.handle.schema().name.as_str();
         py.detach(|| cytoplex_store::read_graph(store.source.path(), name))
@@ -1297,8 +1313,9 @@ impl PyGraph {
     /// Parameters
     /// ----------
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it;
-    ///     the result is held in memory besides.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or genes a filter
+    ///     on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -1375,8 +1392,9 @@ impl PyGraph {
     /// Parameters
     /// ----------
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it;
-    ///     the result is held in memory besides.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or genes a filter
+    ///     on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).

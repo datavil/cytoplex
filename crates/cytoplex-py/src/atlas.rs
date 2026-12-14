@@ -2195,9 +2195,12 @@ impl Atlas {
     /// Parameters
     /// ----------
     /// memory_limit : str or int or None, default=None
-    ///     The most memory the run may use, such as ``"4GB"``, ``"512MiB"`` or a number
-    ///     of bytes: blocks shrink to fit, and a plan that cannot fit raises before
-    ///     anything is read. ``None`` runs with the default blocks.
+    ///     The most memory this call may add to the process, such as ``"4GB"``,
+    ///     ``"512MiB"`` or a number of bytes: the process's peak resident memory while the
+    ///     call runs, minus what it held when the call began. Python, other libraries and
+    ///     your own data are not counted. Blocks shrink to fit, and a plan that cannot fit
+    ///     raises before any matrix entry is read, naming the limit it needs. ``None``
+    ///     runs with the default blocks.
     /// threads : int or None, default=None
     ///     Threads that read and compute blocks, one cell block in flight per
     ///     thread (smaller blocks on more than 2, task 5.14); ``None`` for one per CPU core.
@@ -2299,9 +2302,12 @@ impl Atlas {
     ///     Replace a cytoplex store already at ``path``, once the new one is complete.
     ///     Anything else at ``path`` is never replaced, nor the store the plan reads.
     /// memory_limit : str or int or None, default=None
-    ///     The most memory the run may use, such as ``"4GB"``, ``"512MiB"`` or a number
-    ///     of bytes: blocks shrink to fit, and a plan that cannot fit raises before
-    ///     anything is read. ``None`` runs with the default blocks.
+    ///     The most memory this call may add to the process, such as ``"4GB"``,
+    ///     ``"512MiB"`` or a number of bytes: the process's peak resident memory while the
+    ///     call runs, minus what it held when the call began. Python, other libraries and
+    ///     your own data are not counted. Blocks shrink to fit, and a plan that cannot fit
+    ///     raises before any matrix entry is read, naming the limit it needs. ``None``
+    ///     runs with the default blocks.
     /// threads : int or None, default=None
     ///     Threads that read and compute blocks, one cell block in flight per
     ///     thread (smaller blocks on more than 2, task 5.14); ``None`` for one per CPU core.
@@ -2388,9 +2394,12 @@ impl Atlas {
     ///     Replace a file already at ``path``, once the new one is complete. A
     ///     directory is never replaced.
     /// memory_limit : str or int or None, default=None
-    ///     The most memory the run may use, such as ``"4GB"``, ``"512MiB"`` or a number
-    ///     of bytes: blocks shrink to fit, and a plan that cannot fit raises before
-    ///     anything is read. ``None`` runs with the default blocks.
+    ///     The most memory this call may add to the process, such as ``"4GB"``,
+    ///     ``"512MiB"`` or a number of bytes: the process's peak resident memory while the
+    ///     call runs, minus what it held when the call began. Python, other libraries and
+    ///     your own data are not counted. Blocks shrink to fit, and a plan that cannot fit
+    ///     raises before any matrix entry is read, naming the limit it needs. ``None``
+    ///     runs with the default blocks.
     /// threads : int or None, default=None
     ///     Threads that read and compute blocks, one cell block in flight per
     ///     thread (smaller blocks on more than 2, task 5.14); ``None`` for one per CPU core.
@@ -2482,10 +2491,14 @@ impl Atlas {
     ///     on later occurrences, skipping one a gene already has) and a gene with no value keeps its gene ID; the gene IDs move
     ///     to the ``var`` column ``gene_id``. ``None`` keeps the gene IDs.
     /// memory_limit : str or int or None, default=None
-    ///     The most memory the run may use, such as ``"4GB"``, ``"512MiB"`` or a number
-    ///     of bytes: blocks shrink to fit, and a plan that cannot fit raises before
-    ///     anything is read. ``None`` runs with the default blocks. The returned
-    ///     ``AnnData`` itself is held in memory whole.
+    ///     The most memory this call may add to the process, such as ``"4GB"``,
+    ///     ``"512MiB"`` or a number of bytes: the process's peak resident memory while the
+    ///     call runs, minus what it held when the call began. Python, other libraries and
+    ///     your own data are not counted. Blocks shrink to fit, and a plan that cannot fit
+    ///     raises before any matrix entry is read, naming the limit it needs. ``None``
+    ///     runs with the default blocks. The returned
+    ///     ``AnnData`` counts too, whole; a module the call imports (anndata, the first
+    ///     time) does not.
     /// threads : int or None, default=None
     ///     Threads that read and compute blocks, one cell block in flight per
     ///     thread (smaller blocks on more than 2, task 5.14); ``None`` for one per CPU core.
@@ -2719,8 +2732,9 @@ impl Atlas {
     ///     ``gene_expression("CD3E", by="symbol")`` or use ``pull_genes(..., by="symbol")``.
     ///     A ``GeneExpr`` gives one value per gene instead of per cell.
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it; the
-    ///     result is held in memory besides.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or genes a filter
+    ///     on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does not
     ///     depend on it (R11).
@@ -2805,8 +2819,9 @@ impl Atlas {
     /// *features : str
     ///     Feature names, as ``pull`` takes them; each column is named as written.
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it; the
-    ///     result is held in memory besides.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or genes a filter
+    ///     on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does not
     ///     depend on it (R11).
@@ -2910,8 +2925,9 @@ impl Atlas {
     ///     Whether ``genes`` holds gene IDs or symbols. A symbol must name exactly one
     ///     gene (``CP-E204`` lists the genes otherwise).
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it; the
-    ///     result is held in memory besides.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or genes a filter
+    ///     on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does not
     ///     depend on it (R11).
@@ -3137,7 +3153,7 @@ impl Atlas {
     /// Parameters
     /// ----------
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes it.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core.
     /// progress : callable or None, default=None
@@ -3155,6 +3171,8 @@ impl Atlas {
     /// PlanError
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     ///     accepted.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
     /// CorruptStoreError
     ///     ``CP-E127``: the store changed since it was scanned.
     ///
@@ -3190,7 +3208,7 @@ impl Atlas {
     /// Parameters
     /// ----------
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes it.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core.
     /// progress : callable or None, default=None
@@ -3208,6 +3226,8 @@ impl Atlas {
     /// PlanError
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     ///     accepted.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
     ///
     /// Examples
     /// --------
@@ -3241,7 +3261,7 @@ impl Atlas {
     /// Parameters
     /// ----------
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes it.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core.
     /// progress : callable or None, default=None
@@ -3258,6 +3278,8 @@ impl Atlas {
     /// PlanError
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     ///     accepted.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
     ///
     /// Examples
     /// --------
@@ -3295,7 +3317,7 @@ impl Atlas {
     /// Parameters
     /// ----------
     /// memory_limit : str or int or None, default=None
-    ///     The most memory running the plan may use, as ``Atlas.collect`` takes it.
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes it.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core.
     /// progress : callable or None, default=None
@@ -3312,6 +3334,8 @@ impl Atlas {
     /// PlanError
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     ///     accepted.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
     ///
     /// Examples
     /// --------
@@ -3567,10 +3591,16 @@ impl Atlas {
     /// components have settled, which only the run can tell), in ``passes``,
     /// ``bytes_read`` and ``peak_memory``. ``bytes_read`` is the decoded size of the matrix tiles those
     /// passes read (fewer bytes are on disk, compressed; the cell and gene tables are
-    /// not counted). ``peak_memory`` is the most memory the plan holds at once: the
-    /// blocks in flight in every streamed step (sized for blocks of mean density) plus
-    /// statistics and in-memory results; the store reader's part is within 25% of
-    /// what it allocates on the test fixtures. A step with several statistics passes
+    /// not counted). ``peak_memory`` is the most ``collect()`` or ``sink_zarr()`` adds to
+    /// the process's memory, what a ``memory_limit`` bounds: the blocks in flight in every
+    /// streamed step, statistics and in-memory results, what the store writer gathers, and
+    /// what the memory allocator keeps on top. With a limit of at least this those two run
+    /// as without one; with less they work in smaller blocks, and refuse (``CP-E401``)
+    /// when that is not enough. The estimate takes every block to be as full as the mean;
+    /// a limit is checked against the store's fullest block, so where the first cells hold
+    /// many more entries than the others it can ask for more than this. A terminal that
+    /// returns data needs room for it too: ``result_memory`` is the most ``to_anndata()``
+    /// takes to return the whole output. A step with several statistics passes
     /// (``pca``, ``highly_variable_genes`` with ``seurat_v3``) holds its input in
     /// memory and reads it from the store once (task 5.12; ``explain()`` says ``input
     /// held``): ``held_memory`` is what those inputs hold (part of ``peak_memory``) and
@@ -3590,16 +3620,16 @@ impl Atlas {
     /// Returns
     /// -------
     /// CostEstimate
-    ///     A new dict with ``passes``, ``bytes_read``, ``peak_memory`` and
-    ///     ``held_memory`` (bytes, as ``int``), ``passes_saved`` and ``device`` (the
+    ///     A new dict with ``passes``, ``bytes_read``, ``peak_memory``, ``held_memory``
+    ///     and ``result_memory`` (bytes, as ``int``), ``passes_saved`` and ``device`` (the
     ///     device ``on`` asks for, ``"cpu"`` without one; ``explain()`` shows each
     ///     step's). The memory is the CPU executor's on every device.
     ///
     /// Examples
     /// --------
     /// >>> scan(store).estimate()  # doctest: +NORMALIZE_WHITESPACE
-    /// {'passes': 1, 'bytes_read': 16428, 'peak_memory': 1048592, 'held_memory': 0,
-    ///  'passes_saved': 0, 'device': 'cpu'}
+    /// {'passes': 1, 'bytes_read': 16428, 'peak_memory': 29006624, 'held_memory': 0,
+    ///  'result_memory': 10001740, 'passes_saved': 0, 'device': 'cpu'}
     #[pyo3(signature = (*, threads = None))]
     #[gen_stub(override_return_type(type_repr = "CostEstimate", imports = ()))]
     fn estimate<'py>(
@@ -3610,12 +3640,21 @@ impl Atlas {
         let options = shown_options(py, "estimate", &self.plan, threads)?;
         // An aggregated atlas: its input's run, then this plan at its cell bound
         // (task 6.19).
-        let estimate = self.plan.staged_estimate(options);
+        // As `collect()` runs it: into a store (issue #2). The path is never used.
+        let sunk = self
+            .plan
+            .sink(crate::materialize::zarr(std::path::Path::new("estimate")))
+            .map_err(|error| to_py_err(py, &error))?;
+        let estimate = sunk.staged_estimate(options);
         let dict = PyDict::new(py);
         dict.set_item("passes", estimate.passes())?;
         dict.set_item("bytes_read", estimate.bytes_read())?;
-        dict.set_item("peak_memory", estimate.peak_memory())?;
+        dict.set_item("peak_memory", estimate.process_memory())?;
         dict.set_item("held_memory", estimate.held_memory())?;
+        dict.set_item(
+            "result_memory",
+            cytoplex_plan::Returned::AnnData.memory(&self.plan),
+        )?;
         dict.set_item("passes_saved", estimate.passes_saved())?;
         dict.set_item("device", estimate.device().name())?;
         Ok(dict)
@@ -3679,6 +3718,7 @@ impl Atlas {
             None,
             threads,
             progress.as_ref(),
+            0,
         )?;
         run_plan(py, &run.physical, run.threads, progress.as_ref(), false)
     }

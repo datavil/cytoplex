@@ -32,7 +32,8 @@
 //! block (the store's `C`, or fewer when the plan splits blocks under a memory limit,
 //! 5.5); the stream has `cell blocks x ceil(min(C, n_cells) / B)` blocks and reads
 //! `window = min(blocks_in_flight, blocks)` at once. With `e` the mean entries of a
-//! block (`nnz x rows / n_cells`), a block in flight holds the larger of reading the
+//! block (`nnz x rows / n_cells`; the densest block's under a memory limit,
+//! [`crate::PhysicalOptions::densest_block_percent`]), a block in flight holds the larger of reading the
 //! scan's tiles (the scan's row below) and, once they are joined, its largest step:
 //! the layers it carries into a streamed node plus those the node writes (the rows
 //! below the scan's), not both: the executor reads a window, then maps it. A block
@@ -70,8 +71,12 @@
 //! | --- | --- |
 //! | scan, per layer read (reading) | the larger of reading its tiles (`tiles` + `gene blocks x 2 x K x 4`: zarrs decodes whole inner chunks of `K` entries, [`ASSUMED_NNZ_CHUNK_SIZE`], of `indices` and `data`, every tile of a block at once at most) and joining them (`tiles` + `rows x 12 + 8` + the joined `indices` and `data`, which grow by doubling to `capacity(e)`, the last one twice while it moves: `capacity(e) x (4 + 1.5 x value bytes)`), with `tiles = gene blocks x (C + 1) x 4 + e x (4 + value bytes)` |
 //! | a node writing layers in its pass (`normalize_total`, `log1p`, a fused pass, `scale`) | per layer written: `e x 8 + (rows + 1) x 8` (`float32` values; `scale` with centring is dense: `e = rows x n_genes`) |
-//! | sink `zarr` | per layer, once: `S x (4 + value bytes)` ([`ASSUMED_NNZ_SHARD_SIZE`]) and one `indptr` shard, `gene blocks x (C + 1) x 4` |
-//! | sink `h5ad` | per layer: `e x 8` (positions widened for HDF5) |
+//! | sink `zarr` | per layer, once (issue #2): the rows of a store cell block it gathers (a tile holds all `C` rows, however small the stream's blocks), `nnz x min(C, n_cells) / n_cells x (4 + value bytes) + (C + 1) x 8`; the shard it fills, `S x (4 + value bytes)` ([`ASSUMED_NNZ_SHARD_SIZE`]); writing that shard, `min(S, nnz) x (6 + value bytes)` (its `uint16` indices, and its compressed chunks one by one and joined, at half their size); one `indptr` shard and its compressed copy, `2 x gene blocks x (C + 1) x 4`; and 8 bytes per tile |
+//! | sink `h5ad` | per layer: `e x 8`, and once the chunk each of its three arrays fills ([`H5AD_CHUNK_BYTES`] each); once per file [`HDF5_LIBRARY_BYTES`] and its copy of both tables' values; a `zarr` sink's too when the layer's positions may not fit `int32` (it then goes through a temporary store) |
+//!
+//! Both sinks, after the stream, hold the embeddings and graphs they write: each twice
+//! (as read, and the rows the output keeps) and the largest once more while it is decoded.
+//! A sink is priced at the members its output reads, which are those it writes (task 5.19).
 //!
 //! Opening a layer, before the stream starts, decodes one 65 536-value chunk of its
 //! `tile_offsets` and copies it (1 MiB for a moment); reading the cell and gene tables,
@@ -114,24 +119,35 @@
 //! blocks that decode term (every tile at once) is far above what few threads hold. The
 //! other rows are promises to the executor (5.x) and the algorithms (6.x), which must
 //! check their own row when they land.
-//! Does not: read `tile_offsets` (exact per-block `nnz`) or the tables (their string
-//! lengths are assumed), count threads' scratch, the allocator's own overhead or the
-//! output a terminal returns, or choose blocks for a memory limit (`memory_limit.rs`
-//! uses this estimate to do that).
+//! Does not: read `tile_offsets` or the tables (string lengths are assumed, and a block is
+//! priced at the mean number of entries unless
+//! [`crate::PhysicalOptions::densest_block_percent`] says how far the densest one is from
+//! it), know how entries are spread inside a store cell block, count the output a terminal returns (`result_memory.rs`), or choose blocks for a memory limit
+//! (`memory_limit.rs` uses this estimate to do that).
+//!
+//! **Memory of the process** ([`CostEstimate::process_memory`], issue #2). All of the
+//! above is heap the run asks for. The process's resident memory grows by more: the
+//! allocator keeps freed buffers, and threads, their stacks and their decoders take some.
+//! Buffers that come and go with the blocks cost [`BLOCK_OVERHEAD_PERCENT`] more, what a
+//! sink's writer gathers [`WRITER_OVERHEAD_PERCENT`] more, what is held to the end
+//! [`RESIDENT_OVERHEAD_PERCENT`] more, and every run [`RUN_OVERHEAD_BYTES`]. That sum is what a memory limit bounds.
 
 use std::collections::BTreeSet;
 use std::fmt;
 
-use cytoplex_core::{ColumnDtype, ExprNode, FloatDtype, LayerDtype, LayerSchema, Source};
+use cytoplex_core::{
+    AtlasSchema, Axis, ColumnDtype, EmbeddingSchema, ExprNode, FloatDtype, GraphSchema, LayerDtype,
+    LayerSchema, Source,
+};
 
 use crate::cross_cell::CrossCellOp;
 use crate::device_placement::DeviceRequest;
-use crate::estimate_tables::TableReads;
+use crate::estimate_tables::{TableReads, table_bytes};
 use crate::filter::Predicate;
 use crate::map_elementwise::ElementwiseOp;
-use crate::members::{Member, for_each_leaf};
+use crate::members::{Member, Members, for_each_leaf};
 use crate::node::{CellScope, LogicalNode};
-use crate::optimized_plan::{Operation, OptimizedNode};
+use crate::optimized_plan::{Operation, OptimizedNode, OptimizedOutput};
 use crate::physical_plan::{Blocks, PCA_MAX_POWER_ITERATIONS, PhysicalPlan};
 use crate::plan::Plan;
 use crate::plan_schema::{PlanSchema, SparseMember};
@@ -146,6 +162,33 @@ pub const ASSUMED_NNZ_CHUNK_SIZE: u64 = 1 << 16;
 /// Shard size `S` of `indices` and `data` the estimate assumes for a `zarr` sink: the
 /// store writer's default (`cytoplex_store::DEFAULT_NNZ_SHARD_SIZE`).
 pub const ASSUMED_NNZ_SHARD_SIZE: u64 = 1 << 20;
+
+/// Bytes of the HDF5 chunk an `.h5ad` sink fills for each array of a layer
+/// (`cytoplex_store::H5AD_CHUNK_ENTRIES` values of 4 bytes).
+pub const H5AD_CHUNK_BYTES: u64 = 4 << 18;
+
+/// What the HDF5 library holds while an `.h5ad` sink writes: its caches, and the copies of
+/// chunks and strings it allocates itself, outside the heap the fixtures measure. Found
+/// by the 5.5 check: 7 MB on a file of 1 chunk, 15 to 25 MB on files of 30 to 350.
+pub const HDF5_LIBRARY_BYTES: u64 = 16_000_000;
+
+/// Resident memory the allocator keeps beyond the buffers of the blocks in flight, in
+/// percent of them: freed buffers it caches and fragmentation. Measured in
+/// fresh processes (`crates/cytoplex-exec/tests/memory_limit.rs`,
+/// memory/memory_limit_counts_the_plan.md).
+pub const BLOCK_OVERHEAD_PERCENT: u64 = 100;
+
+/// The same for what a sink's writer gathers. At 50%, a bare `sink_zarr` of a
+/// store whose first cell block was three times as full as the mean went 3 to 14% over.
+pub const WRITER_OVERHEAD_PERCENT: u64 = 100;
+
+/// The same for what a run holds until it ends (statistics, held layers, tables): large
+/// buffers allocated once, which leave little behind.
+pub const RESIDENT_OVERHEAD_PERCENT: u64 = 15;
+
+/// Resident memory any run takes whatever its size: code paged in, thread stacks,
+/// decoder and encoder state.
+pub const RUN_OVERHEAD_BYTES: u64 = 10_000_000;
 
 /// Bytes a layer's reader holds for a moment while it opens: one decoded chunk of
 /// `tile_offsets` (format.md §4.4: 65 536 `uint64` values) and a copy of it. Opening
@@ -207,6 +250,7 @@ pub struct CostEstimate {
     passes_saved: u32,
     bytes_read: u64,
     block_memory: u64,
+    writer_memory: u64,
     resident_memory: u64,
     held_memory: u64,
     device: DeviceRequest,
@@ -235,10 +279,34 @@ impl CostEstimate {
         self.bytes_read
     }
 
-    /// Peak memory: [`CostEstimate::block_memory`] plus
-    /// [`CostEstimate::resident_memory`].
+    /// What the run adds to the process's resident memory at its peak, at most: the heap
+    /// of [`CostEstimate::peak_memory`] with what the allocator and the threads take
+    /// beyond it (the module doc). A memory limit bounds this, so a run is accepted at
+    /// any limit of at least this much.
+    pub fn process_memory(&self) -> u64 {
+        let with = |bytes: u64, percent: u64| {
+            (u128::from(bytes) * u128::from(100 + percent)).div_ceil(100)
+        };
+        saturate(
+            with(self.block_memory, BLOCK_OVERHEAD_PERCENT)
+                + with(self.writer_memory, WRITER_OVERHEAD_PERCENT)
+                + with(self.resident_memory, RESIDENT_OVERHEAD_PERCENT)
+                + u128::from(RUN_OVERHEAD_BYTES),
+        )
+    }
+
+    /// Peak heap memory: [`CostEstimate::block_memory`], [`CostEstimate::writer_memory`]
+    /// and [`CostEstimate::resident_memory`].
     pub fn peak_memory(&self) -> u64 {
-        self.block_memory.saturating_add(self.resident_memory)
+        self.block_memory
+            .saturating_add(self.writer_memory)
+            .saturating_add(self.resident_memory)
+    }
+
+    /// Bytes a sink's writer gathers before it writes them (issue #2), whatever the
+    /// stream's blocks: for a store, at least a cell block and a shard of each layer.
+    pub fn writer_memory(&self) -> u64 {
+        self.writer_memory
     }
 
     /// Bytes of the blocks in flight, in every streamed node at once (or, if more,
@@ -260,24 +328,39 @@ impl CostEstimate {
 }
 
 impl CostEstimate {
+    /// An estimate of memory alone: no passes, nothing read, on the CPU.
+    pub(crate) fn of_memory(blocks: u128, writer: u128, resident: u128) -> Self {
+        Self {
+            passes: 0,
+            passes_saved: 0,
+            bytes_read: 0,
+            block_memory: saturate(blocks),
+            writer_memory: saturate(writer),
+            resident_memory: saturate(resident),
+            held_memory: 0,
+            device: DeviceRequest::Cpu,
+        }
+    }
+
     /// The estimate of a run made of this one and then `later` (task 6.19: an
-    /// aggregate's input, then the plan above it): passes and bytes read add up, the
-    /// peak is the larger stage's (its blocks and resident bytes) plus `held` bytes the
-    /// first stage leaves for the second (the aggregated sums), held memory is the
-    /// larger, and the device is `later`'s.
-    pub fn then(self, later: Self, held: u64) -> Self {
-        let first_peak = self.peak_memory().saturating_add(held);
-        let (block_memory, resident_memory) = if first_peak > later.peak_memory() {
-            (self.block_memory, self.resident_memory.saturating_add(held))
+    /// aggregate's input, the aggregation, the plan above it): passes and bytes read add
+    /// up, the peak is the larger stage's (they pass only a store on disk on), held
+    /// memory is the larger, and the device is `later`'s.
+    #[must_use]
+    pub fn then(self, later: Self) -> Self {
+        // By what a limit bounds: the two sums weigh blocks and held bytes differently.
+        let larger = if self.process_memory() > later.process_memory() {
+            self
         } else {
-            (later.block_memory, later.resident_memory)
+            later
         };
         Self {
             passes: self.passes.saturating_add(later.passes),
             passes_saved: self.passes_saved.saturating_add(later.passes_saved),
             bytes_read: self.bytes_read.saturating_add(later.bytes_read),
-            block_memory,
-            resident_memory,
+            block_memory: larger.block_memory,
+            writer_memory: larger.writer_memory,
+            resident_memory: larger.resident_memory,
             held_memory: self.held_memory.max(later.held_memory),
             device: later.device,
         }
@@ -292,7 +375,7 @@ impl fmt::Display for CostEstimate {
             "passes={} bytes_read={} peak_memory={} device={}",
             self.passes,
             self.bytes_read,
-            self.peak_memory(),
+            self.process_memory(),
             self.device
         )
     }
@@ -323,7 +406,7 @@ impl PhysicalPlan {
         // whole block takes, and how many are read at once.
         let mut whole_reading = 0_u128;
         let mut read_window = 0_u128;
-        let mut once = 0_u128;
+        let mut writers = 0_u128;
         // The stream (task 5.2): its window, its blocks, and its block pool's entries
         // (one per scanned layer and per operator: a streamed node writing layers, a
         // cell step or a gene selection, each at most the largest layer block).
@@ -358,7 +441,8 @@ impl PhysicalPlan {
                 resident += node_resident(node, schema, input);
                 continue;
             };
-            let sizes = BlockSizes::new(schema, input, cell_block_size);
+            let density = self.options().densest_block_percent;
+            let sizes = BlockSizes::new(schema, input, cell_block_size).with_density(density);
             if execution.holds_input() {
                 held += held_input_bytes(node, input.unwrap_or(schema), &sizes);
             }
@@ -374,7 +458,8 @@ impl PhysicalPlan {
                         .scan_read_cells(store.tiling.cell_block_size)
                         .max(cell_block_size);
                     let cut = read_cells > cell_block_size;
-                    let read_sizes = BlockSizes::new(schema, input, read_cells);
+                    let read_sizes =
+                        BlockSizes::new(schema, input, read_cells).with_density(density);
                     if cut {
                         let window_cells =
                             in_flight.min(sizes.n_blocks.max(1)) * u128::from(cell_block_size);
@@ -424,8 +509,12 @@ impl PhysicalPlan {
                     if !written.is_empty() || is_cell_or_gene_step(node) {
                         pool_entries += 1;
                     }
-                    let (per_block, node_once) = written_block_bytes(node, schema, input, &sizes);
-                    once += node_once;
+                    let reads = self.optimized().outputs().iter();
+                    let reads = reads.filter(|output| output.node() == index);
+                    let reads: Vec<&Members> = reads.map(OptimizedOutput::reads).collect();
+                    let (per_block, writer) =
+                        written_block_bytes(node, schema, input, &sizes, &reads);
+                    writers += writer;
                     let output_block = |nnz: u64| sizes.entries(nnz) * 8 + (sizes.rows + 1) * 8;
                     if let Operation::Fused { maps, .. } = node.operation() {
                         // Map by map: a layer no later map reads and nothing after the
@@ -566,7 +655,6 @@ impl PhysicalPlan {
             let computing = later * joined_and_written + free(buffers);
             block = block.max(reading.max(computing + inflated(later)) + held);
         }
-        block += once;
 
         let (passes, passes_saved) = self.store_passes();
         let tables = TableReads::new(nodes);
@@ -575,6 +663,7 @@ impl PhysicalPlan {
             passes_saved,
             bytes_read: saturate(pass_bytes * u128::from(passes)),
             block_memory: saturate(block.max(opening).max(tables.reading)),
+            writer_memory: saturate(writers),
             resident_memory: saturate(resident + held + tables.held),
             held_memory: saturate(held),
             device: self.device_request(),
@@ -666,7 +755,8 @@ impl PhysicalPlan {
             };
             let schema = &schemas[index];
             let input = nodes[index].input().map(|input| &schemas[input]);
-            let sizes = BlockSizes::new(schema, input, block_cells);
+            let sizes = BlockSizes::new(schema, input, block_cells)
+                .with_density(self.options().densest_block_percent);
             for member in output.reads() {
                 if let Member::Layer(name) = member
                     && let Some(layer) = schema.layer(name)
@@ -846,7 +936,7 @@ fn scanned_layers<'a>(
 
 /// The block geometry of a streamed node, from its input's bounds (its own for a
 /// scan), the store's tiling and the cells per streamed block.
-struct BlockSizes {
+pub(crate) struct BlockSizes {
     /// Cells, an upper bound.
     n_cells: u128,
     /// The store's cell block size `C`.
@@ -860,13 +950,20 @@ struct BlockSizes {
     n_blocks: u128,
     /// Rows of a full block: `min(block_cells, n_cells)`.
     rows: u128,
+    /// Entries of the densest block, in percent of the mean
+    /// ([`crate::PhysicalOptions::densest_block_percent`]).
+    density: u128,
 }
 
 impl BlockSizes {
     /// `block_cells` is the execution's block size: the store's `C`, or fewer cells
     /// when the plan splits its blocks (task 5.5).
     fn new(schema: &PlanSchema, input: Option<&PlanSchema>, block_cells: u64) -> Self {
-        let sizes = input.unwrap_or(schema).atlas();
+        Self::of(input.unwrap_or(schema).atlas(), block_cells)
+    }
+
+    /// The blocks of a store of `sizes`, `block_cells` cells each.
+    pub(crate) fn of(sizes: &AtlasSchema, block_cells: u64) -> Self {
         let n_cells = u128::from(sizes.n_cells);
         let cell_block_size = u128::from(sizes.tiling.cell_block_size.max(1));
         let block_cells = u128::from(block_cells.max(1)).min(cell_block_size);
@@ -880,15 +977,39 @@ impl BlockSizes {
             n_cell_blocks,
             n_blocks: n_cell_blocks * cell_block_size.min(n_cells).div_ceil(block_cells),
             rows: block_cells.min(n_cells),
+            density: 100,
         }
     }
 
-    /// Mean entries of a full block of a matrix with `nnz` entries.
-    fn entries(&self, nnz: u64) -> u128 {
+    /// The store's cell blocks.
+    pub(crate) fn n_cell_blocks(&self) -> u128 {
+        self.n_cell_blocks
+    }
+
+    /// These blocks at `percent` of the mean density (at least the mean).
+    pub(crate) fn with_density(self, percent: u64) -> Self {
+        Self {
+            density: u128::from(percent.max(100)),
+            ..self
+        }
+    }
+
+    /// Entries of a full block of a matrix with `nnz` entries: the densest one's.
+    pub(crate) fn entries(&self, nnz: u64) -> u128 {
+        self.entries_of(nnz, self.rows)
+    }
+
+    /// Entries of the densest `rows` cells next to each other.
+    fn entries_of(&self, nnz: u64, rows: u128) -> u128 {
+        let nnz = u128::from(nnz);
         if self.n_cells == 0 {
             return 0;
         }
-        (u128::from(nnz) * self.rows).div_ceil(self.n_cells)
+        (nnz * rows)
+            .div_ceil(self.n_cells)
+            .saturating_mul(self.density)
+            .div_ceil(100)
+            .min(nnz)
     }
 
     /// The stream's last block (task 5.21): the rows the last store cell block leaves
@@ -909,7 +1030,7 @@ impl BlockSizes {
 }
 
 /// One layer as the scan reads it (the reader's allocations, see the module doc).
-struct ScanLayer {
+pub(crate) struct ScanLayer {
     entries: u128,
     nnz: u128,
     value_bytes: u128,
@@ -922,7 +1043,7 @@ struct ScanLayer {
 }
 
 impl ScanLayer {
-    fn new(sizes: &BlockSizes, layer: &LayerSchema) -> Self {
+    pub(crate) fn new(sizes: &BlockSizes, layer: &LayerSchema) -> Self {
         Self {
             entries: sizes.entries(layer.nnz),
             nnz: u128::from(layer.nnz),
@@ -936,7 +1057,7 @@ impl ScanLayer {
     }
 
     /// Bytes per block in flight: the larger of reading and joining its tiles.
-    fn block_bytes(&self) -> u128 {
+    pub(crate) fn block_bytes(&self) -> u128 {
         if self.nnz == 0 {
             return 0;
         }
@@ -986,7 +1107,7 @@ impl ScanLayer {
     }
 
     /// Bytes of its `tile_offsets`, held while it is read.
-    fn tile_offsets_bytes(&self) -> u128 {
+    pub(crate) fn tile_offsets_bytes(&self) -> u128 {
         (self.n_tiles + 1) * 8
     }
 }
@@ -1001,12 +1122,14 @@ fn vec_capacity(entries: u128) -> u128 {
 }
 
 /// A non-scan streamed node's bytes per block in flight (layers it writes in its
-/// pass) and bytes it holds once (a sink's buffers).
+/// pass) and what its writer holds whatever the blocks (a sink's buffers). A sink writes
+/// the members in `reads`, those the plan's outputs read of it (task 5.19).
 fn written_block_bytes(
     node: &OptimizedNode,
     schema: &PlanSchema,
     input: Option<&PlanSchema>,
     sizes: &BlockSizes,
+    reads: &[&Members],
 ) -> (u128, u128) {
     let output_block = |nnz: u64| sizes.entries(nnz) * 8 + (sizes.rows + 1) * 8;
     let mut per_block = 0;
@@ -1017,23 +1140,89 @@ fn written_block_bytes(
             per_block += output_block(layer.nnz);
         }
     }
-    let mut once = 0;
+    let mut writer = 0;
     if let Operation::Node(plan) = node.operation()
         && let Plan::Sink(sink) = plan.as_ref()
     {
-        let layers = &input.unwrap_or(schema).atlas().layers;
+        let atlas = input.unwrap_or(schema).atlas();
+        let written = |member: Member| reads.iter().any(|reads| reads.contains(&member));
+        writer += written_members_bytes(atlas, &written);
+        let layers = atlas.layers.iter();
+        let layers = layers.filter(|layer| written(Member::Layer(layer.name.clone())));
+        if matches!(sink.params(), Sink::H5ad { .. }) {
+            writer += u128::from(HDF5_LIBRARY_BYTES)
+                + table_bytes(&schema.atlas().cells, schema.atlas().n_cells).0
+                + table_bytes(&schema.atlas().genes, schema.atlas().n_genes).0;
+        }
         for layer in layers {
-            let value_bytes = layer_value_bytes(layer.dtype);
             match sink.params() {
-                Sink::Zarr { .. } => {
-                    once += u128::from(ASSUMED_NNZ_SHARD_SIZE) * (4 + value_bytes)
-                        + sizes.n_gene_blocks.max(1) * sizes.tile_indptr_bytes();
+                Sink::Zarr { .. } => writer += zarr_writer_bytes(layer, sizes),
+                Sink::H5ad { .. } => {
+                    per_block += sizes.entries(layer.nnz) * 8;
+                    writer += 3 * u128::from(H5AD_CHUNK_BYTES);
+                    if layer.nnz > u64::from(i32::MAX.unsigned_abs()) {
+                        writer += zarr_writer_bytes(layer, sizes);
+                    }
                 }
-                Sink::H5ad { .. } => per_block += sizes.entries(layer.nnz) * 8,
             }
         }
     }
-    (per_block, once)
+    (per_block, writer)
+}
+
+/// What a sink holds for the embeddings and graphs it writes, after its stream: each one
+/// as read and the rows of it the output keeps, until the file is complete, and the
+/// largest once more while it is decoded or converted.
+fn written_members_bytes(atlas: &AtlasSchema, written: &dyn Fn(Member) -> bool) -> u128 {
+    let embeddings = atlas
+        .embeddings
+        .iter()
+        .filter(|embedding| written(Member::Embedding(embedding.name.clone())))
+        .map(|embedding| embedding_bytes(atlas, embedding));
+    let graphs = atlas
+        .graphs
+        .iter()
+        .filter(|graph| written(Member::Graph(graph.name.clone())))
+        .map(|graph| graph_bytes(atlas, graph));
+    let (sum, largest) = embeddings
+        .chain(graphs)
+        .fold((0_u128, 0_u128), |(sum, largest), bytes| {
+            (sum.saturating_add(bytes), largest.max(bytes))
+        });
+    sum.saturating_mul(2).saturating_add(largest)
+}
+
+/// Bytes of `embedding`'s values, at `atlas`'s bounds.
+pub(crate) fn embedding_bytes(atlas: &AtlasSchema, embedding: &EmbeddingSchema) -> u128 {
+    (axis_rows(atlas, embedding.axis) * u128::from(embedding.width))
+        .saturating_mul(float_bytes(embedding.dtype))
+}
+
+/// Bytes of `graph`'s `indices`, weights and `indptr`, at `atlas`'s bounds.
+pub(crate) fn graph_bytes(atlas: &AtlasSchema, graph: &GraphSchema) -> u128 {
+    u128::from(graph.nnz) * (4 + float_bytes(graph.dtype)) + (axis_rows(atlas, graph.axis) + 1) * 8
+}
+
+fn axis_rows(atlas: &AtlasSchema, axis: Axis) -> u128 {
+    u128::from(match axis {
+        Axis::Cells => atlas.n_cells,
+        Axis::Genes => atlas.n_genes,
+    })
+}
+
+/// What the store writer holds for `layer` (cytoplex-store's `layer_stream.rs`, the module
+/// doc's `zarr` row).
+pub(crate) fn zarr_writer_bytes(layer: &LayerSchema, sizes: &BlockSizes) -> u128 {
+    let value_bytes = layer_value_bytes(layer.dtype);
+    let nnz = u128::from(layer.nnz);
+    let gathered = sizes.entries_of(layer.nnz, sizes.cell_block_size.min(sizes.n_cells));
+    let shard = u128::from(ASSUMED_NNZ_SHARD_SIZE);
+    gathered * (4 + value_bytes)
+        + (sizes.cell_block_size + 1) * 8
+        + shard * (4 + value_bytes)
+        + shard.min(nnz) * (6 + value_bytes)
+        + 2 * sizes.n_gene_blocks.max(1) * sizes.tile_indptr_bytes()
+        + (sizes.n_cell_blocks * sizes.n_gene_blocks + 1) * 8
 }
 
 /// Bytes a node holds whatever the block size: the non-layer members it writes and
@@ -1052,25 +1241,17 @@ fn node_resident(node: &OptimizedNode, schema: &PlanSchema, input: Option<&PlanS
         bytes += match member {
             Member::Layer(_) => 0,
             Member::CellColumn(name) => schema
-                .column(cytoplex_core::Axis::Cells, &name)
+                .column(Axis::Cells, &name)
                 .map_or(0, |column| n_cells * column_value_bytes(&column.dtype)),
             Member::GeneColumn(name) => schema
-                .column(cytoplex_core::Axis::Genes, &name)
+                .column(Axis::Genes, &name)
                 .map_or(0, |column| n_genes * column_value_bytes(&column.dtype)),
-            Member::Embedding(name) => schema.embedding(&name).map_or(0, |embedding| {
-                let rows = match embedding.axis {
-                    cytoplex_core::Axis::Cells => n_cells,
-                    cytoplex_core::Axis::Genes => n_genes,
-                };
-                rows * u128::from(embedding.width) * float_bytes(embedding.dtype)
-            }),
-            Member::Graph(name) => schema.graph(&name).map_or(0, |graph| {
-                let rows = match graph.axis {
-                    cytoplex_core::Axis::Cells => n_cells,
-                    cytoplex_core::Axis::Genes => n_genes,
-                };
-                u128::from(graph.nnz) * (4 + float_bytes(graph.dtype)) + (rows + 1) * 8
-            }),
+            Member::Embedding(name) => schema
+                .embedding(&name)
+                .map_or(0, |embedding| embedding_bytes(atlas, embedding)),
+            Member::Graph(name) => schema
+                .graph(&name)
+                .map_or(0, |graph| graph_bytes(atlas, graph)),
         };
     }
     bytes.saturating_add(statistics_bytes(node, input.unwrap_or(schema)))
@@ -1204,14 +1385,14 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
 }
 
 /// Bytes of one stored value of a layer.
-fn layer_value_bytes(dtype: LayerDtype) -> u128 {
+pub(crate) fn layer_value_bytes(dtype: LayerDtype) -> u128 {
     match dtype {
         LayerDtype::Float32 | LayerDtype::Uint32 => 4,
     }
 }
 
 /// Bytes of one value of a float dtype.
-fn float_bytes(dtype: FloatDtype) -> u128 {
+pub(crate) fn float_bytes(dtype: FloatDtype) -> u128 {
     match dtype {
         FloatDtype::Float32 => 4,
         FloatDtype::Float64 => 8,

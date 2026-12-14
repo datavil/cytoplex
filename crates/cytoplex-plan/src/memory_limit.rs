@@ -1,26 +1,32 @@
 //! The memory limit (task 5.5): fit a physical plan's blocks to a number of bytes.
 //!
+//! **What a limit bounds** (decided by the user, Dec 14, 2026, issue #2; it was the whole
+//! process before): what a call adds to the process's resident memory, its peak during the
+//! call minus what the process held when the call began. The interpreter, other libraries,
+//! the user's data and freed memory an earlier run left with the allocator are not in it,
+//! so a limit means the same in a script, in a notebook and on a second run.
+//!
 //! Does: parse a limit given as bytes or text (`"4GB"`, [`MemoryLimit::parse`]) and
-//! build the physical plan whose [`crate::CostEstimate::peak_memory`] fits it
+//! build the physical plan whose [`crate::CostEstimate::process_memory`], with the bytes
+//! the terminal's result takes, fits it
 //! ([`PhysicalPlan::within_memory_limit`]): the options as given if they fit, else
 //! smaller blocks (each of the store's cell blocks split into blocks of fewer cells,
 //! [`PhysicalOptions::max_block_cells`]) and fewer blocks in flight, keeping the most
 //! cells in flight. Nodes with several statistics passes hold their input in memory
 //! (task 5.12) if some blocks fit with it held; only otherwise do they stream every
 //! pass from the store. When even one block of one cell does not fit, `CP-E401` with the
-//! smallest peak the plan can run in, before anything is read (R7: the limit is an
+//! smallest limit the plan can run in, before anything is read (R7: the limit is an
 //! argument, never a global setting).
-//! Does not: measure memory or watch the process (the estimate is the model, 4.6),
-//! count what the process held before the plan (the interpreter, other data), or
+//! Does not: measure memory or watch the process (the estimate is the model, 4.6), or
 //! shrink what does not stream (statistics, columns, embeddings, graphs, the opening
-//! of a layer): those are the floor `CP-E401` reports.
+//! of a layer, the store writer's cell block, the result): those are the floor `CP-E401`
+//! reports.
 
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 
-use crate::estimate::CostEstimate;
 use crate::optimized_plan::OptimizedPlan;
 use crate::physical_plan::{Blocks, PhysicalOptions, PhysicalPlan};
 use crate::plan::Plan;
@@ -44,6 +50,18 @@ const UNITS: [(&str, u64); 9] = [
 ];
 
 impl MemoryLimit {
+    /// Check that `bytes` fit this limit, for a terminal that runs nothing: it only reads
+    /// data the store already holds and returns it.
+    ///
+    /// # Errors
+    /// `CP-E401` with `bytes` as the limit it needs.
+    pub fn check(self, bytes: u64) -> Result<(), CytoplexError> {
+        if bytes > self.bytes() {
+            return Err(too_small(bytes, self));
+        }
+        Ok(())
+    }
+
     /// A limit of `bytes` bytes.
     pub fn new(bytes: NonZeroU64) -> Self {
         Self(bytes)
@@ -117,7 +135,9 @@ impl MemoryLimit {
 }
 
 impl PhysicalPlan {
-    /// The physical plan of `optimized` whose estimated peak memory fits `limit`.
+    /// The physical plan of `optimized` whose estimated memory
+    /// ([`CostEstimate::process_memory`]) fits `limit` beside `result` bytes: what the
+    /// terminal takes after the run to return its data (0 for one that returns none).
     ///
     /// `options` as given if the plan fits (with
     /// [`PhysicalOptions::store_blocks_in_flight`]'s smaller blocks on many threads,
@@ -126,8 +146,8 @@ impl PhysicalPlan {
     /// it down to 1) and cells per block (the given cells, halved down to 1) is
     /// estimated, and the fitting one
     /// with the most cells in flight wins (then the larger blocks, then more blocks in
-    /// flight). The estimate is the model (task 4.6): what it does not count (the
-    /// process's own memory, threads' scratch) is not in the limit.
+    /// flight). The estimate is the model (task 4.6); what the process held before the
+    /// run is not in the limit (the module doc).
     ///
     /// The held store (task 12.10, [`PhysicalOptions::hold_store_bytes`]) is kept only
     /// when the plan fits with it at the blocks given; otherwise the search runs with
@@ -138,19 +158,20 @@ impl PhysicalPlan {
     /// with every pass streamed (reading the store once matters more than block size).
     ///
     /// # Errors
-    /// `CP-E401` if no combination fits, with the smallest peak memory of all (one
+    /// `CP-E401` if no combination fits, with the smallest limit that would (one
     /// block of one cell when the blocks dominate; what does not stream otherwise).
     /// Nothing has been read.
     pub fn within_memory_limit(
         optimized: OptimizedPlan,
         options: PhysicalOptions,
         limit: MemoryLimit,
+        result: u64,
     ) -> Result<Self, CytoplexError> {
         // The held store (task 12.10) is kept only if the plan fits with it at the
         // blocks given: smaller blocks would not pay for it.
         if options.hold_store_bytes > 0 {
             let plan = Self::new(optimized.clone(), options);
-            if plan.estimate().peak_memory() <= limit.bytes() {
+            if needed(&plan, result) <= limit.bytes() {
                 return Ok(plan);
             }
         }
@@ -158,14 +179,14 @@ impl PhysicalPlan {
             hold_store_bytes: 0,
             ..options
         };
-        match Self::fit_blocks(optimized.clone(), options, limit) {
+        match Self::fit_blocks(optimized.clone(), options, limit, result) {
             Ok(plan) => Ok(plan),
             Err(held_smallest) if options.hold_inputs => {
                 let streamed = PhysicalOptions {
                     hold_inputs: false,
                     ..options
                 };
-                Self::fit_blocks(optimized, streamed, limit)
+                Self::fit_blocks(optimized, streamed, limit, result)
                     .map_err(|smallest| too_small(smallest.min(held_smallest), limit))
             }
             Err(smallest) => Err(too_small(smallest, limit)),
@@ -173,16 +194,16 @@ impl PhysicalPlan {
     }
 
     /// [`PhysicalPlan::within_memory_limit`]'s search for `options`' held inputs, or
-    /// the smallest peak memory it found when nothing fits.
+    /// the smallest limit it found when nothing fits.
     fn fit_blocks(
         optimized: OptimizedPlan,
         options: PhysicalOptions,
         limit: MemoryLimit,
+        result: u64,
     ) -> Result<Self, u64> {
         let plan = Self::new(optimized, options);
-        let fits = |estimate: CostEstimate| estimate.peak_memory() <= limit.bytes();
-        let estimate = plan.estimate();
-        if fits(estimate) {
+        let given = needed(&plan, result);
+        if given <= limit.bytes() {
             return Ok(plan);
         }
         // The candidates choose every block size themselves, from the store's blocks
@@ -193,11 +214,11 @@ impl PhysicalPlan {
         };
         let Some(block_cells) = Self::new(plan.optimized().clone(), options).largest_block() else {
             // Nothing streams: no block to shrink.
-            return Err(estimate.peak_memory());
+            return Err(given);
         };
         let optimized = plan.optimized().clone();
         let mut best: Option<(u128, u64, u64)> = None;
-        let mut smallest = estimate.peak_memory();
+        let mut smallest = given;
         for in_flight in in_flight_candidates(options.blocks_in_flight.get()) {
             for cells in halvings(block_cells) {
                 let candidate = PhysicalOptions {
@@ -205,9 +226,7 @@ impl PhysicalPlan {
                     max_block_cells: Some(nonzero(cells)),
                     ..options
                 };
-                let peak = Self::new(optimized.clone(), candidate)
-                    .estimate()
-                    .peak_memory();
+                let peak = needed(&Self::new(optimized.clone(), candidate), result);
                 smallest = smallest.min(peak);
                 if peak > limit.bytes() {
                     continue;
@@ -246,7 +265,7 @@ impl PhysicalPlan {
 impl Plan {
     /// This plan's physical plan with every optimizer rule, fitted to `limit`
     /// ([`PhysicalPlan::within_memory_limit`]), for a terminal that reads all of its
-    /// output. The plan itself is unchanged.
+    /// output and returns none of it. The plan itself is unchanged.
     ///
     /// # Errors
     /// `CP-E401` if the plan cannot run within `limit`.
@@ -255,8 +274,13 @@ impl Plan {
         options: PhysicalOptions,
         limit: MemoryLimit,
     ) -> Result<PhysicalPlan, CytoplexError> {
-        PhysicalPlan::within_memory_limit(self.optimize(), options, limit)
+        PhysicalPlan::within_memory_limit(self.optimize(), options, limit, 0)
     }
+}
+
+/// The limit a run of `plan` needs beside `result` bytes.
+fn needed(plan: &PhysicalPlan, result: u64) -> u64 {
+    plan.estimate().process_memory().saturating_add(result)
 }
 
 /// The blocks in flight the fit tries: `value`, then every power of two below it, down

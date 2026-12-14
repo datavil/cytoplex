@@ -125,6 +125,12 @@ pub struct PhysicalOptions {
     /// scan's store cell block size; the smaller of it and
     /// [`PhysicalOptions::max_block_cells`] wins). `None` keeps the blocks as they are.
     pub store_blocks_in_flight: Option<NonZeroU64>,
+    /// Entries of the store's densest cell block, in percent of a block of mean density
+    /// (issue #2): what the estimate sizes blocks for. 100, the default, is the mean, all
+    /// the schema tells; a terminal with a memory limit asks the store
+    /// (`cytoplex_store::AtlasSource::densest_block_percent`), so a store whose samples
+    /// differ in depth stays within it. Never changes how a given plan runs.
+    pub densest_block_percent: u64,
 }
 
 impl Default for PhysicalOptions {
@@ -136,6 +142,7 @@ impl Default for PhysicalOptions {
             hold_inputs: true,
             hold_store_bytes: DEFAULT_HOLD_STORE_BYTES,
             store_blocks_in_flight: None,
+            densest_block_percent: 100,
         }
     }
 }
