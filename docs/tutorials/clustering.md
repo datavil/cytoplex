@@ -8,7 +8,7 @@ written in cytoplex (task 10.7), compared with scanpy's own run of it.
 | [clustering.py](clustering.py) | the tutorial in cytoplex: a notebook in the percent format (`# %%` cells) that also runs as a script; every plot drawn by cellestial |
 | [clustering_scanpy.py](clustering_scanpy.py) | scanpy's tutorial, step for step, as the reference (no plots) |
 | [clustering_compare.py](clustering_compare.py) | the comparison below |
-| [`tests/test_clustering_tutorial.py`](../../tests/test_clustering_tutorial.py) | runs both in the gate and holds the comparison to its bounds |
+| [`tests/test_clustering_tutorial.py`](../../tests/test_clustering_tutorial.py) | runs both in the full check and holds the comparison to its bounds |
 
 ```bash
 uv run python docs/tutorials/clustering.py s1d1.h5 s1d3.h5 <output folder>
@@ -85,7 +85,7 @@ kept cells inside that stage, 6.13);
 Scrublet holds the layer of each batch and its simulated doublets in memory, as scanpy's
 does (6.12 Open). Both Wilcoxon rankings test all 23 427 genes since task 6.14 (cytoplex's
 tested the 2000 HVGs before, in 0.1 s). cytoplex's column was measured again on Nov 15 (one
-run after a warm-up run); scanpy's is the Nov 14 measurement. cytoplex is the gate's build
+run after a warm-up run); scanpy's is the Nov 14 measurement. cytoplex is the full check's build
 (maturin builds the extension in release for `uv sync`).
 
 ## Where cytoplex differs, and the gaps

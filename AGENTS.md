@@ -58,23 +58,22 @@ decision recorded in the plan.
   commit) is on `main`, run `git push origin main`, so no finished work sits only on
   one machine (decided by the user, Nov 11, 2026). Never force-push. If the push is
   rejected, stop and tell the user instead of rebasing or merging on your own.
-- A task is done when its **Done when** check and the local gate pass, not before. The
-  local gate is "Run the whole list" below. CI (GitHub Actions) runs only on demand
-  (`gh workflow run ci.yml`) and on `v*` release tags, not on every push (decided by
-  the user, Nov 7, 2026). Where a **Done when** says "CI fails if ...", the check must
-  be a command in `Run by CI`, so the local gate enforces it too.
+- A task is done when its **Done when** check and its task checks pass (see "Task
+  checks" below), not before. The full check ("Run the whole list" below) is not part of
+  a task: it runs only when the user asks for it, and once before a release. CI (GitHub
+  Actions) runs only on demand (`gh workflow run ci.yml`) and on `v*` release tags, not
+  on every push (decided by the user, Nov 7, 2026). Where a **Done when** says "CI fails
+  if ...", the check must be a command in `Run by CI`.
 - If a task is unclear, add an open question under it in the plan instead of guessing.
 
 ## Orchestration (decided by the user, Nov 19, 2026)
 
 - **Maestro.** When the user asks to work through the remaining plan items, the main
   session is the maestro and does not implement tasks itself. It starts one sub-session
-  per plan item. Items that don't share code or need clean timings may run in parallel
-  (at most 3–4 at once, each in its own worktree, rebased onto `main` before its
-  commit); performance tasks may run beside others, timing under `interleave.py`'s lock
-  (see "Timing on a busy machine" below). The maestro lands a session only
-  after it has fully finished (Done-when check, local gate, bug hunt, commit).
-  (Parallel runs allowed by the user, Nov 20, 2026.) Features and correctness come
+  per plan item, one at a time: only one session builds, tests or measures on the machine
+  (decided by the user, Dec 14, 2026; replaces the parallel runs of Nov 20). Each works in
+  its own worktree, rebased onto `main` before its commit. The maestro lands a session only
+  after it has fully finished (Done-when check, task checks, commit). Features and correctness come
   first: speed tasks wait for milestone M6 (plan section 12), which starts once M3 to
   M5 are done (decided by the user, Nov 21, 2026). The aim is a proof of concept that
   beats scanpy on an Apple Silicon Mac in time and peak memory, preferably many times
@@ -126,11 +125,11 @@ Bugs found outside the task that introduced them are tracked as issues on
    first, not into a public issue.
 4. **Resolve.** All small bugs (a local fix, no design choice) go to one session
    together; each big bug gets a session of its own. "Orchestration" above applies: own
-   worktree and branch, at most 3-4 sessions at once, never two on the same files. A fix
+   worktree and branch, one session at a time. A fix
    that needs a design decision waits for the user's answer, asked in the issue's terms.
 5. **Land.** One issue = one commit on `main`, with a regression test that fails without
    the fix. The message starts with the issue number and closes it: `[#12] short summary`,
-   and `Fixes #12` in the body. The gate and the push rule are the same as for a task.
+   and `Fixes #12` in the body. The task checks and the push rule are the same as for a task.
    After the push, check that the issue closed.
 
 ## Parity with scanpy (and when not to copy it)
@@ -161,8 +160,9 @@ error messages are held to the bar below, not the reference's).
 
 ## Golden rules
 
-1. **Test everything before handing over. Not just smoke tests.** Run `cargo test`,
-   `pytest`, the parity tests and the task's **Done when** check yourself.
+1. **Test everything before handing over. Not just smoke tests.** Run the
+   task checks ("Task checks" below), the parity tests of what you changed and the
+   task's **Done when** check yourself.
 2. **Verify results, not just that code runs.** Compare against scanpy on the
    fixtures. When a task produces something visual (an embedding, a clustering),
    plot it and look at it.
@@ -172,17 +172,17 @@ error messages are held to the bar below, not the reference's).
 4. **Simple beats clever.** Modular, re-purposable, no overengineering. 20/80 rule:
    do the 20 percent of work that delivers 80 percent of the value first.
 5. **Ask the user** when unsure or stuck on a choice. Do not guess on design decisions.
-6. **Bug-hunting sub agents.** After implementing a task, spin up sub agents whose
-   duty is to assume the code is faulty, find the bug, and report back. Fix what they
-   confirm (surgically). Re-verify. Use the `bug-hunter` agent
-   (`.claude/agents/bug-hunter.md`, runs on Sonnet) for these.
+6. **Hunt your own bugs.** Read the whole diff as if it were faulty. Only for a change
+   that could silently give wrong results or damage a store, start one `bug-hunter`
+   (`.claude/agents/bug-hunter.md`, runs on Sonnet), once, on that diff. Fix what it
+   confirms (surgically) and rerun the tests concerned (decided by the user, Dec 14, 2026).
 7. **Record critical lessons** (an approach that works, or one that breaks things) as
    a file in `memory/` and add it to the index in [memory/README.md](memory/README.md).
 8. **Never cheat benchmarks.** Same data, same work, same output on both sides, same
    precision (f32 vs f64), same thread count stated. Report time and peak memory
    honestly, including the cases where cytoplex loses.
 9. **Format and test before every commit.** `cargo fmt --all`, `ruff format`,
-   `ruff check --fix`. Tests must pass at each commit.
+   `ruff check --fix`. The task checks must pass at each commit.
 10. Mindset of an industry lead: elegant yet robust. Robustness over flexibility.
 11. **Share progress.** At each milestone that produces something to look at (an
     `explain()` tree, a parity table, a benchmark table, a plot), show it to the user.
@@ -288,8 +288,8 @@ requires editing many unrelated files, the foundation is wrong: stop and tell th
 - Small files, one concept each. No hidden global state (R7).
 - An agent must be able to inspect a dataset and a plan without reading the matrix:
   `schema()`, `peek()`, `features()`, `estimate()`, `explain()`.
-- One command runs everything an agent needs before a commit (lint, type check,
-  cargo test, pytest). Keep it fast and green.
+- One command runs everything (lint, type check, cargo test, pytest), and `--only` runs
+  the part a change needs. Keep it fast and green.
 - **One Rust integration-test binary per crate.** Integration tests live in
   `crates/<crate>/tests/it/`, each file a module of `tests/it/main.rs`. A new test file
   is a new `mod` line there, never a new `tests/<name>.rs`: every such file is another
@@ -300,14 +300,24 @@ requires editing many unrelated files, the foundation is wrong: stop and tell th
   exception is a test that needs the process to itself (a counting or peak-tracking
   `#[global_allocator]`, or a check of the process's memory): it stays a separate
   `tests/<name>.rs` (cytoplex-exec's `cell_block_stream`, `estimate_fixtures`,
-  `memory_limit`), and goes into the filter in `.config/nextest.toml`, so the gate's
-  nextest run gives it the machine alone, as `cargo test` did (1.7).
+  `memory_limit`), and goes into the filter in `.config/nextest.toml`, so the full
+  check's nextest run gives it the machine alone, as `cargo test` did (1.7).
 - Snapshot and reference files live next to the tests that own them. Update them
   only on purpose, and say so in the commit message.
 
 ## Cost discipline
 
-Tokens are a budget. Spend them on design and verification, not on re-reading or noise.
+Tokens and the user's computer are a budget. Every agent uses the least of both that
+still gives correct work (decided by the user, Dec 14, 2026). Quality comes from a test
+that fails without the fix and from reading the diff, not from running everything again.
+
+- **One heavy thing at a time.** One build, test run or measurement on the machine, under
+  `nice -n 10`. Look for another session's first. No extra copies of the build folder.
+- **Run a check once.** Repeat only what failed or what a later edit could have broken.
+- **Measure only what the decision needs:** one before and after on one dataset, no sweeps
+  unless the user asks.
+- **Short messages.** Briefs and reports between sessions say what changed, what was
+  checked and what was not.
 
 - **End the session at the end of a task.** After the task is committed to `main`, pushed, and
   the plan is ticked, stop. Tell the user the task is done and the next one should start in a
@@ -315,8 +325,8 @@ Tokens are a budget. Spend them on design and verification, not on re-reading or
 - **Read narrowly.** Search before reading. Read the line range you need, not whole
   files. Do not re-read a file you just edited.
 - **Test narrowly while iterating.** Run targeted tests (`cargo test -q -p <crate>
-  <name>`, `pytest -q -k <name>`) while working. Run the full check once, before
-  each commit.
+  <name>`, `pytest -q -k <name>`) while working, then the
+  task checks once before the commit. Not the full check.
 - **Keep output short.** Pipe long command output through `tail` or `grep`. Never dump
   full matrices, plan JSON or benchmark logs into the context. Inspect slices.
 - **Cheap sub agents for cheap work.** Searches and mechanical checks go to sub agents
@@ -334,14 +344,15 @@ Tokens are a budget. Spend them on design and verification, not on re-reading or
    integration and parity tests (Python).
 4. Run the task's **Done when** check. Compare with scanpy on the fixtures. If the
    reference looks wrong, follow "Parity with scanpy" above (note, check, ask).
-5. Spin bug-hunting sub agents. Fix confirmed bugs surgically.
+5. Read your own diff for bugs. Start one bug-hunter, once, only for a change that could
+   silently give wrong results or damage a store. Fix confirmed bugs surgically.
 6. Benchmark if the task touches a hot path (time and peak memory).
-7. Format, run all checks, tick the task and move it to the Done file, commit to `main` with the
+7. Format, run the task checks, tick the task and move it to the Done file, commit to `main` with the
    task ID, and push (`git push origin main`).
 
 ## Commands
 
-This is the single list of commands. The local gate and CI both run the `Run by CI`
+This is the single list of commands. The full check and CI both run the `Run by CI`
 block below line by line (`scripts/agents_commands.py`; in CI, the lint job) and fail if any command fails or leaves the
 git working tree changed. Change a command here and CI follows; never copy one into
 `.github/workflows/ci.yml` by hand. Run from the repo root.
@@ -369,10 +380,31 @@ uv run pre-commit install                 # run the hooks on every git commit (o
 uv run pre-commit run --all-files         # fmt, clippy, ruff, pyright, before every commit
 ```
 
+### Task checks
+
+What runs before a commit, once (decided by the user, Dec 14, 2026; replaces the full
+list before every commit, task 1.7):
+
+- the build, and lint and format for the languages touched;
+- the tests of the files touched and of what calls them directly
+  (`cargo test -p <crate> --test it -- <module>::`, `pytest -q <file>`);
+- the generated-file checks if the public API, a docstring or `errors.toml` changed.
+
+`--only` takes texts that the commands contain (their comments left out) and runs every
+command containing one of them, in the listed order:
+
+```bash
+uv run --no-project python scripts/agents_commands.py --only "uv sync" "cargo build" error_registry.py stubs.py llms_txt.py
+```
+
+A change to documentation or comments alone needs only the commit hooks. After a rebase
+onto `main`, rebuild and rerun the task's own tests only if `main` changed code. Say in the
+report what was not run; the full check finds the rest before a release.
+
 ### Run the whole list
 
-The local gate before every task commit, and what CI does (`--list` only prints the
-commands):
+The full check, and what CI does. It takes about 17 minutes of the whole machine, so it
+runs only when the user asks, and once before a release (`--list` only prints the commands):
 
 ```bash
 uv run --no-project python scripts/agents_commands.py --list
@@ -382,27 +414,6 @@ uv run --no-project python scripts/agents_commands.py
 The Rust tests run through cargo-nextest when it is installed (once per machine:
 `cargo install cargo-nextest --locked`); without it `scripts/rust_tests.py` runs
 `cargo test`, which runs the same tests, only slower.
-
-### Rerunning part of the gate
-
-The full list passes once, as the last check before every task commit lands; a
-partial run never replaces it (decided by the user, task 1.7). Before that last run, a
-session may rerun only part of the list. `--only` takes texts that the commands
-contain (their comments left out) and runs every command containing one of them, in
-the listed order:
-
-- **After a lint, format, stub or other generated-file fix:** rerun the command that
-  failed, for example `--only pyright` or `--only stubs.py llms_txt.py`.
-- **After a rebase onto `main` with no conflict in code and no file of the task changed
-  on `main`:** rerun the build, the generated-file checks and the task's own tests:
-  `--only "uv sync" "cargo build" error_registry.py stubs.py llms_txt.py` (the sync
-  rebuilds the extension the stub checks read), then the task's
-  targeted `cargo test -p <crate> ...` and `pytest -k ...`. A rebase with a conflict in
-  code, or one that changed a file the task touches, reruns the full list.
-
-```bash
-uv run --no-project python scripts/agents_commands.py --only "uv sync" "cargo build" error_registry.py stubs.py llms_txt.py
-```
 
 ### On purpose only (not run by CI)
 
@@ -429,7 +440,7 @@ CYTOPLEX_PROPERTY_SCALE=20 CYTOPLEX_PROPERTY_SEED=7 uv run pytest tests/test_pro
   against scanpy (and rapids-singlecell where CUDA exists) plus 5.3's criterion kernel
   bench, writes a Markdown table and compares cytoplex's numbers with
   `benchmarks/suite/baseline-<platform>.json` (exit 1 past the thresholds stated there).
-  The gate runs only its `--smoke` mode; the full suite runs by hand or with
+  The full check runs only its `--smoke` mode; the full suite runs by hand or with
   `gh workflow run benchmarks.yml`. The darwin-arm64 baseline is provisional until 12.1.
 - **Linux:** the Rust test binary links libpython, so `cargo test` needs it on the
   loader path once per shell:

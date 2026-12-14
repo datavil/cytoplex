@@ -9,7 +9,7 @@ SKIPPED and exits 0; CI sets `CYTOPLEX_REQUIRE_MINIO=1` so it cannot skip there.
 **Watch out:** this Mac has no container runtime (Docker Desktop removed, its
 `/usr/local/bin/docker` symlink dangles). MinIO comes from Homebrew
 (RELEASE.2025-10-15T17-29-55Z), a formula marked deprecated (upstream archived) that
-Homebrew disables on **2027-02-17**. After that the gate silently SKIPs S3 locally:
+Homebrew disables on **2027-02-17**. After that the full check silently SKIPs S3 locally:
 install MinIO another way or a container runtime. Community MinIO images are no
 longer published, so the pinned tag must stay an existing one.
 

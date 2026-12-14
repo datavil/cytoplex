@@ -6,7 +6,7 @@ writes every kind of member (two layers, HVG gene columns, a leiden cell column,
 at one per core, SHA-256 per file. `provenance.json` is hashed after deleting `run` and
 `source.path` (format.md §10.3, "The checksum rule"); nothing else is left out. Both
 writes scan the store by the same path (8.5: a relative vs absolute scan path changes
-`plan`). ~6 s in the gate.
+`plan`). ~6 s in the full check.
 
 **Broke:** `.h5ad` exports of one store differed in bytes. HDF5's default object creation
 lists track times, so every group (and the root group, through the file creation list)

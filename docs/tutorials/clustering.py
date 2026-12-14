@@ -17,7 +17,7 @@
 #
 # The output folder (replaced) receives the combined store, `cytoplex.h5ad` (the clustered
 # cells), `ranked.parquet` (the marker ranking), `run.json` (timings, peak memory, the genes kept) and one PNG per plot.
-# `tests/test_clustering_tutorial.py` runs it in the gate. The only change from the
+# `tests/test_clustering_tutorial.py` runs it in the full check. The only change from the
 # tutorial's loading is where the two files come from: the test fetches them into
 # cytoplex's verified fixture cache instead of `pooch`'s.
 
@@ -320,7 +320,7 @@ lap("plots")
 # %% [markdown]
 # ## Outputs
 #
-# What the gate compares with scanpy's run: the clustered cells, the ranking and the
+# What the full check compares with scanpy's run: the clustered cells, the ranking and the
 # timings (peak memory is the process's `ru_maxrss`).
 
 # %%

@@ -6,7 +6,7 @@ or podman, as in CI); create a test bucket; run `cargo test -p cytoplex-store --
 it -- tile_reader:: remote_storage::` with the `CYTOPLEX_TEST_S3_*` variables set (the
 suites then run every test on the local, HTTP and S3 backends); and stop MinIO and
 remove its data. With neither a `minio` binary nor a working container runtime it
-prints a visible SKIPPED notice and exits 0, so the local gate stays green on
+prints a visible SKIPPED notice and exits 0, so the full check stays green on
 machines without one; set `CYTOPLEX_REQUIRE_MINIO=1` to fail instead.
 
 Does not: install MinIO or a container runtime, or test GCS (no emulator; see the

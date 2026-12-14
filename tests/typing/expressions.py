@@ -1,7 +1,7 @@
 """Static checks of the expression stubs (task 3.3), run by ``uv run pyright``.
 
 Never executed. Each line marked ``# pyright: ignore[rule]`` must be a type error:
-``reportUnnecessaryTypeIgnoreComment`` (on for this file below) fails the local gate if
+``reportUnnecessaryTypeIgnoreComment`` (on for this file below) fails the full check if
 one of them stops erroring, for example if ``.str`` becomes available on a numeric
 expression. Every other line must type-check. The result of a rejected line has an
 unknown type; the two ``reportUnknown*`` rules that would flag that knock-on effect are

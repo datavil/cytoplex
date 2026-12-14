@@ -8,9 +8,9 @@
   the same platform, CPU model and core count (`baseline-<platform>.json`). Two limits at
   once (ratio and absolute): cytoplex's per-step times are prefix differences, so a short step
   can be noise around zero or even negative; a ratio alone would flag it.
-- The gate runs `--smoke` only (500 cells, cytoplex, 1 thread, 1 repeat, no kernels, about
+- The full check runs `--smoke` only (500 cells, cytoplex, 1 thread, 1 repeat, no kernels, about
   15 s). Data under `.cache/benchmarks`, output under `target/benchmarks`, both ignored,
-  so the gate's clean-tree check holds.
+  so the full check's clean-tree check holds.
 - rapids-singlecell is probed in a subprocess (`import rapids_singlecell, cupy` and a CUDA
   device count); without it the table carries a `> rapids-singlecell: skipped, ...` line.
   `run_rapids.py` has never run on a CUDA machine.

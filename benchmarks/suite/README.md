@@ -8,7 +8,7 @@ cytoplex's numbers with a stored baseline and exits non-zero on a regression.
 ```bash
 uv run python benchmarks/suite/suite.py                     # pbmc3k + 10k, 1 and 4 threads, compare
 uv run python benchmarks/suite/suite.py --sizes 50k,100k --threads 1,4,10 --no-kernels
-uv run python benchmarks/suite/suite.py --smoke             # the gate's check: harness works (~15 s)
+uv run python benchmarks/suite/suite.py --smoke             # run by the full check: harness works (~15 s)
 uv run python benchmarks/suite/suite.py --update-baseline --provisional "why"
 gh workflow run benchmarks.yml -f sizes=pbmc3k,10k          # the same command on a CI runner
 ```
@@ -25,7 +25,7 @@ otherwise.
 
 | Name | Data | Use |
 |---|---|---|
-| `smoke` | `make_data.py 500`: 500 cells x 20,000 genes | the gate (`--smoke`: cytoplex only, 1 thread, 1 repeat, no kernels, no baseline) |
+| `smoke` | `make_data.py 500`: 500 cells x 20,000 genes | the full check (`--smoke`: cytoplex only, 1 thread, 1 repeat, no kernels, no baseline) |
 | `pbmc3k` | the pbmc3k fixture (`tests/fixtures`): 2,700 cells x 32,738 genes | regression check (default) |
 | `10k` | `make_data.py 10000` | regression check (default) |
 | `50k` | `make_data.py 50000` (the 10.8 table in `performance.md`) | opt-in, about 10 minutes per thread count |

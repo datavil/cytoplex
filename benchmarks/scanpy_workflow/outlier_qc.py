@@ -6,7 +6,7 @@ four outlier flags as the sc-best-practices book computes them (log1p total coun
 log1p genes detected and top-20 percent at 5 MADs, MT percent at 3 MADs). The cytoplex
 side scans a store and runs one plan; the scanpy side reads an ``.h5ad`` (or a 10x
 folder), runs ``calculate_qc_metrics`` and the book's ``is_outlier``. Not part of the
-gate; time it with ``interleave.py`` (which also records CPU time and peak RSS). It
+full check; time it with ``interleave.py`` (which also records CPU time and peak RSS). It
 prints its own wall and CPU seconds without the imports.
 
     uv run python outlier_qc.py cytoplex store.cpx [--threads 1]

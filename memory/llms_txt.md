@@ -2,7 +2,7 @@
 
 **Works:** `llms.txt` (signature, summary, example per public item) and `llms-full.txt`
 (whole docstrings) are generated, never edited: `uv run python scripts/llms_txt.py`
-(the gate runs it with `--check`). It reads only sources, by `ast`: the `__all__` of
+(the full check runs it with `--check`). It reads only sources, by `ast`: the `__all__` of
 `cytoplex`, `cytoplex.qc`, `cytoplex.dtypes` followed through imports to the defining module
 (`_cytoplex.pyi` for the extension), and every public non-TypedDict class of `_cytoplex.pyi`
 with its public methods and properties. `tests/test_llms_txt.py` holds it to the built

@@ -2,7 +2,7 @@
 
 **Works:** Zensical, as ggrust's site (`zensical.toml`; switched Dec 11, 2026, the user
 found the mkdocs-material site ugly). `scripts/docs_hooks.py` stages `docs/` into
-`target/docs-src`, then `zensical build --strict` (in the gate, seconds, into
+`target/docs-src`, then `zensical build --strict` (in the full check, seconds, into
 `target/site`; no Rust build, the reference is read statically). Zensical runs no mkdocs
 hooks, so the staging script does what the hooks did. The home page is a hand-written
 hero (`docs/index.md`), not the README. Pages that restate another source are generated,

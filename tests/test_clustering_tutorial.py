@@ -1,6 +1,6 @@
 """Task 10.7: scanpy's clustering tutorial, end to end, in cytoplex.
 
-Done when: the notebook runs end to end in the gate, and its results are compared with
+Done when: the notebook runs end to end in the full check, and its results are compared with
 scanpy's run of the tutorial (QC columns and HVG sets equal; PCA variance to 1e-3;
 Leiden adjusted Rand index and UMAP trustworthiness reported).
 

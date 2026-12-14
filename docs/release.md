@@ -129,7 +129,7 @@ The workflow is `.github/workflows/release.yml`. It runs in four steps:
    that it names the store format versions written and read, and update the table
    above if they changed. `uv run --no-project python scripts/release_version.py`
    prints the version, or what is missing.
-3. Run the local gate (`uv run --no-project python scripts/agents_commands.py
+3. Run the full check (`uv run --no-project python scripts/agents_commands.py
    --check-clean`), commit as `release X.Y.Z`, and push `main`.
 4. Dry run: `gh workflow run release.yml --ref main` (publishes to TestPyPI). When it
    passes, install from TestPyPI in a fresh environment and run the smoke test:

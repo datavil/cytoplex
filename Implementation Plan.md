@@ -15,7 +15,7 @@ cytoplex is built in 10 workstreams of numbered tasks. An agent takes one unbloc
 - IDs such as `3.4` never change. New tasks take the next free number; dropped tasks stay, struck through.
 - Start a task only when every task under its **Depends** is ticked.
 - One task = one commit on `main` (no task branches or PRs; decided by the user, Nov 6, 2026). Commit messages start with the ID: `[3.4] feature resolver`.
-- A task is done when its check and the local gate (AGENTS.md "Run the whole list") pass, not before. CI runs only on demand and on release tags, not on every push (decided by the user, Nov 7, 2026).
+- A task is done when its **Done when** check and its task checks (AGENTS.md "Task checks") pass, not before. The full check runs only when the user asks and before a release (decided by the user, Dec 14, 2026). CI runs only on demand and on release tags, not on every push (decided by the user, Nov 7, 2026).
 - Reviews cite a rule by its number (`R5`). If a task is unclear, add an open question under it instead of guessing.
 
 **Design rules** (cite as R1–R12)

@@ -1,6 +1,6 @@
 """The benchmark suite's regression check and table (task 10.3, benchmarks/suite).
 
-The suite itself runs only on purpose (``benchmarks/suite/suite.py``; the gate runs
+The suite itself runs only on purpose (``benchmarks/suite/suite.py``; the full check runs
 its ``--smoke`` mode); these tests pin what counts as a regression and what the table
 shows, on hand-made results.
 """

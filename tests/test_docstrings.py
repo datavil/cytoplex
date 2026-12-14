@@ -1,6 +1,6 @@
 """R12: every function ``cytoplex`` exports has a runnable example, and the examples pass.
 
-Collected by ``uv run pytest`` (the local gate), so a new export cannot skip its
+Collected by ``uv run pytest`` (the full check), so a new export cannot skip its
 doctest. Runs the examples of each function in ``cytoplex.__all__`` and in the public
 namespaces' ``__all__`` (``cytoplex.qc``, task 7.1) twice: from the runtime docstring and
 from the ``.pyi`` stub docstring (``_cytoplex.pyi`` for the extension), both in a namespace

@@ -5,9 +5,8 @@ Does: read the one ```bash block under the `### Run by CI` heading of the
 failure and exit non-zero. With `--check-clean` it also fails if the commands left
 the git working tree dirty (a formatter or `--fix` changed a tracked file, or a
 command wrote a file that is neither tracked nor ignored). With `--only` it runs just
-the commands that contain one of the given texts, for a partial rerun under the rules
-in AGENTS.md ("Rerunning part of the gate"); a full run still comes last before every
-commit.
+the commands that contain one of the given texts, which is how the checks of one task
+run (AGENTS.md, "Task checks"). A full run is for when the user asks and for releases.
 
 Does not: install anything itself, or run the "On purpose only" commands.
 

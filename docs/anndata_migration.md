@@ -5,7 +5,7 @@ cytoplex's feature access (task 7.4). The workflow calls (`sc.pp`, `sc.tl`, read
 writing) are in [From AnnData and scanpy to cytoplex](migration.md). Every row of the table
 below is run by `tests/test_feature_access.py` on the pbmc3k fixture, both sides, and
 the results are compared value for value (`test_migration_row`): a row that stops
-matching fails the local gate.
+matching fails the full check.
 
 cytoplex has no `obs`, `var`, `.X` or `__getitem__` (R4). Values come out through
 terminals that run the plan and return Polars objects or ints (R1, R3), and every name

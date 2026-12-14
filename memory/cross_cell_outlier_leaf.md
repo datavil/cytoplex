@@ -22,5 +22,5 @@ one shows up as a "layer not read" or a recipe name that never resolves.
 
 **Parity:** scater's `isOutlier` (scuttle 1.18, constant 1.4826) and the book's
 `is_outlier` (scipy MAD, constant 1) are both just `constant`. scater's references are
-precomputed (`tests/fixtures/make_scater_reference.py`, R 4.5) because the gate has no R.
+precomputed (`tests/fixtures/make_scater_reference.py`, R 4.5) because the full check has no R.
 scanpy's top-N percent sums float32 totals: 5e-5 relative on a float layer, exact on counts.

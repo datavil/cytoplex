@@ -7,7 +7,7 @@ and where the work stands, and it does not repeat the rules.
 ## Read first, in this order
 
 1. [AGENTS.md](AGENTS.md) is the contract: design rules R1–R12, the task protocol,
-   orchestration, golden rules, naming, errors, architecture and the gate commands.
+   orchestration, golden rules, naming, errors, architecture and the full check commands.
 2. [Implementation Plan.md](Implementation%20Plan.md) holds the open tasks.
    [Implementation Plan - Done.md](Implementation%20Plan%20-%20Done.md) holds the closed
    tasks with their notes.
@@ -81,7 +81,7 @@ such as memory limits and thread counts). Snapshot files are in
 | `tests/upstream/` | Reference files of scanpy's and anndata's own tests, with their licences (`NOTICE.md`); `tests/test_upstream_*.py` holds the ported tests |
 | `tests/typing/` | A pyright check of the typed expression API |
 | `docs/` | The docs site: `format.md` (the store format spec), `errors.md` (generated), migration guides, `plotting.md`, `release.md` (the release checklist), and `tutorials/` (clustering and interop, each with runnable scripts) |
-| `scripts/agents_commands.py` | Runs the gate, the commands listed in AGENTS.md under "Commands". `--only TEXT` runs some of them; `--check-clean` also fails if the working tree changed |
+| `scripts/agents_commands.py` | Runs the full check, the commands listed in AGENTS.md under "Commands". `--only TEXT` runs some of them; `--check-clean` also fails if the working tree changed |
 | `scripts/` (others) | `llms_txt.py`, `stubs.py`, `docs_hooks.py` (mkdocs hooks that read the plan files), `error_registry.py`, `rust_tests.py`, `wheel_smoke.py`, `release_version.py`, `remote_store_tests.py` |
 | `benchmarks/suite/` | Task 10.3's benchmark suite against scanpy and rapids-singlecell, with a baseline regression check (`baseline-darwin-arm64.json`) |
 | `benchmarks/scanpy_workflow/` | One-off timing scripts. See [its README](benchmarks/scanpy_workflow/README.md); `interleave.py` is the fair-timing harness, and `profile_100k/` holds the latest report |
@@ -127,10 +127,12 @@ These are in AGENTS.md or the plan, or were given by the user during sessions:
 - **Commits:** commit straight to `main`, with no branches or PRs, and push after each
   task. Start each message with the task ID (`[12.14] ...`). Commit with
   `uv run git commit` so the hooks find the tools, and never bypass the hooks.
-- **The gate before every commit:**
-  `uv run --no-project python scripts/agents_commands.py --check-clean`. It runs 18
-  commands, takes about 17 minutes in all (the Rust tests take about 12) and fails on
-  a dirty tree. Commit first, or run it without `--check-clean`.
+- **Before a commit:** only the task checks (AGENTS.md, "Task checks"), once. The full
+  check, `uv run --no-project python scripts/agents_commands.py --check-clean`, takes about
+  17 minutes of the whole machine: run it only when the user asks, and once before a
+  release. It fails on a dirty tree.
+- **Minimal resources:** one session building at a time, nothing run twice without a
+  reason (AGENTS.md, "Cost discipline").
 - **Accuracy:** no speed-up may cost accuracy. R11 requires bit-identical results at
   any thread count, and benchmarks are never gamed (golden rule 8).
 - **Strategy:** each optimization task measures first, then proposes options. The
@@ -141,8 +143,8 @@ These are in AGENTS.md or the plan, or were given by the user during sessions:
   `benchmarks/scanpy_workflow/interleave.py`, which runs the configurations in turn,
   records CPU time and takes the lock `/Volumes/ZKT7/LIFE/dev/datavil/cytoplex-bench.lock`.
   Run builds under `nice -n 10` while timing runs.
-- **Parallel work:** run tasks in parallel only in separate git worktrees, then
-  rebase, merge fast-forward only, and push.
+- **One session at a time** builds or tests, in its own git worktree; then rebase, merge
+  fast-forward only, and push.
 
 ## Machine notes (the user's Mac)
 

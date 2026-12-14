@@ -1,6 +1,6 @@
 """Task 7.6: the ``_cytoplex.pyi`` stub matches what the extension exposes at run time.
 
-``scripts/stubs.py --check`` (the gate) proves the stub is what the bindings generate;
+``scripts/stubs.py --check`` (the full check) proves the stub is what the bindings generate;
 this test proves the generated and hand-written parts describe the built extension:
 the same public names, for every class the same public members, for every function and
 method the same parameters (names, kinds, defaults) as its ``__text_signature__``, and
@@ -29,7 +29,7 @@ _TYPE_ONLY_BASES = {"TypedDict", "Protocol"}
 _STUB_ONLY_MEMBERS = {"__hash__"}
 
 # Run-time members a stub leaves out: ``__repr__`` and ``__str__`` return ``str`` as
-# ``object``'s do, and ruff's PYI029 (run by the gate) removes them from stubs.
+# ``object``'s do, and ruff's PYI029 (run by the full check) removes them from stubs.
 _RUNTIME_ONLY_MEMBERS = {"__repr__", "__str__"}
 
 # Dunders compared: the ones the bindings define. ``object``'s own (``__init__``,

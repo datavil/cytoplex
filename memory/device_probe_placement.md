@@ -50,8 +50,8 @@
   `InstanceFlags::empty()`. `enumerate_adapters` is async in wgpu 30 (`pollster`).
   Skip `DeviceType::Cpu` adapters (llvmpipe, WARP): they are not GPUs.
 - Versions are CubeCL 0.11's (wgpu 30, cudarc 0.19) so 9.2 adds no second copy.
-- The workspace build never turns the GPU features on, so the gate lints and tests
+- The workspace build never turns the GPU features on, so the full check lints and tests
   `cytoplex-gpu --all-features` on its own lines; the Metal check is an ignored test
   (`cargo test -p cytoplex-gpu --features wgpu -- --ignored`), since CI's macOS VMs have no GPU.
 - A Python build with GPUs: `MATURIN_PEP517_ARGS="--features wgpu" uv sync
-  --reinstall-package cytoplex` (then rebuild without it before the gate).
+  --reinstall-package cytoplex` (then rebuild without it before the full check).

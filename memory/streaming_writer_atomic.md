@@ -19,4 +19,4 @@ the lock file still exists: another writer's cleanup may have deleted it first.
   see polars_parquet_tables.md), so clippy's `incompatible_msrv` no longer fires.
 - zarrs omits `attributes` from a group `zarr.json` when it is empty.
 - The kill test re-runs its own test binary (`current_exe()`, an `#[ignore]` child test
-  gated by an env var) and kills it with `Child::kill` (SIGKILL / TerminateProcess).
+  enabled by an env var) and kills it with `Child::kill` (SIGKILL / TerminateProcess).

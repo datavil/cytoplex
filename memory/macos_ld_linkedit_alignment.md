@@ -16,7 +16,7 @@ normal `ld`:
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 ```
 
-With it, the release build loads and the whole local gate passes. It is a machine
+With it, the release build loads and the full check passes. It is a machine
 setting, not repo config: the path exists only where those CLT are installed, and CI's
 macOS runners use their own Xcode. Keep it in the shell profile of this machine. After
 changing `SDKROOT`, touch a cytoplex-py source so cargo relinks the extension.

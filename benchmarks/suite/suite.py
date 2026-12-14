@@ -4,7 +4,7 @@ Usage (from the repo root, see README.md)::
 
     uv run python benchmarks/suite/suite.py                  # pbmc3k and 10k, compare
     uv run python benchmarks/suite/suite.py --sizes 50k,100k --threads 1,4,10
-    uv run python benchmarks/suite/suite.py --smoke          # the gate's check (seconds)
+    uv run python benchmarks/suite/suite.py --smoke          # run by the full check (seconds)
     uv run python benchmarks/suite/suite.py --update-baseline
 
 What it does: for each dataset size, prepares the data once (``.h5ad`` and a converted
@@ -29,7 +29,7 @@ number regressed past the thresholds of ``benchmark_report.THRESHOLDS``, 2 on a 
 error, 3 when a benchmark command fails, 0 otherwise (also when no comparable baseline
 exists: the table says so).
 
-What it does not: optimise anything, judge scanpy's numbers, or run in the default gate
+What it does not: optimise anything, judge scanpy's numbers, or run in the full check
 beyond ``--smoke`` (a 500-cell cytoplex-only run that checks the harness works).
 """
 

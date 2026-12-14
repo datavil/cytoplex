@@ -1,6 +1,6 @@
 # CI (task 1.4): lint once, then tests and wheel builds on every OS and architecture.
 # CI runs only on demand and for releases (decided by the user, Nov 7, 2026): tasks are
-# gated locally by AGENTS.md "Run the whole list". Run it by hand with
+# run locally by AGENTS.md "Run the whole list". Run it by hand with
 # `gh workflow run ci.yml`; pushing a `v*` tag runs it for a release, called by
 # release.yml (task 10.6), which publishes the wheels built here once every job passes.
 name: CI

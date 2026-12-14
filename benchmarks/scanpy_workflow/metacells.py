@@ -5,7 +5,7 @@ holds it with ``collect``, then for k = n/50 and n/200 groups the cells with cyt
 ``metacells`` (3 epochs) and with scikit-learn's ``KMeans`` (Lloyd, 25 iterations,
 random init) over the same seeds. Prints, as JSON lines, each side's mean training MSE
 and median seconds, and checks that cytoplex's labels and centroids are bit-identical at
-1, 4 and all threads. Not part of the gate (minutes on 50k cells); the numbers go in
+1, 4 and all threads. Not part of the full check (minutes on 50k cells); the numbers go in
 performance.md.
 
     uv run python metacells.py store.cpx [--seeds 10] [--threads 10]

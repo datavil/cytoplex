@@ -44,4 +44,4 @@
   large blocks resident, so reuse the plan buffers rather than reallocating each epoch.
 - Result: 50k step 6.77 / 4.40 / 3.99 s on 1 / 4 / 10 threads (was 9.78 / 9.64 / 10.19),
   1M 94.1 s (was 203.9). Two busy cores (a transcode) took the 10-thread step to 4.95 s:
-  time 10-thread runs only with every other process gated off.
+  time 10-thread runs only with every other process stopped.

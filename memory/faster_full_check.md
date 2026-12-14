@@ -1,4 +1,4 @@
-# A faster local gate (task 1.7)
+# A faster full check (task 1.7)
 
 **Works:**
 
@@ -6,7 +6,7 @@
   runs maturin, whose cargo build in `target/` is incremental: about 2 s when nothing
   changed. Its cargo fingerprints (dep-info, so `include_str!` files such as
   `plan_json.schema.json` count) are a more reliable staleness check than uv's
-  `cache-keys` (only `.rs` and Cargo files) or a hash of the sources, so the gate keeps
+  `cache-keys` (only `.rs` and Cargo files) or a hash of the sources, so the full check keeps
   it and only drops the separate plain `uv sync` line it implies.
 - **cargo-nextest** (`scripts/rust_tests.py`): one process per test and binaries side
   by side, then `cargo test --doc` (nextest runs no doctests); `cargo test` when nextest
@@ -30,5 +30,5 @@
   own-process binary (`crates/*/tests/*.rs` outside `it/`) the machine alone
   (`threads-required = "num-test-threads"`); `tests/test_agents_commands.py` fails if
   a new one is missing from the filter.
-- Draft scripts left under `target/` break the gate: pyright checks every `.py` file
+- Draft scripts left under `target/` break the full check: pyright checks every `.py` file
   outside dot-directories, ignored or not.

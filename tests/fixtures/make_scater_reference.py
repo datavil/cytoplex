@@ -9,7 +9,7 @@ digest, the fixture digests and the R and scuttle versions.
 :func:`load_scater_reference` reads them back, checked against the manifest, with
 numpy only, so the parity test runs where R is not installed.
 
-What it does not: run in the gate. R is needed only to regenerate the file, on
+What it does not: run in the full check. R is needed only to regenerate the file, on
 purpose (say so in the commit), as for the scanpy references.
 """
 

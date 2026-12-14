@@ -22,6 +22,6 @@
   Compare by median row error and kNN overlap (`interop.*`), not element-wise.
 - A `Protocol` in `crates/cytoplex-py/stubs/expressions.pyi` (`_SupportsDLPack`) has no
   runtime object: `tests/test_stubs.py` lists `Protocol` as a type-only base.
-- The `interop` dependency group (PyTorch) is not a default group: the gate's `uv sync`
+- The `interop` dependency group (PyTorch) is not a default group: the full check's `uv sync`
   removes it; `uv run --group interop pytest tests/test_interop.py` runs the parity
   tests. Notebook imports of scvi/harmonypy carry `pyright: ignore[reportMissingImports]`.

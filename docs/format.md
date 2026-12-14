@@ -624,7 +624,7 @@ by a cytoplex sink is compared as one file, every byte: the HDF5 writer records 
 creation or modification times (no `obj_track_times` on the file, its groups or its
 datasets), so the same store exports to the same bytes. `tests/test_reproducibility.py`
 applies the rule to a pipeline on pbmc3k that writes every kind of member, at one
-thread and at one thread per core, in both sinks (local gate and CI).
+thread and at one thread per core, in both sinks (full check and CI).
 
 ## 11. Versioning and compatibility
 

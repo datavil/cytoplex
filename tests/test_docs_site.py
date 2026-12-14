@@ -4,7 +4,7 @@ The migration table (``docs/migration.md``) names cytoplex calls: every name mus
 every call must bind to its signature, and the page's workflow must build a plan. The
 design rules page must hold R1 to R12 as the plan and AGENTS.md list them, and the API
 reference must show every public item of ``llms.txt``. ``zensical build --strict`` itself
-runs in the local gate (AGENTS.md, Commands).
+runs in the full check (AGENTS.md, Commands).
 """
 
 from __future__ import annotations

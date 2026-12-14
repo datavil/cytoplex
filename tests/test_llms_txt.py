@@ -1,6 +1,6 @@
 """Task 8.6: every public item of cytoplex is in ``llms.txt``, and its example passes.
 
-``llms.txt`` is generated from the stubs by ``scripts/llms_txt.py`` (the gate runs it
+``llms.txt`` is generated from the stubs by ``scripts/llms_txt.py`` (the full check runs it
 with ``--check``, so the file is what the docstrings say). These tests hold it to the
 built package: every public item has an entry (the names of ``cytoplex``, ``cytoplex.qc`` and
 ``cytoplex.dtypes``, every public class of the extension and its public methods and
