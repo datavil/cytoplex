@@ -460,7 +460,7 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
     "columns": [
       {"name": "cell_id", "dtype": "String"},
       {"name": "louvain", "dtype": "Enum", "n_categories": 3, "ordered": false},
-      {"name": "n_genes", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "n3"}}
+      {"name": "n_genes", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "3"}}
     ]
   },
   "genes": {
@@ -479,8 +479,10 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
   the Polars dtype names of §5.3 (array dtypes below use Zarr names). `n_categories` and
   `ordered` appear exactly when `dtype` is `"Enum"`.
 - `lineage` is optional and lives only here. It marks a stored derived column with the
-  layer and plan node it came from. Node IDs are the stable, deterministic IDs of the
-  plan JSON (4.3), so lineage does not break 8.7. Its use (3.8): a cell column with
+  layer and plan node it came from. `node` is the bare node ID as a string (`"3"`); the
+  `n<ID>` form (`"n3"`) is only for the keys of `seeds`, `devices.nodes` and
+  `run.timings` in `provenance.json` (§9). Node IDs are the stable, deterministic IDs of
+  the plan JSON (4.3), so lineage does not break 8.7. Its use (3.8): a cell column with
   `lineage` was computed over every gene of the store, so a plan that changes the gene
   axis (`filter_genes`) refuses to read it as stored (`CP-E301`) and reads it
   recomputed on request (`cell_column(name).recompute()`, which needs `lineage`:

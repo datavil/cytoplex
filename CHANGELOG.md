@@ -60,6 +60,8 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   `explain()` shows. Before, the steps after the aggregate ignored an `on()` before it and
   ran on the CPU, and the steps before it ignored one after it. A plan that asks for a GPU
   this way now runs on it, or raises `CP-E504` where there is none. (#27)
+- The store format page shows a column's lineage node as stores hold it: `"3"`, not `"n3"`.
+  (#28)
 
 ## [0.1.0] - 2026-12-11
 
