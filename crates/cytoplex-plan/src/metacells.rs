@@ -5,9 +5,9 @@
 //! (at least 1, at most the cells reaching the node: `CP-E215`, checked here when the
 //! count is known and when the plan runs otherwise), the epochs (1 to
 //! [`METACELLS_MAX_EPOCHS`]), the seed and the cell column written. Its output schema
-//! adds the cell column `into` as `String` (each cell's metacell, `'0'`, `'1'`, ...,
-//! as cluster labels are) and the `float32` cell embedding `<into>_centroids`
-//! ([`centroids_name`]): each cell's row is its metacell's centroid, so every sink
+//! adds the cell column `into` as an `Enum` without a category count (each cell's
+//! metacell, `'0'`, `'1'`, ..., as cluster labels are) and the `float32` cell embedding
+//! `<into>_centroids` ([`centroids_name`]): each cell's row is its metacell's centroid, so every sink
 //! stores it as any cell embedding. Changes no axis; cross-cell.
 //! Does not: group (cytoplex-exec's `metacells.rs` runs e-means), or get inserted by any
 //! other step, default or device rule: it runs only when `metacells` is called
@@ -103,7 +103,7 @@ impl Transform for Metacells {
             .clone()
             .with_column(
                 Axis::Cells,
-                ColumnSchema::new(self.into.clone(), ColumnDtype::String),
+                ColumnSchema::new(self.into.clone(), ColumnDtype::LABELS),
             )
             .with_embedding(EmbeddingSchema {
                 name: centroids_name(&self.into),

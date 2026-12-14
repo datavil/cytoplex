@@ -287,19 +287,19 @@ impl<'a> Resolver<'a> {
                 let unordered = [&left, &right]
                     .into_iter()
                     .find_map(|operand| match operand {
-                        Operand::Expr(expr) if ordering && self.is_unordered_enum(expr) => {
-                            Some(expr.to_string())
+                        Operand::Expr(expr) if ordering => {
+                            Some((self.unordered(expr)?, expr.to_string()))
                         }
                         _ => None,
                     });
                 let expr = Expr::binary(left, *op, right)?;
                 match unordered {
-                    Some(operand) => Err(CytoplexError::ExpressionOperand {
+                    Some((got, operand)) => Err(CytoplexError::ExpressionOperand {
                         operation: op.symbol().to_owned(),
                         accepted: "numeric operands, string operands or an ordered \
                                    categorical column"
                             .to_owned(),
-                        got: "an unordered categorical column".to_owned(),
+                        got: got.to_owned(),
                         operand,
                     }),
                     None => Ok(expr),
@@ -320,15 +320,27 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Whether `expr` is a resolved column stored as an unordered `Enum`.
-    fn is_unordered_enum<A: ExprAxis>(&self, expr: &Expr<A>) -> bool {
+    /// What `expr` is, if it is a resolved column that a store holds as an unordered
+    /// `Enum`, so `collect()` does not change which orderings are refused (issue 4).
+    /// `String` is the dtype of the ID column only (format.md §5.3): a step's copy of
+    /// the IDs is declared `String` too and written as an `Enum`.
+    fn unordered<A: ExprAxis>(&self, expr: &Expr<A>) -> Option<&'static str> {
         let ExprNode::Source(Source::Column { name } | Source::Recompute { name }) =
             expr.node().as_ref()
         else {
-            return false;
+            return None;
         };
-        self.column(A::AXIS, name)
-            .is_some_and(|column| matches!(column.dtype, ColumnDtype::Enum { ordered: false, .. }))
+        let id_column = match A::AXIS {
+            Axis::Cells => "cell_id",
+            Axis::Genes => "gene_id",
+        };
+        match self.column(A::AXIS, name)?.dtype {
+            ColumnDtype::Enum { ordered: false, .. } => Some("an unordered categorical column"),
+            ColumnDtype::String if name != id_column => {
+                Some("a text column, which is stored as an unordered categorical column")
+            }
+            _ => None,
+        }
     }
 
     fn table(&self, axis: Axis) -> &'a TableSchema {

@@ -633,7 +633,7 @@ fn with_cells_adds_and_replaces_columns_with_declared_dtypes() {
     assert_eq!(
         dtype("batch_copy"),
         ColumnDtype::Enum {
-            n_categories: 2,
+            n_categories: Some(2),
             ordered: false
         }
     );
@@ -895,10 +895,10 @@ fn leiden() -> Cluster {
 }
 
 #[test]
-fn cluster_adds_a_string_cell_column() {
+fn cluster_adds_a_label_column_without_a_category_count() {
     let plan = scan().cluster(leiden()).unwrap();
     let column = plan.output_schema().column(Axis::Cells, "leiden").unwrap();
-    assert_eq!(*column, ColumnSchema::new("leiden", ColumnDtype::String));
+    assert_eq!(*column, ColumnSchema::new("leiden", ColumnDtype::LABELS));
     assert_eq!(plan.cell_scope(), CellScope::CrossCell);
     assert_eq!(plan.changes_axis(), None);
     assert_eq!(

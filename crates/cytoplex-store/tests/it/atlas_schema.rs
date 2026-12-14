@@ -81,7 +81,7 @@ fn schema_read_from_a_store_equals_the_schema_written() {
     writer.finish(&cells, None).unwrap();
 
     let enumeration = |n_categories, ordered| ColumnDtype::Enum {
-        n_categories,
+        n_categories: Some(n_categories),
         ordered,
     };
     let written = AtlasSchema {

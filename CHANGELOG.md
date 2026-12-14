@@ -26,6 +26,18 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   and cannot give the `provenance()` of a store written from one (`CP-E304`); it reads
   such a store, and every plan on a store, as before.
 
+### Changed
+
+- The text columns a plan computes (`leiden`, `louvain` and `metacells` labels, and copies
+  of `cell_id` or `gene_id`) cannot be ordered with `<`, `<=`, `>` or `>=` any more:
+  `CP-E205` when the plan is built. Before, such a plan ran, and was refused only after
+  `collect()`. Select clusters with `==`. A saved plan that orders one no longer loads, and
+  `provenance()` and `.recompute()` cannot use such a plan recorded in a store; the store's
+  data reads as before. (#4)
+- `schema()` calls cluster and metacell labels `Enum` before the plan runs, as after it
+  (was `String`), without `n_categories`, which only the run finds. `pull` and `select` of
+  such labels when no cell is left give an `Enum` without categories (was `String`). (#4)
+
 ## [0.1.0] - 2026-12-11
 
 The first release, 0.1.0. Store format: writes `format_version` "0.2", reads "0.1", "0.2".

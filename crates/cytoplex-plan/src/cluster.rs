@@ -3,9 +3,9 @@
 //! Does: hold the method, the graph (a cell graph of the plan: `CP-E109` otherwise),
 //! the resolution (positive and finite: `CP-E215`), the seed and the output column.
 //! Its output schema adds the cell column `into` (replacing one of that name) as
-//! `String`, with no lineage: scanpy stores cluster labels as categorical strings
-//! (`'0'`, `'1'`, ...), and how many there are is known only when the plan runs, so
-//! the `Enum` category count waits for the sink. Changes no axis; cross-cell.
+//! an unordered `Enum`, with no lineage: scanpy stores cluster labels as categorical
+//! strings (`'0'`, `'1'`, ...). How many there are is known only when the plan runs, so
+//! the schema has no category count (`ColumnDtype::LABELS`). Changes no axis; cross-cell.
 //! Does not: cluster (cytoplex-exec's `leiden.rs`, task 6.8, which hands the column to the
 //! stream as an `Enum` of the clusters' numbers).
 
@@ -88,7 +88,7 @@ impl Transform for Cluster {
     fn output_schema(&self, input: &PlanSchema) -> PlanSchema {
         input.clone().with_column(
             Axis::Cells,
-            ColumnSchema::new(self.into.clone(), ColumnDtype::String),
+            ColumnSchema::new(self.into.clone(), ColumnDtype::LABELS),
         )
     }
 }

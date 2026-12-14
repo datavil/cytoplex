@@ -2113,7 +2113,7 @@ class Atlas:
             for a name, and the expression's text for an expression. A sparse value that
             is absent is 0 (R9). A stored text column is an ``Enum`` with its stored
             categories, also when the plan keeps no cells; labels the plan computes
-            (``leiden``, ``metacells``) are then ``String``.
+            (``leiden``, ``metacells``) are then an ``Enum`` without categories.
             Handed to Polars without a copy (the Arrow C stream interface).
 
         Raises
@@ -2183,8 +2183,8 @@ class Atlas:
             feature in the order given, one row per cell in ``cell_ids()`` order. Even one
             feature gives a frame (R3). A sparse value that is absent is 0 (R9). A stored
             text column is an ``Enum`` with its stored categories, also when the plan keeps
-            no cells; labels the plan computes (``leiden``, ``metacells``) are then
-            ``String``.
+            no cells; labels the plan computes (``leiden``, ``metacells``) are then an
+            ``Enum`` without categories.
             Handed to Polars without a copy (the Arrow C stream interface).
 
         Raises
@@ -3609,7 +3609,9 @@ class Table:
         dict
             A new ``{"columns": [...]}`` dict, one dict per column with ``name`` and
             ``dtype``, ``n_categories`` and ``ordered`` for an ``Enum`` column, and
-            ``lineage`` when the store records one. Changing it changes nothing else.
+            ``lineage`` when the store records one. Labels the plan computes (``leiden``,
+            ``louvain``, ``metacells``) have no ``n_categories`` yet: only the run finds
+            it. Changing the dict changes nothing else.
 
         Examples
         --------

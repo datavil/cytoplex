@@ -90,7 +90,10 @@ fn column_dict<'py>(py: Python<'py>, column: &ColumnSchema) -> PyResult<Bound<'p
         ordered,
     } = column.dtype
     {
-        dict.set_item("n_categories", n_categories)?;
+        // Labels of the plan have no number of categories before it runs.
+        if let Some(n_categories) = n_categories {
+            dict.set_item("n_categories", n_categories)?;
+        }
         dict.set_item("ordered", ordered)?;
     }
     if let Some(lineage) = &column.lineage {
@@ -297,7 +300,9 @@ impl PyTable {
     /// dict
     ///     A new ``{"columns": [...]}`` dict, one dict per column with ``name`` and
     ///     ``dtype``, ``n_categories`` and ``ordered`` for an ``Enum`` column, and
-    ///     ``lineage`` when the store records one. Changing it changes nothing else.
+    ///     ``lineage`` when the store records one. Labels the plan computes (``leiden``,
+    ///     ``louvain``, ``metacells``) have no ``n_categories`` yet: only the run finds
+    ///     it. Changing the dict changes nothing else.
     ///
     /// Examples
     /// --------

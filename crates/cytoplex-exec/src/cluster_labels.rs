@@ -4,8 +4,8 @@
 //! column `into` to each block's computed columns (replacing one of that name), as a
 //! Polars `Enum` with the categories `"0"`, `"1"`, ... in number order: scanpy's
 //! categorical labels (`natsorted`), every cluster a category even where a later
-//! filter leaves it no cell. The plan declares the column `String` (the categories are
-//! known only once the clustering ran); a sink writes it as this `Enum`.
+//! filter leaves it no cell. The plan declares an `Enum` without a category count
+//! (known only once the clustering ran); a sink writes it as this `Enum`.
 //! Does not: cluster (see `leiden.rs`).
 
 use std::sync::Arc;

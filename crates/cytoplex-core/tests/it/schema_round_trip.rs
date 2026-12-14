@@ -28,7 +28,7 @@ fn column_dtype() -> impl Strategy<Value = ColumnDtype> {
         Just(ColumnDtype::Float64),
         Just(ColumnDtype::String),
         (any::<u64>(), any::<bool>()).prop_map(|(n_categories, ordered)| ColumnDtype::Enum {
-            n_categories,
+            n_categories: Some(n_categories),
             ordered
         }),
     ]

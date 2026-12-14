@@ -167,8 +167,15 @@ fn table_bytes(table: &TableSchema, rows: u64) -> (u128, u128) {
             .iter()
             .fold((0, 0, 0), |(held, largest, enums), column| {
                 let (bytes, is_enum) = match column.dtype {
-                    ColumnDtype::String => (rows * u128::from(ASSUMED_STRING_BYTES), false),
-                    ColumnDtype::Enum { n_categories, .. } => (
+                    // Labels an aggregate groups by: their number is not known yet.
+                    ColumnDtype::String
+                    | ColumnDtype::Enum {
+                        n_categories: None, ..
+                    } => (rows * u128::from(ASSUMED_STRING_BYTES), false),
+                    ColumnDtype::Enum {
+                        n_categories: Some(n_categories),
+                        ..
+                    } => (
                         rows * 4 + u128::from(n_categories) * u128::from(ASSUMED_CATEGORY_BYTES),
                         true,
                     ),

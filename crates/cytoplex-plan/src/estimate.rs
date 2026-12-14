@@ -80,7 +80,7 @@
 //! are held until it ends (resident).
 //! What stays in memory: each scanned layer's `tile_offsets`; every column (8 bytes a
 //! value; `Boolean` and 8-bit 1, 16-bit 2, 32-bit and `Enum` codes 4, `String` 16 as
-//! Polars string views), embedding (`rows x width x dtype`) and graph (`nnz x (4 +
+//! Polars string views, computed labels 16), embedding (`rows x width x dtype`) and graph (`nnz x (4 +
 //! dtype) + (n_cells + 1) x 8`) a node writes; and the state of cross-cell nodes:
 //! median `normalize_total` `n_cells x 8`, `scale` and `highly_variable_genes`
 //! `n_genes x 16`, and while their statistics pass runs `n_genes x 16` more per block
@@ -1213,7 +1213,9 @@ fn float_bytes(dtype: FloatDtype) -> u128 {
     }
 }
 
-/// Bytes of one value of a column in memory (Polars): `String` as a 16-byte view.
+/// Bytes of one value of a column in memory (Polars): `String` as a 16-byte view, and
+/// the labels a step computes (an `Enum` without a category count) as the position and
+/// label it holds per cell.
 pub(crate) fn column_value_bytes(dtype: &ColumnDtype) -> u128 {
     match dtype {
         ColumnDtype::Boolean | ColumnDtype::Int8 | ColumnDtype::UInt8 => 1,
@@ -1221,9 +1223,15 @@ pub(crate) fn column_value_bytes(dtype: &ColumnDtype) -> u128 {
         ColumnDtype::Int32
         | ColumnDtype::UInt32
         | ColumnDtype::Float32
-        | ColumnDtype::Enum { .. } => 4,
+        | ColumnDtype::Enum {
+            n_categories: Some(_),
+            ..
+        } => 4,
         ColumnDtype::Int64 | ColumnDtype::UInt64 | ColumnDtype::Float64 => 8,
-        ColumnDtype::String => 16,
+        ColumnDtype::String
+        | ColumnDtype::Enum {
+            n_categories: None, ..
+        } => 16,
     }
 }
 

@@ -28,7 +28,7 @@ pub(crate) fn column_dtype(dtype: &DataType) -> Option<ColumnDtype> {
         DataType::Float64 => ColumnDtype::Float64,
         DataType::String => ColumnDtype::String,
         DataType::Enum(categories, _) => ColumnDtype::Enum {
-            n_categories: categories.categories().len() as u64,
+            n_categories: Some(categories.categories().len() as u64),
             ordered: false,
         },
         _ => return None,

@@ -119,7 +119,7 @@ fn metacells_bound_the_groups_and_keep_their_centroids() {
     assert_eq!(schema.embeddings[0].width, 2);
     assert_eq!(
         schema.cells.columns[1].dtype,
-        ColumnDtype::String,
+        ColumnDtype::LABELS,
         "the label as the plan declares it"
     );
     // `neighbors` searches the centroids by default.

@@ -298,7 +298,7 @@ fn column_dtypes_map_to_kinds() {
     assert_eq!(ExprDtype::of_column(ColumnDtype::String), ExprDtype::String);
     assert_eq!(
         ExprDtype::of_column(ColumnDtype::Enum {
-            n_categories: 3,
+            n_categories: Some(3),
             ordered: false
         }),
         ExprDtype::String

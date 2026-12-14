@@ -2728,7 +2728,7 @@ impl Atlas {
     ///     for a name, and the expression's text for an expression. A sparse value that
     ///     is absent is 0 (R9). A stored text column is an ``Enum`` with its stored
     ///     categories, also when the plan keeps no cells; labels the plan computes
-    ///     (``leiden``, ``metacells``) are then ``String``.
+    ///     (``leiden``, ``metacells``) are then an ``Enum`` without categories.
     ///     Handed to Polars without a copy (the Arrow C stream interface).
     ///
     /// Raises
@@ -2817,8 +2817,8 @@ impl Atlas {
     ///     feature in the order given, one row per cell in ``cell_ids()`` order. Even one
     ///     feature gives a frame (R3). A sparse value that is absent is 0 (R9). A stored
     ///     text column is an ``Enum`` with its stored categories, also when the plan keeps
-    ///     no cells; labels the plan computes (``leiden``, ``metacells``) are then
-    ///     ``String``.
+    ///     no cells; labels the plan computes (``leiden``, ``metacells``) are then an
+    ///     ``Enum`` without categories.
     ///     Handed to Polars without a copy (the Arrow C stream interface).
     ///
     /// Raises

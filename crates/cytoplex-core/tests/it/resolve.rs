@@ -5,8 +5,8 @@
 #![allow(clippy::unwrap_used)]
 
 use cytoplex_core::{
-    AtlasSchema, BinaryOp, CellExpr, ExprDtype, ExprNode, GeneExpr, GeneIds, Literal, Resolver,
-    Source, StrFunction,
+    AtlasSchema, BinaryOp, CellExpr, ColumnDtype, ColumnSchema, ExprDtype, ExprNode, GeneExpr,
+    GeneIds, Literal, Resolver, Source, StrFunction,
 };
 use cytoplex_error::CytoplexError;
 
@@ -398,6 +398,30 @@ fn ordering_needs_an_ordered_categorical() {
             )
             .is_ok()
         );
+    }
+    // Columns a plan computes: labels without a category count and a copy of the IDs,
+    // which a store holds as an unordered `Enum` (issue 4).
+    let (mut schema, genes) = (schema(), genes());
+    for (name, dtype) in [
+        ("leiden", ColumnDtype::LABELS),
+        ("copied_id", ColumnDtype::String),
+    ] {
+        schema.cells.columns.push(ColumnSchema::new(name, dtype));
+        schema.genes.columns.push(ColumnSchema::new(name, dtype));
+        let resolver = Resolver::new(&schema, &genes, None, "pbmc.cpx");
+        let cells = CellExpr::binary(column(name), BinaryOp::Lt, literal()).unwrap();
+        let error = resolver.resolve(&cells).unwrap_err();
+        assert_eq!(error.code(), "CP-E205");
+        assert!(
+            error.to_string().ends_with(&format!(
+                "unordered categorical column: cell_column('{name}')"
+            )),
+            "{error}"
+        );
+        let genes = GeneExpr::binary(GeneExpr::column(name), BinaryOp::Lt, literal()).unwrap();
+        assert_eq!(resolver.resolve(&genes).unwrap_err().code(), "CP-E205");
+        let equal = CellExpr::binary(column(name), BinaryOp::Eq, literal()).unwrap();
+        assert!(resolver.resolve(&equal).is_ok());
     }
     for op in [BinaryOp::Eq, BinaryOp::NotEq] {
         assert!(

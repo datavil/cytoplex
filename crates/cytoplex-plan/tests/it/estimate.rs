@@ -15,9 +15,9 @@ use std::sync::Arc;
 use cytoplex_core::{AtlasSchema, CellExpr, GeneExpr, GeneIds};
 use cytoplex_plan::{
     ASSUMED_CATEGORY_BYTES, ASSUMED_NNZ_CHUNK_SIZE, ASSUMED_NNZ_SHARD_SIZE, ASSUMED_STRING_BYTES,
-    CostEstimate, DeviceRequest, HELD_BLOCK_BYTES, HvgFlavor, Member, Metric, NeighborSearch,
-    Neighbors, OptimizeOptions, Output, PCA_POWER_ITERATIONS, PhysicalOptions, Plan, Scrublet,
-    Sink, physical_plan,
+    CostEstimate, DeviceRequest, HELD_BLOCK_BYTES, HvgFlavor, Member, Metacells, Metric,
+    NeighborSearch, Neighbors, OptimizeOptions, Output, PCA_POWER_ITERATIONS, PhysicalOptions,
+    Plan, Scrublet, Sink, physical_plan,
 };
 
 const N_CELLS: u64 = 10_000;
@@ -468,6 +468,45 @@ fn metadata_only_plans_read_no_matrix() {
     // and holds it and the column.
     assert_eq!(estimate.block_memory(), N_CELLS * 40 * 3 / 2);
     assert_eq!(estimate.resident_memory(), N_CELLS * 4 + CELL_TABLE);
+}
+
+/// Issue 4: labels have an `Enum` dtype but no category count, and the step that computes
+/// them holds a position and a label per cell (16 bytes), not a 4-byte code.
+#[test]
+fn computed_labels_hold_a_position_and_a_label_per_cell() {
+    let schema = schema_json(N_CELLS, N_GENES, 2_000_000).replace(
+        r#""embeddings": []"#,
+        r#""embeddings": [{"name": "pca", "axis": "cells", "width": 3, "dtype": "float32"}]"#,
+    );
+    let genes: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
+    let labelled = Plan::scan(
+        "estimate.cpx",
+        serde_json::from_str(&schema).unwrap(),
+        GeneIds::new(genes),
+    )
+    .metacells(Metacells {
+        embedding: "pca".to_owned(),
+        n_components: None,
+        n_metacells: 4,
+        epochs: 2,
+        seed: 0,
+        into: "label".to_owned(),
+    })
+    .unwrap();
+    let copied = labelled
+        .with_cells([("copy".to_owned(), CellExpr::column("label"))])
+        .unwrap();
+    let resident = |plan: &Arc<Plan>, columns: &[&str]| {
+        let members = columns
+            .iter()
+            .map(|&name| Member::CellColumn(name.to_owned()));
+        estimate(&[Output::members(plan, members).unwrap()]).resident_memory()
+    };
+    assert_eq!(
+        resident(&copied, &["label", "copy"]) - resident(&labelled, &["label"]),
+        N_CELLS * 16 + CELL_TABLE,
+        "the copy, and the cell table `with_cells` reads"
+    );
 }
 
 #[test]

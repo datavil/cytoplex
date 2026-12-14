@@ -86,9 +86,12 @@ The resolver checks the names given to every constructor too:
   (`CP-E210`); its stored dtype sets the expression's kind, and every operation on it
   is checked again (`CP-E205`). Ordering (`<`, `<=`, `>`, `>=`) an unordered
   categorical column is `CP-E205`, as pandas raises for unordered categoricals; an
-  ordered one compares in category order. The plan holds no categories, so ordering it
-  against a label it does not have, or an ordered column with other categories, is
-  `CP-E205` when the plan runs. `==` and `!=` compare labels, whatever the categories.
+  ordered one compares in category order. The text columns a plan computes (cluster and
+  metacell labels, copies of the IDs) are unordered categoricals too, also before they
+  are stored; select clusters with `==`, joined by `|`. The plan holds no categories, so
+  ordering an ordered column against a label it does not have, or an ordered column with
+  other categories, is `CP-E205` when the plan runs. `==` and `!=` compare labels,
+  whatever the categories.
 - `gene_expression`: the gene ID must exist (`CP-E210`); a named layer must exist
   (`CP-E109`); without one the default layer is written in, or `CP-E211`.
 - `cell_profile`: the cell ID must not be empty (`CP-E210`); the layer as above. The

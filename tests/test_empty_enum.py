@@ -123,13 +123,15 @@ def test_a_store_without_cells(atlas: Atlas, tmp_path: Path) -> None:
     assert stored.select("batch").schema["batch"] == BATCH
 
 
-def test_labels_the_plan_computes_stay_string(atlas: Atlas) -> None:
+def test_labels_the_plan_computes_have_no_categories(atlas: Atlas) -> None:
     """Known gap: only a run with cells knows the categories of cluster labels."""
     values = np.arange(8, dtype="float32").reshape(4, 2)
     clustered = (
         atlas.with_embedding("X_pca", values).neighbors(n_neighbors=2).leiden(seed=0)
     )
     assert isinstance(clustered.pull("leiden").dtype, pl.Enum)
-    assert _empty(clustered).pull("leiden").dtype == pl.String
-    aggregated = _empty(clustered).aggregate("leiden", layer="counts")
-    assert aggregated.pull("leiden").dtype == pl.String
+    none = _empty(clustered)
+    assert none.pull("leiden").dtype == pl.Enum([])
+    assert none.cells.to_polars().schema["leiden"] == pl.Enum([])
+    aggregated = none.aggregate("leiden", layer="counts")
+    assert aggregated.pull("leiden").dtype == pl.Enum([])

@@ -31,5 +31,6 @@ number of an `Enum`'s categories, so read them from the stored column (issue 19)
 following plain reads through every `with_cells` down to the scan: a step may have put
 another column under a stored one's name. Go through an
 aggregate into its input, not to the store it is staged to: an empty run writes that one
-with no categories for a computed column. Labels the plan computes stay `String` (deviations.md, "Empty cluster
-labels").
+with no categories for a computed column. Labels the plan computes are an `Enum`
+without categories (deviations.md, "Empty cluster labels"; their number is `None` in the
+plan schema, issue 4).

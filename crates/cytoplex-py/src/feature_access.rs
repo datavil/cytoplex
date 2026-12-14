@@ -23,7 +23,9 @@ use cytoplex_error::CytoplexError;
 use cytoplex_exec::{ExecuteOptions, Genes, Pipeline, scan_source};
 use cytoplex_plan::{Columns, Member, Output, Plan, Scan};
 use cytoplex_store::{AtlasSource, TableAxis};
-use polars::prelude::{Column, DataFrame, DataType, IntoColumn, NamedFrom, Series};
+use polars::prelude::{
+    Column, DataFrame, DataType, FrozenCategories, IntoColumn, NamedFrom, Series,
+};
 use pyo3::exceptions::{PyRecursionError, PyValueError};
 use pyo3::prelude::*;
 
@@ -358,9 +360,8 @@ fn cell_frame(
 
 /// Column `name` of every streamed block, in stream order; an empty column of the
 /// declared dtype when nothing streamed, an `Enum` with the categories of the stored
-/// column it reads (issue 19). Labels the plan computes (`leiden`, `metacells`) are
-/// declared `String`, so without cells they are `String`: only a run that yields cells
-/// gives their categories. `plan` is the plan as built, before an aggregate is staged.
+/// column it reads (issue 19). Labels the plan computes (`leiden`, `metacells`) have no
+/// category then: only a run that yields cells gives them. `plan` is the plan as built, before an aggregate is staged.
 fn column_values(
     py: Python<'_>,
     plan: &Arc<Plan>,
@@ -409,6 +410,12 @@ fn empty_column_dtype(py: Python<'_>, plan: &Plan, name: &str) -> PyResult<DataT
         Some(D::Float32) => DataType::Float32,
         Some(D::Float64) => DataType::Float64,
         Some(D::String) => DataType::String,
+        // Labels no cell has: no category either, as `cells.to_polars()` gives them.
+        Some(D::Enum {
+            n_categories: None, ..
+        }) => FrozenCategories::new(std::iter::empty::<&str>())
+            .map(DataType::from_frozen_categories)
+            .map_err(|error| polars_error(py, plan, &error))?,
         // The schema holds the number of categories, not the categories.
         Some(D::Enum { .. }) => {
             let (root, stored) = stored_column(plan, name);
@@ -423,7 +430,8 @@ fn empty_column_dtype(py: Python<'_>, plan: &Plan, name: &str) -> PyResult<DataT
 }
 
 /// The stored cell column that `plan`'s `Enum` column `name` holds the values of, and
-/// the scan of its store. A step declares an `Enum` only for a plain read of another one
+/// the scan of its store. A step declares an `Enum` with a number of categories only for
+/// a plain read of another one
 /// (`cytoplex_plan::column_dtype`), so each `with_cells` that computes the column names
 /// the one it reads. An aggregate keeps the columns it groups by, so the walk goes on in
 /// its input: the temporary store it is staged to has no categories for a computed

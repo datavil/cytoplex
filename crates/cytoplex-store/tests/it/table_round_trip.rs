@@ -208,7 +208,7 @@ fn schema_columns_describe_the_stored_table() {
     assert!(matches!(
         columns[13].dtype,
         ColumnDtype::Enum {
-            n_categories: 4,
+            n_categories: Some(4),
             ordered: false
         }
     ));

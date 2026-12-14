@@ -35,12 +35,15 @@ pub enum ColumnDtype {
     Float32,
     /// `Float64`.
     Float64,
-    /// `String`: the ID column only.
+    /// `String`: the ID column only; in a plan also a computed copy of the IDs, which a
+    /// store holds as an `Enum`.
     String,
     /// `Enum` with a fixed category list (format.md §5.4).
     Enum {
-        /// Number of categories, used or not.
-        n_categories: u64,
+        /// Number of categories, used or not. `None` for the labels a step of a plan
+        /// computes (`leiden`, `louvain`, `metacells`): only the run finds them. A
+        /// stored column always has the number (format.md §8).
+        n_categories: Option<u64>,
         /// Whether the categories are ordered. Polars `Enum` does not carry this; it is
         /// kept in `schema.json` only.
         ordered: bool,
@@ -57,6 +60,12 @@ const DTYPE_NAMES: &[&str] = &[
 const PLAIN_KEYS: &[&str] = &["name", "dtype", "lineage"];
 
 impl ColumnDtype {
+    /// An unordered `Enum` whose categories only a run finds: cluster labels.
+    pub const LABELS: Self = Self::Enum {
+        n_categories: None,
+        ordered: false,
+    };
+
     /// The Polars dtype name, as `schema.json` writes it (format.md §8).
     pub fn name(self) -> &'static str {
         match self {
@@ -177,8 +186,9 @@ impl<'de> Deserialize<'de> for ColumnSchema {
         } = RawColumn::deserialize(deserializer)?;
         let dtype = if dtype == "Enum" {
             ColumnDtype::Enum {
-                n_categories: n_categories
-                    .ok_or_else(|| D::Error::missing_field("n_categories"))?,
+                n_categories: Some(
+                    n_categories.ok_or_else(|| D::Error::missing_field("n_categories"))?,
+                ),
                 ordered: ordered.ok_or_else(|| D::Error::missing_field("ordered"))?,
             }
         } else {
@@ -206,7 +216,7 @@ impl From<ColumnSchema> for RawColumn {
             ColumnDtype::Enum {
                 n_categories,
                 ordered,
-            } => (Some(n_categories), Some(ordered)),
+            } => (n_categories, Some(ordered)),
             _ => (None, None),
         };
         Self {
@@ -237,7 +247,7 @@ mod tests {
         let mut categorical = ColumnSchema::new(
             "louvain",
             ColumnDtype::Enum {
-                n_categories: 3,
+                n_categories: Some(3),
                 ordered: false,
             },
         );
@@ -313,7 +323,7 @@ mod tests {
             ColumnDtype::Float64,
             ColumnDtype::String,
             ColumnDtype::Enum {
-                n_categories: u64::MAX,
+                n_categories: Some(u64::MAX),
                 ordered: true,
             },
         ];
