@@ -16,7 +16,7 @@ use cytoplex_core::{AtlasSchema, CellExpr, GeneExpr, GeneIds};
 use cytoplex_plan::{
     ASSUMED_CATEGORY_BYTES, ASSUMED_NNZ_CHUNK_SIZE, ASSUMED_NNZ_SHARD_SIZE, ASSUMED_STRING_BYTES,
     CostEstimate, DeviceRequest, HELD_BLOCK_BYTES, HvgFlavor, Member, Metacells, Metric,
-    NeighborSearch, Neighbors, OptimizeOptions, Output, PCA_POWER_ITERATIONS, PhysicalOptions,
+    NeighborSearch, Neighbors, OptimizeOptions, Output, PCA_MAX_POWER_ITERATIONS, PhysicalOptions,
     Plan, Scrublet, Sink, physical_plan,
 };
 
@@ -323,7 +323,7 @@ fn statistics_passes_stream_again_and_a_final_pass_reads_the_layers() {
         .log1p(Some("normalized"), "log1p")
         .unwrap();
     let pca = normalized.pca(Some("log1p"), "X_pca", 50, 0, None).unwrap();
-    let pca_passes = 2 + PCA_POWER_ITERATIONS;
+    let pca_passes = 2 + PCA_MAX_POWER_ITERATIONS;
     // Streamed: median 1 statistics pass; PCA's; then one pass delivers the layers.
     let all = estimate_streamed(&[Output::all(&pca)]);
     assert_eq!(all.passes(), 1 + pca_passes + 1);
@@ -419,7 +419,7 @@ fn a_held_input_is_resident_and_saves_passes() {
     );
     assert_eq!(held.block_memory(), streamed.block_memory());
     assert_eq!(held.passes(), 1);
-    assert_eq!(held.passes_saved(), 1 + PCA_POWER_ITERATIONS);
+    assert_eq!(held.passes_saved(), 1 + PCA_MAX_POWER_ITERATIONS);
     // A node with one statistics pass has none to save and holds nothing.
     let scaled = scan().scale(Some("counts"), "scaled", false, None).unwrap();
     let scale = estimate_all(&scaled);
@@ -446,12 +446,12 @@ fn a_shared_sub_plan_makes_its_passes_once() {
     // Median 1 (once), seurat_v3 2, PCA 2 + its iterations; nothing read from the stream.
     assert_eq!(
         estimate_streamed(&outputs).passes(),
-        1 + 2 + 2 + PCA_POWER_ITERATIONS
+        1 + 2 + 2 + PCA_MAX_POWER_ITERATIONS
     );
     // Held (task 5.12): seurat_v3 and PCA read their input once each.
     let held = estimate(&outputs);
     assert_eq!(held.passes(), 1 + 1 + 1);
-    assert_eq!(held.passes_saved(), 1 + 1 + PCA_POWER_ITERATIONS);
+    assert_eq!(held.passes_saved(), 1 + 1 + PCA_MAX_POWER_ITERATIONS);
 }
 
 #[test]
@@ -591,11 +591,13 @@ fn in_memory_members_and_statistics_are_resident() {
     let pca_estimate =
         estimate_streamed(&[Output::members(&pca, [Member::Embedding("X_pca".into())]).unwrap()]);
     let embeddings = N_CELLS * 50 * 4 + N_GENES * 50 * 4;
-    // Its Krylov basis and products (60 columns a block) with their copies, means and
-    // the embedding's rows in f64 with their cells and in f32; per leaf of a pass (2 blocks in flight and 2
+    // Its Krylov basis at its widest (60 columns a block, at most 30 blocks), the four
+    // blocks of the dense steps, the means, the covariance on the basis with its
+    // eigendecomposition, and the embedding's rows in f64 with their cells and in f32; per leaf of a pass (2 blocks in flight and 2
     // subtrees, as `scale` above) the sketch and the gene sums.
     let columns = (50 + 10).min(N_GENES);
-    let krylov = N_GENES * (4 * columns * u64::from(PCA_POWER_ITERATIONS) + 1) * 8
+    let basis = (columns * u64::from(PCA_MAX_POWER_ITERATIONS)).min(N_GENES);
+    let krylov = (N_GENES * (basis + 4 * columns + 1) + 6 * basis * basis) * 8
         + N_CELLS * (50 + 1) * 8
         + N_CELLS * 50 * 4;
     let leaves = N_GENES * (columns * 8 + 16) * (2 + 2);

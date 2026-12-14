@@ -120,9 +120,9 @@ def test_pca_holds_its_input(store: Path) -> None:
     assert estimate["held_memory"] == (3 * 8 + 2 * 16 + 512) + (
         3 * 8 + 2 * 8 + 512 + 2 * 8
     )
-    # 11 statistics passes, read once, and one final pass for the layers: the held
+    # At most 32 statistics passes (issue #1), read once, and one final pass for the layers: the held
     # store reads the store once for both.
-    assert estimate["passes_saved"] == 11
+    assert estimate["passes_saved"] == 32
     assert estimate["passes"] == 1
     assert atlas.estimate()["held_memory"] == 0
 

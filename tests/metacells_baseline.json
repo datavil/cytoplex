@@ -1,24 +1,24 @@
 {
  "checksums": {
   "cells.parquet": "826b6b4600e45e735a03cbccd07250ccc82513aca577d55ab5036317ce0648ff",
-  "embeddings/X_pca/c/0/0": "0ece9d71722fc88fa5495a0f3ee11cd7ce09807ba9c1ab7c457f7ceb64afd56a",
+  "embeddings/X_pca/c/0/0": "b6655f3a35ac0fae34f59c6747009632217aa3ebeb7492964b69f3e5788eb92e",
   "embeddings/X_pca/zarr.json": "3470a32b3b71cdc70f1f06d1bfe1ae2af9594d3c7bf14417669205510c480a29",
-  "embeddings/X_pca_loadings/c/0/0": "3e1aad583c069056deede9f2ad49f5f583b9e3b8880968982bb561dfe1485d8b",
+  "embeddings/X_pca_loadings/c/0/0": "37490152567d643dee9be38944514e6d35c1e8f7ab9d10e3b596908c916358a0",
   "embeddings/X_pca_loadings/zarr.json": "b8d0361b6e7ec3d712381d045780f3c26da16c78bbc6785595703e18bd9a9a18",
-  "embeddings/X_umap/c/0/0": "56d573109a2e5c5f741bfe28a597f08c5dc3bab5a260bc2e9ee105b1245890a4",
+  "embeddings/X_umap/c/0/0": "7b4674f13d45dfc1bc1cea469be4b7f294b4109a923c6fc0fa7cac1402bbcbde",
   "embeddings/X_umap/zarr.json": "631dedcc31deacb355856c7c0b9325a8bc043df0da25a4e6f30c88fa5f4bbcc5",
   "embeddings/zarr.json": "f82f9f20c60464a500a07e1e8212e994543334c1beae3395e88f02656700c606",
   "genes.parquet": "0940a535acd901e656cee52356e598d031773d7d9a9935a568a937ebc1173be1",
-  "graphs/connectivities/data/c/0": "afe49eb5061f43d5688ff790dfd2a71fd6ba50538ab594b775f48ef0f14d760c",
-  "graphs/connectivities/data/zarr.json": "13bf461da91cd4759f0b7b2439fd440d33978e2491301c9a25efdd2aee948f0e",
-  "graphs/connectivities/indices/c/0": "3e9d78a4e8ba061071efc2ff29726328a49908c80fac09dbdb635d07d3866baf",
-  "graphs/connectivities/indices/zarr.json": "d4ff2bd55339785638b74b6a6aced3fa5d7b1c7c664b475fd689718d8b213ebd",
-  "graphs/connectivities/indptr/c/0": "cc9857fafce8dd5152d6e5e8c9bf5be08fd6d1fad5fdadb626096c946603f793",
+  "graphs/connectivities/data/c/0": "5eb54e4f2202da0f2f8939704cb54b36749448203b0dbac9e5cd9982407d83a4",
+  "graphs/connectivities/data/zarr.json": "644bfe464caec55caf316737695a76812b7c9cfc8281baf4a28a0d79b36241e7",
+  "graphs/connectivities/indices/c/0": "2a153a1501f38dbd775d25a69c55b029554b72a9bb6c45d11c1be6213ba153a9",
+  "graphs/connectivities/indices/zarr.json": "73d2d2ac971aaad89187d38eac3e48dc475b0285aaf8defb1499ea9e7677b1d4",
+  "graphs/connectivities/indptr/c/0": "50f7f85aa2d98bbc2c3d6ea38f9ca2c44ef3e4b15a02634d939b7174af856f21",
   "graphs/connectivities/indptr/zarr.json": "b03d9e83049b40fac7d08baeee2423719386a10c5436a0464cd120fcc0e4644c",
   "graphs/connectivities/zarr.json": "9e2da577239229cc2e9948405bec4393d5efd19c1cc759b7634b7eb68fe9894e",
-  "graphs/distances/data/c/0": "cb21575d75b9225fa77202370682119dd47db16ce27d349e168801d360b7a12b",
+  "graphs/distances/data/c/0": "2f02395d3bd68e0f0c99c25a99f7029f0b5c2ca139116ce4f3653601dd2579d3",
   "graphs/distances/data/zarr.json": "6684c4b99c03c48abe030d636bf0aa5c1118ee6b829ab91b33d30583d4608950",
-  "graphs/distances/indices/c/0": "d3cbed026ce8e75ee075e0890928306acbd33b526b12936589269b66e597981d",
+  "graphs/distances/indices/c/0": "d297177d98b685eea0eea8723a8ca6377d39ce9450d1600ddb28fad3f84401ef",
   "graphs/distances/indices/zarr.json": "a8eca5d35a9f87aef4323d7173985115a52807f63e7c34825921688b8a4d2b4a",
   "graphs/distances/indptr/c/0": "e191ad79635cc062169b8d28da6169878ab048e61909386a12119b78b423482c",
   "graphs/distances/indptr/zarr.json": "b03d9e83049b40fac7d08baeee2423719386a10c5436a0464cd120fcc0e4644c",
@@ -53,7 +53,7 @@
   "layers/normalized/zarr.json": "fc77578eba273ba8b2ee5fd2a08fbd8299039b11d9a77a40029f6f479789c8bc",
   "layers/zarr.json": "f82f9f20c60464a500a07e1e8212e994543334c1beae3395e88f02656700c606",
   "provenance.json": "4de90f24b481c37ced3faf7766b482639c97b55ae1e3a2d3e4212531fe25304b",
-  "schema.json": "11ebf1d4f72129d65e535685c9368585da0562b30902a6c755c097ff6837d0a6",
+  "schema.json": "9843adf2de8fc106683b51069fc827a1d83bcb411f4195a9e51b3467a716247d",
   "zarr.json": "8843ce1dcade597f75eacfcf847d9e6576f45ffcece7e07bc15d19a4d0cda365"
  },
  "estimate": {
@@ -61,8 +61,8 @@
   "device": "cpu",
   "held_memory": 36678592,
   "passes": 1,
-  "passes_saved": 12,
-  "peak_memory": 647096866
+  "passes_saved": 33,
+  "peak_memory": 695264546
  },
- "explain": "logical plan\n  node 11 UMAP \"connectivities\" -> \"X_umap\" n_components=2 min_dist=0.5 spread=1 n_epochs=50 alpha=1 gamma=1 negative_sample_rate=5 init=Spectral seed=3 <- node 10\n  node 10 LEIDEN \"connectivities\" -> \"leiden\" resolution=1 seed=2 <- node 9\n  node 9 NEIGHBORS \"X_pca\" -> \"distances\", \"connectivities\" n_neighbors=15 metric=Euclidean search=Exact seed=1 <- node 8\n  node 8 PCA \"log1p\" -> \"X_pca\" n_components=30 seed=0 <- node 7\n  node 7 FILTER_GENES gene_column('highly_variable') <- node 6\n  node 6 HIGHLY_VARIABLE_GENES \"log1p\" flavor=seurat n_top_genes=1000 <- node 5\n  node 5 LOG1P \"normalized\" -> \"log1p\" <- node 4\n  node 4 NORMALIZE_TOTAL \"counts\" -> \"normalized\" target_sum=10000 <- node 3\n  node 3 FILTER_CELLS cell_column('total') >= 1000 <- node 2\n  node 2 WITH_CELLS \"total\" = total_counts(layer='counts') <- node 1\n  node 1 WITH_DEFAULT_LAYER \"counts\" <- node 0\n  node 0 SCAN \"<store>\" (2700 cells x 32738 genes)\noptimized plan\n  output #10 reads [layer:counts, layer:log1p, layer:normalized, cells:leiden, cells:total, genes:dispersions, genes:dispersions_norm, genes:highly_variable, genes:means, genes:symbol, embedding:X_pca, embedding:X_pca_loadings, embedding:X_umap, graph:connectivities, graph:distances]\n  #10 UMAP \"connectivities\" -> \"X_umap\" n_components=2 min_dist=0.5 spread=1 n_epochs=50 alpha=1 gamma=1 negative_sample_rate=5 init=Spectral seed=3 <- #9 (node 11) [device=cpu passes=0 in memory]\n  #9 LEIDEN \"connectivities\" -> \"leiden\" resolution=1 seed=2 <- #8 (node 10) [device=cpu passes=0 in memory]\n  #8 NEIGHBORS \"X_pca\" -> \"distances\", \"connectivities\" n_neighbors=15 metric=Euclidean search=Exact seed=1 <- #7 (node 9) [device=cpu passes=0 in memory]\n  #7 PCA \"log1p\" -> \"X_pca\" n_components=30 seed=0 <- #6 (node 8) [device=cpu passes=11 (statistics=11 apply=0) blocks=2048 cells input held]\n  #6 FILTER_GENES gene_column('highly_variable') <- #5 (node 7) [device=cpu passes=1 blocks=2048 cells]\n  #5 HIGHLY_VARIABLE_GENES \"log1p\" flavor=seurat n_top_genes=1000 <- #4 (node 6) [device=cpu passes=1 (statistics=1 apply=0) blocks=2048 cells]\n  #4 FUSED_ELEMENTWISE [NORMALIZE_TOTAL \"counts\" -> \"normalized\" target_sum=10000; LOG1P \"normalized\" -> \"log1p\"] keeps [\"log1p\", \"normalized\"] <- #3 (node 4, 5) [device=cpu passes=1 blocks=2048 cells]\n  #3 FILTER_CELLS cell_column('total') >= 1000 <- #2 (node 3) [device=cpu passes=1 blocks=2048 cells]\n  #2 WITH_CELLS \"total\" = total_counts(layer='counts') <- #1 (node 2) [device=cpu passes=1 blocks=2048 cells]\n  #1 WITH_DEFAULT_LAYER \"counts\" <- #0 (node 1) [device=cpu passes=0 no data]\n  #0 SCAN \"<store>\" (2700 cells x 32738 genes) reads [layer:counts, genes:symbol] (node 0) [device=cpu passes=1 blocks=2048 cells input held]"
+ "explain": "logical plan\n  node 11 UMAP \"connectivities\" -> \"X_umap\" n_components=2 min_dist=0.5 spread=1 n_epochs=50 alpha=1 gamma=1 negative_sample_rate=5 init=Spectral seed=3 <- node 10\n  node 10 LEIDEN \"connectivities\" -> \"leiden\" resolution=1 seed=2 <- node 9\n  node 9 NEIGHBORS \"X_pca\" -> \"distances\", \"connectivities\" n_neighbors=15 metric=Euclidean search=Exact seed=1 <- node 8\n  node 8 PCA \"log1p\" -> \"X_pca\" n_components=30 seed=0 <- node 7\n  node 7 FILTER_GENES gene_column('highly_variable') <- node 6\n  node 6 HIGHLY_VARIABLE_GENES \"log1p\" flavor=seurat n_top_genes=1000 <- node 5\n  node 5 LOG1P \"normalized\" -> \"log1p\" <- node 4\n  node 4 NORMALIZE_TOTAL \"counts\" -> \"normalized\" target_sum=10000 <- node 3\n  node 3 FILTER_CELLS cell_column('total') >= 1000 <- node 2\n  node 2 WITH_CELLS \"total\" = total_counts(layer='counts') <- node 1\n  node 1 WITH_DEFAULT_LAYER \"counts\" <- node 0\n  node 0 SCAN \"<store>\" (2700 cells x 32738 genes)\noptimized plan\n  output #10 reads [layer:counts, layer:log1p, layer:normalized, cells:leiden, cells:total, genes:dispersions, genes:dispersions_norm, genes:highly_variable, genes:means, genes:symbol, embedding:X_pca, embedding:X_pca_loadings, embedding:X_umap, graph:connectivities, graph:distances]\n  #10 UMAP \"connectivities\" -> \"X_umap\" n_components=2 min_dist=0.5 spread=1 n_epochs=50 alpha=1 gamma=1 negative_sample_rate=5 init=Spectral seed=3 <- #9 (node 11) [device=cpu passes=0 in memory]\n  #9 LEIDEN \"connectivities\" -> \"leiden\" resolution=1 seed=2 <- #8 (node 10) [device=cpu passes=0 in memory]\n  #8 NEIGHBORS \"X_pca\" -> \"distances\", \"connectivities\" n_neighbors=15 metric=Euclidean search=Exact seed=1 <- #7 (node 9) [device=cpu passes=0 in memory]\n  #7 PCA \"log1p\" -> \"X_pca\" n_components=30 seed=0 <- #6 (node 8) [device=cpu passes<=32 (statistics<=32 apply=0) blocks=2048 cells input held]\n  #6 FILTER_GENES gene_column('highly_variable') <- #5 (node 7) [device=cpu passes=1 blocks=2048 cells]\n  #5 HIGHLY_VARIABLE_GENES \"log1p\" flavor=seurat n_top_genes=1000 <- #4 (node 6) [device=cpu passes=1 (statistics=1 apply=0) blocks=2048 cells]\n  #4 FUSED_ELEMENTWISE [NORMALIZE_TOTAL \"counts\" -> \"normalized\" target_sum=10000; LOG1P \"normalized\" -> \"log1p\"] keeps [\"log1p\", \"normalized\"] <- #3 (node 4, 5) [device=cpu passes=1 blocks=2048 cells]\n  #3 FILTER_CELLS cell_column('total') >= 1000 <- #2 (node 3) [device=cpu passes=1 blocks=2048 cells]\n  #2 WITH_CELLS \"total\" = total_counts(layer='counts') <- #1 (node 2) [device=cpu passes=1 blocks=2048 cells]\n  #1 WITH_DEFAULT_LAYER \"counts\" <- #0 (node 1) [device=cpu passes=0 no data]\n  #0 SCAN \"<store>\" (2700 cells x 32738 genes) reads [layer:counts, genes:symbol] (node 0) [device=cpu passes=1 blocks=2048 cells input held]"
 }

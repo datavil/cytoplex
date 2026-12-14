@@ -3065,6 +3065,44 @@ waits for M6); the options are to keep the gathered metric columns from the stat
 pass for the apply pass (n_cells x 8 bytes per column), or to fuse the gather into the
 held store's first read.
 
+## PCA until its components settle (issue #1)
+
+`pca` ran a fixed 11 passes. It now stops once every component's residual is at most 1e-4
+of its variance (at most 32 passes), because on scaled data 11 were far from enough
+(`deviations.md`, `pca` solver). It keeps the Krylov basis once instead of four copies of
+its size.
+
+Measured Dec 14, 2026: Apple M4 (10 cores, 16 GB), release builds of `717ee25` (before) and
+of this change (after), scanpy 1.12.5; 50 components, 10 threads, one fresh process a run,
+the arms interleaved by `interleave.py` for 5 rounds, none dropped, beside other builds
+(1-minute load 10 to 19). Seconds are the PCA alone, medians: cytoplex reads and decodes the
+stored layer in them, scanpy has the matrix in memory and is warm (its second call). Peak
+is the whole process. All in: a layer of 2,000 highly variable genes (pbmc3k, and 17,041
+bone marrow cells repeated 6 times), log values or `scale(max_value=10)`, and pbmc3k's log
+values over every expressed gene (13,714).
+
+| input | before (s) | after (s) | after / before | scanpy (s) | before (MB) | after (MB) | scanpy (MB) |
+|---|---|---|---|---|---|---|---|
+| pbmc3k, log | 0.156 | 0.177 | 1.13x | 0.116 | 167 | 97 | 319 |
+| pbmc3k, scaled | 0.356 | 0.895 | 2.51x | 0.103 | 303 | 304 | 415 |
+| pbmc3k, log, every gene | 0.787 | 1.074 | 1.36x | 0.839 | 1,074 | 281 | 363 |
+| 102k cells, log | 0.465 | 0.442 | 0.95x | 1.173 | 378 | 310 | 519 |
+| 102k cells, scaled | 6.744 | 10.030 | 1.49x | 2.191 | 3,604 | 3,605 | 4,320 |
+
+- **Accuracy** against the exact SVD (largest angle between the spans, rad; mean share of
+  15 nearest neighbours kept): pbmc3k scaled, 50 components, 0.138 and 0.951 before,
+  1.4e-5 and 1.000 after; pbmc3k every gene 0.090 and 0.972 before, 1.6e-4 and 1.000
+  after; 17k marrow cells scaled 2.7e-5 after. Over 18 cases (the inputs above and pbmc3k
+  scaled over every gene; 10, 30 and 50 components) 9 missed the tolerances before and
+  none does after: the worst angle 2.4e-4, the worst share 0.9998.
+- **Where cytoplex loses:** scaled data, by 4.6x on 102k cells and 8.7x on pbmc3k (3.1x and 3.5x
+  before). It passes over a layer without zeros as if it were sparse, in `f64`; scanpy
+  works on a dense `float32` matrix. On log values it is 2.7x faster than scanpy at 102k
+  cells, and slower on pbmc3k.
+- **On Metal** (`gpu_matrix::pca_on_the_gpu_settles...`, pbmc3k, one run each) the same rule
+  stops after as many products as on the CPU: scaled, 50 components, 14 on both, 2.4e-7 rad
+  apart, cpu 0.694 s, metal 1.183 s; raw counts 8 on both, 6.3e-8 rad, 0.228 s and 0.499 s.
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

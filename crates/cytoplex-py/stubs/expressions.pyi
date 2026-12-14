@@ -149,6 +149,7 @@ class ExplainedNode(TypedDict):
     moves: str | None
     passes: int
     statistics_passes: int
+    stops_early: bool
     apply_pass: bool
     blocks: Literal["cells", "in_memory", "none"]
     block_cells: int | None

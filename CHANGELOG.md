@@ -37,6 +37,11 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 - `schema()` calls cluster and metacell labels `Enum` before the plan runs, as after it
   (was `String`), without `n_categories`, which only the run finds. `pull` and `select` of
   such labels when no cell is left give an `Enum` without categories (was `String`). (#4)
+- `pca` gives other numbers, and so do the steps built on it (`neighbors`, `leiden`,
+  `umap`): see Fixed. On scaled data it takes longer than before. `explain()` shows its
+  passes as an upper limit (`passes<=32`, and `stops_early` in `format="json"`), and
+  `estimate()` counts that limit, so a small `memory_limit` that fitted before can now be
+  refused, or make the plan stream its input. (#1)
 
 ### Fixed
 
@@ -45,6 +50,12 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   the same `provenance.json`. Before, it recorded only the steps after the aggregate, over
   a temporary store that no longer existed. Stores written by 0.1.0 keep that partial
   record: their `.recompute()` works, their `provenance()` cannot run. (#3)
+- `pca` runs until its components have settled (every residual at most 1e-4 of the
+  component's variance, at most 32 passes) instead of a fixed 11 passes. On scaled data,
+  and on log data over every gene, its last components were wrong: 50 components of
+  pbmc3k's scaled variable genes shared 95% of each cell's neighbours with the exact PCA,
+  and now share over 99.9%. A PCA that has not settled at the last pass gives its result
+  with a `UserWarning`. (#1)
 
 ## [0.1.0] - 2026-12-11
 

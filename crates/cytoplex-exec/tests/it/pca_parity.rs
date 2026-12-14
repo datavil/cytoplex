@@ -15,10 +15,10 @@
 //! the leading components by their largest principal angle, and each leading
 //! component (loadings and embedding column, signs included: both follow
 //! scikit-learn's `svd_flip` on the loadings) one by one.
-//! Measured (9 power iterations, 11 passes): synthetic (100 genes, the basis spans them
-//! all) variances to 1.5e-6 relative, angles 4.3e-6 rad; pbmc3k variances and ratios
-//! to 1.3e-6 (the `float32` reference's own precision), the first 10 components' span
-//! within 9.6e-6 rad and each within 2.2e-5 of its column, all 50 within 1.0e-3 rad.
+//! Measured: synthetic (100 genes, the basis spans them all) variances to 1.5e-6
+//! relative, angles 4.3e-6 rad; pbmc3k variances and ratios to 1.3e-6 (the `float32`
+//! reference's own precision), the first 10 components' span within 9.4e-6 rad and each
+//! within 2.2e-5 of its column, all 50 within 1.7e-4 rad.
 //! Also the same bits at 1 and all threads and at blocks of 37 cells (R11), the same
 //! bits with the input held in memory or streamed on every pass (task 5.12), and
 //! another seed changes the bits but not the result beyond the tolerances.

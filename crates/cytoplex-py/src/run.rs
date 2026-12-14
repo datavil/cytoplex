@@ -15,12 +15,17 @@
 //! sink until it renames its target into place, so an exception raised here leaves no
 //! target, unless it arrived after that rename: the sink had then finished, as if the
 //! signal came right after this returned.
+//! What the run warned about (`RunControl::take_warnings`: a `pca` that did not converge,
+//! issue #1) is raised as Python `UserWarning`s on the calling thread once it has
+//! finished; with warnings turned into errors, the first one is what this raises (a
+//! sink's target is written by then).
 //! [`run_with`] hands the stream to a caller's function instead of draining it (the
 //! feature-access terminals of task 7.4 keep the rows they read).
 //! Does not: convert the data (the terminals are 7.2/7.3/7.4: each drains its stream
 //! through [`run_plan`] or [`run_with`]), or apply a memory limit (5.5's `fit_memory_limit`
 //! is for 7.2's `collect(memory_limit=...)`).
 
+use std::ffi::CString;
 use std::num::NonZeroUsize;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
@@ -28,6 +33,7 @@ use std::time::Duration;
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::{ExecuteOptions, Pipeline, Progress, RunControl};
 use cytoplex_plan::PhysicalPlan;
+use pyo3::exceptions::PyUserWarning;
 use pyo3::prelude::*;
 
 use crate::errors::to_py_err;
@@ -147,6 +153,7 @@ where
                 join(py, worker);
                 let value = result.map_err(|error| to_py_err(py, &error))?;
                 report(progress, &control, &mut reported)?;
+                warn(py, &control)?;
                 return Ok(value);
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -185,6 +192,16 @@ fn join(py: Python<'_>, worker: std::thread::JoinHandle<()>) {
     if let Err(payload) = py.detach(|| worker.join()) {
         std::panic::resume_unwind(payload);
     }
+}
+
+/// Raise the run's warnings as Python `UserWarning`s, at the line that called cytoplex.
+fn warn(py: Python<'_>, control: &RunControl) -> PyResult<()> {
+    let category = py.get_type::<PyUserWarning>();
+    for warning in control.take_warnings() {
+        let message = CString::new(warning.replace('\0', " ")).unwrap_or_default();
+        PyErr::warn(py, &category, &message, 1)?;
+    }
+    Ok(())
 }
 
 /// Call `progress(done, total)` if the run's progress moved since `reported`.

@@ -19,7 +19,8 @@
 //! over with `with_embedding`), equal to the CPU's exact graph and connectivities;
 //! `explain()` shows each step's device and note. Large gene means (offsets up to 1e6
 //! times the spread) stay within the tolerances of the CPU, and values outside 1e-10 to
-//! 1e10 are refused with `CP-E215` (bug-hunter). One timing of each for the record
+//! 1e10 are refused with `CP-E215` (bug-hunter). Scaled data and raw counts settle after
+//! about as many products as on the CPU, to its components (issue #1). One timing of each for the record
 //! (not a benchmark: M6).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -34,7 +35,7 @@ use cytoplex_exec::{ExecuteOptions, NeighborStatistics, NodeStatistics, PcaStati
 use cytoplex_gpu::{Device, DeviceKernels, PairSums, PairwiseKey, SparseRows};
 use cytoplex_plan::{
     DeviceRequest, Devices, Explain, GivenValues, Member, Metric, NeighborSearch, Neighbors,
-    OptimizeOptions, Output, PhysicalOptions, Plan, WithEmbedding, physical_plan,
+    OptimizeOptions, Output, PhysicalOptions, Plan, Sink, WithEmbedding, physical_plan,
 };
 use cytoplex_store::ConvertOptions;
 
@@ -577,6 +578,80 @@ fn pca_on_the_gpu_matches_the_cpu_and_neighbors_equal_it_on_pbmc3k() {
                  threads, one run): equal to the cpu; cpu {cpu_seconds:.3} s, {device} \
                  {gpu_seconds:.3} s"
             );
+        }
+    }
+}
+
+/// Issue #1: the GPU's products settle by the CPU's rule on data without a gap between its
+/// variances (pbmc3k scaled) and on data whose last components are small beside the
+/// first (its raw counts), to the same components within the 6.5 tolerances.
+#[test]
+fn pca_on_the_gpu_settles_as_the_cpu_does_on_scaled_data_and_counts() {
+    let gpus = gpus();
+    if gpus.is_empty() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let Some((store, reference, _)) = pbmc3k(work.path()) else {
+        eprintln!("SKIPPED pbmc3k: anndata is not installed on this platform");
+        return;
+    };
+    let counts = scan(&store)
+        .select_genes(read_lines(&reference.join("hvg")))
+        .unwrap();
+    // Stored first: `scale` has no GPU kernel.
+    let scaled_store = work.path().join("scaled.cpx");
+    let sink = counts
+        .log1p(Some("counts"), "log1p")
+        .unwrap()
+        .scale(Some("log1p"), "scaled", true, Some(10.0))
+        .unwrap()
+        .sink(Sink::Zarr {
+            path: scaled_store.display().to_string(),
+        })
+        .unwrap();
+    let physical = physical_plan(
+        &[Output::all(&sink)],
+        OptimizeOptions::ALL,
+        PhysicalOptions::default(),
+    );
+    Pipeline::new(&physical, 0)
+        .unwrap()
+        .sink(ExecuteOptions::new(NonZeroUsize::MIN), false)
+        .unwrap();
+    let scaled = scan(&scaled_store);
+    let all = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    for gpu in &gpus {
+        let (request, devices) = request(gpu);
+        let device = gpu.device();
+        for (plan, layer) in [(&scaled, "scaled"), (&counts, "counts")] {
+            for k in [10, 50] {
+                let plan = plan.pca(Some(layer), "X_pca", k, 0, None).unwrap();
+                let (cpu, _, cpu_seconds) =
+                    run_pca(&plan, DeviceRequest::Cpu, devices, all, None, true);
+                let (on_gpu, _, gpu_seconds) = run_pca(&plan, request, devices, all, None, true);
+                let width = cpu.n_components();
+                let [gpu_loadings, cpu_loadings] = [&on_gpu, &cpu].map(|pca| {
+                    let loadings = pca.loadings().iter();
+                    loadings.map(|&value| value.into()).collect::<Vec<f64>>()
+                });
+                let variance = relative(on_gpu.variance(), cpu.variance());
+                let leading = largest_angle(&gpu_loadings, &cpu_loadings, width, 10);
+                let angle = largest_angle(&gpu_loadings, &cpu_loadings, width, width);
+                eprintln!(
+                    "{device} pbmc3k {layer}, {k} components: variance {variance:.1e}, angle \
+                     {leading:.1e} rad (first 10), {angle:.1e} (all) from the cpu; products \
+                     {} (cpu {}); cpu {cpu_seconds:.3} s, {device} {gpu_seconds:.3} s",
+                    on_gpu.products(),
+                    cpu.products()
+                );
+                assert!(cpu.converged() && on_gpu.converged(), "{layer} {k}");
+                assert!(variance <= tolerance("pca.variance"), "{layer} {k}");
+                assert!(leading <= tolerance("pca.leading_angle"), "{layer} {k}");
+                assert!(angle <= tolerance("pca.all_angle"), "{layer} {k}");
+                let (again, _, _) = run_pca(&plan, request, devices, 1, Some(512), true);
+                assert_eq!(again, on_gpu, "{layer} {k}: R11");
+            }
         }
     }
 }

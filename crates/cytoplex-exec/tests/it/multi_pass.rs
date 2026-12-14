@@ -682,7 +682,7 @@ fn a_median_normalize_total_runs_a_statistics_pass_then_its_apply_pass() {
 fn a_held_pca_reads_the_store_once_and_a_tight_limit_streams() {
     use std::num::NonZeroU64 as Bytes;
 
-    use cytoplex_plan::{MemoryLimit, PCA_POWER_ITERATIONS};
+    use cytoplex_plan::{MemoryLimit, PCA_MAX_POWER_ITERATIONS};
 
     let work = tempfile::tempdir().unwrap();
     let store = work.path().join("atlas.cpx");
@@ -707,7 +707,7 @@ fn a_held_pca_reads_the_store_once_and_a_tight_limit_streams() {
     assert!(explained.contains("input held"), "{explained}");
     let estimate = held.estimate();
     assert_eq!(estimate.passes(), 1);
-    assert_eq!(estimate.passes_saved(), 1 + PCA_POWER_ITERATIONS);
+    assert_eq!(estimate.passes_saved(), 1 + PCA_MAX_POWER_ITERATIONS);
     assert!(estimate.held_memory() > 0);
     let (_, held_statistics, reads) = run(&held, &storage, threads(1));
     assert_eq!(passes(&reads, &one_pass), 1, "held: one read of the store");
@@ -753,7 +753,7 @@ fn a_held_pca_reads_the_store_once_and_a_tight_limit_streams() {
             .to_string()
             .contains("input held")
     );
-    assert_eq!(limited.estimate().passes(), 2 + PCA_POWER_ITERATIONS);
+    assert_eq!(limited.estimate().passes(), 2 + PCA_MAX_POWER_ITERATIONS);
     for n_threads in [1, 3] {
         let (_, statistics, reads) = run(&limited, &storage, threads(n_threads));
         // Every pass but those after the basis spans the 200 genes streams again.

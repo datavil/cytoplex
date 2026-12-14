@@ -102,8 +102,8 @@ pub use on_device::OnDevice;
 pub use optimize::{OptimizeOptions, Output, optimize};
 pub use optimized_plan::{Operation, OptimizedNode, OptimizedOutput, OptimizedPlan};
 pub use physical_plan::{
-    Blocks, DEFAULT_BLOCKS_IN_FLIGHT, DEFAULT_HOLD_STORE_BYTES, Execution, PCA_POWER_ITERATIONS,
-    PhysicalOptions, PhysicalPlan, physical_plan,
+    Blocks, DEFAULT_BLOCKS_IN_FLIGHT, DEFAULT_HOLD_STORE_BYTES, Execution,
+    PCA_MAX_POWER_ITERATIONS, PhysicalOptions, PhysicalPlan, physical_plan,
 };
 pub use plan::{Plan, PlanNodes};
 pub use plan_json::{PLAN_JSON_FORMAT, PLAN_JSON_VERSION};

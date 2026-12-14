@@ -186,7 +186,13 @@ fn text_and_json_say_the_same() {
                 entry["parameters"].as_str().unwrap()
             );
             assert!(line.starts_with(&start), "{name}: {line:?} vs {start:?}");
-            let passes = format!("[device=cpu passes={}", entry["passes"]);
+            // `<=` for a step that may stop early (`pca`, issue #1).
+            let equals = if entry["stops_early"] == true {
+                "<="
+            } else {
+                "="
+            };
+            let passes = format!("[device=cpu passes{equals}{}", entry["passes"]);
             assert!(line.contains(&passes), "{name}: {line:?}");
         }
     }

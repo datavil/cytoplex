@@ -10,7 +10,7 @@
 //! again from the scan (nothing between is kept); a node shared by two outputs makes
 //! its passes once (the optimized plan is a DAG). Statistics passes of sibling nodes
 //! (`highly_variable_genes` and `pca` on one layer) are not merged into one stream:
-//! an upper bound, as is counting every streamed node's blocks at once below. A node
+//! an upper bound, as are `pca`'s passes ([`crate::Execution::stops_early`], issue #1), as is counting every streamed node's blocks at once below. A node
 //! holding its input (task 5.12, [`crate::Execution::holds_input`]) streams it once,
 //! whatever its statistics passes: it saves the others
 //! ([`CostEstimate::passes_saved`]). One more, final pass delivers what
@@ -85,9 +85,12 @@
 //! median `normalize_total` `n_cells x 8`, `scale` and `highly_variable_genes`
 //! `n_genes x 16`, and while their statistics pass runs `n_genes x 16` more per block
 //! in flight and per subtree of its reduction tree (`log2(blocks) + 1`, task 5.6), a `filter_genes` reading the matrix `n_genes x 8`, `pca` (task 6.5) its Krylov
-//! basis and the basis times the covariance with the copies the dense steps make,
-//! `4 x n_genes x l x `[`PCA_POWER_ITERATIONS`]` x 8` with `l = min(n_components + `
-//! [`PCA_OVERSAMPLES`]`, n_genes)`, its means `n_genes x 8` and the embedding's rows
+//! basis at its widest, `n_genes x K x 8` with `K = min(l x `
+//! [`PCA_MAX_POWER_ITERATIONS`]`, n_genes)` and `l = min(n_components + `
+//! [`PCA_OVERSAMPLES`]`, n_genes)`, the four blocks its dense steps work in (`4 x n_genes x
+//! l x 8`) and the `K x K` covariance on the basis with its eigendecomposition
+//! (`6 x K x K x 8`: an upper limit, as the passes are, since the run stops once the
+//! components have settled, issue #1), its means `n_genes x 8` and the embedding's rows
 //! while its last pass builds them (`n_cells x (n_components + 1) x 8`, with each
 //! row's cell) and their `float32` copy (`n_cells x n_components x 4`), and per leaf of its
 //! passes' reductions `n_genes x (l x 8 + 16)` (the sketch or a product), and
@@ -129,7 +132,7 @@ use crate::map_elementwise::ElementwiseOp;
 use crate::members::{Member, for_each_leaf};
 use crate::node::{CellScope, LogicalNode};
 use crate::optimized_plan::{Operation, OptimizedNode};
-use crate::physical_plan::{Blocks, PCA_POWER_ITERATIONS, PhysicalPlan};
+use crate::physical_plan::{Blocks, PCA_MAX_POWER_ITERATIONS, PhysicalPlan};
 use crate::plan::Plan;
 use crate::plan_schema::{PlanSchema, SparseMember};
 use crate::sink::Sink;
@@ -1186,8 +1189,10 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                 CrossCellOp::Scale { .. } | CrossCellOp::HighlyVariableGenes { .. } => n_genes * 16,
                 CrossCellOp::Pca { n_components, .. } => {
                     let columns = pca_block_columns(*n_components, n_genes);
-                    // The basis and products, and their copies for the dense steps.
-                    n_genes * (4 * columns * u128::from(PCA_POWER_ITERATIONS) + 1) * 8
+                    let basis = (columns * u128::from(PCA_MAX_POWER_ITERATIONS)).min(n_genes);
+                    // The basis, the dense steps' blocks and the means; the covariance
+                    // on the basis, its eigenvectors and their decomposition's scratch.
+                    (n_genes * (basis + 4 * columns + 1) + 6 * basis * basis) * 8
                         + n_cells * (u128::from(*n_components) + 1) * 8
                         + n_cells * u128::from(*n_components) * 4
                 }

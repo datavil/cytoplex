@@ -12,7 +12,7 @@
 //! | `normalize_total` (median), `scale`, `filter_genes` reading the matrix, a fused pass starting with a median `normalize_total` | 1 | 1 | cells |
 //! | `highly_variable_genes` (`seurat`, `cell_ranger`), `with_genes` reading the matrix | 1 | 0 | cells |
 //! | `highly_variable_genes` (`seurat_v3`: moments, then clipped variances) | 2 | 0 | cells |
-//! | `pca` (streamed randomized block Krylov: `2 +` [`PCA_POWER_ITERATIONS`]) | 11 | 0 | cells |
+//! | `pca` (streamed randomized block Krylov: at most `2 +` [`PCA_MAX_POWER_ITERATIONS`]) | up to 32 | 0 | cells |
 //! | `with_cells`/`with_genes` on metadata only, `neighbors`, `leiden`/`louvain` | 0 | 0 | in memory |
 //! | `with_default_layer`, `on` | 0 | 0 | none (resolved at build) |
 //!
@@ -69,14 +69,15 @@ use crate::optimized_plan::{NodeLine, Operation, OptimizedNode, OptimizedPlan};
 use crate::plan::Plan;
 use crate::with_columns::Columns;
 
-/// Power iterations of the streamed randomized PCA (task 6.5: a block Krylov method on
-/// the genes' side, Halko et al. 2011), so its passes are `2 + PCA_POWER_ITERATIONS`:
-/// one for the sketch `X^T Omega` (with the gene means for the implicit centring), one
-/// per iteration (the centred covariance times the newest block, `X^T (X Q)`, which
-/// grows the basis), one for the embedding `(X - mu) V`. Set on the fixtures
-/// (`cytoplex-exec/tests/it/pca_parity.rs`, 50 components of pbmc3k's 2,000 HVGs): 7 gave
-/// scanpy's variances to 1.2e-4, 9 to 1.3e-6 (the `float32` reference's precision).
-pub const PCA_POWER_ITERATIONS: u32 = 9;
+/// The most power iterations of the streamed randomized PCA (task 6.5: a block Krylov
+/// method on the genes' side, Halko et al. 2011), so its passes are at most
+/// `2 + PCA_MAX_POWER_ITERATIONS`: one for the sketch `X^T Omega` (with the gene means for
+/// the implicit centring), one per iteration (the centred covariance times the newest
+/// block, `X^T (X Q)`, which grows the basis), one for the embedding `(X - mu) V`. The
+/// run stops iterating once the components have settled (cytoplex-exec's `pca.rs`, issue
+/// #1), which only it can know: 6 to 20 iterations on the data measured there. The limit
+/// leaves room above that; a run that reaches it warns.
+pub const PCA_MAX_POWER_ITERATIONS: u32 = 30;
 
 /// Cell blocks a stream reads at once in [`PhysicalOptions::default`] (as
 /// `cytoplex_store::sink_h5ad`): what `explain` and `estimate` assume when given no thread
@@ -202,6 +203,7 @@ pub enum Blocks {
 pub struct Execution {
     placement: Placement,
     statistics_passes: u32,
+    stops_early: bool,
     apply_pass: bool,
     blocks: Blocks,
     holds_input: bool,
@@ -219,9 +221,16 @@ impl Execution {
         self.placement
     }
 
-    /// Passes over all of its input's blocks before it outputs anything.
+    /// Passes over all of its input's blocks before it outputs anything: the most it
+    /// makes, when it may stop before them ([`Execution::stops_early`]).
     pub fn statistics_passes(&self) -> u32 {
         self.statistics_passes
+    }
+
+    /// Whether its statistics passes are an upper limit: `pca` stops once its components
+    /// have settled, which only the run can know (issue #1).
+    pub fn stops_early(&self) -> bool {
+        self.stops_early
     }
 
     /// Whether it maps the stream of blocks, in one more pass.
@@ -260,23 +269,18 @@ impl Execution {
 
 /// `device=cpu passes=2 (statistics=1 apply=1) blocks=4096 cells`, then ` input held`
 /// for a node holding its input (task 5.12); the device with its note when it does not
-/// run where asked (`device=cpu (auto: no gpu kernel)`, task 9.1).
+/// run where asked (`device=cpu (auto: no gpu kernel)`, task 9.1). `passes<=32
+/// (statistics<=32 apply=0)` for one that may stop before them
+/// ([`Execution::stops_early`]).
 impl fmt::Display for Execution {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
+        write!(formatter, "device={} ", self.placement)?;
+        fmt_passes(
             formatter,
-            "device={} passes={}",
-            self.placement,
-            self.passes()
+            self.statistics_passes,
+            self.stops_early,
+            self.apply_pass,
         )?;
-        if self.statistics_passes > 0 {
-            write!(
-                formatter,
-                " (statistics={} apply={})",
-                self.statistics_passes,
-                u32::from(self.apply_pass)
-            )?;
-        }
         match self.blocks {
             Blocks::Cells(cells) => write!(formatter, " blocks={cells} cells"),
             Blocks::InMemory => formatter.write_str(" in memory"),
@@ -287,6 +291,26 @@ impl fmt::Display for Execution {
         }
         Ok(())
     }
+}
+
+/// `passes=2 (statistics=1 apply=1)`, `passes=1` for a node without statistics passes,
+/// and `passes<=32 (statistics<=32 apply=0)` for one that may stop before them.
+pub(crate) fn fmt_passes(
+    formatter: &mut fmt::Formatter<'_>,
+    statistics_passes: u32,
+    stops_early: bool,
+    apply_pass: bool,
+) -> fmt::Result {
+    let equals = if stops_early { "<=" } else { "=" };
+    let apply = u32::from(apply_pass);
+    write!(formatter, "passes{equals}{}", statistics_passes + apply)?;
+    if statistics_passes > 0 {
+        write!(
+            formatter,
+            " (statistics{equals}{statistics_passes} apply={apply})"
+        )?;
+    }
+    Ok(())
 }
 
 /// An optimized plan with how each of its nodes runs.
@@ -401,6 +425,7 @@ fn execution(
     let streamed = |statistics_passes: u32, apply_pass: bool| Execution {
         placement,
         statistics_passes,
+        stops_early: false,
         apply_pass,
         blocks: Blocks::Cells(cells),
         // Several statistics passes over one input: held once, if allowed (task 5.12).
@@ -409,6 +434,7 @@ fn execution(
     let held = |blocks: Blocks| Execution {
         placement,
         statistics_passes: 0,
+        stops_early: false,
         apply_pass: false,
         blocks,
         holds_input: false,
@@ -434,7 +460,10 @@ fn execution(
                     HvgFlavor::Seurat | HvgFlavor::CellRanger => streamed(1, false),
                     HvgFlavor::SeuratV3 => streamed(2, false),
                 },
-                CrossCellOp::Pca { .. } => streamed(2 + PCA_POWER_ITERATIONS, false),
+                CrossCellOp::Pca { .. } => Execution {
+                    stops_early: true,
+                    ..streamed(2 + PCA_MAX_POWER_ITERATIONS, false)
+                },
                 // One pass gathers the layer's rows; the columns join the stream after.
                 CrossCellOp::Scrublet { .. } => streamed(1, true),
             },

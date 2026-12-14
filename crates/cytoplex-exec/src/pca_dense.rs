@@ -2,32 +2,40 @@
 //! product.
 //!
 //! Does: hold row-major `f64` matrices ([`Dense`]: genes x columns, as the passes fold
-//! them); grow the PCA's Krylov basis by one block (project the block off the basis
-//! twice, orthonormalise it by a thin SVD and drop the directions it no longer adds:
-//! [`extend_basis`]); and find the leading eigenpairs of the centred covariance on the
-//! basis (Rayleigh-Ritz, [`rayleigh_ritz`]), completed by orthonormal directions of
+//! them); grow the PCA's Krylov basis by one block ([`Krylov::grow`]: project the block's
+//! product off the basis twice, orthonormalise it by a thin SVD and drop the directions
+//! it no longer adds), with the covariance on the basis (`T = Q^T C Q`) grown beside it,
+//! so the products themselves are not kept; find the leading eigenpairs of `T`
+//! ([`Krylov::ritz`], Rayleigh-Ritz) and how far they are from eigenpairs of `C`
+//! ([`Ritz::residual`], issue #1: from the last block alone, no pass over the data); and
+//! turn them into loadings ([`Krylov::loadings`]), completed by orthonormal directions of
 //! zero variance when the data has fewer than `n_components` directions, with
 //! scikit-learn's sign rule (`svd_flip(u_based_decision=False)`: the largest absolute
 //! loading of each component is positive). faer runs without its `rayon` feature, so
-//! every faer call is sequential; the Rayleigh-Ritz step's products are cut into fixed
-//! groups of columns (or rows) run in parallel on the current pool ([`multiply`], task
-//! 5.15), a cut that does not depend on the threads, so every step gives the same bits
-//! on any thread count (R11).
-//! Does not: read the data (see `pca.rs`).
+//! every faer call is sequential; the products with the basis are cut into a fixed number
+//! of parts run in parallel on the current pool ([`PRODUCT_PARTS`], task 5.15), a cut that
+//! does not depend on the threads, so every step gives the same bits on any thread count
+//! (R11).
+//! Does not: read the data or decide when to stop (see `pca.rs`).
 
 use cytoplex_error::CytoplexError;
 use faer::linalg::matmul::matmul;
-use faer::{Accum, Mat, MatRef, Par, Side};
+use faer::{Accum, Mat, MatMut, MatRef, Par, Side};
 use rayon::prelude::*;
 
-/// Groups of columns (or rows) [`multiply`] cuts a product into: fixed, so the bits do
-/// not depend on the thread count. Two, because every thread whose gemm runs keeps its
-/// own packing buffers (32-wide groups on 10 threads cost ~20 MB more at the peak).
-const PRODUCT_GROUPS: usize = 2;
+/// Parts a product with the basis is cut into: fixed, so the bits do not depend on the
+/// thread count. Two, because every thread whose gemm runs keeps its own packing buffers
+/// (32-wide groups on 10 threads cost ~20 MB more at the peak).
+const PRODUCT_PARTS: usize = 2;
 
 /// A singular value of a new block at most this times the block's norm is a direction
 /// the basis already holds (rounding), and is dropped.
 const DROP_TOLERANCE: f64 = 1e-10;
+
+/// A component's residual is taken relative to its eigenvalue, or to this times the
+/// largest one if that is more: below it an eigenvalue is close to the rounding of the
+/// `f64` products (about 1e-15 of the largest), and no number of products settles it.
+const SMALLEST_EIGENVALUE: f64 = 1e-10;
 
 /// A row-major `rows x columns` matrix of `f64`.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,10 +81,8 @@ impl Dense {
         }
     }
 
-    fn to_faer(&self) -> Mat<f64> {
-        Mat::from_fn(self.rows, self.columns, |row, column| {
-            self.values[row * self.columns + column]
-        })
+    fn view(&self) -> MatRef<'_, f64> {
+        MatRef::from_row_major_slice(&self.values, self.rows, self.columns)
     }
 
     fn from_faer(matrix: faer::MatRef<'_, f64>) -> Self {
@@ -94,119 +100,252 @@ impl Dense {
     }
 }
 
-/// The orthonormal directions `block` adds to `basis` (orthonormal columns, the same
-/// rows): `block` with the basis projected off twice (classical Gram-Schmidt run twice
-/// is as stable as modified), then the left singular vectors of the rest whose
-/// singular value is above [`DROP_TOLERANCE`] times `block`'s norm. No columns when the
-/// basis already spans `block`.
-///
-/// # Errors
-/// `CP-E215` if the SVD does not converge (a non-finite block).
-pub(crate) fn extend_basis(basis: &Dense, block: &Dense) -> Result<Dense, CytoplexError> {
-    let mut rest = block.to_faer();
-    let scale = rest.norm_l2();
-    if scale == 0.0 || block.columns == 0 {
-        return Ok(Dense::zeros(block.rows, 0));
-    }
-    if basis.columns > 0 {
-        let basis = basis.to_faer();
-        for _ in 0..2 {
-            // Sequential: run 9 times, in parallel these products cost more memory at
-            // the peak (each thread's gemm keeps its own packing buffers) than they save
-            // in time (task 5.15).
-            let projection = basis.transpose() * &rest;
-            rest -= &basis * projection;
+/// The PCA's Krylov basis `Q` (orthonormal columns, genes x columns, block by block) and
+/// the centred covariance `C` on it.
+#[derive(Debug, Clone)]
+pub(crate) struct Krylov {
+    /// The basis's blocks `Q_0, Q_1, ...`, in order.
+    blocks: Vec<Dense>,
+    /// `T = Q^T C Q`.
+    projected: Mat<f64>,
+}
+
+/// What [`Krylov::grow`] found beyond the basis.
+#[derive(Debug)]
+pub(crate) struct Growth {
+    /// The orthonormal directions the product adds to the basis: the next block. No
+    /// columns when the basis already spans the product (it then holds every direction
+    /// of the data).
+    pub(crate) next: Dense,
+    /// `R`, with `C Q_j = Q T_j + (next) R` for the last block `Q_j`.
+    coupling: Mat<f64>,
+}
+
+/// The leading eigenpairs of `T` (the Ritz pairs of `C` on the basis).
+#[derive(Debug)]
+pub(crate) struct Ritz {
+    /// The eigenvalues, largest first.
+    values: Vec<f64>,
+    /// Their eigenvectors, on the basis's columns.
+    vectors: Mat<f64>,
+}
+
+impl Krylov {
+    /// An empty basis.
+    pub(crate) fn new() -> Self {
+        Self {
+            blocks: Vec::new(),
+            projected: Mat::zeros(0, 0),
         }
     }
+
+    /// The columns of the basis.
+    pub(crate) fn columns(&self) -> usize {
+        self.projected.nrows()
+    }
+
+    /// Add `block` (orthonormal, orthogonal to the basis: the sketch's, or the last
+    /// [`Growth::next`]) to the basis, with `product`, `C` times it: `product` with the
+    /// basis projected off twice (classical Gram-Schmidt run twice is as stable as
+    /// modified), then orthonormalised ([`orthonormal`]), is the next block.
+    ///
+    /// # Errors
+    /// `CP-E215` if the SVD does not converge (a non-finite product).
+    pub(crate) fn grow(
+        &mut self,
+        block: Dense,
+        mut product: Dense,
+    ) -> Result<Growth, CytoplexError> {
+        let scale = product.view().norm_l2();
+        self.blocks.push(block);
+        let coefficients = self.coefficients(&product);
+        self.grow_projected(&coefficients);
+        self.subtract(&mut product, &coefficients);
+        let coefficients = self.coefficients(&product);
+        self.subtract(&mut product, &coefficients);
+        let (next, coupling) = orthonormal(&product, scale)?;
+        Ok(Growth { next, coupling })
+    }
+
+    /// The `n_components` leading eigenpairs of `T` (all of them if it has fewer).
+    ///
+    /// # Errors
+    /// `CP-E215` if the eigendecomposition does not converge (a non-finite matrix).
+    pub(crate) fn ritz(&self, n_components: usize) -> Result<Ritz, CytoplexError> {
+        let n = self.columns();
+        let taken = n_components.min(n);
+        if taken == 0 {
+            return Ok(Ritz {
+                values: Vec::new(),
+                vectors: Mat::zeros(n, 0),
+            });
+        }
+        let eigen = self
+            .projected
+            .self_adjoint_eigen(Side::Lower)
+            .map_err(|_| not_converged("the Rayleigh-Ritz eigendecomposition"))?;
+        // faer sorts eigenvalues increasing: the largest are last.
+        let values = eigen.S().column_vector();
+        let vectors = eigen.U();
+        Ok(Ritz {
+            values: (0..taken).map(|index| values[n - 1 - index]).collect(),
+            vectors: Mat::from_fn(n, taken, |row, column| vectors[(row, n - 1 - column)]),
+        })
+    }
+
+    /// The eigenvalues of `ritz`, largest first (negative rounding clamped to 0), and
+    /// the loadings (`rows x n_components`, orthonormal columns), each flipped so its
+    /// largest absolute value is positive. Directions beyond the basis complete the
+    /// loadings with eigenvalue 0 (the basis spans every direction of non-zero variance
+    /// when it is narrower than `n_components`). `rows` is the genes.
+    pub(crate) fn loadings(
+        &self,
+        ritz: &Ritz,
+        rows: usize,
+        n_components: usize,
+    ) -> (Vec<f64>, Dense) {
+        let mut loadings = Dense::zeros(rows, ritz.values.len());
+        self.add_combination(&mut loadings, ritz.vectors.as_ref(), 1.0);
+        let mut eigenvalues: Vec<f64> = ritz.values.iter().map(|value| value.max(0.0)).collect();
+        let missing = n_components - eigenvalues.len();
+        if missing > 0 {
+            loadings = loadings.beside(&complement(&loadings, missing));
+            eigenvalues.resize(n_components, 0.0);
+        }
+        flip_signs(&mut loadings);
+        (eigenvalues, loadings)
+    }
+
+    /// `Q^T x` (basis columns x `x`'s columns), the blocks of `Q` in
+    /// [`PRODUCT_PARTS`] parts run in parallel on the current pool.
+    fn coefficients(&self, x: &Dense) -> Mat<f64> {
+        let parts: Vec<Vec<Mat<f64>>> = self
+            .blocks
+            .par_chunks(self.blocks.len().div_ceil(PRODUCT_PARTS).max(1))
+            .map(|blocks| {
+                let product = |block: &Dense| {
+                    let mut part = Mat::zeros(block.columns, x.columns);
+                    let left = block.view().transpose();
+                    matmul(part.as_mut(), Accum::Replace, left, x.view(), 1.0, Par::Seq);
+                    part
+                };
+                blocks.iter().map(product).collect()
+            })
+            .collect();
+        let columns = self.blocks.iter().map(|block| block.columns).sum();
+        let mut coefficients = Mat::zeros(columns, x.columns);
+        let mut start = 0;
+        for part in parts.iter().flatten() {
+            coefficients
+                .as_mut()
+                .subrows_mut(start, part.nrows())
+                .copy_from(part);
+            start += part.nrows();
+        }
+        coefficients
+    }
+
+    /// `x -= Q coefficients`.
+    fn subtract(&self, x: &mut Dense, coefficients: &Mat<f64>) {
+        self.add_combination(x, coefficients.as_ref(), -1.0);
+    }
+
+    /// `x += factor Q coefficients`, the rows in [`PRODUCT_PARTS`] parts run in parallel
+    /// on the current pool.
+    fn add_combination(&self, x: &mut Dense, coefficients: MatRef<'_, f64>, factor: f64) {
+        let columns = x.columns;
+        if columns == 0 || x.rows == 0 {
+            return;
+        }
+        let size = x.rows.div_ceil(PRODUCT_PARTS);
+        x.values
+            .par_chunks_mut(size * columns)
+            .enumerate()
+            .for_each(|(part, values)| {
+                let rows = values.len() / columns;
+                let mut target = MatMut::from_row_major_slice_mut(values, rows, columns);
+                let mut start = 0;
+                for block in &self.blocks {
+                    matmul(
+                        target.as_mut(),
+                        Accum::Add,
+                        block.view().subrows(part * size, rows),
+                        coefficients.subrows(start, block.columns),
+                        factor,
+                        Par::Seq,
+                    );
+                    start += block.columns;
+                }
+            });
+    }
+
+    /// `T` with the last block's columns: `coefficients` is `Q^T C Q_j`.
+    fn grow_projected(&mut self, coefficients: &Mat<f64>) {
+        let (n, old) = (coefficients.nrows(), self.columns());
+        let before = std::mem::replace(&mut self.projected, Mat::zeros(0, 0));
+        self.projected = Mat::from_fn(n, n, |row, column| match (row < old, column < old) {
+            (true, true) => before[(row, column)],
+            (true, false) => coefficients[(row, column - old)],
+            (false, true) => coefficients[(column, row - old)],
+            (false, false) => {
+                0.5 * (coefficients[(row, column - old)] + coefficients[(column, row - old)])
+            }
+        });
+    }
+}
+
+impl Ritz {
+    /// The largest residual `|C v - theta v| / theta` over the eigenpairs `(theta, v)`
+    /// (with an eigenvalue below [`SMALLEST_EIGENVALUE`] of the largest taken as that):
+    /// 0 for exact ones. `C Q = Q T + (next) R` on the last block only, so a pair's
+    /// residual is `R` times the last block's part of its vector.
+    pub(crate) fn residual(&self, growth: &Growth) -> f64 {
+        let Some(&largest) = self.values.first() else {
+            return 0.0;
+        };
+        let last = growth.coupling.ncols();
+        let vectors = self.vectors.as_ref();
+        let residuals = &growth.coupling * vectors.subrows(vectors.nrows() - last, last);
+        let mut worst = 0.0_f64;
+        for (column, value) in self.values.iter().enumerate() {
+            let scale = value.max(SMALLEST_EIGENVALUE * largest);
+            let norm = residuals.col(column).norm_l2();
+            if norm > 0.0 {
+                worst = worst.max(norm / scale);
+            }
+        }
+        worst
+    }
+}
+
+/// The left singular vectors of `rest` whose singular value is above [`DROP_TOLERANCE`]
+/// times `scale` (the norm of the matrix `rest` is left of), and `R` with
+/// `rest = vectors x R` up to the dropped directions.
+///
+/// # Errors
+/// `CP-E215` if the SVD does not converge (a non-finite matrix).
+pub(crate) fn orthonormal(rest: &Dense, scale: f64) -> Result<(Dense, Mat<f64>), CytoplexError> {
+    if scale == 0.0 || rest.columns == 0 {
+        return Ok((Dense::zeros(rest.rows, 0), Mat::zeros(0, rest.columns)));
+    }
     let svd = rest
+        .view()
         .thin_svd()
         .map_err(|_| not_converged("orthonormalising a Krylov block"))?;
     let singular = svd.S().column_vector();
     let keep = (0..singular.nrows())
         .take_while(|&index| singular[index] > DROP_TOLERANCE * scale)
         .count();
-    Ok(Dense::from_faer(svd.U().subcols(0, keep)))
+    let right = svd.V();
+    let coupling = Mat::from_fn(keep, rest.columns, |row, column| {
+        singular[row] * right[(column, row)]
+    });
+    Ok((Dense::from_faer(svd.U().subcols(0, keep)), coupling))
 }
 
-/// The `n_components` leading eigenpairs of the symmetric matrix `C` known on the
-/// orthonormal `basis` through `products` (`C x basis`): the eigenvalues, largest
-/// first (negative rounding clamped to 0), and the loadings (`rows x n_components`,
-/// orthonormal columns), each flipped so its largest absolute value is positive.
-/// Directions beyond the basis complete the loadings with eigenvalue 0 (the basis
-/// spans every direction of non-zero variance when it is narrower than
-/// `n_components`).
-///
-/// # Errors
-/// `CP-E215` if the eigendecomposition does not converge (a non-finite matrix).
-pub(crate) fn rayleigh_ritz(
-    basis: &Dense,
-    products: &Dense,
-    n_components: usize,
-) -> Result<(Vec<f64>, Dense), CytoplexError> {
-    let mut loadings = Dense::zeros(basis.rows, 0);
-    let mut eigenvalues = Vec::with_capacity(n_components);
-    if basis.columns > 0 {
-        let basis_matrix = basis.to_faer();
-        let projected = multiply(basis_matrix.transpose(), products.to_faer().as_ref());
-        let symmetric = Mat::from_fn(projected.nrows(), projected.ncols(), |row, column| {
-            0.5 * (projected[(row, column)] + projected[(column, row)])
-        });
-        let eigen = symmetric
-            .self_adjoint_eigen(Side::Lower)
-            .map_err(|_| not_converged("the Rayleigh-Ritz eigendecomposition"))?;
-        let values = eigen.S().column_vector();
-        let n = values.nrows();
-        let taken = n_components.min(n);
-        // faer sorts eigenvalues increasing: the largest are last.
-        let order: Vec<usize> = (0..taken).map(|index| n - 1 - index).collect();
-        eigenvalues.extend(order.iter().map(|&index| values[index].max(0.0)));
-        let vectors = eigen.U();
-        let chosen = Mat::from_fn(n, taken, |row, column| vectors[(row, order[column])]);
-        loadings = Dense::from_faer(multiply(basis_matrix.as_ref(), chosen.as_ref()).as_ref());
-    }
-    let missing = n_components - eigenvalues.len();
-    if missing > 0 {
-        loadings = loadings.beside(&complement(&loadings, missing));
-        eigenvalues.resize(n_components, 0.0);
-    }
-    flip_signs(&mut loadings);
-    Ok((eigenvalues, loadings))
-}
-
-/// `left x right`, its longer side cut into [`PRODUCT_GROUPS`] groups of columns (or
-/// rows), each a sequential faer product, run in parallel on the current pool. The cut
-/// depends only on the shapes, so the bits are the same on any thread count (R11).
-fn multiply(left: MatRef<'_, f64>, right: MatRef<'_, f64>) -> Mat<f64> {
-    let (rows, columns) = (left.nrows(), right.ncols());
-    let by_columns = columns >= rows;
-    let length = if by_columns { columns } else { rows };
-    let size = length.div_ceil(PRODUCT_GROUPS).max(1);
-    let groups: Vec<(usize, usize)> = (0..length)
-        .step_by(size)
-        .map(|start| (start, size.min(length - start)))
-        .collect();
-    let parts: Vec<Mat<f64>> = groups
-        .par_iter()
-        .map(|&(start, count)| {
-            let (left, right) = if by_columns {
-                (left, right.subcols(start, count))
-            } else {
-                (left.subrows(start, count), right)
-            };
-            let mut part = Mat::zeros(left.nrows(), right.ncols());
-            matmul(part.as_mut(), Accum::Replace, left, right, 1.0, Par::Seq);
-            part
-        })
-        .collect();
-    let mut product = Mat::zeros(rows, columns);
-    for (&(start, count), part) in groups.iter().zip(&parts) {
-        if by_columns {
-            product.as_mut().subcols_mut(start, count).copy_from(part);
-        } else {
-            product.as_mut().subrows_mut(start, count).copy_from(part);
-        }
-    }
-    product
+/// The Frobenius norm of `matrix`.
+pub(crate) fn norm(matrix: &Dense) -> f64 {
+    matrix.view().norm_l2()
 }
 
 /// `count` orthonormal columns orthogonal to `columns` (orthonormal): each time the
@@ -316,28 +455,110 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_block_the_basis_spans_adds_nothing() {
-        let basis = dense(3, 1, &[1.0, 0.0, 0.0]);
-        let block = dense(3, 2, &[2.0, 4.0, 0.0, 1.0, 0.0, 0.0]);
-        let added = extend_basis(&basis, &block).unwrap();
-        // Only the second gene's direction is new.
-        assert_eq!(added.columns, 1);
-        assert!((added.row(1)[0].abs() - 1.0).abs() < 1e-12);
-        let empty = extend_basis(&basis.beside(&added), &block).unwrap();
-        assert_eq!(empty.columns, 0);
-        assert_eq!(
-            extend_basis(&basis, &Dense::zeros(3, 2)).unwrap().columns,
-            0
-        );
+    /// `matrix x block` for a symmetric `n x n` matrix.
+    fn times(matrix: &[f64], block: &Dense) -> Dense {
+        let n = block.rows;
+        let mut out = Dense::zeros(n, block.columns);
+        for row in 0..n {
+            for column in 0..block.columns {
+                out.row_mut(row)[column] = (0..n)
+                    .map(|inner| matrix[row * n + inner] * block.row(inner)[column])
+                    .sum();
+            }
+        }
+        out
     }
 
     #[test]
-    fn rayleigh_ritz_finds_the_eigenpairs_and_flips_signs() {
-        // C = diag(1, 3, 2) on the whole space.
-        let basis = dense(3, 3, &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
-        let products = dense(3, 3, &[1.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 2.0]);
-        let (values, loadings) = rayleigh_ritz(&basis, &products, 2).unwrap();
+    fn a_product_the_basis_spans_adds_nothing() {
+        // C = diag(2, 1, 0): the first block is the first gene, then the second.
+        let covariance = [2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+        let mut krylov = Krylov::new();
+        let first = dense(3, 1, &[0.6, 0.8, 0.0]);
+        let growth = krylov
+            .grow(first.clone(), times(&covariance, &first))
+            .unwrap();
+        // The second direction of the first two genes is new.
+        assert_eq!(growth.next.columns, 1);
+        assert!((growth.next.row(0)[0].abs() - 0.8).abs() < 1e-12);
+        let next = growth.next;
+        let growth = krylov
+            .grow(next.clone(), times(&covariance, &next))
+            .unwrap();
+        assert_eq!(growth.next.columns, 0);
+        assert_eq!(krylov.columns(), 2);
+        assert_eq!(orthonormal(&Dense::zeros(3, 2), 0.0).unwrap().0.columns, 0);
+        // The basis holds every direction of the data: exact pairs.
+        let ritz = krylov.ritz(2).unwrap();
+        assert!(ritz.residual(&growth) < 1e-12);
+        let (values, loadings) = krylov.loadings(&ritz, 3, 2);
+        assert!((values[0] - 2.0).abs() < 1e-12 && (values[1] - 1.0).abs() < 1e-12);
+        assert!((loadings.row(0)[0] - 1.0).abs() < 1e-12);
+        assert!((loadings.row(1)[1] - 1.0).abs() < 1e-12);
+    }
+
+    /// The residual read off the last block is `|C v - theta v| / theta`, computed in
+    /// full here, at every size of the basis, and 0 once the basis is complete.
+    #[test]
+    fn the_residual_is_the_distance_from_an_eigenpair() {
+        let n = 40;
+        // Symmetric, positive: a diagonal 1..=40 plus a smooth rank-1 part.
+        let covariance: Vec<f64> = (0..n * n)
+            .map(|index| {
+                let (row, column) = (index / n, index % n);
+                let diagonal = if row == column { (row + 1) as f64 } else { 0.0 };
+                diagonal + 1.0 / ((row + 1) * (column + 1)) as f64
+            })
+            .collect();
+        let sketch = Dense {
+            rows: n,
+            columns: 3,
+            values: (0..n * 3)
+                .map(|index| ((index * index + 7 * index) % 11) as f64 - 5.0)
+                .collect(),
+        };
+        let mut krylov = Krylov::new();
+        let mut block = orthonormal(&sketch, norm(&sketch)).unwrap().0;
+        let mut residuals = Vec::new();
+        while block.columns > 0 {
+            let growth = krylov
+                .grow(block.clone(), times(&covariance, &block))
+                .unwrap();
+            let ritz = krylov.ritz(2).unwrap();
+            let measured = ritz.residual(&growth);
+            let (values, loadings) = krylov.loadings(&ritz, n, 2);
+            let product = times(&covariance, &loadings);
+            let expected = (0..2)
+                .map(|column| {
+                    let square: f64 = (0..n)
+                        .map(|row| {
+                            product.row(row)[column] - values[column] * loadings.row(row)[column]
+                        })
+                        .map(|value| value * value)
+                        .sum();
+                    square.sqrt() / values[column]
+                })
+                .fold(0.0, f64::max);
+            assert!((measured - expected).abs() < 1e-10, "{measured} {expected}");
+            residuals.push(measured);
+            block = growth.next;
+        }
+        assert!(residuals[0] > 1e-2, "{residuals:?}");
+        // The last block completes the space: exact.
+        assert_eq!(krylov.columns(), n);
+        assert!(*residuals.last().unwrap() < 1e-12, "{residuals:?}");
+    }
+
+    #[test]
+    fn the_ritz_step_finds_the_eigenpairs_and_flips_signs() {
+        // C = diag(1, 3, 2) on the whole space, the basis given with negative signs.
+        let covariance = [1.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 2.0];
+        let mut krylov = Krylov::new();
+        let basis = dense(3, 3, &[-1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0]);
+        krylov
+            .grow(basis.clone(), times(&covariance, &basis))
+            .unwrap();
+        let (values, loadings) = krylov.loadings(&krylov.ritz(2).unwrap(), 3, 2);
         assert!((values[0] - 3.0).abs() < 1e-12 && (values[1] - 2.0).abs() < 1e-12);
         assert!((loadings.row(1)[0] - 1.0).abs() < 1e-12);
         assert!((loadings.row(2)[1] - 1.0).abs() < 1e-12);
@@ -345,12 +566,22 @@ mod tests {
 
     #[test]
     fn missing_directions_have_zero_variance() {
-        let basis = dense(3, 1, &[0.0, -1.0, 0.0]);
-        let products = dense(3, 1, &[0.0, -5.0, 0.0]);
-        let (values, loadings) = rayleigh_ritz(&basis, &products, 3).unwrap();
+        let mut krylov = Krylov::new();
+        krylov
+            .grow(
+                dense(3, 1, &[0.0, -1.0, 0.0]),
+                dense(3, 1, &[0.0, -5.0, 0.0]),
+            )
+            .unwrap();
+        let (values, loadings) = krylov.loadings(&krylov.ritz(3).unwrap(), 3, 3);
         assert_eq!(values, vec![5.0, 0.0, 0.0]);
         assert_orthonormal(&loadings);
         // Flipped: the largest value of each column is positive.
         assert!((loadings.row(1)[0] - 1.0).abs() < 1e-12);
+        // An empty basis (data without variance): every direction completed.
+        let empty = Krylov::new();
+        let (values, loadings) = empty.loadings(&empty.ritz(2).unwrap(), 3, 2);
+        assert_eq!(values, vec![0.0, 0.0]);
+        assert_orthonormal(&loadings);
     }
 }

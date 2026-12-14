@@ -8,13 +8,16 @@
 //! joined when it is dropped), its buffers are freed, and its rayon pool's threads exit
 //! once the pool is dropped (rayon does not join them). The run counts the cell rows it
 //! has computed, summed over its passes, so the caller can read
-//! [`RunControl::progress`] from any thread.
+//! [`RunControl::progress`] from any thread. What the run has to say about a result it
+//! gives all the same (a `pca` that did not converge, issue #1) it leaves in
+//! [`RunControl::take_warnings`], which the caller shows when the run has ended
+//! (cytoplex-py: as Python warnings).
 //! Does not: interrupt a tile read or a kernel already started (a block is the unit), call
 //! back into the caller (the caller polls; cytoplex-py turns that into the Python progress
 //! callback), or watch for signals (the caller does, on its own thread).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cytoplex_error::CytoplexError;
 
@@ -42,6 +45,7 @@ struct Shared {
     cancelled: AtomicBool,
     done: AtomicU64,
     total: AtomicU64,
+    warnings: Mutex<Vec<String>>,
 }
 
 impl RunControl {
@@ -68,6 +72,27 @@ impl RunControl {
             done: self.shared.done.load(Ordering::Relaxed),
             total: self.shared.total.load(Ordering::Relaxed),
         }
+    }
+
+    /// The warnings of the run so far, in the order they came, taken out: a second
+    /// call gives only those since.
+    pub fn take_warnings(&self) -> Vec<String> {
+        std::mem::take(
+            &mut self
+                .shared
+                .warnings
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    /// Leave a warning for the caller.
+    pub(crate) fn warn(&self, message: String) {
+        self.shared
+            .warnings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(message);
     }
 
     /// `CP-E503` if the run was cancelled.
@@ -103,6 +128,9 @@ mod tests {
         other.set_total(10);
         other.add_done(4);
         assert_eq!(control.progress(), Progress { done: 4, total: 10 });
+        other.warn("careful".to_owned());
+        assert_eq!(control.take_warnings(), ["careful"]);
+        assert!(other.take_warnings().is_empty());
         other.cancel();
         assert!(control.is_cancelled());
         let error = control.check().unwrap_err();

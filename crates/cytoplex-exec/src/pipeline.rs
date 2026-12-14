@@ -1025,6 +1025,9 @@ impl Pipeline {
             if let NodeStatistics::Pca(pca) = &mut node_statistics {
                 // The genes its loadings' rows are (task 5.11).
                 pca.genes = Arc::new(tables.gene_positions());
+                if let Some(warning) = pca.warning(cross_cell.input_layer()) {
+                    control.warn(warning);
+                }
             }
             if let (
                 NodeStatistics::HighlyVariableGenes(hvg),

@@ -9,7 +9,11 @@
 //! few cells, too many components for the cells reaching the node, and a value that is
 //! not finite are `CP-E215` (nothing panics). Task 6.14: `pca` over a gene set gives the
 //! bits of a gene filter before it, with every gene kept and zero loadings outside the
-//! set; an empty set, or one with fewer genes than components, is `CP-E215`.
+//! set; an empty set, or one with fewer genes than components, is `CP-E215`. Issue #1:
+//! the products stop once the components have settled, so data without a gap between its
+//! variances gets more of them (and the exact components) and clear data fewer, the same
+//! number on any thread count; components that are rounding don't hold them up; a PCA
+//! still moving at the pass limit gives its result and warns.
 
 // A test crate: helpers outside `#[test]` fns may unwrap too (clippy.toml allows it in tests).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -20,14 +24,19 @@ use std::sync::Arc;
 
 use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneExpr, GeneIds, Literal, Tiling};
 use cytoplex_error::CytoplexError;
-use cytoplex_exec::{ExecuteOptions, NodeStatistics, PcaStatistics, Pipeline};
-use cytoplex_plan::{Member, OptimizeOptions, Output, PhysicalOptions, Plan, physical_plan};
+use cytoplex_exec::{ExecuteOptions, NodeStatistics, PcaStatistics, Pipeline, RunControl};
+use cytoplex_plan::{
+    Member, OptimizeOptions, Output, PCA_MAX_POWER_ITERATIONS, PhysicalOptions, Plan, physical_plan,
+};
 use cytoplex_store::{
     CellBlock, LayerSpec, LayerWriteOptions, StoreWriter, TableAxis, ValueDtype, open_atlas_schema,
     read_ids,
 };
 use faer::Mat;
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
+
+use crate::pca_parity::largest_angle;
+use crate::tolerances::tolerance;
 
 /// A small deterministic generator (memory/test_seed_isolation.md).
 struct Lcg(u64);
@@ -151,15 +160,23 @@ fn scan(store: &Path) -> Arc<Plan> {
 }
 
 fn run(plan: &Arc<Plan>, threads: usize) -> Result<PcaStatistics, CytoplexError> {
+    run_with(plan, threads, &RunControl::new())
+}
+
+fn run_with(
+    plan: &Arc<Plan>,
+    threads: usize,
+    control: &RunControl,
+) -> Result<PcaStatistics, CytoplexError> {
     let output = Output::members(plan, [Member::Embedding("X_pca".to_owned())]).unwrap();
     let physical = physical_plan(
         std::slice::from_ref(&output),
         OptimizeOptions::ALL,
         PhysicalOptions::default(),
     );
-    let stream = Pipeline::new(&physical, 0)
-        .unwrap()
-        .run(ExecuteOptions::new(NonZeroUsize::new(threads).unwrap()))?;
+    let stream = Pipeline::new(&physical, 0).unwrap().run(
+        ExecuteOptions::new(NonZeroUsize::new(threads).unwrap()).with_control(control.clone()),
+    )?;
     Ok(stream
         .statistics()
         .iter()
@@ -306,7 +323,7 @@ fn a_basis_spanning_every_gene_gives_the_exact_pca() {
 fn a_sketched_basis_finds_the_leading_components() {
     let work = tempfile::tempdir().unwrap();
     let store = work.path().join("wide.cpx");
-    // 600 genes: the basis holds at most 13 x 9 = 117 directions.
+    // 600 genes: the basis holds at most 13 x 30 = 390 directions.
     let rows = data(400, 600, 4, 0.2, 2);
     write_store(&store, &rows, false);
     let pca = run(
@@ -702,4 +719,130 @@ fn a_gene_set_with_too_few_genes_is_refused() {
             .contains("the predicate is true for none of the genes reaching pca"),
         "{error}"
     );
+}
+
+/// Issue #1: dense noise, whose variances fall without a gap (as scaled data's do).
+/// Nine products missed its 10 components by 0.1 rad.
+#[test]
+fn components_without_a_gap_settle() {
+    let work = tempfile::tempdir().unwrap();
+    let store = work.path().join("noise.cpx");
+    let mut random = Lcg(11);
+    let rows: Vec<Vec<f32>> = (0..500)
+        .map(|_| (0..700).map(|_| random.next() as f32).collect())
+        .collect();
+    write_store(&store, &rows, false);
+    let plan = scan(&store)
+        .pca(Some("values"), "X_pca", 10, 0, None)
+        .unwrap();
+    let pca = run(&plan, 4).unwrap();
+    let exact = exact(&rows, 10);
+    let variance = relative(pca.variance(), &exact.variance);
+    let loadings: Vec<f64> = pca.loadings().iter().map(|&v| f64::from(v)).collect();
+    let angle = largest_angle(&loadings, &exact.loadings, 10, 10);
+    eprintln!(
+        "noise: {} products, residual {:.1e}, variance {variance:.1e}, angle {angle:.1e}",
+        pca.products(),
+        pca.residual()
+    );
+    assert!(variance <= tolerance("pca.variance"), "{variance}");
+    assert!(angle <= tolerance("pca.all_angle"), "{angle}");
+    // It needed more products than the 9 of before, and stopped before the limit.
+    assert!(pca.converged());
+    assert!(
+        (10..PCA_MAX_POWER_ITERATIONS).contains(&pca.products()),
+        "{}",
+        pca.products()
+    );
+    // It stops at the same product, with the same bits, on any thread count (R11).
+    for threads in [1, 3] {
+        assert_eq!(run(&plan, threads).unwrap(), pca, "{threads} threads");
+    }
+}
+
+/// Clear components settle at the first check: no more passes than they need.
+#[test]
+fn clear_components_stop_at_the_first_check() {
+    let work = tempfile::tempdir().unwrap();
+    let store = work.path().join("clear.cpx");
+    write_store(&store, &data(400, 600, 4, 0.2, 2), false);
+    let plan = scan(&store)
+        .pca(Some("values"), "X_pca", 3, 0, None)
+        .unwrap();
+    let pca = run(&plan, 2).unwrap();
+    assert_eq!(pca.products(), 6);
+    assert!(pca.converged());
+}
+
+/// Components beyond the data's rank are `float32` rounding, whose variances no number
+/// of products settles relative to themselves: no reason to run to the limit or warn.
+#[test]
+fn rounding_beyond_the_rank_does_not_hold_the_passes() {
+    let work = tempfile::tempdir().unwrap();
+    let store = work.path().join("rounding.cpx");
+    let mut random = Lcg(5);
+    let factors: Vec<[f64; 3]> = (0..1100)
+        .map(|_| [random.next(), random.next(), random.next()])
+        .collect();
+    let (cells, genes) = factors.split_at(600);
+    let rows: Vec<Vec<f32>> = cells
+        .iter()
+        .map(|cell| {
+            genes
+                .iter()
+                .map(|gene| (0..3).map(|at| cell[at] * gene[at]).sum::<f64>() as f32)
+                .collect()
+        })
+        .collect();
+    write_store(&store, &rows, false);
+    let control = RunControl::new();
+    let plan = scan(&store)
+        .pca(Some("values"), "X_pca", 20, 0, None)
+        .unwrap();
+    let pca = run_with(&plan, 2, &control).unwrap();
+    eprintln!(
+        "rank 3: {} products, residual {:.1e}, variances {:?}",
+        pca.products(),
+        pca.residual(),
+        pca.variance()
+    );
+    assert!(pca.converged());
+    assert!(pca.products() <= 10, "{}", pca.products());
+    assert!(control.take_warnings().is_empty());
+    assert!(relative(&pca.variance()[..3], &exact(&rows, 3).variance) <= 1e-9);
+}
+
+/// Data too even for the pass limit gives its result, says how far it is, and warns.
+#[test]
+fn a_pca_at_the_pass_limit_warns() {
+    let work = tempfile::tempdir().unwrap();
+    let store = work.path().join("even.cpx");
+    // One gene per cell, their squares evenly spread: 1,500 variances without a gap.
+    let n = 1_500;
+    let rows: Vec<Vec<f32>> = (0..n)
+        .map(|cell| {
+            let mut row = vec![0.0; n];
+            row[cell] = (1.0 - 0.99 * cell as f32 / n as f32).sqrt();
+            row
+        })
+        .collect();
+    write_store(&store, &rows, false);
+    let control = RunControl::new();
+    let plan = scan(&store)
+        .pca(Some("values"), "X_pca", 2, 0, None)
+        .unwrap();
+    let pca = run_with(&plan, 4, &control).unwrap();
+    assert_eq!(pca.products(), PCA_MAX_POWER_ITERATIONS);
+    assert!(!pca.converged());
+    assert!(
+        pca.residual() > 1e-4 && pca.residual() < 1e-2,
+        "{}",
+        pca.residual()
+    );
+    let warnings = control.take_warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let expected =
+        "pca(layer='values', n_components=2) did not converge in 32 passes over the data";
+    assert!(warnings[0].starts_with(expected), "{warnings:?}");
+    assert!(warnings[0].contains("above 1e-4"), "{warnings:?}");
 }

@@ -51,7 +51,7 @@ use serde::Serialize;
 use crate::cross_cell::CrossCellOp;
 use crate::device_placement::DeviceRequest;
 use crate::optimized_plan::{NodeParameters, Operation};
-use crate::physical_plan::{Blocks, PhysicalOptions, PhysicalPlan};
+use crate::physical_plan::{Blocks, PhysicalOptions, PhysicalPlan, fmt_passes};
 use crate::plan::Plan;
 
 /// A plan's logical and optimized trees, for `explain`.
@@ -134,6 +134,9 @@ pub struct OptimizedEntry {
     pub passes: u32,
     /// Passes over all of its input's blocks before it outputs anything.
     pub statistics_passes: u32,
+    /// Whether the passes are an upper limit: the step stops once its result has settled
+    /// (`pca`; `passes<=32` in the text).
+    pub stops_early: bool,
     /// Whether it maps the stream of blocks.
     pub apply_pass: bool,
     /// How it meets the data: `cells` (streamed), `in_memory` or `none`.
@@ -196,6 +199,7 @@ impl Explain {
                     moves: execution.placement().moves().map(|moves| moves.to_string()),
                     passes: execution.passes(),
                     statistics_passes: execution.statistics_passes(),
+                    stops_early: execution.stops_early(),
                     apply_pass: execution.apply_pass(),
                     blocks,
                     block_cells,
@@ -354,15 +358,13 @@ impl fmt::Display for Explain {
             if let Some(moves) = &entry.moves {
                 write!(formatter, " moves={moves}")?;
             }
-            write!(formatter, " passes={}", entry.passes)?;
-            if entry.statistics_passes > 0 {
-                write!(
-                    formatter,
-                    " (statistics={} apply={})",
-                    entry.statistics_passes,
-                    u32::from(entry.apply_pass)
-                )?;
-            }
+            formatter.write_str(" ")?;
+            fmt_passes(
+                formatter,
+                entry.statistics_passes,
+                entry.stops_early,
+                entry.apply_pass,
+            )?;
             match entry.block_cells {
                 Some(cells) => write!(formatter, " blocks={cells} cells")?,
                 None if entry.blocks == "in_memory" => formatter.write_str(" in memory")?,

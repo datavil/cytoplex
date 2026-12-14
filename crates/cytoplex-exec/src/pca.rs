@@ -10,13 +10,18 @@
 //!   independent of threads and blocks, R11, and of libm, no Gaussian draw); then the
 //!   centred sketch `X^T Omega - mu (1^T Omega)` is orthonormalised into the first
 //!   block `Q_0`.
-//! - passes `1..=q` (`q` = [`PCA_POWER_ITERATIONS`]): `C Q_j = X^T W - mu (1^T W)` with
-//!   each cell's centred projection `w = x Q_j - mu^T Q_j`, one sparse row at a time
-//!   (centring each row first keeps large means accurate); each product (kept) grows the basis by its
-//!   new directions (`pca_dense.rs`). After the last, or as soon as a block adds no
-//!   direction (the basis spans the data; the passes left are skipped), the
-//!   Rayleigh-Ritz step on the whole basis gives the eigenvalues `lambda` of `C` and
-//!   the loadings `V`, with scikit-learn's signs.
+//! - passes `1..=q` (`q` at most [`PCA_MAX_POWER_ITERATIONS`]):
+//!   `C Q_j = X^T W - mu (1^T W)` with each cell's centred projection
+//!   `w = x Q_j - mu^T Q_j`, one sparse row at a time (centring each row first keeps
+//!   large means accurate); each product grows the basis by its new directions
+//!   (`pca_dense.rs`). Once the components have settled (issue #1: after products 6, 8,
+//!   10, ... the Rayleigh-Ritz step on the whole basis gives the leading eigenvalues
+//!   `lambda` of `C` and the loadings `V`, and every residual `|C v - lambda v|` is at
+//!   most [`RESIDUAL_TOLERANCE`]` x lambda`), or a block adds no direction (the basis
+//!   spans the data), the passes left are skipped. The loadings take scikit-learn's
+//!   signs. A PCA that has not settled at the last product still gives its result, and
+//!   the run warns ([`PcaStatistics::warning`]). The rule reads only the reduced
+//!   products, so it stops at the same product on any thread count (R11).
 //! - the last pass: each cell's row `(x - mu) V` (scanpy's `X_pca`, in cell order) and
 //!   each gene's centred sum of squares (for the total variance).
 //!
@@ -45,12 +50,12 @@ use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 use cytoplex_gpu::{DeviceKernels, PairSums};
-use cytoplex_plan::{PCA_OVERSAMPLES, PCA_POWER_ITERATIONS};
+use cytoplex_plan::{PCA_MAX_POWER_ITERATIONS, PCA_OVERSAMPLES};
 use cytoplex_store::{CellBlock, CellValues};
 use rayon::prelude::*;
 
 use crate::kernels::KernelValue;
-use crate::pca_dense::{Dense, extend_basis, rayleigh_ritz};
+use crate::pca_dense::{Dense, Krylov, Ritz, norm, orthonormal};
 use crate::pipeline_block::PipelineBlock;
 
 /// What `pca`'s passes found (scanpy's `obsm['X_pca']`, `varm['PCs']` and
@@ -66,6 +71,8 @@ pub struct PcaStatistics {
     variance: Vec<f64>,
     variance_ratio: Vec<f64>,
     means: Arc<Vec<f64>>,
+    products: u32,
+    residual: f64,
 }
 
 impl PcaStatistics {
@@ -117,10 +124,58 @@ impl PcaStatistics {
     pub fn means(&self) -> &[f64] {
         &self.means
     }
+
+    /// The products with the centred covariance it ran, one pass each: at most
+    /// [`PCA_MAX_POWER_ITERATIONS`].
+    pub fn products(&self) -> u32 {
+        self.products
+    }
+
+    /// The largest residual `|C v - lambda v| / lambda` over the components (`C` the
+    /// centred covariance, `v` a component's loadings): how far they are from exact.
+    pub fn residual(&self) -> f64 {
+        self.residual
+    }
+
+    /// Whether the components settled (issue #1): a residual within the tolerance the
+    /// passes stop at. `false` only after [`PCA_MAX_POWER_ITERATIONS`] products.
+    pub fn converged(&self) -> bool {
+        self.residual <= RESIDUAL_TOLERANCE
+    }
+
+    /// What the run warns about, `None` for a PCA of `layer` that converged.
+    pub(crate) fn warning(&self, layer: &str) -> Option<String> {
+        (!self.converged()).then(|| {
+            format!(
+                "pca(layer='{layer}', n_components={}) did not converge in {} passes over \
+                 the data: its largest relative residual is {:.1e}, above {RESIDUAL_TOLERANCE:e}, \
+                 so its last components may be inexact. The first components settle first: \
+                 pass a smaller n_components, or compare the result with another seed",
+                self.n_components,
+                self.products + 2,
+                self.residual,
+            )
+        })
+    }
 }
 
-/// The passes `pca` runs: one sketch, `q` products, one projection.
-pub(crate) const PCA_PASSES: u32 = 2 + PCA_POWER_ITERATIONS;
+/// The most passes `pca` runs: one sketch, the products, one projection.
+pub(crate) const PCA_PASSES: u32 = 2 + PCA_MAX_POWER_ITERATIONS;
+
+/// The products stop once every component's residual `|C v - lambda v|` is at most this
+/// times its `lambda` (issue #1). Measured against the exact SVD on pbmc3k (its highly
+/// variable genes and all genes) and 17k bone marrow cells, log and scaled, 10 to 50
+/// components: the largest angle between the spans came out at most 2.3e-4, where 1e-3
+/// gave 4.9e-3 (the parity tolerance is 1e-2) and 1e-6 needed up to 5 products more.
+const RESIDUAL_TOLERANCE: f64 = 1e-4;
+
+/// The first product after which the residual is checked, then every
+/// [`PRODUCTS_PER_CHECK`]: a check is an eigendecomposition of the basis's size, dearer
+/// than a product on a small input.
+const FIRST_CHECK: u32 = 6;
+
+/// Products from one check of the residual to the next.
+const PRODUCTS_PER_CHECK: u32 = 2;
 
 /// Genes per range whose sums one thread adds in a leaf's fold (task 5.15): the
 /// range's sums stay in the core's cache while every row's values for it go by. Any
@@ -318,15 +373,17 @@ pub(crate) struct PcaAccumulator {
     width: usize,
     n_cells: u64,
     means: Vec<f64>,
-    /// The basis's blocks `Q_0, Q_1, ...` (genes x their widths).
-    basis: Dense,
-    /// `C` times each basis column, in the basis's order.
-    products: Dense,
+    /// The basis of the blocks multiplied so far, and `C` on it.
+    krylov: Krylov,
+    /// The products run so far.
+    products: u32,
     /// The block the next product pass multiplies.
     block: Dense,
     /// `mu^T` times the block (subtracted from each cell's `x Q`).
     block_means: Vec<f64>,
-    /// Set by the Rayleigh-Ritz step: eigenvalues of `C` and the loadings.
+    /// Set by [`Self::finish_basis`]: the components' largest residual, the eigenvalues
+    /// of `C` and the loadings.
+    residual: f64,
     eigenvalues: Vec<f64>,
     loadings: Option<Dense>,
     /// `mu^T V`, subtracted from each cell's `x V`.
@@ -389,10 +446,11 @@ impl PcaAccumulator {
             width,
             n_cells: 0,
             means: Vec::new(),
-            basis: Dense::zeros(n_genes, 0),
-            products: Dense::zeros(n_genes, 0),
+            krylov: Krylov::new(),
+            products: 0,
             block: Dense::zeros(n_genes, 0),
             block_means: Vec::new(),
+            residual: f64::NAN,
             eigenvalues: Vec::new(),
             loadings: None,
             mean_projection: Vec::new(),
@@ -433,8 +491,8 @@ impl PcaAccumulator {
         }
     }
 
-    /// Whether pass `pass` has nothing to do: a product pass after the basis stopped
-    /// growing.
+    /// Whether pass `pass` has nothing to do: a product pass after the components
+    /// settled or the basis stopped growing.
     pub(crate) fn skips(&self, pass: u32) -> bool {
         pass > 0 && pass < PCA_PASSES - 1 && self.loadings.is_some()
     }
@@ -742,9 +800,14 @@ impl PcaAccumulator {
                     columns: self.width,
                     values: sketch,
                 };
-                self.set_block(extend_basis(&self.basis, &sketch)?);
-                if self.block.columns == 0 {
-                    self.finish_basis()?;
+                let scale = norm(&sketch);
+                let (block, _) = orthonormal(&sketch, scale)?;
+                if block.columns == 0 {
+                    // No variance: nothing to multiply.
+                    let ritz = self.krylov.ritz(self.n_components)?;
+                    self.finish_basis(&ritz, 0.0);
+                } else {
+                    self.set_block(block);
                 }
             }
             Some(PcaPartial::Product { product, sums }) => {
@@ -762,16 +825,22 @@ impl PcaAccumulator {
                         *target -= mean * sum;
                     }
                 }
-                self.basis = self.basis.beside(&self.block);
-                self.products = self.products.beside(&product);
-                if pass == PCA_PASSES - 2 {
-                    self.finish_basis()?;
-                } else {
-                    self.set_block(extend_basis(&self.basis, &product)?);
-                    if self.block.columns == 0 {
-                        self.finish_basis()?;
+                let block = std::mem::replace(&mut self.block, Dense::zeros(self.n_genes, 0));
+                let growth = self.krylov.grow(block, product)?;
+                self.products = pass;
+                let last = pass == PCA_PASSES - 2 || growth.next.columns == 0;
+                let check = pass >= FIRST_CHECK
+                    && (pass - FIRST_CHECK).is_multiple_of(PRODUCTS_PER_CHECK)
+                    && self.krylov.columns() >= self.n_components;
+                if last || check {
+                    let ritz = self.krylov.ritz(self.n_components)?;
+                    let residual = ritz.residual(&growth);
+                    if last || residual <= RESIDUAL_TOLERANCE {
+                        self.finish_basis(&ritz, residual);
+                        return Ok(());
                     }
                 }
+                self.set_block(growth.next);
             }
             Some(PcaPartial::GpuSketch { .. } | PcaPartial::GpuProduct { .. }) => {
                 unreachable!("settled above")
@@ -841,24 +910,27 @@ impl PcaAccumulator {
             variance,
             variance_ratio,
             means: Arc::new(self.means),
+            products: self.products,
+            residual: self.residual,
         }
     }
 
-    /// The Rayleigh-Ritz step on the basis so far: eigenvalues, loadings, `mu^T V`.
-    fn finish_basis(&mut self) -> Result<(), CytoplexError> {
-        let (eigenvalues, loadings) =
-            rayleigh_ritz(&self.basis, &self.products, self.n_components)?;
+    /// End the products with the pairs `ritz` of the basis, whose largest residual is
+    /// `residual`: eigenvalues, loadings, `mu^T V`. The basis is freed.
+    fn finish_basis(&mut self, ritz: &Ritz, residual: f64) {
+        let (eigenvalues, loadings) = self.krylov.loadings(ritz, self.n_genes, self.n_components);
         let mut mean_projection = vec![0.0; self.n_components];
         for (gene, mean) in self.means.iter().enumerate() {
             for (target, loading) in mean_projection.iter_mut().zip(loadings.row(gene)) {
                 *target += mean * loading;
             }
         }
+        self.residual = residual;
         self.eigenvalues = eigenvalues;
         self.loadings = Some(loadings);
         self.mean_projection = mean_projection;
+        self.krylov = Krylov::new();
         self.set_block(Dense::zeros(self.n_genes, 0));
-        Ok(())
     }
 
     /// Make `block` the one the next product pass multiplies.
@@ -1140,7 +1212,8 @@ mod tests {
                     let mut pca = PcaAccumulator::new("x", 5, 3, GENES, gene_set, None);
                     for pass in [0, 1, PCA_PASSES - 1] {
                         if pass == PCA_PASSES - 1 {
-                            pca.finish_basis().unwrap();
+                            let ritz = pca.krylov.ritz(pca.n_components).unwrap();
+                            pca.finish_basis(&ritz, 0.0);
                         }
                         let mut expected = pca.leaf(pass);
                         reference_fold(&pca, &mut expected, &reference_rows);

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneExpr, GeneQcMetric, Literal};
 use cytoplex_plan::{
     Blocks, Cluster, ClusterMethod, Device, HvgFlavor, Member, Metric, NeighborSearch, Neighbors,
-    OptimizeOptions, Output, PCA_POWER_ITERATIONS, PhysicalOptions, PhysicalPlan, Plan, Sink,
+    OptimizeOptions, Output, PCA_MAX_POWER_ITERATIONS, PhysicalOptions, PhysicalPlan, Plan, Sink,
     physical_plan,
 };
 
@@ -200,8 +200,8 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
         (
             "pca",
             Arc::clone(&pca),
-            2 + PCA_POWER_ITERATIONS,
-            2 + PCA_POWER_ITERATIONS,
+            2 + PCA_MAX_POWER_ITERATIONS,
+            2 + PCA_MAX_POWER_ITERATIONS,
             C,
         ),
         (
@@ -291,8 +291,11 @@ fn every_node_kind_has_a_device_and_passes() {
         let text = plan.physical(PhysicalOptions::default()).to_string();
         assert_eq!(text.lines().count(), plan.nodes().count() + 1, "{case}");
         for line in text.lines().skip(1) {
+            // Only `pca`'s passes are an upper limit (issue #1).
+            let pca = line.split(' ').nth(1) == Some("PCA");
+            let passes = if pca { "passes<=32 (" } else { "passes=" };
             assert!(
-                line.contains(" [device=cpu passes="),
+                line.contains(&format!(" [device=cpu {passes}")),
                 "{case}: no device or passes in {line:?}"
             );
         }
@@ -376,7 +379,7 @@ fn standard_pipeline_snapshots() {
 output #12 reads [cells:leiden]
 #12 LEIDEN "connectivities" -> "leiden" resolution=1 seed=0 <- #11 (node 8) [device=cpu passes=0 in memory]
 #11 NEIGHBORS "X_new" -> "distances", "connectivities" n_neighbors=15 metric=Euclidean search=Exact seed=0 <- #10 (node 7) [device=cpu passes=0 in memory]
-#10 PCA "scaled" -> "X_new" n_components=2 seed=0 <- #9 (node 6) [device=cpu passes=11 (statistics=11 apply=0) blocks=4096 cells input held]
+#10 PCA "scaled" -> "X_new" n_components=2 seed=0 <- #9 (node 6) [device=cpu passes<=32 (statistics<=32 apply=0) blocks=4096 cells input held]
 #9 SCALE "logn" -> "scaled" zero_center=true max_value=10 <- #8 (node 5) [device=cpu passes=2 (statistics=1 apply=1) blocks=4096 cells]
 #8 HIGHLY_VARIABLE_GENES "logn" flavor=seurat n_top_genes=3 <- #7 (node 4) [device=cpu passes=1 (statistics=1 apply=0) blocks=4096 cells]
 #7 FILTER_CELLS cell_column('score') > -2.0 <- #6 (node 3) [device=cpu passes=1 blocks=4096 cells]
@@ -393,7 +396,7 @@ output #12 reads [cells:leiden]
     // Every node shows its device and passes; the fused pass keeps the median's
     // statistics pass.
     for line in text.lines().filter(|line| line.starts_with('#')) {
-        assert!(line.contains(" [device=cpu passes="), "{line}");
+        assert!(line.contains(" [device=cpu passes"), "{line}");
     }
     let fused = text
         .lines()
@@ -460,7 +463,7 @@ fn a_memory_limit_below_the_held_input_streams() {
     assert!(held.executions()[pca_node].holds_input());
     assert_eq!(
         held.executions()[pca_node].passes_saved(),
-        1 + PCA_POWER_ITERATIONS
+        1 + PCA_MAX_POWER_ITERATIONS
     );
     // Scan and other one-pass nodes never hold.
     assert!(!held.executions()[0].holds_input());
@@ -512,7 +515,7 @@ fn a_memory_limit_below_the_held_input_streams() {
     .unwrap();
     assert!(!fitted.executions()[pca_node].holds_input());
     assert!(!fitted.options().hold_inputs);
-    assert_eq!(fitted.estimate().passes(), 1 + PCA_POWER_ITERATIONS + 1);
+    assert_eq!(fitted.estimate().passes(), 1 + PCA_MAX_POWER_ITERATIONS + 1);
     // Too small for either: CP-E401 with the smallest peak of both searches.
     let error = PhysicalPlan::within_memory_limit(optimized, PhysicalOptions::default(), limit(1))
         .unwrap_err();

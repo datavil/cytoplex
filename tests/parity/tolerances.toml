@@ -115,22 +115,29 @@ reason = "Scaled values against the stored reference; its 1-ulp log1p inputs mov
 value = 1e-3
 kind = "relative"
 task = "6.5"
-tests = ["crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs"]
+tests = ["crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs", "crates/cytoplex-exec/tests/it/pca.rs", "tests/test_pca_convergence.py"]
 reason = "6.5's Done-when, for variance and variance ratio; scanpy's float32 arpack moves by up to 1e-3 between platforms (measured 1.5e-6)."
 
 [pca.leading_angle]
 value = 1e-3
 kind = "absolute"
 task = "6.5"
-tests = ["crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs"]
+tests = ["crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs", "tests/test_pca_convergence.py"]
 reason = "Largest principal angle (rad) of the leading components' span; measured 9.6e-6 on pbmc3k, the rest is scanpy's float32 noise."
 
 [pca.all_angle]
 value = 1e-2
 kind = "absolute"
 task = "6.5"
-tests = ["crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs"]
-reason = "Largest principal angle (rad) over all components; the trailing ones sit on a nearly flat spectrum (measured 1.0e-3 on pbmc3k)."
+tests = ["crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs", "crates/cytoplex-exec/tests/it/pca.rs", "tests/test_pca_convergence.py"]
+reason = "Largest principal angle (rad) over all components; the trailing ones sit on a nearly flat spectrum (measured 1.7e-4 on pbmc3k)."
+
+[pca.shared_neighbors]
+value = 0.995
+kind = "floor"
+task = "6.5"
+tests = ["tests/test_pca_convergence.py"]
+reason = "Issue #1: the mean share of each cell's 15 nearest cells in the exact embedding that it keeps in cytoplex's; measured 0.9997 or more on pbmc3k, scaled and log."
 
 [pca.loadings]
 value = 1e-3

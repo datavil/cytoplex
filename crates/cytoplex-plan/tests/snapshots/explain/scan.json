@@ -58,6 +58,7 @@
         "moves": null,
         "passes": 1,
         "statistics_passes": 0,
+        "stops_early": false,
         "apply_pass": true,
         "blocks": "cells",
         "block_cells": 4096,

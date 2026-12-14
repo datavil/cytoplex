@@ -710,9 +710,16 @@ class Atlas:
         r"""
         Principal components of a layer (scanpy's ``pca``, implicit centring).
 
-        Makes ``2 + PCA_POWER_ITERATIONS`` passes over the layer (a randomized block
-        Krylov method) and never densifies it. Adds the cell embedding ``into`` (one row
-        per cell, ``n_components`` wide) and the gene embedding ``into + "_loadings"``.
+        Adds the cell embedding ``into`` (one row per cell, ``n_components`` wide) and the
+        gene embedding ``into + "_loadings"``.
+
+        It passes over the layer until the components have settled (a randomized block
+        Krylov method, which never densifies it): until every component's residual
+        ``|C v - variance v|`` (``C`` the genes' covariance, ``v`` the loadings) is at most
+        1e-4 of its variance. The closer together the variances are, as in scaled data, the
+        more passes that takes; ``explain()`` shows the most it makes, ``passes<=32``. If the
+        components have not settled by then, the run gives them as they are, with a
+        ``UserWarning``.
         It holds its input in memory (sparse, as stored) and reads it from the store
         once for all of its passes, unless a ``memory_limit`` leaves no room for it; the
         result is the same either way (``explain()`` says ``input held``, task 5.12).
@@ -2694,7 +2701,8 @@ class Atlas:
         (``cpu``, ``cuda``, ``metal``, ``vulkan`` or ``dx12``; with a note in parentheses
         when the step does not run on the device ``on`` asked for, such as ``cpu (auto: no
         gpu kernel)``, see ``on``), ``passes`` over its input's blocks (with the ``statistics`` passes over
-        all cells and the ``apply`` pass when there are statistics passes), and
+        all cells and the ``apply`` pass when there are statistics passes; ``passes<=32`` for
+        a ``pca``, which stops once its components have settled), and
         ``blocks=N cells`` (streamed in blocks of N cells: the store's cell block size,
         or smaller on more than 2 ``threads``), ``in memory`` or ``no data``, then
         ``input held`` for a step that holds its input in
@@ -2716,7 +2724,8 @@ class Atlas:
             ``node``, ``reads``; ``nodes``: ``index``, ``name``, ``parameters``,
             ``reads`` (a scan's, else ``None``), ``input``, ``origin``, ``device``,
             ``device_note`` (``None`` when it runs as asked), ``moves`` (the route of a
-            GPU step's blocks, ``"cpu->metal->cpu"``, else ``None``), ``passes``, ``statistics_passes``, ``apply_pass``, ``blocks`` (``"cells"``,
+            GPU step's blocks, ``"cpu->metal->cpu"``, else ``None``), ``passes``, ``statistics_passes``,
+            ``stops_early`` (the passes are an upper limit: ``pca``), ``apply_pass``, ``blocks`` (``"cells"``,
             ``"in_memory"`` or ``"none"``), ``block_cells`` and ``holds_input``), in the
             text's order.
         threads : int or None, default=None
@@ -2771,7 +2780,9 @@ class Atlas:
         ``passes`` counts the passes over the store's matrix: each statistics pass
         streams the data again from the store (once for all of a step's statistics passes
         when it holds its input, below), and one more pass delivers what is read from the
-        stream. ``bytes_read`` is the decoded size of the matrix tiles those
+        stream. A ``pca`` is counted at the most passes it may take (it stops once its
+        components have settled, which only the run can tell), in ``passes``,
+        ``bytes_read`` and ``peak_memory``. ``bytes_read`` is the decoded size of the matrix tiles those
         passes read (fewer bytes are on disk, compressed; the cell and gene tables are
         not counted). ``peak_memory`` is the most memory the plan holds at once: the
         blocks in flight in every streamed step (sized for blocks of mean density) plus
@@ -4738,6 +4749,7 @@ class ExplainedNode(TypedDict):
     moves: str | None
     passes: int
     statistics_passes: int
+    stops_early: bool
     apply_pass: bool
     blocks: Literal["cells", "in_memory", "none"]
     block_cells: int | None
