@@ -12,7 +12,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, H5adScan, SYMBOL_COLUMN};
+use cytoplex_core::{AtlasSchema, FileStamp, H5adScan, SYMBOL_COLUMN};
 use cytoplex_error::CytoplexError;
 use polars::prelude::{Column, DataFrame, DataType};
 use zarrs::filesystem::FilesystemStore;
@@ -97,6 +97,30 @@ impl AtlasSource {
             None => "its schema.json is not the one the plan read".to_owned(),
             Some(_) => "its cells, genes or layers are not the ones the plan read".to_owned(),
         }))
+    }
+
+    /// Which version of the atlas is at the path now, read from no data: the stamp of the
+    /// store's `schema.json`, which every write of a store replaces, or of the `.h5ad` file.
+    ///
+    /// # Errors
+    /// `CP-E110` if there is none.
+    pub fn stamp(&self) -> Result<FileStamp, CytoplexError> {
+        match &self.h5ad {
+            None => path_stamp(&self.path.join("schema.json")),
+            Some(_) => path_stamp(&self.path),
+        }
+    }
+
+    /// Check that the atlas is still the version `expected` ([`AtlasSource::stamp`]), for a
+    /// caller that reads it piece by piece.
+    ///
+    /// # Errors
+    /// `CP-E127` if it was replaced, written to or deleted.
+    pub fn check_stamp(&self, expected: FileStamp) -> Result<(), CytoplexError> {
+        let now = self
+            .stamp()
+            .map_err(|_| self.changed("it was deleted or moved while it was read".to_owned()))?;
+        same_stamp(&self.text(), expected, now)
     }
 
     /// The whole `axis` table, as [`read_table`].

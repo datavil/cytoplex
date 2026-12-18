@@ -41,7 +41,7 @@ HANDLES: dict[str, type] = {
 INSPECTION = {"names", "schema", "estimate"}
 TERMINALS = {
     "Table": {"to_polars", "lazy"},
-    "Matrix": {"to_scipy", "to_dense", "to_torch"},
+    "Matrix": {"to_scipy", "to_batches", "to_dense", "to_torch"},
     "Embedding": {"to_numpy", "to_torch"},
     "Graph": {"to_scipy", "to_edges"},
     "Modality": set[str](),

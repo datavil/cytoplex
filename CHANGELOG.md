@@ -16,6 +16,10 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
 ### Added
 
+- `Matrix.to_batches(n_cells=...)` returns an iterator over the cells of a layer, as SciPy CSR
+  matrices of `n_cells` cells that stack to `to_scipy()`, so a custom statistic or a training
+  loop needs memory for one batch instead of the matrix. A plan with steps is first run into a
+  temporary store, which needs disk space for the layer. (#22)
 - `Atlas.pipe(function, *args, **kwargs)` calls `function(atlas, *args, **kwargs)` and returns
   its result, so a function from another package fits in a method chain. It adds no step to
   the plan. (#23)

@@ -27,10 +27,12 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use pyo3_stub_gen::derive::*;
 
+use crate::batches::MatrixBatches;
 use crate::errors::to_py_err;
 use crate::handoff;
 use crate::lazy_table;
 use crate::materialize::{Materialized, materialize};
+use crate::terminal;
 
 /// The temporary store of a `collect()`ed `Atlas`, shared by the handles taken from it.
 type Collected = Option<Arc<tempfile::TempDir>>;
@@ -69,7 +71,7 @@ fn axis_name(axis: Axis) -> &'static str {
     }
 }
 
-fn layer_dtype_name(dtype: LayerDtype) -> &'static str {
+pub(crate) fn layer_dtype_name(dtype: LayerDtype) -> &'static str {
     match dtype {
         LayerDtype::Float32 => "float32",
         LayerDtype::Uint32 => "uint32",
@@ -484,8 +486,8 @@ fn count(value: Option<u64>) -> String {
 /// A layer of a plan, a sparse cells x genes matrix: read-only and lazy.
 ///
 /// Taken from ``Atlas.layer(name)``. It reads nothing: ``names()``, ``schema()`` and
-/// ``estimate()`` answer from metadata, and the terminals ``to_scipy()`` and
-/// ``to_dense(max_bytes=...)`` run the plan (task 7.3). There is no implicit dense
+/// ``estimate()`` answer from metadata, and the terminals ``to_scipy()``,
+/// ``to_batches(n_cells=...)`` and ``to_dense(max_bytes=...)`` run the plan (task 7.3). There is no implicit dense
 /// array (R8): no ``__array__``, and dense output only through ``to_dense``. It has
 /// no method that changes it or the plan (R2).
 ///
@@ -500,8 +502,8 @@ pub struct PyMatrix {
     collected: Collected,
 }
 
-/// A layer read whole, in its stored value dtype.
-enum Layer {
+/// A layer read whole, or a batch of its cells, in its stored value dtype.
+pub(crate) enum Layer {
     Float32(CsrMatrix<f32>),
     Uint32(CsrMatrix<u32>),
 }
@@ -716,6 +718,114 @@ impl PyMatrix {
             Layer::Float32(matrix) => handoff::to_scipy(py, matrix),
             Layer::Uint32(matrix) => handoff::to_scipy(py, matrix),
         }
+    }
+
+    /// Run the plan and return an iterator over the matrix in batches of cells.
+    ///
+    /// For code that needs the values but not all of them at once. Each batch is a SciPy
+    /// CSR matrix of the next ``n_cells`` cells; stacked, the batches equal
+    /// ``to_scipy()``. Row 0 of the first batch is the first of ``Atlas.cell_ids()``, so
+    /// counting rows matches them to cells. A matrix without cells gives no batch.
+    ///
+    /// The plan runs once, in this call, before the first batch. A plan with steps
+    /// writes this layer (and the IDs) to a temporary store in the system's temporary
+    /// folder, so it needs disk space for the layer; a plain ``scan``, and the result of
+    /// ``collect()``, write nothing and are read in place. The iterator then reads one
+    /// stored block of cells at a time, when a batch needs it. The temporary store is
+    /// deleted with the last batch, on an error, or when the iterator is dropped, such as
+    /// by leaving the loop early.
+    ///
+    /// Parameters
+    /// ----------
+    /// n_cells : int
+    ///     Cells per batch, 1 or more; the last batch may have fewer. Any size works; a
+    ///     multiple of the store's cell block (4096 cells by default) copies least.
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory this call and the iterator may add to the process, as
+    ///     ``Atlas.collect`` takes it: the run, one stored block of cells and one batch
+    ///     (beside the one before it), not the whole matrix. Batches you keep are yours
+    ///     and do not count. A batch is taken to be at most as dense as the scanned
+    ///     layer's densest block of cells.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core. The batches do
+    ///     not depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread while the plan
+    ///     runs; never for a plain ``scan``, which runs nothing.
+    ///
+    /// Returns
+    /// -------
+    /// collections.abc.Iterator of scipy.sparse.csr_matrix
+    ///     Each batch cells x genes, with every gene, in the layer's stored dtype
+    ///     (``float32`` or ``uint32``), with sorted indices and no stored zeros; a copy
+    ///     the caller owns (R2). The iterator goes over the matrix once.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: an ``n_cells``, ``memory_limit``, ``threads`` or ``progress`` that
+    ///     is not accepted.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan and a batch cannot fit within ``memory_limit``; raised
+    ///     before anything runs.
+    /// CorruptStoreError
+    ///     ``CP-E127``: the store changed since the ``scan``, or, from the iterator,
+    ///     between two batches.
+    /// NotImplementedYetError
+    ///     ``CP-E601``: the plan has a step the executor does not run yet.
+    ///
+    /// Examples
+    /// --------
+    /// >>> matrix = scan(store).layer("counts")
+    /// >>> [batch.shape for batch in matrix.to_batches(n_cells=1)]
+    /// [(1, 3), (1, 3)]
+    /// >>> sum(int(batch.sum()) for batch in matrix.to_batches(n_cells=4096))
+    /// 13
+    #[pyo3(signature = (*, n_cells, memory_limit = None, threads = None, progress = None))]
+    #[gen_stub(override_return_type(type_repr = "collections.abc.Iterator[scipy.sparse.csr_matrix]", imports = ("collections.abc", "scipy.sparse")))]
+    fn to_batches(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] n_cells: &Bound<
+            '_,
+            PyAny,
+        >,
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<MatrixBatches> {
+        let method = "Matrix.to_batches";
+        let n_cells = crate::chain::integer(py, method, "n_cells", n_cells, 1)?;
+        // Before the run: a missing SciPy fails early, and a Ctrl-C while NumPy is first
+        // imported is a KeyboardInterrupt here, but a panic inside the numpy crate.
+        py.import("scipy.sparse")?;
+        let plan = self.handle.plan();
+        let layer = self.handle.schema();
+        let reads = vec![Member::Layer(layer.name.clone())];
+        // Only a limit needs to know how dense a batch may be.
+        let densest_block_percent = match terminal::memory_limit(py, method, memory_limit)? {
+            Some(_) => py
+                .detach(|| terminal::densest_scanned_percent(plan, reads.clone()))
+                .map_err(|error| to_py_err(py, &error))?,
+            None => 100,
+        };
+        let store = run(
+            py,
+            method,
+            plan,
+            reads,
+            &self.collected,
+            memory_limit,
+            threads,
+            progress,
+            &Returned::Batches {
+                layer: layer.name.clone(),
+                n_cells,
+                densest_block_percent,
+            },
+        )?;
+        py.detach(|| MatrixBatches::open(store, plan.schema(), &layer.name, layer.dtype, n_cells))
+            .map_err(|error| to_py_err(py, &error))
     }
 
     /// Run the plan and return the matrix as a dense NumPy array, if it fits.

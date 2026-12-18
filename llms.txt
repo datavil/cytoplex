@@ -1481,6 +1481,22 @@ Run the plan and return the matrix as a SciPy CSR matrix.
 ((2, 3), dtype('uint32'), 3)
 ```
 
+### Matrix.to_batches
+
+```python
+Matrix.to_batches(*, n_cells: int, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> Iterator[scipy.sparse.csr_matrix]
+```
+
+Run the plan and return an iterator over the matrix in batches of cells.
+
+```python
+>>> matrix = scan(store).layer("counts")
+>>> [batch.shape for batch in matrix.to_batches(n_cells=1)]
+[(1, 3), (1, 3)]
+>>> sum(int(batch.sum()) for batch in matrix.to_batches(n_cells=4096))
+13
+```
+
 ### Matrix.to_dense
 
 ```python

@@ -104,7 +104,9 @@ pub use table_io::{
     read_ids, read_symbols, read_table, read_table_column, read_table_columns, read_table_layout,
     write_table,
 };
-pub use tile_reader::{BlockBuffers, CellBlocks, LayerReader, SelectedBlock};
+pub use tile_reader::{
+    BlockBuffers, CellBlocks, FilesystemLayerReader, LayerReader, SelectedBlock,
+};
 pub use tiling::{DEFAULT_CELL_BLOCK_SIZE, DEFAULT_GENE_BLOCK_SIZE, TileGrid, Tiling};
 pub use value::LayerValue;
 pub use write_options::{

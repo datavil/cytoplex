@@ -62,6 +62,9 @@ pub struct LayerReader<S: ?Sized> {
     layer: Backing<S>,
 }
 
+/// A [`LayerReader`] of a local store or an `.h5ad` file.
+pub type FilesystemLayerReader = LayerReader<FilesystemStore>;
+
 /// Where a [`LayerReader`]'s rows come from.
 enum Backing<S: ?Sized> {
     /// The tiles of a stored layer.

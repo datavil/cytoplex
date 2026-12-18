@@ -58,6 +58,7 @@ TERMINALS = [
     "collect",
     "to_anndata",
     "to_scipy",
+    "to_batches",
     "to_dense",
     "to_numpy",
     "graph",
@@ -138,6 +139,13 @@ def _call(
         matrix = plan.layer("log1p").to_scipy(**run)
         return lambda: _digest(matrix.indptr, matrix.indices, matrix.data)
 
+    def to_batches() -> Callable[[], str]:
+        digest = hashlib.sha256()
+        for batch in plan.layer("log1p").to_batches(n_cells=1_000, **run):
+            for array in (batch.indptr, batch.indices, batch.data):
+                digest.update(array.tobytes())
+        return digest.hexdigest
+
     def to_dense() -> Callable[[], str]:
         array = plan.layer("log1p").to_dense(max_bytes=10**9, **run)
         return lambda: _digest(array)
@@ -190,6 +198,7 @@ def _call(
         collect,
         to_anndata,
         to_scipy,
+        to_batches,
         to_dense,
         to_numpy,
         graph,
@@ -364,6 +373,22 @@ def test_a_limit_that_cannot_hold_is_refused_before_reading(
         _call(emptied, terminal, target, memory_limit=needed, threads=4)()
     assert failed.value.code != "CP-E401"
     assert not target.exists()
+
+
+def test_batches_count_one_at_a_time(store: Path) -> None:
+    """``to_batches`` needs room for a batch, not for the matrix (issue #22)."""
+    matrix = _plan(store).layer("log1p")
+
+    def needed(call: Callable[..., object]) -> int:
+        with pytest.raises(cytoplex.MemoryLimitError) as raised:
+            call(memory_limit=1, threads=1)
+        needed = raised.value.fields["required_bytes"]
+        assert isinstance(needed, int)
+        return needed
+
+    small = needed(partial(matrix.to_batches, n_cells=100))
+    large = needed(partial(matrix.to_batches, n_cells=10_000))
+    assert small < large < needed(matrix.to_scipy)
 
 
 def test_a_result_counts(store: Path) -> None:

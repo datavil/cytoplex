@@ -38,6 +38,7 @@ STUB_RETURNS = {
     ("Table", "to_polars"): "polars.DataFrame",
     ("Table", "lazy"): "polars.LazyFrame",
     ("Matrix", "to_scipy"): "scipy.sparse.csr_matrix",
+    ("Matrix", "to_batches"): "collections.abc.Iterator[scipy.sparse.csr_matrix]",
     ("Matrix", "to_dense"): "numpy.typing.NDArray[numpy.float32 | numpy.uint32]",
     ("Embedding", "to_numpy"): "numpy.typing.NDArray[numpy.float32 | numpy.float64]",
     ("Matrix", "to_torch"): "typing.Any",

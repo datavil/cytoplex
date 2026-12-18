@@ -842,6 +842,25 @@ fn results_are_priced_at_their_arrays() {
         memory(Returned::Dense("counts".to_owned())),
         3 * layer + N_CELLS * N_GENES * 4 + RUN
     );
+    // A batch and a cell block (4,096 cells), each at most the whole layer, however dense.
+    let batches = |n_cells: u64, densest_block_percent: u64| {
+        memory(Returned::Batches {
+            layer: "counts".to_owned(),
+            n_cells,
+            densest_block_percent,
+        })
+    };
+    let cells = |rows: u64, percent: u64| {
+        let rows = rows.min(N_CELLS);
+        let entries = (2_000_000 * rows).div_ceil(N_CELLS) * percent;
+        entries.div_ceil(100).min(2_000_000) * 8 + (rows + 1) * 8
+    };
+    for (n_cells, percent) in [(1, 100), (100, 250), (N_CELLS, 100), (u64::MAX, 900)] {
+        assert_eq!(
+            batches(n_cells, percent),
+            3 * cells(n_cells, percent) + 3 * cells(4_096, percent) + RUN
+        );
+    }
     assert_eq!(
         memory(Returned::Member(Member::Embedding("X_pca".to_owned()))),
         3 * N_CELLS * 50 * 4 + RUN

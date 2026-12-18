@@ -38,6 +38,16 @@ pub enum Returned {
     Table(Axis),
     /// A layer, an embedding or a graph, as a SciPy matrix, NumPy array or edge list.
     Member(Member),
+    /// A layer, as SciPy matrices of `n_cells` cells, one at a time (issue #22).
+    Batches {
+        /// The layer.
+        layer: String,
+        /// Cells per batch.
+        n_cells: u64,
+        /// Entries of the layer's densest cell block, in percent of the mean
+        /// ([`crate::PhysicalOptions::densest_block_percent`]).
+        densest_block_percent: u64,
+    },
     /// This layer as a dense array of 4-byte values.
     Dense(String),
     /// The IDs of an axis and this many columns computed for it (`select`, `pull`).
@@ -60,6 +70,21 @@ impl Returned {
         let bytes = match self {
             Self::Table(axis) => percent(table(*axis), READ_PERCENT),
             Self::Member(member) => percent(member_bytes(schema, member), READ_PERCENT),
+            // A batch is copied out of a decoded cell block while the caller may still hold
+            // the batch before it: that one, and the arrays of the new one as they grow.
+            Self::Batches {
+                layer,
+                n_cells,
+                densest_block_percent,
+            } => {
+                let held = |cells: u64| {
+                    percent(
+                        cells_bytes(schema, layer, cells, *densest_block_percent),
+                        READ_PERCENT,
+                    )
+                };
+                held(*n_cells).saturating_add(held(schema.atlas().tiling.cell_block_size))
+            }
             Self::Dense(layer) => {
                 let sparse = member_bytes(schema, &Member::Layer(layer.clone()));
                 let dense = rows(schema, Axis::Cells)
@@ -111,6 +136,22 @@ fn member_bytes(schema: &PlanSchema, member: &Member) -> u128 {
             .graph(name)
             .map_or(0, |graph| graph_bytes(schema.atlas(), graph)),
     }
+}
+
+/// Bytes of the arrays of `cells` cells of `layer` next to each other, at `density` percent
+/// of the mean entries per cell.
+fn cells_bytes(schema: &PlanSchema, layer: &str, cells: u64, density: u64) -> u128 {
+    let n_cells = rows(schema, Axis::Cells);
+    let cells = u128::from(cells).min(n_cells);
+    schema.layer(layer).map_or(0, |layer| {
+        let nnz = u128::from(layer.nnz);
+        let entries = (nnz * cells)
+            .div_ceil(n_cells.max(1))
+            .saturating_mul(u128::from(density.max(100)))
+            .div_ceil(100)
+            .min(nnz);
+        entries * (4 + layer_value_bytes(layer.dtype)) + (cells + 1) * 8
+    })
 }
 
 #[cfg(test)]

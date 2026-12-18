@@ -7,6 +7,7 @@
 use pyo3::prelude::*;
 
 pub mod atlas;
+pub mod batches;
 pub mod chain;
 pub mod concat;
 pub mod convert;

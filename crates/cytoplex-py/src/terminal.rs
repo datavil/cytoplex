@@ -112,6 +112,26 @@ pub fn densest_block_percent(plan: &OptimizedPlan) -> Result<u64, CytoplexError>
     Ok(densest)
 }
 
+/// [`densest_block_percent`] of a run of `plan` that gives only `reads`, for a terminal that
+/// must know it before that run is planned. 100 (even blocks) for an aggregated atlas or a
+/// replayed collect, whose store the run has yet to write.
+///
+/// # Errors
+/// `CP-E127` if the scanned store changed since; those of [`densest_block_percent`].
+pub fn densest_scanned_percent(plan: &Arc<Plan>, reads: Vec<Member>) -> Result<u64, CytoplexError> {
+    let scan = plan.root();
+    if !scan.is_stored() {
+        return Ok(100);
+    }
+    // Before the tile positions, which are read by the scan's grid.
+    scan_source(scan).check_schema(scan.schema())?;
+    let output = Output::members(plan, reads)?;
+    densest_block_percent(&optimize(
+        std::slice::from_ref(&output),
+        OptimizeOptions::ALL,
+    ))
+}
+
 /// Check the shared arguments of a call that runs nothing: it only reads `result` bytes
 /// the store already holds and returns them. The arguments mean the same on every plan:
 /// `CP-E215` for one that is not accepted, `CP-E401` for a limit below `result`.
