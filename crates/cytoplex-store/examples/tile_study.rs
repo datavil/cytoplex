@@ -1,4 +1,4 @@
-//! Task 10.4's tile study tools (run by hand, not by the gate).
+//! Task 10.4's tile study tools (run by hand, not by the full check).
 //!
 //! Does: `convert` an input into a store with any tile shape, chunk size and zstd
 //! level; `codec` re-encodes a stored layer's `indices` and `data` inner chunks in

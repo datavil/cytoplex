@@ -1,4 +1,4 @@
-# cargo-nextest settings for the gate's Rust tests (task 1.7, scripts/rust_tests.py).
+# cargo-nextest settings for the full check's Rust tests (task 1.7, scripts/rust_tests.py).
 # nextest runs every test in its own process and tests of several binaries at once.
 
 # The test binaries that need the process to themselves (AGENTS.md: a counting or
