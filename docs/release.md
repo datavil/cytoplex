@@ -85,6 +85,7 @@ for cytoplex releases:
 | cytoplex | Writes | Reads |
 | --- | --- | --- |
 | 0.1.x | 0.2 | 0.1, 0.2 |
+| 0.2.x | 0.2 | 0.1, 0.2 |
 
 The table's last row is checked against `SUPPORTED_FORMAT_VERSIONS` in
 `crates/cytoplex-store/src/store_version.rs` by `tests/test_release.py`, which also opens a

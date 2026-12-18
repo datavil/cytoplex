@@ -10,9 +10,15 @@ format versions it reads and writes.
 A release turns `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD` (the release
 workflow refuses a tag without that section, `scripts/release_version.py`).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-18
 
-Store format: writes `format_version` "0.2", reads "0.1", "0.2".
+Store format: writes `format_version` "0.2", reads "0.1", "0.2", as 0.1.0 does.
+
+### Known issue
+
+- `aggregate()` carries stored `highly_variable_genes()` columns over to its output, where
+  they still describe the cells and not the groups. Run `highly_variable_genes()` again on
+  the groups. (#16)
 
 ### Added
 
@@ -33,9 +39,13 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   the results of the store `convert` writes. `layer=` and `on_duplicate_ids=` are
   `convert`'s, for `.h5ad` files only. Matrices stored by gene (`csc_matrix`) still need
   `convert`. The plan remembers the file's length and modification time, and a run on a
-  file edited or replaced since the scan is refused (`CP-E127`). cytoplex 0.1.0 refuses a saved plan that scans an `.h5ad` file (`CP-E217`),
-  and cannot give the `provenance()` of a store written from one (`CP-E304`); it reads
+  file edited or replaced since the scan is refused (`CP-E127`). cytoplex 0.1.0 refuses a
+  saved plan that scans an `.h5ad` file (`CP-E217`), and cannot give the `provenance()` of a store written from one (`CP-E304`); it reads
   such a store, and every plan on a store, as before.
+- `cytoplex.convert` reads 10x probe matrices (`raw_probe_bc_matrix.h5`): the probe is
+  `gene_id`, and the file's own gene ID column is stored as `probe_gene_id`. Extra feature
+  columns of a 10x `.h5` keep their type (boolean, integer, float).
+- `cytoplex.convert` reads boolean matrices, as `uint32` 0 and 1.
 - `Atlas.join_cells(frame, on=...)` and `Atlas.join_genes(frame, on=...)` add the columns of
   a Polars frame (cell type labels, doublet scores, gene annotations) to the cell or gene
   table, matched by ID: a left join, so a cell that is not in the frame gets null. A column
@@ -46,6 +56,16 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
 ### Changed
 
+- `select`, `pull`, `pull_genes` and other runs read only the cell columns their steps
+  use. On 200,000 cells with one text value per cell, `select` takes 26 ms instead of
+  793 ms. A column a run does not read is no longer checked by it.
+- `==` and `!=` between categorical columns with different categories compare by label. An
+  ordering (`<`, `<=`, `>`, `>=`) against a label the column does not have, or between
+  ordered columns with different categories, is `CP-E205` naming the column and the label
+  instead of `CP-E113`.
+- `aggregate` leaves out stored gene columns that `with_genes` derived from the cells the
+  groups replace.
+- The message of `CP-E127` names the path alone, since it can be a store or a file.
 - The text columns a plan computes (`leiden`, `louvain` and `metacells` labels, and copies
   of `cell_id` or `gene_id`) cannot be ordered with `<`, `<=`, `>` or `>=` any more:
   `CP-E205` when the plan is built. Before, such a plan ran, and was refused only after
@@ -60,7 +80,6 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   passes as an upper limit (`passes<=32`, and `stops_early` in `format="json"`), and
   `estimate()` counts that limit, so a small `memory_limit` that fitted before can now be
   refused, or make the plan stream its input. (#1)
-
 - `memory_limit` now bounds what a call adds to the process's memory: its peak resident
   memory during the call minus what the process held when the call began. Before, it covered
   only part of a run, and a call could take several times the limit. The result a call
@@ -120,6 +139,19 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   before anything runs. (#31)
 - The store format page shows a column's lineage node as stores hold it: `"3"`, not `"n3"`.
   (#28)
+- Writing an `.h5ad` file (`sink_h5ad`) works on Windows. In 0.1.0 it always ended in
+  `CP-E110`, "access denied". (#25)
+- `rank_genes_groups` with an unknown label in `groups` or `reference` lists the column's
+  groups in its hint (the first 5), not only those asked for. With `groups` given, a
+  column without any label is `CP-E215`, as without it. (#17)
+- `harmony_integrate` no longer loops forever with as many clusters as cells.
+- `scale` gives 0, not `NaN` or a tiny deviation's values, for a gene with one value in
+  every cell (a deviation from scanpy, `deviations.md`).
+- `select`, `pull` and `peek` keep an `Enum` column's type when the plan keeps no cells.
+- A stored graph whose offsets pass its edges is `CP-E126`, not a panic.
+- `metadata()` of a store whose `provenance.json` is not JSON is `CP-E304`, and
+  `percent_counts_in_top_genes(n)` with `n` outside 64 bits is `CP-E215`; both raised a
+  plain Python error.
 
 ## [0.1.0] - 2026-12-11
 
