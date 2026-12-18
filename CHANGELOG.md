@@ -10,6 +10,10 @@ format versions it reads and writes.
 A release turns `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD` (the release
 workflow refuses a tag without that section, `scripts/release_version.py`).
 
+## [Unreleased]
+
+Store format: writes `format_version` "0.2", reads "0.1", "0.2".
+
 ## [0.2.0] - 2026-12-18
 
 Store format: writes `format_version` "0.2", reads "0.1", "0.2", as 0.1.0 does.
