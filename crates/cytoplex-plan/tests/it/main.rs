@@ -17,6 +17,7 @@ mod devices;
 mod estimate;
 mod explain;
 mod handles;
+mod join_table;
 mod lineage;
 mod logical_nodes;
 mod normalize_log1p_explain;

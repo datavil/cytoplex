@@ -492,6 +492,7 @@ fn execution(
             | Plan::Cluster(_)
             | Plan::Umap(_)
             | Plan::WithEmbedding(_)
+            | Plan::JoinTable(_)
             | Plan::Metacells(_)
             | Plan::HarmonyIntegrate(_) => held(Blocks::InMemory),
         },

@@ -41,7 +41,7 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, ExprJson, FloatDtype, GeneIds, H5adScan};
+use cytoplex_core::{AtlasSchema, Axis, ExprJson, FloatDtype, GeneIds, H5adScan};
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +51,8 @@ use crate::cross_cell::{CrossCellOp, HvgFlavor};
 use crate::device_placement::DeviceRequest;
 use crate::filter::Predicate;
 use crate::harmony::HarmonyIntegrate;
+use crate::join_table::JoinTable;
+use crate::join_table_json::{JoinedColumnJson, read_join};
 use crate::map_elementwise::ElementwiseOp;
 use crate::metacells::Metacells;
 use crate::neighbors::{Metric, NeighborSearch, Neighbors};
@@ -176,6 +178,16 @@ enum Step {
     },
     WithGenes {
         columns: Vec<ColumnJson>,
+    },
+    /// `join_cells` (issue #21): the frame by value, `columns[k].values[i]` of the cell
+    /// `ids[i]`.
+    JoinCells {
+        ids: Vec<String>,
+        columns: Vec<JoinedColumnJson>,
+    },
+    JoinGenes {
+        ids: Vec<String>,
+        columns: Vec<JoinedColumnJson>,
     },
     Neighbors {
         embedding: String,
@@ -426,6 +438,15 @@ impl Step {
                     columns: columns_json(columns),
                 },
             },
+            Plan::JoinTable(node) => {
+                let join = node.params();
+                let ids = join.ids().to_vec();
+                let columns = join.columns().iter().map(JoinedColumnJson::of).collect();
+                match join.axis() {
+                    Axis::Cells => Self::JoinCells { ids, columns },
+                    Axis::Genes => Self::JoinGenes { ids, columns },
+                }
+            }
             Plan::Neighbors(node) => {
                 let Neighbors {
                     embedding,
@@ -587,6 +608,8 @@ impl Step {
             Self::Scrublet { .. } => "scrublet",
             Self::WithCells { .. } => "with_cells",
             Self::WithGenes { .. } => "with_genes",
+            Self::JoinCells { .. } => "join_cells",
+            Self::JoinGenes { .. } => "join_genes",
             Self::Neighbors { .. } => "neighbors",
             Self::Leiden { .. } => "leiden",
             Self::Louvain { .. } => "louvain",
@@ -691,6 +714,12 @@ impl Step {
             }
             Self::WithGenes { columns } => {
                 input.with_genes(columns_from_json::<cytoplex_core::GeneAxis>(columns, node)?)
+            }
+            Self::JoinCells { ids, columns } => {
+                input.join_table(joined_table(Axis::Cells, ids, columns, node)?)
+            }
+            Self::JoinGenes { ids, columns } => {
+                input.join_table(joined_table(Axis::Genes, ids, columns, node)?)
             }
             Self::Neighbors {
                 embedding,
@@ -879,6 +908,18 @@ fn columns_from_json<A: cytoplex_core::ExprAxis>(
             Ok((column.name, expr))
         })
         .collect()
+}
+
+/// The join a `join_cells` or `join_genes` step holds, `CP-E217` if a value is not of its
+/// column's dtype.
+fn joined_table(
+    axis: Axis,
+    ids: Vec<String>,
+    columns: Vec<JoinedColumnJson>,
+    node: &str,
+) -> Result<JoinTable, Located> {
+    read_join(axis, ids, columns)
+        .map_err(|(pointer, problem)| Located::new(pointer, invalid(node.to_owned(), problem)))
 }
 
 /// An error reading a plan JSON and where it is: a JSON Pointer (RFC 6901) into the
@@ -1162,6 +1203,10 @@ impl Plan {
 /// # Errors
 /// Any error the step's builder raises on `input`.
 pub(crate) fn replay_node(node: &Plan, input: &Arc<Plan>) -> Result<Arc<Plan>, CytoplexError> {
+    // Shares the joined frame instead of copying it through the JSON form.
+    if let Plan::JoinTable(join) = node {
+        return input.join_table(join.params().clone());
+    }
     Step::of(node)
         .apply(input, node.node().method())
         .map_err(|located| *located.error)

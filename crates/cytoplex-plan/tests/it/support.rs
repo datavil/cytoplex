@@ -20,8 +20,9 @@ use std::sync::Arc;
 
 use cytoplex_core::{AtlasSchema, Axis, Expr, ExprAxis, ExprNode, GeneIds, GeneQcMetric, Source};
 use cytoplex_plan::{
-    Columns, CrossCellOp, ElementwiseOp, GivenValues, MapElementwise, Member, Members, Operation,
-    OptimizeOptions, OptimizedPlan, Output, Plan, Predicate, hvg_columns, loadings_name, optimize,
+    Columns, CrossCellOp, ElementwiseOp, GivenValues, JoinedValues, MapElementwise, Member,
+    Members, Operation, OptimizeOptions, OptimizedPlan, Output, Plan, Predicate, hvg_columns,
+    loadings_name, optimize,
 };
 use polars::prelude::*;
 
@@ -433,6 +434,30 @@ fn apply(plan: &Plan, data: &mut Data) -> Result<(), String> {
                 Ok(())
             }
         },
+        Plan::JoinTable(node) => {
+            let join = node.params();
+            let (table, key) = match join.axis() {
+                Axis::Cells => (&mut data.cells, "cell_id"),
+                Axis::Genes => (&mut data.genes, "gene_id"),
+            };
+            let present = ids(table, key);
+            for column in join.columns() {
+                // Floats as they are; a stand-in (the row) for the other dtypes.
+                let values: Vec<Option<f64>> = present
+                    .iter()
+                    .map(|id| {
+                        let row = join.ids().iter().position(|known| known == id)?;
+                        match &column.values {
+                            JoinedValues::Float(values) => values[row],
+                            _ => Some(row as f64),
+                        }
+                    })
+                    .collect();
+                let values = Series::new(column.name.as_str().into(), values);
+                table.with_column(values.into_column()).unwrap();
+            }
+            Ok(())
+        }
         Plan::Neighbors(node) => {
             let params = node.params();
             let (_, rows) = data

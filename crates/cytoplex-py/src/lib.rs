@@ -17,6 +17,7 @@ pub mod feature_access;
 pub mod from_anndata;
 pub mod handles;
 pub mod handoff;
+pub mod join_frame;
 pub mod lazy_table;
 pub mod materialize;
 pub mod plan_validate;

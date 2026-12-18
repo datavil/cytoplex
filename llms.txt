@@ -493,6 +493,44 @@ WITH_GENES "is_cd3e" = gene_column('symbol') == 'CD3E'
 SCAN "..." (2 cells x 3 genes)
 ```
 
+### Atlas.join_cells
+
+```python
+Atlas.join_cells(frame: polars.DataFrame, /, *, on: str) -> Atlas
+```
+
+Add cell columns computed outside cytoplex, matched by cell ID.
+
+```python
+>>> import polars as pl
+>>> labels = pl.DataFrame({"barcode": ["AAAG-1", "TTTT-1"], "cell_type": ["B", "T"]})
+>>> atlas = scan(store).join_cells(labels, on="barcode")
+>>> print(atlas)
+JOIN_CELLS "cell_type" (2 IDs)
+SCAN "..." (2 cells x 3 genes)
+>>> atlas.pull("cell_type").to_list()
+[None, 'B']
+```
+
+### Atlas.join_genes
+
+```python
+Atlas.join_genes(frame: polars.DataFrame, /, *, on: str) -> Atlas
+```
+
+Add gene columns computed outside cytoplex, matched by gene ID.
+
+```python
+>>> import polars as pl
+>>> markers = pl.DataFrame({"gene": ["ENSG03", "ENSG01"], "lineage": ["B", "T"]})
+>>> atlas = scan(store).join_genes(markers, on="gene")
+>>> print(atlas)
+JOIN_GENES "lineage" (2 IDs)
+SCAN "..." (2 cells x 3 genes)
+>>> atlas.genes.to_polars()["lineage"].to_list()
+['T', None, 'B']
+```
+
 ### Atlas.with_embedding
 
 ```python

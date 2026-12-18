@@ -9,7 +9,8 @@
 //! [`OnDevice`] (task 9.1),
 //! [`Filter`] (cells or genes), [`SelectGenes`], [`TakeCells`], [`MapElementwise`]
 //! (`normalize_total`, `log1p`), [`CrossCell`] (`scale`, `highly_variable_genes`, `pca`),
-//! [`WithColumns`], [`Neighbors`], [`Cluster`], [`WithEmbedding`] (task 6.11), [`Metacells`]
+//! [`WithColumns`], [`Neighbors`], [`Cluster`], [`WithEmbedding`] (task 6.11), [`JoinTable`]
+//! (`join_cells`, `join_genes`, issue #21), [`Metacells`]
 //! (task 6.16, opt-in), [`HarmonyIntegrate`] (task 6.21) and [`Sink`]. Each declares the axis it
 //! changes and whether it is per-cell or cross-cell ([`LogicalNode`]) and computes its
 //! output [`PlanSchema`] from its input's ([`Transform`]). `Plan::resolve` resolves an
@@ -49,6 +50,8 @@ mod explain;
 mod filter;
 mod handles;
 mod harmony;
+mod join_table;
+mod join_table_json;
 mod map_elementwise;
 mod members;
 mod memory_limit;
@@ -98,6 +101,7 @@ pub use explain::{DeviceEntry, Explain, LogicalEntry, OptimizedEntry, OutputEntr
 pub use filter::{Filter, Predicate};
 pub use handles::{EDGE_COLUMNS, Embedding, Estimate, Graph, Matrix, Modality, Table};
 pub use harmony::{HARMONY_MAX_ITERATIONS, HarmonyIntegrate};
+pub use join_table::{JoinTable, JoinedColumn, JoinedValues};
 pub use map_elementwise::{ElementwiseOp, MapElementwise};
 pub use members::{Member, Members, all_members};
 pub use memory_limit::MemoryLimit;

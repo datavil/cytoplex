@@ -64,6 +64,7 @@ mod held_input;
 mod held_store;
 mod hvg;
 mod hvg_pass;
+mod join_table;
 mod kernels;
 mod leiden;
 mod loess;

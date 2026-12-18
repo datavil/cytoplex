@@ -43,7 +43,7 @@
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_genes", "select_genes", "take_cells",
             "normalize_total", "log1p", "scale", "highly_variable_genes", "pca", "with_cells",
-            "with_genes", "neighbors", "leiden", "louvain", "umap", "scrublet", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
+            "with_genes", "join_cells", "join_genes", "neighbors", "leiden", "louvain", "umap", "scrublet", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
       ]
@@ -78,6 +78,8 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "pca"}}}, "then": {"$ref": "#/$defs/pca"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_cells"}}}, "then": {"$ref": "#/$defs/with_columns"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_genes"}}}, "then": {"$ref": "#/$defs/with_columns"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "join_cells"}}}, "then": {"$ref": "#/$defs/join_table"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "join_genes"}}}, "then": {"$ref": "#/$defs/join_table"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "neighbors"}}}, "then": {"$ref": "#/$defs/neighbors"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "leiden"}}}, "then": {"$ref": "#/$defs/cluster"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "louvain"}}}, "then": {"$ref": "#/$defs/cluster"}},
@@ -219,6 +221,33 @@
             "required": ["name", "expr"],
             "additionalProperties": false,
             "properties": {"name": {"type": "string"}, "expr": {"$ref": "#/$defs/expression"}}
+          }
+        }
+      }
+    },
+    "join_table": {
+      "description": "join_cells or join_genes: columns given by value, row i for the cell or gene ids[i] (issue #21).",
+      "required": ["ids", "columns"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "ids": {"$ref": "#/$defs/strings", "description": "Each once (CP-E215 when read)."},
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "dtype", "values"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string"},
+              "dtype": {"enum": ["Boolean", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float32", "Float64", "Enum"]},
+              "categories": {"$ref": "#/$defs/strings", "description": "Exactly when dtype is Enum."},
+              "values": {
+                "type": "array",
+                "items": {"anyOf": [{"type": ["boolean", "number", "null"]}, {"enum": ["NaN", "inf", "-inf"]}]},
+                "description": "One per ID, null for null; for an Enum the category's position."
+              }
+            }
           }
         }
       }

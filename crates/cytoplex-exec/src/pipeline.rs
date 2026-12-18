@@ -9,7 +9,7 @@
 //! `scale` (its apply pass writes the scaled layer, task 6.4), `pca` (its embedding,
 //! loadings and variances are statistics, task 6.5), and
 //! the steps of task 5.8: cell and gene filters, `select_genes`, `take_cells`,
-//! `with_cells` and `with_genes`), `neighbors` on the embedding of a `pca` below it
+//! `with_cells` and `with_genes`), `join_cells` and `join_genes` (issue #21), `neighbors` on the embedding of a `pca` below it
 //! (task 6.6: searched once that node's passes are done, in memory, its graph a
 //! statistic), `leiden`/`louvain` on a graph of a `neighbors` node below (task 6.8:
 //! clustered once that graph is built, in memory, its labels a computed cell column on
@@ -47,9 +47,9 @@ use cytoplex_core::{AtlasSchema, Axis, CellExpr, ColumnDtype, ExprNode, Outlier,
 use cytoplex_error::CytoplexError;
 use cytoplex_gpu::DeviceKernels;
 use cytoplex_plan::{
-    Blocks, Cluster, Columns, CrossCellOp, HarmonyIntegrate, Member, Members, Metacells, Metric,
-    NeighborSearch, Neighbors, Operation, PhysicalPlan, Plan, Predicate, Scan, Umap, WithEmbedding,
-    centroids_name, loadings_name,
+    Blocks, Cluster, Columns, CrossCellOp, HarmonyIntegrate, JoinTable, Member, Members, Metacells,
+    Metric, NeighborSearch, Neighbors, Operation, PhysicalPlan, Plan, Predicate, Scan, Umap,
+    WithEmbedding, centroids_name, loadings_name,
 };
 use cytoplex_store::{AtlasSource, FloatValues, LayerReader, TableAxis, TileGrid};
 use polars::prelude::DataFrame;
@@ -70,6 +70,7 @@ use crate::held_input::HeldInput;
 use crate::held_store::HeldStore;
 use crate::hvg;
 use crate::hvg_pass::BatchColumn;
+use crate::join_table::JoinedColumns;
 use crate::leiden::{self, ClusterStatistics};
 use crate::metacells::{self, MetacellStatistics};
 use crate::neighbors::{self, NeighborStatistics};
@@ -120,10 +121,10 @@ pub(crate) enum Stage {
     Maps(ElementwiseMaps),
     /// A cross-cell node: statistics passes first.
     CrossCell(CrossCellStage),
-    /// A cell filter, `take_cells` or `with_cells`, run on every block (task 5.8).
+    /// A cell filter, `take_cells`, `with_cells` or `join_cells`, run on every block (task 5.8).
     /// A cell step, with the GPU its QC leaves run on (task 9.10), `None` for the CPU.
     Cells(CellStage, Option<DeviceKernels>),
-    /// A gene filter, `select_genes` or `with_genes`, run once with the statistics
+    /// A gene filter, `select_genes`, `with_genes` or `join_genes`, run once with the statistics
     /// passes the physical plan gives it (task 5.8).
     Genes { kind: GeneStepKind, passes: u32 },
     /// `neighbors` (tasks 6.6, 6.7), searched and weighted in memory once its embedding
@@ -239,6 +240,7 @@ pub(crate) enum CellStage {
     Filter(Prepared),
     Take(Vec<String>),
     Columns(Vec<(String, Prepared, ColumnDtype)>),
+    Join(JoinTable),
 }
 
 impl CellStage {
@@ -246,7 +248,7 @@ impl CellStage {
     fn outliers(&self) -> Vec<Outlier> {
         let prepared: Vec<&Prepared> = match self {
             Self::Filter(prepared) => vec![prepared],
-            Self::Take(_) => Vec::new(),
+            Self::Take(_) | Self::Join(_) => Vec::new(),
             Self::Columns(columns) => columns.iter().map(|(_, prepared, _)| prepared).collect(),
         };
         outlier::distinct(prepared.into_iter().flat_map(Prepared::outliers).cloned())
@@ -633,6 +635,14 @@ impl Pipeline {
             self.grid.n_cells(),
             self.grid.n_genes(),
         );
+        // Every `join_cells` finds its cells first: a frame whose IDs match none is refused
+        // before any pass over the matrix (issue #21).
+        let mut joins = BTreeMap::new();
+        for (position, stage) in self.stages.iter().enumerate() {
+            if let Stage::Cells(stage @ CellStage::Join(_), gpu) = stage {
+                joins.insert(position, tables.cell_step(stage, &[], gpu.as_ref(), &[])?);
+            }
+        }
         let mut members = StoredMembers::new(&self.store);
         // The rows each `neighbors` node searched (row-major, width), for umap's
         // placement of graph components.
@@ -682,6 +692,10 @@ impl Pipeline {
                     continue;
                 }
                 Stage::Cells(cell_stage, gpu) => {
+                    if let Some(join) = joins.remove(&position) {
+                        operators.push(Operator::Cells(join));
+                        continue;
+                    }
                     let embeddings = self.embedding_rows(position, &mut members, &statistics)?;
                     // Outlier flags (task 6.22): one pass over the steps below gathers
                     // each flag's values per group, for its limits.
@@ -1378,6 +1392,16 @@ fn lower_node(
             CellStage::Take(node.params().cell_ids().to_vec()),
             None,
         ))),
+        Plan::JoinTable(node) => {
+            let join = node.params().clone();
+            Ok(Some(match join.axis() {
+                Axis::Cells => Stage::Cells(CellStage::Join(join), None),
+                Axis::Genes => Stage::Genes {
+                    kind: GeneStepKind::Join(join),
+                    passes,
+                },
+            }))
+        }
         Plan::WithColumns(node) => {
             let schema = plan.output_schema();
             let dtype = |axis: Axis, name: &str| {
@@ -1668,6 +1692,18 @@ impl RunTables {
                 let positions = self.cell_positions(ids, &expression)?;
                 let table = self.cells(&[])?;
                 CellStep::take(Take::new(positions, ids), table, &self.store)
+            }
+            CellStage::Join(join) => {
+                let table = self.cells(&["cell_id"])?;
+                let path = format!("{}/cells.parquet", self.store);
+                let ids = table
+                    .column("cell_id")
+                    .and_then(|column| column.str().cloned())
+                    .map_err(|error| CytoplexError::CorruptTable {
+                        path: path.clone(),
+                        problem: error.to_string(),
+                    })?;
+                CellStep::join(JoinedColumns::new(join, &ids, &path)?, table, &self.store)
             }
             CellStage::Columns(columns) => {
                 let columns = columns

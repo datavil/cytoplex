@@ -107,6 +107,8 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "with_cells",
         "with_genes",
         "with_embedding",
+        "join_cells",
+        "join_genes",
         "normalize_total",
         "log1p",
         "scale",

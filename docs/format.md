@@ -554,6 +554,20 @@ cytoplex without it (0.1.0) reads the store's data as before, but refuses the re
 `.recompute()` `CP-E303`. Stores that such a version wrote after a `collect()` recorded only
 the steps after it, over a scan of the deleted temporary store.
 
+**The `join_cells` and `join_genes` steps** (issue 21) hold the joined frame by value, so a
+replay needs no other file:
+
+```json
+{"id": 1, "input": 0, "step": {"method": "join_cells", "ids": ["AAAC-1", "AAAG-1"], "columns": [{"name": "cell_type", "dtype": "Enum", "categories": ["B", "T"], "values": [1, null]}]}}
+```
+
+- `values` has one entry per ID: `null`, a boolean, a number, or for an `Enum` (which alone
+  has `categories`) the category's position. A float that is not finite is `"NaN"`, `"inf"`
+  or `"-inf"`.
+- `format_version` is the same with these steps: the columns are stored like any other,
+  without `lineage`. A cytoplex without them (0.1.0) refuses the recorded plan as it does one
+  with a `collect` step.
+
 `Atlas.provenance()` (8.5) rebuilds `plan` into a plan; sinking it again with the same
 cytoplex version and `dependencies` writes the same store, `run` aside (§10.3). Its scan
 reads the store or `.h5ad` file at the path the original plan's scan recorded. A sink never

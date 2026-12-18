@@ -22,6 +22,7 @@ from typing import Any
 
 import cytoplex
 import cytoplex.qc
+import polars as pl
 import pytest
 from cytoplex import _cytoplex
 
@@ -49,6 +50,7 @@ NAMES: dict[str, object] = {
     "qc": cytoplex.qc,
     "atlas": _cytoplex.Atlas,
     "adata": None,
+    "frame": pl.DataFrame(),
 }
 # The public classes of the extension, by name: what a call may return.
 CLASSES: dict[str, type] = {

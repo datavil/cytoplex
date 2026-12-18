@@ -78,6 +78,7 @@ wrote with zstd (`CP-E110`): save it with `compression="gzip"` or `"lzf"`.
 | `sc.pp.filter_genes(adata, min_cells=3)` | `atlas.filter(qc.cells_detected() >= 3)` | A gene predicate keeps genes. |
 | `adata[adata.obs["pct_counts_mt"] < 5]` | `atlas.filter(cell_column("pct_counts_mt") < 5)` | No `__getitem__` (R4). `cell_col` and `gene_col` are short aliases of `cell_column` and `gene_column`. |
 | `adata[:, ["ENSG01", "ENSG02"]]` | `atlas.select_genes(["ENSG01", "ENSG02"])` | By gene ID; `take_cells` does the same for cell IDs. |
+| `adata.obs = adata.obs.join(frame)` | `atlas.join_cells(frame, on="cell_id")` | A Polars frame with a column of cell IDs; cells not in it get null. `join_genes` does the same for `var`. |
 | `sc.pp.scrublet(adata, batch_key="sample")` | `atlas.scrublet(batch_key="sample", seed=0)` | Adds the doublet score and call as cell columns. |
 
 ## Preprocessing

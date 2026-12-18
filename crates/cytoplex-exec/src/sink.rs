@@ -251,7 +251,7 @@ fn written_columns(
 /// and literals), when the sink writes that layer and no node between the column and
 /// the sink rewrites it or changes the other axis, and every table column it reads (its
 /// own axis's, and the gene columns of a QC gene set) reaches the sink as that node read
-/// it: no node from it on writes one (`with_columns`, a clustering's `into`) and the
+/// it: no node from it on writes one (`with_columns`, a join, a clustering's `into`) and the
 /// sink keeps it. `Some(None)` otherwise. `None` when the plan does not compute the
 /// column.
 fn computed_lineage(
@@ -283,8 +283,25 @@ fn computed_lineage(
                         .map(|(column, _)| (Axis::Genes, column.clone())),
                 ),
             },
+            Plan::JoinTable(join) => written.extend(
+                join.params()
+                    .columns()
+                    .iter()
+                    .map(|column| (join.params().axis(), column.name.clone())),
+            ),
             Plan::Cluster(cluster) => written.push((Axis::Cells, cluster.params().into.clone())),
             _ => {}
+        }
+        // Given by value: no layer it could be computed from again.
+        if let Plan::JoinTable(join) = node
+            && join.params().axis() == axis
+            && join
+                .params()
+                .columns()
+                .iter()
+                .any(|column| column.name == name)
+        {
+            return Some(None);
         }
         if let Plan::WithColumns(with) = node {
             let expression = match (with.params().columns(), axis) {

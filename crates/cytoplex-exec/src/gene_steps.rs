@@ -1,4 +1,5 @@
-//! Gene steps of a run (task 5.8): `filter_genes`, `select_genes` and `with_genes`,
+//! Gene steps of a run (task 5.8): `filter_genes`, `select_genes`, `with_genes`
+//! and `join_genes` (issue #21),
 //! computed once, in plan order, before the output's stream starts.
 //!
 //! Does: keep the genes present at each step of the stream and their table
@@ -21,6 +22,7 @@ use std::sync::Arc;
 
 use cytoplex_core::{ColumnDtype, GeneAxis, Source};
 use cytoplex_error::CytoplexError;
+use cytoplex_plan::JoinTable;
 use cytoplex_store::{AtlasSource, CellBlock, CellData, CellValues, TableAxis};
 use polars::prelude::{DataFrame, IdxCa, IdxSize, NamedFrom, Series};
 use zarrs::storage::ReadableStorageTraits;
@@ -30,6 +32,7 @@ use crate::cell_block_pool::CellBlockPool;
 use crate::cell_steps::embedding_values;
 use crate::expression::{Prepared, cast, mask};
 use crate::gene_qc::GeneCounts;
+use crate::join_table::JoinedColumns;
 use crate::pipeline_block::PipelineBlock;
 use crate::reduction::reduce_blocks;
 use crate::run_members::Rows;
@@ -125,6 +128,28 @@ impl Genes {
             .and_then(|position| u32::try_from(position).ok())
     }
 
+    /// Add `values` to the table, replacing columns of the same name.
+    fn add_columns(&mut self, values: Vec<Series>, path: &str) -> Result<(), CytoplexError> {
+        for values in values {
+            self.table
+                .with_column(values.into())
+                .map_err(|error| corrupt(path, error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// The columns of `join` for the genes present. All null when the frame's genes were
+    /// all removed by earlier steps: the plan checked them against the store's.
+    fn joined(&self, join: &JoinTable, path: &str) -> Result<Vec<Series>, CytoplexError> {
+        let ids = self
+            .table
+            .column("gene_id")
+            .and_then(|column| column.str().cloned())
+            .map_err(|error| corrupt(path, error.to_string()))?;
+        let positions: Vec<u64> = (0..self.table.height() as u64).collect();
+        JoinedColumns::of_matches(join, &ids, path)?.at(&positions)
+    }
+
     /// Keep the genes at `selected` (positions among the genes present, in the new
     /// order); the operator that does it to blocks, or `None` when nothing changes.
     fn select(
@@ -163,6 +188,8 @@ pub(crate) enum GeneStepKind {
     Select(Vec<String>),
     /// `with_genes`: each column's name, expression and declared dtype.
     Columns(Vec<(String, Prepared, ColumnDtype)>),
+    /// `join_genes`: columns given by value, matched by gene ID.
+    Join(JoinTable),
 }
 
 impl GeneStepKind {
@@ -170,7 +197,7 @@ impl GeneStepKind {
     pub(crate) fn prepared(&self) -> Vec<&Prepared> {
         match self {
             Self::Filter(predicate) => vec![predicate],
-            Self::Select(_) => Vec::new(),
+            Self::Select(_) | Self::Join(_) => Vec::new(),
             Self::Columns(columns) => columns.iter().map(|(_, prepared, _)| prepared).collect(),
         }
     }
@@ -179,7 +206,7 @@ impl GeneStepKind {
     pub(crate) fn prepared_mut(&mut self) -> Vec<&mut Prepared> {
         match self {
             Self::Filter(predicate) => vec![predicate],
-            Self::Select(_) => Vec::new(),
+            Self::Select(_) | Self::Join(_) => Vec::new(),
             Self::Columns(columns) => columns
                 .iter_mut()
                 .map(|(_, prepared, _)| prepared)
@@ -325,12 +352,12 @@ impl GeneStepKind {
                         cast(evaluate(prepared, genes)?, name, dtype, &path)
                     })
                     .collect::<Result<Vec<_>, CytoplexError>>()?;
-                for values in values {
-                    genes
-                        .table
-                        .with_column(values.into())
-                        .map_err(|error| corrupt(&path, error.to_string()))?;
-                }
+                genes.add_columns(values, &path)?;
+                Ok(None)
+            }
+            Self::Join(join) => {
+                let values = genes.joined(join, &path)?;
+                genes.add_columns(values, &path)?;
                 Ok(None)
             }
         }

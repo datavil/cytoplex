@@ -1,4 +1,5 @@
-//! Cell steps of the stream (task 5.8): `filter_cells`, `take_cells` and `with_cells`,
+//! Cell steps of the stream (task 5.8): `filter_cells`, `take_cells`, `with_cells` and
+//! `join_cells` (issue #21: each cell's row of the joined frame, found by its ID),
 //! run on every block as it streams by.
 //!
 //! Does: evaluate a resolved cell expression over a block's rows ([`CellStep::apply`]):
@@ -28,6 +29,7 @@ use polars::prelude::{
 
 use crate::cell_block_pool::CellBlockPool;
 use crate::expression::{Prepared, cast, mask};
+use crate::join_table::JoinedColumns;
 use crate::outlier::OutlierGroups;
 use crate::pipeline_block::PipelineBlock;
 use crate::qc::{CellQc, QcValues};
@@ -51,6 +53,7 @@ enum CellStepKind {
     Filter(Evaluation),
     Take(Take),
     Columns(Vec<(String, Evaluation, ColumnDtype)>),
+    Join(JoinedColumns),
 }
 
 /// `take_cells`: the store positions of its cells, increasing, and how many of them the
@@ -164,6 +167,11 @@ impl CellStep {
         Self::new(CellStepKind::Columns(columns), table, store)
     }
 
+    /// `join_cells`.
+    pub(crate) fn join(columns: JoinedColumns, table: Arc<DataFrame>, store: &str) -> Self {
+        Self::new(CellStepKind::Join(columns), table, store)
+    }
+
     fn new(kind: CellStepKind, table: Arc<DataFrame>, store: &str) -> Self {
         Self {
             kind,
@@ -177,18 +185,18 @@ impl CellStep {
     pub(crate) fn reads_layers(&self) -> bool {
         match &self.kind {
             CellStepKind::Filter(predicate) => predicate.reads_layers(),
-            CellStepKind::Take(_) => false,
+            CellStepKind::Take(_) | CellStepKind::Join(_) => false,
             CellStepKind::Columns(columns) => columns
                 .iter()
                 .any(|(_, evaluation, _)| evaluation.reads_layers()),
         }
     }
 
-    /// The layers it reads from a block (task 5.16); none for `take_cells`.
+    /// The layers it reads from a block (task 5.16); none for `take_cells` and `join_cells`.
     pub(crate) fn layers(&self) -> Vec<&str> {
         match &self.kind {
             CellStepKind::Filter(predicate) => predicate.layers(),
-            CellStepKind::Take(_) => Vec::new(),
+            CellStepKind::Take(_) | CellStepKind::Join(_) => Vec::new(),
             CellStepKind::Columns(columns) => columns
                 .iter()
                 .flat_map(|(_, evaluation, _)| evaluation.layers())
@@ -266,18 +274,33 @@ impl CellStep {
                         cast(values, name, dtype, &self.table_path)
                     })
                     .collect::<Result<Vec<_>, CytoplexError>>()?;
-                let rows = block.cells.len();
-                let mut computed =
-                    std::mem::replace(&mut block.columns, DataFrame::empty_with_height(rows));
-                for values in values {
-                    computed
-                        .with_column(values.into())
-                        .map_err(|error| self.corrupt(error.to_string()))?;
-                }
-                block.columns = computed;
+                self.add_columns(&mut block, values)?;
+                Ok(block)
+            }
+            CellStepKind::Join(columns) => {
+                let values = columns.at(&block.cells)?;
+                self.add_columns(&mut block, values)?;
                 Ok(block)
             }
         }
+    }
+
+    /// Add `values` to the block's computed columns, replacing those of the same name.
+    fn add_columns(
+        &self,
+        block: &mut PipelineBlock,
+        values: Vec<Series>,
+    ) -> Result<(), CytoplexError> {
+        let rows = block.cells.len();
+        let mut computed =
+            std::mem::replace(&mut block.columns, DataFrame::empty_with_height(rows));
+        for values in values {
+            computed
+                .with_column(values.into())
+                .map_err(|error| self.corrupt(error.to_string()))?;
+        }
+        block.columns = computed;
+        Ok(())
     }
 
     fn corrupt(&self, problem: String) -> CytoplexError {

@@ -21,7 +21,7 @@ use std::sync::Arc;
 use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, GeneExpr, Source};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::{ExecuteOptions, Genes, Pipeline, scan_source};
-use cytoplex_plan::{Aggregate, Columns, Member, Output, Plan, Returned, Scan};
+use cytoplex_plan::{Aggregate, Columns, JoinedValues, Member, Output, Plan, Returned, Scan};
 use cytoplex_store::{AtlasSource, TableAxis};
 use polars::prelude::{
     Column, DataFrame, DataType, FrozenCategories, IntoColumn, NamedFrom, Series,
@@ -441,7 +441,14 @@ fn empty_column_dtype(py: Python<'_>, plan: &Plan, name: &str) -> PyResult<DataT
         }) => no_categories(py, plan)?,
         // The schema holds the number of categories, not the categories.
         Some(D::Enum { .. }) => {
-            let (root, stored) = stored_column(plan, name);
+            let (root, stored) = match stored_column(plan, name) {
+                StoredLabels::Column(root, stored) => (root, stored),
+                StoredLabels::Joined(categories) => {
+                    return FrozenCategories::new(categories.iter().map(String::as_str))
+                        .map(DataType::from_frozen_categories)
+                        .map_err(|error| polars_error(py, plan, &error));
+                }
+            };
             let columns = &root.schema().cells.columns;
             if !columns.iter().any(|column| column.name == stored) {
                 // Labels computed below a replayed collect that an aggregate grouped.
@@ -464,6 +471,14 @@ fn no_categories(py: Python<'_>, plan: &Plan) -> PyResult<DataType> {
         .map_err(|error| polars_error(py, plan, &error))
 }
 
+/// Where the categories of an `Enum` cell column are.
+enum StoredLabels<'p> {
+    /// In this column of the scanned store.
+    Column(&'p Scan, &'p str),
+    /// In the plan: a `join_cells` gave the column (issue #21).
+    Joined(&'p [String]),
+}
+
 /// The stored cell column that `plan`'s `Enum` column `name` holds the values of, and
 /// the scan of its store. A step declares an `Enum` with a number of categories only for
 /// a plain read of another one
@@ -472,9 +487,16 @@ fn no_categories(py: Python<'_>, plan: &Plan) -> PyResult<DataType> {
 /// its input: the temporary store it is staged to has no categories for a computed
 /// column when no cell is left. A replayed collect below it keeps every column of its own
 /// input (issue #26), whose store is gone by then.
-fn stored_column<'p>(mut plan: &'p Plan, mut name: &'p str) -> (&'p Scan, &'p str) {
+fn stored_column<'p>(mut plan: &'p Plan, mut name: &'p str) -> StoredLabels<'p> {
     loop {
         for node in plan.nodes() {
+            if let Plan::JoinTable(join) = node
+                && join.params().axis() == Axis::Cells
+                && let Some(column) = join.params().columns().iter().find(|c| c.name == name)
+                && let JoinedValues::Enum { categories, .. } = &column.values
+            {
+                return StoredLabels::Joined(categories);
+            }
             if let Plan::WithColumns(step) = node
                 && let Columns::Cells(columns) = step.params().columns()
                 && let Some((_, expression)) = columns.iter().find(|(column, _)| column == name)
@@ -488,7 +510,7 @@ fn stored_column<'p>(mut plan: &'p Plan, mut name: &'p str) -> (&'p Scan, &'p st
         let root = plan.root();
         match root.aggregated().map(Aggregate::input).or(root.collected()) {
             Some(input) => plan = input,
-            None => return (root, name),
+            None => return StoredLabels::Column(root, name),
         }
     }
 }

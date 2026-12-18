@@ -32,6 +32,13 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   file edited or replaced since the scan is refused (`CP-E127`). cytoplex 0.1.0 refuses a saved plan that scans an `.h5ad` file (`CP-E217`),
   and cannot give the `provenance()` of a store written from one (`CP-E304`); it reads
   such a store, and every plan on a store, as before.
+- `Atlas.join_cells(frame, on=...)` and `Atlas.join_genes(frame, on=...)` add the columns of
+  a Polars frame (cell type labels, doublet scores, gene annotations) to the cell or gene
+  table, matched by ID: a left join, so a cell that is not in the frame gets null. A column
+  of the same name is replaced, and a frame none of whose IDs the store has is refused
+  (`CP-E215`). The plan holds the frame, so `provenance()` replays it. cytoplex 0.1.0 refuses
+  a saved plan with such a step (`CP-E217`), and cannot give the `provenance()` of a store
+  written by one (`CP-E304`); it reads the store's data as before. (#21)
 
 ### Changed
 

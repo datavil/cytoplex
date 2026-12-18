@@ -382,6 +382,109 @@ class Atlas:
         WITH_GENES "is_cd3e" = gene_column('symbol') == 'CD3E'
         SCAN "..." (2 cells x 3 genes)
         """
+    def join_cells(self, frame: polars.DataFrame, /, *, on: builtins.str) -> Atlas:
+        r"""
+        Add cell columns computed outside cytoplex, matched by cell ID.
+
+        Cell type labels, doublet scores or sample metadata from another tool or a CSV file.
+        A left join: the cells and their order do not change. A cell whose ID is not in
+        ``frame`` gets null, and an ID the plan does not have is ignored. Later steps and the
+        sinks read the new columns like any other.
+
+        Parameters
+        ----------
+        frame : polars.DataFrame
+            One row per cell ID, in any order. Every column but ``on`` is added, under its own
+            name. A column the cell table already has is replaced: a cell missing from
+            ``frame`` then gets null, not its old value. ``String`` and ``Categorical``
+            columns become an ``Enum`` whose categories are sorted, as a store holds text.
+        on : str
+            The column of ``frame`` that holds the cell IDs, as text. Its own name is free.
+
+        Returns
+        -------
+        Atlas
+            A new plan; this one is unchanged. The frame is copied into the plan once, so
+            the plan JSON and a store's provenance hold it whole. Nothing is read from the
+            store.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: ``frame`` is not a ``polars.DataFrame`` (collect a ``LazyFrame``
+            first).
+        PlanError
+            ``CP-E215``: ``frame`` has no column ``on``, or that column is not text, holds a
+            null or repeats an ID; ``frame`` has no other column, one whose name is reserved
+            (``cell_id``, ``gene_id``), empty or has a ``:``, or one of a dtype a store does
+            not hold (dates, lists, ...).
+            ``CP-E215``: no ID of ``frame`` is a cell of the scanned store, usually because
+            the IDs are written differently. Checked when the plan runs, against every cell
+            of the store, so a filter that leaves only cells without a label is no error.
+            ``CP-E216``: the plan ends in a sink.
+
+        Examples
+        --------
+        >>> import polars as pl
+        >>> labels = pl.DataFrame({"barcode": ["AAAG-1", "TTTT-1"], "cell_type": ["B", "T"]})
+        >>> atlas = scan(store).join_cells(labels, on="barcode")
+        >>> print(atlas)
+        JOIN_CELLS "cell_type" (2 IDs)
+        SCAN "..." (2 cells x 3 genes)
+        >>> atlas.pull("cell_type").to_list()
+        [None, 'B']
+        """
+    def join_genes(self, frame: polars.DataFrame, /, *, on: builtins.str) -> Atlas:
+        r"""
+        Add gene columns computed outside cytoplex, matched by gene ID.
+
+        Gene annotations from another tool or a CSV file: biotypes, marker lists, scores.
+        A left join: the genes and their order do not change. A gene whose ID is not in
+        ``frame`` gets null, and an ID the plan does not have is ignored. Later steps and the
+        sinks read the new columns like any other.
+
+        Parameters
+        ----------
+        frame : polars.DataFrame
+            One row per gene ID, in any order. Every column but ``on`` is added, under its own
+            name. A column the gene table already has is replaced: a gene missing from
+            ``frame`` then gets null, not its old value. ``String`` and ``Categorical``
+            columns become an ``Enum`` whose categories are sorted, as a store holds text.
+        on : str
+            The column of ``frame`` that holds the gene IDs, as text. Its own name is free.
+
+        Returns
+        -------
+        Atlas
+            A new plan; this one is unchanged. The frame is copied into the plan once, so
+            the plan JSON and a store's provenance hold it whole. Nothing is read from the
+            store.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: ``frame`` is not a ``polars.DataFrame`` (collect a ``LazyFrame``
+            first).
+        PlanError
+            ``CP-E215``: ``frame`` has no column ``on``, or that column is not text, holds a
+            null or repeats an ID; ``frame`` has no other column, one whose name is reserved
+            (``gene_id``, ``cell_id``, ``symbol``), empty or has a ``:``, or one of a dtype a store does
+            not hold (dates, lists, ...).
+            ``CP-E215``: no ID of ``frame`` is a gene of the scanned store, usually because
+            the IDs are written differently. Checked when the plan is built.
+            ``CP-E216``: the plan ends in a sink.
+
+        Examples
+        --------
+        >>> import polars as pl
+        >>> markers = pl.DataFrame({"gene": ["ENSG03", "ENSG01"], "lineage": ["B", "T"]})
+        >>> atlas = scan(store).join_genes(markers, on="gene")
+        >>> print(atlas)
+        JOIN_GENES "lineage" (2 IDs)
+        SCAN "..." (2 cells x 3 genes)
+        >>> atlas.genes.to_polars()["lineage"].to_list()
+        ['T', None, 'B']
+        """
     def with_embedding(
         self,
         name: builtins.str,

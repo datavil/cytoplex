@@ -7,9 +7,9 @@
 //! bound for the cell table, of which a run reads only the columns its steps use (issue
 //! 18; a sink reads them all once the stream has ended):
 //!
-//! - the cell table, for a cell filter, `take_cells`, `with_cells`, a gene step over a
+//! - the cell table, for a cell filter, `take_cells`, `with_cells`, `join_cells`, a gene step over a
 //!   cell's profile (it finds the cell's position) and a sink;
-//! - the gene table (5.8's `Genes`), for a gene filter, `select_genes`, `with_genes`,
+//! - the gene table (5.8's `Genes`), for a gene filter, `select_genes`, `with_genes`, `join_genes`,
 //!   a cell step reading one gene's values or a QC metric over a gene set, and a sink.
 //!
 //! A column in memory (Polars) holds per value its width (`column_value_bytes`), a
@@ -26,7 +26,7 @@
 //! done), the table a gene filter builds next to the one it replaces, or the columns a
 //! block takes from the cell table (a block's rows).
 
-use cytoplex_core::{ColumnDtype, ExprNode, Source, TableSchema};
+use cytoplex_core::{Axis, ColumnDtype, ExprNode, Source, TableSchema};
 
 use crate::cross_cell::CrossCellOp;
 use crate::estimate::column_value_bytes;
@@ -114,6 +114,11 @@ fn node_tables(plan: &Plan) -> (bool, bool) {
             ),
         },
         Plan::TakeCells(_) => (true, false),
+        // It finds each ID in the table.
+        Plan::JoinTable(node) => match node.params().axis() {
+            Axis::Cells => (true, false),
+            Axis::Genes => (false, true),
+        },
         Plan::SelectGenes(_) => (false, true),
         Plan::Sink(_) => (true, true),
         // A `pca` over a gene set evaluates its predicate on the gene table.

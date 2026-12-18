@@ -35,6 +35,7 @@ use crate::cluster::Cluster;
 use crate::cross_cell::CrossCell;
 use crate::filter::Filter;
 use crate::harmony::HarmonyIntegrate;
+use crate::join_table::JoinTable;
 use crate::map_elementwise::MapElementwise;
 use crate::metacells::Metacells;
 use crate::neighbors::Neighbors;
@@ -74,6 +75,9 @@ pub enum Plan {
     CrossCell(Node<CrossCell>),
     /// Add or replace table columns from expressions.
     WithColumns(Node<WithColumns>),
+    /// Add or replace table columns given by value, matched by ID (`join_cells`,
+    /// `join_genes`, issue #21).
+    JoinTable(Node<JoinTable>),
     /// Build the neighbour graphs of an embedding.
     Neighbors(Node<Neighbors>),
     /// Cluster cells on a graph.
@@ -133,6 +137,7 @@ impl Plan {
             Self::MapElementwise(node) => of(node),
             Self::CrossCell(node) => of(node),
             Self::WithColumns(node) => of(node),
+            Self::JoinTable(node) => of(node),
             Self::Neighbors(node) => of(node),
             Self::Cluster(node) => of(node),
             Self::Umap(node) => of(node),
@@ -154,6 +159,7 @@ impl Plan {
             Self::MapElementwise(node) => &mut node.input,
             Self::CrossCell(node) => &mut node.input,
             Self::WithColumns(node) => &mut node.input,
+            Self::JoinTable(node) => &mut node.input,
             Self::Neighbors(node) => &mut node.input,
             Self::Cluster(node) => &mut node.input,
             Self::Umap(node) => &mut node.input,
@@ -180,6 +186,7 @@ impl Plan {
             }
             (Self::CrossCell(left), Self::CrossCell(right)) => left.params() == right.params(),
             (Self::WithColumns(left), Self::WithColumns(right)) => left.params() == right.params(),
+            (Self::JoinTable(left), Self::JoinTable(right)) => left.params() == right.params(),
             (Self::Neighbors(left), Self::Neighbors(right)) => left.params() == right.params(),
             (Self::Cluster(left), Self::Cluster(right)) => left.params() == right.params(),
             (Self::Umap(left), Self::Umap(right)) => left.params() == right.params(),

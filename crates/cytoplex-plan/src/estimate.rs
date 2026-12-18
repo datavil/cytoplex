@@ -142,8 +142,9 @@ use cytoplex_core::{
 
 use crate::cross_cell::CrossCellOp;
 use crate::device_placement::DeviceRequest;
-use crate::estimate_tables::{TableReads, table_bytes};
+use crate::estimate_tables::{ASSUMED_CATEGORY_BYTES, TableReads, table_bytes};
 use crate::filter::Predicate;
+use crate::join_table::{JoinTable, JoinedValues};
 use crate::map_elementwise::ElementwiseOp;
 use crate::members::{Member, Members, for_each_leaf};
 use crate::node::{CellScope, LogicalNode};
@@ -822,6 +823,7 @@ fn is_cell_or_gene_step(node: &OptimizedNode) -> bool {
         Operation::Node(plan) => match plan.as_ref() {
             Plan::Filter(_) | Plan::TakeCells(_) | Plan::SelectGenes(_) => true,
             Plan::WithColumns(node) => matches!(node.params().columns(), Columns::Cells(_)),
+            Plan::JoinTable(node) => node.params().axis() == Axis::Cells,
             _ => false,
         },
         _ => false,
@@ -1336,6 +1338,37 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
     per_leaf * (window + subtrees)
 }
 
+/// What a join (issue #21) adds to the process on top of the frame its plan holds: the
+/// row of each cell or gene (`u32`) and a lookup from ID to row, the columns as Polars
+/// series, and the copies a sink makes to record the plan (as steps, as JSON text and as
+/// parsed JSON, whose vectors grow by doubling; measured on a million IDs).
+fn join_bytes(join: &JoinTable, n_cells: u128, n_genes: u128) -> u128 {
+    const LOOKUP: u128 = 64;
+    const RECORDED_ID: u128 = 260;
+    const RECORDED_VALUE: u128 = 270;
+    let text = |values: &[String]| values.iter().map(|value| value.len() as u128).sum::<u128>();
+    let rows = join.ids().len() as u128;
+    let axis = match join.axis() {
+        Axis::Cells => n_cells,
+        Axis::Genes => n_genes,
+    };
+    let columns: u128 = join
+        .columns()
+        .iter()
+        .map(|column| {
+            let categories = match &column.values {
+                JoinedValues::Enum { categories, .. } => {
+                    categories.len() as u128 * (u128::from(ASSUMED_CATEGORY_BYTES) + RECORDED_ID)
+                        + 4 * text(categories)
+                }
+                _ => 0,
+            };
+            rows * (column_value_bytes(&column.dtype) + RECORDED_VALUE) + categories
+        })
+        .sum();
+    axis * 4 + rows * (LOOKUP + RECORDED_ID) + 4 * text(join.ids()) + columns
+}
+
 /// The state a cross-cell node keeps from its statistics passes, over its input.
 fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
     let n_cells = u128::from(input.atlas().n_cells);
@@ -1362,6 +1395,7 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                 Predicate::Cells(_) => n_cells * OUTLIER_CELL_BYTES * outlier_leaves(plan),
                 Predicate::Genes(_) => 0,
             },
+            Plan::JoinTable(join) => join_bytes(join.params(), n_cells, n_genes),
             Plan::WithColumns(_) => {
                 n_genes * 16 * gene_qc_layers(plan)
                     + n_cells * OUTLIER_CELL_BYTES * outlier_leaves(plan)
