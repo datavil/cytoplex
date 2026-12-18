@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
-use cytoplex_exec::scan_source;
+use cytoplex_exec::{check_sink_target, scan_source};
 use cytoplex_plan::{Member, Output, Plan, Sink};
 use cytoplex_store::AtlasSource;
 use pyo3::prelude::*;
@@ -101,6 +101,11 @@ pub fn sink_returning(
     result: u64,
 ) -> PyResult<()> {
     let plan = plan.sink(target).map_err(|error| to_py_err(py, &error))?;
+    // An aggregate or a replayed collect runs before the sink's own check (issue #31).
+    if !plan.root().is_stored() {
+        py.detach(|| check_sink_target(&plan, overwrite))
+            .map_err(|error| to_py_err(py, &error))?;
+    }
     let run =
         terminal::run_arguments(py, function, &plan, memory_limit, threads, progress, result)?;
     run_plan(py, &run.physical, run.threads, progress, overwrite).map(|_| ())

@@ -331,7 +331,7 @@ variant = "StoreExists"
 class = "StoreInputError"
 summary = "A store writer's target path already exists (format.md section 10.1)."
 message = "cannot write a store to '{path}': {problem}"
-hint = "choose another path, remove the existing one first, or write with overwrite=True to replace an existing cytoplex store (it is replaced only after the new store is complete)"
+hint = "choose another path, remove the existing one first, or write with overwrite=True to replace an existing cytoplex store that is not an input (it is replaced only after the new store is complete)"
 fields = [
     { name = "path", type = "str", doc = "The target path.", example = "pbmc.cpx" },
     { name = "problem", type = "str", doc = "What is there.", example = "a cytoplex store already exists there" },
@@ -395,7 +395,7 @@ variant = "OutputExists"
 class = "StoreInputError"
 summary = "An export's target path already exists (sink_h5ad, task 2.7)."
 message = "cannot write '{path}': {problem}"
-hint = "choose another path, remove the existing one first, or pass overwrite=True to replace an existing file (it is replaced only after the new file is complete; a directory is never replaced)"
+hint = "choose another path, remove the existing one first, or pass overwrite=True to replace an existing file that is not an input (it is replaced only after the new file is complete; a directory is never replaced)"
 fields = [
     { name = "path", type = "str", doc = "The target path.", example = "pbmc.h5ad" },
     { name = "problem", type = "str", doc = "What is there.", example = "a file already exists there" },

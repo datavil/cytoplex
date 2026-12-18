@@ -421,3 +421,64 @@ def test_the_steps_before_a_collect_keep_their_device(
             tmp_path / "gpu.cpx", progress=lambda done, _: calls.append(done)
         )
     assert calls == []
+
+
+# The chain's own input as a target (issue #31).
+
+_CHAINS: dict[str, Callable[[Atlas], Atlas]] = {
+    "collect": lambda atlas: atlas.collect(),
+    "aggregate": lambda atlas: atlas.aggregate("batch", layer="counts"),
+    "collect, collect": lambda atlas: (
+        atlas.collect().log1p(layer="counts", into="log1p").collect()
+    ),
+    "collect, aggregate": lambda atlas: atlas.collect().aggregate(
+        "batch", layer="counts"
+    ),
+    "aggregate, collect": lambda atlas: atlas.aggregate(
+        "batch", layer="counts"
+    ).collect(),
+    "aggregate, aggregate": lambda atlas: atlas.aggregate(
+        ["batch", "cell_type"], layer="counts"
+    ).aggregate("batch", layer="counts"),
+}
+
+
+@pytest.mark.parametrize("source", ["store.cpx", "source.h5ad"])
+@pytest.mark.parametrize("chain", _CHAINS)
+def test_a_sink_never_replaces_the_input_of_the_chain(
+    store: Path, tmp_path: Path, temporary: Path, source: str, chain: str
+) -> None:
+    origin = store.parent / source
+    before = _files(store), (store.parent / "source.h5ad").read_bytes()
+    live = _CHAINS[chain](scan(origin))
+    first = tmp_path / "first.cpx"
+    live.sink_zarr(first)
+    calls: list[int] = []
+
+    def progress(done: int, _total: int) -> None:
+        calls.append(done)
+
+    # The live atlas, and the plan its record gives.
+    for atlas in (live, scan(first).provenance()):
+        for target in (origin, origin / "inner"):
+            with pytest.raises(cytoplex.StoreInputError, match="plan reads") as raised:
+                atlas.sink_zarr(target, overwrite=True, progress=progress)
+            assert raised.value.code == "CP-E118"
+            assert "not an input" in str(raised.value)
+            with pytest.raises(cytoplex.StoreInputError, match="plan reads") as raised:
+                atlas.sink_h5ad(target, overwrite=True, progress=progress)
+            assert raised.value.code == "CP-E123"
+    assert calls == []
+    assert before == (_files(store), (store.parent / "source.h5ad").read_bytes())
+
+    # Any other store or file is still replaced, and only with overwrite.
+    with pytest.raises(cytoplex.StoreInputError, match="CP-E118"):
+        live.sink_zarr(first, progress=progress)
+    assert calls == []
+    cytoplex.convert(tmp_path / "source.h5ad", first, overwrite=True)
+    live.sink_zarr(first, overwrite=True)
+    assert scan(first).cells.to_polars().equals(live.cells.to_polars())
+    exported = tmp_path / "exported.h5ad"
+    exported.write_bytes(b"old")
+    live.sink_h5ad(exported, overwrite=True)
+    assert scan(exported).cells.to_polars().height == live.cells.to_polars().height

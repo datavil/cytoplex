@@ -776,7 +776,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E118": _Entry(
         class_name="StoreInputError",
         message="cannot write a store to '{path}': {problem}",
-        hint="choose another path, remove the existing one first, or write with overwrite=True to replace an existing cytoplex store (it is replaced only after the new store is complete)",
+        hint="choose another path, remove the existing one first, or write with overwrite=True to replace an existing cytoplex store that is not an input (it is replaced only after the new store is complete)",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e118",
         fields=(
             _Field("path", "str"),
@@ -830,7 +830,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E123": _Entry(
         class_name="StoreInputError",
         message="cannot write '{path}': {problem}",
-        hint="choose another path, remove the existing one first, or pass overwrite=True to replace an existing file (it is replaced only after the new file is complete; a directory is never replaced)",
+        hint="choose another path, remove the existing one first, or pass overwrite=True to replace an existing file that is not an input (it is replaced only after the new file is complete; a directory is never replaced)",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e123",
         fields=(
             _Field("path", "str"),

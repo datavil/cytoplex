@@ -84,6 +84,8 @@ pub(crate) struct WrittenColumn {
 #[derive(Debug, Clone)]
 pub(crate) struct SinkSpec {
     pub(crate) target: Sink,
+    /// What the plan's data come from ([`Plan::inputs`]): never written over.
+    pub(crate) inputs: Vec<String>,
     /// The layers, in name order (the order of the stream's `output_layers`).
     pub(crate) layers: Vec<LayerSpec>,
     pub(crate) tiling: Tiling,
@@ -153,6 +155,7 @@ impl SinkSpec {
         genes.retain(|column| written(Member::column(Axis::Genes, column.name.clone())));
         Ok(Self {
             target: node.params().clone(),
+            inputs: plan.inputs().map(str::to_owned).collect(),
             tiling: schema.tiling,
             x_layer,
             cells,
@@ -407,7 +410,8 @@ impl Pipeline {
     /// # Errors
     /// - `CP-E215` if the plan's output is not a sink.
     /// - `CP-E118` (`sink_zarr`) or `CP-E123` (`sink_h5ad`) if the target exists and
-    ///   may not be replaced, or is the scanned store or lies inside it (checked before
+    ///   may not be replaced, or is (or lies inside) the scanned store or the one the
+    ///   chain started from, before a `collect()` or `aggregate()` (checked before
     ///   anything is read; a store target is checked again when it is created).
     /// - Any error of [`Pipeline::run_on`] or the stream (`CP-E503` when cancelled, at
     ///   any moment before the target is renamed into place).
@@ -447,7 +451,8 @@ impl Pipeline {
             });
         };
         let target = PathBuf::from(spec.target.path());
-        check_target(spec, &target, Path::new(&self.store), overwrite)?;
+        let inputs = spec.inputs.iter().map(String::as_str);
+        check_target(&spec.target, inputs.chain([self.store.as_str()]), overwrite)?;
         let destination = match &spec.target {
             Sink::Zarr { .. } => Destination::Store,
             Sink::H5ad { .. } => Destination::H5ad,
@@ -833,15 +838,28 @@ fn select_columns(
     DataFrame::new(table.height(), selected).map_err(|error| corrupt(store, &error.to_string()))
 }
 
+/// Fail if `plan` ends in a sink whose target may not be written, as [`Pipeline::sink`]
+/// does: for a plan whose `aggregate()` or replayed `collect()` runs before its pipeline
+/// is built, so that nothing has run when the target is refused.
+///
+/// # Errors
+/// `CP-E118` (`sink_zarr`) or `CP-E123` (`sink_h5ad`), as [`Pipeline::sink_on`].
+pub fn check_sink_target(plan: &Plan, overwrite: bool) -> Result<(), CytoplexError> {
+    match plan {
+        Plan::Sink(node) => check_target(node.params(), plan.inputs(), overwrite),
+        _ => Ok(()),
+    }
+}
+
 /// Fail before reading anything if the target may not be written: it exists and
-/// `overwrite` is off, or it is the scanned store or lies inside it.
-fn check_target(
-    spec: &SinkSpec,
-    target: &Path,
-    store: &Path,
+/// `overwrite` is off, or it is one of the plan's `inputs` or lies inside one.
+fn check_target<'a>(
+    sink: &Sink,
+    mut inputs: impl Iterator<Item = &'a str>,
     overwrite: bool,
 ) -> Result<(), CytoplexError> {
-    let exists = |problem: &str| match spec.target {
+    let target = Path::new(sink.path());
+    let exists = |problem: &str| match sink {
         Sink::Zarr { .. } => CytoplexError::StoreExists {
             path: target.display().to_string(),
             problem: problem.to_owned(),
@@ -863,11 +881,14 @@ fn check_target(
             None => break None,
         }
     };
-    if let (Some(resolved), Ok(store)) = (resolved, store.canonicalize())
-        && resolved.starts_with(&store)
-    {
+    let holds = |resolved: &Path, input: &str| {
+        Path::new(input)
+            .canonicalize()
+            .is_ok_and(|input| resolved.starts_with(input))
+    };
+    if resolved.is_some_and(|resolved| inputs.any(|input| holds(&resolved, input))) {
         return Err(exists(
-            "it is the store the plan reads, or lies inside it; write elsewhere",
+            "it is the store or file the plan reads, or lies inside it; write elsewhere",
         ));
     }
     if target.symlink_metadata().is_ok() && !overwrite {

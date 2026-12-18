@@ -122,6 +122,7 @@ pub use recipe::provenance_plan;
 pub use run_control::{Progress, RunControl};
 pub use scrublet::{Doublets, ScrubletBatch, ScrubletResult, scrublet};
 pub use scrublet_pass::ScrubletStatistics;
+pub use sink::check_sink_target;
 pub use statistics::{
     BatchStatistics, ClippedMoments, GeneMoments, GivenEmbedding, HighlyVariableGeneStatistics,
     HvgValues, NodeStatistics, ScaleStatistics, Statistics,

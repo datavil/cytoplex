@@ -2295,7 +2295,8 @@ impl Atlas {
     ///     The new store.
     /// overwrite : bool, default=False
     ///     Replace a cytoplex store already at ``path``, once the new one is complete.
-    ///     Anything else at ``path`` is never replaced, nor the store the plan reads.
+    ///     Anything else at ``path`` is never replaced, nor the store or file the plan
+    ///     reads, the one before a ``collect()`` or ``aggregate()`` included.
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, such as ``"4GB"``,
     ///     ``"512MiB"`` or a number of bytes: the process's peak resident memory while the
@@ -2320,7 +2321,8 @@ impl Atlas {
     /// ------
     /// StoreInputError
     ///     ``CP-E118``: ``path`` exists and ``overwrite`` is false, it is not a cytoplex
-    ///     store, or it is (or lies inside) the store the plan reads.
+    ///     store, or it is (or lies inside) the store or file the plan reads, the one
+    ///     before a ``collect()`` or ``aggregate()`` included.
     /// PlanError
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     ///     accepted. ``CP-E216``: the plan already ends in a sink.
@@ -2387,7 +2389,8 @@ impl Atlas {
     ///     The new file.
     /// overwrite : bool, default=False
     ///     Replace a file already at ``path``, once the new one is complete. A
-    ///     directory is never replaced.
+    ///     directory is never replaced, nor the store or file the plan reads, the one
+    ///     before a ``collect()`` or ``aggregate()`` included.
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, such as ``"4GB"``,
     ///     ``"512MiB"`` or a number of bytes: the process's peak resident memory while the
@@ -2411,7 +2414,9 @@ impl Atlas {
     /// Raises
     /// ------
     /// StoreInputError
-    ///     ``CP-E123``: ``path`` exists and ``overwrite`` is false, or is a directory.
+    ///     ``CP-E123``: ``path`` exists and ``overwrite`` is false, is a directory, or
+    ///     is (or lies inside) the store or file the plan reads, the one before a
+    ///     ``collect()`` or ``aggregate()`` included.
     ///     ``CP-E124``: a name ``.h5ad`` cannot hold.
     /// PlanError
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not

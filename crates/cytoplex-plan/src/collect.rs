@@ -103,4 +103,14 @@ impl Plan {
         }
         Ok(plan)
     }
+
+    /// The stores and `.h5ad` files this plan's data come from, which a sink may not write
+    /// over (issue #31): the one the whole chain started from, across every `collect()` and
+    /// `aggregate()`, and the temporary store of a live collected atlas.
+    pub fn inputs(&self) -> impl Iterator<Item = &str> {
+        std::iter::successors(self.staged_nodes().last(), |lowest| {
+            lowest.root().writer()?.staged_nodes().last()
+        })
+        .map(|lowest| lowest.root().source())
+    }
 }

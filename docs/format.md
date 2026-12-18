@@ -556,9 +556,11 @@ the steps after it, over a scan of the deleted temporary store.
 
 `Atlas.provenance()` (8.5) rebuilds `plan` into a plan; sinking it again with the same
 cytoplex version and `dependencies` writes the same store, `run` aside (§10.3). Its scan
-reads the store at the path the original plan's scan recorded. Writing the result over that
-store, which a sink allows after a `collect()` or an `aggregate()`, replaces the input, so a
-record made that way cannot be replayed to the same store.
+reads the store or `.h5ad` file at the path the original plan's scan recorded. A sink never
+writes over that input or inside it, with overwrite and after a `collect()` or an
+`aggregate()` too (`CP-E118`, for an `.h5ad` target `CP-E123`; issue 31), so a store never
+records itself as its input. cytoplex 0.1.0 allowed it after those two: such a record
+cannot be replayed to the same store.
 
 ## 10. Writing a store
 

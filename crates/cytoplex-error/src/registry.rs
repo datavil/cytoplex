@@ -1057,7 +1057,7 @@ impl CytoplexError {
                 String::from("build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique gene positions below n_genes in each row; a store writer also needs one block per layer, in layer order, over all genes of the store, with the layer's dtype and the same rows in every layer")
             }
             Self::StoreExists { .. } => {
-                String::from("choose another path, remove the existing one first, or write with overwrite=True to replace an existing cytoplex store (it is replaced only after the new store is complete)")
+                String::from("choose another path, remove the existing one first, or write with overwrite=True to replace an existing cytoplex store that is not an input (it is replaced only after the new store is complete)")
             }
             Self::TableLength { axis, .. } => {
                 format!("pass one {axis} table row per matrix {axis} entry, in matrix order")
@@ -1072,7 +1072,7 @@ impl CytoplexError {
                 String::from("the store breaks docs/format.md section 8; write the store again with cytoplex, or report a bug if cytoplex wrote it")
             }
             Self::OutputExists { .. } => {
-                String::from("choose another path, remove the existing one first, or pass overwrite=True to replace an existing file (it is replaced only after the new file is complete; a directory is never replaced)")
+                String::from("choose another path, remove the existing one first, or pass overwrite=True to replace an existing file that is not an input (it is replaced only after the new file is complete; a directory is never replaced)")
             }
             Self::UnsupportedExport { advice, .. } => {
                 format!("{advice}, then export again")

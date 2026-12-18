@@ -95,6 +95,11 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   collected, from the store: if the store was replaced since the scan, that raises
   `CP-E127`, and the store must still be there. Such a lazy frame cannot be serialized or
   pickled; `to_polars().lazy()` gives one that holds the data, as before. (#18)
+- After `collect()` or `aggregate()`, `sink_zarr` and `sink_h5ad` refuse to write over the
+  store or `.h5ad` file the chain started from, or inside that store, with `overwrite=True`
+  too (`CP-E118`, for `sink_h5ad` `CP-E123`), as they do without those steps. Before, the
+  original data was replaced. After `aggregate()`, a target that exists is now refused
+  before anything runs. (#31)
 - The store format page shows a column's lineage node as stores hold it: `"3"`, not `"n3"`.
   (#28)
 
