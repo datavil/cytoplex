@@ -1,4 +1,4 @@
-"""Static checks of the exported `Atlas` (issue 20), run by ``uv run pyright``.
+"""Static checks of the exported `Atlas` (issue 20) and `Atlas.pipe` (issue 23), run by ``uv run pyright``.
 
 Never executed. Code that takes a cytoplex atlas or another container annotates it with
 the public name and tells the two apart with ``isinstance``. Each line marked
@@ -22,6 +22,18 @@ def accepted(data: AnnData | Atlas) -> Atlas | None:
         return data.log1p()
     assert_type(data, AnnData)
     return None
+
+
+def annotate(atlas: Atlas, reference: str, *, n: int = 1) -> int:
+    return atlas.count_cells() + len(reference) + n
+
+
+def piped(atlas: Atlas) -> None:
+    assert_type(atlas.pipe(annotate, "pbmc", n=2), int)
+    assert_type(atlas.pipe(Atlas.log1p).log1p(), Atlas)
+    _ = atlas.pipe(annotate)  # pyright: ignore[reportCallIssue]
+    _ = atlas.pipe(annotate, 1)  # pyright: ignore[reportArgumentType]
+    _ = atlas.pipe(annotate, "pbmc", m=2)  # pyright: ignore[reportCallIssue]
 
 
 def rejected() -> None:

@@ -15,6 +15,7 @@ from typing import (
     Literal,
     NoReturn,
     NotRequired,
+    ParamSpec,
     Protocol,
     TypeAlias,
     TypedDict,
@@ -202,6 +203,8 @@ class _SupportsDLPack(Protocol):  # noqa: PYI046 (used by the generated Atlas.wi
 
 _D_co = TypeVar("_D_co", bound=ExprDtype, covariant=True)
 _D = TypeVar("_D", bound=ExprDtype)  # noqa: PYI018 (used by the generated Atlas.resolve)
+_P = ParamSpec("_P")  # noqa: PYI018 (used by the generated Atlas.pipe)
+_T = TypeVar("_T")  # noqa: PYI018 (used by the generated Atlas.pipe)
 
 @final
 class CellExpr(Generic[_D_co]):

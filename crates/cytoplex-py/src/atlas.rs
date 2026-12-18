@@ -2558,6 +2558,62 @@ impl Atlas {
         crate::to_anndata::to_anndata(py, &self.plan, var_names, memory_limit, threads, progress)
     }
 
+    /// Call ``function`` with this plan, so it fits inside a method chain.
+    ///
+    /// ``atlas.pipe(function, *args, **kwargs)`` is ``function(atlas, *args, **kwargs)``.
+    /// It adds no step to the plan: ``explain()`` and ``to_json()`` show only what the
+    /// function did.
+    ///
+    /// Parameters
+    /// ----------
+    /// function : callable
+    ///     Called with this ``Atlas`` first, then ``args`` and ``kwargs``.
+    /// *args : object
+    ///     Positional arguments passed on to ``function``.
+    /// **kwargs : object
+    ///     Keyword arguments passed on to ``function``.
+    ///
+    /// Returns
+    /// -------
+    /// object
+    ///     What ``function`` returns, the same object (often a new ``Atlas``). This plan is
+    ///     unchanged; nothing is read or copied, unless ``function`` does it.
+    ///
+    /// Raises
+    /// ------
+    /// ExpressionError
+    ///     ``CP-E205``: ``function`` cannot be called.
+    /// Exception
+    ///     Any exception ``function`` raises, unchanged.
+    ///
+    /// Examples
+    /// --------
+    /// >>> def normalize(atlas: Atlas, target_sum: float) -> Atlas:
+    /// ...     return atlas.normalize_total(target_sum).log1p()
+    /// >>> atlas = scan(store).with_default_layer("counts")
+    /// >>> piped = atlas.pipe(normalize, target_sum=1e4)
+    /// >>> piped.to_json() == normalize(atlas, target_sum=1e4).to_json()
+    /// True
+    #[pyo3(signature = (function, *args, **kwargs))]
+    #[gen_stub(override_return_type(type_repr = "_T", imports = ()))]
+    fn pipe<'py>(
+        slf: &Bound<'py, Self>,
+        #[gen_stub(override_type(type_repr = "collections.abc.Callable[typing.Concatenate[Atlas, _P], _T]", imports = ("collections.abc", "typing")))]
+        function: &Bound<'py, PyAny>,
+        #[gen_stub(override_type(type_repr = "_P.args", imports = ()))] args: &Bound<'py, PyTuple>,
+        #[gen_stub(override_type(type_repr = "_P.kwargs", imports = ()))] kwargs: Option<
+            &Bound<'py, PyDict>,
+        >,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = slf.py();
+        if !function.is_callable() {
+            let error = wrong_type("pipe", "a function that takes the atlas", function);
+            return Err(to_py_err(py, &error));
+        }
+        let arguments = std::iter::once(slf.as_any().clone()).chain(args.iter());
+        function.call(PyTuple::new(py, arguments.collect::<Vec<_>>())?, kwargs)
+    }
+
     /// The cell table: a read-only, lazy handle (nothing is read).
     ///
     /// Returns

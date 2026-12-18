@@ -14,6 +14,7 @@ from typing import (
     Literal,
     NoReturn,
     NotRequired,
+    ParamSpec,
     Protocol,
     TypeAlias,
     TypedDict,
@@ -1994,6 +1995,50 @@ class Atlas:
         >>> pca = atlas.pca(into="pca", n_components=1, seed=0)
         >>> list(pca.to_anndata().obsm)
         ['X_pca']
+        """
+    def pipe(
+        self,
+        function: collections.abc.Callable[typing.Concatenate[Atlas, _P], _T],
+        *args: _P.args,
+        **kwargs: _P.kwargs,
+    ) -> _T:
+        r"""
+        Call ``function`` with this plan, so it fits inside a method chain.
+
+        ``atlas.pipe(function, *args, **kwargs)`` is ``function(atlas, *args, **kwargs)``.
+        It adds no step to the plan: ``explain()`` and ``to_json()`` show only what the
+        function did.
+
+        Parameters
+        ----------
+        function : callable
+            Called with this ``Atlas`` first, then ``args`` and ``kwargs``.
+        *args : object
+            Positional arguments passed on to ``function``.
+        **kwargs : object
+            Keyword arguments passed on to ``function``.
+
+        Returns
+        -------
+        object
+            What ``function`` returns, the same object (often a new ``Atlas``). This plan is
+            unchanged; nothing is read or copied, unless ``function`` does it.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: ``function`` cannot be called.
+        Exception
+            Any exception ``function`` raises, unchanged.
+
+        Examples
+        --------
+        >>> def normalize(atlas: Atlas, target_sum: float) -> Atlas:
+        ...     return atlas.normalize_total(target_sum).log1p()
+        >>> atlas = scan(store).with_default_layer("counts")
+        >>> piped = atlas.pipe(normalize, target_sum=1e4)
+        >>> piped.to_json() == normalize(atlas, target_sum=1e4).to_json()
+        True
         """
     def layer(self, name: builtins.str, /) -> Matrix:
         r"""
@@ -4860,6 +4905,8 @@ class _SupportsDLPack(Protocol):
 
 _D_co = TypeVar("_D_co", bound=ExprDtype, covariant=True)
 _D = TypeVar("_D", bound=ExprDtype)
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
 
 @final
 class CellExpr(Generic[_D_co]):

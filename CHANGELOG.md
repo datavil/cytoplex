@@ -16,6 +16,9 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
 ### Added
 
+- `Atlas.pipe(function, *args, **kwargs)` calls `function(atlas, *args, **kwargs)` and returns
+  its result, so a function from another package fits in a method chain. It adds no step to
+  the plan. (#23)
 - `cytoplex.Atlas`, the type `cytoplex.scan` returns, for annotations
   (`data: AnnData | Atlas`) and `isinstance`. It still cannot be constructed directly.
 - `cytoplex.scan` takes an `.h5ad` file and reads it in place, without a conversion, with

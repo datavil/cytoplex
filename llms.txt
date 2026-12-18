@@ -856,6 +856,23 @@ Run the plan and return its output as an ``anndata.AnnData``, for scanpy and for
 ['X_pca']
 ```
 
+### Atlas.pipe
+
+```python
+Atlas.pipe(function: Callable[Concatenate[Atlas, _P], _T], *args: _P.args, **kwargs: _P.kwargs) -> _T
+```
+
+Call ``function`` with this plan, so it fits inside a method chain.
+
+```python
+>>> def normalize(atlas: Atlas, target_sum: float) -> Atlas:
+...     return atlas.normalize_total(target_sum).log1p()
+>>> atlas = scan(store).with_default_layer("counts")
+>>> piped = atlas.pipe(normalize, target_sum=1e4)
+>>> piped.to_json() == normalize(atlas, target_sum=1e4).to_json()
+True
+```
+
 ### Atlas.layer
 
 ```python

@@ -151,6 +151,8 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "metadata",
         # Provenance (task 8.5).
         "provenance",
+        # Functions of other packages in a chain (issue 23).
+        "pipe",
         # Inspection (task 8.3).
         "schema",
         "peek",
