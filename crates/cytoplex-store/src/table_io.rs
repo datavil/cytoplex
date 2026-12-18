@@ -3,7 +3,7 @@
 //! Does: [`write_table`] checks a table, turns every non-ID `String` column into an
 //! `Enum` and writes `cells.parquet` or `genes.parquet` with the settings of §5.7;
 //! [`read_table`] reads one back and checks it, [`read_table_columns`] only some of its
-//! columns; [`read_ids`] and [`read_symbols`] read
+//! columns, [`read_table_layout`] only its schema; [`read_ids`] and [`read_symbols`] read
 //! only the ID column or the gene `symbol` column (metadata for plan build, tasks 3.5
 //! and 3.9).
 //! Does not: check the row count against the matrix, write `schema.json` or write
@@ -131,10 +131,21 @@ fn table_reader(file: File) -> ParquetReader<File> {
 /// - `CP-E110` if the file cannot be opened or is not Parquet.
 /// - `CP-E113` if the table breaks format.md §5.2, §5.3, §5.4 or §5.6.
 pub fn read_table(store: &Path, axis: TableAxis) -> Result<DataFrame, CytoplexError> {
+    read_checked(store, axis, None)
+}
+
+/// The rows `slice` (offset and length; all of them for `None`) of the `axis` table,
+/// checked by [`check_table`].
+fn read_checked(
+    store: &Path,
+    axis: TableAxis,
+    slice: Option<(usize, usize)>,
+) -> Result<DataFrame, CytoplexError> {
     let path = store.join(axis.file_name());
     let path_text = path.display().to_string();
     let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
     let frame = table_reader(file)
+        .with_slice(slice)
         .finish()
         .map_err(|error| store_io("read table", &path_text, error))?;
     check_table(axis, &frame, PlainStrings::Forbidden).map_err(|error| {
@@ -311,6 +322,20 @@ pub fn read_table_columns(
         }
     }
     Ok(frame)
+}
+
+/// The `axis` table of the store at `store` without its rows: the column names and
+/// dtypes, an `Enum`'s categories included, from the file's footer alone (issue 18: a
+/// lazy table gives its schema before it reads a column).
+///
+/// Returns a new frame of 0 rows the caller owns, the columns as [`read_table`] gives
+/// them. The values are not checked.
+///
+/// # Errors
+/// - `CP-E110` if the file cannot be opened or is not Parquet.
+/// - `CP-E113` if a column's name, place or dtype breaks format.md §5.2 or §5.3.
+pub fn read_table_layout(store: &Path, axis: TableAxis) -> Result<DataFrame, CytoplexError> {
+    read_checked(store, axis, Some((0, 0)))
 }
 
 /// The message of `error` without its code, as the problem of a `CP-E113`.

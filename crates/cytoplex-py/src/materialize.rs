@@ -33,9 +33,17 @@ pub struct Materialized {
     pub source: AtlasSource,
     /// The temporary store this terminal wrote, deleted on drop (`None` for a bare
     /// scan).
-    _scratch: Option<tempfile::TempDir>,
+    scratch: Option<tempfile::TempDir>,
     /// The `collect()` store a bare scan reads, kept alive while it is read.
     _collected: Option<Arc<tempfile::TempDir>>,
+}
+
+impl Materialized {
+    /// Whether this is a store a bare scan reads in place: not a temporary store this
+    /// terminal wrote, nor an `.h5ad` file.
+    pub fn is_scanned_store(&self) -> bool {
+        self.scratch.is_none() && self.source.h5ad().is_none()
+    }
 }
 
 /// The store `plan` scans, if the plan is a bare scan: a `SCAN` under nothing but
@@ -194,7 +202,7 @@ pub fn materialize(
             .map_err(|error| to_py_err(py, &error))?;
         return Ok(Materialized {
             source,
-            _scratch: None,
+            scratch: None,
             _collected: collected.cloned(),
         });
     }
@@ -223,7 +231,7 @@ pub fn materialize(
     )?;
     Ok(Materialized {
         source: AtlasSource::new(store, None),
-        _scratch: Some(folder),
+        scratch: Some(folder),
         _collected: None,
     })
 }

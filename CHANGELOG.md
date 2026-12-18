@@ -89,6 +89,12 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   `explain()` shows. Before, the steps after the aggregate ignored an `on()` before it and
   ran on the CPU, and the steps before it ignored one after it. A plan that asks for a GPU
   this way now runs on it, or raises `CP-E504` where there is none. (#27)
+- `cells.lazy()` and `genes.lazy()` of a scanned store or a collected `Atlas` read only the
+  columns the query on the lazy frame uses, so a text column with a value per cell no longer
+  slows down a `.select(...)` without it. The columns are now read when the lazy frame is
+  collected, from the store: if the store was replaced since the scan, that raises
+  `CP-E127`, and the store must still be there. Such a lazy frame cannot be serialized or
+  pickled; `to_polars().lazy()` gives one that holds the data, as before. (#18)
 - The store format page shows a column's lineage node as stores hold it: `"3"`, not `"n3"`.
   (#28)
 

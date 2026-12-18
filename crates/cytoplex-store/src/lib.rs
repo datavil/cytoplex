@@ -100,7 +100,8 @@ pub use store_writer::{LayerSpec, StoreWriter};
 pub use table_axis::TableAxis;
 pub use table_columns::{ColumnDtype, ColumnSchema, table_columns};
 pub use table_io::{
-    read_ids, read_symbols, read_table, read_table_column, read_table_columns, write_table,
+    read_ids, read_symbols, read_table, read_table_column, read_table_columns, read_table_layout,
+    write_table,
 };
 pub use tile_reader::{BlockBuffers, CellBlocks, LayerReader, SelectedBlock};
 pub use tiling::{DEFAULT_CELL_BLOCK_SIZE, DEFAULT_GENE_BLOCK_SIZE, TileGrid, Tiling};

@@ -16,6 +16,7 @@ pub mod expr;
 pub mod feature_access;
 pub mod handles;
 pub mod handoff;
+pub mod lazy_table;
 pub mod materialize;
 pub mod plan_validate;
 pub mod qc;

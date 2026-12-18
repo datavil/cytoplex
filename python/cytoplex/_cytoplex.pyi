@@ -3758,9 +3758,13 @@ class Table:
         r"""
         Run the plan and return the table as a Polars ``LazyFrame``.
 
-        Runs the plan now, as ``to_polars`` (the table's schema, such as the
-        categories of an ``Enum`` column, is known only then), and returns a lazy
-        query over the result, to go on with in Polars.
+        For the table of a plain ``scan`` of a store, or of a ``collect()``ed ``Atlas``,
+        nothing but the table's schema is read now: each ``collect`` of the lazy frame
+        reads the columns its query uses from the store, and only those, so the store must
+        still be there, and the lazy frame cannot be pickled or serialized. Any other plan
+        (or a scanned ``.h5ad`` file) runs now, as ``to_polars`` (its schema, such as the
+        categories of an ``Enum`` column, is known only then), and the lazy query is over
+        the result.
 
         Parameters
         ----------
@@ -3778,11 +3782,14 @@ class Table:
         Returns
         -------
         polars.LazyFrame
-            A new lazy frame over a copy the caller owns (R2), handed over as
-            ``to_polars``'s.
+            A new lazy frame; what it collects is a copy the caller owns (R2), handed
+            over as ``to_polars``'s.
 
         Raises
         ------
+        CorruptStoreError
+            ``CP-E127``: the store was replaced since the scan. Also raised when the lazy
+            frame is collected.
         PlanError
             ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
             accepted.

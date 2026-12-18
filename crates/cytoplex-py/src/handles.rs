@@ -29,6 +29,7 @@ use pyo3_stub_gen::derive::*;
 
 use crate::errors::to_py_err;
 use crate::handoff;
+use crate::lazy_table;
 use crate::materialize::{Materialized, materialize};
 
 /// The temporary store of a `collect()`ed `Atlas`, shared by the handles taken from it.
@@ -239,15 +240,16 @@ impl PyTable {
         Self { handle, collected }
     }
 
-    /// Run the plan and read the table as a new Python Polars frame (task 7.3).
-    fn frame<'py>(
+    /// The store holding this table, for the terminal `method`: the plan is run into a
+    /// temporary store, unless it is a bare scan (task 7.3).
+    fn store(
         &self,
-        py: Python<'py>,
+        py: Python<'_>,
         method: &str,
         memory_limit: Option<&Bound<'_, PyAny>>,
         threads: Option<&Bound<'_, PyAny>>,
         progress: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    ) -> PyResult<Materialized> {
         // Every column of the table (the ID column always comes along).
         let reads = cytoplex_plan::all_members(self.handle.plan().schema())
             .into_iter()
@@ -256,7 +258,7 @@ impl PyTable {
                 Axis::Genes => matches!(member, Member::GeneColumn(_)),
             })
             .collect();
-        let store = run(
+        run(
             py,
             method,
             self.handle.plan(),
@@ -266,15 +268,23 @@ impl PyTable {
             threads,
             progress,
             &Returned::Table(self.handle.axis()),
-        )?;
-        let axis = match self.handle.axis() {
-            Axis::Cells => TableAxis::Cells,
-            Axis::Genes => TableAxis::Genes,
-        };
+        )
+    }
+
+    /// The whole table of `store` as a new Python Polars frame.
+    fn frame<'py>(&self, py: Python<'py>, store: &Materialized) -> PyResult<Bound<'py, PyAny>> {
+        let axis = self.table_axis();
         let frame = py
             .detach(|| store.source.table(axis))
             .map_err(|error| to_py_err(py, &error))?;
         handoff::to_polars(py, frame)
+    }
+
+    fn table_axis(&self) -> TableAxis {
+        match self.handle.axis() {
+            Axis::Cells => TableAxis::Cells,
+            Axis::Genes => TableAxis::Genes,
+        }
     }
 }
 
@@ -387,14 +397,19 @@ impl PyTable {
         threads: Option<&Bound<'_, PyAny>>,
         progress: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        self.frame(py, "Table.to_polars", memory_limit, threads, progress)
+        let store = self.store(py, "Table.to_polars", memory_limit, threads, progress)?;
+        self.frame(py, &store)
     }
 
     /// Run the plan and return the table as a Polars ``LazyFrame``.
     ///
-    /// Runs the plan now, as ``to_polars`` (the table's schema, such as the
-    /// categories of an ``Enum`` column, is known only then), and returns a lazy
-    /// query over the result, to go on with in Polars.
+    /// For the table of a plain ``scan`` of a store, or of a ``collect()``ed ``Atlas``,
+    /// nothing but the table's schema is read now: each ``collect`` of the lazy frame
+    /// reads the columns its query uses from the store, and only those, so the store must
+    /// still be there, and the lazy frame cannot be pickled or serialized. Any other plan
+    /// (or a scanned ``.h5ad`` file) runs now, as ``to_polars`` (its schema, such as the
+    /// categories of an ``Enum`` column, is known only then), and the lazy query is over
+    /// the result.
     ///
     /// Parameters
     /// ----------
@@ -412,11 +427,14 @@ impl PyTable {
     /// Returns
     /// -------
     /// polars.LazyFrame
-    ///     A new lazy frame over a copy the caller owns (R2), handed over as
-    ///     ``to_polars``'s.
+    ///     A new lazy frame; what it collects is a copy the caller owns (R2), handed
+    ///     over as ``to_polars``'s.
     ///
     /// Raises
     /// ------
+    /// CorruptStoreError
+    ///     ``CP-E127``: the store was replaced since the scan. Also raised when the lazy
+    ///     frame is collected.
     /// PlanError
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     ///     accepted.
@@ -438,8 +456,12 @@ impl PyTable {
         threads: Option<&Bound<'_, PyAny>>,
         progress: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        self.frame(py, "Table.lazy", memory_limit, threads, progress)?
-            .call_method0("lazy")
+        let store = self.store(py, "Table.lazy", memory_limit, threads, progress)?;
+        if store.is_scanned_store() {
+            let plan = Arc::clone(self.handle.plan());
+            return lazy_table::lazy_frame(py, store, plan, self.table_axis());
+        }
+        self.frame(py, &store)?.call_method0("lazy")
     }
 
     /// One line, from metadata only.

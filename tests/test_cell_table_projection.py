@@ -5,6 +5,9 @@ columns they use, never the whole table: one text column with a value per cell w
 otherwise dominate them. Checked without a clock: a copy of a store has the pages of two
 columns destroyed, so decoding either one fails. A read that does not use them gives what
 the intact store gives; the outputs that hold every column still fail.
+
+``cells.lazy()`` and ``genes.lazy()`` of a stored table read only the columns the query
+on the lazy frame uses, when it is collected.
 """
 
 # pandas, anndata and pyarrow ship without complete type information; strict pyright
@@ -12,6 +15,7 @@ the intact store gives; the outputs that hold every column still fail.
 # pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
 # pyright: reportUnknownVariableType=false, reportUnknownArgumentType=false
 
+import gc
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -151,3 +155,117 @@ def test_outputs_of_every_column_still_read_them(
         with pytest.raises(CytoplexError) as caught:
             read()
         assert caught.value.code == "CP-E110"
+
+
+# Queries on the lazy table that use neither column of UNREAD.
+QUERIES: dict[str, Callable[[pl.LazyFrame], pl.LazyFrame]] = {
+    "one column": lambda lazy: lazy.select("group"),
+    "another order": lambda lazy: lazy.select("score", "cell_id"),
+    "filter": lambda lazy: lazy.filter(pl.col("group") == "b").select("score"),
+    "filter and head": lambda lazy: (
+        lazy.filter(pl.col("score") > 0).select("cell_id").head(3)
+    ),
+    "slice": lambda lazy: lazy.select("cell_id", "group").slice(5, 7),
+    "group_by": lambda lazy: (
+        lazy.group_by("group").agg(pl.col("score").sum()).sort("group")
+    ),
+    "drop": lambda lazy: lazy.drop(UNREAD),
+    "self join": lambda lazy: lazy.select("cell_id", "group").join(
+        lazy.select("cell_id", "score"), on="cell_id", maintain_order="left"
+    ),
+}
+
+
+@pytest.mark.parametrize("name", QUERIES)
+def test_lazy_table_reads_the_columns_of_the_query(
+    atlases: tuple[_cytoplex.Atlas, _cytoplex.Atlas], name: str
+) -> None:
+    intact, broken = atlases
+    expected = QUERIES[name](intact.cells.to_polars().lazy()).collect()
+    assert expected.height > 0
+    assert_frame_equal(QUERIES[name](intact.cells.lazy()).collect(), expected)
+    assert_frame_equal(QUERIES[name](broken.cells.lazy()).collect(), expected)
+
+
+def test_lazy_table_is_the_whole_table(
+    atlases: tuple[_cytoplex.Atlas, _cytoplex.Atlas],
+) -> None:
+    intact, broken = atlases
+    for table in (intact.cells, intact.genes):
+        frame = table.to_polars()
+        # The dtypes, with the categories of an Enum column, need no rows.
+        assert table.lazy().collect_schema() == frame.schema
+        assert_frame_equal(table.lazy().collect(), frame)
+        assert table.lazy().select(pl.len()).collect().item() == frame.height
+    assert broken.cells.lazy().collect_schema() == intact.cells.to_polars().schema
+    for query in (broken.cells.lazy(), broken.cells.lazy().select("joinid")):
+        with pytest.raises(CytoplexError) as caught:
+            query.collect()
+        assert caught.value.code == "CP-E110"
+
+
+def test_lazy_genes_read_the_columns_of_the_query(tmp_path: Path) -> None:
+    store, broken = tmp_path / "intact.cpx", tmp_path / "broken.cpx"
+    _write_store(store, ["a", "b"], [1.0, 2.0])
+    shutil.copytree(store, broken)
+    _break_columns(broken / "genes.parquet", ("note",))
+    lazy = cytoplex.scan(broken).genes.lazy()
+    assert_frame_equal(
+        lazy.select("gene_id").collect(),
+        cytoplex.scan(store).genes.to_polars().select("gene_id"),
+    )
+
+
+def test_lazy_table_of_a_collected_atlas_keeps_its_store(
+    atlases: tuple[_cytoplex.Atlas, _cytoplex.Atlas],
+) -> None:
+    intact, _ = atlases
+    kept = intact.filter(cell_column("group") == "a")
+    # The collected Atlas is gone when the query runs.
+    lazy = kept.collect().cells.lazy()
+    gc.collect()
+    assert_frame_equal(lazy.collect(), kept.cells.to_polars())
+
+
+def _write_store(path: Path, groups: list[str], scores: list[float]) -> None:
+    cells = pd.DataFrame(
+        {"group": pd.Categorical(groups), "score": scores},
+        index=[f"c{i}" for i in range(len(groups))],
+    )
+    counts = csr_matrix(np.ones((len(groups), 2), dtype=np.float32))
+    genes = pd.DataFrame({"note": ["n0", "n1"]}, index=["g0", "g1"])
+    h5ad = path.with_suffix(".h5ad")
+    anndata.AnnData(counts, obs=cells, var=genes).write_h5ad(h5ad)
+    cytoplex.convert(h5ad, path, overwrite=True)
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [
+        pytest.param(["a", "b", "a"], id="another schema"),
+        # The same schema.json: only the categories in the table differ.
+        pytest.param(["a", "z"], id="other categories"),
+    ],
+)
+def test_lazy_table_of_a_replaced_store_is_refused(
+    tmp_path: Path, groups: list[str]
+) -> None:
+    path = tmp_path / "a.cpx"
+    _write_store(path, ["a", "b"], [1.0, 2.0])
+    lazy = cytoplex.scan(path).cells.lazy()
+    _write_store(path, groups, [1.0] * len(groups))
+    with pytest.raises(CytoplexError) as caught:
+        lazy.select("group").collect()
+    assert caught.value.code == "CP-E127"
+
+
+def test_lazy_table_checks_its_arguments_when_called(
+    atlases: tuple[_cytoplex.Atlas, _cytoplex.Atlas],
+) -> None:
+    intact, _ = atlases
+    with pytest.raises(CytoplexError) as caught:
+        intact.cells.lazy(memory_limit=1)
+    assert caught.value.code == "CP-E401"
+    with pytest.raises(CytoplexError) as caught:
+        intact.cells.lazy(threads=0)
+    assert caught.value.code == "CP-E215"

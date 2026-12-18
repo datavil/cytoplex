@@ -6,7 +6,8 @@
 use std::path::Path;
 
 use cytoplex_store::{
-    TableAxis, Tiling, read_table, read_table_column, read_table_columns, write_table,
+    TableAxis, Tiling, read_table, read_table_column, read_table_columns, read_table_layout,
+    write_table,
 };
 use polars::prelude::{DataFrame, DataType, IntoColumn, NamedFrom, ParquetWriter, Series};
 
@@ -108,4 +109,26 @@ fn only_the_columns_read_are_checked() {
         assert_eq!(error.code(), "CP-E113", "{names:?}");
         assert!(error.to_string().contains(problem), "{error}");
     }
+}
+
+#[test]
+fn the_layout_is_the_table_without_its_rows() {
+    let store = tempfile::tempdir().unwrap();
+    assert_eq!(
+        read_table_layout(store.path(), TableAxis::Cells)
+            .unwrap_err()
+            .code(),
+        "CP-E110"
+    );
+    write_table(store.path(), TableAxis::Cells, &cells(), TILING).unwrap();
+    let layout = read_table_layout(store.path(), TableAxis::Cells).unwrap();
+    let whole = read_table(store.path(), TableAxis::Cells).unwrap();
+    assert_eq!(layout.height(), 0);
+    // Enum dtypes are equal only with the same categories.
+    assert_eq!(layout.schema(), whole.schema());
+
+    // A plain String column breaks the format whatever its rows hold.
+    write_foreign(store.path(), cells());
+    let error = read_table_layout(store.path(), TableAxis::Cells).unwrap_err();
+    assert_eq!(error.code(), "CP-E113");
 }
