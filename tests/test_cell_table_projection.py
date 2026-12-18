@@ -269,3 +269,27 @@ def test_lazy_table_checks_its_arguments_when_called(
     with pytest.raises(CytoplexError) as caught:
         intact.cells.lazy(threads=0)
     assert caught.value.code == "CP-E215"
+
+
+LAZY_QUERIES: dict[str, Callable[[pl.LazyFrame], pl.LazyFrame]] = {
+    "head, filter": lambda table: table.head(20).filter(pl.col("group") == "b"),
+    "filter, head": lambda table: table.filter(pl.col("group") == "b").head(20),
+    "slice, filter": lambda table: table.slice(5, 20).filter(pl.col("score") > 0),
+    "head, filter, select": lambda table: (
+        table.head(20).filter(pl.col("group") == "b").select("score")
+    ),
+    "filter, tail": lambda table: table.filter(pl.col("score") > 0).tail(3),
+}
+
+
+@pytest.mark.parametrize("query", LAZY_QUERIES)
+def test_a_lazy_query_gives_the_rows_of_the_same_query_on_the_table(
+    atlases: tuple[_cytoplex.Atlas, _cytoplex.Atlas], query: str
+) -> None:
+    # Polars pushes the first rows and the filter to the source in one call: the rows are
+    # counted before the filter.
+    cells = atlases[0].cells
+    run = LAZY_QUERIES[query]
+    assert_frame_equal(
+        run(cells.lazy()).collect(), run(cells.to_polars().lazy()).collect()
+    )

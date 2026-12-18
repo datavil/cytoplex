@@ -20,8 +20,8 @@ use crate::handoff;
 use crate::materialize::Materialized;
 
 /// The arguments Polars calls an IO source with: the columns to read (`None` for all),
-/// the filter and the number of rows to keep (`None` for neither), and a batch size (a
-/// hint, not used).
+/// the filter and the number of first rows to read, before it applies (`None` for neither),
+/// and a batch size (a hint, not used).
 type SourceArguments<'py> = (
     Option<Vec<String>>,
     Option<Bound<'py, PyAny>>,
@@ -62,11 +62,12 @@ pub fn lazy_frame(
             if let Some(names) = names {
                 frame = frame.call_method1("select", (names,))?;
             }
-            if let Some(predicate) = predicate {
-                frame = frame.call_method1("filter", (predicate,))?;
-            }
+            // `n_rows` counts the rows read, before the filter: `.head(n).filter(...)`.
             if let Some(n_rows) = n_rows {
                 frame = frame.call_method1("head", (n_rows,))?;
+            }
+            if let Some(predicate) = predicate {
+                frame = frame.call_method1("filter", (predicate,))?;
             }
             Ok(PyList::new(py, [frame])?.try_iter()?.unbind())
         },
