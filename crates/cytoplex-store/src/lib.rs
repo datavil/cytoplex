@@ -71,6 +71,7 @@ mod zarr_arrays;
 
 pub use aligned_buffer::{AlignedBuffer, BUFFER_ALIGNMENT};
 pub use atlas_source::AtlasSource;
+pub use atomic_dir::check_target;
 pub use cell_block::{CellBlock, CellBlockParts, CellData, CellValues, DenseValues};
 pub use commit_check::CommitCheck;
 pub use concat::{ConcatOptions, concat};

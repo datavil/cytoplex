@@ -210,7 +210,10 @@ impl Drop for AtomicDir {
 }
 
 /// `CP-E118` unless `target` is absent, or it is a cytoplex store and `overwrite` is set.
-fn check_target(target: &Path, overwrite: bool) -> Result<(), CytoplexError> {
+///
+/// # Errors
+/// `CP-E118`, as every store writer raises it for `target`.
+pub fn check_target(target: &Path, overwrite: bool) -> Result<(), CytoplexError> {
     if target.symlink_metadata().is_err() {
         return Ok(());
     }

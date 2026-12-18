@@ -44,7 +44,12 @@ def _script(name: str) -> ModuleType:
 # The migration table.
 
 # What a bare name in a cytoplex cell stands for.
-NAMES: dict[str, object] = {"cp": cytoplex, "qc": cytoplex.qc, "atlas": _cytoplex.Atlas}
+NAMES: dict[str, object] = {
+    "cp": cytoplex,
+    "qc": cytoplex.qc,
+    "atlas": _cytoplex.Atlas,
+    "adata": None,
+}
 # The public classes of the extension, by name: what a call may return.
 CLASSES: dict[str, type] = {
     name: value

@@ -25,14 +25,25 @@ pub fn convert(
     on_duplicate_ids: &str,
     overwrite: bool,
 ) -> PyResult<()> {
+    let options = options(py, layer, on_duplicate_ids, overwrite)?;
+    py.detach(|| cytoplex_store::convert(&source, &target, &options))
+        .map_err(|error| to_py_err(py, &error))
+}
+
+/// The importer's options for the Python arguments (`CP-E104` for a bad
+/// `on_duplicate_ids`), shared with `from_anndata`.
+pub(crate) fn options(
+    py: Python<'_>,
+    layer: String,
+    on_duplicate_ids: &str,
+    overwrite: bool,
+) -> PyResult<ConvertOptions> {
     let on_duplicate_ids =
         OnDuplicateIds::parse(on_duplicate_ids).map_err(|error| to_py_err(py, &error))?;
-    let options = ConvertOptions {
+    Ok(ConvertOptions {
         layer,
         on_duplicate_ids,
         overwrite,
         ..ConvertOptions::default()
-    };
-    py.detach(|| cytoplex_store::convert(&source, &target, &options))
-        .map_err(|error| to_py_err(py, &error))
+    })
 }

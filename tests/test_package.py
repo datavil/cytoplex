@@ -66,6 +66,7 @@ EXPECTED_ALL = [
     "concat",
     "convert",
     "feature",
+    "from_anndata",  # issue 24
     "from_json",
     "gene_col",  # alias of gene_column (7.11)
     "gene_column",

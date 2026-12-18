@@ -166,6 +166,30 @@ Traceback (most recent call last):
 cytoplex.errors.ResolutionError: CP-E208: invalid feature name 'log1p:'...
 ```
 
+### from_anndata
+
+```python
+from_anndata(adata: anndata.AnnData, target: str | os.PathLike[str], *, layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', overwrite: bool = False) -> Atlas
+```
+
+Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
+
+```python
+>>> import tempfile
+>>> from pathlib import Path
+>>> import anndata, numpy, pandas
+>>> adata = anndata.AnnData(
+...     numpy.array([[5, 0, 1], [0, 7, 0]]),
+...     obs=pandas.DataFrame(index=["AAAC-1", "AAAG-1"]),
+...     var=pandas.DataFrame(index=["CD3E", "CD4", "MS4A1"]),
+... )
+>>> atlas = from_anndata(adata, Path(tempfile.mkdtemp()) / "pbmc.cpx")
+>>> print(atlas)
+SCAN "..." (2 cells x 3 genes)
+>>> atlas.pull("counts:CD4").to_list()
+[0, 7]
+```
+
 ### from_json
 
 ```python

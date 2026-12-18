@@ -45,17 +45,7 @@ pub fn to_anndata<'py>(
     let obsm_keys = obsm_keys(plan).map_err(|error| to_py_err(py, &error))?;
     // Fail before running when anndata is missing (it is not a cytoplex dependency).
     py.import("anndata")?;
-    let folder = tempfile::Builder::new()
-        .prefix("cytoplex-anndata-")
-        .tempdir()
-        .map_err(|error| {
-            let error = CytoplexError::StoreIo {
-                operation: "create a temporary folder for to_anndata()".to_owned(),
-                path: std::env::temp_dir().display().to_string(),
-                detail: error.to_string(),
-            };
-            to_py_err(py, &error)
-        })?;
+    let folder = temporary_folder(py, "to_anndata")?;
     let target = folder.path().join("atlas.h5ad");
     crate::materialize::sink_returning(
         py,
@@ -73,6 +63,22 @@ pub fn to_anndata<'py>(
     // anndata reads the whole file into memory; the folder is deleted on return.
     py.import("cytoplex._anndata")?
         .call_method1("read", (target.display().to_string(), obsm_keys, var_names))
+}
+
+/// A new temporary folder for `function`'s `.h5ad`, deleted when dropped. `CP-E110` if it
+/// cannot be created.
+pub(crate) fn temporary_folder(py: Python<'_>, function: &str) -> PyResult<tempfile::TempDir> {
+    tempfile::Builder::new()
+        .prefix("cytoplex-anndata-")
+        .tempdir()
+        .map_err(|error| {
+            let error = CytoplexError::StoreIo {
+                operation: format!("create a temporary folder for {function}()"),
+                path: std::env::temp_dir().display().to_string(),
+                detail: error.to_string(),
+            };
+            to_py_err(py, &error)
+        })
 }
 
 /// `CP-E215` unless `column` is a `String` or `Enum` column of the plan's gene table.

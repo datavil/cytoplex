@@ -3,7 +3,8 @@
 The top level holds what task 7.1 lists (``scan``, ``convert``, ``from_json``, the
 expression constructors and the exception classes), ``concat`` (2.9) and the plan
 JSON checks of task 8.4 (``validate_plan``, ``plan_json_schema``), the short aliases
-``cell_col`` and ``gene_col`` of ``cell_column`` and ``gene_column`` (7.11), and
+``cell_col`` and ``gene_col`` of ``cell_column`` and ``gene_column`` (7.11),
+``from_anndata``, ``convert`` for an ``AnnData`` in memory (issue 24), and
 ``Atlas``, the type ``scan`` returns, for annotations and ``isinstance``: it cannot be
 constructed directly (issue 20). Everything else lives in a namespace:
 ``cytoplex.qc`` (QC metric expressions), ``cytoplex.errors`` (the exception classes again),
@@ -23,6 +24,7 @@ from cytoplex._cytoplex import (
     cell_embedding,
     cell_profile,
     feature,
+    from_anndata,
     from_json,
     gene_col,
     gene_column,
@@ -87,6 +89,7 @@ __all__ = [
     "concat",
     "convert",
     "feature",
+    "from_anndata",
     "from_json",
     "gene_col",
     "gene_column",

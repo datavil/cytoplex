@@ -1,0 +1,148 @@
+//! `cytoplex.from_anndata` (issue 24): an `anndata.AnnData` in memory, written to a new
+//! store.
+//!
+//! Does: check the arguments, have `cytoplex._anndata.write` write the object to a temporary
+//! `.h5ad`, import that with [`cytoplex_store::convert`] and scan the store.
+//! Does not: read the object's arrays itself (the store is written from the file), or keep
+//! the file: its folder is deleted on return, on an error and on Ctrl-C.
+
+use std::path::PathBuf;
+
+use cytoplex_error::CytoplexError;
+use cytoplex_store::{ConvertOptions, check_target};
+use pyo3::exceptions::PyOSError;
+use pyo3::prelude::*;
+use pyo3_stub_gen::derive::*;
+
+use crate::atlas::{Atlas, scan_store, wrong_type};
+use crate::errors::to_py_err;
+use crate::to_anndata::temporary_folder;
+
+/// What the store records as the path of its source: the temporary file is gone.
+const RECORDED_PATH: &str = "<AnnData>";
+
+/// Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
+///
+/// The store holds what ``adata.write_h5ad(path)`` followed by ``convert(path, target)``
+/// gives: ``X``, ``layers``, ``obs`` and ``var``. The other members (``obsm``, ``varm``,
+/// ``obsp``, ``varp``, ``uns``, ``raw``) are not imported, as by ``convert``; add an
+/// embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
+/// it in place.
+///
+/// Parameters
+/// ----------
+/// adata : anndata.AnnData
+///     The object to import. It is not changed.
+/// target : str or os.PathLike[str]
+///     Path of the new store (a directory). Required: an atlas always reads from a store
+///     on disk.
+/// layer : str, default="counts"
+///     Layer name of ``X``. The object's ``layers`` keep their own names.
+/// on_duplicate_ids : {"error", "suffix"}, default="error"
+///     Repeated cell or gene IDs (``obs_names``, ``var_names``): ``"error"`` refuses the
+///     object; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
+///     ``AnnData.obs_names_make_unique`` does.
+/// overwrite : bool, default=False
+///     Replace an existing cytoplex store at ``target`` once the new one is complete.
+///     Anything other than a cytoplex store is never replaced.
+///
+/// Returns
+/// -------
+/// Atlas
+///     ``scan(target)``: a new plan on the store. The values were copied to disk, so later
+///     changes to ``adata`` do not reach it.
+///
+/// Raises
+/// ------
+/// ExpressionError
+///     ``CP-E205``: ``adata`` is not an ``AnnData`` (a path goes to ``convert``).
+/// DuplicateIdError
+///     ``CP-E101``: repeated IDs with ``on_duplicate_ids="error"``.
+/// InputFileError
+///     ``CP-E120``: an encoding or dtype that cannot be imported; ``CP-E121``: invalid
+///     values, such as a negative count in an integer matrix.
+/// StoreInputError
+///     ``CP-E102``/``CP-E103`` for a bad layer name (an object that already has a
+///     ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
+///     bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns,
+///     ``CP-E118`` if ``target`` exists and may not be replaced (checked first).
+/// StoreIOError
+///     ``CP-E110``: the temporary file or the store cannot be written.
+/// ModuleNotFoundError
+///     anndata is not installed (``pip install "cytoplex[plot]"``).
+/// Exception
+///     What ``AnnData.write_h5ad`` raises for an object it cannot write, such as a column
+///     of mixed types, unchanged.
+///
+/// Notes
+/// -----
+/// The object first goes to a temporary ``.h5ad`` file, uncompressed, so the call needs
+/// disk space for one more copy in the system's temporary folder (``TMPDIR`` chooses
+/// another). The file is deleted when the call ends, also on an error or Ctrl-C. An error
+/// about the content names that file.
+///
+/// An object backed by a file (``read_h5ad(path, backed="r")``) is read into memory
+/// first; ``convert(path, target)`` streams it instead.
+///
+/// Examples
+/// --------
+/// >>> import tempfile
+/// >>> from pathlib import Path
+/// >>> import anndata, numpy, pandas
+/// >>> adata = anndata.AnnData(
+/// ...     numpy.array([[5, 0, 1], [0, 7, 0]]),
+/// ...     obs=pandas.DataFrame(index=["AAAC-1", "AAAG-1"]),
+/// ...     var=pandas.DataFrame(index=["CD3E", "CD4", "MS4A1"]),
+/// ... )
+/// >>> atlas = from_anndata(adata, Path(tempfile.mkdtemp()) / "pbmc.cpx")
+/// >>> print(atlas)
+/// SCAN "..." (2 cells x 3 genes)
+/// >>> atlas.pull("counts:CD4").to_list()
+/// [0, 7]
+#[gen_stub_pyfunction]
+#[pyfunction]
+#[pyo3(signature = (adata, target, *, layer="counts", on_duplicate_ids="error", overwrite=false))]
+pub fn from_anndata(
+    py: Python<'_>,
+    #[gen_stub(override_type(type_repr = "anndata.AnnData", imports = ("anndata",)))] adata: &Bound<
+        '_,
+        PyAny,
+    >,
+    target: PathBuf,
+    layer: &str,
+    #[gen_stub(override_type(type_repr = "typing.Literal['error', 'suffix']", imports = ("typing",)))]
+    on_duplicate_ids: &str,
+    overwrite: bool,
+) -> PyResult<Atlas> {
+    if !adata.is_instance(&py.import("anndata")?.getattr("AnnData")?)? {
+        let error = wrong_type("from_anndata", "an anndata.AnnData", adata);
+        return Err(to_py_err(py, &error));
+    }
+    let options = ConvertOptions {
+        recorded_path: Some(RECORDED_PATH.to_owned()),
+        ..crate::convert::options(py, layer.to_owned(), on_duplicate_ids, overwrite)?
+    };
+    // Before the temporary copy is written; the importer checks again.
+    check_target(&target, overwrite).map_err(|error| to_py_err(py, &error))?;
+
+    let folder = temporary_folder(py, "from_anndata")?;
+    let source = folder.path().join("adata.h5ad");
+    py.import("cytoplex._anndata")?
+        .call_method1("write", (adata, source.display().to_string()))
+        .map_err(|error| {
+            if !error.is_instance_of::<PyOSError>(py) {
+                return error;
+            }
+            let coded = CytoplexError::StoreIo {
+                operation: "write the temporary file of from_anndata()".to_owned(),
+                path: source.display().to_string(),
+                detail: error.value(py).to_string(),
+            };
+            to_py_err(py, &coded)
+        })?;
+    py.detach(|| cytoplex_store::convert(&source, &target, &options))
+        .map_err(|error| to_py_err(py, &error))?;
+    // Deleted before the scan, so no copy is left while the caller works with the atlas.
+    drop(folder);
+    scan_store(py, target)
+}

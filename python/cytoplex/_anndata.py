@@ -1,17 +1,18 @@
-"""``Atlas.to_anndata``'s reading side (task 7.8): an ``.h5ad`` written by cytoplex, read
-with anndata under scanpy's names.
+"""The anndata side of ``Atlas.to_anndata`` (task 7.8) and ``from_anndata`` (issue 24):
+an ``.h5ad`` written by cytoplex, read under scanpy's names, and one written for it.
 
 What it does: reads the temporary ``.h5ad`` the terminal wrote (2.7's export of the
 plan's output), renames the ``obsm`` keys as the Rust side decided (``pca`` to
 ``X_pca``) and, if asked, names the genes by a text gene column, made unique as
-``AnnData.var_names_make_unique`` does.
+``AnnData.var_names_make_unique`` does. ``write`` writes what ``convert`` imports of an
+``AnnData`` to the temporary ``.h5ad`` that ``from_anndata`` converts.
 
 What it does not: run plans, check arguments (the Rust side does, with coded errors),
 or import anndata at cytoplex's import (anndata is an optional dependency, ``cytoplex[plot]``).
 """
 
 import warnings
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     import anndata
@@ -83,3 +84,58 @@ def read(
             adata.var_names_make_unique()
         adata.var.index.name = None
     return adata
+
+
+def write(adata: "anndata.AnnData", path: str) -> None:
+    """Write the members of ``adata`` that ``convert`` imports to an ``.h5ad`` file.
+
+    These are ``X``, ``layers``, ``obs`` and ``var``. They go through a second ``AnnData``
+    that shares the matrices, because ``AnnData.write_h5ad`` changes the object it is
+    called on: string columns become categoricals, and a view becomes a copy.
+
+    Parameters
+    ----------
+    adata : anndata.AnnData
+        The object to write; it is not changed. One backed by a file, or lazy, is read
+        into memory first.
+    path : str
+        The ``.h5ad`` file to create.
+
+    Returns
+    -------
+    None
+        The file is written; nothing is returned.
+
+    Examples
+    --------
+    >>> import anndata, numpy as np, tempfile
+    >>> from pathlib import Path
+    >>> adata = anndata.AnnData(np.ones((2, 3), np.float32))
+    >>> adata.uns["note"] = "not imported"
+    >>> path = Path(tempfile.mkdtemp()) / "x.h5ad"
+    >>> write(adata, str(path))
+    >>> written = anndata.read_h5ad(path)
+    >>> written.shape, list(written.uns)
+    ((2, 3), [])
+    """
+    import anndata
+    import pandas as pd
+
+    # The tables of `anndata.experimental.read_lazy` are not pandas frames.
+    if adata.isbacked or not isinstance(adata.obs, pd.DataFrame):
+        adata = adata.to_memory()
+    with warnings.catch_warnings():
+        # Repeated names are for ``on_duplicate_ids`` to refuse or to make unique.
+        warnings.filterwarnings("ignore", message=".*not unique", category=UserWarning)
+        shared = anndata.AnnData(
+            X=adata.X,
+            obs=cast(pd.DataFrame, adata.obs).copy(),
+            var=cast(pd.DataFrame, adata.var).copy(),
+            # anndata 0.13 lists X among the layers, under None.
+            layers={
+                name: matrix
+                for name, matrix in adata.layers.items()
+                if name is not None
+            },
+        )
+    shared.write_h5ad(path)

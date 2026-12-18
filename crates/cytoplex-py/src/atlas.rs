@@ -4088,6 +4088,14 @@ pub fn scan(
     })
 }
 
+/// The `Atlas` that `scan` gives for the cytoplex store at `store` (`from_anndata`).
+pub(crate) fn scan_store(py: Python<'_>, store: PathBuf) -> PyResult<Atlas> {
+    Ok(Atlas {
+        plan: open_plan(py, store)?,
+        collected: None,
+    })
+}
+
 /// The root plan of the store at `store` (`scan`).
 pub(crate) fn open_plan(py: Python<'_>, store: PathBuf) -> PyResult<Arc<Plan>> {
     open_source(py, &AtlasSource::new(store, None))

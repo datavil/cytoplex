@@ -37,6 +37,7 @@ plan at the end of this page.
 | `adata.write_h5ad("out.h5ad")` | `atlas.sink_h5ad("out.h5ad")` | Runs the plan and writes its output. |
 | `adata.write_zarr("out.zarr")` | `atlas.sink_zarr("out.cpx")` | Writes a cytoplex store ([store format](format.md)), not AnnData's Zarr layout. |
 | `adata` (for plotting or other tools) | `atlas.to_anndata(var_names="symbol")` | Runs the plan and returns a new `AnnData` ([plotting](plotting.md)). |
+| `adata`, already in memory | `cp.from_anndata(adata, "data.cpx")` | Writes a store as `convert` does and returns `scan` of it; `X`, `layers`, `obs` and `var` are imported. |
 | `adata.copy()` | `atlas` | Plans are immutable (R2); there is nothing to copy. |
 
 ### Scanning an `.h5ad` file or converting it

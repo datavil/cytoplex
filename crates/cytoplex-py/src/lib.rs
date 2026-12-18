@@ -14,6 +14,7 @@ pub mod deseq2;
 pub mod errors;
 pub mod expr;
 pub mod feature_access;
+pub mod from_anndata;
 pub mod handles;
 pub mod handoff;
 pub mod lazy_table;
@@ -78,6 +79,7 @@ fn _cytoplex(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(qc::gene_mean_counts, module)?)?;
     module.add_function(wrap_pyfunction!(qc::percent_dropout, module)?)?;
     module.add_function(wrap_pyfunction!(convert::convert, module)?)?;
+    module.add_function(wrap_pyfunction!(from_anndata::from_anndata, module)?)?;
     module.add_function(wrap_pyfunction!(concat::concat, module)?)?;
     module.add_function(wrap_pyfunction!(sink_h5ad::sink_h5ad, module)?)?;
     module.add_function(wrap_pyfunction!(errors::raise_error_example, module)?)?;

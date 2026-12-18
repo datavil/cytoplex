@@ -48,6 +48,9 @@ pub struct ConvertOptions {
     /// Bytes of buffered entries per layer for inputs not stored by cell, and of a
     /// dense slab. Larger budgets read such inputs fewer times.
     pub memory_budget_bytes: u64,
+    /// What `provenance.json` records as the input's path, for an input the caller deletes
+    /// afterwards (`from_anndata`); `None` records the path given.
+    pub recorded_path: Option<String>,
 }
 
 impl Default for ConvertOptions {
@@ -59,6 +62,7 @@ impl Default for ConvertOptions {
             tiling: Tiling::default(),
             layer_options: LayerWriteOptions::default(),
             memory_budget_bytes: DEFAULT_IMPORT_BUDGET_BYTES,
+            recorded_path: None,
         }
     }
 }
@@ -216,7 +220,10 @@ fn write_import(
     }
     let provenance = ImportSource {
         kind: import.kind.to_owned(),
-        path: source.display().to_string(),
+        path: options
+            .recorded_path
+            .clone()
+            .unwrap_or_else(|| source.display().to_string()),
         sha256: sha256_file(hashed)?,
     };
     writer.finish(&import.cells, Some(&provenance))
