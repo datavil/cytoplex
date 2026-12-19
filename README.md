@@ -83,6 +83,14 @@ markers = (
 
 ## How it works
 
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/layout/store-layout.svg" alt="A plan (scan, normalize_total, log1p, pca) runs at collect. The store holds layers of cells by genes, cut into tiles and read block by block, with genes and cells tables, cell and gene embeddings, graphs, and the plan that made it." width="760">
+
+<sub>A plan, and the store it reads: one matrix per layer, in tiles, with its tables, embeddings and graphs.</sub>
+
+</div>
+
 ```mermaid
 flowchart LR
     A[Chained methods] --> B[Plan] --> C[Optimizer] --> D[Streaming engine]

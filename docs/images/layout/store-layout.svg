@@ -1,0 +1,194 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 822 612" width="822" height="612" role="img" aria-label="cytoplex: steps build a plan (scan, normalize_total, log1p, pca) that runs when a result is asked for. The store holds layers of cells by genes cut into tiles and read block by block, a genes table, a cells table, cell embeddings, gene embeddings and cell graphs, and remembers the plan that made it." font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect width="822" height="612" rx="12" fill="#012854"/>
+<rect x="40" y="34" width="58.8" height="34" rx="17" fill="#003670" stroke="#73affb" stroke-width="1.6" />
+<text x="69.4" y="56" font-size="13.5" fill="#efece6" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">scan</text>
+<path d="M103.8 51h14m-5 -4l5 4l-5 4" fill="none" stroke="#73affb" stroke-width="1.6"/>
+<rect x="124.8" y="34" width="149.0" height="34" rx="17" fill="#003670" stroke="#73affb" stroke-width="1.6" />
+<text x="199.3" y="56" font-size="13.5" fill="#efece6" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">normalize_total</text>
+<path d="M278.8 51h14m-5 -4l5 4l-5 4" fill="none" stroke="#73affb" stroke-width="1.6"/>
+<rect x="299.8" y="34" width="67.0" height="34" rx="17" fill="#003670" stroke="#73affb" stroke-width="1.6" />
+<text x="333.3" y="56" font-size="13.5" fill="#efece6" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">log1p</text>
+<path d="M371.8 51h14m-5 -4l5 4l-5 4" fill="none" stroke="#73affb" stroke-width="1.6"/>
+<rect x="392.8" y="34" width="50.599999999999994" height="34" rx="17" fill="#003670" stroke="#73affb" stroke-width="1.6" />
+<text x="418.1" y="56" font-size="13.5" fill="#efece6" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">pca</text>
+<path d="M448.4 51h14m-5 -4l5 4l-5 4" fill="none" stroke="#73affb" stroke-width="1.6"/>
+<rect x="469.4" y="34" width="83.39999999999999" height="34" rx="17" fill="#ef6505" stroke="#ef6505" stroke-width="1.6" />
+<text x="511.09999999999997" y="56" font-size="13.5" fill="#012854" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">collect</text>
+<text x="574.8" y="47" font-size="13" fill="#b3d4ff" font-weight="400" text-anchor="start" >Steps build a plan.</text>
+<text x="574.8" y="65" font-size="13" fill="#b3d4ff" font-weight="400" text-anchor="start" >It runs when you ask for a result.</text>
+<path d="M40 96H782" stroke="#003670" stroke-width="1.5"/>
+<text x="504.0" y="138" font-size="15" fill="#efece6" font-weight="600" text-anchor="middle" >genes</text>
+<rect x="404" y="150" width="200" height="72" rx="4" fill="#003670" stroke="#73affb" stroke-width="1.6" />
+<rect x="405" y="198" width="198" height="23" fill="#0161bd"/>
+<path d="M404 174h200" stroke="#2f88f0" stroke-width="1"/>
+<path d="M404 198h200" stroke="#2f88f0" stroke-width="1"/>
+<text x="504.0" y="166.5" font-size="12.5" fill="#b3d4ff" font-weight="400" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">highly_variable</text>
+<text x="504.0" y="190.5" font-size="12.5" fill="#b3d4ff" font-weight="400" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">symbol</text>
+<text x="504.0" y="214.5" font-size="12.5" fill="#efece6" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">gene_id</text>
+<rect x="392" y="244" width="200" height="200" rx="4" fill="#012854" stroke="#2f88f0" stroke-width="1.2" />
+<rect x="398" y="238" width="200" height="200" rx="4" fill="#012854" stroke="#2f88f0" stroke-width="1.2" />
+<rect x="404" y="232" width="200" height="200" rx="4" fill="#003670" stroke="#73affb" stroke-width="1.6" />
+<rect x="409" y="237.0" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.8"/>
+<rect x="457" y="237.0" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.8"/>
+<rect x="505" y="237.0" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.45"/>
+<rect x="553" y="237.0" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="1"/>
+<rect x="409" y="275.6" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.6"/>
+<rect x="457" y="275.6" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.45"/>
+<rect x="505" y="275.6" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.6"/>
+<rect x="553" y="275.6" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.45"/>
+<rect x="409" y="314.2" width="46" height="35.6" rx="2" fill="#ef6505" fill-opacity="1"/>
+<rect x="457" y="314.2" width="46" height="35.6" rx="2" fill="#ef6505" fill-opacity="1"/>
+<rect x="505" y="314.2" width="46" height="35.6" rx="2" fill="#ef6505" fill-opacity="1"/>
+<rect x="553" y="314.2" width="46" height="35.6" rx="2" fill="#ef6505" fill-opacity="1"/>
+<rect x="409" y="352.8" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.8"/>
+<rect x="457" y="352.8" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="1"/>
+<rect x="505" y="352.8" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.6"/>
+<rect x="553" y="352.8" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="1"/>
+<rect x="409" y="391.4" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.45"/>
+<rect x="457" y="391.4" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.6"/>
+<rect x="505" y="391.4" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.45"/>
+<rect x="553" y="391.4" width="46" height="35.6" rx="2" fill="#0161bd" fill-opacity="0.6"/>
+<text x="504.0" y="466" font-size="15" fill="#efece6" font-weight="600" text-anchor="middle" >layers</text>
+<rect x="622" y="232" width="114" height="200" rx="4" fill="#003670" stroke="#73affb" stroke-width="1.6" />
+<rect x="623" y="233" width="37" height="198" fill="#0161bd"/>
+<path d="M660 232v200" stroke="#2f88f0" stroke-width="1"/>
+<path d="M698 232v200" stroke="#2f88f0" stroke-width="1"/>
+<text x="0" y="0" font-size="12.5" fill="#efece6" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" transform="translate(637 332.0) rotate(90)">cell_id</text>
+<text x="0" y="0" font-size="12.5" fill="#b3d4ff" font-weight="400" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" transform="translate(675 332.0) rotate(90)">total_counts</text>
+<text x="0" y="0" font-size="12.5" fill="#b3d4ff" font-weight="400" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" transform="translate(713 332.0) rotate(90)">leiden</text>
+<text x="679" y="466" font-size="15" fill="#efece6" font-weight="600" text-anchor="middle" >cells</text>
+<rect x="266" y="244" width="92" height="200" rx="4" fill="#012854" stroke="#2f88f0" stroke-width="1.2" />
+<rect x="272" y="238" width="92" height="200" rx="4" fill="#012854" stroke="#2f88f0" stroke-width="1.2" />
+<rect x="278" y="232" width="92" height="200" rx="4" fill="#003670" stroke="#73affb" stroke-width="1.6" />
+<circle cx="302.7" cy="278.5" r="2.4" fill="#06bfa8"/>
+<circle cx="314.7" cy="264.4" r="2.4" fill="#06bfa8"/>
+<circle cx="308.3" cy="269.0" r="2.4" fill="#06bfa8"/>
+<circle cx="300.0" cy="264.5" r="2.4" fill="#06bfa8"/>
+<circle cx="326.1" cy="299.7" r="2.4" fill="#06bfa8"/>
+<circle cx="325.2" cy="274.7" r="2.4" fill="#06bfa8"/>
+<circle cx="313.8" cy="272.1" r="2.4" fill="#06bfa8"/>
+<circle cx="312.3" cy="283.8" r="2.4" fill="#06bfa8"/>
+<circle cx="314.5" cy="299.2" r="2.4" fill="#06bfa8"/>
+<circle cx="303.5" cy="268.2" r="2.4" fill="#06bfa8"/>
+<circle cx="314.5" cy="272.3" r="2.4" fill="#06bfa8"/>
+<circle cx="317.6" cy="271.2" r="2.4" fill="#06bfa8"/>
+<circle cx="318.3" cy="275.8" r="2.4" fill="#06bfa8"/>
+<circle cx="315.2" cy="270.0" r="2.4" fill="#06bfa8"/>
+<circle cx="298.9" cy="294.9" r="2.4" fill="#06bfa8"/>
+<circle cx="296.5" cy="265.0" r="2.4" fill="#06bfa8"/>
+<circle cx="307.0" cy="269.4" r="2.4" fill="#06bfa8"/>
+<circle cx="302.7" cy="282.8" r="2.4" fill="#06bfa8"/>
+<circle cx="305.9" cy="266.2" r="2.4" fill="#06bfa8"/>
+<circle cx="301.9" cy="275.4" r="2.4" fill="#06bfa8"/>
+<circle cx="307.1" cy="304.7" r="2.4" fill="#06bfa8"/>
+<circle cx="316.9" cy="270.2" r="2.4" fill="#06bfa8"/>
+<circle cx="297.6" cy="283.3" r="2.4" fill="#06bfa8"/>
+<circle cx="299.5" cy="280.2" r="2.4" fill="#06bfa8"/>
+<circle cx="346.0" cy="322.0" r="2.4" fill="#e2a520"/>
+<circle cx="336.3" cy="316.5" r="2.4" fill="#e2a520"/>
+<circle cx="344.8" cy="332.2" r="2.4" fill="#e2a520"/>
+<circle cx="340.5" cy="358.0" r="2.4" fill="#e2a520"/>
+<circle cx="328.3" cy="337.7" r="2.4" fill="#e2a520"/>
+<circle cx="345.9" cy="327.8" r="2.4" fill="#e2a520"/>
+<circle cx="327.0" cy="338.0" r="2.4" fill="#e2a520"/>
+<circle cx="341.9" cy="321.8" r="2.4" fill="#e2a520"/>
+<circle cx="337.0" cy="347.3" r="2.4" fill="#e2a520"/>
+<circle cx="346.8" cy="332.8" r="2.4" fill="#e2a520"/>
+<circle cx="330.5" cy="333.0" r="2.4" fill="#e2a520"/>
+<circle cx="344.8" cy="342.4" r="2.4" fill="#e2a520"/>
+<circle cx="338.7" cy="328.5" r="2.4" fill="#e2a520"/>
+<circle cx="336.7" cy="323.8" r="2.4" fill="#e2a520"/>
+<circle cx="344.2" cy="316.6" r="2.4" fill="#e2a520"/>
+<circle cx="338.4" cy="323.0" r="2.4" fill="#e2a520"/>
+<circle cx="324.1" cy="336.1" r="2.4" fill="#e2a520"/>
+<circle cx="351.8" cy="342.6" r="2.4" fill="#e2a520"/>
+<circle cx="342.3" cy="332.5" r="2.4" fill="#e2a520"/>
+<circle cx="339.5" cy="322.1" r="2.4" fill="#e2a520"/>
+<circle cx="340.0" cy="352.9" r="2.4" fill="#e2a520"/>
+<circle cx="357.0" cy="362.6" r="2.4" fill="#e2a520"/>
+<circle cx="328.4" cy="316.1" r="2.4" fill="#e2a520"/>
+<circle cx="336.6" cy="341.6" r="2.4" fill="#e2a520"/>
+<circle cx="318.8" cy="390.0" r="2.4" fill="#4fa6e9"/>
+<circle cx="320.3" cy="412.5" r="2.4" fill="#4fa6e9"/>
+<circle cx="300.8" cy="396.1" r="2.4" fill="#4fa6e9"/>
+<circle cx="303.6" cy="395.2" r="2.4" fill="#4fa6e9"/>
+<circle cx="301.2" cy="395.4" r="2.4" fill="#4fa6e9"/>
+<circle cx="318.3" cy="383.5" r="2.4" fill="#4fa6e9"/>
+<circle cx="311.9" cy="405.8" r="2.4" fill="#4fa6e9"/>
+<circle cx="320.8" cy="387.1" r="2.4" fill="#4fa6e9"/>
+<circle cx="302.7" cy="401.5" r="2.4" fill="#4fa6e9"/>
+<circle cx="285.0" cy="397.2" r="2.4" fill="#4fa6e9"/>
+<circle cx="320.1" cy="407.7" r="2.4" fill="#4fa6e9"/>
+<circle cx="299.8" cy="390.4" r="2.4" fill="#4fa6e9"/>
+<circle cx="324.6" cy="381.9" r="2.4" fill="#4fa6e9"/>
+<circle cx="310.9" cy="405.7" r="2.4" fill="#4fa6e9"/>
+<circle cx="293.5" cy="390.4" r="2.4" fill="#4fa6e9"/>
+<circle cx="302.4" cy="391.9" r="2.4" fill="#4fa6e9"/>
+<circle cx="308.6" cy="380.3" r="2.4" fill="#4fa6e9"/>
+<circle cx="303.7" cy="390.2" r="2.4" fill="#4fa6e9"/>
+<circle cx="301.6" cy="407.6" r="2.4" fill="#4fa6e9"/>
+<circle cx="296.7" cy="370.5" r="2.4" fill="#4fa6e9"/>
+<circle cx="303.4" cy="422.0" r="2.4" fill="#4fa6e9"/>
+<circle cx="300.7" cy="360.1" r="2.4" fill="#4fa6e9"/>
+<circle cx="302.6" cy="398.9" r="2.4" fill="#4fa6e9"/>
+<circle cx="312.8" cy="380.2" r="2.4" fill="#4fa6e9"/>
+<text x="324" y="466" font-size="15" fill="#efece6" font-weight="600" text-anchor="middle" >cell embeddings</text>
+<rect x="40" y="244" width="192" height="200" rx="4" fill="#012854" stroke="#2f88f0" stroke-width="1.2" />
+<rect x="46" y="238" width="192" height="200" rx="4" fill="#012854" stroke="#2f88f0" stroke-width="1.2" />
+<rect x="52" y="232" width="192" height="200" rx="4" fill="#003670" stroke="#73affb" stroke-width="1.6" />
+<g stroke="#b3d4ff" stroke-width="1.4" stroke-opacity=".55"><path d="M84 274L128 254"/><path d="M128 254L196 262"/><path d="M196 262L222 318"/><path d="M222 318L206 384"/><path d="M206 384L146 408"/><path d="M146 408L84 384"/><path d="M84 384L70 326"/><path d="M70 326L84 274"/><path d="M146 322L84 274"/><path d="M146 322L128 254"/><path d="M146 322L176 340"/><path d="M176 340L222 318"/><path d="M176 340L206 384"/><path d="M146 322L118 358"/><path d="M118 358L84 384"/><path d="M118 358L146 408"/><path d="M146 322L196 262"/><path d="M118 358L70 326"/></g>
+<circle cx="84" cy="274" r="6" fill="#06bfa8"/>
+<circle cx="128" cy="254" r="6" fill="#06bfa8"/>
+<circle cx="196" cy="262" r="6" fill="#06bfa8"/>
+<circle cx="222" cy="318" r="6" fill="#e2a520"/>
+<circle cx="206" cy="384" r="6" fill="#e2a520"/>
+<circle cx="146" cy="408" r="6" fill="#4fa6e9"/>
+<circle cx="84" cy="384" r="6" fill="#4fa6e9"/>
+<circle cx="70" cy="326" r="6" fill="#4fa6e9"/>
+<circle cx="146" cy="322" r="6" fill="#06bfa8"/>
+<circle cx="176" cy="340" r="6" fill="#e2a520"/>
+<circle cx="118" cy="358" r="6" fill="#4fa6e9"/>
+<text x="148" y="466" font-size="15" fill="#efece6" font-weight="600" text-anchor="middle" >graphs</text>
+<rect x="392" y="502" width="200" height="56" rx="4" fill="#012854" stroke="#2f88f0" stroke-width="1.2" />
+<rect x="398" y="496" width="200" height="56" rx="4" fill="#012854" stroke="#2f88f0" stroke-width="1.2" />
+<rect x="404" y="490" width="200" height="56" rx="4" fill="#003670" stroke="#73affb" stroke-width="1.6" />
+<path d="M412 518h184" stroke="#2f88f0" stroke-width="1"/>
+<rect x="414" y="507.1" width="5" height="10.9" fill="#b3d4ff"/>
+<rect x="422" y="518.0" width="5" height="7.0" fill="#2f88f0"/>
+<rect x="430" y="518.0" width="5" height="9.1" fill="#2f88f0"/>
+<rect x="438" y="518.0" width="5" height="8.4" fill="#2f88f0"/>
+<rect x="446" y="518.0" width="5" height="0.0" fill="#b3d4ff"/>
+<rect x="454" y="511.1" width="5" height="6.9" fill="#b3d4ff"/>
+<rect x="462" y="518.0" width="5" height="5.7" fill="#2f88f0"/>
+<rect x="470" y="518.0" width="5" height="9.0" fill="#2f88f0"/>
+<rect x="478" y="518.0" width="5" height="6.2" fill="#2f88f0"/>
+<rect x="486" y="500.5" width="5" height="17.5" fill="#b3d4ff"/>
+<rect x="494" y="518.0" width="5" height="3.7" fill="#2f88f0"/>
+<rect x="502" y="501.1" width="5" height="16.9" fill="#b3d4ff"/>
+<rect x="510" y="518.0" width="5" height="13.1" fill="#2f88f0"/>
+<rect x="518" y="503.3" width="5" height="14.7" fill="#b3d4ff"/>
+<rect x="526" y="518.0" width="5" height="2.0" fill="#2f88f0"/>
+<rect x="534" y="518.0" width="5" height="5.4" fill="#2f88f0"/>
+<rect x="542" y="518.0" width="5" height="6.6" fill="#2f88f0"/>
+<rect x="550" y="518.0" width="5" height="14.3" fill="#2f88f0"/>
+<rect x="558" y="498.8" width="5" height="19.2" fill="#b3d4ff"/>
+<rect x="566" y="518.0" width="5" height="12.1" fill="#2f88f0"/>
+<rect x="574" y="518.0" width="5" height="5.5" fill="#2f88f0"/>
+<rect x="582" y="503.8" width="5" height="14.2" fill="#b3d4ff"/>
+<rect x="590" y="518.0" width="5" height="8.7" fill="#2f88f0"/>
+<text x="504.0" y="580" font-size="15" fill="#efece6" font-weight="600" text-anchor="middle" >gene embeddings</text>
+<text x="40" y="512" font-size="13" fill="#efece6" font-weight="600" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">provenance.json</text>
+<circle cx="182" cy="508" r="5" fill="#003670" stroke="#73affb" stroke-width="1.6"/>
+<path d="M188 508h8" stroke="#73affb" stroke-width="1.6"/>
+<circle cx="202" cy="508" r="5" fill="#003670" stroke="#73affb" stroke-width="1.6"/>
+<path d="M208 508h8" stroke="#73affb" stroke-width="1.6"/>
+<circle cx="222" cy="508" r="5" fill="#003670" stroke="#73affb" stroke-width="1.6"/>
+<path d="M228 508h8" stroke="#73affb" stroke-width="1.6"/>
+<circle cx="242" cy="508" r="5" fill="#003670" stroke="#73affb" stroke-width="1.6"/>
+<text x="40" y="532" font-size="13" fill="#b3d4ff" font-weight="400" text-anchor="start" >The store remembers the plan that made it.</text>
+<text x="40" y="566" font-size="13" fill="#efece6" font-weight="600" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">schema.json</text>
+<text x="40" y="586" font-size="13" fill="#b3d4ff" font-weight="400" text-anchor="start" >Look inside without reading the matrix.</text>
+<rect x="622" y="498" width="22" height="22" rx="3" fill="#ef6505"/>
+<text x="654" y="507" font-size="13" fill="#b3d4ff" font-weight="400" text-anchor="start" >The matrix is read</text>
+<text x="654" y="525" font-size="13" fill="#b3d4ff" font-weight="400" text-anchor="start" >block by block, not whole.</text>
+</svg>

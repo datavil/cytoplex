@@ -72,6 +72,13 @@ exact neighbours), against scanpy:
 Every number, including where cytoplex loses, is in
 [performance.md](https://github.com/datavil/cytoplex/blob/main/performance.md).
 
+## How it works
+
+A plan reads a store: one matrix per layer, cut into tiles, with the tables, embeddings and
+graphs of its cells and genes.
+
+![A plan (scan, normalize_total, log1p, pca) runs at collect. The store holds layers of cells by genes, cut into tiles and read block by block, with genes and cells tables, cell and gene embeddings, graphs, and the plan that made it.](images/layout/store-layout.svg){ width="822" }
+
 ## Why cytoplex
 
 <div class="grid cards why" markdown>
