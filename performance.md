@@ -2957,7 +2957,12 @@ its gene blocks, not the whole layer. Then re-run this study's lookup rows to de
 ### Approval and result (phase 3, Dec 1, 2026): A + B
 
 The user approved "A+B (Recommended)" with this stop condition and time box. The
-gene-selection pushdown became plan task 12.14.
+gene-selection pushdown became plan task 12.14. Issue 35 (Dec 19, 2026) landed it for stored
+layers. Random matrix of 60k cells x 17k genes, 1,200 entries per cell, medians of 5 in one
+process on the 12-thread Mac, 0.2.0 from PyPI against this change: `pull_genes` of 1 gene
+0.098 s to 0.017 s (1 thread: 0.490 s to 0.039 s), `select_genes` of 100 adjacent genes to
+scipy 0.138 s to 0.048 s, 20 genes spread over every gene block 0.108 s and 0.107 s, the
+whole layer 0.137 s and 0.145 s.
 
 **What was built.**
 - `format_version` 0.2 (`store_version.rs`, `docs/format.md` §4.2, §11.1). Writers store

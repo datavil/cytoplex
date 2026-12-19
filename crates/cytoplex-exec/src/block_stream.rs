@@ -51,7 +51,7 @@ use polars::prelude::DataFrame;
 use crate::cell_block_pool::CellBlockPool;
 use crate::gene_steps::Genes;
 use crate::held_store::HeldStore;
-use crate::operator::Operator;
+use crate::operator::{Operator, read_genes};
 use crate::pipeline_block::PipelineBlock;
 use crate::run_control::RunControl;
 use crate::statistics::Statistics;
@@ -328,6 +328,8 @@ impl<'a, S: ?Sized + ReadableStorageTraits + 'static> Windows<'a, S> {
         } else {
             &source.readers
         };
+        // Only the genes some step reads (issue 35).
+        let genes = read_genes(&source.operators, &source.output_layers);
         let streams = readers
             .iter()
             .map(|reader| {
@@ -342,6 +344,10 @@ impl<'a, S: ?Sized + ReadableStorageTraits + 'static> Windows<'a, S> {
                     // Reads take the pool's buffers, which get every block back: no
                     // new block buffers once they have grown (task 5.18).
                     .map(|stream| stream.with_buffers(pool))
+                    .map(|stream| match &genes {
+                        Some(genes) => stream.only_gene_blocks_of(genes),
+                        None => stream,
+                    })
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {

@@ -17,6 +17,7 @@
 //! Does not: reorder cells (`take_cells` keeps store order, plan 5.8), or resolve names
 //! (the plan did; a `.recompute()` leaf arrives as its recipe, `recipe.rs`).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -110,6 +111,19 @@ impl Evaluation {
         }
     }
 
+    /// Add the genes its leaves read to `genes` (positions among the block's genes);
+    /// false if a leaf may read every gene of a layer.
+    fn add_genes(&self, genes: &mut BTreeSet<u32>) -> bool {
+        self.leaves.iter().all(|leaf| match leaf {
+            CellLeaf::Gene { position, .. } => {
+                genes.insert(*position);
+                true
+            }
+            CellLeaf::Embedding { .. } => true,
+            CellLeaf::Qc { .. } | CellLeaf::Outlier { .. } => false,
+        })
+    }
+
     /// Whether its leaves read the blocks' layers.
     fn reads_layers(&self) -> bool {
         self.leaves.iter().any(|leaf| match leaf {
@@ -178,6 +192,17 @@ impl CellStep {
             table,
             table_path: format!("{store}/cells.parquet"),
             store: store.to_owned(),
+        }
+    }
+
+    /// Add the genes it reads to `genes` (issue 35); false if it may read every gene.
+    pub(crate) fn add_genes(&self, genes: &mut BTreeSet<u32>) -> bool {
+        match &self.kind {
+            CellStepKind::Filter(predicate) => predicate.add_genes(genes),
+            CellStepKind::Take(_) | CellStepKind::Join(_) => true,
+            CellStepKind::Columns(columns) => columns
+                .iter()
+                .all(|(_, evaluation, _)| evaluation.add_genes(genes)),
         }
     }
 

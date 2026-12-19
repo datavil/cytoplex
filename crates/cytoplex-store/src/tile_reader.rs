@@ -18,7 +18,7 @@
 //! memory limit (tasks 3.x, 4.x, 5.5); it takes plain, canonical position selections.
 //! Never writes.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::sync::Arc;
@@ -807,6 +807,20 @@ pub struct CellBlocks<'a, S: ?Sized> {
 }
 
 impl<'a, S: ?Sized> CellBlocks<'a, S> {
+    /// Read only the gene blocks that hold one of `genes` (store positions, issue 35):
+    /// the others give no entries. Every gene keeps its column, so a reader of `genes`
+    /// alone sees the same values. The rows of an `.h5ad` file are read whole either way.
+    #[must_use]
+    pub fn only_gene_blocks_of(mut self, genes: &BTreeSet<u32>) -> Self {
+        let grid = self.reader.grid;
+        if let Backing::Tiles(_) = &self.reader.layer {
+            let width = grid.gene_block_size();
+            let blocks: BTreeSet<u64> = genes.iter().map(|&gene| u64::from(gene) / width).collect();
+            self.gene_picks.retain(|pick| blocks.contains(&pick.block));
+        }
+        self
+    }
+
     /// Join every block into buffers taken from `buffers` (task 5.18) instead of new
     /// ones. The values and their bits are the same.
     #[must_use]

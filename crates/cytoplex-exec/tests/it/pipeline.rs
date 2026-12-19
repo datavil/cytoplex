@@ -22,7 +22,7 @@
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneIds, Literal, QcMetric, Tiling};
@@ -84,6 +84,11 @@ fn counts() -> Vec<Vec<(u32, u32)>> {
 
 /// Write the counts as a store at `target`.
 fn write_store(target: &Path) {
+    write_store_with(target, LayerWriteOptions::default());
+}
+
+/// [`write_store`] with the layer written by `options`.
+fn write_store_with(target: &Path, options: LayerWriteOptions) {
     let rows = counts();
     let gene_ids: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
     let cell_ids: Vec<String> = (0..N_CELLS).map(|cell| format!("c{cell}")).collect();
@@ -100,7 +105,7 @@ fn write_store(target: &Path) {
     let specs = [LayerSpec {
         name: "counts".to_owned(),
         dtype: ValueDtype::U32,
-        options: LayerWriteOptions::default(),
+        options,
     }];
     let mut writer = StoreWriter::create(target, &genes, &specs, TILING, false).unwrap();
     let mut indptr = vec![0_u64];
@@ -518,10 +523,11 @@ fn a_missing_store_is_an_error_from_run() {
     assert!(error.code().starts_with("CP-E1"), "{error}");
 }
 
-/// Counts the storage requests, as `crates/cytoplex-store/tests/it/tile_reader.rs` does.
+/// Counts the storage requests and their bytes, as `crates/cytoplex-store/tests/it/tile_reader.rs` does.
 struct CountingStore<S> {
     inner: S,
     reads: AtomicUsize,
+    bytes: AtomicU64,
 }
 
 impl<S: ReadableStorageTraits> ReadableStorageTraits for CountingStore<S> {
@@ -533,6 +539,9 @@ impl<S: ReadableStorageTraits> ReadableStorageTraits for CountingStore<S> {
     ) -> Result<MaybeBytesIterator<'a>, StorageError> {
         let ranges: Vec<ByteRange> = byte_ranges.collect();
         self.reads.fetch_add(ranges.len(), Ordering::SeqCst);
+        let size = self.inner.size_key(key)?.unwrap_or(0);
+        let bytes = ranges.iter().map(|range| range.length(size)).sum();
+        self.bytes.fetch_add(bytes, Ordering::SeqCst);
         self.inner
             .get_partial_many(key, Box::new(ranges.into_iter()))
     }
@@ -546,6 +555,63 @@ impl<S: ReadableStorageTraits> ReadableStorageTraits for CountingStore<S> {
     }
 }
 
+/// The bytes a run of `plan` for `members` reads after its layers are opened.
+fn bytes_streamed(store: &Path, plan: &Arc<Plan>, members: Vec<Member>) -> u64 {
+    let output = Output::members(plan, members).unwrap();
+    let physical = physical_plan(&[output], OptimizeOptions::ALL, PhysicalOptions::default());
+    let storage = Arc::new(CountingStore {
+        inner: FilesystemStore::new(store).unwrap(),
+        reads: AtomicUsize::new(0),
+        bytes: AtomicU64::new(0),
+    });
+    let read = |pipeline: &Pipeline| {
+        let before = storage.bytes.load(Ordering::SeqCst);
+        for block in pipeline.run_on(Arc::clone(&storage), threads(1)).unwrap() {
+            block.unwrap();
+        }
+        storage.bytes.load(Ordering::SeqCst) - before
+    };
+    read(&Pipeline::new(&physical, 0).unwrap())
+}
+
+/// Issue 35: a run that reads some genes reads their gene blocks only. The store has
+/// three, of 128, 128 and 44 genes; G290 and G299 are in the last.
+#[test]
+fn a_few_genes_read_only_their_gene_blocks() {
+    let work = tempfile::tempdir().unwrap();
+    let store = work.path().join("atlas.cpx");
+    // Chunks smaller than a tile: a default one holds most of this small layer.
+    let options = LayerWriteOptions {
+        nnz_chunk_size: 64,
+        nnz_shard_size: 4096,
+        ..LayerWriteOptions::default()
+    };
+    write_store_with(&store, options);
+    let atlas = scan(&store);
+    let layer = || vec![Member::Layer("counts".to_owned())];
+    let whole = bytes_streamed(&store, &atlas, layer());
+
+    let value = atlas
+        .resolve(&CellExpr::expression(Some("counts".to_owned()), "G290"))
+        .unwrap();
+    let pulled = atlas.with_cells([("value".to_owned(), value)]).unwrap();
+    let one = bytes_streamed(
+        &store,
+        &pulled,
+        vec![Member::CellColumn("value".to_owned())],
+    );
+    let selected = atlas
+        .select_genes(["G299", "G290"].map(str::to_owned))
+        .unwrap();
+    let two = bytes_streamed(&store, &selected, layer());
+    for some in [one, two] {
+        assert!(some * 2 < whole, "read {some} of {whole} bytes");
+    }
+    // The layer itself is still read whole beside the gene.
+    let both = bytes_streamed(&store, &pulled, layer());
+    assert_eq!(both, whole);
+}
+
 #[test]
 fn a_slow_consumer_stops_the_reading() {
     let work = tempfile::tempdir().unwrap();
@@ -556,6 +622,7 @@ fn a_slow_consumer_stops_the_reading() {
     let storage = Arc::new(CountingStore {
         inner: FilesystemStore::new(&store).unwrap(),
         reads: AtomicUsize::new(0),
+        bytes: AtomicU64::new(0),
     });
     let mut stream = pipeline.run_on(Arc::clone(&storage), threads(4)).unwrap();
     let opened = storage.reads.load(Ordering::SeqCst);
@@ -585,6 +652,7 @@ fn dropping_the_stream_stops_the_producer() {
     let storage = Arc::new(CountingStore {
         inner: FilesystemStore::new(&store).unwrap(),
         reads: AtomicUsize::new(0),
+        bytes: AtomicU64::new(0),
     });
     let mut stream = pipeline.run_on(Arc::clone(&storage), threads(2)).unwrap();
     stream.next().unwrap().unwrap();

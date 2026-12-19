@@ -122,6 +122,34 @@ pub(crate) fn kept_layers(
     kept
 }
 
+/// The genes (store positions) whose stored values a stream over `operators` giving the
+/// layers `output` can use, so the other gene blocks need no read (issue 35). `None` for
+/// every gene: an output layer no gene selection narrows, a map or `scale` (their checks
+/// and cell totals cover every gene), or a cell step over whole rows (a QC metric).
+pub(crate) fn read_genes(
+    operators: &[Operator],
+    output: &BTreeSet<String>,
+) -> Option<BTreeSet<u32>> {
+    let mut genes = BTreeSet::new();
+    for operator in operators {
+        match operator {
+            Operator::Maps(_) | Operator::Scale(_) => return None,
+            Operator::Cells(step) => {
+                if !step.add_genes(&mut genes) {
+                    return None;
+                }
+            }
+            // Later steps and the output see the selected genes only.
+            Operator::Genes(selection) => {
+                genes.extend(selection.old_genes());
+                return Some(genes);
+            }
+            Operator::Labels(_) | Operator::Doublets(_) => {}
+        }
+    }
+    output.is_empty().then_some(genes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

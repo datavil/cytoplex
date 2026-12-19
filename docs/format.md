@@ -175,8 +175,8 @@ to the chosen default; below 1 is faster. Full tables, 200k cells and method:
 - Peak memory follows `C`. On 1 thread a store pass peaks at 155, 212, 354, 731 and
   1,020 MB for `C` = 1,024 to 16,384. `G`, `K` and the level barely move it.
 - Smaller `G` pays only when a gene selection limits the read; the lookups above
-  push it into the tile reader. The executor reads whole layers until plan task 12.14
-  pushes gene selections into the scan, which will revisit `G`.
+  push it into the tile reader. The executor reads only the gene blocks a run on a stored
+  layer uses (issue 35); plan task 12.14 will revisit `G`.
 - Higher zstd levels read faster but write much slower: writing a workflow's output on
   1 thread takes 1.9x as long at level 6 and 3.8x at level 9.
 - Format 0.2's `uint16` `indices` (§4.2) were measured on top of this choice (task

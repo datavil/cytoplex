@@ -517,6 +517,15 @@ impl GeneSelection {
         }
     }
 
+    /// The old genes it keeps, increasing.
+    pub(crate) fn old_genes(&self) -> impl Iterator<Item = u32> + '_ {
+        self.new_of_old
+            .iter()
+            .zip(0_u32..)
+            .filter(|(new, _)| **new != u32::MAX)
+            .map(|(_, old)| old)
+    }
+
     /// `block` over the selected genes.
     ///
     /// # Errors

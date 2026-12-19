@@ -29,6 +29,9 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
 ### Fixed
 
+- `pull_genes`, gene values in `select`, `pull` and cell filters, and `select_genes` read only
+  the gene blocks of a stored layer that hold those genes, not the whole layer. Layers computed
+  in the plan, and `.h5ad` files, are still read whole. (#35)
 - A text column with a different value in every cell (`observation_joinid` in CELLxGENE
   files) no longer makes a store's cell table, and the time to read it, grow with the square
   of the number of cells. Reading one at 400,000 cells takes 0.1 s instead of 5.8 s, and
