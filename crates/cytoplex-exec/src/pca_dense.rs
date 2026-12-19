@@ -5,7 +5,8 @@
 //! them); grow the PCA's Krylov basis by one block ([`Krylov::grow`]: project the block's
 //! product off the basis twice, orthonormalise it by a thin SVD and drop the directions
 //! it no longer adds), with the covariance on the basis (`T = Q^T C Q`) grown beside it,
-//! so the products themselves are not kept; find the leading eigenpairs of `T`
+//! so the products themselves are not kept; compress it to its leading Ritz vectors
+//! ([`Krylov::restart`], a thick restart: issue #29); find the leading eigenpairs of `T`
 //! ([`Krylov::ritz`], Rayleigh-Ritz) and how far they are from eigenpairs of `C`
 //! ([`Ritz::residual`], issue #1: from the last block alone, no pass over the data); and
 //! turn them into loadings ([`Krylov::loadings`]), completed by orthonormal directions of
@@ -24,9 +25,10 @@ use faer::{Accum, Mat, MatMut, MatRef, Par, Side};
 use rayon::prelude::*;
 
 /// Parts a product with the basis is cut into: fixed, so the bits do not depend on the
-/// thread count. Two, because every thread whose gemm runs keeps its own packing buffers
-/// (32-wide groups on 10 threads cost ~20 MB more at the peak).
-const PRODUCT_PARTS: usize = 2;
+/// thread count. Few, because every thread whose gemm runs keeps its own packing buffers
+/// (32-wide groups on 10 threads cost ~20 MB more at the peak); four cost no more than two
+/// and took 10% off a small PCA (issue #29).
+const PRODUCT_PARTS: usize = 4;
 
 /// A singular value of a new block at most this times the block's norm is a direction
 /// the basis already holds (rounding), and is dropped.
@@ -193,6 +195,21 @@ impl Krylov {
         })
     }
 
+    /// Replace the basis by the Ritz vectors of `ritz` (fewer than its columns): the span
+    /// stays a Krylov space of `C` with the same next block (a thick restart, Wu and
+    /// Simon 2000; Stewart's Krylov-Schur), so the passes go on as before on a basis
+    /// whose dense steps stay small.
+    pub(crate) fn restart(&mut self, ritz: &Ritz) {
+        let rows = self.blocks.first().map_or(0, |block| block.rows);
+        let kept = ritz.values.len();
+        let mut vectors = Dense::zeros(rows, kept);
+        self.add_combination(&mut vectors, ritz.vectors.as_ref(), 1.0);
+        self.blocks = vec![vectors];
+        self.projected = Mat::from_fn(kept, kept, |row, column| {
+            if row == column { ritz.values[row] } else { 0.0 }
+        });
+    }
+
     /// The eigenvalues of `ritz`, largest first (negative rounding clamped to 0), and
     /// the loadings (`rows x n_components`, orthonormal columns), each flipped so its
     /// largest absolute value is positive. Directions beyond the basis complete the
@@ -295,6 +312,15 @@ impl Krylov {
 }
 
 impl Ritz {
+    /// The first `count` pairs (all of them if there are fewer).
+    pub(crate) fn leading(&self, count: usize) -> Self {
+        let count = count.min(self.values.len());
+        Self {
+            values: self.values[..count].to_vec(),
+            vectors: self.vectors.subcols(0, count).to_owned(),
+        }
+    }
+
     /// The largest residual `|C v - theta v| / theta` over the eigenpairs `(theta, v)`
     /// (with an eigenvalue below [`SMALLEST_EIGENVALUE`] of the largest taken as that):
     /// 0 for exact ones. `C Q = Q T + (next) R` on the last block only, so a pair's
@@ -547,6 +573,68 @@ mod tests {
         // The last block completes the space: exact.
         assert_eq!(krylov.columns(), n);
         assert!(*residuals.last().unwrap() < 1e-12, "{residuals:?}");
+    }
+
+    /// A restarted basis is still a Krylov space: its residuals are the distances from an
+    /// eigenpair, and the pairs settle on those of the whole covariance.
+    #[test]
+    fn a_restarted_basis_settles_on_the_same_pairs() {
+        let n = 60;
+        let covariance: Vec<f64> = (0..n * n)
+            .map(|index| {
+                let (row, column) = (index / n, index % n);
+                let diagonal = if row == column { (row + 1) as f64 } else { 0.0 };
+                diagonal + 1.0 / ((row + 1) * (column + 1)) as f64
+            })
+            .collect();
+        let sketch = Dense {
+            rows: n,
+            columns: 4,
+            values: (0..n * 4)
+                .map(|index| ((index * index + 7 * index) % 13) as f64 - 6.0)
+                .collect(),
+        };
+        let mut krylov = Krylov::new();
+        let mut block = orthonormal(&sketch, norm(&sketch)).unwrap().0;
+        let mut settled = None;
+        for _ in 0..60 {
+            let growth = krylov
+                .grow(block.clone(), times(&covariance, &block))
+                .unwrap();
+            let pairs = krylov.ritz(12).unwrap();
+            let ritz = pairs.leading(2);
+            let residual = ritz.residual(&growth);
+            let (values, loadings) = krylov.loadings(&ritz, n, 2);
+            assert_orthonormal(&loadings);
+            let product = times(&covariance, &loadings);
+            let expected = (0..2)
+                .map(|column| {
+                    let square: f64 = (0..n)
+                        .map(|row| {
+                            product.row(row)[column] - values[column] * loadings.row(row)[column]
+                        })
+                        .map(|value| value * value)
+                        .sum();
+                    square.sqrt() / values[column]
+                })
+                .fold(0.0, f64::max);
+            assert!((residual - expected).abs() < 1e-10, "{residual} {expected}");
+            if residual < 1e-8 {
+                settled = Some(values);
+                break;
+            }
+            if krylov.columns() > 12 {
+                krylov.restart(&pairs);
+                assert_eq!(krylov.columns(), 12);
+            }
+            block = growth.next;
+        }
+        let exact = Mat::from_fn(n, n, |row, column| covariance[row * n + column])
+            .self_adjoint_eigenvalues(Side::Lower)
+            .unwrap();
+        let settled = settled.expect("the restarted basis settles");
+        assert!((settled[0] - exact[n - 1]).abs() < 1e-10, "{settled:?}");
+        assert!((settled[1] - exact[n - 2]).abs() < 1e-10, "{settled:?}");
     }
 
     #[test]

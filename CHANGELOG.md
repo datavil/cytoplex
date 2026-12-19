@@ -14,6 +14,15 @@ workflow refuses a tag without that section, `scripts/release_version.py`).
 
 Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
+### Changed
+
+- `pca()` on the output of a centred `scale()` is much faster and needs less memory: 0.9 s
+  instead of 8.2 s on 102,000 cells and 2,000 genes (scanpy: 2.2 s), with a peak of 0.4 GB
+  instead of 1.8 GB, and 0.2 s instead of 0.7 s on pbmc3k (scanpy: 0.1 s). On log
+  values it is as fast as before or a little faster. Results agree with the exact PCA as before, but the last digits of every
+  `pca()` may differ from 0.2.1's, and a UMAP computed from one can then be laid out
+  differently. (#29)
+
 ## [0.2.1] - 2026-12-19
 
 Store format: writes `format_version` "0.2", reads "0.1", "0.2", as 0.2.0 does. A PCA's embedding

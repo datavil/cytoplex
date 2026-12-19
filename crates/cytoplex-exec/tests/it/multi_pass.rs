@@ -678,6 +678,17 @@ fn a_median_normalize_total_runs_a_statistics_pass_then_its_apply_pass() {
 /// Task 5.12: `pca` holds its input (after `normalize_total` and `log1p`) and reads the
 /// store once for all of its passes; under a memory limit below what holding needs it
 /// streams every pass, as before. Both give the same bits, on 1 and 3 threads.
+/// The whole passes `reads` makes, and its reads beyond them.
+fn passes_and_rest(reads: &Reads, one_pass: &Reads) -> (u64, u64) {
+    let passes = one_pass
+        .iter()
+        .map(|(key, once)| reads.get(key).copied().unwrap_or(0) / once)
+        .min()
+        .unwrap_or(0);
+    let once: u64 = one_pass.values().sum();
+    (passes, reads.values().sum::<u64>() - passes * once)
+}
+
 #[test]
 fn a_held_pca_reads_the_store_once_and_a_tight_limit_streams() {
     use std::num::NonZeroU64 as Bytes;
@@ -756,8 +767,15 @@ fn a_held_pca_reads_the_store_once_and_a_tight_limit_streams() {
     assert_eq!(limited.estimate().passes(), 2 + PCA_MAX_POWER_ITERATIONS);
     for n_threads in [1, 3] {
         let (_, statistics, reads) = run(&limited, &storage, threads(n_threads));
-        // Every pass but those after the basis spans the 200 genes streams again.
-        assert!(passes(&reads, &one_pass) > 1, "streamed under the limit");
+        // Every pass but those after the basis spans the 200 genes streams again, and the
+        // first cells are read once more, for the layer's baseline (issue #29).
+        let (whole, sample) = passes_and_rest(&reads, &one_pass);
+        assert!(whole > 1, "streamed under the limit");
+        let once: u64 = one_pass.values().sum();
+        assert!(
+            sample < once,
+            "{sample} reads beyond the passes, {once} in one"
+        );
         assert_eq!(pca_statistics(&statistics), held_pca, "{n_threads} threads");
         let (_, statistics, reads) = run(&held, &storage, threads(n_threads));
         assert_eq!(passes(&reads, &one_pass), 1);

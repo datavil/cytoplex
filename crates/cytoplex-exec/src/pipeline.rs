@@ -66,7 +66,7 @@ use crate::elementwise::ElementwiseMaps;
 use crate::expression::Prepared;
 use crate::gene_steps::{GeneStepKind, Genes, collect_inputs, pass_layers};
 use crate::harmony::{self, HarmonyStatistics};
-use crate::held_input::HeldInput;
+use crate::held_input::{HeldInput, stream_baseline};
 use crate::held_store::HeldStore;
 use crate::hvg;
 use crate::hvg_pass::BatchColumn;
@@ -998,10 +998,26 @@ impl Pipeline {
                     &source(Arc::clone(&readers), &operators, input.clone(), &held_store),
                     &thread_pool,
                     cross_cell.input_layer(),
+                    &accumulator,
                 )?)
             } else {
                 None
             };
+            // A layer almost without zeros is read as differences from each gene's most
+            // frequent value (issue #29), the same one whether it is held or streamed.
+            let baseline = match &held {
+                Some(held) => held.baseline().cloned(),
+                None if accumulator.takes_baseline() => stream_baseline(
+                    source(Arc::clone(&readers), &operators, input.clone(), &held_store),
+                    &thread_pool,
+                    cross_cell.input_layer(),
+                    &accumulator,
+                )?,
+                None => None,
+            };
+            if let Some(baseline) = baseline {
+                accumulator.set_baseline(baseline);
+            }
             for pass in 0..cross_cell.passes {
                 if accumulator.skips(pass) {
                     // Nothing left to compute (pca's basis stopped growing): counted as done.

@@ -21,6 +21,18 @@
   1e-10 of the first eigenvalue for `theta`: components beyond the rank are rounding.
 - Grow `T = Q^T C Q` with the basis and keep no products: the peak fell although more
   products run. The `K x K` eigendecomposition costs `6 K^2` `f64`s at the peak.
+- **A scaled layer is sparse in disguise** (issue #29): `scale` turns every zero of a gene
+  into one `float32` value, and a PCA does not see a shift per gene. So `pca` finds each
+  gene's most frequent value in the first 64 cells and reads the layer as the entries
+  that differ from it (`pca/baseline.rs`): exact with any clipping, no plan rewrite, and it
+  works on stored scaled layers. 102k cells: products 6.4 s to 0.3 s, peak 1.8 GB to 0.4 GB.
+  The choice must not see genes outside a gene set (a filter gives the same bits), nor
+  how blocks are cut.
+- **Small inputs are bound by the dense steps, not the passes** (pbmc3k scaled: 0.47 of
+  0.72 s, mostly the eigendecompositions of a basis grown to 960 columns). A thick restart
+  (keep the leading Ritz vectors, `T` their eigenvalues, the next block unchanged) caps
+  it; the residual formula still holds. Keep at least 240 directions: 4 widths of 20 no
+  longer settled pure noise in 30 products.
 - Centring stays implicit but per row: `w = x Q - mu^T Q`, then `C Q = X^T W - mu (sum w)`.
   `X^T X Q - n mu mu^T Q` cancels catastrophically (1.7e-2 off at means of 1e7,
   bug-hunter). Identical cells: total variance 0, report variance 0 and ratio NaN. Sketch `X^T Omega - mu (1^T

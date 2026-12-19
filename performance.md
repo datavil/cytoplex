@@ -3108,6 +3108,50 @@ values over every expressed gene (13,714).
   stops after as many products as on the CPU: scaled, 50 components, 14 on both, 2.4e-7 rad
   apart, cpu 0.694 s, metal 1.183 s; raw counts 8 on both, 6.3e-8 rad, 0.228 s and 0.499 s.
 
+## PCA on scaled data (issue #29)
+
+A centred `scale` fills its layer: every zero of a gene becomes the same value. `pca` now
+reads such a layer as the entries that differ from each gene's most frequent value, which
+its own centring cancels, so nothing is rounded or approximated and the clipping stays as it is.
+And a check of the components that has not settled compresses the Krylov basis to its
+leading directions, so its dense steps no longer grow with the passes.
+
+Measured Dec 19, 2026: Apple M4 (10 cores, 16 GB), release builds of `30e236e` (before)
+and of this change (after), scanpy 1.12.5; 50 components, 10 threads, one fresh process a
+run, the arms interleaved by `interleave.py` for 5 rounds, none dropped (1-minute load 2 to
+7). Seconds are the PCA alone, medians: cytoplex reads and decodes the stored layer in
+them (and scales it, in the rows "in the plan"), scanpy has the matrix in memory and is warm. Peak
+is the whole process. 2,000 highly variable genes of pbmc3k (2,700 cells) and of 17,041 bone
+marrow cells repeated 6 times; scaled is `scale(max_value=10)`.
+
+| input | before (s) | after (s) | scanpy (s) | after / scanpy | before (MB) | after (MB) | scanpy (MB) |
+|---|---|---|---|---|---|---|---|
+| 102k cells, scaled, stored | 8.235 | 0.867 | 2.229 | 0.39x | 1,805 | 416 | 2,818 |
+| 102k cells, scaled in the plan | 8.497 | 0.757 | 2.302 | 0.33x | 1,939 | 424 | 2,818 |
+| pbmc3k, scaled, stored | 0.718 | 0.209 | 0.101 | 2.1x | 156 | 151 | 450 |
+| pbmc3k, scaled in the plan | 0.723 | 0.208 | 0.102 | 2.0x | 160 | 108 | 449 |
+| 102k cells, log | 0.381 | 0.371 | 1.108 | 0.33x | 216 | 214 | 453 |
+| pbmc3k, log | 0.165 | 0.143 | 0.107 | 1.3x | 90 | 81 | 310 |
+
+- **Where the time went** (one traced run each, stored scaled layer): at 102k cells the
+  passes took 6.4 of 7.5 s, over 200 million entries of which 7 million carry
+  information (now 0.33 s); on pbmc3k the dense steps took 0.47 of 0.72 s, mostly
+  eigendecompositions of a basis of up to 960 columns (now at most 360 with 50 components, 0.17 s
+  in that run).
+- **Accuracy** against the exact PCA of the scaled layers, 10 and 50 components: variances
+  within 1.8e-8, the largest angle between the spans 2.5e-4 rad (tolerance 1e-2). The same bits
+  on 1, 3 and 10 threads and with the input held or streamed.
+- **Where cytoplex still loses:** pbmc3k, by 0.1 s. What is left there is the `f64` dense algebra of
+  about 16 blocks of 60 columns, most of it on one thread; scanpy's ARPACK iterates one
+  `float32` vector at a time on a matrix that small.
+- **Not helped:** a layer dense without a repeated value per gene, which is still read value by
+  value, and a run on Metal, whose kernels take the layer as it is.
+- **Under a `memory_limit`** the estimate still counts the scaled layer full, as the plan
+  cannot know how many values repeat: with 1 GB the 102k cells are streamed on every pass
+  (8.3 s, against 12.5 s before, one run each).
+- Pure noise (20,000 cells, 2,000 genes, 10 components), the hardest spectrum, took 1.65 s
+  against 1.54 s before (one run each).
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

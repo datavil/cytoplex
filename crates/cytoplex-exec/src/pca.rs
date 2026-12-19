@@ -21,7 +21,9 @@
 //!   spans the data), the passes left are skipped. The loadings take scikit-learn's
 //!   signs. A PCA that has not settled at the last product still gives its result, and
 //!   the run warns ([`PcaStatistics::warning`]). The rule reads only the reduced
-//!   products, so it stops at the same product on any thread count (R11).
+//!   products, so it stops at the same product on any thread count (R11). A check that has
+//!   not settled compresses the basis to its leading directions ([`KEPT_WIDTHS`], issue
+//!   #29).
 //! - the last pass: each cell's row `(x - mu) V` (scanpy's `X_pca`, in cell order) and
 //!   each gene's centred sum of squares (for the total variance).
 //!
@@ -31,6 +33,11 @@
 //! per-gene sums over disjoint ranges of genes. Every sum still adds its terms in cell
 //! order and each row's in gene order, so the bits are those of folding row by row, on
 //! any thread count.
+//!
+//! A layer almost without zeros that repeats one value per gene (as a centred `scale`
+//! writes) is read as sparse differences from those values (issue #29,
+//! `pca/baseline.rs`): `X` above is then the layer less its baseline, whose centred
+//! matrix, and so its PCA, is the same.
 //!
 //! Variance `lambda / (n - 1)` and its ratio to the total variance (the genes'
 //! variances with `ddof=1`, as scikit-learn's `explained_variance_ratio_`). Every
@@ -44,6 +51,7 @@
 //! statistics, [`PcaStatistics`]; terminals, 7.3), scanpy's other solvers, or
 //! `zero_center=False`.
 
+mod baseline;
 mod gpu;
 
 use std::sync::Arc;
@@ -55,6 +63,7 @@ use cytoplex_store::{CellBlock, CellValues};
 use rayon::prelude::*;
 
 use crate::kernels::KernelValue;
+pub(crate) use crate::pca::baseline::{Baseline, SAMPLE_CELLS};
 use crate::pca_dense::{Dense, Krylov, Ritz, norm, orthonormal};
 use crate::pipeline_block::PipelineBlock;
 
@@ -177,6 +186,18 @@ const FIRST_CHECK: u32 = 6;
 /// Products from one check of the residual to the next.
 const PRODUCTS_PER_CHECK: u32 = 2;
 
+/// The directions a check that has not settled keeps of the basis (issue #29): the
+/// leading Ritz vectors, this many widths of the sketch and at least
+/// [`KEPT_DIRECTIONS`]. So the basis stays below two checks' blocks more than that, and a
+/// check's eigendecomposition, the dearest step on a small input, stays small. Measured
+/// with 50 components on pbmc3k and 17k bone marrow cells, log and scaled: 4 widths
+/// needed at most 2 products more than keeping everything, 2 widths up to 6 more.
+const KEPT_WIDTHS: usize = 4;
+
+/// The least a check keeps: with few components 4 widths are few directions, and noise
+/// (20,000 cells, 10 components) then no longer settled within the passes.
+const KEPT_DIRECTIONS: usize = 240;
+
 /// Genes per range whose sums one thread adds in a leaf's fold (task 5.15): the
 /// range's sums stay in the core's cache while every row's values for it go by. Any
 /// split gives the same bits.
@@ -184,6 +205,10 @@ const GENES_PER_PART: usize = 256;
 
 /// Genes a tile of rows projects at a time (their rows of the matrix stay in cache).
 const GENES_PER_TILE: usize = 128;
+
+/// Entries of the rows a streamed pass writes as differences from the baseline at a time
+/// (at most 2 MB of them per leaf).
+const DIFFERING_ENTRIES: usize = 1 << 18;
 
 /// Rows per tile of a row-wise step (one parallel task).
 const ROWS_PER_TILE: usize = 64;
@@ -209,12 +234,12 @@ struct BlockRows<'a, T> {
 }
 
 impl<'a, T> BlockRows<'a, T> {
-    fn new(layer: &'a CellBlock, values: &'a [T], block: &'a PipelineBlock) -> Self {
+    fn new(layer: &'a CellBlock, values: &'a [T], cells: &'a [u64]) -> Self {
         Self {
             indptr: layer.indptr(),
             indices: layer.indices(),
             values,
-            cells: &block.cells,
+            cells,
         }
     }
 
@@ -371,7 +396,12 @@ pub(crate) struct PcaAccumulator {
     set_genes: Option<Vec<u32>>,
     /// Columns of `Omega` (`l`).
     width: usize,
+    /// Each stream gene's baseline (issue #29, `pca/baseline.rs`), if the layer has
+    /// one: every pass then reads the layer less its baseline, which the centring
+    /// cancels.
+    baseline: Option<Baseline>,
     n_cells: u64,
+    /// The gene means, of the layer less its baseline.
     means: Vec<f64>,
     /// The basis of the blocks multiplied so far, and `C` on it.
     krylov: Krylov,
@@ -444,6 +474,7 @@ impl PcaAccumulator {
             subset,
             set_genes,
             width,
+            baseline: None,
             n_cells: 0,
             means: Vec::new(),
             krylov: Krylov::new(),
@@ -458,6 +489,28 @@ impl PcaAccumulator {
             rows: Vec::new(),
             total_variance: f64::NAN,
         }
+    }
+
+    /// Whether the passes can read the layer as differences from a baseline
+    /// ([`Self::set_baseline`]): not on a GPU, whose kernels take the layer's rows.
+    pub(crate) fn takes_baseline(&self) -> bool {
+        self.gpu.is_none()
+    }
+
+    /// The baseline of the layer whose first blocks are `blocks` ([`Baseline::find`]).
+    pub(crate) fn find_baseline<'a>(
+        &self,
+        blocks: impl IntoIterator<Item = &'a CellBlock>,
+    ) -> Option<Baseline> {
+        Baseline::find(blocks, |gene| match &self.subset {
+            Some(subset) => subset[gene] != u32::MAX,
+            None => true,
+        })
+    }
+
+    /// Read the layer less `baseline` in every pass (call it before the first).
+    pub(crate) fn set_baseline(&mut self, baseline: Baseline) {
+        self.baseline = Some(baseline);
     }
 
     /// An empty leaf of pass `pass`.
@@ -525,33 +578,77 @@ impl PcaAccumulator {
         if let Some(kernels) = &self.gpu {
             return gpu::fold(self, kernels, leaf, group);
         }
+        let Some(baseline) = &self.baseline else {
+            self.fold_blocks(leaf, group);
+            return Ok(());
+        };
+        // A few rows at a time, so that a block's differences are never held at once.
+        let rows = (DIFFERING_ENTRIES / self.stream_genes.max(1)).max(1);
+        for (layer, block) in group {
+            for start in (0..layer.n_rows()).step_by(rows) {
+                let end = (start + rows).min(layer.n_rows());
+                let differing = baseline.differing(layer, start..end)?;
+                if let CellValues::F32(values) = differing.data() {
+                    let cells = &block.cells[start..end];
+                    self.fold_rows(leaf, &[BlockRows::new(&differing, values, cells)]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Self::fold`] for held blocks: those whose flag is set hold only the entries
+    /// that differ from the baseline ([`Baseline::differing`]).
+    ///
+    /// # Errors
+    /// Those of [`Self::fold`].
+    pub(crate) fn fold_held(
+        &self,
+        leaf: &mut PcaPartial,
+        group: &[(&CellBlock, &PipelineBlock, bool)],
+    ) -> Result<(), CytoplexError> {
+        for run in group.chunk_by(|left, right| left.2 == right.2) {
+            let blocks: Vec<_> = run
+                .iter()
+                .map(|&(layer, block, _)| (layer, block))
+                .collect();
+            if run[0].2 {
+                self.fold_blocks(leaf, &blocks);
+            } else {
+                self.fold(leaf, &blocks)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Add the rows of `group` as they are to `leaf`, on the CPU.
+    fn fold_blocks(&self, leaf: &mut PcaPartial, group: &[(&CellBlock, &PipelineBlock)]) {
         let f32_rows: Option<Vec<BlockRows<'_, f32>>> = group
             .iter()
             .map(|(layer, block)| match layer.data() {
-                CellValues::F32(values) => Some(BlockRows::new(layer, values, block)),
+                CellValues::F32(values) => Some(BlockRows::new(layer, values, &block.cells)),
                 CellValues::U32(_) => None,
             })
             .collect();
         if let Some(rows) = f32_rows {
             self.fold_rows(leaf, &rows);
-            return Ok(());
+            return;
         }
         let u32_rows: Option<Vec<BlockRows<'_, u32>>> = group
             .iter()
             .map(|(layer, block)| match layer.data() {
-                CellValues::U32(values) => Some(BlockRows::new(layer, values, block)),
+                CellValues::U32(values) => Some(BlockRows::new(layer, values, &block.cells)),
                 CellValues::F32(_) => None,
             })
             .collect();
         if let Some(rows) = u32_rows {
             self.fold_rows(leaf, &rows);
-            return Ok(());
+            return;
         }
         // Blocks of both value types (not from one stream): one at a time, in order.
         for &(layer, block) in group {
-            self.fold(leaf, &[(layer, block)])?;
+            self.fold_blocks(leaf, &[(layer, block)]);
         }
-        Ok(())
     }
 
     fn fold_rows<T: KernelValue>(&self, leaf: &mut PcaPartial, blocks: &[BlockRows<'_, T>]) {
@@ -582,18 +679,26 @@ impl PcaAccumulator {
             },
             None => Some(gene as usize),
         };
+        // A value of stream gene `gene`, less its baseline.
+        let baseline = self.baseline.as_ref().map(Baseline::values);
+        let shifted = move |gene: u32, value: T| match baseline {
+            Some(baseline) => value.to_f64() - f64::from(baseline[gene as usize]),
+            None => value.to_f64(),
+        };
         // Row `index`'s stored values of the genes of `part`, by position from the
         // part's start (genes outside a gene set skipped) (a
         // row's genes are strictly increasing, so they are one run of the row).
-        let part_row =
-            |part: GenePart, index: usize| {
-                let (genes, values) = entries(index);
-                let low = genes.partition_point(|&gene| gene < part.stream_start);
-                let high = low + genes[low..].partition_point(|&gene| gene < part.stream_end);
-                genes[low..high].iter().zip(&values[low..high]).filter_map(
-                    move |(&gene, &value)| Some((position(gene)? - part.start, value.to_f64())),
-                )
-            };
+        let part_row = |part: GenePart, index: usize| {
+            let (genes, values) = entries(index);
+            let low = genes.partition_point(|&gene| gene < part.stream_start);
+            let high = low + genes[low..].partition_point(|&gene| gene < part.stream_end);
+            genes[low..high]
+                .iter()
+                .zip(&values[low..high])
+                .filter_map(move |(&gene, &value)| {
+                    Some((position(gene)? - part.start, shifted(gene, value)))
+                })
+        };
         // Each gene sums its rows in cell order whatever the split (task 5.15): the
         // row-wise steps run in parallel over tiles of rows, each gene's sums over
         // disjoint ranges of genes, so the bits are those of folding the rows one by one.
@@ -628,7 +733,7 @@ impl PcaAccumulator {
                                     break;
                                 }
                                 if let Some(position) = position(gene) {
-                                    let value = values[cursor].to_f64();
+                                    let value = shifted(gene, values[cursor]);
                                     for (target, factor) in row.iter_mut().zip(matrix.row(position))
                                     {
                                         *target += value * factor;
@@ -833,11 +938,16 @@ impl PcaAccumulator {
                     && (pass - FIRST_CHECK).is_multiple_of(PRODUCTS_PER_CHECK)
                     && self.krylov.columns() >= self.n_components;
                 if last || check {
-                    let ritz = self.krylov.ritz(self.n_components)?;
+                    let kept = (KEPT_WIDTHS * self.width).max(KEPT_DIRECTIONS);
+                    let pairs = self.krylov.ritz(kept)?;
+                    let ritz = pairs.leading(self.n_components);
                     let residual = ritz.residual(&growth);
                     if last || residual <= RESIDUAL_TOLERANCE {
                         self.finish_basis(&ritz, residual);
                         return Ok(());
+                    }
+                    if self.krylov.columns() > kept {
+                        self.krylov.restart(&pairs);
                     }
                 }
                 self.set_block(growth.next);
@@ -901,6 +1011,17 @@ impl PcaAccumulator {
             .iter()
             .map(|value| value / self.total_variance)
             .collect();
+        // The layer's own means: those of the passes and the baseline they left out.
+        let mut means = self.means;
+        if let Some(baseline) = &self.baseline {
+            for (gene, mean) in means.iter_mut().enumerate() {
+                let stream_gene = match &self.set_genes {
+                    Some(set_genes) => set_genes[gene] as usize,
+                    None => gene,
+                };
+                *mean += f64::from(baseline.values()[stream_gene]);
+            }
+        }
         PcaStatistics {
             n_components: self.n_components,
             cells: Arc::new(self.cells),
@@ -909,7 +1030,7 @@ impl PcaAccumulator {
             loadings: Arc::new(loadings),
             variance,
             variance_ratio,
-            means: Arc::new(self.means),
+            means: Arc::new(means),
             products: self.products,
             residual: self.residual,
         }

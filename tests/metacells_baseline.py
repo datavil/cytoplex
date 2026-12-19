@@ -13,7 +13,9 @@ and by issue #1 (``pca`` stops once its components have settled: its line and es
 the embeddings and the graphs; the Leiden labels did not change) and by issue #2 (the
 estimate's ``peak_memory`` counts the writer and the allocator, and ``result_memory`` is
 new; nothing else changed) and by issue #33 (a row group holds only its own categories:
-only ``genes.parquet`` changed);
+only ``genes.parquet`` changed) and by issue #29 (``pca`` compresses its basis: the last
+digits of the PCA and the graphs' values, and so the UMAP layout; the neighbours and the
+Leiden labels did not change);
 ``tests/test_metacells.py`` compares the current build with it. Regenerate only on purpose, when a later task changes these outputs:
 
     uv run --directory tests python metacells_baseline.py

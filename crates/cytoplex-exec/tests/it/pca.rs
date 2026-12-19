@@ -13,12 +13,15 @@
 //! the products stop once the components have settled, so data without a gap between its
 //! variances gets more of them (and the exact components) and clear data fewer, the same
 //! number on any thread count; components that are rounding don't hold them up; a PCA
-//! still moving at the pass limit gives its result and warns.
+//! still moving at the pass limit gives its result and warns. Issue #29: a layer almost
+//! without zeros that repeats one value per gene (as `scale` writes) gives the exact PCA,
+//! with the same bits held or streamed, on any thread count and block size, and over a
+//! gene set or its filter.
 
 // A test crate: helpers outside `#[test]` fns may unwrap too (clippy.toml allows it in tests).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -168,12 +171,17 @@ fn run_with(
     threads: usize,
     control: &RunControl,
 ) -> Result<PcaStatistics, CytoplexError> {
+    run_on(plan, threads, control, PhysicalOptions::default())
+}
+
+fn run_on(
+    plan: &Arc<Plan>,
+    threads: usize,
+    control: &RunControl,
+    options: PhysicalOptions,
+) -> Result<PcaStatistics, CytoplexError> {
     let output = Output::members(plan, [Member::Embedding("X_pca".to_owned())]).unwrap();
-    let physical = physical_plan(
-        std::slice::from_ref(&output),
-        OptimizeOptions::ALL,
-        PhysicalOptions::default(),
-    );
+    let physical = physical_plan(std::slice::from_ref(&output), OptimizeOptions::ALL, options);
     let stream = Pipeline::new(&physical, 0).unwrap().run(
         ExecuteOptions::new(NonZeroUsize::new(threads).unwrap()).with_control(control.clone()),
     )?;
@@ -845,4 +853,131 @@ fn a_pca_at_the_pass_limit_warns() {
         "pca(layer='values', n_components=2) did not converge in 32 passes over the data";
     assert!(warnings[0].starts_with(expected), "{warnings:?}");
     assert!(warnings[0].contains("above 1e-4"), "{warnings:?}");
+}
+
+/// `rows` z-scored gene by gene and clipped at 3, as `scale(max_value=3)` writes them: every
+/// zero of a gene becomes the same value, not 0.
+fn scaled(rows: &[Vec<f32>]) -> Vec<Vec<f32>> {
+    let n = rows.len() as f64;
+    let mut out = rows.to_vec();
+    for gene in 0..rows[0].len() {
+        let mean = rows.iter().map(|row| f64::from(row[gene])).sum::<f64>() / n;
+        let squares: f64 = rows
+            .iter()
+            .map(|row| (f64::from(row[gene]) - mean).powi(2))
+            .sum();
+        let deviation = (squares / (n - 1.0)).sqrt();
+        for row in &mut out {
+            row[gene] = ((f64::from(row[gene]) - mean) / deviation).clamp(-3.0, 3.0) as f32;
+        }
+    }
+    out
+}
+
+/// The same bits held and streamed, on 1 and 3 threads, in whole and split blocks.
+fn assert_same_on_every_path(plan: &Arc<Plan>, expected: &PcaStatistics, label: &str) {
+    for hold_inputs in [true, false] {
+        for (threads, block_cells) in [(1, None), (3, None), (3, Some(5))] {
+            let options = PhysicalOptions {
+                hold_inputs,
+                max_block_cells: block_cells.and_then(NonZeroU64::new),
+                ..PhysicalOptions::default()
+            };
+            let found = run_on(plan, threads, &RunControl::new(), options).unwrap();
+            assert_eq!(
+                &found, expected,
+                "{label}: held {hold_inputs}, {threads} threads, blocks of {block_cells:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_scaled_layer_gives_the_exact_pca_on_every_path() {
+    let work = tempfile::tempdir().unwrap();
+    let store = work.path().join("scaled.cpx");
+    let mut sparse = data(300, 130, 6, 0.1, 21);
+    for (cell, row) in sparse.iter_mut().enumerate() {
+        // About one value in eight is left, and gene 4 has no zero at all.
+        for (gene, value) in row.iter_mut().enumerate() {
+            if (cell * 7 + gene * 3) % 4 != 0 {
+                *value = 0.0;
+            }
+        }
+        row[4] = 1.0 + (cell as f32 * 0.37).sin();
+    }
+    let rows = scaled(&sparse);
+    let zeros = rows.iter().flatten().filter(|&&value| value == 0.0).count();
+    assert!(zeros < 300 * 130 / 50, "{zeros} zeros: not a filled layer");
+    write_store(&store, &rows, false);
+    let plan = scan(&store)
+        .pca(Some("values"), "X_pca", 5, 0, None)
+        .unwrap();
+    let pca = run(&plan, 2).unwrap();
+    assert!(pca.converged());
+    let exact = exact(&rows, 5);
+    assert!(relative(pca.variance(), &exact.variance) < 1e-6);
+    assert!(relative(pca.variance_ratio(), &exact.ratio) < 1e-6);
+    let loadings: Vec<f64> = pca.loadings().iter().map(|&v| f64::from(v)).collect();
+    assert!(largest_angle(&loadings, &exact.loadings, 5, 5) < tolerance("pca.leading_angle"));
+    let embedding = pca.embedding().iter().map(|&value| f64::from(value));
+    assert!(largest_difference(embedding, &exact.embedding) < tolerance("pca.embedding"));
+    // The means are the layer's own, whatever the passes subtract.
+    for (gene, mean) in pca.means().iter().enumerate() {
+        let sum: f64 = rows.iter().map(|row| f64::from(row[gene])).sum();
+        assert!((mean - sum / 300.0).abs() < 1e-12, "gene {gene}");
+    }
+    assert_same_on_every_path(&plan, &pca, "scaled");
+
+    // Cells filtered before the node: the first cells reaching it come from later blocks.
+    let keep = Expr::binary(CellExpr::column("score"), BinaryOp::Gt, Literal::Int(101)).unwrap();
+    let filtered = scan(&store)
+        .filter_cells(&keep)
+        .unwrap()
+        .pca(Some("values"), "X_pca", 5, 0, None)
+        .unwrap();
+    let pca = run(&filtered, 2).unwrap();
+    assert_eq!(pca.cells(), (102..300).collect::<Vec<u64>>());
+    assert_same_on_every_path(&filtered, &pca, "filtered cells");
+
+    // A gene set gives the bits of its filter here too.
+    let selected = GeneExpr::column("selected");
+    let masked = scan(&store)
+        .pca(Some("values"), "X_pca", 5, 0, Some(&selected))
+        .unwrap();
+    let kept = scan(&store)
+        .filter_genes(&selected)
+        .unwrap()
+        .pca(Some("values"), "X_pca", 5, 0, None)
+        .unwrap();
+    let (masked, kept) = (run(&masked, 3).unwrap(), run(&kept, 3).unwrap());
+    assert_eq!(masked.embedding(), kept.embedding());
+    assert_eq!(masked.variance(), kept.variance());
+    assert_eq!(masked.variance_ratio(), kept.variance_ratio());
+    assert_eq!(masked.means(), kept.means());
+}
+
+/// The first cells promise a filled layer and the rest break the promise: the zeros of the
+/// later cells then differ from the baseline, and still count.
+#[test]
+fn a_layer_filled_only_at_its_start_is_read_right() {
+    let work = tempfile::tempdir().unwrap();
+    let store = work.path().join("start.cpx");
+    let mut rows = data(260, 90, 4, 0.3, 5);
+    for row in &mut rows[..70] {
+        for value in row.iter_mut() {
+            *value = if *value > 1.0 { *value } else { 2.5 };
+        }
+    }
+    write_store(&store, &rows, false);
+    let plan = scan(&store)
+        .pca(Some("values"), "X_pca", 4, 0, None)
+        .unwrap();
+    let pca = run(&plan, 2).unwrap();
+    let exact = exact(&rows, 4);
+    assert!(relative(pca.variance(), &exact.variance) < 1e-6);
+    assert!(relative(pca.variance_ratio(), &exact.ratio) < 1e-6);
+    let embedding = pca.embedding().iter().map(|&value| f64::from(value));
+    assert!(largest_difference(embedding, &exact.embedding) < tolerance("pca.embedding"));
+    assert_same_on_every_path(&plan, &pca, "filled at its start");
 }

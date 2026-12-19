@@ -36,7 +36,7 @@ use crate::elementwise::{ElementwiseMaps, cell_totals};
 use crate::hvg_pass::{BatchColumn, GroupPartial, HvgAccumulator};
 use crate::kernels::Kernels;
 use crate::operator::Operator;
-use crate::pca::{PCA_PASSES, PcaAccumulator, PcaPartial};
+use crate::pca::{Baseline, PCA_PASSES, PcaAccumulator, PcaPartial};
 use crate::pipeline_block::PipelineBlock;
 use crate::scale::{ScaleMap, ScaleStatistics, fold_moments};
 use crate::scrublet_pass::{GatheredRows, ScrubletAccumulator};
@@ -392,8 +392,31 @@ impl Accumulator {
         }
     }
 
-    /// Add a run of blocks to `leaf` (`group`: each block's input layer and the block,
-    /// in cell order), as folding them one by one with [`Self::fold`]; `pca` splits the
+    /// Whether the passes can read the input as differences from a baseline (issue #29).
+    pub(crate) fn takes_baseline(&self) -> bool {
+        matches!(self, Self::Pca(pca) if pca.takes_baseline())
+    }
+
+    /// The baseline of the input whose first blocks are `blocks`, if it has one.
+    pub(crate) fn find_baseline<'a>(
+        &self,
+        blocks: impl IntoIterator<Item = &'a CellBlock>,
+    ) -> Option<Baseline> {
+        match self {
+            Self::Pca(pca) => pca.find_baseline(blocks),
+            _ => None,
+        }
+    }
+
+    /// Read the input less `baseline` in every pass ([`Self::takes_baseline`]).
+    pub(crate) fn set_baseline(&mut self, baseline: Baseline) {
+        if let Self::Pca(pca) = self {
+            pca.set_baseline(baseline);
+        }
+    }
+
+    /// Add a run of held blocks to `leaf` (`group`: each block's input layer, the block
+    /// and whether the layer holds only what differs from the baseline, in cell order), as folding them one by one with [`Self::fold`]; `pca` splits the
     /// whole run over the pool's threads (task 5.15).
     ///
     /// # Errors
@@ -402,12 +425,12 @@ impl Accumulator {
         &self,
         pass: u32,
         leaf: &mut Partial,
-        group: &[(&CellBlock, &PipelineBlock)],
+        group: &[(&CellBlock, &PipelineBlock, bool)],
     ) -> Result<(), CytoplexError> {
         match (self, leaf) {
-            (Self::Pca(pca), Partial::Pca(partial)) => pca.fold(partial, group),
+            (Self::Pca(pca), Partial::Pca(partial)) => pca.fold_held(partial, group),
             (_, leaf) => {
-                for &(layer, block) in group {
+                for &(layer, block, _) in group {
                     self.fold(pass, leaf, layer, block)?;
                 }
                 Ok(())

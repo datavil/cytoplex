@@ -90,7 +90,7 @@
 //! median `normalize_total` `n_cells x 8`, `scale` and `highly_variable_genes`
 //! `n_genes x 16`, and while their statistics pass runs `n_genes x 16` more per block
 //! in flight and per subtree of its reduction tree (`log2(blocks) + 1`, task 5.6), a `filter_genes` reading the matrix `n_genes x 8`, `pca` (task 6.5) its Krylov
-//! basis at its widest, `n_genes x K x 8` with `K = min(l x `
+//! basis at the widest it could grow (the run compresses it at each check, issue #29), `n_genes x K x 8` with `K = min(l x `
 //! [`PCA_MAX_POWER_ITERATIONS`]`, n_genes)` and `l = min(n_components + `
 //! [`PCA_OVERSAMPLES`]`, n_genes)`, the four blocks its dense steps work in (`4 x n_genes x
 //! l x 8`) and the `K x K` covariance on the basis with its eigendecomposition
