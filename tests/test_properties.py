@@ -158,9 +158,14 @@ def _same_csr(first: Any, second: Any) -> None:
 
 
 def _same_bits(first: _cytoplex.Atlas, second: _cytoplex.Atlas) -> None:
-    """Two materialized plans with the same schema and the same bits in every member."""
-    schema = first.schema()
-    assert schema == second.schema()
+    """Two materialized plans with the same schema and the same bits in every member.
+
+    The default layer is the plan's, not the store's: ``collect`` keeps it, a scan of a
+    written store has none.
+    """
+    schema, other = first.schema(), second.schema()
+    schema["default_layer"] = other["default_layer"] = None
+    assert schema == other
     assert_frame_equal(
         first.cells.to_polars(), second.cells.to_polars(), check_exact=True
     )
