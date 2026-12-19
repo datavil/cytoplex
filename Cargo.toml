@@ -7,7 +7,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.0"  # the one version source: PyPI wheels, cytoplex.__version__ (docs/release.md)
+version = "0.2.1"  # the one version source: PyPI wheels, cytoplex.__version__ (docs/release.md)
 edition = "2024"
 rust-version = "1.95"  # sysinfo (via polars) needs 1.95; File::lock needs 1.89
 license = "MIT OR Apache-2.0"

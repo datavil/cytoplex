@@ -10,9 +10,10 @@ format versions it reads and writes.
 A release turns `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD` (the release
 workflow refuses a tag without that section, `scripts/release_version.py`).
 
-## [Unreleased]
+## [0.2.1] - 2026-12-19
 
-Store format: writes `format_version` "0.2", reads "0.1", "0.2".
+Store format: writes `format_version` "0.2", reads "0.1", "0.2", as 0.2.0 does. A PCA's embedding
+may now hold its variances too (format.md §6).
 
 ### Added
 
@@ -38,8 +39,8 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 - A text column with a different value in every cell (`observation_joinid` in CELLxGENE
   files) no longer makes a store's cell table, and the time to read it, grow with the square
   of the number of cells. Reading one at 400,000 cells takes 0.1 s instead of 5.8 s, and
-  0.6 s from a store written before; `pull` of the column no longer takes longer still. The file is still format 0.2 and reads in cytoplex 0.1.0 and
-  0.2.0. (#33)
+  0.6 s from a store written before; `pull` of the column no longer takes longer still. The
+  file is still format 0.2 and reads in cytoplex 0.1.0 and 0.2.0. (#33)
 - Runs that return no cell columns, such as `genes.to_polars()` after `with_genes` or
   `select_genes(...).layer(...).to_scipy()`, no longer read all of them. (#49)
 
