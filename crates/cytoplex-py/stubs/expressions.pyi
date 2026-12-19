@@ -104,6 +104,7 @@ class AtlasSchema(TypedDict):
     n_cells: int | None
     n_genes: int | None
     tiling: TilingSchema
+    default_layer: str | None
     cells: TableSchema
     genes: TableSchema
     layers: list[LayerSchema]

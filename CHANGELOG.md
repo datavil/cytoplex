@@ -14,6 +14,11 @@ workflow refuses a tag without that section, `scripts/release_version.py`).
 
 Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
+### Added
+
+- `Atlas.default_layer`, the name of the layer `with_default_layer` set or `None`, also the
+  key `default_layer` of `schema()`. (#48)
+
 ### Fixed
 
 - A text column with a different value in every cell (`observation_joinid` in CELLxGENE

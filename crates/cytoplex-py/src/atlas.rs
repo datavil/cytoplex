@@ -130,6 +130,30 @@ impl Atlas {
         self.derive(py, self.plan.with_default_layer(layer))
     }
 
+    /// The layer ``with_default_layer`` set, or ``None`` (a property).
+    ///
+    /// ``gene_expression`` and short gene names read it. Steps that take ``layer=None``
+    /// (``normalize_total``, ``pca``, ``rank_genes_groups``, ...) read the layer the
+    /// latest step wrote first, and this one only when no step wrote one: pass
+    /// ``layer=`` to make both read the same.
+    ///
+    /// Returns
+    /// -------
+    /// str or None
+    ///     The name of the layer. Nothing is read from the store.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store)
+    /// >>> atlas.default_layer is None
+    /// True
+    /// >>> atlas.with_default_layer("counts").normalize_total(1e4).log1p().default_layer
+    /// 'counts'
+    #[getter]
+    fn default_layer(&self) -> Option<&str> {
+        self.plan.default_layer()
+    }
+
     /// Resolve the names in an expression against this plan (R6).
     ///
     /// Every ``feature(...)`` name becomes the one column, gene or embedding component
@@ -3238,7 +3262,8 @@ impl Atlas {
     /// AtlasSchema
     ///     A new dict the caller owns: ``n_cells`` and ``n_genes`` (``None`` when only
     ///     running the plan can tell, after a filter on that axis), ``tiling``
-    ///     (``cell_block_size``, ``gene_block_size``), ``cells`` and ``genes`` (as
+    ///     (``cell_block_size``, ``gene_block_size``), ``default_layer`` (as the
+    ///     property; not in ``schema.json``), ``cells`` and ``genes`` (as
     ///     ``Table.schema()``), and the lists ``layers``, ``embeddings``, ``graphs``
     ///     and ``modalities`` (as the handles' ``schema()``), stored members first,
     ///     then those the plan adds in plan order (a written store sorts them by

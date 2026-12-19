@@ -360,6 +360,22 @@ SCAN "..." (2 cells x 3 genes)
 <Atlas plan: 1 node · cells: 2 · genes: 3 · layers: counts>
 ```
 
+### Atlas.default_layer
+
+```python
+Atlas.default_layer: str | None
+```
+
+The layer ``with_default_layer`` set, or ``None`` (a property).
+
+```python
+>>> atlas = scan(store)
+>>> atlas.default_layer is None
+True
+>>> atlas.with_default_layer("counts").normalize_total(1e4).log1p().default_layer
+'counts'
+```
+
 ### Atlas.cells
 
 ```python

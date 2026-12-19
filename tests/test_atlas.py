@@ -101,6 +101,7 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
     assert public == {
         "resolve",
         "with_default_layer",
+        "default_layer",
         "filter",
         "select_genes",
         "take_cells",

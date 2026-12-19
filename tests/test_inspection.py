@@ -280,6 +280,7 @@ def test_schema_of_a_scan_is_the_store_schema(store: Path) -> None:
         "n_cells",
         "n_genes",
         "tiling",
+        "default_layer",
         "cells",
         "genes",
         "layers",
@@ -287,6 +288,19 @@ def test_schema_of_a_scan_is_the_store_schema(store: Path) -> None:
         "graphs",
         "modalities",
     ]
+
+
+def test_default_layer(store: Path) -> None:
+    """Issue 48: the layer ``with_default_layer`` set, whatever the steps write."""
+    atlas = cytoplex.scan(store)
+    assert atlas.default_layer is None
+    assert atlas.schema()["default_layer"] is None
+    plan = atlas.with_default_layer("counts").log1p(into="fresh")
+    for found in (plan, cytoplex.from_json(plan.to_json()), plan.collect()):
+        assert found.default_layer == "counts"
+        assert found.schema()["default_layer"] == "counts"
+    assert plan.with_default_layer("fresh").default_layer == "fresh"
+    assert plan.default_layer == "counts"
 
 
 def test_schema_follows_the_plan(store: Path) -> None:
