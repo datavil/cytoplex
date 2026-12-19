@@ -21,7 +21,7 @@ use std::sync::Arc;
 use cytoplex_core::Axis;
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::GivenValues;
-use cytoplex_store::{FloatValues, read_embedding, read_graph};
+use cytoplex_store::{FloatValues, PcaVariance, read_embedding, read_graph};
 use zarrs::storage::ReadableStorageTraits;
 
 use crate::block_stream::{StreamSource, Windows};
@@ -79,6 +79,8 @@ pub(crate) struct Rows {
     pub(crate) keys: Arc<Vec<u64>>,
     pub(crate) width: usize,
     pub(crate) values: FloatValues,
+    /// The variances of the `pca` whose cell embedding this is (issue 47).
+    pub(crate) pca: Option<PcaVariance>,
     /// The row of each store position, `u32::MAX` for none.
     row_of: Vec<u32>,
 }
@@ -90,8 +92,15 @@ impl Rows {
             keys,
             width,
             values,
+            pca: None,
             row_of,
         }
+    }
+
+    /// The same rows with the variances of their `pca`.
+    pub(crate) fn with_pca(mut self, pca: Option<PcaVariance>) -> Self {
+        self.pca = pca;
+        self
     }
 
     /// The row of store position `key`, if it has one.
@@ -217,7 +226,7 @@ impl StoredMembers {
         let embedding = read_embedding(Path::new(&self.store), name)?;
         let keys = Arc::new((0..embedding.n_rows()).collect());
         let width = usize::try_from(embedding.width).unwrap_or(usize::MAX);
-        let rows = Arc::new(Rows::new(keys, width, embedding.values));
+        let rows = Arc::new(Rows::new(keys, width, embedding.values).with_pca(embedding.pca));
         self.embeddings.insert(name.to_owned(), Arc::clone(&rows));
         Ok(rows)
     }
@@ -249,7 +258,11 @@ impl StoredMembers {
                 Arc::clone(&pca.cells),
                 pca.n_components(),
                 FloatValues::F32(pca.embedding().to_vec()),
-            ),
+            )
+            .with_pca(Some(PcaVariance {
+                variance: pca.variance().to_vec(),
+                variance_ratio: pca.variance_ratio().to_vec(),
+            })),
             (EmbeddingSource::Loadings { .. }, Some(NodeStatistics::Pca(pca))) => Rows::new(
                 Arc::clone(&pca.genes),
                 pca.n_components(),

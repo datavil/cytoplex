@@ -78,7 +78,7 @@ pub use commit_check::CommitCheck;
 pub use concat::{ConcatOptions, concat};
 pub use concat_tables::Join;
 pub use csr::CsrMatrix;
-pub use embedding_io::{Embedding, FloatValues, read_embedding};
+pub use embedding_io::{Embedding, FloatValues, PcaVariance, read_embedding};
 pub use export_h5ad::{
     DEFAULT_EXPORT_BLOCKS_IN_FLIGHT, SinkH5adOptions, sink_h5ad, sink_h5ad_checked,
 };

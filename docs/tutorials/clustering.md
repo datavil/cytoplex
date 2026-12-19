@@ -104,8 +104,8 @@ it is real work:
 3. **`log1p_` QC columns** (`log1p_total_counts`, `log1p_n_genes_by_counts`): closed by
    task 6.13. They are `.log1p()` on the QC expressions, and the UMAP QC panels show
    them as the tutorial does.
-4. **No `pca_variance_ratio` plot**: PCA's variances do not reach Python (`uns` is
-   empty, 7.8 Open (2)).
+4. **No `pca_variance_ratio` plot** in this tutorial: its values are
+   `embedding("X_pca").variance_ratio()` (issue 47).
 5. **Leiden's `n_iterations`** is not provided (deviations.md).
 6. **The haemoglobin pattern** `^HB[^(P)]` is written as "starts with HB and not with
    HBP": cytoplex's string expressions have no regular expressions. It selects the same

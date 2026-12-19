@@ -71,6 +71,46 @@ impl FloatValues {
     }
 }
 
+/// What a `pca` found besides its embedding (issue 47): one value per component, kept in
+/// the embedding array's attributes (format.md §6).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PcaVariance {
+    /// Each component's variance, largest first.
+    pub variance: Vec<f64>,
+    /// Each component's share of the total variance; `NaN` when that is 0.
+    pub variance_ratio: Vec<f64>,
+}
+
+impl PcaVariance {
+    /// As stored: `NaN` is `null`.
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({ "variance": self.variance, "variance_ratio": self.variance_ratio })
+    }
+
+    /// The `pca` attribute of an embedding of `width` components; `None` if it breaks
+    /// format.md §6.
+    fn from_json(value: &serde_json::Value, width: u64) -> Option<Self> {
+        let list = |key: &str| {
+            let values: Option<Vec<f64>> = value
+                .get(key)?
+                .as_array()?
+                .iter()
+                .map(|value| {
+                    value
+                        .is_null()
+                        .then_some(f64::NAN)
+                        .or_else(|| value.as_f64())
+                })
+                .collect();
+            values.filter(|values| values.len() as u64 == width)
+        };
+        Some(Self {
+            variance: list("variance")?,
+            variance_ratio: list("variance_ratio")?,
+        })
+    }
+}
+
 /// One embedding: row `i` is cell (or gene) `i` of its store, `width` components a row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Embedding {
@@ -82,6 +122,8 @@ pub struct Embedding {
     pub width: u64,
     /// Row-major values, `rows x width`.
     pub values: FloatValues,
+    /// The variances of the `pca` that computed it, if one did.
+    pub pca: Option<PcaVariance>,
 }
 
 impl Embedding {
@@ -143,9 +185,8 @@ pub fn read_embedding(store: &Path, name: &str) -> Result<Embedding, CytoplexErr
     let path = format!("/embeddings/{name}");
     let array = Array::open(storage, &path)
         .map_err(|error| corrupt(format!("cannot open the array: {error}")))?;
-    let axis = array
-        .attributes()
-        .get("cytoplex")
+    let attributes = array.attributes().get("cytoplex");
+    let axis = attributes
         .and_then(|cytoplex| cytoplex.get("axis"))
         .and_then(|axis| axis.as_str());
     if axis != Some(axis_name(entry.axis)) {
@@ -165,6 +206,17 @@ pub fn read_embedding(store: &Path, name: &str) -> Result<Embedding, CytoplexErr
             entry.width
         )));
     }
+    let pca = attributes
+        .and_then(|cytoplex| cytoplex.get("pca"))
+        .map(|value| {
+            PcaVariance::from_json(value, entry.width).ok_or_else(|| {
+                corrupt(format!(
+                    "attributes.cytoplex.pca does not hold {} numbers as variance and as variance_ratio",
+                    entry.width
+                ))
+            })
+        })
+        .transpose()?;
     let stored = array.data_type().to_string();
     let values = match entry.dtype {
         FloatDtype::Float32 if stored == DataType::Float32.to_string() => {
@@ -185,6 +237,7 @@ pub fn read_embedding(store: &Path, name: &str) -> Result<Embedding, CytoplexErr
         axis: entry.axis,
         width: entry.width,
         values,
+        pca,
     })
 }
 
@@ -205,10 +258,11 @@ pub(crate) fn write_embedding(
         FloatValues::F64(_) => (DataType::Float64, FillValue::from(0.0_f64)),
     };
     let mut attributes = serde_json::Map::new();
-    attributes.insert(
-        "cytoplex".to_owned(),
-        serde_json::json!({ "axis": axis_name(embedding.axis) }),
-    );
+    let mut described = serde_json::json!({ "axis": axis_name(embedding.axis) });
+    if let Some(pca) = &embedding.pca {
+        described["pca"] = pca.to_json();
+    }
+    attributes.insert("cytoplex".to_owned(), described);
     let row_name = match embedding.axis {
         Axis::Cells => "cell",
         Axis::Genes => "gene",

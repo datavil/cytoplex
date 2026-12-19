@@ -1336,6 +1336,20 @@ Run the plan and return the embedding as a NumPy array.
 ((2, 1), dtype('float32'))
 ```
 
+### Embedding.variance_ratio
+
+```python
+Embedding.variance_ratio(*, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> polars.DataFrame
+```
+
+How much of the variance each component of a PCA holds, as a Polars ``DataFrame``.
+
+```python
+>>> atlas = scan(store).log1p(layer="counts", into="log1p").pca(layer="log1p", into="X_pca", n_components=1, seed=0)
+>>> atlas.embedding("X_pca").variance_ratio().columns
+['component', 'variance', 'variance_ratio']
+```
+
 ### Embedding.to_torch
 
 ```python

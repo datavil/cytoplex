@@ -612,6 +612,7 @@ impl Pipeline {
                     axis: source.axis(),
                     width: rows.width as u64,
                     values: rows.take(keys, "embedding", name)?,
+                    pca: rows.pca.clone(),
                 });
             }
             for (name, source) in &spec.graphs {

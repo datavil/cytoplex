@@ -599,6 +599,8 @@ fn group_rows(
         axis: Axis::Cells,
         width: embedding.width,
         values: embedding.values.take(rows),
+        // Means of groups are not the PCA's cells.
+        pca: None,
     })
 }
 

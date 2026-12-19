@@ -415,7 +415,7 @@ Embedding `<embedding>` is a Zarr array `embeddings/<embedding>`:
 
 | Field | Value |
 | --- | --- |
-| attributes | `{"cytoplex": {"axis": "cells"}}` or `{"cytoplex": {"axis": "genes"}}` |
+| attributes | `{"cytoplex": {"axis": "cells"}}` or `{"cytoplex": {"axis": "genes"}}`; optional `pca` beside `axis` (below) |
 | shape | `[n_cells, width]` or `[n_genes, width]`, `width >= 1` |
 | dtype | `float32` or `float64` |
 | `dimension_names` | `["cell", "component"]` or `["gene", "component"]` |
@@ -425,6 +425,11 @@ Embedding `<embedding>` is a Zarr array `embeddings/<embedding>`:
 
 - Dense: every element is stored (subject to the all-fill-chunk rule of §4.4). There
   are no nulls; `NaN` is a value.
+- `pca` (optional, issue 47) describes the PCA whose cell embedding this is:
+  `{"variance": [...], "variance_ratio": [...]}`, `width` numbers each, component 0 first;
+  `null` stands for `NaN`. Written from cytoplex 0.2.1 with no change of `format_version`, an
+  exception to §11 decided by the user on Dec 19, 2026: readers of 0.2 use no attribute here
+  but `axis`, so they read such a store as before.
 - Row `i` of a cells embedding is cell `i`; row `j` of a genes embedding is gene `j`
   (for example PCA loadings, anndata `varm`).
 
@@ -673,7 +678,7 @@ thread and at one thread per core, in both sinks (full check and CI).
 
 - Writers write the `format_version` they implement (§3).
 - A **minor** bump (`0.1` to `0.2`) adds only optional members, optional JSON keys or new
-  allowed values. A **major** bump changes the meaning of an existing member or adds a
+  allowed values (one exception: `pca` in §6). A **major** bump changes the meaning of an existing member or adds a
   required one.
 - **While MAJOR is 0, there is no compatibility promise.** A reader accepts exactly the
   `0.x` versions it implements and rejects every other version with a coded storage

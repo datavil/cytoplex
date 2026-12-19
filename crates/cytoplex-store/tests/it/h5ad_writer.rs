@@ -63,12 +63,14 @@ fn embeddings() -> Vec<Embedding> {
             axis: Axis::Cells,
             width: 2,
             values: FloatValues::F32((0..N_CELLS * 2).map(|value| value as f32 / 3.0).collect()),
+            pca: None,
         },
         Embedding {
             name: "loadings".to_owned(),
             axis: Axis::Genes,
             width: 3,
             values: FloatValues::F64((0..N_GENES * 3).map(|value| value as f64 - 0.5).collect()),
+            pca: None,
         },
     ]
 }

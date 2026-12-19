@@ -3855,6 +3855,53 @@ Examples
 >>> array.shape, array.dtype
 ((2, 1), dtype('float32'))
 
+### Embedding.variance_ratio
+
+```python
+Embedding.variance_ratio(*, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> polars.DataFrame
+```
+
+How much of the variance each component of a PCA holds, as a Polars ``DataFrame``.
+
+scanpy's ``uns["pca"]["variance"]`` and ``["variance_ratio"]``, for an elbow plot.
+A ``pca`` in the plan runs; one written by ``sink_zarr`` or held by ``collect`` is
+read. Cells filtered after the ``pca`` do not change the values.
+
+Parameters
+----------
+memory_limit : str or int or None, default=None
+    The most memory this call may add to the process, as ``Atlas.collect`` takes it.
+threads : int or None, default=None
+    Threads that run the plan; ``None`` for one per CPU core. The result does
+    not depend on it (R11).
+progress : callable or None, default=None
+    Called as ``progress(done, total)`` on the calling thread while the plan
+    runs; never for a plain ``scan``, which runs nothing.
+
+Returns
+-------
+polars.DataFrame
+    A new frame with one row per component: ``component`` (from 0, as in
+    ``names()``), ``variance`` and ``variance_ratio``, its share of the total
+    variance of the genes used (``NaN`` if that is 0).
+
+Raises
+------
+PlanError
+    ``CP-E215``: the embedding is not the cell embedding of a ``pca``, or was saved
+    by cytoplex 0.2.0 or older, which kept no variances; or a ``memory_limit``,
+    ``threads`` or ``progress`` that is not accepted.
+MemoryLimitError
+    ``CP-E401``: the plan cannot run within ``memory_limit``.
+NotImplementedYetError
+    ``CP-E601``: the plan has a step the executor does not run yet.
+
+Examples
+--------
+>>> atlas = scan(store).log1p(layer="counts", into="log1p").pca(layer="log1p", into="X_pca", n_components=1, seed=0)
+>>> atlas.embedding("X_pca").variance_ratio().columns
+['component', 'variance', 'variance_ratio']
+
 ### Embedding.to_torch
 
 ```python

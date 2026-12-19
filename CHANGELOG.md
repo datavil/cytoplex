@@ -16,6 +16,9 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
 ### Added
 
+- `Embedding.variance_ratio()` gives the variance and variance ratio of each component of a
+  `pca`, for an elbow plot. Stores keep them with the embedding; cytoplex 0.2.0 reads such
+  stores and leaves the values out. Stores saved before have none. (#47)
 - `convert`, `scan` (for `.h5ad` files) and `from_anndata` take `raw_layer=`, the layer name of
   `raw.X`. CELLxGENE files keep the counts there: `layer="lognorm", raw_layer="counts"`. A
   `raw` with other genes than `X`, or in another order, is refused (`CP-E120`). cytoplex 0.2.0

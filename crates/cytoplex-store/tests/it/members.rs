@@ -43,6 +43,7 @@ fn cell_embedding() -> Embedding {
         axis: Axis::Cells,
         width: 3,
         values: FloatValues::F32((0..15).map(|value| value as f32 * 0.5 - 2.0).collect()),
+        pca: None,
     }
 }
 
@@ -52,6 +53,7 @@ fn gene_embedding() -> Embedding {
         axis: Axis::Genes,
         width: 2,
         values: FloatValues::F64(vec![1.0, -0.0, f64::NAN, 1e300, 0.25, -3.5]),
+        pca: None,
     }
 }
 

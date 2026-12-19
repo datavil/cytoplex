@@ -168,8 +168,8 @@ lap("scrublet, normalize, log1p, hvg")
 # the plan keeps every gene, so the marker ranking and the marker plots below read
 # all of them from this one plan. The tutorial's first Leiden runs igraph's flavour
 # with `n_iterations=2`; cytoplex's runs until no move improves (deviations.md "Leiden and
-# Louvain parameters not provided"). `pca_variance_ratio` cannot be drawn: PCA's
-# variances do not reach Python (7.8 Open (2)).
+# Louvain parameters not provided"). `pca_variance_ratio` is not drawn here; its values are
+# `embedding("X_pca").variance_ratio()`.
 
 # %%
 resolutions = (0.02, 0.5, 2.0)

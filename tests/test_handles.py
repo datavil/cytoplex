@@ -42,7 +42,7 @@ INSPECTION = {"names", "schema", "estimate"}
 TERMINALS = {
     "Table": {"to_polars", "lazy"},
     "Matrix": {"to_scipy", "to_batches", "to_dense", "to_torch"},
-    "Embedding": {"to_numpy", "to_torch"},
+    "Embedding": {"to_numpy", "to_torch", "variance_ratio"},
     "Graph": {"to_scipy", "to_edges"},
     "Modality": set[str](),
 }
@@ -56,8 +56,11 @@ STUB_DUNDERS = {name: DLPACK if name == "Embedding" else set[str]() for name in 
 
 
 def _allowed_public(name: str) -> bool:
-    """A public member is an inspection method, ``lazy`` or a ``to_*`` terminal."""
-    return name in INSPECTION or name == "lazy" or name.startswith("to_")
+    """A public member is an inspection method, ``lazy``, a ``to_*`` terminal or a PCA's
+    ``variance_ratio`` (issue 47), which reads only.
+    """
+    named = INSPECTION | {"lazy", "variance_ratio"}
+    return name in named or name.startswith("to_")
 
 
 def _store(folder: Path) -> Path:

@@ -23,6 +23,7 @@ use cytoplex_core::{
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{Estimate, Member, Plan, Returned};
 use cytoplex_store::{CsrMatrix, FloatValues, TableAxis};
+use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use pyo3_stub_gen::derive::*;
@@ -1028,15 +1029,15 @@ impl PyEmbedding {
         Self { handle, collected }
     }
 
-    /// Run the plan and read the embedding as a new rows x components NumPy array.
-    fn array<'py>(
+    /// Run the plan and read the embedding.
+    fn read(
         &self,
-        py: Python<'py>,
+        py: Python<'_>,
         method: &str,
         memory_limit: Option<&Bound<'_, PyAny>>,
         threads: Option<&Bound<'_, PyAny>>,
         progress: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    ) -> PyResult<cytoplex_store::Embedding> {
         let store = run(
             py,
             method,
@@ -1049,9 +1050,20 @@ impl PyEmbedding {
             &Returned::Member(Member::Embedding(self.handle.schema().name.clone())),
         )?;
         let name = self.handle.schema().name.as_str();
-        let embedding = py
-            .detach(|| cytoplex_store::read_embedding(store.source.path(), name))
-            .map_err(|error| to_py_err(py, &error))?;
+        py.detach(|| cytoplex_store::read_embedding(store.source.path(), name))
+            .map_err(|error| to_py_err(py, &error))
+    }
+
+    /// Run the plan and read the embedding as a new rows x components NumPy array.
+    fn array<'py>(
+        &self,
+        py: Python<'py>,
+        method: &str,
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let embedding = self.read(py, method, memory_limit, threads, progress)?;
         let (rows, width) = (embedding.n_rows(), embedding.width);
         match embedding.values {
             FloatValues::F32(values) => handoff::to_array2(py, rows, width, values),
@@ -1166,6 +1178,84 @@ impl PyEmbedding {
         progress: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         self.array(py, "Embedding.to_numpy", memory_limit, threads, progress)
+    }
+
+    /// How much of the variance each component of a PCA holds, as a Polars ``DataFrame``.
+    ///
+    /// scanpy's ``uns["pca"]["variance"]`` and ``["variance_ratio"]``, for an elbow plot.
+    /// A ``pca`` in the plan runs; one written by ``sink_zarr`` or held by ``collect`` is
+    /// read. Cells filtered after the ``pca`` do not change the values.
+    ///
+    /// Parameters
+    /// ----------
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes it.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core. The result does
+    ///     not depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread while the plan
+    ///     runs; never for a plain ``scan``, which runs nothing.
+    ///
+    /// Returns
+    /// -------
+    /// polars.DataFrame
+    ///     A new frame with one row per component: ``component`` (from 0, as in
+    ///     ``names()``), ``variance`` and ``variance_ratio``, its share of the total
+    ///     variance of the genes used (``NaN`` if that is 0).
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: the embedding is not the cell embedding of a ``pca``, or was saved
+    ///     by cytoplex 0.2.0 or older, which kept no variances; or a ``memory_limit``,
+    ///     ``threads`` or ``progress`` that is not accepted.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
+    /// NotImplementedYetError
+    ///     ``CP-E601``: the plan has a step the executor does not run yet.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).log1p(layer="counts", into="log1p").pca(layer="log1p", into="X_pca", n_components=1, seed=0)
+    /// >>> atlas.embedding("X_pca").variance_ratio().columns
+    /// ['component', 'variance', 'variance_ratio']
+    #[pyo3(signature = (*, memory_limit = None, threads = None, progress = None))]
+    #[gen_stub(override_return_type(type_repr = "polars.DataFrame", imports = ("polars",)))]
+    fn variance_ratio<'py>(
+        &self,
+        py: Python<'py>,
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let method = "Embedding.variance_ratio";
+        let embedding = self.read(py, method, memory_limit, threads, progress)?;
+        let Some(pca) = embedding.pca else {
+            let error = terminal::invalid(
+                method,
+                "embedding",
+                format!("{:?}", embedding.name),
+                "it holds no variances: it is not the cell embedding of a pca, or cytoplex 0.2.0 or older saved it",
+                "the embedding a pca step writes, such as atlas.pca(...).embedding('X_pca')",
+            );
+            return Err(to_py_err(py, &error));
+        };
+        let components: Vec<u32> = (0_u32..).take(pca.variance.len()).collect();
+        let columns = vec![
+            Series::new("component".into(), components).into_column(),
+            Series::new("variance".into(), pca.variance).into_column(),
+            Series::new("variance_ratio".into(), pca.variance_ratio).into_column(),
+        ];
+        let frame = DataFrame::new_infer_height(columns).map_err(|error| {
+            let error = CytoplexError::StoreIo {
+                operation: "build the frame".to_owned(),
+                path: embedding.name.clone(),
+                detail: error.to_string(),
+            };
+            to_py_err(py, &error)
+        })?;
+        handoff::to_polars(py, frame)
     }
 
     /// Run the plan and return the embedding as a PyTorch tensor on ``device``.
