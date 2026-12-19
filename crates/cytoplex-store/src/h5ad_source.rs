@@ -20,7 +20,7 @@ use cytoplex_error::CytoplexError;
 use polars::prelude::DataFrame;
 
 use crate::import_h5::{H5File, attr_string};
-use crate::import_h5ad::{read_dataframe, read_h5ad};
+use crate::import_h5ad::{RAW_MATRIX, read_dataframe, read_h5ad};
 use crate::import_ids::suffix_ids;
 use crate::import_symbols::add_symbols;
 use crate::names::validate_member_name;
@@ -47,9 +47,9 @@ pub fn is_h5ad(path: &Path) -> bool {
 /// then `CP-E120` for a `csc_matrix`.
 pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema, CytoplexError> {
     let file = H5File::open(path)?;
-    let members = h5ad_layers(&file, &options.layer)?;
+    let members = h5ad_layers(&file, options)?;
     // The importer's reading and checks. No matrix is read: no budget, one row.
-    let import = read_h5ad(&file, &options.layer, 1, 1)?;
+    let import = read_h5ad(&file, &options.layer, options.raw_layer.as_deref(), 1, 1)?;
     let (n_cells, n_genes) = (import.cells.height() as u64, import.genes.height() as u64);
     let describe = |axis: TableAxis, frame: DataFrame| {
         let mut columns = table_columns(axis, &prepared(axis, frame, options)?)?;
@@ -155,12 +155,12 @@ fn prepared(
     encode_strings(axis, &frame)
 }
 
-/// Every matrix of the file, in the importer's order: the layer's name (`x_layer` for
-/// `X`) and its member.
-fn h5ad_layers(file: &H5File, x_layer: &str) -> Result<Vec<(String, String)>, CytoplexError> {
+/// Every matrix of the file, in the importer's order: the layer's name (`layer` for
+/// `X`, `raw_layer` for `raw/X`) and its member.
+fn h5ad_layers(file: &H5File, options: &H5adScan) -> Result<Vec<(String, String)>, CytoplexError> {
     let mut layers = Vec::new();
     if file.exists("X") {
-        layers.push((x_layer.to_owned(), "X".to_owned()));
+        layers.push((options.layer.clone(), "X".to_owned()));
     }
     if file.exists("layers") {
         let names = file
@@ -171,6 +171,9 @@ fn h5ad_layers(file: &H5File, x_layer: &str) -> Result<Vec<(String, String)>, Cy
             let member = format!("layers/{name}");
             (name, member)
         }));
+    }
+    if let Some(name) = &options.raw_layer {
+        layers.push((name.clone(), RAW_MATRIX.to_owned()));
     }
     Ok(layers)
 }
@@ -184,7 +187,7 @@ pub(crate) fn h5ad_member(
     layer: &str,
     options: &H5adScan,
 ) -> Result<String, CytoplexError> {
-    h5ad_layers(file, &options.layer)?
+    h5ad_layers(file, options)?
         .into_iter()
         .find(|(name, _)| name == layer)
         .map(|(_, member)| member)

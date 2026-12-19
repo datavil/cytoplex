@@ -4202,6 +4202,7 @@ def convert(
     /,
     *,
     layer: builtins.str,
+    raw_layer: builtins.str | None,
     on_duplicate_ids: builtins.str,
     symbol: builtins.str | None,
     overwrite: builtins.bool,
@@ -4259,6 +4260,7 @@ def from_anndata(
     target: builtins.str | os.PathLike[builtins.str],
     *,
     layer: builtins.str = "counts",
+    raw_layer: builtins.str | None = None,
     on_duplicate_ids: typing.Literal["error", "suffix"] = "error",
     symbol: builtins.str | None = None,
     overwrite: builtins.bool = False,
@@ -4267,9 +4269,9 @@ def from_anndata(
     Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
 
     The store holds what ``adata.write_h5ad(path)`` followed by ``convert(path, target)``
-    gives: ``X``, ``layers``, ``obs`` and ``var``. The other members (``obsm``, ``varm``,
-    ``obsp``, ``varp``, ``uns``, ``raw``) are not imported, as by ``convert``; add an
-    embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
+    gives: ``X``, ``layers``, ``obs`` and ``var``, and ``raw.X`` with ``raw_layer``. The other
+    members (``obsm``, ``varm``, ``obsp``, ``varp``, ``uns``) are not imported, as by
+    ``convert``; add an embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
     it in place.
 
     Parameters
@@ -4281,6 +4283,10 @@ def from_anndata(
         on disk.
     layer : str, default="counts"
         Layer name of ``X``. The object's ``layers`` keep their own names.
+    raw_layer : str, optional
+        Layer name of ``adata.raw.X``, which is the counts when ``X`` is normalized, as in
+        ``layer="lognorm", raw_layer="counts"``. ``raw`` must have the genes of ``X`` in the
+        same order. Default: ``raw`` is not imported.
     on_duplicate_ids : {"error", "suffix"}, default="error"
         Repeated cell or gene IDs (``obs_names``, ``var_names``): ``"error"`` refuses the
         object; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
@@ -4306,7 +4312,9 @@ def from_anndata(
     DuplicateIdError
         ``CP-E101``: repeated IDs with ``on_duplicate_ids="error"``.
     InputFileError
-        ``CP-E120``: an encoding or dtype that cannot be imported; ``CP-E121``: invalid
+        ``CP-E120``: an encoding or dtype that cannot be imported, or a
+        ``raw_layer`` for an object whose ``raw`` is missing or has other genes than ``X``;
+        ``CP-E121``: invalid
         values, such as a negative count in an integer matrix.
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an object that already has a
@@ -4806,6 +4814,7 @@ def scan(
     /,
     *,
     layer: builtins.str | None = None,
+    raw_layer: builtins.str | None = None,
     on_duplicate_ids: typing.Literal["error", "suffix"] | None = None,
     symbol: builtins.str | None = None,
 ) -> Atlas:
@@ -4819,7 +4828,7 @@ def scan(
 
     An ``.h5ad`` file is read in place, with no store written: every step and terminal
     gives what it gives on the store ``convert`` writes for that file with the same
-    ``layer``, ``on_duplicate_ids`` and ``symbol``. ``obs`` and ``var`` are read and checked by the
+    ``layer``, ``raw_layer``, ``on_duplicate_ids`` and ``symbol``. ``obs`` and ``var`` are read and checked by the
     scan; matrices only by a run, one block of cells at a time. Scan the file to work
     with it once or twice; ``convert`` it to work with it often, on few genes, or from a
     matrix stored by gene (see Notes).
@@ -4832,6 +4841,11 @@ def scan(
     layer : str, optional
         For an ``.h5ad`` file only: the layer name of ``X``, as in ``convert``.
         Default: ``"counts"``. The file's ``layers`` keep their own names.
+    raw_layer : str, optional
+        For an ``.h5ad`` file only: the layer name of ``raw.X``, as in ``convert``. Files
+        with a normalized ``X``, such as CELLxGENE's, keep the counts there:
+        ``layer="lognorm", raw_layer="counts"``. ``raw`` must have the genes of ``X`` in the
+        same order. Default: ``raw`` is not read.
     on_duplicate_ids : {"error", "suffix"}, optional
         For an ``.h5ad`` file only: what happens to repeated cell or gene IDs, as in
         ``convert``. ``"error"`` (the default) refuses the file; ``"suffix"`` appends
@@ -4857,12 +4871,14 @@ def scan(
     StoreIOError
         ``CP-E110``: a file of the store, or the ``.h5ad`` file, cannot be read.
     PlanError
-        ``CP-E215``: ``layer``, ``on_duplicate_ids`` or ``symbol`` given for a cytoplex store.
+        ``CP-E215``: ``layer``, ``raw_layer``, ``on_duplicate_ids`` or ``symbol`` given for a
+        cytoplex store.
     DuplicateIdError
         ``CP-E101``: repeated IDs in an ``.h5ad`` file, with ``on_duplicate_ids="error"``.
     InputFileError
         ``CP-E120``: an ``.h5ad`` file with an encoding or dtype that cannot be read, or
-        a matrix stored by gene (``csc_matrix``). ``CP-E121``: invalid content.
+        a matrix stored by gene (``csc_matrix``), or a ``raw_layer`` for a file whose
+        ``raw`` is missing or has other genes than ``X``. ``CP-E121``: invalid content.
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` file that already has a
         ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
@@ -4876,8 +4892,8 @@ def scan(
     - The plan remembers the file's length and modification time, in ``to_json()`` too. A
       run on a file edited or replaced since the scan is refused (``CP-E127``): scan it
       again. A copy of the file has another modification time; moving it keeps the time.
-    - ``obsm``, ``varm``, ``obsp``, ``varp``, ``uns`` and ``raw`` are not read, as in
-      ``convert``.
+    - ``obsm``, ``varm``, ``obsp``, ``varp`` and ``uns`` are not read, as in ``convert``,
+      and ``raw`` only with ``raw_layer``.
     - A layer's ``nnz`` in ``schema()`` is the number of entries the file stores: an upper
       bound if it holds zeros or repeated entries, and cells x genes for a dense matrix.
       Values and results are those of the converted store; only estimates based on

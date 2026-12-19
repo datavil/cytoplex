@@ -43,8 +43,8 @@ plan at the end of this page.
 ### Scanning an `.h5ad` file or converting it
 
 `cp.scan("data.h5ad")` gives what `cp.convert("data.h5ad", "data.cpx")` and then
-`cp.scan("data.cpx")` give. `scan` takes `layer=`, `on_duplicate_ids=` and `symbol=` with
-`convert`'s meaning, for `.h5ad` files only. Times are in
+`cp.scan("data.cpx")` give. `scan` takes `layer=`, `raw_layer=`, `on_duplicate_ids=` and
+`symbol=` with `convert`'s meaning, for `.h5ad` files only. Times are in
 [performance.md](https://github.com/datavil/cytoplex/blob/main/performance.md).
 
 Scan the file for a first look, or for one or two runs: nothing is converted first and no

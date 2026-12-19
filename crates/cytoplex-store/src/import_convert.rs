@@ -40,6 +40,8 @@ pub struct ConvertOptions {
     pub layer: String,
     /// What to do with repeated cell or gene IDs.
     pub on_duplicate_ids: OnDuplicateIds,
+    /// Layer name of an `.h5ad` file's `raw/X` (issue 34); `None` leaves `raw` out.
+    pub raw_layer: Option<String>,
     /// The gene column to store as `symbol` too (issue 32); `None` for the input's own
     /// `symbol` column, if any.
     pub symbol: Option<String>,
@@ -62,6 +64,7 @@ impl Default for ConvertOptions {
         Self {
             layer: "counts".to_owned(),
             on_duplicate_ids: OnDuplicateIds::Error,
+            raw_layer: None,
             symbol: None,
             overwrite: false,
             tiling: Tiling::default(),
@@ -156,10 +159,24 @@ pub fn convert(
     let kind = input_kind(source)?;
     let budget = options.memory_budget_bytes;
     let block_rows = options.tiling.cell_block_size;
+    if options.raw_layer.is_some() && kind != InputKind::H5ad {
+        return Err(CytoplexError::UnsupportedInput {
+            path: source.display().to_string(),
+            problem: "raw_layer names the raw matrix of an .h5ad file, and this is not one"
+                .to_owned(),
+            accepted: "leave raw_layer out; layer names the matrix of a 10x input".to_owned(),
+        });
+    }
     match kind {
         InputKind::H5ad => {
             let file = H5File::open(source)?;
-            let import = read_h5ad(&file, &options.layer, budget, block_rows)?;
+            let import = read_h5ad(
+                &file,
+                &options.layer,
+                options.raw_layer.as_deref(),
+                budget,
+                block_rows,
+            )?;
             write_import(import, source, source, target, options)
         }
         InputKind::TenxH5 => {

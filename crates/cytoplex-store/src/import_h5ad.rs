@@ -81,10 +81,15 @@ fn checked_encoding(
     }
 }
 
-/// Read an `.h5ad` file: tables now, matrices as row sources.
+/// The member that holds the matrix of `AnnData.raw`.
+pub(crate) const RAW_MATRIX: &str = "raw/X";
+
+/// Read an `.h5ad` file: tables now, matrices as row sources; `raw/X` as the last layer
+/// if `raw_layer` names it.
 pub(crate) fn read_h5ad<'a>(
     file: &'a H5File,
     x_layer: &str,
+    raw_layer: Option<&str>,
     budget_bytes: u64,
     block_rows: u64,
 ) -> Result<Import<'a>, CytoplexError> {
@@ -114,6 +119,13 @@ pub(crate) fn read_h5ad<'a>(
             });
         }
     }
+    if let Some(name) = raw_layer {
+        check_raw_genes(file, &genes)?;
+        layers.push(ImportLayer {
+            name: name.to_owned(),
+            source: matrix(file, RAW_MATRIX, shape, budget_bytes, block_rows)?,
+        });
+    }
     Ok(Import {
         kind: "h5ad",
         cells,
@@ -123,7 +135,55 @@ pub(crate) fn read_h5ad<'a>(
     })
 }
 
-/// A matrix member (`X` or a layer) as a row source.
+/// `raw/X` can be a layer only if `raw` has the genes of `var` (`genes`), in their order.
+///
+/// # Errors
+/// `CP-E120` if the file has no `raw/X`, or `raw/var` has other genes.
+fn check_raw_genes(file: &H5File, genes: &DataFrame) -> Result<(), CytoplexError> {
+    if !file.exists("raw") || !file.exists(RAW_MATRIX) {
+        return Err(file.unsupported(
+            RAW_MATRIX,
+            "the file has no raw matrix for raw_layer to name",
+            "leave raw_layer out; layer names the matrix X",
+        ));
+    }
+    // The gene IDs only, as written: before any suffix for repeated ones.
+    let raw = read_dataframe(
+        file,
+        "raw/var",
+        TableAxis::Genes,
+        Some(&[]),
+        &mut Vec::new(),
+    )?;
+    let id = TableAxis::Genes.id_column();
+    let ids = |frame: &DataFrame| {
+        frame
+            .column(id)
+            .cloned()
+            .map_err(|error| file.read_error("raw/var", error))
+    };
+    let (raw_ids, main_ids) = (ids(&raw)?, ids(genes)?);
+    if raw_ids.equals_missing(&main_ids) {
+        return Ok(());
+    }
+    let problem = if raw_ids.len() == main_ids.len() {
+        "raw has as many genes as X, but other ones or in another order".to_owned()
+    } else {
+        format!(
+            "raw has {} genes and X has {}",
+            raw_ids.len(),
+            main_ids.len()
+        )
+    };
+    Err(file.unsupported(
+        "raw/var",
+        &problem,
+        "leave raw_layer out; to import the raw values of X's genes, set \
+         adata.layers['counts'] = adata.raw[:, adata.var_names].X in anndata and save the file",
+    ))
+}
+
+/// A matrix member (`X`, a layer or `raw/X`) as a row source.
 pub(crate) fn matrix<'a>(
     file: &'a H5File,
     member: &str,

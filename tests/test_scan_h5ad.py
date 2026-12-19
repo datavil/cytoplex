@@ -392,6 +392,7 @@ def test_file_arguments_are_refused_for_a_store(tmp_path: Path) -> None:
     assert _code(lambda: cytoplex.scan(store, layer="counts")) == "CP-E215"
     assert _code(lambda: cytoplex.scan(store, on_duplicate_ids="error")) == "CP-E215"
     assert _code(lambda: cytoplex.scan(store, symbol="symbol")) == "CP-E215"
+    assert _code(lambda: cytoplex.scan(store, raw_layer="raw")) == "CP-E215"
 
 
 def test_plan_json_names_how_the_file_is_read(tmp_path: Path) -> None:

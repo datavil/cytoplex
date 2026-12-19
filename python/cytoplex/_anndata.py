@@ -86,7 +86,7 @@ def read(
     return adata
 
 
-def write(adata: "anndata.AnnData", path: str) -> None:
+def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> None:
     """Write the members of ``adata`` that ``convert`` imports to an ``.h5ad`` file.
 
     These are ``X``, ``layers``, ``obs`` and ``var``. They go through a second ``AnnData``
@@ -100,6 +100,8 @@ def write(adata: "anndata.AnnData", path: str) -> None:
         into memory first.
     path : str
         The ``.h5ad`` file to create.
+    raw : bool, default=False
+        Write ``adata.raw`` too, if there is one (``raw_layer`` of ``from_anndata``).
 
     Returns
     -------
@@ -138,4 +140,8 @@ def write(adata: "anndata.AnnData", path: str) -> None:
                 if name is not None
             },
         )
+        # None without a raw, which anndata's annotation leaves out.
+        raw_part = cast("anndata.Raw | None", adata.raw) if raw else None
+        if raw_part is not None:
+            shared.raw = anndata.AnnData(X=raw_part.X, var=raw_part.var.copy())
     shared.write_h5ad(path)

@@ -71,6 +71,9 @@ pub struct H5adScan {
     pub layer: String,
     /// What happens to repeated cell or gene IDs.
     pub on_duplicate_ids: OnDuplicateIds,
+    /// The layer name of `raw/X` (issue 34); not read, and left out of the JSON, when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_layer: Option<String>,
     /// The gene column read as `symbol` too (issue 32); left out of the JSON when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
@@ -86,6 +89,7 @@ impl Default for H5adScan {
         Self {
             layer: "counts".to_owned(),
             on_duplicate_ids: OnDuplicateIds::default(),
+            raw_layer: None,
             symbol: None,
             file: None,
         }

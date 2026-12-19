@@ -16,6 +16,10 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
 ### Added
 
+- `convert`, `scan` (for `.h5ad` files) and `from_anndata` take `raw_layer=`, the layer name of
+  `raw.X`. CELLxGENE files keep the counts there: `layer="lognorm", raw_layer="counts"`. A
+  `raw` with other genes than `X`, or in another order, is refused (`CP-E120`). cytoplex 0.2.0
+  refuses a saved plan that scans a file with it (`CP-E217`). (#34)
 - `convert`, `scan` (for `.h5ad` files), `from_anndata` and `concat` take `symbol=`, the gene
   column that holds the gene symbols, such as `symbol="feature_name"` for CELLxGENE files. A
   copy of it becomes the `symbol` column, so `by="symbol"` works. cytoplex 0.2.0 refuses a

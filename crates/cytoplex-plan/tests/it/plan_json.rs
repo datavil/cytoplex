@@ -96,6 +96,7 @@ fn scans() -> Vec<Arc<Plan>> {
             Some(H5adScan {
                 layer: "umis".to_owned(),
                 on_duplicate_ids: OnDuplicateIds::Suffix,
+                raw_layer: Some("counts".to_owned()),
                 symbol: Some("feature_name".to_owned()),
                 file: Some(FileStamp {
                     bytes: 1 << 40,

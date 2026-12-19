@@ -295,7 +295,13 @@ fn read_source<'a>(
     let block_rows = convert.tiling.cell_block_size;
     let import = match opened {
         Opened::Store(store) => return read_store(store),
-        Opened::H5(file, InputKind::H5ad) => read_h5ad(file, &convert.layer, budget, block_rows)?,
+        Opened::H5(file, InputKind::H5ad) => read_h5ad(
+            file,
+            &convert.layer,
+            convert.raw_layer.as_deref(),
+            budget,
+            block_rows,
+        )?,
         Opened::H5(file, _) => read_10x(file, &convert.layer)?,
         Opened::Mtx(files) => read_mtx(files, &convert.layer, budget, block_rows)?,
     };

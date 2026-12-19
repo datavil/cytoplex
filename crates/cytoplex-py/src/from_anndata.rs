@@ -12,6 +12,7 @@ use cytoplex_error::CytoplexError;
 use cytoplex_store::{ConvertOptions, check_target};
 use pyo3::exceptions::PyOSError;
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 use pyo3_stub_gen::derive::*;
 
 use crate::atlas::{Atlas, scan_store, wrong_type};
@@ -24,9 +25,9 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
 ///
 /// The store holds what ``adata.write_h5ad(path)`` followed by ``convert(path, target)``
-/// gives: ``X``, ``layers``, ``obs`` and ``var``. The other members (``obsm``, ``varm``,
-/// ``obsp``, ``varp``, ``uns``, ``raw``) are not imported, as by ``convert``; add an
-/// embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
+/// gives: ``X``, ``layers``, ``obs`` and ``var``, and ``raw.X`` with ``raw_layer``. The other
+/// members (``obsm``, ``varm``, ``obsp``, ``varp``, ``uns``) are not imported, as by
+/// ``convert``; add an embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
 /// it in place.
 ///
 /// Parameters
@@ -38,6 +39,10 @@ const RECORDED_PATH: &str = "<AnnData>";
 ///     on disk.
 /// layer : str, default="counts"
 ///     Layer name of ``X``. The object's ``layers`` keep their own names.
+/// raw_layer : str, optional
+///     Layer name of ``adata.raw.X``, which is the counts when ``X`` is normalized, as in
+///     ``layer="lognorm", raw_layer="counts"``. ``raw`` must have the genes of ``X`` in the
+///     same order. Default: ``raw`` is not imported.
 /// on_duplicate_ids : {"error", "suffix"}, default="error"
 ///     Repeated cell or gene IDs (``obs_names``, ``var_names``): ``"error"`` refuses the
 ///     object; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
@@ -63,7 +68,9 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// DuplicateIdError
 ///     ``CP-E101``: repeated IDs with ``on_duplicate_ids="error"``.
 /// InputFileError
-///     ``CP-E120``: an encoding or dtype that cannot be imported; ``CP-E121``: invalid
+///     ``CP-E120``: an encoding or dtype that cannot be imported, or a
+///     ``raw_layer`` for an object whose ``raw`` is missing or has other genes than ``X``;
+///     ``CP-E121``: invalid
 ///     values, such as a negative count in an integer matrix.
 /// StoreInputError
 ///     ``CP-E102``/``CP-E103`` for a bad layer name (an object that already has a
@@ -106,7 +113,8 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// [0, 7]
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (adata, target, *, layer="counts", on_duplicate_ids="error", symbol=None, overwrite=false))]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (adata, target, *, layer="counts", raw_layer=None, on_duplicate_ids="error", symbol=None, overwrite=false))]
 pub fn from_anndata(
     py: Python<'_>,
     #[gen_stub(override_type(type_repr = "anndata.AnnData", imports = ("anndata",)))] adata: &Bound<
@@ -115,6 +123,7 @@ pub fn from_anndata(
     >,
     target: PathBuf,
     layer: &str,
+    raw_layer: Option<String>,
     #[gen_stub(override_type(type_repr = "typing.Literal['error', 'suffix']", imports = ("typing",)))]
     on_duplicate_ids: &str,
     symbol: Option<String>,
@@ -124,17 +133,33 @@ pub fn from_anndata(
         let error = wrong_type("from_anndata", "an anndata.AnnData", adata);
         return Err(to_py_err(py, &error));
     }
+    let with_raw = raw_layer.is_some();
     let options = ConvertOptions {
         recorded_path: Some(RECORDED_PATH.to_owned()),
-        ..crate::convert::options(py, layer.to_owned(), on_duplicate_ids, symbol, overwrite)?
+        ..crate::convert::options(
+            py,
+            layer.to_owned(),
+            raw_layer,
+            on_duplicate_ids,
+            symbol,
+            overwrite,
+        )?
     };
     // Before the temporary copy is written; the importer checks again.
     check_target(&target, overwrite).map_err(|error| to_py_err(py, &error))?;
 
     let folder = temporary_folder(py, "from_anndata")?;
     let source = folder.path().join("adata.h5ad");
+    let arguments = PyDict::new(py);
+    if with_raw {
+        arguments.set_item("raw", true)?;
+    }
     py.import("cytoplex._anndata")?
-        .call_method1("write", (adata, source.display().to_string()))
+        .call_method(
+            "write",
+            (adata, source.display().to_string()),
+            Some(&arguments),
+        )
         .map_err(|error| {
             if !error.is_instance_of::<PyOSError>(py) {
                 return error;

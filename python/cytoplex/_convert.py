@@ -17,6 +17,7 @@ def convert(
     target: str | os.PathLike[str],
     *,
     layer: str = "counts",
+    raw_layer: str | None = None,
     on_duplicate_ids: Literal["error", "suffix"] = "error",
     symbol: str | None = None,
     overwrite: bool = False,
@@ -48,6 +49,11 @@ def convert(
     layer : str, default="counts"
         Layer name of the main matrix (``X``, or the 10x counts). ``.h5ad`` layers keep
         their own names.
+    raw_layer : str or None, default=None
+        For an ``.h5ad`` file only: layer name of ``raw.X``. Files with a normalized ``X``,
+        such as CELLxGENE's, keep the counts there: ``layer="lognorm",
+        raw_layer="counts"``. ``raw`` must have the genes of ``X`` in the same order.
+        ``None``: ``raw`` is not imported.
     on_duplicate_ids : {"error", "suffix"}, default="error"
         Repeated cell or gene IDs: ``"error"`` refuses the input before any matrix is
         read; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
@@ -71,7 +77,8 @@ def convert(
     DuplicateIdError
         ``CP-E101``: repeated IDs with ``on_duplicate_ids="error"``.
     InputFileError
-        ``CP-E120``: an unknown file kind, encoding or dtype; ``CP-E121``: invalid
+        ``CP-E120``: an unknown file kind, encoding or dtype, or a ``raw_layer`` for an
+        input without ``raw`` or whose ``raw`` has other genes than ``X``; ``CP-E121``: invalid
         input values or structure, such as a negative count in an integer matrix.
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` that already has a
@@ -113,6 +120,7 @@ def convert(
         os.fspath(source),
         os.fspath(target),
         layer=layer,
+        raw_layer=raw_layer,
         on_duplicate_ids=on_duplicate_ids,
         symbol=symbol,
         overwrite=overwrite,
