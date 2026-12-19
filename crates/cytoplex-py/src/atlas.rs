@@ -4095,7 +4095,7 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 ///
 /// An ``.h5ad`` file is read in place, with no store written: every step and terminal
 /// gives what it gives on the store ``convert`` writes for that file with the same
-/// ``layer`` and ``on_duplicate_ids``. ``obs`` and ``var`` are read and checked by the
+/// ``layer``, ``on_duplicate_ids`` and ``symbol``. ``obs`` and ``var`` are read and checked by the
 /// scan; matrices only by a run, one block of cells at a time. Scan the file to work
 /// with it once or twice; ``convert`` it to work with it often, on few genes, or from a
 /// matrix stored by gene (see Notes).
@@ -4112,6 +4112,11 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 ///     For an ``.h5ad`` file only: what happens to repeated cell or gene IDs, as in
 ///     ``convert``. ``"error"`` (the default) refuses the file; ``"suffix"`` appends
 ///     ``-1``, ``-2``, ... to later occurrences. The file itself is never changed.
+/// symbol : str, optional
+///     For an ``.h5ad`` file only: the gene column (``var``) that holds the gene symbols,
+///     such as ``"feature_name"`` in CELLxGENE files, as in ``convert``. A copy of it is
+///     the ``symbol`` column, which ``by="symbol"`` reads. Default: the file's own
+///     ``symbol`` column, if any.
 ///
 /// Returns
 /// -------
@@ -4128,7 +4133,7 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// StoreIOError
 ///     ``CP-E110``: a file of the store, or the ``.h5ad`` file, cannot be read.
 /// PlanError
-///     ``CP-E215``: ``layer`` or ``on_duplicate_ids`` given for a cytoplex store.
+///     ``CP-E215``: ``layer``, ``on_duplicate_ids`` or ``symbol`` given for a cytoplex store.
 /// DuplicateIdError
 ///     ``CP-E101``: repeated IDs in an ``.h5ad`` file, with ``on_duplicate_ids="error"``.
 /// InputFileError
@@ -4137,7 +4142,8 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// StoreInputError
 ///     ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` file that already has a
 ///     ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
-///     bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns.
+///     bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+///     ``symbol`` that is missing, not text, or beside a ``symbol`` column too).
 ///
 /// Notes
 /// -----
@@ -4189,13 +4195,14 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// cytoplex.errors.CorruptStoreError: CP-E116: ...
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (store, /, *, layer=None, on_duplicate_ids=None))]
+#[pyo3(signature = (store, /, *, layer=None, on_duplicate_ids=None, symbol=None))]
 pub fn scan(
     py: Python<'_>,
     store: PathBuf,
     layer: Option<String>,
     #[gen_stub(override_type(type_repr = "typing.Literal['error', 'suffix'] | None", imports = ("typing",)))]
     on_duplicate_ids: Option<&str>,
+    symbol: Option<String>,
 ) -> PyResult<Atlas> {
     let source = if cytoplex_store::is_h5ad(&store) {
         let mut options = H5adScan::default();
@@ -4206,6 +4213,7 @@ pub fn scan(
             options.on_duplicate_ids =
                 OnDuplicateIds::parse(value).map_err(|error| to_py_err(py, &error))?;
         }
+        options.symbol = symbol;
         AtlasSource::scan_h5ad(store, options).map_err(|error| to_py_err(py, &error))?
     } else {
         // A store's layers have their names and its IDs are unique: refused, so the
@@ -4213,6 +4221,7 @@ pub fn scan(
         let given = [
             ("layer", layer.as_deref()),
             ("on_duplicate_ids", on_duplicate_ids),
+            ("symbol", symbol.as_deref()),
         ];
         for (parameter, value) in given {
             if let Some(value) = value {

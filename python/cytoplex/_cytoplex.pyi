@@ -4189,6 +4189,7 @@ def concat(
     join: builtins.str,
     layer: builtins.str,
     on_duplicate_ids: builtins.str,
+    symbol: builtins.str | None,
     overwrite: builtins.bool,
 ) -> None:
     r"""
@@ -4202,6 +4203,7 @@ def convert(
     *,
     layer: builtins.str,
     on_duplicate_ids: builtins.str,
+    symbol: builtins.str | None,
     overwrite: builtins.bool,
 ) -> None:
     r"""
@@ -4258,6 +4260,7 @@ def from_anndata(
     *,
     layer: builtins.str = "counts",
     on_duplicate_ids: typing.Literal["error", "suffix"] = "error",
+    symbol: builtins.str | None = None,
     overwrite: builtins.bool = False,
 ) -> Atlas:
     r"""
@@ -4282,6 +4285,10 @@ def from_anndata(
         Repeated cell or gene IDs (``obs_names``, ``var_names``): ``"error"`` refuses the
         object; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
         ``AnnData.obs_names_make_unique`` does.
+    symbol : str, optional
+        The gene column (``var``) that holds the gene symbols, such as ``"feature_name"``
+        in CELLxGENE files. A copy of it becomes the ``symbol`` column, which
+        ``by="symbol"`` reads. Default: the object's own ``symbol`` column, if any.
     overwrite : bool, default=False
         Replace an existing cytoplex store at ``target`` once the new one is complete.
         Anything other than a cytoplex store is never replaced.
@@ -4304,7 +4311,8 @@ def from_anndata(
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an object that already has a
         ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
-        bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns,
+        bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+        ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
         ``CP-E118`` if ``target`` exists and may not be replaced (checked first).
     StoreIOError
         ``CP-E110``: the temporary file or the store cannot be written.
@@ -4799,6 +4807,7 @@ def scan(
     *,
     layer: builtins.str | None = None,
     on_duplicate_ids: typing.Literal["error", "suffix"] | None = None,
+    symbol: builtins.str | None = None,
 ) -> Atlas:
     r"""
     Open the cytoplex store or ``.h5ad`` file at ``store`` as the root of a lazy plan.
@@ -4810,7 +4819,7 @@ def scan(
 
     An ``.h5ad`` file is read in place, with no store written: every step and terminal
     gives what it gives on the store ``convert`` writes for that file with the same
-    ``layer`` and ``on_duplicate_ids``. ``obs`` and ``var`` are read and checked by the
+    ``layer``, ``on_duplicate_ids`` and ``symbol``. ``obs`` and ``var`` are read and checked by the
     scan; matrices only by a run, one block of cells at a time. Scan the file to work
     with it once or twice; ``convert`` it to work with it often, on few genes, or from a
     matrix stored by gene (see Notes).
@@ -4827,6 +4836,11 @@ def scan(
         For an ``.h5ad`` file only: what happens to repeated cell or gene IDs, as in
         ``convert``. ``"error"`` (the default) refuses the file; ``"suffix"`` appends
         ``-1``, ``-2``, ... to later occurrences. The file itself is never changed.
+    symbol : str, optional
+        For an ``.h5ad`` file only: the gene column (``var``) that holds the gene symbols,
+        such as ``"feature_name"`` in CELLxGENE files, as in ``convert``. A copy of it is
+        the ``symbol`` column, which ``by="symbol"`` reads. Default: the file's own
+        ``symbol`` column, if any.
 
     Returns
     -------
@@ -4843,7 +4857,7 @@ def scan(
     StoreIOError
         ``CP-E110``: a file of the store, or the ``.h5ad`` file, cannot be read.
     PlanError
-        ``CP-E215``: ``layer`` or ``on_duplicate_ids`` given for a cytoplex store.
+        ``CP-E215``: ``layer``, ``on_duplicate_ids`` or ``symbol`` given for a cytoplex store.
     DuplicateIdError
         ``CP-E101``: repeated IDs in an ``.h5ad`` file, with ``on_duplicate_ids="error"``.
     InputFileError
@@ -4852,7 +4866,8 @@ def scan(
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` file that already has a
         ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
-        bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns.
+        bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+        ``symbol`` that is missing, not text, or beside a ``symbol`` column too).
 
     Notes
     -----

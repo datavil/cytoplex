@@ -90,7 +90,7 @@ cell_profile('AAACATACAACCAC-1', layer='counts') > 0
 ### concat
 
 ```python
-concat(sources: Sequence[str | os.PathLike[str]], target: str | os.PathLike[str], *, label: str = 'sample', keys: Sequence[str] | None = None, join: Literal['inner', 'outer'] = 'inner', layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', overwrite: bool = False) -> None
+concat(sources: Sequence[str | os.PathLike[str]], target: str | os.PathLike[str], *, label: str = 'sample', keys: Sequence[str] | None = None, join: Literal['inner', 'outer'] = 'inner', layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, overwrite: bool = False) -> None
 ```
 
 Combine several samples into a new cytoplex store, as ``anndata.concat``.
@@ -122,7 +122,7 @@ Combine several samples into a new cytoplex store, as ``anndata.concat``.
 ### convert
 
 ```python
-convert(source: str | os.PathLike[str], target: str | os.PathLike[str], *, layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', overwrite: bool = False) -> None
+convert(source: str | os.PathLike[str], target: str | os.PathLike[str], *, layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, overwrite: bool = False) -> None
 ```
 
 Import a single-cell matrix file into a new cytoplex store.
@@ -169,7 +169,7 @@ cytoplex.errors.ResolutionError: CP-E208: invalid feature name 'log1p:'...
 ### from_anndata
 
 ```python
-from_anndata(adata: anndata.AnnData, target: str | os.PathLike[str], *, layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', overwrite: bool = False) -> Atlas
+from_anndata(adata: anndata.AnnData, target: str | os.PathLike[str], *, layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, overwrite: bool = False) -> Atlas
 ```
 
 Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
@@ -292,7 +292,7 @@ The JSON Schema (draft 2020-12) of the plan JSON this cytoplex writes and reads.
 ### scan
 
 ```python
-scan(store: str | os.PathLike[str], /, *, layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] | None = None) -> Atlas
+scan(store: str | os.PathLike[str], /, *, layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] | None = None, symbol: str | None = None) -> Atlas
 ```
 
 Open the cytoplex store or ``.h5ad`` file at ``store`` as the root of a lazy plan.

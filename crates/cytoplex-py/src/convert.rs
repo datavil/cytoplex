@@ -16,16 +16,17 @@ use crate::errors::to_py_err;
 /// Import `source` into a new cytoplex store at `target`.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (source, target, /, *, layer, on_duplicate_ids, overwrite))]
+#[pyo3(signature = (source, target, /, *, layer, on_duplicate_ids, symbol, overwrite))]
 pub fn convert(
     py: Python<'_>,
     source: PathBuf,
     target: PathBuf,
     layer: String,
     on_duplicate_ids: &str,
+    symbol: Option<String>,
     overwrite: bool,
 ) -> PyResult<()> {
-    let options = options(py, layer, on_duplicate_ids, overwrite)?;
+    let options = options(py, layer, on_duplicate_ids, symbol, overwrite)?;
     py.detach(|| cytoplex_store::convert(&source, &target, &options))
         .map_err(|error| to_py_err(py, &error))
 }
@@ -36,6 +37,7 @@ pub(crate) fn options(
     py: Python<'_>,
     layer: String,
     on_duplicate_ids: &str,
+    symbol: Option<String>,
     overwrite: bool,
 ) -> PyResult<ConvertOptions> {
     let on_duplicate_ids =
@@ -43,6 +45,7 @@ pub(crate) fn options(
     Ok(ConvertOptions {
         layer,
         on_duplicate_ids,
+        symbol,
         overwrite,
         ..ConvertOptions::default()
     })

@@ -145,7 +145,7 @@ cell_profile('AAACATACAACCAC-1', layer='counts') > 0
 ### concat
 
 ```python
-concat(sources: Sequence[str | os.PathLike[str]], target: str | os.PathLike[str], *, label: str = 'sample', keys: Sequence[str] | None = None, join: Literal['inner', 'outer'] = 'inner', layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', overwrite: bool = False) -> None
+concat(sources: Sequence[str | os.PathLike[str]], target: str | os.PathLike[str], *, label: str = 'sample', keys: Sequence[str] | None = None, join: Literal['inner', 'outer'] = 'inner', layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, overwrite: bool = False) -> None
 ```
 
 Combine several samples into a new cytoplex store, as ``anndata.concat``.
@@ -188,6 +188,11 @@ on_duplicate_ids : {"error", "suffix"}, default="error"
     read; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
     ``AnnData.obs_names_make_unique`` after ``anndata.concat``. Inputs apply it to
     their own repeated IDs too, as ``cytoplex.convert`` does.
+symbol : str or None, default=None
+    The gene column (``var``) that holds the gene symbols, such as
+    ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
+    column, which ``by="symbol"`` reads. ``None``: each input's own ``symbol`` column, if
+    any. Stores keep their ``symbol`` column.
 overwrite : bool, default=False
     Replace an existing cytoplex store at ``target`` once the new one is complete.
     Anything other than a cytoplex store is never replaced.
@@ -208,7 +213,7 @@ StoreInputError
     sources with the same name and no ``keys``), a ``label`` of ``"cell_id"``, or
     a bad ``join``/``on_duplicate_ids``; ``CP-E112`` for a cell column whose
     dtypes cannot be combined (text or booleans in one source, numbers in
-    another);
+    another), or an input's ``symbol`` column that ``cytoplex.convert`` refuses;
     ``CP-E118`` if ``target`` exists and may not be replaced, or is a source.
 InputFileError
     ``CP-E120``/``CP-E121`` for an input ``cytoplex.convert`` refuses.
@@ -250,7 +255,7 @@ Examples
 ### convert
 
 ```python
-convert(source: str | os.PathLike[str], target: str | os.PathLike[str], *, layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', overwrite: bool = False) -> None
+convert(source: str | os.PathLike[str], target: str | os.PathLike[str], *, layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, overwrite: bool = False) -> None
 ```
 
 Import a single-cell matrix file into a new cytoplex store.
@@ -284,6 +289,11 @@ on_duplicate_ids : {"error", "suffix"}, default="error"
     Repeated cell or gene IDs: ``"error"`` refuses the input before any matrix is
     read; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
     ``AnnData.obs_names_make_unique`` does.
+symbol : str or None, default=None
+    The gene column (``var``) that holds the gene symbols, such as
+    ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
+    column, which ``by="symbol"`` reads. ``None``: the input's own ``symbol`` column, if
+    any (10x inputs have one).
 overwrite : bool, default=False
     Replace an existing cytoplex store at ``target`` once the new one is complete.
     Anything other than a cytoplex store is never replaced.
@@ -303,7 +313,8 @@ InputFileError
 StoreInputError
     ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` that already has a
     ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a bad
-    ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns,
+    ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+    ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
     ``CP-E118`` if ``target`` exists and may not be replaced.
 StoreIOError
     ``CP-E110``: ``source`` is missing or unreadable, or the store cannot be written.
@@ -378,7 +389,7 @@ cytoplex.errors.ResolutionError: CP-E208: invalid feature name 'log1p:'...
 ### from_anndata
 
 ```python
-from_anndata(adata: anndata.AnnData, target: str | os.PathLike[str], *, layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', overwrite: bool = False) -> Atlas
+from_anndata(adata: anndata.AnnData, target: str | os.PathLike[str], *, layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, overwrite: bool = False) -> Atlas
 ```
 
 Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
@@ -402,6 +413,10 @@ on_duplicate_ids : {"error", "suffix"}, default="error"
     Repeated cell or gene IDs (``obs_names``, ``var_names``): ``"error"`` refuses the
     object; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
     ``AnnData.obs_names_make_unique`` does.
+symbol : str, optional
+    The gene column (``var``) that holds the gene symbols, such as ``"feature_name"``
+    in CELLxGENE files. A copy of it becomes the ``symbol`` column, which
+    ``by="symbol"`` reads. Default: the object's own ``symbol`` column, if any.
 overwrite : bool, default=False
     Replace an existing cytoplex store at ``target`` once the new one is complete.
     Anything other than a cytoplex store is never replaced.
@@ -424,7 +439,8 @@ InputFileError
 StoreInputError
     ``CP-E102``/``CP-E103`` for a bad layer name (an object that already has a
     ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
-    bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns,
+    bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+    ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
     ``CP-E118`` if ``target`` exists and may not be replaced (checked first).
 StoreIOError
     ``CP-E110``: the temporary file or the store cannot be written.
@@ -663,7 +679,7 @@ Examples
 ### scan
 
 ```python
-scan(store: str | os.PathLike[str], /, *, layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] | None = None) -> Atlas
+scan(store: str | os.PathLike[str], /, *, layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] | None = None, symbol: str | None = None) -> Atlas
 ```
 
 Open the cytoplex store or ``.h5ad`` file at ``store`` as the root of a lazy plan.
@@ -675,7 +691,7 @@ returned ``Atlas`` builds a new plan on top of this one (R2).
 
 An ``.h5ad`` file is read in place, with no store written: every step and terminal
 gives what it gives on the store ``convert`` writes for that file with the same
-``layer`` and ``on_duplicate_ids``. ``obs`` and ``var`` are read and checked by the
+``layer``, ``on_duplicate_ids`` and ``symbol``. ``obs`` and ``var`` are read and checked by the
 scan; matrices only by a run, one block of cells at a time. Scan the file to work
 with it once or twice; ``convert`` it to work with it often, on few genes, or from a
 matrix stored by gene (see Notes).
@@ -692,6 +708,11 @@ on_duplicate_ids : {"error", "suffix"}, optional
     For an ``.h5ad`` file only: what happens to repeated cell or gene IDs, as in
     ``convert``. ``"error"`` (the default) refuses the file; ``"suffix"`` appends
     ``-1``, ``-2``, ... to later occurrences. The file itself is never changed.
+symbol : str, optional
+    For an ``.h5ad`` file only: the gene column (``var``) that holds the gene symbols,
+    such as ``"feature_name"`` in CELLxGENE files, as in ``convert``. A copy of it is
+    the ``symbol`` column, which ``by="symbol"`` reads. Default: the file's own
+    ``symbol`` column, if any.
 
 Returns
 -------
@@ -708,7 +729,7 @@ FormatVersionError
 StoreIOError
     ``CP-E110``: a file of the store, or the ``.h5ad`` file, cannot be read.
 PlanError
-    ``CP-E215``: ``layer`` or ``on_duplicate_ids`` given for a cytoplex store.
+    ``CP-E215``: ``layer``, ``on_duplicate_ids`` or ``symbol`` given for a cytoplex store.
 DuplicateIdError
     ``CP-E101``: repeated IDs in an ``.h5ad`` file, with ``on_duplicate_ids="error"``.
 InputFileError
@@ -717,7 +738,8 @@ InputFileError
 StoreInputError
     ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` file that already has a
     ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
-    bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns.
+    bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+    ``symbol`` that is missing, not text, or beside a ``symbol`` column too).
 
 Notes
 -----

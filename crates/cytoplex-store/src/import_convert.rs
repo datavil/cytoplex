@@ -21,6 +21,7 @@ use crate::import_h5ad::read_h5ad;
 use crate::import_ids::{OnDuplicateIds, suffix_ids};
 use crate::import_mtx::{MtxFiles, read_mtx};
 use crate::import_rows::RowSource;
+use crate::import_symbols::add_symbols;
 use crate::store_json::ImportSource;
 use crate::store_writer::{LayerSpec, StoreWriter};
 use crate::table_axis::TableAxis;
@@ -39,6 +40,9 @@ pub struct ConvertOptions {
     pub layer: String,
     /// What to do with repeated cell or gene IDs.
     pub on_duplicate_ids: OnDuplicateIds,
+    /// The gene column to store as `symbol` too (issue 32); `None` for the input's own
+    /// `symbol` column, if any.
+    pub symbol: Option<String>,
     /// Replace an existing cytoplex store at the target (never anything else).
     pub overwrite: bool,
     /// Tile sizes of the store.
@@ -58,6 +62,7 @@ impl Default for ConvertOptions {
         Self {
             layer: "counts".to_owned(),
             on_duplicate_ids: OnDuplicateIds::Error,
+            symbol: None,
             overwrite: false,
             tiling: Tiling::default(),
             layer_options: LayerWriteOptions::default(),
@@ -182,6 +187,7 @@ fn write_import(
         suffix_ids(&mut import.cells, TableAxis::Cells)?;
         suffix_ids(&mut import.genes, TableAxis::Genes)?;
     }
+    add_symbols(&mut import.genes, options.symbol.as_deref())?;
     // Fail early (before reading any matrix): the gene table is checked by `create`.
     check_table(TableAxis::Cells, &import.cells, PlainStrings::Allowed)?;
     let specs: Vec<LayerSpec> = import

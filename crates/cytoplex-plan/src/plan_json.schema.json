@@ -120,6 +120,7 @@
       "properties": {
         "layer": {"type": "string", "description": "The layer name of X."},
         "on_duplicate_ids": {"enum": ["error", "suffix"], "description": "What happens to repeated cell or gene IDs, as in convert."},
+        "symbol": {"type": ["string", "null"], "description": "The gene column read as symbol too, as in convert. cytoplex 0.2.0 refuses a plan with this key (CP-E217)."},
         "file": {
           "description": "The file as it was when scanned (task 2.11): a run on another version is refused (CP-E127). Without it nothing is checked.",
           "type": ["object", "null"],

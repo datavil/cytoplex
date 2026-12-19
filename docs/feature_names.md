@@ -51,7 +51,9 @@ is never a gene symbol: full names hold gene IDs.
 
 `gene_expression(symbol, by="symbol")` names a gene by its symbol, the `symbol` column
 of `genes.parquet` (format.md §5.2), matched exactly (case included; nulls match
-nothing). The resolver turns it into the gene's ID once, when the plan is built (R6):
+nothing). A file that keeps symbols in another column, as CELLxGENE files do, names it when
+it is read: `convert(..., symbol="feature_name")`, and the same for `scan` of an `.h5ad`
+file, `from_anndata` and `concat`. The resolver turns it into the gene's ID once, when the plan is built (R6):
 the stored expression is `gene_expression(<gene_id>, layer=...)`, so its full name is
 `<layer>:<gene_id>`. Symbols need not be unique, so:
 

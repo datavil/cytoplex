@@ -42,6 +42,10 @@ const RECORDED_PATH: &str = "<AnnData>";
 ///     Repeated cell or gene IDs (``obs_names``, ``var_names``): ``"error"`` refuses the
 ///     object; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
 ///     ``AnnData.obs_names_make_unique`` does.
+/// symbol : str, optional
+///     The gene column (``var``) that holds the gene symbols, such as ``"feature_name"``
+///     in CELLxGENE files. A copy of it becomes the ``symbol`` column, which
+///     ``by="symbol"`` reads. Default: the object's own ``symbol`` column, if any.
 /// overwrite : bool, default=False
 ///     Replace an existing cytoplex store at ``target`` once the new one is complete.
 ///     Anything other than a cytoplex store is never replaced.
@@ -64,7 +68,8 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// StoreInputError
 ///     ``CP-E102``/``CP-E103`` for a bad layer name (an object that already has a
 ///     ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
-///     bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns,
+///     bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+///     ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
 ///     ``CP-E118`` if ``target`` exists and may not be replaced (checked first).
 /// StoreIOError
 ///     ``CP-E110``: the temporary file or the store cannot be written.
@@ -101,7 +106,7 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// [0, 7]
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (adata, target, *, layer="counts", on_duplicate_ids="error", overwrite=false))]
+#[pyo3(signature = (adata, target, *, layer="counts", on_duplicate_ids="error", symbol=None, overwrite=false))]
 pub fn from_anndata(
     py: Python<'_>,
     #[gen_stub(override_type(type_repr = "anndata.AnnData", imports = ("anndata",)))] adata: &Bound<
@@ -112,6 +117,7 @@ pub fn from_anndata(
     layer: &str,
     #[gen_stub(override_type(type_repr = "typing.Literal['error', 'suffix']", imports = ("typing",)))]
     on_duplicate_ids: &str,
+    symbol: Option<String>,
     overwrite: bool,
 ) -> PyResult<Atlas> {
     if !adata.is_instance(&py.import("anndata")?.getattr("AnnData")?)? {
@@ -120,7 +126,7 @@ pub fn from_anndata(
     }
     let options = ConvertOptions {
         recorded_path: Some(RECORDED_PATH.to_owned()),
-        ..crate::convert::options(py, layer.to_owned(), on_duplicate_ids, overwrite)?
+        ..crate::convert::options(py, layer.to_owned(), on_duplicate_ids, symbol, overwrite)?
     };
     // Before the temporary copy is written; the importer checks again.
     check_target(&target, overwrite).map_err(|error| to_py_err(py, &error))?;

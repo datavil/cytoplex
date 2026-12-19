@@ -23,6 +23,7 @@ def concat(
     join: Literal["inner", "outer"] = "inner",
     layer: str = "counts",
     on_duplicate_ids: Literal["error", "suffix"] = "error",
+    symbol: str | None = None,
     overwrite: bool = False,
 ) -> None:
     """Combine several samples into a new cytoplex store, as ``anndata.concat``.
@@ -65,6 +66,11 @@ def concat(
         read; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
         ``AnnData.obs_names_make_unique`` after ``anndata.concat``. Inputs apply it to
         their own repeated IDs too, as ``cytoplex.convert`` does.
+    symbol : str or None, default=None
+        The gene column (``var``) that holds the gene symbols, such as
+        ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
+        column, which ``by="symbol"`` reads. ``None``: each input's own ``symbol`` column, if
+        any. Stores keep their ``symbol`` column.
     overwrite : bool, default=False
         Replace an existing cytoplex store at ``target`` once the new one is complete.
         Anything other than a cytoplex store is never replaced.
@@ -85,7 +91,7 @@ def concat(
         sources with the same name and no ``keys``), a ``label`` of ``"cell_id"``, or
         a bad ``join``/``on_duplicate_ids``; ``CP-E112`` for a cell column whose
         dtypes cannot be combined (text or booleans in one source, numbers in
-        another);
+        another), or an input's ``symbol`` column that ``cytoplex.convert`` refuses;
         ``CP-E118`` if ``target`` exists and may not be replaced, or is a source.
     InputFileError
         ``CP-E120``/``CP-E121`` for an input ``cytoplex.convert`` refuses.
@@ -135,5 +141,6 @@ def concat(
         join=join,
         layer=layer,
         on_duplicate_ids=on_duplicate_ids,
+        symbol=symbol,
         overwrite=overwrite,
     )

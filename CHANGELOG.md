@@ -16,6 +16,10 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
 ### Added
 
+- `convert`, `scan` (for `.h5ad` files), `from_anndata` and `concat` take `symbol=`, the gene
+  column that holds the gene symbols, such as `symbol="feature_name"` for CELLxGENE files. A
+  copy of it becomes the `symbol` column, so `by="symbol"` works. cytoplex 0.2.0 refuses a
+  saved plan that scans a file with it (`CP-E217`). (#32)
 - `Atlas.default_layer`, the name of the layer `with_default_layer` set or `None`, also the
   key `default_layer` of `schema()`. (#48)
 

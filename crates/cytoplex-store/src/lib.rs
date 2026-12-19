@@ -46,6 +46,7 @@ mod import_h5ad;
 mod import_ids;
 mod import_mtx;
 mod import_rows;
+mod import_symbols;
 mod import_transpose;
 mod layer_io;
 mod layer_open;

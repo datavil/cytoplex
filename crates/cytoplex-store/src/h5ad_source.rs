@@ -13,13 +13,16 @@
 
 use std::path::Path;
 
-use cytoplex_core::{AtlasSchema, ColumnDtype, H5adScan, LayerSchema, OnDuplicateIds};
+use cytoplex_core::{
+    AtlasSchema, ColumnDtype, H5adScan, LayerSchema, OnDuplicateIds, SYMBOL_COLUMN,
+};
 use cytoplex_error::CytoplexError;
 use polars::prelude::DataFrame;
 
 use crate::import_h5::{H5File, attr_string};
 use crate::import_h5ad::{read_dataframe, read_h5ad};
 use crate::import_ids::suffix_ids;
+use crate::import_symbols::add_symbols;
 use crate::names::validate_member_name;
 use crate::store_json::{StoreMembers, atlas_schema};
 use crate::table_axis::TableAxis;
@@ -122,8 +125,18 @@ pub(crate) fn h5ad_table(
         TableAxis::Cells => "obs",
         TableAxis::Genes => "var",
     };
+    // The `symbol` column of `options.symbol` is read from the column it copies.
+    let mut names = only.map(<[&str]>::to_vec);
+    let mut prepare = options.clone();
+    if let (Some(names), Some(from)) = (&mut names, options.symbol.as_deref()) {
+        match names.iter().position(|name| *name == SYMBOL_COLUMN) {
+            Some(position) if axis == TableAxis::Genes => names[position] = from,
+            _ => prepare.symbol = None,
+        }
+    }
+    let only = names.as_deref();
     let frame = read_dataframe(&H5File::open(path)?, member, axis, only, &mut Vec::new())?;
-    prepared(axis, frame, options)
+    prepared(axis, frame, &prepare)
 }
 
 /// `frame` checked and encoded as `convert` writes it.
@@ -134,6 +147,9 @@ fn prepared(
 ) -> Result<DataFrame, CytoplexError> {
     if options.on_duplicate_ids == OnDuplicateIds::Suffix {
         suffix_ids(&mut frame, axis)?;
+    }
+    if axis == TableAxis::Genes {
+        add_symbols(&mut frame, options.symbol.as_deref())?;
     }
     check_table(axis, &frame, PlainStrings::Allowed)?;
     encode_strings(axis, &frame)

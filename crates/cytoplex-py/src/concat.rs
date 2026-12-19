@@ -16,7 +16,7 @@ use crate::errors::to_py_err;
 /// Combine `sources` into a new cytoplex store at `target`.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (sources, target, /, *, label, keys, join, layer, on_duplicate_ids, overwrite))]
+#[pyo3(signature = (sources, target, /, *, label, keys, join, layer, on_duplicate_ids, symbol, overwrite))]
 #[allow(clippy::too_many_arguments)]
 pub fn concat(
     py: Python<'_>,
@@ -27,6 +27,7 @@ pub fn concat(
     join: &str,
     layer: String,
     on_duplicate_ids: &str,
+    symbol: Option<String>,
     overwrite: bool,
 ) -> PyResult<()> {
     let join = Join::parse(join).map_err(|error| to_py_err(py, &error))?;
@@ -41,6 +42,7 @@ pub fn concat(
         convert: ConvertOptions {
             layer,
             on_duplicate_ids,
+            symbol,
             ..ConvertOptions::default()
         },
     };

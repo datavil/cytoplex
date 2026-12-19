@@ -33,6 +33,7 @@ use crate::import_h5ad::read_h5ad;
 use crate::import_ids::{OnDuplicateIds, suffix_ids};
 use crate::import_mtx::{MtxFiles, read_mtx};
 use crate::import_rows::RowSource;
+use crate::import_symbols::add_symbols;
 use crate::layer_open::ValueDtype;
 use crate::selection::AxisSelection;
 use crate::store_schema::read_schema;
@@ -309,6 +310,7 @@ fn read_source<'a>(
         suffix_ids(&mut cells, TableAxis::Cells)?;
         suffix_ids(&mut genes, TableAxis::Genes)?;
     }
+    add_symbols(&mut genes, convert.symbol.as_deref())?;
     Ok(Source {
         cells,
         genes,

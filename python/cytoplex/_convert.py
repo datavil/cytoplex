@@ -18,6 +18,7 @@ def convert(
     *,
     layer: str = "counts",
     on_duplicate_ids: Literal["error", "suffix"] = "error",
+    symbol: str | None = None,
     overwrite: bool = False,
 ) -> None:
     """Import a single-cell matrix file into a new cytoplex store.
@@ -51,6 +52,11 @@ def convert(
         Repeated cell or gene IDs: ``"error"`` refuses the input before any matrix is
         read; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
         ``AnnData.obs_names_make_unique`` does.
+    symbol : str or None, default=None
+        The gene column (``var``) that holds the gene symbols, such as
+        ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
+        column, which ``by="symbol"`` reads. ``None``: the input's own ``symbol`` column, if
+        any (10x inputs have one).
     overwrite : bool, default=False
         Replace an existing cytoplex store at ``target`` once the new one is complete.
         Anything other than a cytoplex store is never replaced.
@@ -70,7 +76,8 @@ def convert(
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` that already has a
         ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a bad
-        ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns,
+        ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+        ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
         ``CP-E118`` if ``target`` exists and may not be replaced.
     StoreIOError
         ``CP-E110``: ``source`` is missing or unreadable, or the store cannot be written.
@@ -107,5 +114,6 @@ def convert(
         os.fspath(target),
         layer=layer,
         on_duplicate_ids=on_duplicate_ids,
+        symbol=symbol,
         overwrite=overwrite,
     )
