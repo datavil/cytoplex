@@ -12,7 +12,8 @@ task 10.4 (format 0.2: only the root ``zarr.json`` and the layers' ``indices`` c
 and by issue #1 (``pca`` stops once its components have settled: its line and estimate,
 the embeddings and the graphs; the Leiden labels did not change) and by issue #2 (the
 estimate's ``peak_memory`` counts the writer and the allocator, and ``result_memory`` is
-new; nothing else changed);
+new; nothing else changed) and by issue #33 (a row group holds only its own categories:
+only ``genes.parquet`` changed);
 ``tests/test_metacells.py`` compares the current build with it. Regenerate only on purpose, when a later task changes these outputs:
 
     uv run --directory tests python metacells_baseline.py

@@ -33,8 +33,8 @@ use numpy::{
     PyUntypedArrayMethods,
 };
 use polars::prelude::{
-    Column, CompatLevel, DataFrame, Float32Chunked, Float64Chunked, IntoColumn, IntoSeries, Series,
-    UInt32Chunked,
+    Column, CompatLevel, DataFrame, DataType, Float32Chunked, Float64Chunked, IntoColumn,
+    IntoSeries, Series, UInt32Chunked,
 };
 use polars_arrow::ffi::export_iterator;
 use pyo3::prelude::*;
@@ -80,10 +80,22 @@ impl ArrowStream {
 }
 
 /// `frame` as a new Python `polars.DataFrame`, its buffers handed over without a copy.
-pub fn to_polars<'py>(py: Python<'py>, frame: DataFrame) -> PyResult<Bound<'py, PyAny>> {
+///
+/// Python's Polars rebuilds the categories of an `Enum` for every chunk it imports, so a
+/// text column with a value per cell took time quadratic in the cells (issue 33): a frame
+/// with an `Enum` of more categories than a chunk has rows is copied into one chunk.
+pub fn to_polars<'py>(py: Python<'py>, mut frame: DataFrame) -> PyResult<Bound<'py, PyAny>> {
     // Every frame cytoplex hands over has a column (a table's ID, an edge list's three, the
     // DE frame's six), so the struct below carries the height.
     debug_assert!(frame.width() > 0, "a handed-over frame has a column");
+    let chunk_rows = frame.height() / frame.first_col_n_chunks().max(1);
+    let is_wide = |column: &Column| {
+        matches!(column.dtype(), DataType::Enum(categories, _)
+            if categories.categories().len() > chunk_rows)
+    };
+    if frame.first_col_n_chunks() > 1 && frame.columns().iter().any(is_wide) {
+        frame.rechunk_mut();
+    }
     // `into_struct` aligns the columns' chunks, so no copy for aligned ones.
     let series = frame.into_struct("".into()).into_series();
     let stream = Bound::new(py, ArrowStream { series })?;

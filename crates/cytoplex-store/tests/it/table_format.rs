@@ -360,3 +360,42 @@ fn plain_strings_become_enums_of_sorted_categories() {
     let categories: Vec<&str> = categories.categories().values_iter().collect();
     assert_eq!(categories, ["z", "y", "unused"]);
 }
+
+/// Issue 33: each row group holds the categories of its own rows, not all of the column's,
+/// so the file grows with the rows; the column reads back with every category, in order.
+#[test]
+fn a_value_per_row_is_stored_once() {
+    let rows = 300;
+    let names: Vec<String> = (0..rows).map(|row| format!("gene{row:04}")).collect();
+    // Not in byte order, one category unused, and a null in the second row group.
+    let labels: Vec<String> = (0..=rows)
+        .rev()
+        .map(|row| format!("label{row:04}"))
+        .collect();
+    let values: Vec<Option<&str>> = (0..rows)
+        .map(|row| (row != 3).then_some(labels[(row * 7) % rows].as_str()))
+        .collect();
+    let dtype = DataType::from_frozen_categories(
+        FrozenCategories::new(labels.iter().map(String::as_str)).unwrap(),
+    );
+    let label = strings("label", &values).cast(&dtype).unwrap();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (store, result) = write(
+        TableAxis::Genes,
+        &frame(vec![ids("gene_id", &names), label.clone()]),
+    );
+    result.unwrap();
+    let read = read_table(store.path(), TableAxis::Genes).unwrap();
+    assert_eq!(read.column("label").unwrap().dtype(), label.dtype());
+    assert!(read.column("label").unwrap().equals_missing(&label));
+
+    let file = std::fs::File::open(store.path().join("genes.parquet")).unwrap();
+    let metadata = ParquetReader::new(file).get_metadata().unwrap().clone();
+    let stored: usize = metadata
+        .row_groups
+        .iter()
+        .map(|group| group.parquet_columns()[1].uncompressed_size() as usize)
+        .sum();
+    // 9 bytes a value; all 301 in each of the 150 row groups would be 400 kB and more.
+    assert!(stored < 40_000, "the label column takes {stored} bytes");
+}

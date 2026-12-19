@@ -36,7 +36,7 @@ from cytoplex import (
     qc,
 )
 from cytoplex.errors import CytoplexError
-from polars.testing import assert_frame_equal
+from polars.testing import assert_frame_equal, assert_series_equal
 from scipy.sparse import csr_matrix
 
 N_CELLS = 60
@@ -125,6 +125,17 @@ READS: dict[str, Callable[[_cytoplex.Atlas], pl.DataFrame]] = {
         .to_frame()
     ),
     "harmony_integrate": _harmony,
+    # Outputs without a cell column, through a temporary store (issue 49).
+    "genes": lambda atlas: atlas.with_genes(
+        m=qc.gene_mean_counts(layer="counts")
+    ).genes.to_polars(),
+    "layer": lambda atlas: pl.DataFrame(
+        atlas.filter(cell_column("group") == "a")
+        .select_genes(["g0", "g3"])
+        .layer("counts")
+        .to_scipy()
+        .toarray()
+    ),
 }
 
 
@@ -293,3 +304,33 @@ def test_a_lazy_query_gives_the_rows_of_the_same_query_on_the_table(
     assert_frame_equal(
         run(cells.lazy()).collect(), run(cells.to_polars().lazy()).collect()
     )
+
+
+def test_a_text_column_with_a_value_per_cell(tmp_path: Path) -> None:
+    """Issue 33: read back unchanged over several cell blocks, handed over in one chunk."""
+    n_cells = 3 * 4096 + 5
+    names = np.random.default_rng(0).permutation([f"id{i}" for i in range(n_cells)])
+    cells = pd.DataFrame(
+        {"joinid": names, "number": np.arange(n_cells)},
+        index=[f"c{i}" for i in range(n_cells)],
+    )
+    counts = csr_matrix(np.ones((n_cells, 1), np.float32))
+    genes = pd.DataFrame(index=["g0"])
+    anndata.AnnData(counts, obs=cells, var=genes).write_h5ad(tmp_path / "a.h5ad")
+    cytoplex.convert(tmp_path / "a.h5ad", tmp_path / "a.cpx")
+    atlas = cytoplex.scan(tmp_path / "a.cpx")
+    expected = pl.Series("joinid", names.tolist(), dtype=pl.Enum(sorted(names)))
+
+    table = atlas.cells.to_polars()
+    assert table.columns == ["cell_id", "joinid", "number"]
+    assert_series_equal(table["joinid"], expected)
+    assert_series_equal(
+        pl.read_parquet(tmp_path / "a.cpx" / "cells.parquet")["joinid"], expected
+    )
+    pulled = atlas.pull("joinid")
+    assert_series_equal(pulled, expected)
+    assert pulled.n_chunks() == 1
+    lazy = atlas.cells.lazy().select("joinid").collect()
+    assert_series_equal(lazy["joinid"], expected)
+    few = atlas.filter(cell_column("number") >= n_cells - 3).cells.to_polars()["joinid"]
+    assert_series_equal(few, expected[-3:])

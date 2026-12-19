@@ -371,7 +371,9 @@ Polars `Enum`.**
 - The categories live in the Parquet file only: the column is dictionary encoded and
   carries Polars' Enum type metadata. `schema.json` records the category count and an
   `ordered` flag (§8), so a column with millions of categories (barcodes, free text)
-  does not bloat it. `ordered` is kept for a lossless round trip to anndata, and it
+  does not bloat it. Each row group's dictionary needs only the categories its rows use:
+  cytoplex writes only those when the column has more categories than the row group has
+  rows, and readers accept both. `ordered` is kept for a lossless round trip to anndata, and it
   decides comparisons in expressions: ordering (`<`, `<=`, `>`, `>=`) an unordered
   Enum is `CP-E205`, an ordered one compares in category order, and with a label or a column outside its
   categories is `CP-E205` when the plan runs; `==` and `!=` compare labels

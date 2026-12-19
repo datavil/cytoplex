@@ -13,11 +13,12 @@
 use std::collections::{BTreeSet, HashSet};
 use std::fs::File;
 use std::path::Path;
+use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 use polars::prelude::{
     Column, DataFrame, DataType, FrozenCategories, ParallelStrategy, ParquetCompression,
-    ParquetReader, ParquetWriter, PolarsError, SerReader, StatisticsOptions,
+    ParquetReader, ParquetWriter, PolarsError, PolarsResult, SerReader, StatisticsOptions,
 };
 
 use crate::table_axis::TableAxis;
@@ -104,11 +105,35 @@ pub(crate) fn write_table_columns(
     let mut offset = 0;
     while offset < stored.height() {
         let block = stored.slice(offset as i64, row_group_size);
+        let block = own_categories(block).map_err(write_error)?;
         writer.write_batch(&block).map_err(write_error)?;
         offset += block.height();
     }
     writer.finish().map_err(write_error)?;
     table_columns(axis, &stored)
+}
+
+/// `block`, a row group about to be written, with each `Enum` of more categories than the
+/// block has rows cast to an `Enum` of the categories the block uses.
+///
+/// Polars writes all categories of an `Enum` into the dictionary of every row group, so a
+/// text column with a value per row made a file, and the time to read it, grow with the
+/// square of the rows (issue 33). The column's own categories, in their order, are in the
+/// file's schema, which readers map each row group's dictionary to (format.md §5.4).
+fn own_categories(mut block: DataFrame) -> PolarsResult<DataFrame> {
+    let wide: Vec<Column> = block
+        .columns()
+        .iter()
+        .filter(|column| {
+            matches!(column.dtype(), DataType::Enum(categories, _)
+                if categories.categories().len() > block.height())
+        })
+        .cloned()
+        .collect();
+    for column in wide {
+        block.with_column(string_to_enum(&column.cast(&DataType::String)?)?)?;
+    }
+    Ok(block)
 }
 
 /// A Parquet reader of a table that decodes columns in parallel, never row groups.
@@ -120,6 +145,56 @@ pub(crate) fn write_table_columns(
 /// (task 5.10).
 fn table_reader(file: File) -> ParquetReader<File> {
     ParquetReader::new(file).read_parallel(ParallelStrategy::Columns)
+}
+
+/// The columns `names` (all for `None`) of the table `file`, in table order, as stored.
+///
+/// For an `Enum`, Polars builds a lookup of all categories for every row group, which a
+/// text column with a value per row makes quadratic (issue 33). An `Enum` of more
+/// categories than a row group has rows is therefore read as text, and cast once.
+fn read_frame(file: &File, names: Option<Vec<String>>) -> PolarsResult<DataFrame> {
+    let mut reader = table_reader(file.try_clone()?).with_columns(names.clone());
+    let metadata = reader.get_metadata()?.clone();
+    let layout = table_reader(file.try_clone()?)
+        .with_columns(names)
+        .with_slice(Some((0, 0)))
+        .finish()?;
+    let group_rows = metadata.row_groups.iter().map(|group| group.num_rows());
+    let group_rows = group_rows.max().unwrap_or(0);
+    let is_wide = |column: &Column| {
+        matches!(column.dtype(), DataType::Enum(categories, _)
+            if categories.categories().len() > group_rows)
+    };
+    let (wide, narrow): (Vec<&Column>, Vec<&Column>) =
+        layout.columns().iter().partition(|column| is_wide(column));
+    if wide.is_empty() || metadata.row_groups.len() < 2 {
+        return reader.finish();
+    }
+    let names_of = |columns: &[&Column]| -> Vec<String> {
+        columns
+            .iter()
+            .map(|column| column.name().to_string())
+            .collect()
+    };
+    // Without the Arrow schema in the footer, a dictionary of text is a text column.
+    let mut plain = metadata.as_ref().clone();
+    plain.key_value_metadata = None;
+    let mut text = table_reader(file.try_clone()?).with_columns(Some(names_of(&wide)));
+    text.set_metadata(Arc::new(plain));
+    let text = text.finish()?;
+    let stored = match narrow.is_empty() {
+        true => DataFrame::empty_with_height(text.height()),
+        false => reader.with_columns(Some(names_of(&narrow))).finish()?,
+    };
+    let columns = layout
+        .columns()
+        .iter()
+        .map(|column| match is_wide(column) {
+            true => text.column(column.name())?.strict_cast(column.dtype()),
+            false => stored.column(column.name()).cloned(),
+        })
+        .collect::<PolarsResult<Vec<Column>>>()?;
+    DataFrame::new(text.height(), columns)
 }
 
 /// Read the `axis` table of the store at `store` and check it (format.md §5).
@@ -144,10 +219,11 @@ fn read_checked(
     let path = store.join(axis.file_name());
     let path_text = path.display().to_string();
     let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
-    let frame = table_reader(file)
-        .with_slice(slice)
-        .finish()
-        .map_err(|error| store_io("read table", &path_text, error))?;
+    let frame = match slice {
+        Some(_) => table_reader(file).with_slice(slice).finish(),
+        None => read_frame(&file, None),
+    }
+    .map_err(|error| store_io("read table", &path_text, error))?;
     check_table(axis, &frame, PlainStrings::Forbidden).map_err(|error| {
         CytoplexError::CorruptTable {
             path: path_text.clone(),
@@ -236,9 +312,7 @@ pub fn read_table_column(
         problem,
     };
     let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
-    let mut frame = table_reader(file)
-        .with_columns(Some(vec![name.to_owned()]))
-        .finish()
+    let mut frame = read_frame(&file, Some(vec![name.to_owned()]))
         .map_err(|error| store_io("read table", &path_text, error))?;
     let column = frame
         .drop_in_place(name)
@@ -291,7 +365,7 @@ pub fn read_table_columns(
     };
     let read_error = |error: PolarsError| store_io("read table", &path_text, error);
     let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
-    let mut reader = table_reader(file);
+    let mut reader = table_reader(file.try_clone().map_err(|error| read_error(error.into()))?);
     let stored_rows = reader.num_rows().map_err(read_error)?;
     if u64::try_from(stored_rows).ok() != Some(n_rows) {
         return Err(corrupt(format!(
@@ -308,10 +382,7 @@ pub fn read_table_columns(
     if columns.is_empty() {
         return Ok(DataFrame::empty_with_height(stored_rows));
     }
-    let frame = reader
-        .with_columns(Some(columns))
-        .finish()
-        .map_err(read_error)?;
+    let frame = read_frame(&file, Some(columns)).map_err(read_error)?;
     for column in frame.columns() {
         if column.name() == axis.id_column() {
             check_id_column(axis, column).map_err(|error| corrupt(problem_text(&error)))?;
@@ -365,9 +436,7 @@ pub fn read_symbols(store: &Path, n_rows: u64) -> Result<Vec<Option<String>>, Cy
         problem,
     };
     let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
-    let frame = table_reader(file)
-        .with_columns(Some(vec![SYMBOL.to_owned()]))
-        .finish()
+    let frame = read_frame(&file, Some(vec![SYMBOL.to_owned()]))
         .map_err(|error| store_io("read table", &path_text, error))?;
     let column = frame
         .column(SYMBOL)
@@ -422,7 +491,7 @@ pub(crate) fn encode_strings(
         .map_err(|error| store_io("build table", axis.file_name(), error))
 }
 
-fn string_to_enum(column: &Column) -> polars::prelude::PolarsResult<Column> {
+fn string_to_enum(column: &Column) -> PolarsResult<Column> {
     let strings = column.str()?;
     let categories: BTreeSet<&str> = strings.iter().flatten().collect();
     let frozen = FrozenCategories::new(categories.iter().copied())?;

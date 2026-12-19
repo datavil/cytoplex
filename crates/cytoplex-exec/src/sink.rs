@@ -572,9 +572,19 @@ impl Pipeline {
         let statistics = stream.statistics();
         let timings = stream.timings();
         let n_cells = thread_pool.install(|| -> Result<u64, CytoplexError> {
+            // Only the columns written, and of those only the stored ones (issue 49): a text
+            // column with a value per cell costs more to read than a gene table's run.
+            let names: Vec<&str> = std::iter::once("cell_id")
+                .chain(spec.cells.iter().map(|column| column.name.as_str()))
+                .filter(|name| {
+                    computed
+                        .as_ref()
+                        .is_none_or(|frame| frame.column(name).is_err())
+                })
+                .collect();
             let stored = self
                 .source
-                .table(TableAxis::Cells)?
+                .table_columns(TableAxis::Cells, &names, self.grid.n_cells())?
                 .take(&IdxCa::new("cells".into(), positions))
                 .map_err(|error| corrupt(&self.store, &error.to_string()))?;
             let cells = select_columns(
