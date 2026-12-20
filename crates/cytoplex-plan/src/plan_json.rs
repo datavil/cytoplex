@@ -155,7 +155,8 @@ enum Step {
     Pca {
         layer: String,
         into: String,
-        n_components: u64,
+        /// `null` or absent for the default.
+        n_components: Option<u64>,
         seed: u64,
         /// The gene set, a gene expression (`null` or absent for every gene).
         genes: Option<ExprJson>,

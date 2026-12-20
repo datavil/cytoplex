@@ -25,6 +25,10 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
 ### Fixed
 
+- `pca()` without `n_components` works on data with fewer than 50 cells or genes, such as
+  pseudobulk profiles: it computes one component less than the smaller of the two, as scanpy
+  does. It was refused (`CP-E215`). `explain()` now says `n_components=auto` for the default.
+  cytoplex 0.2.1 refuses a saved plan that leaves the number out (`CP-E217`). (#66)
 - `convert` reads `filtered_barcodes` of a 10x probe matrix (`raw_probe_bc_matrix.h5`), whether
   Cell Ranger called each barcode a cell, into a Boolean cell column. It was dropped. (#67)
 

@@ -294,11 +294,11 @@ impl GeneStepKind {
                     Source::Embedding { name, component } => embeddings
                         .iter()
                         .find(|(known, _)| known == name)
-                        .map(|(_, rows)| {
+                        .ok_or_else(|| corrupt(&path, format!("no rows of embedding '{name}'")))
+                        .and_then(|(_, rows)| {
                             let component = usize::try_from(*component).unwrap_or(usize::MAX);
-                            embedding_values(rows, component, &genes.positions)
-                        })
-                        .ok_or_else(|| corrupt(&path, format!("no rows of embedding '{name}'"))),
+                            embedding_values("gene_embedding", rows, component, &genes.positions)
+                        }),
                     other => Err(corrupt(
                         &path,
                         format!("unexpected gene expression leaf {other:?}"),

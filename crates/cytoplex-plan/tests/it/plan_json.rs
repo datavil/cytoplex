@@ -424,6 +424,7 @@ fn corpus() -> Vec<Arc<Plan>> {
     );
     plans.push(base.pca(None, "X_new", 2, u64::MAX, None).unwrap());
     plans.push(base.pca(Some("counts"), "X_pca", 3, 0, None).unwrap());
+    plans.push(base.pca(None, "X_new", None, 0, None).unwrap());
     for predicate in gene_predicates() {
         if predicate.is_metadata_only() {
             plans.push(base.pca(None, "X_new", 2, 1, Some(&predicate)).unwrap());

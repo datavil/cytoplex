@@ -405,7 +405,7 @@ impl CellStep {
                 DenseValues::U32(values) => Series::new("".into(), widen(&values)),
             },
             CellLeaf::Embedding { rows, component } => {
-                embedding_values(rows, *component, &block.cells)
+                embedding_values("cell_embedding", rows, *component, &block.cells)?
             }
             CellLeaf::Qc { layer: name, qc } => match qc.evaluate(layer(name)?)? {
                 QcValues::Float64(values) => Series::new("".into(), values),
@@ -501,13 +501,31 @@ pub(crate) fn widen(values: &[u32]) -> Vec<f64> {
 
 /// Component `component` of `rows` at the store positions `keys`, in the embedding's
 /// dtype; null for a position without a row (none reaches a step after its producer).
-pub(crate) fn embedding_values(rows: &Rows, component: usize, keys: &[u64]) -> Series {
-    let at = |key: u64| {
-        rows.row(key)
-            .filter(|_| component < rows.width)
-            .map(|row| row * rows.width + component)
-    };
-    match &rows.values {
+/// `function` is the expression that reads it, for the message.
+///
+/// # Errors
+/// `CP-E215` for a component the run did not give: a plan knows only the most components
+/// `pca` without `n_components` can have (issue #66).
+pub(crate) fn embedding_values(
+    function: &str,
+    rows: &Rows,
+    component: usize,
+    keys: &[u64],
+) -> Result<Series, CytoplexError> {
+    if component >= rows.width {
+        return Err(CytoplexError::InvalidArgument {
+            function: function.to_owned(),
+            parameter: "component".to_owned(),
+            value: component.to_string(),
+            problem: format!(
+                "the embedding has {} components when the plan runs",
+                rows.width
+            ),
+            accepted: format!("an int from 0 to {}", rows.width.saturating_sub(1)),
+        });
+    }
+    let at = |key: u64| rows.row(key).map(|row| row * rows.width + component);
+    Ok(match &rows.values {
         FloatValues::F32(values) => Series::new(
             "".into(),
             keys.iter()
@@ -520,5 +538,5 @@ pub(crate) fn embedding_values(rows: &Rows, component: usize, keys: &[u64]) -> S
                 .map(|key| at(*key).map(|at| values[at]))
                 .collect::<Vec<Option<f64>>>(),
         ),
-    }
+    })
 }

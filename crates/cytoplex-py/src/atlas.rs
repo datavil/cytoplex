@@ -975,8 +975,12 @@ impl Atlas {
     ///     ``log1p`` or ``scale`` of the plan wrote, else the default layer.
     /// into : str or None, default=None
     ///     Name of the cell embedding written; ``None`` for ``"X_pca"``.
-    /// n_components : int, default=50
-    ///     Components computed.
+    /// n_components : int or None, default=None
+    ///     Components computed. ``None`` for 50, or one less than the cells or genes that
+    ///     reach the step (those of ``genes``), whichever is fewer, if that is 50 or less
+    ///     (scanpy's default). That number is known only when the plan runs:
+    ///     ``explain()`` says ``n_components=auto``, and until then ``schema()`` and
+    ///     ``embedding(...).names()`` give the most it can be.
     /// seed : int
     ///     Seed of the random start (R7, R11: the same seed gives the same result).
     /// genes : GeneExpr[Boolean] or None, default=None
@@ -1034,8 +1038,7 @@ impl Atlas {
         #[gen_stub(override_type(type_repr = "_GeneExprBoolean | None", imports = ()))]
         genes: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let n_components =
-            chain::optional_integer(py, "pca", "n_components", n_components, 1)?.unwrap_or(50);
+        let n_components = chain::optional_integer(py, "pca", "n_components", n_components, 1)?;
         let seed = chain::integer(py, "pca", "seed", seed, 0)?;
         let genes = match genes {
             Some(genes) => match genes.cast::<PyGeneExpr>() {

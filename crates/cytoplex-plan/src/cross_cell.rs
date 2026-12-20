@@ -95,8 +95,9 @@ pub enum CrossCellOp {
         layer: String,
         /// The cell embedding written (scanpy's `X_pca`).
         into: String,
-        /// The number of components.
-        n_components: u64,
+        /// The number of components; `None` for scanpy's default, which depends on the
+        /// cells and genes that reach the step ([`pca_components`]).
+        n_components: Option<u64>,
         /// The random seed (R7: required, never global).
         seed: u64,
         /// The genes the components are computed over (scanpy's `mask_var`): a
@@ -153,6 +154,28 @@ impl CrossCell {
     pub fn op(&self) -> &CrossCellOp {
         &self.op
     }
+}
+
+/// The components of a PCA without `n_components`, where the data has enough (scanpy's
+/// `settings.N_PCS`).
+const PCA_DEFAULT_COMPONENTS: u64 = 50;
+
+/// The components a PCA computes where `limit` is the smaller of the cells and the genes
+/// it is computed over: `n_components`, or scanpy's default, 50 or one less than `limit`
+/// if that is 50 or less (issue #66). At least 1, which scanpy refuses for a `limit` of 1.
+pub fn pca_components(n_components: Option<u64>, limit: u64) -> u64 {
+    n_components.unwrap_or(if limit > PCA_DEFAULT_COMPONENTS {
+        PCA_DEFAULT_COMPONENTS
+    } else {
+        limit.saturating_sub(1).max(1)
+    })
+}
+
+/// The most cells or genes that can reach a step with input `schema`, whichever is fewer.
+pub(crate) fn pca_limit(schema: &PlanSchema) -> u64 {
+    schema
+        .axis_len_bound(Axis::Cells)
+        .min(schema.axis_len_bound(Axis::Genes))
 }
 
 /// The name of the gene embedding a PCA into `into` writes its loadings to.
@@ -259,10 +282,12 @@ impl LogicalNode for CrossCell {
                 seed,
                 genes,
             } => {
-                write!(
-                    formatter,
-                    "{layer:?} -> {into:?} n_components={n_components} seed={seed}"
-                )?;
+                write!(formatter, "{layer:?} -> {into:?} n_components=")?;
+                match n_components {
+                    Some(n_components) => write!(formatter, "{n_components}")?,
+                    None => formatter.write_str("auto")?,
+                }
+                write!(formatter, " seed={seed}")?;
                 if let Some(genes) = genes {
                     write!(formatter, " genes={genes}")?;
                 }
@@ -309,20 +334,25 @@ impl Transform for CrossCell {
                 }),
             CrossCellOp::Pca {
                 into, n_components, ..
-            } => input
-                .clone()
-                .with_embedding(EmbeddingSchema {
-                    name: into.clone(),
-                    axis: Axis::Cells,
-                    width: *n_components,
-                    dtype: FloatDtype::Float32,
-                })
-                .with_embedding(EmbeddingSchema {
-                    name: loadings_name(into),
-                    axis: Axis::Genes,
-                    width: *n_components,
-                    dtype: FloatDtype::Float32,
-                }),
+            } => {
+                // A bound for the default, as the cells and genes are: a filter, a gene
+                // set or an aggregate may leave fewer.
+                let width = pca_components(*n_components, pca_limit(input));
+                input
+                    .clone()
+                    .with_embedding(EmbeddingSchema {
+                        name: into.clone(),
+                        axis: Axis::Cells,
+                        width,
+                        dtype: FloatDtype::Float32,
+                    })
+                    .with_embedding(EmbeddingSchema {
+                        name: loadings_name(into),
+                        axis: Axis::Genes,
+                        width,
+                        dtype: FloatDtype::Float32,
+                    })
+            }
             CrossCellOp::Scrublet { params, .. } => params
                 .columns()
                 .into_iter()
@@ -427,7 +457,8 @@ impl Plan {
 
     /// This plan with `n_components` principal components of `layer` (or the default
     /// layer) as the cell embedding `into`, and their loadings as the gene embedding
-    /// `<into>_loadings`. `seed` is required (R7). With `genes` (scanpy's `mask_var`)
+    /// `<into>_loadings`. `None` components is [`pca_components`]' default for the cells
+    /// and genes that reach the step, known when the plan runs (issue #66). `seed` is required (R7). With `genes` (scanpy's `mask_var`)
     /// the components are computed over the genes where it is true (false and null
     /// leave a gene out), as `filter_genes(genes)` before the PCA would, but the plan
     /// keeps every gene: a gene outside the set has loadings of 0. It is resolved
@@ -444,7 +475,7 @@ impl Plan {
         self: &Arc<Self>,
         layer: Option<&str>,
         into: &str,
-        n_components: u64,
+        n_components: impl Into<Option<u64>>,
         seed: u64,
         genes: Option<&GeneExpr>,
     ) -> Result<Arc<Self>, CytoplexError> {
@@ -476,12 +507,11 @@ impl Plan {
         for name in [into.to_owned(), loadings_name(into)] {
             self.check_member_name("pca", "into", into, MemberGroup::Embeddings, &name)?;
         }
-        let schema = self.output_schema();
-        let limit = schema
-            .axis_len_bound(Axis::Cells)
-            .min(schema.axis_len_bound(Axis::Genes));
-        if n_components == 0 || n_components > limit {
-            let problem = if n_components == 0 {
+        let n_components = n_components.into();
+        let limit = pca_limit(self.output_schema());
+        let most = pca_components(n_components, limit);
+        if most == 0 || most > limit {
+            let problem = if most == 0 {
                 "a PCA needs at least one component".to_owned()
             } else {
                 format!(
@@ -491,7 +521,7 @@ impl Plan {
             return Err(Self::invalid_argument(
                 "pca",
                 "n_components",
-                &n_components.to_string(),
+                &n_components.map_or_else(|| "None".to_owned(), |n| n.to_string()),
                 &problem,
                 &format!("an int from 1 to {limit}"),
             ));

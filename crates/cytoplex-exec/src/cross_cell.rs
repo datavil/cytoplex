@@ -82,7 +82,7 @@ pub(crate) enum CrossCellKind {
     /// `pca` of `layer`.
     Pca {
         layer: String,
-        n_components: u64,
+        n_components: Option<u64>,
         seed: u64,
         /// The genes the components are computed over (task 6.14), if not all.
         genes: Option<GeneExpr>,

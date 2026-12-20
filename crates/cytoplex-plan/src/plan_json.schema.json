@@ -199,13 +199,13 @@
       }
     },
     "pca": {
-      "required": ["layer", "into", "n_components", "seed"],
+      "required": ["layer", "into", "seed"],
       "additionalProperties": false,
       "properties": {
         "method": true,
         "layer": {"type": "string"},
         "into": {"type": "string"},
-        "n_components": {"$ref": "#/$defs/uint"},
+        "n_components": {"$ref": "#/$defs/uint_or_null"},
         "seed": {"$ref": "#/$defs/uint"},
         "genes": {"type": ["array", "null"], "items": {"$ref": "#/$defs/expr_entry"}, "description": "A gene expression selecting the genes the components are computed over (scanpy's mask_var); null or absent: every gene."}
       }

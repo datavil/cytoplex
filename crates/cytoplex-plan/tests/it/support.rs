@@ -22,7 +22,7 @@ use cytoplex_core::{AtlasSchema, Axis, Expr, ExprAxis, ExprNode, GeneIds, GeneQc
 use cytoplex_plan::{
     Columns, CrossCellOp, ElementwiseOp, GivenValues, JoinedValues, MapElementwise, Member,
     Members, Operation, OptimizeOptions, OptimizedPlan, Output, Plan, Predicate, hvg_columns,
-    loadings_name, optimize,
+    loadings_name, optimize, pca_components,
 };
 use polars::prelude::*;
 
@@ -851,8 +851,9 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
         } => {
             let input = layer(data, name)?;
             let (means, _) = gene_moments(input, data.genes.height());
-            let width = *n_components as usize;
             let n_genes = means.len();
+            let limit = input.len().min(n_genes) as u64;
+            let width = pca_components(*n_components, limit) as usize;
             let embedding = input
                 .iter()
                 .map(|row| {

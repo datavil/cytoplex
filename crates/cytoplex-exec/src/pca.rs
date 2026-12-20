@@ -58,7 +58,7 @@ use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 use cytoplex_gpu::{DeviceKernels, PairSums};
-use cytoplex_plan::{PCA_MAX_POWER_ITERATIONS, PCA_OVERSAMPLES};
+use cytoplex_plan::{PCA_MAX_POWER_ITERATIONS, PCA_OVERSAMPLES, pca_components};
 use cytoplex_store::{CellBlock, CellValues};
 use rayon::prelude::*;
 
@@ -383,7 +383,11 @@ pub(crate) struct PcaAccumulator {
     layer: String,
     /// The GPU the products run on (task 9.8, `pca/gpu.rs`), `None` on the CPU.
     gpu: Option<DeviceKernels>,
+    /// The components computed. Without a number asked for, the most the genes allow
+    /// until the first pass has counted the cells ([`Self::settle_components`]).
     n_components: usize,
+    /// Whether the plan asks for a number of components, and not for the default.
+    asked: bool,
     seed: u64,
     /// The genes the components are computed over (those of the gene set).
     n_genes: usize,
@@ -424,18 +428,17 @@ pub(crate) struct PcaAccumulator {
 }
 
 impl PcaAccumulator {
-    /// An accumulator for `n_components` components of `layer`, whose blocks hold
-    /// `stream_genes` genes: over all of them, or over those flagged in `gene_set`
-    /// (one flag per gene of the stream).
+    /// An accumulator for `n_components` components of `layer` (`None` for
+    /// [`pca_components`]' default), whose blocks hold `stream_genes` genes: over all of
+    /// them, or over those flagged in `gene_set` (one flag per gene of the stream).
     pub(crate) fn new(
         layer: &str,
-        n_components: u64,
+        n_components: Option<u64>,
         seed: u64,
         stream_genes: usize,
         gene_set: Option<&[bool]>,
         gpu: Option<DeviceKernels>,
     ) -> Self {
-        let n_components = usize::try_from(n_components).unwrap_or(usize::MAX);
         let subset = gene_set.map(|flags| {
             let mut next = 0_u32;
             flags
@@ -461,6 +464,9 @@ impl PcaAccumulator {
             Some(flags) => flags.iter().filter(|&&flag| flag).count(),
             None => stream_genes,
         };
+        let asked = n_components.is_some();
+        let n_components =
+            usize::try_from(pca_components(n_components, n_genes as u64)).unwrap_or(usize::MAX);
         let width = n_components
             .saturating_add(PCA_OVERSAMPLES as usize)
             .min(n_genes);
@@ -468,6 +474,7 @@ impl PcaAccumulator {
             layer: layer.to_owned(),
             gpu,
             n_components,
+            asked,
             seed,
             n_genes,
             stream_genes,
@@ -885,6 +892,7 @@ impl PcaAccumulator {
                 mut sketch,
             }) => {
                 self.check_cells(n_cells)?;
+                self.settle_components(n_cells);
                 self.n_cells = n_cells;
                 let n = n_cells as f64;
                 self.means = sums.iter().map(|sum| sum / n).collect();
@@ -1085,18 +1093,26 @@ impl PcaAccumulator {
                 parameter: "genes".to_owned(),
                 value: "a gene set without genes".to_owned(),
                 problem: "the predicate is true for none of the genes reaching pca".to_owned(),
-                accepted: format!(
-                    "a predicate true for at least {} genes (n_components)",
-                    self.n_components
-                ),
+                accepted: if self.asked {
+                    format!(
+                        "a predicate true for at least {} genes (n_components)",
+                        self.n_components
+                    )
+                } else {
+                    "a predicate true for some of the genes".to_owned()
+                },
             });
         }
         let limit = (n_cells as usize).min(self.n_genes);
-        if self.n_components > limit {
+        if limit == 0 || (self.asked && self.n_components > limit) {
             return Err(CytoplexError::InvalidArgument {
                 function: "pca".to_owned(),
                 parameter: "n_components".to_owned(),
-                value: self.n_components.to_string(),
+                value: if self.asked {
+                    self.n_components.to_string()
+                } else {
+                    "None".to_owned()
+                },
                 problem: format!(
                     "{n_cells} cells and {} genes{} reach pca, so it has at most {limit} components",
                     self.n_genes,
@@ -1110,6 +1126,14 @@ impl PcaAccumulator {
             });
         }
         Ok(())
+    }
+
+    /// The default's number of components, now that the cells are counted (issue #66).
+    fn settle_components(&mut self, n_cells: u64) {
+        if !self.asked {
+            let limit = n_cells.min(self.n_genes as u64);
+            self.n_components = usize::try_from(pca_components(None, limit)).unwrap_or(usize::MAX);
+        }
     }
 
     fn invalid(&self, problem: String, accepted: &str) -> CytoplexError {
@@ -1330,7 +1354,7 @@ mod tests {
                     .build()
                     .unwrap();
                 pool.install(|| {
-                    let mut pca = PcaAccumulator::new("x", 5, 3, GENES, gene_set, None);
+                    let mut pca = PcaAccumulator::new("x", Some(5), 3, GENES, gene_set, None);
                     for pass in [0, 1, PCA_PASSES - 1] {
                         if pass == PCA_PASSES - 1 {
                             let ritz = pca.krylov.ritz(pca.n_components).unwrap();

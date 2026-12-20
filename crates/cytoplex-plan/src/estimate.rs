@@ -140,7 +140,7 @@ use cytoplex_core::{
     LayerSchema, Source,
 };
 
-use crate::cross_cell::CrossCellOp;
+use crate::cross_cell::{CrossCellOp, pca_components};
 use crate::device_placement::DeviceRequest;
 use crate::estimate_tables::{ASSUMED_CATEGORY_BYTES, TableReads, table_bytes};
 use crate::filter::Predicate;
@@ -235,6 +235,12 @@ fn scrublet_bytes(layer: &str, params: &crate::scrublet::Scrublet, input: &PlanS
         .saturating_add(genes * genes * 8 * 3)
         // At most `u64::MAX`, where estimates saturate: the callers add it up in `u128`.
         .min(u128::from(u64::MAX))
+}
+
+/// The components a PCA sizes its blocks for: without a number asked for, the most that
+/// `n_genes` genes allow, as the run does before it has counted the cells.
+fn run_components(n_components: Option<u64>, n_genes: u128) -> u64 {
+    pca_components(n_components, u64::try_from(n_genes).unwrap_or(u64::MAX))
 }
 
 /// Columns of each block of a PCA of `n_components` over `n_genes` genes.
@@ -1323,7 +1329,8 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
             Plan::CrossCell(cross_cell) => match cross_cell.params().op() {
                 CrossCellOp::Scale { .. } | CrossCellOp::HighlyVariableGenes { .. } => n_genes * 16,
                 CrossCellOp::Pca { n_components, .. } => {
-                    n_genes * (pca_block_columns(*n_components, n_genes) * 8 + 16)
+                    let n_components = run_components(*n_components, n_genes);
+                    n_genes * (pca_block_columns(n_components, n_genes) * 8 + 16)
                 }
                 // Its leaves hold the gathered rows, counted in `statistics_bytes`.
                 CrossCellOp::Scrublet { .. } => 0,
@@ -1403,13 +1410,14 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
             Plan::CrossCell(cross_cell) => match cross_cell.params().op() {
                 CrossCellOp::Scale { .. } | CrossCellOp::HighlyVariableGenes { .. } => n_genes * 16,
                 CrossCellOp::Pca { n_components, .. } => {
-                    let columns = pca_block_columns(*n_components, n_genes);
+                    let n_components = run_components(*n_components, n_genes);
+                    let columns = pca_block_columns(n_components, n_genes);
                     let basis = (columns * u128::from(PCA_MAX_POWER_ITERATIONS)).min(n_genes);
                     // The basis, the dense steps' blocks and the means; the covariance
                     // on the basis, its eigenvectors and their decomposition's scratch.
                     (n_genes * (basis + 4 * columns + 1) + 6 * basis * basis) * 8
-                        + n_cells * (u128::from(*n_components) + 1) * 8
-                        + n_cells * u128::from(*n_components) * 4
+                        + n_cells * (u128::from(n_components) + 1) * 8
+                        + n_cells * u128::from(n_components) * 4
                 }
                 CrossCellOp::Scrublet { layer, params } => scrublet_bytes(layer, params, input),
             },

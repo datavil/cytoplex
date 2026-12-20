@@ -729,6 +729,60 @@ fn a_gene_set_with_too_few_genes_is_refused() {
     );
 }
 
+/// Issue #66: without a number of components, scanpy's default for the cells and genes
+/// that reach the step.
+#[test]
+fn the_default_number_of_components_follows_the_data() {
+    let work = tempfile::tempdir().unwrap();
+    let few_cells = |cells: usize| {
+        let cells = Literal::Int(cells as i64);
+        Expr::binary(CellExpr::column("score"), BinaryOp::Lt, cells).unwrap()
+    };
+    for (n_cells, n_genes, kept, expected) in [
+        (20, 30, 20, 19),
+        (30, 20, 30, 19),
+        (50, 70, 50, 49),
+        (51, 70, 51, 50),
+        // Known only in the run: the plan's bound is 50 components.
+        (60, 70, 8, 7),
+        (60, 70, 2, 1),
+    ] {
+        let label = format!("{kept} of {n_cells} cells, {n_genes} genes");
+        let store = work.path().join(format!("{n_cells}_{n_genes}_{kept}.cpx"));
+        let rows = data(n_cells, n_genes, 3, 0.5, 11);
+        write_store(&store, &rows, false);
+        let plan = scan(&store)
+            .filter_cells(&few_cells(kept))
+            .unwrap()
+            .pca(Some("values"), "X_pca", None, 0, None)
+            .unwrap();
+        let found = run(&plan, 2).unwrap();
+        assert_eq!(found.n_components(), expected, "{label}");
+        assert_exact(&found, &rows[..kept], expected, 1e-6, &label);
+    }
+    // 7 of the 12 genes are in the set.
+    let store = work.path().join("gene_set.cpx");
+    write_store(&store, &data(40, 12, 3, 0.5, 11), false);
+    let set = GeneExpr::column("selected");
+    let over_set = |components: Option<u64>| {
+        let plan = scan(&store).pca(Some("values"), "X_pca", components, 0, Some(&set));
+        run(&plan.unwrap(), 2).unwrap()
+    };
+    assert_eq!(over_set(None).n_components(), 6);
+    assert_eq!(over_set(None).embedding(), over_set(Some(6)).embedding());
+    // No components at all.
+    for (cells, problem) in [(0, "0 cells reach pca"), (1, "1 cell reaches pca")] {
+        let plan = scan(&store)
+            .filter_cells(&few_cells(cells))
+            .unwrap()
+            .pca(Some("values"), "X_pca", None, 0, None)
+            .unwrap();
+        let error = run(&plan, 1).unwrap_err();
+        assert_eq!(error.code(), "CP-E215", "{error}");
+        assert!(error.to_string().contains(problem), "{error}");
+    }
+}
+
 /// Issue #1: dense noise, whose variances fall without a gap (as scaled data's do).
 /// Nine products missed its 10 components by 0.1 rad.
 #[test]

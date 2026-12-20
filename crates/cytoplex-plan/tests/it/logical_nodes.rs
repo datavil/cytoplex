@@ -540,6 +540,13 @@ fn pca_adds_a_cell_embedding_and_gene_loadings() {
             .to_string()
             .contains("the plan has at most 3 cells or genes")
     );
+    // The default: what 4 cells and 3 genes allow (issue #66).
+    let default = layered().pca(None, "X_pca", None, 0, None).unwrap();
+    assert_eq!(default.output_schema().embedding("X_pca").unwrap().width, 2);
+    assert_eq!(
+        first_line(&default),
+        "PCA \"log1p\" -> \"X_pca\" n_components=auto seed=0"
+    );
     // The PCA's embedding is readable downstream (R6 against the new schema).
     let component = plan.resolve(&CellExpr::embedding("X_pca", 1)).unwrap();
     assert_eq!(component.to_string(), "cell_embedding('X_pca', 1)");
@@ -1201,7 +1208,7 @@ fn parameters_round_trip_through_serde() {
     let op = CrossCellOp::Pca {
         layer: "log1p".to_owned(),
         into: "X_pca".to_owned(),
-        n_components: 50,
+        n_components: Some(50),
         seed: 0,
         genes: None,
     };
@@ -1214,7 +1221,7 @@ fn parameters_round_trip_through_serde() {
     let masked = CrossCellOp::Pca {
         layer: "log1p".to_owned(),
         into: "X_pca".to_owned(),
-        n_components: 50,
+        n_components: Some(50),
         seed: 0,
         genes: Some(hvg()),
     };
