@@ -6,7 +6,8 @@
 //! matrix is stored by cell, so it streams one cell block at a time. Counts are
 //! integers and become a `uint32` layer. Extra feature columns keep their own type; the
 //! `gene_id` column of a probe matrix (`raw_probe_bc_matrix.h5`), whose features are
-//! probes, becomes `probe_gene_id` (issue 15, deviations.md).
+//! probes, becomes `probe_gene_id` (issue 15, deviations.md), and its
+//! `filtered_barcodes` becomes a Boolean cell column (issue 67).
 //! Does not: filter features. `scanpy.read_10x_h5` keeps only "Gene Expression"
 //! features by default (`gex_only=True`) and indexes genes by symbol; cytoplex keeps every
 //! feature, with the feature ID as `gene_id` and the symbol in `symbol`
@@ -15,7 +16,7 @@
 
 use cytoplex_error::CytoplexError;
 use hdf5_metno::types::TypeDescriptor;
-use polars::prelude::{Column, DataFrame, IntoColumn, NamedFrom, Series};
+use polars::prelude::{Column, DataFrame, DataType, IntoColumn, NamedFrom, Series};
 
 use crate::import_convert::{Import, ImportLayer};
 use crate::import_h5::{
@@ -28,6 +29,10 @@ const SKIPPED_FEATURES: [&str; 3] = ["id", "name", "_all_tag_keys"];
 
 /// The gene-table column of a file's own `gene_id` (decided by the user, issue 15).
 const PROBE_GENE_ID: &str = "probe_gene_id";
+
+/// The per-barcode dataset of a probe matrix, and the cell column made from it: whether
+/// Cell Ranger called the barcode a cell.
+const FILTERED_BARCODES: &str = "filtered_barcodes";
 
 /// Read a 10x `.h5` file; `layer` names its count matrix.
 pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, CytoplexError> {
@@ -106,11 +111,21 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
         n_cells,
         "cells",
     )?;
-    let cells = DataFrame::new(
-        barcodes.len(),
-        vec![Series::new("cell_id".into(), barcodes).into_column()],
-    )
-    .map_err(|error| file.read_error(&barcodes_member, error))?;
+    let n_barcodes = barcodes.len();
+    let mut cell_columns = vec![Series::new("cell_id".into(), barcodes).into_column()];
+    let filtered_member = format!("{group}/{FILTERED_BARCODES}");
+    if file.exists(&filtered_member) {
+        let dataset = file.dataset(&filtered_member, accepted)?;
+        let length = length_1d(file, &filtered_member, &dataset)?;
+        check_length(file, &filtered_member, length, n_cells, "cells")?;
+        // scanpy reads it as booleans whatever numbers the file stores.
+        let filtered = numeric_series(file, &filtered_member, FILTERED_BARCODES, &dataset, None)?
+            .cast(&DataType::Boolean)
+            .map_err(|error| file.read_error(&filtered_member, error))?;
+        cell_columns.push(filtered.into_column());
+    }
+    let cells = DataFrame::new(n_barcodes, cell_columns)
+        .map_err(|error| file.read_error(&barcodes_member, error))?;
 
     let mut columns: Vec<Column> = Vec::with_capacity(gene_columns.len());
     for (name, member) in gene_columns {

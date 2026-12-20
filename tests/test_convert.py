@@ -457,6 +457,32 @@ def test_10x_feature_column_name_clashes(
     assert not (tmp_path / "out.cpx").exists()
 
 
+@pytest.mark.parametrize("dtype", [np.bool_, np.uint8, np.int64])
+def test_10x_filtered_barcodes_become_a_boolean_cell_column(
+    tmp_path: Path, dtype: type[np.generic]
+) -> None:
+    # Issue #67: the flag was dropped.
+    h5py = pytest.importorskip("h5py")
+    source = _tenx_h5(tmp_path / "in.h5")
+    with h5py.File(source, "a") as file:
+        file["matrix/filtered_barcodes"] = np.array([1, 0, 1], dtype)
+    cytoplex.convert(source, tmp_path / "out.cpx")
+    cells = cytoplex.scan(tmp_path / "out.cpx").cells.to_polars()
+    assert cells["filtered_barcodes"].dtype == pl.Boolean
+    assert cells["filtered_barcodes"].to_list() == [True, False, True]
+
+
+def test_10x_filtered_barcodes_of_another_length_are_refused(tmp_path: Path) -> None:
+    h5py = pytest.importorskip("h5py")
+    source = _tenx_h5(tmp_path / "in.h5")
+    with h5py.File(source, "a") as file:
+        file["matrix/filtered_barcodes"] = np.array([True, False])
+    with pytest.raises(cytoplex.InputFileError) as raised:
+        cytoplex.convert(source, tmp_path / "out.cpx")
+    assert "filtered_barcodes" in _error(raised, "CP-E121")
+    assert not (tmp_path / "out.cpx").exists()
+
+
 def test_10x_boolean_matrix_becomes_uint32(tmp_path: Path) -> None:
     # Issue #11 fixed .h5ad matrices; a 10x .h5 takes the same path.
     source = _tenx_h5(tmp_path / "in.h5", data=np.array([True, False, True]))

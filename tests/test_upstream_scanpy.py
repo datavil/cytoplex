@@ -559,15 +559,17 @@ def test_10x_probe_barcode_read(tmp_path: Path) -> None:
     np.testing.assert_array_equal(stored.toarray(), expected.X.toarray())
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="convert() does not import matrix/filtered_barcodes (deviations.md '10x "
-    "probe matrices'); scanpy reads it into obs",
-)
 def test_10x_probe_filtered_barcodes(tmp_path: Path) -> None:
     """scanpy 1.12.5, ``tests/test_read_10x.py::test_10x_probe_barcode_read``, its
-    assertion that ``obs`` has ``filtered_barcodes``."""
+    assertion that ``obs`` has ``filtered_barcodes`` (issue #67)."""
+    import scanpy as sc
+
     source = _probe_h5(tmp_path / "raw_probe_bc_matrix.h5")
     cytoplex.convert(source, tmp_path / "probes.cpx")
     cells = cytoplex.scan(tmp_path / "probes.cpx").cells.to_polars()
-    assert "filtered_barcodes" in cells.columns
+    expected: Any = sc.read_10x_h5(source)
+    assert cells.columns == ["cell_id", "filtered_barcodes"]
+    assert cells["filtered_barcodes"].dtype == pl.Boolean
+    flags = cells["filtered_barcodes"].to_list()
+    assert flags == expected.obs["filtered_barcodes"].tolist()
+    assert 0 < sum(flags) < len(flags)

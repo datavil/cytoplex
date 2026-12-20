@@ -23,6 +23,11 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   `pca()` may differ from 0.2.1's, and a UMAP computed from one can then be laid out
   differently. (#29)
 
+### Fixed
+
+- `convert` reads `filtered_barcodes` of a 10x probe matrix (`raw_probe_bc_matrix.h5`), whether
+  Cell Ranger called each barcode a cell, into a Boolean cell column. It was dropped. (#67)
+
 ## [0.2.1] - 2026-12-19
 
 Store format: writes `format_version` "0.2", reads "0.1", "0.2", as 0.2.0 does. A PCA's embedding
