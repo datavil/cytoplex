@@ -10,11 +10,13 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{Axis, BinaryOp, CellExpr, ColumnDtype, GeneIds, LayerDtype, Literal};
+use cytoplex_core::{
+    Axis, BinaryOp, CellExpr, ColumnDtype, GeneExpr, GeneIds, LayerDtype, Literal,
+};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    AggregateHow, DeviceRequest, Member, MemoryLimit, Metacells, Metric, NeighborSearch, Neighbors,
-    PhysicalOptions, Plan, SparseMember,
+    AggregateHow, DeviceRequest, HvgFlavor, Member, MemoryLimit, Metacells, Metric, NeighborSearch,
+    Neighbors, PhysicalOptions, Plan, SparseMember,
 };
 
 const SCHEMA: &str = r#"{
@@ -490,4 +492,50 @@ fn stored_derived_gene_columns_are_dropped() {
     // The aggregation does not read it from its input either.
     let reads = plan.root().aggregated().unwrap().reads();
     assert!(!reads.contains(&Member::GeneColumn("n_detected".to_owned())));
+}
+
+/// The gene column names of `plan`'s schema.
+fn gene_columns(plan: &Plan) -> Vec<String> {
+    let columns = &plan.schema().genes.columns;
+    columns.iter().map(|column| column.name.clone()).collect()
+}
+
+#[test]
+fn highly_variable_genes_columns_are_dropped() {
+    // Issue #16: the columns of `highly_variable_genes` describe the cells the groups
+    // replace, in a lazy plan and in a live collected atlas.
+    let schema: cytoplex_core::AtlasSchema = serde_json::from_str(SCHEMA).unwrap();
+    let gene_ids = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    let hvg = Plan::scan("cells.cpx", schema, gene_ids.clone())
+        .highly_variable_genes(Some("log1p"), HvgFlavor::Seurat, Some(2), None)
+        .unwrap();
+    assert!(gene_columns(&hvg).contains(&"highly_variable".to_owned()));
+    let store = Plan::scan("collected.cpx", hvg.schema().clone(), gene_ids);
+    let collected = hvg.collected(&store).unwrap();
+    for input in [&hvg, &collected] {
+        let plan = input
+            .aggregate("sample", Some("counts"), AggregateHow::Sum)
+            .unwrap();
+        assert_eq!(gene_columns(&plan), ["gene_id", "symbol"]);
+        let reads = plan.root().aggregated().unwrap().reads();
+        assert!(!reads.contains(&Member::GeneColumn("highly_variable".to_owned())));
+    }
+    // A column a later step wrote again is that step's and stays; the others go.
+    let rewritten = hvg
+        .with_genes([("means".to_owned(), GeneExpr::column("symbol"))])
+        .unwrap()
+        .aggregate("sample", Some("counts"), AggregateHow::Sum)
+        .unwrap();
+    assert_eq!(gene_columns(&rewritten), ["gene_id", "symbol", "means"]);
+    // Run again on the groups, they describe the groups and are kept by a second step.
+    let again = Plan::scan(
+        "cells.cpx",
+        serde_json::from_str(SCHEMA).unwrap(),
+        GeneIds::new(["G1", "G2", "G3"].map(str::to_owned)),
+    )
+    .aggregate("sample", Some("counts"), AggregateHow::Sum)
+    .unwrap()
+    .highly_variable_genes(Some("counts"), HvgFlavor::SeuratV3, Some(2), None)
+    .unwrap();
+    assert!(gene_columns(&again).contains(&"highly_variable".to_owned()));
 }

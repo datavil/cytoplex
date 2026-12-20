@@ -11,9 +11,10 @@
 //! layer, named as the layer summed, holds the sums (`sum`: the layer's dtype; `mean`:
 //! `float32`); when `by` is one column and the plan has the cell embedding
 //! `<by>_centroids` (what `metacells(into=by)` writes), it is carried over, one row per
-//! group. The gene axis and table stay, without the stored derived gene columns (those
-//! with lineage: statistics over the cells the groups replace), as a sink drops the
-//! columns whose inputs changed. The cell count is an upper bound: the input's cells, or fewer when a
+//! group. The gene axis and table stay, without the statistics over the cells the groups
+//! replace: the stored derived gene columns (those with lineage), as a sink drops the
+//! columns whose inputs changed, and the columns a `highly_variable_genes` step of the
+//! plan computed (issue #16). The cell count is an upper bound: the input's cells, or fewer when a
 //! column of `by` is the label of a `metacells` step below (`n_metacells` labels). Nodes built on it
 //! resolve names against that schema (R6) and keep the genes removed below (R9).
 //! [`Plan::rebase`] replays the steps above the aggregate onto the store the
@@ -24,6 +25,7 @@
 //! `aggregate_store`, and staging it before a run (the input written to a temporary
 //! store, aggregated, the steps above rebased) is the Python binding's.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 
@@ -34,6 +36,7 @@ use cytoplex_core::{
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
+use crate::cross_cell::{CrossCellOp, hvg_columns};
 use crate::estimate::CostEstimate;
 use crate::estimate_aggregate::AGGREGATE_BLOCKS_IN_FLIGHT;
 use crate::members::{Member, node_writes};
@@ -152,8 +155,7 @@ impl Aggregate {
         reads.extend(self.by.iter().cloned().map(Member::CellColumn));
         reads.extend(self.centroids.iter().cloned().map(Member::Embedding));
         reads.extend(
-            kept_gene_columns(self.input.schema())
-                .map(|column| Member::GeneColumn(column.name.clone())),
+            kept_gene_columns(&self.input).map(|column| Member::GeneColumn(column.name.clone())),
         );
         reads
     }
@@ -440,15 +442,65 @@ fn groups_by(dtype: &ColumnDtype) -> bool {
     )
 }
 
-/// The gene columns an aggregation of an atlas of `schema` keeps: all but the stored
-/// derived ones (with lineage), whose values are over the cells the groups replace. A
-/// column the plan itself computes has no lineage and stays, as after a cell filter.
-fn kept_gene_columns(schema: &AtlasSchema) -> impl Iterator<Item = &ColumnSchema> {
-    schema
+/// The gene columns an aggregation of `input` keeps: all but the statistics over the
+/// cells the groups replace. Those are the stored derived columns (with lineage) and the
+/// columns a `highly_variable_genes` step of this plan computed ([`cells_statistics`],
+/// issue #16). A column the plan computes with `with_genes` has no lineage and stays, as
+/// after a cell filter.
+fn kept_gene_columns(input: &Plan) -> impl Iterator<Item = &ColumnSchema> {
+    let statistics = cells_statistics(input);
+    input
+        .schema()
         .genes
         .columns
         .iter()
-        .filter(|column| column.lineage.is_none())
+        .filter(move |column| column.lineage.is_none() && !statistics.contains(&column.name))
+}
+
+/// The gene columns of `input` that a `highly_variable_genes` step computed from the
+/// cells, and no later step wrote again: walked down the plan, across an aggregate and
+/// a live `collect()` (whose plan the atlas remembers). Only the plan tells: a stored
+/// column carries no such mark until format 0.3 (`from_cells`), so a plan over a store
+/// that already holds the columns keeps them.
+fn cells_statistics(input: &Plan) -> HashSet<String> {
+    let mut written = HashSet::new();
+    let mut statistics = HashSet::new();
+    let mut next = Some(input.as_built());
+    while let Some(node) = next {
+        match node {
+            Plan::CrossCell(step) => {
+                if let CrossCellOp::HighlyVariableGenes {
+                    flavor, batch_key, ..
+                } = step.params().op()
+                {
+                    for column in hvg_columns(*flavor, batch_key.is_some()) {
+                        if written.insert(column.name.clone()) {
+                            statistics.insert(column.name);
+                        }
+                    }
+                }
+            }
+            Plan::Scan(_) => {}
+            _ => written.extend(
+                node_writes(node)
+                    .into_iter()
+                    .filter_map(|member| match member {
+                        Member::GeneColumn(name) => Some(name),
+                        _ => None,
+                    }),
+            ),
+        }
+        next = match node {
+            Plan::Scan(scan) => scan
+                .params()
+                .writer()
+                .map(|root| &**root)
+                .or_else(|| node.staged_input().map(|below| &**below)),
+            _ => node.input().map(|below| &**below),
+        }
+        .map(Plan::as_built);
+    }
+    statistics
 }
 
 /// The schema the aggregation of `input` by `by` writes, sizes as upper bounds.
@@ -492,7 +544,7 @@ fn aggregated_schema(
         tiling: schema.tiling,
         cells: TableSchema { columns: cells },
         genes: TableSchema {
-            columns: kept_gene_columns(schema).cloned().collect(),
+            columns: kept_gene_columns(input).cloned().collect(),
         },
         layers: vec![LayerSchema {
             name: layer.to_owned(),

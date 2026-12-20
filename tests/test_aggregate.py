@@ -397,3 +397,36 @@ def test_a_gene_column_the_plan_computes_before_it_stays(small: Path) -> None:
     assert groups.pull(gene_column("n_detected")).to_list() == values
     written = groups.collect()
     assert written.genes.to_polars()["n_detected"].to_list() == values
+
+
+def test_highly_variable_genes_columns_are_dropped(tmp_path: Path) -> None:
+    # Issue #16: the columns of highly_variable_genes() describe the cells the groups
+    # replace; they were carried over with the cells' values.
+    import anndata as ad
+    import cytoplex
+    import pandas as pd
+    import scipy.sparse as sp
+
+    rng = np.random.default_rng(0)
+    counts = rng.poisson(rng.gamma(1, 1, (1, 200)), (120, 200)).astype("float32")
+    obs = pd.DataFrame(
+        {"s": pd.Categorical(list("ab") * 60)}, index=[f"c{i}" for i in range(120)]
+    )
+    var = pd.DataFrame(index=[f"g{i}" for i in range(200)])
+    ad.AnnData(sp.csr_matrix(counts), obs=obs, var=var).write_h5ad(tmp_path / "h.h5ad")
+    cytoplex.convert(tmp_path / "h.h5ad", tmp_path / "h.cpx")
+    lazy = (
+        cytoplex.scan(tmp_path / "h.cpx")
+        .with_default_layer("counts")
+        .normalize_total()
+        .log1p()
+        .with_default_layer("log1p")
+        .highly_variable_genes(n_top_genes=50)
+    )
+    for atlas in (lazy, lazy.collect()):
+        groups = atlas.aggregate("s", layer="counts")
+        assert groups.genes.to_polars().columns == ["gene_id"]
+        assert groups.collect().genes.to_polars().columns == ["gene_id"]
+    # Computed again on the groups, they stay through a second aggregate's input.
+    again = lazy.aggregate("s", layer="counts").highly_variable_genes(n_top_genes=50)
+    assert "highly_variable" in again.genes.to_polars().columns

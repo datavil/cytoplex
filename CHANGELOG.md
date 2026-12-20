@@ -35,6 +35,11 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
   pseudobulk profiles: it computes one component less than the smaller of the two, as scanpy
   does. It was refused (`CP-E215`). `explain()` now says `n_components=auto` for the default.
   cytoplex 0.2.1 refuses a saved plan that leaves the number out (`CP-E217`). (#66)
+- `aggregate()` leaves out the gene columns of a `highly_variable_genes()` step of the same
+  plan, also one before a `collect()` in the same session: they describe the cells the groups
+  replace. They were carried over with the cells' values. A store scanned later does not mark
+  these columns yet, so there they are still carried over; run `highly_variable_genes()`
+  again on the groups. (part of #16)
 - `convert` reads `filtered_barcodes` of a 10x probe matrix (`raw_probe_bc_matrix.h5`), whether
   Cell Ranger called each barcode a cell, into a Boolean cell column. It was dropped. (#67)
 
