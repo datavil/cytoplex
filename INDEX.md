@@ -76,7 +76,7 @@ such as memory limits and thread counts). Snapshot files are in
 |---|---|
 | `python/cytoplex/` | The package: `__init__.py`, `qc.py`, `dtypes.py`, `errors.py`, the AnnData and concat helpers, and the generated `_cytoplex.pyi` stubs. `_cytoplex.abi3.so` is the built extension (`uv sync` builds it) |
 | `tests/test_*.py` | pytest suites for the API, the docs and README, plan JSON, reproducibility and properties |
-| `tests/parity/` | `tolerances.toml`, the scanpy parity tolerance for each step. Every 6.x task must link its parity test here |
+| `tests/parity/` | `tolerances.toml`, the scanpy parity tolerance for each step. Every 6.x task must link its parity test here. `side_by_side.py` runs a step on scanpy and cytoplex at once, for `tests/test_scanpy_steps.py` and `tests/test_scanpy_workflows.py` |
 | `tests/fixtures/` | Fixture datasets (pbmc3k, synthetic data), the scanpy reference outputs and their hashes |
 | `tests/upstream/` | Reference files of scanpy's and anndata's own tests, with their licences (`NOTICE.md`); `tests/test_upstream_*.py` holds the ported tests |
 | `tests/typing/` | A pyright check of the typed expression API |

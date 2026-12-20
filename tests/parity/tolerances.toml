@@ -122,7 +122,7 @@ reason = "6.5's Done-when, for variance and variance ratio; scanpy's float32 arp
 value = 1e-3
 kind = "absolute"
 task = "6.5"
-tests = ["crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs", "tests/test_pca_convergence.py"]
+tests = ["crates/cytoplex-exec/tests/it/pca.rs", "crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs", "tests/test_pca_convergence.py"]
 reason = "Largest principal angle (rad) of the leading components' span; measured 9.6e-6 on pbmc3k, the rest is scanpy's float32 noise."
 
 [pca.all_angle]
@@ -150,7 +150,7 @@ reason = "Each leading component's loadings relative to its largest, signs inclu
 value = 1e-3
 kind = "relative"
 task = "6.5"
-tests = ["crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs"]
+tests = ["crates/cytoplex-exec/tests/it/pca.rs", "crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs"]
 reason = "Each leading embedding column, relative to its largest value; follows the loadings' error (measured 2.2e-5 on pbmc3k)."
 
 [pca.small_embedding]
