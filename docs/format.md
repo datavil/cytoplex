@@ -270,7 +270,9 @@ Zarr v3 `sharding_indexed` codec; `tile_offsets` does not.
 - Writers MUST NOT store a chunk or inner chunk whose values all equal the fill value
   (Zarr reads a missing chunk as fill values). This keeps empty tiles free and makes
   stores byte-reproducible (§10.3). Readers MUST treat a missing chunk as all fill
-  values, as Zarr requires.
+  values, as Zarr requires. In a layer's `data` that breaks §4.6: every shard holds at
+  least one entry, so a shard whose entries all read as zero is missing or damaged, and
+  cytoplex refuses it (`CP-E107`, issue 68).
 - Because entry chunks are cut by count, not by tile, reading one tile decodes the inner
   chunks that overlap its entry range: at most two partially used ones at its edges.
   If `K` is much larger than a typical tile's nnz, each tile read decodes entries of

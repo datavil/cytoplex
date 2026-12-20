@@ -2,7 +2,8 @@
 //!
 //! Does: check the layer name and group kind, open the four arrays on any readable
 //! Zarr storage, check their dtypes and shapes against the tile grid, and read and
-//! check `tile_offsets` (format.md §4.7 step 1).
+//! check `tile_offsets` (format.md §4.7 step 1). Also says whether `data` its readers
+//! read is there (§4.6).
 //! Does not: read `indptr`, `indices` or `data` (see `layer_io` for a whole layer,
 //! `tile_reader` for selected tiles), or check `format_version` (see `store_version`);
 //! given the version, it checks the `indices` dtype the version implies (§4.2).
@@ -79,6 +80,49 @@ pub(crate) struct OpenedLayer<S: ?Sized> {
     pub dtype: ValueDtype,
     /// `tile_offsets`, read whole and checked (`n_tiles + 1` values ending at nnz).
     pub tile_offsets: Vec<u64>,
+}
+
+impl<S: ?Sized> OpenedLayer<S> {
+    /// Check that no shard of `data` is gone (issue #68), given `values`, its entries from
+    /// `start` on. Zarr reads a missing shard as zeros, and a layer stores no zeros
+    /// (format.md §4.6), so a shard whose entries read are all zero is missing or damaged.
+    /// Looks at one value a shard, unless that is zero.
+    ///
+    /// # Errors
+    /// `CP-E107` naming the first such shard's file.
+    pub(crate) fn check_data_present<T: LayerValue>(
+        &self,
+        start: u64,
+        values: &[T],
+    ) -> Result<(), CytoplexError> {
+        let shard_size = self
+            .data
+            .chunk_shape(&[0])
+            .ok()
+            .and_then(|shape| shape.first().map(|size| size.get()))
+            .unwrap_or(u64::MAX);
+        let mut rest = values;
+        let mut at = start;
+        while !rest.is_empty() {
+            let shard = at / shard_size;
+            let in_shard = usize::try_from(shard_size - at % shard_size).unwrap_or(usize::MAX);
+            let (entries, after) = rest.split_at(in_shard.min(rest.len()));
+            if entries.iter().all(|value| value.is_zero()) {
+                return Err(CytoplexError::CorruptLayer {
+                    layer: self.name.clone(),
+                    problem: format!(
+                        "entries {at} to {} of array data are all 0, and a layer stores no \
+                         zeros: the file '{}' is missing or damaged",
+                        at + entries.len() as u64 - 1,
+                        self.data.chunk_key(&[shard])
+                    ),
+                });
+            }
+            at += entries.len() as u64;
+            rest = after;
+        }
+        Ok(())
+    }
 }
 
 /// Open layer `name` of the store in `storage`, laid out on `grid`.

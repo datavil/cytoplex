@@ -744,6 +744,61 @@ fn corrupt_tile_is_reported_and_ends_the_stream() {
     }
 }
 
+/// Issue #68: a missing shard of `data` reads as zeros, which a layer never stores. Every
+/// read that touches it is refused and names it; the others still give their values.
+#[test]
+fn a_missing_data_shard_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let matrix = dense(N_CELLS, N_GENES);
+    write_store(dir.path(), &matrix, TILING, &OPTIONS);
+    let shards = dir.path().join(format!("layers/{LAYER}/data/c"));
+    let n_shards = std::fs::read_dir(&shards).unwrap().count();
+    assert!(n_shards > 2, "{n_shards}");
+    let held = dir.path().join("held");
+    for shard in 0..n_shards {
+        let key = format!("layers/{LAYER}/data/c/{shard}");
+        std::fs::rename(dir.path().join(&key), &held).unwrap();
+        let whole = read_layer::<f32>(dir.path(), LAYER, N_CELLS, N_GENES, TILING).unwrap_err();
+        assert_eq!(whole.code(), "CP-E107");
+        assert!(whole.to_string().contains(&format!("'{key}'")), "{whole}");
+        for backend in backends() {
+            let reader = open(storage(backend, dir.path()), N_CELLS, N_GENES, TILING);
+            for rows in [1, TILING.cell_block_size] {
+                let mut refused = 0;
+                for cell in 0..N_CELLS {
+                    let block = reader
+                        .cell_blocks_of_rows(
+                            &AxisSelection::Indices(vec![cell]),
+                            &AxisSelection::All,
+                            NonZeroU64::new(rows).unwrap(),
+                            NonZeroUsize::MIN,
+                        )
+                        .unwrap()
+                        .next()
+                        .unwrap();
+                    match block {
+                        Ok(block) => {
+                            let CellValues::F32(values) = block.block.data() else {
+                                panic!("float32 layer");
+                            };
+                            let row = (cell * N_GENES) as usize;
+                            assert_eq!(values, &matrix.data[row..row + N_GENES as usize]);
+                        }
+                        Err(error) => {
+                            assert_eq!(error.code(), "CP-E107");
+                            assert!(error.to_string().contains(&key), "{backend:?}: {error}");
+                            refused += 1;
+                        }
+                    }
+                }
+                assert!(refused > 0, "{backend:?}: shard {shard}");
+            }
+        }
+        std::fs::rename(&held, dir.path().join(&key)).unwrap();
+    }
+    read_layer::<f32>(dir.path(), LAYER, N_CELLS, N_GENES, TILING).unwrap();
+}
+
 /// A random matrix of the given density, from its own seeded generator (memory/test_seed_isolation.md).
 fn random_matrix(n_cells: u64, n_genes: u64, density: f64, seed: u64) -> CsrMatrix<f32> {
     let mut state = seed

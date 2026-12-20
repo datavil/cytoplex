@@ -532,6 +532,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
                 read_entries(&layer.indices, read_start..read_end)?
             };
             let data: Vec<T> = read_entries(&layer.data, read_start..read_end)?;
+            layer.check_data_present(read_start, &data)?;
             (indices, data)
         };
         let mut tiles = Vec::with_capacity(run.len());

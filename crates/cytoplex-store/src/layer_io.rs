@@ -155,10 +155,12 @@ pub fn read_layer<T: LayerValue>(
     check_value_dtype::<T>(name, layer.data.data_type())?;
     let nnz = layer.indices.shape().first().copied().unwrap_or(0);
     let indices = read_all_indices(&layer)?;
+    let data: Vec<T> = read_all(&layer.data)?;
+    layer.check_data_present(0, &data)?;
     let entries = TiledEntries {
         tile_offsets: layer.tile_offsets,
         indices,
-        data: read_all(&layer.data)?,
+        data,
     };
     let indptr = layer.indptr;
 
