@@ -517,6 +517,8 @@ fn highly_variable_genes_columns_are_dropped() {
             .aggregate("sample", Some("counts"), AggregateHow::Sum)
             .unwrap();
         assert_eq!(gene_columns(&plan), ["gene_id", "symbol"]);
+        // So `pca(genes="auto")` on the groups uses every gene (issue #73).
+        assert_eq!(plan.pca_auto_genes(), None);
         let reads = plan.root().aggregated().unwrap().reads();
         assert!(!reads.contains(&Member::GeneColumn("highly_variable".to_owned())));
     }

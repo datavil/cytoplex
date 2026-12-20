@@ -1244,3 +1244,25 @@ proptest! {
         prop_assert_eq!(read.to_bits(), value.to_bits());
     }
 }
+
+#[test]
+fn pca_genes_replay_as_resolved() {
+    // Issue #73: `genes="auto"` is resolved when the step is built, so the text holds
+    // the genes as if typed, and replaying it never resolves again: every gene stays
+    // every gene though the store has `highly_variable`, and the column stays the set.
+    let auto = layered().pca_auto_genes();
+    assert!(auto.is_some());
+    let subset = layered().pca(None, "X_new", 2, 0, auto.as_ref()).unwrap();
+    let json = assert_round_trip(&subset);
+    assert!(json.contains("highly_variable"), "{json}");
+    let every = layered().pca(None, "X_new", 2, 0, None).unwrap();
+    let json = assert_round_trip(&every);
+    let back = Plan::from_json(&json).unwrap();
+    let Plan::CrossCell(node) = back.as_ref() else {
+        panic!("a cross-cell node");
+    };
+    assert!(matches!(
+        node.params().op(),
+        cytoplex_plan::CrossCellOp::Pca { genes: None, .. }
+    ));
+}

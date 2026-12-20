@@ -294,13 +294,27 @@ class SideBySide:
 
     # Embedding, graph, clusters.
 
-    def pca(self, n_components: int, *, n_leading: int = 2) -> None:
-        """``sc.pp.pca`` of every gene of the current matrix; both sides continue from
+    def pca(
+        self, n_components: int, *, n_leading: int = 2, defaults: bool = False
+    ) -> None:
+        """``sc.pp.pca`` of every gene of the current matrix, or with ``defaults`` of the
+        genes each side picks by default (scanpy's ``mask_var``, cytoplex's
+        ``genes="auto"``: ``highly_variable`` when it exists); both sides continue from
         scanpy's embedding."""
-        sc.pp.pca(self.adata, n_comps=n_components, mask_var=None)
-        result = self.atlas.pca(
-            layer=self.layer, into="own_pca", n_components=n_components, seed=0
-        )
+        if defaults:
+            sc.pp.pca(self.adata, n_comps=n_components)
+            result = self.atlas.pca(
+                layer=self.layer, into="own_pca", n_components=n_components, seed=0
+            )
+        else:
+            sc.pp.pca(self.adata, n_comps=n_components, mask_var=None)
+            result = self.atlas.pca(
+                layer=self.layer,
+                into="own_pca",
+                n_components=n_components,
+                seed=0,
+                genes=None,
+            )
         embedding = to_dense(result.embedding("own_pca").to_numpy())
         loadings = to_dense(result.embedding("own_pca_loadings").to_numpy())
         expected = to_dense(self.adata.obsm["X_pca"])

@@ -16,7 +16,9 @@
 //! - `pca` adds the cell embedding `into` (`n_components` wide) and the gene embedding
 //!   `<into>_loadings` (scanpy's `varm['PCs']`), both `float32`. With `genes` (scanpy's
 //!   `mask_var`, task 6.14) the components are computed over the genes where that
-//!   boolean predicate on gene-table columns holds; the plan keeps every gene.
+//!   boolean predicate on gene-table columns holds; the plan keeps every gene. The
+//!   binding's default, `genes="auto"`, is [`Plan::pca_auto_genes`], resolved when the
+//!   step is built (issue #73).
 //! - `scrublet` adds the cell columns of its doublet scores (`Float64`) and calls
 //!   (`Boolean`), replacing columns of the same names (task 6.12, see `scrublet.rs`).
 //!
@@ -183,10 +185,14 @@ pub fn loadings_name(into: &str) -> String {
     format!("{into}_loadings")
 }
 
+/// The gene column `highly_variable_genes` flags the highly variable genes in, which
+/// `pca(genes="auto")` uses when the plan has it.
+pub const HIGHLY_VARIABLE: &str = "highly_variable";
+
 /// The gene columns `highly_variable_genes` writes, in order, with their dtypes.
 pub fn hvg_columns(flavor: HvgFlavor, batched: bool) -> Vec<ColumnSchema> {
     let float = |name: &str| ColumnSchema::new(name, ColumnDtype::Float64);
-    let mut columns = vec![ColumnSchema::new("highly_variable", ColumnDtype::Boolean)];
+    let mut columns = vec![ColumnSchema::new(HIGHLY_VARIABLE, ColumnDtype::Boolean)];
     match flavor {
         HvgFlavor::Seurat | HvgFlavor::CellRanger => {
             columns.extend([
@@ -533,6 +539,20 @@ impl Plan {
             seed,
             genes,
         })
+    }
+
+    /// The genes `pca(genes="auto")` stands for on this plan, scanpy's default `mask_var`
+    /// (issue #73): `gene_column("highly_variable")` when the plan's gene table has that
+    /// column at this step, else `None` (every gene). Resolved when the step is built and
+    /// passed to [`Plan::pca`] as if typed, so `explain` and the plan JSON show it, and a
+    /// saved plan replays the same genes whatever the gene columns are then. A column of
+    /// a `highly_variable_genes` step that an `aggregate` left out is not found (#16).
+    pub fn pca_auto_genes(&self) -> Option<GeneExpr> {
+        let columns = &self.schema().genes.columns;
+        columns
+            .iter()
+            .any(|column| column.name == HIGHLY_VARIABLE)
+            .then(|| GeneExpr::column(HIGHLY_VARIABLE))
     }
 
     /// This plan with Scrublet's doublet scores and calls of the counts in `layer` (or

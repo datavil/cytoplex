@@ -660,7 +660,7 @@ SCAN "..." (2 cells x 3 genes)
 ### Atlas.pca
 
 ```python
-Atlas.pca(*, layer: str | None = None, into: str | None = None, n_components: int | None = None, seed: int, genes: _GeneExprBoolean | None = None) -> Atlas
+Atlas.pca(*, layer: str | None = None, into: str | None = None, n_components: int | None = None, seed: int, genes: _GeneExprBoolean | Literal['auto'] | None = 'auto') -> Atlas
 ```
 
 Principal components of a layer (scanpy's ``pca``, implicit centring).
@@ -676,6 +676,15 @@ SCAN "..." (2 cells x 3 genes)
 >>> print(scan(store).with_default_layer("counts").pca(n_components=1, seed=0))
 PCA "counts" -> "X_pca" n_components=1 seed=0
 WITH_DEFAULT_LAYER "counts"
+SCAN "..." (2 cells x 3 genes)
+>>> hvg = scan(store).highly_variable_genes(layer="counts", n_top_genes=2)
+>>> print(hvg.pca(layer="counts", n_components=1, seed=0))
+PCA "counts" -> "X_pca" n_components=1 seed=0 genes=gene_column('highly_variable')
+HIGHLY_VARIABLE_GENES "counts" flavor=seurat n_top_genes=2
+SCAN "..." (2 cells x 3 genes)
+>>> print(hvg.pca(layer="counts", n_components=1, seed=0, genes=None))
+PCA "counts" -> "X_pca" n_components=1 seed=0
+HIGHLY_VARIABLE_GENES "counts" flavor=seurat n_top_genes=2
 SCAN "..." (2 cells x 3 genes)
 ```
 

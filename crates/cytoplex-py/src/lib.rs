@@ -21,6 +21,7 @@ pub mod handoff;
 pub mod join_frame;
 pub mod lazy_table;
 pub mod materialize;
+pub mod pca_genes;
 pub mod plan_validate;
 pub mod qc;
 pub mod rank_genes;

@@ -833,7 +833,7 @@ class Atlas:
         into: builtins.str | None = None,
         n_components: builtins.int | None = None,
         seed: builtins.int,
-        genes: _GeneExprBoolean | None = None,
+        genes: _GeneExprBoolean | typing.Literal["auto"] | None = "auto",
     ) -> Atlas:
         r"""
         Principal components of a layer (scanpy's ``pca``, implicit centring).
@@ -855,7 +855,8 @@ class Atlas:
         With ``genes`` (scanpy's ``mask_var``) the components are computed over the genes
         where the predicate is true, with the same result as ``filter(genes)`` before the
         PCA, but the plan keeps every gene: later steps (marker ranking, plots) still see
-        all of them, and a gene outside the set has loadings of 0.
+        all of them, and a gene outside the set has loadings of 0. As in scanpy, after
+        ``highly_variable_genes`` that is the highly variable genes unless ``genes=None``.
 
         Parameters
         ----------
@@ -872,11 +873,14 @@ class Atlas:
             ``embedding(...).names()`` give the most it can be.
         seed : int
             Seed of the random start (R7, R11: the same seed gives the same result).
-        genes : GeneExpr[Boolean] or None, default=None
+        genes : GeneExpr[Boolean] or "auto" or None, default="auto"
             The genes the components are computed over: a predicate on gene columns, such
             as ``gene_column("highly_variable")`` (false and null leave a gene out);
-            ``None`` for every gene. There is no implicit default (R7): scanpy uses
-            ``highly_variable`` when that column exists, cytoplex only when asked.
+            ``None`` for every gene. ``"auto"`` is scanpy's default ``mask_var``:
+            ``gene_column("highly_variable")`` when the plan has that gene column at this
+            step (after ``highly_variable_genes``, or stored), else every gene. It is
+            resolved now: ``explain()`` and ``to_json()`` show the genes as if typed, and a
+            saved plan replays them whatever the gene columns are then.
 
         Returns
         -------
@@ -891,8 +895,9 @@ class Atlas:
             ``CP-E220``: ``into`` is ``None`` and the plan already has the embedding
             ``"X_pca"`` (or ``"X_pca_loadings"``); pass ``into=`` to name the output.
         ExpressionError
-            ``CP-E205``: ``genes`` is not a ``GeneExpr``, not boolean, or reads more than
-            gene columns (store it with ``with_genes`` first).
+            ``CP-E205``: ``genes`` is not ``"auto"``, a ``GeneExpr`` or ``None``, is not
+            boolean, or reads more than gene columns (store it with ``with_genes``
+            first); with ``"auto"``, a ``highly_variable`` column that is not boolean.
         ResolutionError
             ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
             has no default layer.
@@ -911,6 +916,15 @@ class Atlas:
         >>> print(scan(store).with_default_layer("counts").pca(n_components=1, seed=0))
         PCA "counts" -> "X_pca" n_components=1 seed=0
         WITH_DEFAULT_LAYER "counts"
+        SCAN "..." (2 cells x 3 genes)
+        >>> hvg = scan(store).highly_variable_genes(layer="counts", n_top_genes=2)
+        >>> print(hvg.pca(layer="counts", n_components=1, seed=0))
+        PCA "counts" -> "X_pca" n_components=1 seed=0 genes=gene_column('highly_variable')
+        HIGHLY_VARIABLE_GENES "counts" flavor=seurat n_top_genes=2
+        SCAN "..." (2 cells x 3 genes)
+        >>> print(hvg.pca(layer="counts", n_components=1, seed=0, genes=None))
+        PCA "counts" -> "X_pca" n_components=1 seed=0
+        HIGHLY_VARIABLE_GENES "counts" flavor=seurat n_top_genes=2
         SCAN "..." (2 cells x 3 genes)
         """
     def neighbors(

@@ -163,9 +163,9 @@ lap("scrublet, normalize, log1p, hvg")
 # ## PCA, neighbours, UMAP, Leiden
 #
 # scanpy's `pca` uses the highly variable genes and keeps every gene in the data
-# (`mask_var`). cytoplex's `pca` does the same when asked (`genes=`, task 6.14; there is
-# no implicit default, R7): the components come from the highly variable genes and
-# the plan keeps every gene, so the marker ranking and the marker plots below read
+# (`mask_var`). cytoplex's `pca` does the same (`genes=`, task 6.14; by default since
+# issue #73, shown here as `explain()` shows it): the components come from the highly
+# variable genes and the plan keeps every gene, so the marker ranking and the marker plots below read
 # all of them from this one plan. The tutorial's first Leiden runs igraph's flavour
 # with `n_iterations=2`; cytoplex's runs until no move improves (deviations.md "Leiden and
 # Louvain parameters not provided"). `pca_variance_ratio` is not drawn here; its values are

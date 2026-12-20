@@ -16,6 +16,14 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
 ### Changed
 
+- `pca()` uses the highly variable genes by default, as scanpy's does: its new default
+  `genes="auto"` is `gene_column("highly_variable")` when the plan has that gene column at
+  that step, such as after `highly_variable_genes()`, and every gene otherwise. Code that
+  ran `pca()` after `highly_variable_genes()` without a gene filter now gets other, faster
+  components (10k cells x 20,000 genes: the PCA of 2,000 genes instead of all of them, about
+  10 times less work); pass `genes=None` for the PCA of every gene as before. The choice is
+  made when the plan is built, so `explain()` and `to_json()` show the genes, and a saved
+  plan replays the same genes. (#73)
 - `pca()` on the output of a centred `scale()` is much faster and needs less memory: 0.9 s
   instead of 8.2 s on 102,000 cells and 2,000 genes (scanpy: 2.2 s), with a peak of 0.4 GB
   instead of 1.8 GB, and 0.2 s instead of 0.7 s on pbmc3k (scanpy: 0.1 s). On log

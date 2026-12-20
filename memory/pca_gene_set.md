@@ -19,3 +19,12 @@ the plan JSON needs no version bump (absent = `None`), but its schema entry must
 **Watch:** a copied `target` still rebuilt HDF5 and Polars in release for the first
 `uv run` (about 6 minutes with another worktree building); delete both
 `hdf5-metno-src-*/out` folders before, not after, the first failure.
+
+**Default (issue #73, user, Dec 21, 2026):** `genes="auto"` follows scanpy, resolved when
+the step is built (`Plan::pca_auto_genes`, called by the binding), never at run time: the
+plan holds the predicate as if typed, so a saved plan replays the same genes and `None`
+in plan JSON stays every gene. The binding argument is its own type (`PcaGenes` in
+`cytoplex-py`, `FromPyObject` + `IntoPyObject` + `PyStubType`): with `override_type`,
+pyo3-stub-gen writes a non-literal Rust default into the stub as its tokens
+(`PcaGenes :: Auto`, a syntax error); with its own stub type it renders the default
+through `IntoPyObject` (`"auto"`).

@@ -604,6 +604,50 @@ fn pca_over_a_gene_set_keeps_every_gene() {
     assert_eq!(unknown.code(), "CP-E210");
 }
 
+#[test]
+fn pca_auto_genes_is_the_highly_variable_column_when_the_plan_has_it() {
+    // Issue #73: `pca(genes="auto")`, scanpy's default `mask_var`, resolved when the step
+    // is built and passed to `pca` as if typed.
+    // Present (stored here): the column, shown by `explain` as if typed.
+    let auto = layered().pca_auto_genes();
+    assert_eq!(auto, Some(hvg()));
+    let plan = layered().pca(None, "X_new", 2, 0, auto.as_ref()).unwrap();
+    assert_eq!(
+        first_line(&plan),
+        "PCA \"log1p\" -> \"X_new\" n_components=2 seed=0 genes=gene_column('highly_variable')"
+    );
+    assert_eq!(
+        *plan,
+        *layered().pca(None, "X_new", 2, 0, Some(&hvg())).unwrap()
+    );
+    // Explicitly every gene (`genes=None`): no set, though the column exists.
+    let every = layered().pca(None, "X_new", 2, 0, None).unwrap();
+    assert_eq!(
+        first_line(&every),
+        "PCA \"log1p\" -> \"X_new\" n_components=2 seed=0"
+    );
+    // A predicate is kept as given.
+    let given = GeneExpr::column("symbol")
+        .null_test(NullTest::IsNotNull)
+        .unwrap();
+    let only = layered().pca(None, "X_new", 2, 0, Some(&given)).unwrap();
+    assert!(first_line(&only).ends_with("genes=gene_column('symbol').is_not_null()"));
+
+    // Absent: every gene; written by a `highly_variable_genes` step: the column.
+    let mut schema: cytoplex_core::AtlasSchema = serde_json::from_str(SCHEMA).unwrap();
+    schema
+        .genes
+        .columns
+        .retain(|column| column.name != "highly_variable");
+    let gene_ids = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    let bare = Plan::scan("pbmc.cpx", schema, gene_ids);
+    assert_eq!(bare.pca_auto_genes(), None);
+    let flagged = bare
+        .highly_variable_genes(Some("log1p"), HvgFlavor::Seurat, Some(2), None)
+        .unwrap();
+    assert_eq!(flagged.pca_auto_genes(), Some(hvg()));
+}
+
 // --- WithColumns ----------------------------------------------------------------
 
 #[test]

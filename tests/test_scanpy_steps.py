@@ -171,6 +171,20 @@ def test_pca_and_neighbors(
     both.neighbors(n_neighbors, metric, n_components)
 
 
+@pytest.mark.parametrize("name", ["dense", "batches", "wide"])
+def test_pca_after_highly_variable_genes_uses_them(
+    log: dict[MatrixName, SideBySide], name: MatrixName
+) -> None:
+    # Issue #73: with no gene argument on either side, scanpy's `mask_var` and
+    # cytoplex's `genes="auto"` both take `highly_variable`.
+    both = log[name].copy()
+    both.highly_variable_genes("seurat", both.adata.n_vars // 4)
+    assert "genes=gene_column('highly_variable')" in str(
+        both.atlas.pca(n_components=10, seed=0)
+    )
+    both.pca(10, defaults=True)
+
+
 @pytest.mark.parametrize("resolution", [0.05, 0.5, 2.0])
 @pytest.mark.parametrize("name", ["dense", "batches", "wide", "pbmc68k"])
 def test_leiden_resolutions(

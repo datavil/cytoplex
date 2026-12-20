@@ -59,7 +59,7 @@ def test_a_gene_set_gives_the_filters_embedding_and_keeps_every_gene(
         into="pca", n_components=N_COMPONENTS, seed=0, genes=highly_variable
     )
     filtered = base.filter(highly_variable).pca(
-        into="pca", n_components=N_COMPONENTS, seed=0
+        into="pca", n_components=N_COMPONENTS, seed=0, genes=None
     )
     assert "genes=gene_column('highly_variable')" in str(masked)
 
@@ -78,8 +78,13 @@ def test_a_gene_set_gives_the_filters_embedding_and_keeps_every_gene(
     assert not loadings[~flags].any()
     expected_loadings = filtered.embedding("pca_loadings").to_numpy()
     assert loadings[flags].tobytes() == expected_loadings.tobytes()
-    # Not the PCA of every gene.
-    every = base.pca(into="pca", n_components=N_COMPONENTS, seed=0)
+    # The default, genes="auto", is the same set (issue #73); None is every gene.
+    auto = base.pca(into="pca", n_components=N_COMPONENTS, seed=0)
+    assert str(auto) == str(masked)
+    assert "genes=gene_column('highly_variable')" in auto.explain()
+    assert auto.embedding("pca").to_numpy().tobytes() == embedding.tobytes()
+    every = base.pca(into="pca", n_components=N_COMPONENTS, seed=0, genes=None)
+    assert " genes=" not in str(every).splitlines()[0]
     assert not np.array_equal(every.embedding("pca").to_numpy(), embedding)
 
 
@@ -115,6 +120,11 @@ def test_gene_set_arguments_are_coded(pbmc3k: Path) -> None:
             base.pca(into="pca", seed=0, genes=genes)  # pyright: ignore[reportArgumentType]
         assert raised.value.code == "CP-E205", genes
         assert "pca" in str(raised.value)
+    # "auto" takes the column as it is: one that is not boolean is refused.
+    numeric = base.with_genes(highly_variable=gene_column("means"))
+    with pytest.raises(cytoplex.ExpressionError) as not_boolean:
+        numeric.pca(into="pca", seed=0)
+    assert not_boolean.value.code == "CP-E205"
     with pytest.raises(cytoplex.ResolutionError) as unknown:
         base.pca(into="pca", seed=0, genes=gene_column("hvg"))
     assert unknown.value.code == "CP-E210"

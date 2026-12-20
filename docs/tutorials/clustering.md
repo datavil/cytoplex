@@ -99,8 +99,9 @@ it is real work:
 2. ~~**PCA on the highly variable genes keeps only those genes.**~~ Closed by task
    6.14: `pca(genes=gene_column("highly_variable"))` computes the components over the
    HVGs and keeps every gene, so clustering, the Wilcoxon ranking and the marker plots
-   are one plan over all 23 427 genes. Unlike scanpy, cytoplex uses the HVGs only when
-   asked (`genes=`; no implicit default, deviations.md "`pca` gene mask").
+   are one plan over all 23 427 genes. Since issue #73 the default `genes="auto"` picks
+   `highly_variable` as scanpy does (deviations.md "`pca` gene mask"); the notebook
+   still names the genes.
 3. **`log1p_` QC columns** (`log1p_total_counts`, `log1p_n_genes_by_counts`): closed by
    task 6.13. They are `.log1p()` on the QC expressions, and the UMAP QC panels show
    them as the tutorial does.

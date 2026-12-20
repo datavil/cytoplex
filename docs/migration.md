@@ -96,7 +96,7 @@ wrote with zstd (`CP-E110`): save it with `compression="gzip"` or `"lzf"`.
 
 | AnnData / scanpy | cytoplex | Notes |
 | --- | --- | --- |
-| `sc.pp.pca(adata, n_comps=50)` | `atlas.pca(n_components=50, seed=0)` | scanpy's default `mask_var="highly_variable"` is `genes=gene_column("highly_variable")`, never implicit. Without `n_components` both compute 50, or one less than the cells or genes when there are 50 or fewer. |
+| `sc.pp.pca(adata, n_comps=50)` | `atlas.pca(n_components=50, seed=0)` | As scanpy's default `mask_var`, the default `genes="auto"` uses `gene_column("highly_variable")` when the plan has that column, else every gene; `explain()` shows the genes it chose. `genes=None` is scanpy's `mask_var=None`. Without `n_components` both compute 50, or one less than the cells or genes when there are 50 or fewer. |
 | `sc.external.pp.harmony_integrate(adata, "sample")` | `atlas.harmony_integrate("sample", seed=0)` | Native (no harmonypy needed): corrects the embedding the latest `pca` wrote, else `X_pca` (scanpy's `basis`), into `X_pca_harmony`; harmonypy's defaults, one batch column. `neighbors("X_pca_harmony")` then builds the graph on it. |
 | `sc.pp.neighbors(adata, n_neighbors=15)` | `atlas.neighbors(n_neighbors=15)` | Searches the embedding the latest `pca` wrote, else `X_pca` (scanpy's `use_rep`; name another as the first argument); writes the `distances` and `connectivities` graphs. |
 | `sc.tl.umap(adata)` | `atlas.umap(seed=0)` | Writes `X_umap`. |
