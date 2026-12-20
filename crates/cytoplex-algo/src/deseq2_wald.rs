@@ -272,6 +272,198 @@ fn independent_filtering(p_values: &[f64], base_means: &[f64], alpha: f64) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deseq2_fit::{Counts, FitOptions, fit};
+
+    /// Samples per group of [`refit_counts`]: enough for outliers to be replaced (7).
+    const PER_GROUP: usize = 8;
+    /// The outliers of [`refit_counts`]: gene, sample. Gene 33 has two.
+    const OUTLIERS: [(usize, usize); 9] = [
+        (2, 0),
+        (9, 15),
+        (15, 3),
+        (21, 8),
+        (27, 12),
+        (33, 5),
+        (33, 6),
+        (42, 4),
+        (46, 1),
+    ];
+
+    /// 50 genes in 8 + 8 samples: means from 40 to about 4000, depths from 0.7 to 1.4,
+    /// bounded noise (so no count is an outlier by chance), every third gene changed 2.5
+    /// times up or down in the second group, then the [`OUTLIERS`] multiplied by 60.
+    fn refit_counts() -> Counts {
+        let n = 2 * PER_GROUP;
+        let mut state = 64_u64;
+        let mut uniform = || {
+            // splitmix64
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
+        };
+        let depths: Vec<f64> = (0..n).map(|_| 0.7 + 0.7 * uniform()).collect();
+        let mut values = Vec::with_capacity(50 * n);
+        for gene in 0..50_usize {
+            let mean = 40.0 * (gene as f64 * 0.094).exp();
+            let fold: f64 = match gene % 6 {
+                0 => 2.5,
+                3 => 1.0 / 2.5,
+                _ => 1.0,
+            };
+            for (sample, depth) in depths.iter().enumerate() {
+                let fold = if sample < PER_GROUP { 1.0 } else { fold };
+                let noise = 1.0 + 0.8 * (uniform() - 0.5);
+                let outlier = if OUTLIERS.contains(&(gene, sample)) {
+                    60.0
+                } else {
+                    1.0
+                };
+                values.push((mean * depth * fold * noise * outlier).round());
+            }
+        }
+        Counts {
+            n_samples: n,
+            values,
+        }
+    }
+
+    /// The Wald test of the second group against the first, from the model alone: log2
+    /// fold change, its standard error and the p-value. With a fixed dispersion each
+    /// group's log mean solves its own score equation
+    /// `sum((k - mu) / (1 + dispersion mu)) = 0` (found by bisection, no IRLS), and the
+    /// variance of their difference is the sum of the inverse Fisher informations.
+    fn exact_two_group_wald(
+        counts: &[f64],
+        size_factors: &[f64],
+        dispersion: f64,
+    ) -> (f64, f64, f64) {
+        let group = |samples: std::ops::Range<usize>| {
+            let sum = |log_mean: f64, term: fn(f64, f64) -> f64| -> f64 {
+                samples
+                    .clone()
+                    .map(|sample| {
+                        let mu = size_factors[sample] * log_mean.exp();
+                        term(counts[sample], mu) / (1.0 + dispersion * mu)
+                    })
+                    .sum()
+            };
+            let (mut low, mut high) = (-20.0, 30.0);
+            for _ in 0..200 {
+                let middle = 0.5 * (low + high);
+                if sum(middle, |count, mu| count - mu) > 0.0 {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            let log_mean = 0.5 * (low + high);
+            (log_mean, sum(log_mean, |_, mu| mu))
+        };
+        let (first, first_information) = group(0..PER_GROUP);
+        let (second, second_information) = group(PER_GROUP..2 * PER_GROUP);
+        let fold = second - first;
+        let error = (1.0 / first_information + 1.0 / second_information).sqrt();
+        (
+            fold / std::f64::consts::LN_2,
+            error / std::f64::consts::LN_2,
+            libm::erfc((fold / error).abs() / std::f64::consts::SQRT_2),
+        )
+    }
+
+    /// Issue #64: a gene refitted without its count outliers is tested on the replaced
+    /// counts throughout. DESeq2's `lfcShrink` paired the original counts with the
+    /// refit's dispersions (thelovelab/DESeq2#136), and PyDESeq2 0.7's `lfc_shrink` does
+    /// too, so this compares with the model itself, not with PyDESeq2.
+    #[test]
+    fn refitted_genes_are_tested_on_the_replaced_counts() {
+        let counts = refit_counts();
+        let n = counts.n_samples;
+        let rows: Vec<Vec<f64>> = (0..n)
+            .map(|sample| vec![1.0, if sample < PER_GROUP { 0.0 } else { 1.0 }])
+            .collect();
+        let design = Design::new(&rows, 2);
+        let options = FitOptions::default();
+        let without_refit = FitOptions {
+            refit_cooks: false,
+            ..options
+        };
+        let (Ok(fitted), Ok(first)) = (
+            fit(&counts, &design, options),
+            fit(&counts, &design, without_refit),
+        ) else {
+            panic!("the counts can be fitted")
+        };
+        let tests = wald(&fitted, &design, &[0.0, 1.0], options.min_mu, 0.05);
+
+        // Exactly the genes given an outlier are refitted.
+        let refitted: Vec<usize> = (0..counts.n_genes())
+            .filter(|&gene| fitted.coefficients[gene] != first.coefficients[gene])
+            .collect();
+        let mut injected: Vec<usize> = OUTLIERS.iter().map(|(gene, _)| *gene).collect();
+        injected.dedup();
+        assert_eq!(refitted, injected);
+
+        let close = |value: f64, expected: f64, relative: f64| {
+            (value - expected).abs() <= relative * expected.abs()
+        };
+        let mut wrong_signs = 0;
+        for &gene in &refitted {
+            let original = counts.gene(gene);
+            let normed: Vec<f64> = original
+                .iter()
+                .zip(&fitted.size_factors)
+                .map(|(count, size)| count / size)
+                .collect();
+            // An outlier becomes the mean of the middle 10 of the 16 normalised counts,
+            // at the sample's depth, cut to a whole number.
+            let mut sorted = normed.clone();
+            sorted.sort_by(f64::total_cmp);
+            let middle = sorted[3..13].iter().sum::<f64>() / 10.0;
+            let replaced: Vec<f64> = (0..n)
+                .map(|sample| {
+                    if OUTLIERS.contains(&(gene, sample)) {
+                        (middle * fitted.size_factors[sample]).floor()
+                    } else {
+                        original[sample]
+                    }
+                })
+                .collect();
+            let test = &tests[gene];
+            let mean = replaced
+                .iter()
+                .zip(&fitted.size_factors)
+                .map(|(count, size)| count / size)
+                .sum::<f64>()
+                / n as f64;
+            assert!(close(test.base_mean, mean, 1e-12), "gene {gene}: {test:?}");
+
+            let dispersion = fitted.dispersions[gene];
+            let (fold, error, p_value) =
+                exact_two_group_wald(&replaced, &fitted.size_factors, dispersion);
+            assert!(
+                (test.log2_fold_change - fold).abs() < 1e-6
+                    && close(test.standard_error, error, 1e-6)
+                    && close(test.p_value, p_value, 1e-5),
+                "gene {gene}: {test:?}, expected {fold}, {error}, {p_value}"
+            );
+
+            // The dispersion is the replaced counts' too, far below the one the outlier
+            // gave.
+            assert!(
+                dispersion < 0.2 * first.dispersions[gene],
+                "gene {gene}: {dispersion} after {}",
+                first.dispersions[gene]
+            );
+            // The mix-up would show: the original counts with the refit's dispersion give
+            // another fold change, some of the opposite sign.
+            let (mixed, ..) = exact_two_group_wald(original, &fitted.size_factors, dispersion);
+            assert!((mixed - fold).abs() > 1.0, "gene {gene}: {mixed}, {fold}");
+            wrong_signs += usize::from(mixed * fold < 0.0);
+        }
+        assert!(wrong_signs > 0);
+    }
 
     #[test]
     fn linspace_and_quantile_follow_numpy() {
