@@ -27,6 +27,7 @@ use std::sync::Arc;
 use cytoplex_error::CytoplexError;
 use zarrs::filesystem::FilesystemStore;
 
+use crate::empty_chunks::{all_fill, mark, mark_all};
 use crate::tile_encode::{RowSlice, encode_cell_block};
 use crate::tiling::{TileGrid, Tiling};
 use crate::value::LayerValue;
@@ -71,6 +72,8 @@ pub(crate) struct LayerStream<T> {
     shard_data: Vec<T>,
     cell_blocks_written: u64,
     shards_written: u64,
+    /// The shards of `indices` that are all 0, so not stored (`empty_chunks`).
+    empty_index_shards: Vec<u64>,
 }
 
 impl<T: LayerValue> LayerStream<T> {
@@ -114,6 +117,7 @@ impl<T: LayerValue> LayerStream<T> {
             shard_data: Vec::new(),
             cell_blocks_written: 0,
             shards_written: 0,
+            empty_index_shards: Vec::new(),
         })
     }
 
@@ -224,6 +228,9 @@ impl<T: LayerValue> LayerStream<T> {
         self.shard_indices.resize(shard_len, 0);
         self.shard_data.resize(shard_len, T::zero());
         let shard = [self.shards_written];
+        if all_fill(&self.shard_indices) {
+            self.empty_index_shards.push(self.shards_written);
+        }
         let inner_len = self.options.nnz_chunk_size as usize;
         let level = self.options.zstd_level;
         // Both arrays at once; the first error in array order (R11).
@@ -280,8 +287,14 @@ impl<T: LayerValue> LayerStream<T> {
             options: &self.options,
         };
         let indptr = arrays.indptr()?;
-        let tile_offsets = arrays.tile_offsets()?;
-        let indices = arrays.indices()?;
+        let mut tile_offsets = arrays.tile_offsets()?;
+        mark_all(
+            &mut tile_offsets,
+            &self.tile_offsets,
+            TILE_OFFSETS_CHUNK as usize,
+        );
+        let mut indices = arrays.indices()?;
+        mark(&mut indices, &self.empty_index_shards);
         let data = arrays.entries::<T>("data")?;
         for array in [&indptr, &tile_offsets, &indices, &data] {
             store_metadata(array)?;

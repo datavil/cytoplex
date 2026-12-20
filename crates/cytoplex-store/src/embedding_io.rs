@@ -5,7 +5,7 @@
 //! reads one whole from a local store and checks it against `schema.json`;
 //! `write_embedding` (the [`crate::StoreWriter`]'s) writes one as format.md §6 says:
 //! chunks of `C` (cells) or `G` (genes) rows and every component, `[bytes, zstd]`, not
-//! sharded, all-zero chunks not stored.
+//! sharded, all-zero chunks not stored but listed (`empty_chunks`).
 //! Does not: read part of an embedding (they are small next to the matrix: `n x width`
 //! values), or check what the values mean (`NaN` is a value, §6).
 
@@ -18,6 +18,7 @@ use zarrs::array::codec::{BytesCodec, ZstdCodec};
 use zarrs::array::{Array, ArrayBuilder, DataType, FillValue};
 use zarrs::filesystem::FilesystemStore;
 
+use crate::empty_chunks::{find_lost, mark_all};
 use crate::layer_open::read_all;
 use crate::store_schema::read_atlas_schema;
 use crate::zarr_arrays::{StoreArray, store_chunk, store_io, store_metadata};
@@ -150,7 +151,8 @@ impl Embedding {
 ///
 /// # Errors
 /// - `CP-E109` if the store's schema lists no embedding `name`.
-/// - `CP-E126` if the array breaks format.md §6 or disagrees with `schema.json`.
+/// - `CP-E126` if the array breaks format.md §6 or disagrees with `schema.json`, or one of
+///   its files is missing (stores that list their empty chunks, §4.4).
 /// - `CP-E110` or `CP-E122` if the store or its schema cannot be read.
 pub fn read_embedding(store: &Path, name: &str) -> Result<Embedding, CytoplexError> {
     let store_text = store.display().to_string();
@@ -232,6 +234,13 @@ pub fn read_embedding(store: &Path, name: &str) -> Result<Embedding, CytoplexErr
             )));
         }
     };
+    let lost = match &values {
+        FloatValues::F32(values) => find_lost(&array, 0, values)?,
+        FloatValues::F64(values) => find_lost(&array, 0, values)?,
+    };
+    if let Some(problem) = lost {
+        return Err(corrupt(problem));
+    }
     Ok(Embedding {
         name: name.to_owned(),
         axis: entry.axis,
@@ -267,7 +276,7 @@ pub(crate) fn write_embedding(
         Axis::Cells => "cell",
         Axis::Genes => "gene",
     };
-    let array: StoreArray =
+    let mut array: StoreArray =
         ArrayBuilder::new(vec![rows, width], vec![block_rows, width], data_type, fill)
             .array_to_bytes_codec(Arc::new(BytesCodec::little()))
             .bytes_to_bytes_codecs(vec![Arc::new(ZstdCodec::new(zstd_level, false))])
@@ -277,8 +286,14 @@ pub(crate) fn write_embedding(
             .map_err(|error| store_io("create array", &path, error))?;
     let chunk_len = (block_rows * width) as usize;
     match &embedding.values {
-        FloatValues::F32(values) => store_rows(&array, values, chunk_len, 0.0)?,
-        FloatValues::F64(values) => store_rows(&array, values, chunk_len, 0.0)?,
+        FloatValues::F32(values) => {
+            mark_all(&mut array, values, chunk_len);
+            store_rows(&array, values, chunk_len, 0.0)?;
+        }
+        FloatValues::F64(values) => {
+            mark_all(&mut array, values, chunk_len);
+            store_rows(&array, values, chunk_len, 0.0)?;
+        }
     }
     store_metadata(&array)
 }

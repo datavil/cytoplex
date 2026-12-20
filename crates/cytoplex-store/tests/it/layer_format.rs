@@ -76,6 +76,12 @@ fn array_json(
     })
 }
 
+/// `array` with the mark of an array without empty chunks (format.md §4.4).
+fn marked(mut array: Value) -> Value {
+    array["attributes"] = json!({"cytoplex": {"empty_chunks": []}});
+    array
+}
+
 #[test]
 fn metadata_matches_format_4_2_and_4_4() {
     let store = tempfile::tempdir().unwrap();
@@ -102,26 +108,26 @@ fn metadata_matches_format_4_2_and_4_4() {
     ]);
     assert_eq!(
         read_json(&layer.join("tile_offsets/zarr.json")),
-        array_json(
+        marked(array_json(
             json!([7]),
             "uint64",
             json!([65536]),
             json!(0),
             plain,
             json!(["tile"])
-        )
+        ))
     );
     // Format 0.2 (task 10.4): local indices of gene blocks up to 65,536 wide are uint16.
     assert_eq!(
         read_json(&layer.join("indices/zarr.json")),
-        array_json(
+        marked(array_json(
             json!([4]),
             "uint16",
             json!([4]),
             json!(0),
             sharding(json!([2])),
             json!(["entry"])
-        )
+        ))
     );
     assert_eq!(
         read_json(&layer.join("data/zarr.json")),

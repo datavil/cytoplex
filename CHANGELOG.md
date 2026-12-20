@@ -27,8 +27,10 @@ Store format: writes `format_version` "0.2", reads "0.1", "0.2".
 
 - A store that lost a file of a layer's values, such as in an interrupted copy, is refused
   with an error naming the file (`CP-E107`). Its values were read as 0, so sums and every
-  later step were silently wrong. Lost files of embeddings and graph weights still read
-  as 0. (#68)
+  later step were silently wrong. Lost files of embeddings and graphs are refused too
+  (`CP-E126`) in stores this version writes: they list the blocks left out because all
+  their values are 0 (format.md §4.4). Earlier versions read these stores as before; in
+  stores they wrote, a lost embedding or graph weight file still reads as 0. (#68)
 - `pca()` without `n_components` works on data with fewer than 50 cells or genes, such as
   pseudobulk profiles: it computes one component less than the smaller of the two, as scanpy
   does. It was refused (`CP-E215`). `explain()` now says `n_components=auto` for the default.

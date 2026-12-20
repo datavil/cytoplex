@@ -19,6 +19,7 @@ use zarrs::filesystem::FilesystemStore;
 use zarrs::group::Group;
 
 use crate::embedding_io::FloatValues;
+use crate::empty_chunks::{find_lost, mark_all};
 use crate::layer_open::read_all;
 use crate::store_schema::read_atlas_schema;
 use crate::write_options::LayerWriteOptions;
@@ -121,7 +122,8 @@ impl Graph {
 ///
 /// # Errors
 /// - `CP-E109` if the store's schema lists no graph `name`.
-/// - `CP-E126` if the group breaks format.md §7 or disagrees with `schema.json`.
+/// - `CP-E126` if the group breaks format.md §7 or disagrees with `schema.json`, or one of
+///   its files is missing (stores that list their empty chunks, §4.4).
 /// - `CP-E110` or `CP-E122` if the store or its schema cannot be read.
 pub fn read_graph(store: &Path, name: &str) -> Result<Graph, CytoplexError> {
     let store_text = store.display().to_string();
@@ -173,12 +175,18 @@ pub fn read_graph(store: &Path, name: &str) -> Result<Graph, CytoplexError> {
     };
     let indptr = open("indptr", schema.n_cells + 1, &DataType::UInt64)?;
     let indices = open("indices", entry.nnz, &DataType::UInt32)?;
-    let weights = match entry.dtype {
+    let (weights, lost) = match entry.dtype {
         FloatDtype::Float32 => {
-            FloatValues::F32(read_all(&open("data", entry.nnz, &DataType::Float32)?)?)
+            let data = open("data", entry.nnz, &DataType::Float32)?;
+            let values: Vec<f32> = read_all(&data)?;
+            let lost = find_lost(&data, 0, &values)?;
+            (FloatValues::F32(values), lost)
         }
         FloatDtype::Float64 => {
-            FloatValues::F64(read_all(&open("data", entry.nnz, &DataType::Float64)?)?)
+            let data = open("data", entry.nnz, &DataType::Float64)?;
+            let values: Vec<f64> = read_all(&data)?;
+            let lost = find_lost(&data, 0, &values)?;
+            (FloatValues::F64(values), lost)
         }
     };
     let graph = Graph {
@@ -187,6 +195,12 @@ pub fn read_graph(store: &Path, name: &str) -> Result<Graph, CytoplexError> {
         indices: read_all(&indices)?,
         weights,
     };
+    let lost = find_lost(&indptr, 0, &graph.indptr)?
+        .or(find_lost(&indices, 0, &graph.indices)?)
+        .or(lost);
+    if let Some(problem) = lost {
+        return Err(corrupt(problem));
+    }
     if let Some(problem) = graph.check(schema.n_cells) {
         return Err(corrupt(problem));
     }
@@ -202,7 +216,7 @@ pub(crate) fn write_graph(
 ) -> Result<(), CytoplexError> {
     let group = format!("/graphs/{}", graph.name);
     let indptr_path = format!("{group}/indptr");
-    let indptr: StoreArray = ArrayBuilder::new(
+    let mut indptr: StoreArray = ArrayBuilder::new(
         vec![graph.indptr.len() as u64],
         vec![TILE_OFFSETS_CHUNK],
         DataType::UInt64,
@@ -214,6 +228,7 @@ pub(crate) fn write_graph(
     .build(storage.clone(), &indptr_path)
     .map_err(|error| store_io("create array", &indptr_path, error))?;
     store_1d(&indptr, &graph.indptr, TILE_OFFSETS_CHUNK, 0)?;
+    mark_all(&mut indptr, &graph.indptr, TILE_OFFSETS_CHUNK as usize);
     store_metadata(&indptr)?;
     let entries = |name: &str, data_type: DataType, fill: FillValue| {
         let path = format!("{group}/{name}");
@@ -229,18 +244,21 @@ pub(crate) fn write_graph(
         .map_err(|error| store_io("create array", &path, error))
     };
     let shard = options.nnz_shard_size;
-    let indices = entries("indices", DataType::UInt32, 0_u32.into())?;
+    let mut indices = entries("indices", DataType::UInt32, 0_u32.into())?;
     store_1d(&indices, &graph.indices, shard, 0)?;
+    mark_all(&mut indices, &graph.indices, shard as usize);
     store_metadata(&indices)?;
     let data = match &graph.weights {
         FloatValues::F32(weights) => {
-            let data = entries("data", DataType::Float32, 0.0_f32.into())?;
+            let mut data = entries("data", DataType::Float32, 0.0_f32.into())?;
             store_1d(&data, weights, shard, 0.0)?;
+            mark_all(&mut data, weights, shard as usize);
             data
         }
         FloatValues::F64(weights) => {
-            let data = entries("data", DataType::Float64, 0.0_f64.into())?;
+            let mut data = entries("data", DataType::Float64, 0.0_f64.into())?;
             store_1d(&data, weights, shard, 0.0)?;
+            mark_all(&mut data, weights, shard as usize);
             data
         }
     };

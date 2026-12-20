@@ -531,6 +531,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
             } else {
                 read_entries(&layer.indices, read_start..read_end)?
             };
+            layer.check_indices_present(read_start, &indices)?;
             let data: Vec<T> = read_entries(&layer.data, read_start..read_end)?;
             layer.check_data_present(read_start, &data)?;
             (indices, data)

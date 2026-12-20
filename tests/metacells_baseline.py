@@ -15,7 +15,8 @@ estimate's ``peak_memory`` counts the writer and the allocator, and ``result_mem
 new; nothing else changed) and by issue #33 (a row group holds only its own categories:
 only ``genes.parquet`` changed) and by issue #29 (``pca`` compresses its basis: the last
 digits of the PCA and the graphs' values, and so the UMAP layout; the neighbours and the
-Leiden labels did not change);
+Leiden labels did not change) and by issue #68 (arrays list their empty chunks: only the
+``zarr.json`` of embeddings, graphs and the layers' ``indices`` and ``tile_offsets``);
 ``tests/test_metacells.py`` compares the current build with it. Regenerate only on purpose, when a later task changes these outputs:
 
     uv run --directory tests python metacells_baseline.py

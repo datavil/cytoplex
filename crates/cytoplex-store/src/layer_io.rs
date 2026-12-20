@@ -17,6 +17,7 @@ use zarrs::array_subset::ArraySubset;
 use zarrs::filesystem::FilesystemStore;
 
 use crate::csr::CsrMatrix;
+use crate::empty_chunks::mark_all;
 use crate::layer_open::{LAYER_KIND, open_layer, read_all, read_all_indices};
 use crate::names::{find_case_insensitive, validate_member_name};
 use crate::store_version::check_format_version;
@@ -106,13 +107,19 @@ pub fn write_layer<T: LayerValue>(
             store_chunk(&indptr, &[block, 0, 0], &shard)?;
         }
     }
-    let tile_offsets = arrays.tile_offsets()?;
-    let indices = arrays.indices()?;
+    let mut tile_offsets = arrays.tile_offsets()?;
+    let mut indices = arrays.indices()?;
     let data = arrays.entries::<T>("data")?;
     let shard = options.nnz_shard_size;
     store_1d(&tile_offsets, &entries.tile_offsets, TILE_OFFSETS_CHUNK, 0)?;
     store_index_1d(&indices, &entries.indices, shard)?;
     store_1d(&data, &entries.data, shard, T::zero())?;
+    mark_all(
+        &mut tile_offsets,
+        &entries.tile_offsets,
+        TILE_OFFSETS_CHUNK as usize,
+    );
+    mark_all(&mut indices, &entries.indices, shard as usize);
     for array in [&indptr, &tile_offsets, &indices, &data] {
         store_metadata(array)?;
     }
@@ -155,6 +162,7 @@ pub fn read_layer<T: LayerValue>(
     check_value_dtype::<T>(name, layer.data.data_type())?;
     let nnz = layer.indices.shape().first().copied().unwrap_or(0);
     let indices = read_all_indices(&layer)?;
+    layer.check_indices_present(0, &indices)?;
     let data: Vec<T> = read_all(&layer.data)?;
     layer.check_data_present(0, &data)?;
     let entries = TiledEntries {

@@ -29,6 +29,7 @@ mod concat;
 mod concat_tables;
 mod csr;
 mod embedding_io;
+mod empty_chunks;
 mod export_h5;
 mod export_h5ad;
 mod export_h5ad_table;

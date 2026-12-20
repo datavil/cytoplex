@@ -16,6 +16,7 @@ use zarrs::array::{Array, DataType, ElementOwned};
 use zarrs::group::Group;
 use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
+use crate::empty_chunks::find_lost;
 use crate::names::validate_member_name;
 use crate::store_version::{MAX_U16_GENE_BLOCK_SIZE, index_dtype};
 use crate::tile_decode::check_tile_offsets;
@@ -83,6 +84,28 @@ pub(crate) struct OpenedLayer<S: ?Sized> {
 }
 
 impl<S: ?Sized> OpenedLayer<S> {
+    /// Check that no shard of `indices` is gone (issue #68), given `values`, its entries
+    /// from `start` on. Says nothing about a store without the `empty_chunks` mark.
+    ///
+    /// # Errors
+    /// `CP-E107` naming the first such shard's file, `CP-E110` if the storage fails.
+    pub(crate) fn check_indices_present(
+        &self,
+        start: u64,
+        values: &[u32],
+    ) -> Result<(), CytoplexError>
+    where
+        S: ReadableStorageTraits + 'static,
+    {
+        match find_lost(&self.indices, start, values)? {
+            Some(problem) => Err(CytoplexError::CorruptLayer {
+                layer: self.name.clone(),
+                problem,
+            }),
+            None => Ok(()),
+        }
+    }
+
     /// Check that no shard of `data` is gone (issue #68), given `values`, its entries from
     /// `start` on. Zarr reads a missing shard as zeros, and a layer stores no zeros
     /// (format.md §4.6), so a shard whose entries read are all zero is missing or damaged.
@@ -263,7 +286,11 @@ pub(crate) fn open_layer<S: ?Sized + ReadableStorageTraits + 'static>(
             "indices holds {nnz} entries, more than n_cells * n_genes"
         )));
     }
-    let tile_offsets: Vec<u64> = read_all(&tile_offsets)?;
+    let offsets_array = tile_offsets;
+    let tile_offsets: Vec<u64> = read_all(&offsets_array)?;
+    if let Some(problem) = find_lost(&offsets_array, 0, &tile_offsets)? {
+        return Err(corrupt(problem));
+    }
     check_tile_offsets(name, grid, &tile_offsets, nnz)?;
     Ok(OpenedLayer {
         name: name.to_owned(),

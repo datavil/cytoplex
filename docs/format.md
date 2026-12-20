@@ -273,6 +273,16 @@ Zarr v3 `sharding_indexed` codec; `tile_offsets` does not.
   values, as Zarr requires. In a layer's `data` that breaks §4.6: every shard holds at
   least one entry, so a shard whose entries all read as zero is missing or damaged, and
   cytoplex refuses it (`CP-E107`, issue 68).
+- `empty_chunks` (optional, issue 68) is the attribute
+  `{"cytoplex": {"empty_chunks": [<chunk numbers>]}}` of a layer's `tile_offsets` and
+  `indices`, a graph's three arrays (§7) and an embedding (§6, beside `axis`). It lists,
+  increasing, the chunks (shards) the writer left out because every value is 0, as
+  positions along the first axis; `[]` if it left out none. Any other chunk without a file
+  was lost, and cytoplex refuses it (`CP-E107` for a layer, `CP-E126` for the others).
+  Without the attribute a reader cannot tell. `data` of a layer needs none (§4.6), nor
+  does `indptr`, which `tile_offsets` checks. Written after cytoplex 0.2.1 with no change
+  of `format_version`, as `pca` in §6 (decided by the user, Dec 20, 2026): readers of 0.2
+  ignore it.
 - Because entry chunks are cut by count, not by tile, reading one tile decodes the inner
   chunks that overlap its entry range: at most two partially used ones at its edges.
   If `K` is much larger than a typical tile's nnz, each tile read decodes entries of
@@ -417,7 +427,7 @@ Embedding `<embedding>` is a Zarr array `embeddings/<embedding>`:
 
 | Field | Value |
 | --- | --- |
-| attributes | `{"cytoplex": {"axis": "cells"}}` or `{"cytoplex": {"axis": "genes"}}`; optional `pca` beside `axis` (below) |
+| attributes | `{"cytoplex": {"axis": "cells"}}` or `{"cytoplex": {"axis": "genes"}}`; optional `pca` (below) and `empty_chunks` (§4.4) beside `axis` |
 | shape | `[n_cells, width]` or `[n_genes, width]`, `width >= 1` |
 | dtype | `float32` or `float64` |
 | `dimension_names` | `["cell", "component"]` or `["gene", "component"]` |
@@ -680,7 +690,7 @@ thread and at one thread per core, in both sinks (full check and CI).
 
 - Writers write the `format_version` they implement (§3).
 - A **minor** bump (`0.1` to `0.2`) adds only optional members, optional JSON keys or new
-  allowed values (one exception: `pca` in §6). A **major** bump changes the meaning of an existing member or adds a
+  allowed values (two exceptions: `pca` in §6 and `empty_chunks` in §4.4). A **major** bump changes the meaning of an existing member or adds a
   required one.
 - **While MAJOR is 0, there is no compatibility promise.** A reader accepts exactly the
   `0.x` versions it implements and rejects every other version with a coded storage
