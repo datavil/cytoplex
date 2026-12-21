@@ -31,8 +31,8 @@
 //! the logical and optimized trees with resolved names, as text or JSON. The memory
 //! limit (task 5.5): [`MemoryLimit`] and [`PhysicalPlan::within_memory_limit`] shrink
 //! the streamed blocks until what the run adds to the process fits beside what the
-//! terminal returns ([`Returned`]), or give `CP-E401`. The one-line summary
-//! (task 7.7): [`Plan::summary`], node count, sizes and layers for `repr()`.
+//! terminal returns ([`Returned`]), or give `CP-E401`. The tree for `repr()`
+//! and Jupyter: [`Plan::display_text`] and [`Plan::display_html`], what a plan holds and its steps.
 //! Peek (task 8.3): [`Plan::peek_output`], the cell table as an output that the store's
 //! tables alone answer (`CP-E219` when it needs a layer, an embedding or a graph).
 #![forbid(unsafe_code)]
@@ -43,6 +43,7 @@ mod cluster;
 mod collect;
 mod cross_cell;
 mod device_placement;
+mod display_tree;
 mod estimate;
 mod estimate_aggregate;
 mod estimate_tables;
@@ -77,7 +78,6 @@ mod scan;
 mod scrublet;
 mod select_genes;
 mod sink;
-mod summary;
 mod take_cells;
 mod umap;
 mod with_columns;

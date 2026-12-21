@@ -94,7 +94,16 @@ class Atlas:
     >>> print(atlas)
     SCAN "..." (2 cells x 3 genes)
     >>> atlas
-    <Atlas plan: 1 node · cells: 2 · genes: 3 · layers: counts>
+    Atlas  2 cells × 3 genes
+    ├─ cells
+    │  └─ cell_id       String
+    ├─ genes
+    │  ├─ gene_id       String
+    │  ├─ symbol        Enum
+    │  └─ feature_type  Enum
+    ├─ layers
+    │  └─ counts        uint32
+    └─ plan  scan
     """
     @property
     def default_layer(self) -> builtins.str | None:
@@ -3105,6 +3114,11 @@ class Atlas:
         2
         >>> calls[-1]
         (2, 2)
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        The same tree with the groups and the ID columns in color, which Jupyter shows for
+        an atlas at the end of a cell.
         """
 
 @typing.final

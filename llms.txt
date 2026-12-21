@@ -357,7 +357,16 @@ A lazy, immutable plan over a cytoplex store.
 >>> print(atlas)
 SCAN "..." (2 cells x 3 genes)
 >>> atlas
-<Atlas plan: 1 node · cells: 2 · genes: 3 · layers: counts>
+Atlas  2 cells × 3 genes
+├─ cells
+│  └─ cell_id       String
+├─ genes
+│  ├─ gene_id       String
+│  ├─ symbol        Enum
+│  └─ feature_type  Enum
+├─ layers
+│  └─ counts        uint32
+└─ plan  scan
 ```
 
 ### Atlas.default_layer

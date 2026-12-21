@@ -52,7 +52,16 @@ use crate::{chain, deseq2, handoff, join_frame, rank_genes, terminal};
 /// >>> print(atlas)
 /// SCAN "..." (2 cells x 3 genes)
 /// >>> atlas
-/// <Atlas plan: 1 node · cells: 2 · genes: 3 · layers: counts>
+/// Atlas  2 cells × 3 genes
+/// ├─ cells
+/// │  └─ cell_id       String
+/// ├─ genes
+/// │  ├─ gene_id       String
+/// │  ├─ symbol        Enum
+/// │  └─ feature_type  Enum
+/// ├─ layers
+/// │  └─ counts        uint32
+/// └─ plan  scan
 #[gen_stub_pyclass(module = "cytoplex._cytoplex")]
 #[pyclass(frozen, module = "cytoplex", name = "Atlas")]
 pub struct Atlas {
@@ -3939,11 +3948,17 @@ impl Atlas {
         self.plan.to_string()
     }
 
-    /// The plan in one line: ``<Atlas plan: 7 nodes · cells: ? · genes: 2000 · layers:
-    /// counts, log1p>``. A size only the data can tell (after a filter) is ``?``.
-    /// Nothing is read or computed.
+    /// What the atlas holds, as an indented tree: sizes (``≤`` when only the data can tell,
+    /// after a filter), columns, layers, embeddings, graphs and the steps. What a step has
+    /// yet to compute is marked ``planned``. Nothing is read or computed.
     fn __repr__(&self) -> String {
-        format!("<Atlas {}>", self.plan.summary())
+        self.plan.display_text()
+    }
+
+    /// The same tree with the groups and the ID columns in color, which Jupyter shows for
+    /// an atlas at the end of a cell.
+    fn _repr_html_(&self) -> String {
+        self.plan.display_html()
     }
 }
 

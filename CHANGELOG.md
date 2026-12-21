@@ -17,6 +17,11 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Added
 
+- `repr(atlas)` is an indented tree of what the atlas holds: its sizes, the columns of both
+  tables, layers, embeddings, graphs and the steps, with `planned` on what a step has yet to
+  compute. Jupyter shows it with the groups and the ID columns in color. It replaces the
+  line `<Atlas plan: ...>`; as before, nothing is read or computed, and `print(atlas)` still
+  gives the plan step by step.
 - Store format 0.3 can hold several modalities, such as RNA and surface proteins, with
   different cells and a joint level (docs/format.md, section 2.2). The Rust store crate writes
   them (`StoreWriter::modality`) and reads them (`MultimodalStore`). In Python, scan one
