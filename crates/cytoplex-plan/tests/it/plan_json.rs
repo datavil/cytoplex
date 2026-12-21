@@ -953,6 +953,13 @@ fn a_scan_schema_no_store_has_is_refused() {
         ),
         (
             edited(&plan, |json| {
+                let schema = &mut json["nodes"][0]["step"]["schema"];
+                schema["cells"]["columns"][1]["from_cells"] = true.into();
+            }),
+            "its cell column 'n_genes' has from_cells",
+        ),
+        (
+            edited(&plan, |json| {
                 json["nodes"][0]["step"]["schema"]["modalities"] =
                     serde_json::json!([{"name": "adt", "n_features": 1}]);
             }),

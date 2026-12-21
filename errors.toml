@@ -297,8 +297,8 @@ message = "the store at '{store}' has format_version '{found}', but this cytople
 hint = "open the store with the cytoplex version that wrote it, or rewrite it with this one"
 fields = [
     { name = "store", type = "str", doc = "The store path.", example = "pbmc.cpx" },
-    { name = "found", type = "str", doc = "The store's format_version.", example = "0.3" },
-    { name = "supported", type = "list[str]", doc = "The format versions this cytoplex reads.", example = ["0.1", "0.2"] },
+    { name = "found", type = "str", doc = "The store's format_version.", example = "0.4" },
+    { name = "supported", type = "list[str]", doc = "The format versions this cytoplex reads.", example = ["0.1", "0.2", "0.3"] },
 ]
 
 [[errors]]

@@ -87,9 +87,12 @@ for cytoplex releases:
 | 0.1.x | 0.2 | 0.1, 0.2 |
 | 0.2.x | 0.2 | 0.1, 0.2 |
 | 0.3.x | 0.2 | 0.1, 0.2 |
+| 0.4.x (not released yet) | 0.3 | 0.1, 0.2, 0.3 |
 
 The table's last row is checked against `SUPPORTED_FORMAT_VERSIONS` in
-`crates/cytoplex-store/src/store_version.rs` by `tests/test_release.py`, which also opens a
+`crates/cytoplex-store/src/store_version.rs` by `tests/test_release.py`. While it is the
+next release's, because `main` already writes another format than the last release, it says
+"not released yet"; the release removes that (step 2 below). The test also opens a
 store written as an older and as a newer version and checks the refusal.
 
 ## Release checklist

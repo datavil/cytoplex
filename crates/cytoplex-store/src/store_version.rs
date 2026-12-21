@@ -10,18 +10,23 @@ use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
 use crate::zarr_arrays::store_io;
 
-/// The `format_version` this cytoplex writes (format.md §3). 0.2 (task 10.4) stores a
-/// layer's `indices` as `uint16` when the gene blocks are at most 65,536 wide (§4.2).
-pub const FORMAT_VERSION: &str = "0.2";
+/// The `format_version` this cytoplex writes (format.md §3). 0.3 adds `from_cells` on gene
+/// columns (§8, issue #16).
+pub const FORMAT_VERSION: &str = "0.3";
+
+/// The `format_version` of task 10.4, which stores a layer's `indices` as `uint16` when the
+/// gene blocks are at most 65,536 wide (§4.2), as every later one does.
+pub const FORMAT_VERSION_0_2: &str = "0.2";
 
 /// The first `format_version`: every layer's `indices` are `uint32` (format.md §4.2).
 pub const FORMAT_VERSION_0_1: &str = "0.1";
 
 /// The `format_version`s this cytoplex reads. While MAJOR is 0 a reader accepts exactly
 /// the versions it implements (format.md §11).
-pub const SUPPORTED_FORMAT_VERSIONS: &[&str] = &[FORMAT_VERSION_0_1, FORMAT_VERSION];
+pub const SUPPORTED_FORMAT_VERSIONS: &[&str] =
+    &[FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, FORMAT_VERSION];
 
-/// Widest gene block whose local indices a 0.2 layer stores as `uint16` (format.md
+/// Widest gene block whose local indices a layer from 0.2 on stores as `uint16` (format.md
 /// §4.2): local indices run from 0 to `G - 1`.
 pub const MAX_U16_GENE_BLOCK_SIZE: u64 = 1 << 16;
 

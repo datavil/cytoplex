@@ -384,19 +384,23 @@ def test_gene_columns_computed_over_the_cells_are_dropped(small: Path) -> None:
         assert detected.collect().genes.to_polars()["n_detected"].max() == 2
 
 
-def test_a_gene_column_the_plan_computes_before_it_stays(small: Path) -> None:
+def test_gene_columns_the_plan_computes_from_the_cells_are_dropped(small: Path) -> None:
+    # Issue #16: `with_genes` columns of the same plan were kept with the cells' values.
     from cytoplex import gene_column, qc
 
     groups = (
         _cytoplex.scan(small)
         .with_default_layer("counts")
         .with_genes(n_detected=qc.cells_detected())
+        .with_genes(
+            twice=gene_column("n_detected") * 2, named=gene_column("gene_id") != "G1"
+        )
         .aggregate("sample")
     )
-    values = [3, 3, 3]
-    assert groups.pull(gene_column("n_detected")).to_list() == values
-    written = groups.collect()
-    assert written.genes.to_polars()["n_detected"].to_list() == values
+    assert groups.genes.names() == ["gene_id", "named"]
+    assert groups.collect().genes.to_polars()["named"].to_list() == [False, True, True]
+    again = groups.with_genes(n_detected=qc.cells_detected())
+    assert again.genes.to_polars()["n_detected"].max() == 2
 
 
 def test_highly_variable_genes_columns_are_dropped(tmp_path: Path) -> None:
@@ -430,3 +434,117 @@ def test_highly_variable_genes_columns_are_dropped(tmp_path: Path) -> None:
     # Computed again on the groups, they stay through a second aggregate's input.
     again = lazy.aggregate("s", layer="counts").highly_variable_genes(n_top_genes=50)
     assert "highly_variable" in again.genes.to_polars().columns
+
+
+@pytest.fixture
+def analysed(tmp_path: Path) -> Path:
+    """Issue #16's data with columns of every origin, written and never collected: from
+    ``highly_variable_genes``, one layer, two layers, loadings, metadata and a join."""
+    import anndata as ad
+    import cytoplex
+    import pandas as pd
+    import polars as pl
+    import scipy.sparse as sp
+    from cytoplex import gene_column, gene_embedding, qc
+
+    rng = np.random.default_rng(0)
+    counts = rng.poisson(rng.gamma(1, 1, (1, 200)), (120, 200)).astype("float32")
+    obs = pd.DataFrame(
+        {"s": pd.Categorical(list("ab") * 60)}, index=[f"c{i}" for i in range(120)]
+    )
+    var = pd.DataFrame({"length": np.arange(200)}, index=[f"g{i}" for i in range(200)])
+    ad.AnnData(sp.csr_matrix(counts), obs=obs, var=var).write_h5ad(tmp_path / "h.h5ad")
+    cytoplex.convert(tmp_path / "h.h5ad", tmp_path / "h.cpx")
+    joined = pl.DataFrame({"gene_id": ["g0", "g1"], "score": [1.0, 2.0]})
+    (
+        cytoplex.scan(tmp_path / "h.cpx")
+        .with_default_layer("counts")
+        .with_genes(one_layer=qc.gene_mean_counts(layer="counts"))
+        .normalize_total()
+        .log1p()
+        .with_genes(
+            two_layers=qc.gene_mean_counts(layer="counts")
+            + qc.gene_mean_counts(layer="log1p"),
+            long=gene_column("length") > 100,
+        )
+        .highly_variable_genes(layer="log1p", n_top_genes=50)
+        .with_genes(dispersed=gene_column("dispersions") > 0)
+        .pca(layer="log1p", n_components=3, seed=0)
+        .with_genes(loading=gene_embedding("X_pca_loadings", 0))
+        .join_genes(joined, on="gene_id")
+        .sink_zarr(tmp_path / "saved.cpx")
+    )
+    return tmp_path / "saved.cpx"
+
+
+KEPT = ["gene_id", "length", "long", "score"]
+MARKED = [
+    "two_layers",
+    "highly_variable",
+    "means",
+    "dispersions",
+    "dispersions_norm",
+    "dispersed",
+    "loading",
+]
+
+
+def _gene_entries(store: Path) -> dict[str, dict[str, Any]]:
+    """The gene columns of ``schema.json`` by name."""
+    schema = json.loads((store / "schema.json").read_text())
+    return {column["name"]: column for column in schema["genes"]["columns"]}
+
+
+def test_a_saved_store_marks_the_columns_computed_from_the_cells(
+    analysed: Path, tmp_path: Path
+) -> None:
+    # Issue #16 through save and rescan, over any number of stores.
+    import cytoplex
+
+    cytoplex.scan(analysed).sink_zarr(tmp_path / "copy.cpx")
+    cytoplex.concat([analysed], tmp_path / "joined.cpx")
+    for store in (analysed, tmp_path / "copy.cpx", tmp_path / "joined.cpx"):
+        entries = _gene_entries(store)
+        marked = [name for name, entry in entries.items() if "from_cells" in entry]
+        lineage = [name for name, entry in entries.items() if "lineage" in entry]
+        if store.name == "joined.cpx":  # concat keeps no lineage
+            assert (sorted(marked), lineage) == (sorted([*MARKED, "one_layer"]), [])
+        else:
+            assert (marked, lineage) == (MARKED, ["one_layer"])
+        assert all(entries[name]["from_cells"] is True for name in marked)
+        groups = cytoplex.scan(store).aggregate("s", layer="counts")
+        assert groups.genes.names() == KEPT
+        assert groups.genes.to_polars().columns == KEPT
+        groups.sink_zarr(tmp_path / "groups.cpx", overwrite=True)
+        written = _gene_entries(tmp_path / "groups.cpx")
+        assert list(written) == KEPT
+        assert not any("from_cells" in entry for entry in written.values())
+
+
+def test_only_aggregate_reads_the_mark(analysed: Path) -> None:
+    from cytoplex import cell_column, gene_column
+
+    atlas = _cytoplex.scan(analysed)
+    # `pca(genes="auto")` still uses a stored `highly_variable` (issue #73).
+    plan = atlas.pca(layer="log1p", into="again", n_components=3, seed=0)
+    assert "genes=gene_column('highly_variable')" in plan.explain()
+    # A cell filter makes no marked column stale (no CP-E301).
+    half = atlas.filter(cell_column("s") == "a")
+    assert half.filter(gene_column("highly_variable")).count_genes() == 50
+    assert set(MARKED) <= set(half.collect().genes.names())
+
+
+def test_lineage_a_store_cannot_keep_becomes_the_mark(
+    analysed: Path, tmp_path: Path
+) -> None:
+    # The layer a column came from is rewritten, so its lineage is not written.
+    from cytoplex import qc
+
+    atlas = _cytoplex.scan(analysed).with_default_layer("counts")
+    (
+        atlas.with_genes(total=qc.gene_total_counts(layer="counts"))
+        .normalize_total(into="counts")
+        .sink_zarr(tmp_path / "rewritten.cpx")
+    )
+    entry = _gene_entries(tmp_path / "rewritten.cpx")["total"]
+    assert entry == {"name": "total", "dtype": "Float64", "from_cells": True}

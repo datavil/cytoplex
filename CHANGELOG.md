@@ -12,7 +12,25 @@ workflow refuses a tag without that section, `scripts/release_version.py`).
 
 ## [Unreleased]
 
-Store format: writes `format_version` "0.2", reads "0.1", "0.2".
+Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3". cytoplex 0.3.x and older
+cannot read a store this version writes (`CP-E115`), a plain RNA store included.
+
+### Changed
+
+- Every new store has format 0.3. Stores of 0.1 and 0.2 are read as before and never
+  rewritten. (#16)
+- `aggregate()` leaves out every gene column computed from the cells. New: a column that
+  `with_genes()` computes in the same plan from a layer, a gene embedding or another such
+  column is left out too; until now it was kept, with the values of the cells. Compute it
+  again after `aggregate()` for the groups' own. (#16)
+
+### Fixed
+
+- `aggregate()` on a store that was written and scanned again no longer carries over the
+  columns of `highly_variable_genes()`, or those `with_genes()` computed from several layers,
+  with the values of the cells the groups replace. New stores mark them (`from_cells` in
+  `schema.json`); in a store written by an older cytoplex they stay until the step runs again.
+  (#16)
 
 ## [0.3.0] - 2026-12-21
 

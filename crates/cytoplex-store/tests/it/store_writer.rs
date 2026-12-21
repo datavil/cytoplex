@@ -403,7 +403,7 @@ fn schema_and_provenance_follow_the_spec() {
     let root = read_json(&target.join("zarr.json"));
     assert_eq!(
         root["attributes"],
-        serde_json::json!({"cytoplex": {"format_version": "0.2"}})
+        serde_json::json!({"cytoplex": {"format_version": "0.3"}})
     );
     assert_eq!(root["node_type"], "group");
     // An empty group has no attributes key (zarrs omits it; Zarr v3 allows that).

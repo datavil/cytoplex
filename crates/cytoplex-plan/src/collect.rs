@@ -20,7 +20,7 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, GeneIds};
+use cytoplex_core::{AtlasSchema, Axis, ColumnSchema, GeneIds};
 use cytoplex_error::CytoplexError;
 
 use crate::node::{Input, Node, NodeId, NodeState};
@@ -40,6 +40,7 @@ impl Plan {
         gene_ids: GeneIds,
     ) -> Result<Arc<Self>, CytoplexError> {
         self.check_open("collect")?;
+        let schema = self.marked_from_cells(schema);
         let input = self.state();
         let scan = Scan::of_collect(input.source.to_string(), schema, gene_ids, Arc::clone(self));
         let state = NodeState {
@@ -51,6 +52,20 @@ impl Plan {
             )
         };
         Ok(Arc::new(Self::Scan(Node::new(Input::none(), scan, state))))
+    }
+
+    /// `schema`, the store a `collect()` of this plan writes, with the gene columns this plan
+    /// computes from the cells marked `from_cells` (issue #16): a record written before
+    /// format 0.3 has no marks.
+    fn marked_from_cells(&self, mut schema: AtlasSchema) -> AtlasSchema {
+        for column in &mut schema.genes.columns {
+            column.from_cells |= column.lineage.is_none()
+                && self
+                    .output_schema()
+                    .column(Axis::Genes, &column.name)
+                    .is_some_and(ColumnSchema::describes_cells);
+        }
+        schema
     }
 
     /// The `COLLECT` root over this plan, of the store that `store` scans.

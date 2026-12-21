@@ -87,6 +87,8 @@ pub struct StoreWriter {
     ordered: Vec<(TableAxis, String)>,
     /// Lineage to record for derived columns in `schema.json` (format.md §8).
     lineage: Vec<(TableAxis, String, Lineage)>,
+    /// Gene columns to record as computed from the cells in `schema.json` (format.md §8).
+    from_cells: Vec<String>,
     /// Embeddings and graphs to write at the end (format.md §6, §7).
     embeddings: Vec<Embedding>,
     graphs: Vec<Graph>,
@@ -186,6 +188,7 @@ impl StoreWriter {
             started_at,
             ordered: Vec::new(),
             lineage: Vec::new(),
+            from_cells: Vec::new(),
             embeddings: Vec::new(),
             graphs: Vec::new(),
             plan: None,
@@ -211,6 +214,13 @@ impl StoreWriter {
     /// Checked by [`StoreWriter::finish`].
     pub fn set_lineage(&mut self, axis: TableAxis, column: &str, lineage: Lineage) {
         self.lineage.push((axis, column.to_owned(), lineage));
+    }
+
+    /// Record the gene column `column` as computed from the store's cells in `schema.json`
+    /// (`from_cells`, format.md §8, issue #16), so `aggregate()` leaves it out. A column
+    /// with lineage needs no mark. Checked by [`StoreWriter::finish`].
+    pub fn mark_from_cells(&mut self, column: &str) {
+        self.from_cells.push(column.to_owned());
     }
 
     /// Write `embedding` with the store (format.md §6): one row per cell of the store
@@ -434,6 +444,15 @@ impl StoreWriter {
             };
             set_lineage(*axis, columns, name, lineage)?;
         }
+        for name in &self.from_cells {
+            table_column(
+                TableAxis::Genes,
+                &mut gene_columns,
+                name,
+                "be marked as computed from the cells",
+            )?
+            .from_cells = true;
+        }
         let provenance = provenance_json(
             source,
             self.plan.take(),
@@ -635,18 +654,29 @@ fn set_lineage(
     name: &str,
     lineage: &Lineage,
 ) -> Result<(), CytoplexError> {
-    match columns.iter_mut().find(|column| column.name == name) {
-        Some(column) => {
-            column.lineage = Some(lineage.clone());
-            Ok(())
-        }
-        None => Err(CytoplexError::InvalidTableColumn {
+    table_column(axis, columns, name, "record lineage")?.lineage = Some(lineage.clone());
+    Ok(())
+}
+
+/// The column `name` of `columns`, which is to `change` (for the message).
+///
+/// # Errors
+/// `CP-E112` if the table has no such column.
+fn table_column<'a>(
+    axis: TableAxis,
+    columns: &'a mut [ColumnSchema],
+    name: &str,
+    change: &str,
+) -> Result<&'a mut ColumnSchema, CytoplexError> {
+    columns
+        .iter_mut()
+        .find(|column| column.name == name)
+        .ok_or_else(|| CytoplexError::InvalidTableColumn {
             axis: axis.as_str().to_owned(),
             column: name.to_owned(),
-            problem: "does not exist, so it cannot record lineage".to_owned(),
-            accepted: "record lineage only for columns of the table".to_owned(),
-        }),
-    }
+            problem: format!("does not exist, so it cannot {change}"),
+            accepted: "name only columns of the table".to_owned(),
+        })
 }
 
 /// Write a JSON file with keys in insertion order (format.md §10.3) and a final newline.

@@ -1,0 +1,379 @@
+{
+  "cytoplex_version": "0.3.0",
+  "dependencies": {
+    "polars": "0.55.2",
+    "zarrs": "0.22.10",
+    "zstd": "1.5.7"
+  },
+  "plan": {
+    "format": "cytoplex-plan",
+    "version": 1,
+    "nodes": [
+      {
+        "id": 0,
+        "input": null,
+        "step": {
+          "method": "scan",
+          "source": "tests/fixtures/stores/format_0_1/store.cpx",
+          "schema": {
+            "n_cells": 300,
+            "n_genes": 40,
+            "tiling": {
+              "cell_block_size": 64,
+              "gene_block_size": 16
+            },
+            "cells": {
+              "columns": [
+                {
+                  "name": "cell_id",
+                  "dtype": "String"
+                },
+                {
+                  "name": "group",
+                  "dtype": "Enum",
+                  "n_categories": 3,
+                  "ordered": false
+                }
+              ]
+            },
+            "genes": {
+              "columns": [
+                {
+                  "name": "gene_id",
+                  "dtype": "String"
+                },
+                {
+                  "name": "symbol",
+                  "dtype": "Enum",
+                  "n_categories": 40,
+                  "ordered": false
+                }
+              ]
+            },
+            "layers": [
+              {
+                "name": "counts",
+                "dtype": "float32",
+                "nnz": 2456
+              },
+              {
+                "name": "umi",
+                "dtype": "uint32",
+                "nnz": 2456
+              }
+            ],
+            "embeddings": [],
+            "graphs": []
+          },
+          "gene_ids": [
+            "ENSG00000",
+            "ENSG00001",
+            "ENSG00002",
+            "ENSG00003",
+            "ENSG00004",
+            "ENSG00005",
+            "ENSG00006",
+            "ENSG00007",
+            "ENSG00008",
+            "ENSG00009",
+            "ENSG00010",
+            "ENSG00011",
+            "ENSG00012",
+            "ENSG00013",
+            "ENSG00014",
+            "ENSG00015",
+            "ENSG00016",
+            "ENSG00017",
+            "ENSG00018",
+            "ENSG00019",
+            "ENSG00020",
+            "ENSG00021",
+            "ENSG00022",
+            "ENSG00023",
+            "ENSG00024",
+            "ENSG00025",
+            "ENSG00026",
+            "ENSG00027",
+            "ENSG00028",
+            "ENSG00029",
+            "ENSG00030",
+            "ENSG00031",
+            "ENSG00032",
+            "ENSG00033",
+            "ENSG00034",
+            "ENSG00035",
+            "ENSG00036",
+            "ENSG00037",
+            "ENSG00038",
+            "ENSG00039"
+          ],
+          "symbols": [
+            "G0",
+            "G1",
+            "G2",
+            "G3",
+            "G4",
+            "G5",
+            "G6",
+            "G7",
+            "G8",
+            "G9",
+            "G10",
+            "G11",
+            "G12",
+            "G13",
+            "G14",
+            "G15",
+            "G16",
+            "G17",
+            "G18",
+            "G19",
+            "G20",
+            "G21",
+            "G22",
+            "G23",
+            "G24",
+            "G25",
+            "G26",
+            "G27",
+            "G28",
+            "G29",
+            "G30",
+            "G31",
+            "G32",
+            "G33",
+            "G34",
+            "G35",
+            "G36",
+            "G37",
+            "G38",
+            "G39"
+          ]
+        }
+      },
+      {
+        "id": 1,
+        "input": 0,
+        "step": {
+          "method": "with_default_layer",
+          "layer": "counts"
+        }
+      },
+      {
+        "id": 2,
+        "input": 1,
+        "step": {
+          "method": "with_cells",
+          "columns": [
+            {
+              "name": "total",
+              "expr": [
+                {
+                  "op": "qc",
+                  "metric": "total_counts",
+                  "layer": "counts",
+                  "genes": null
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": 3,
+        "input": 2,
+        "step": {
+          "method": "with_genes",
+          "columns": [
+            {
+              "name": "n_detected",
+              "expr": [
+                {
+                  "op": "gene_qc",
+                  "metric": "cells_detected",
+                  "layer": "counts"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": 4,
+        "input": 3,
+        "step": {
+          "method": "normalize_total",
+          "layer": "counts",
+          "into": "normalized",
+          "target_sum": 10000.0
+        }
+      },
+      {
+        "id": 5,
+        "input": 4,
+        "step": {
+          "method": "log1p",
+          "layer": "normalized",
+          "into": "log1p"
+        }
+      },
+      {
+        "id": 6,
+        "input": 5,
+        "step": {
+          "method": "with_genes",
+          "columns": [
+            {
+              "name": "two_layers",
+              "expr": [
+                {
+                  "op": "gene_qc",
+                  "metric": "gene_mean_counts",
+                  "layer": "counts"
+                },
+                {
+                  "op": "gene_qc",
+                  "metric": "gene_mean_counts",
+                  "layer": "log1p"
+                },
+                {
+                  "op": "binary",
+                  "operator": "+",
+                  "left": 0,
+                  "right": 1
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": 7,
+        "input": 6,
+        "step": {
+          "method": "highly_variable_genes",
+          "layer": "log1p",
+          "flavor": "seurat",
+          "n_top_genes": 10,
+          "batch_key": null
+        }
+      },
+      {
+        "id": 8,
+        "input": 7,
+        "step": {
+          "method": "pca",
+          "layer": "log1p",
+          "into": "X_pca",
+          "n_components": 5,
+          "seed": 0,
+          "genes": [
+            {
+              "op": "column",
+              "name": "highly_variable"
+            }
+          ]
+        }
+      },
+      {
+        "id": 9,
+        "input": 8,
+        "step": {
+          "method": "neighbors",
+          "embedding": "X_pca",
+          "n_components": null,
+          "n_neighbors": 5,
+          "metric": "euclidean",
+          "search": "exact",
+          "seed": 1,
+          "key": null
+        }
+      },
+      {
+        "id": 10,
+        "input": 9,
+        "step": {
+          "method": "leiden",
+          "graph": "connectivities",
+          "resolution": 1.0,
+          "seed": 2,
+          "into": "leiden"
+        }
+      }
+    ]
+  },
+  "source": null,
+  "seeds": {
+    "n8": 0,
+    "n9": 1,
+    "n10": 2
+  },
+  "device": "cpu",
+  "devices": {
+    "requested": "cpu",
+    "found": "cpu",
+    "nodes": {
+      "n0": {
+        "device": "cpu",
+        "device_note": null
+      },
+      "n1": {
+        "device": "cpu",
+        "device_note": null
+      },
+      "n2": {
+        "device": "cpu",
+        "device_note": null
+      },
+      "n3": {
+        "device": "cpu",
+        "device_note": null
+      },
+      "n4": {
+        "device": "cpu",
+        "device_note": null
+      },
+      "n5": {
+        "device": "cpu",
+        "device_note": null
+      },
+      "n6": {
+        "device": "cpu",
+        "device_note": null
+      },
+      "n7": {
+        "device": "cpu",
+        "device_note": null
+      },
+      "n8": {
+        "device": "cpu",
+        "device_note": null
+      },
+      "n9": {
+        "device": "cpu",
+        "device_note": null
+      },
+      "n10": {
+        "device": "cpu",
+        "device_note": null
+      },
+      "n11": {
+        "device": "cpu",
+        "device_note": null
+      }
+    }
+  },
+  "run": {
+    "started_at": "2026-12-21T16:04:29Z",
+    "finished_at": "2026-12-21T16:04:29Z",
+    "timings": {
+      "n3": 0.002440458,
+      "n6": 0.000472167,
+      "n7": 0.000197083,
+      "n8": 0.000658334,
+      "n9": 0.000545958,
+      "n10": 0.000263042,
+      "n11": 0.005220625
+    }
+  }
+}

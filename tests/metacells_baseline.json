@@ -53,8 +53,8 @@
   "layers/normalized/zarr.json": "fc77578eba273ba8b2ee5fd2a08fbd8299039b11d9a77a40029f6f479789c8bc",
   "layers/zarr.json": "f82f9f20c60464a500a07e1e8212e994543334c1beae3395e88f02656700c606",
   "provenance.json": "96b8edc65df8d320cffbfcf7839c8bbcb88138c1c4cb44ae82225836bd81a2cc",
-  "schema.json": "9843adf2de8fc106683b51069fc827a1d83bcb411f4195a9e51b3467a716247d",
-  "zarr.json": "8843ce1dcade597f75eacfcf847d9e6576f45ffcece7e07bc15d19a4d0cda365"
+  "schema.json": "5cffc62e9e577226479de9fdfae99f3c7665a11edafd6efbfab440370ea47ab0",
+  "zarr.json": "9fe6abb6944740f146ad583e6e416ea761f7fcf045699596a80e1be1ad42d827"
  },
  "estimate": {
   "bytes_read": 18819752,

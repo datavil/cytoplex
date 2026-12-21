@@ -628,6 +628,10 @@
           "required": ["layer", "node"],
           "additionalProperties": false,
           "properties": {"layer": {"type": "string"}, "node": {"type": "string"}}
+        },
+        "from_cells": {
+          "const": true,
+          "description": "On a gene column only: its values were computed from the cells, so aggregate leaves it out."
         }
       },
       "if": {"required": ["dtype"], "properties": {"dtype": {"const": "Enum"}}},

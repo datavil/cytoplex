@@ -1092,6 +1092,12 @@ fn schema_problem(schema: &AtlasSchema) -> Option<(String, String)> {
             ));
         }
     }
+    if let Some((position, name)) = schema.marked_cell_column() {
+        return Some((
+            format!("/cells/columns/{position}/from_cells"),
+            format!("its cell column '{name}' has from_cells, which only gene columns can have"),
+        ));
+    }
     let groups: [(&str, &str, Vec<&str>); 5] = [
         (
             "layer",

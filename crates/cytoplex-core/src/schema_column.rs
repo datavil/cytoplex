@@ -3,11 +3,11 @@
 //!
 //! Does: name the v0 column dtypes and (de)serialize one `columns` entry: `name`,
 //! `dtype`, then `n_categories` and `ordered` exactly when the dtype is `Enum`, then the
-//! optional `lineage`.
+//! optional `lineage` and, on a gene column, the optional `from_cells`.
 //! Does not: map Polars dtypes (cytoplex-store does, it owns the Parquet files) or check
 //! column names (format.md §5.6, checked where tables are written).
 
-use serde::de::Error as _;
+use serde::de::{Error as _, Unexpected};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// A column dtype allowed in v0 tables (format.md §5.3).
@@ -57,7 +57,7 @@ const DTYPE_NAMES: &[&str] = &[
 ];
 
 /// The keys a non-`Enum` column may have.
-const PLAIN_KEYS: &[&str] = &["name", "dtype", "lineage"];
+const PLAIN_KEYS: &[&str] = &["name", "dtype", "lineage", "from_cells"];
 
 impl ColumnDtype {
     /// An unordered `Enum` whose categories only a run finds: cluster labels.
@@ -126,16 +126,36 @@ pub struct ColumnSchema {
     pub dtype: ColumnDtype,
     /// Where a derived column came from; `None` for imported columns.
     pub lineage: Option<Lineage>,
+    /// Whether a gene column's values were computed from the cells of the atlas (format.md
+    /// §8, issue #16). Read only by `aggregate()`, and always `false` on a cell column. A
+    /// stored column with `lineage` is one without the mark.
+    pub from_cells: bool,
 }
 
 impl ColumnSchema {
-    /// A column without lineage.
+    /// A column without lineage, not computed from the cells.
     pub fn new(name: impl Into<String>, dtype: ColumnDtype) -> Self {
         Self {
             name: name.into(),
             dtype,
             lineage: None,
+            from_cells: false,
         }
+    }
+
+    /// This gene column marked as computed from the cells (`from_cells`).
+    #[must_use]
+    pub fn computed_from_cells(self) -> Self {
+        Self {
+            from_cells: true,
+            ..self
+        }
+    }
+
+    /// Whether the values of this gene column describe the cells of the atlas: it has the
+    /// `from_cells` mark or `lineage`.
+    pub fn describes_cells(&self) -> bool {
+        self.from_cells || self.lineage.is_some()
     }
 }
 
@@ -163,6 +183,25 @@ struct RawColumn {
         skip_serializing_if = "Option::is_none"
     )]
     lineage: Option<Lineage>,
+    #[serde(
+        default,
+        deserialize_with = "only_true",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    from_cells: bool,
+}
+
+/// `from_cells` is written only when true, so `false` is refused: every accepted column
+/// writes back exactly as read.
+fn only_true<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    if bool::deserialize(deserializer)? {
+        Ok(true)
+    } else {
+        Err(D::Error::invalid_value(
+            Unexpected::Bool(false),
+            &"true (the key is left out otherwise)",
+        ))
+    }
 }
 
 /// An optional key that, when present, holds a value: `null` is rejected, so every
@@ -183,6 +222,7 @@ impl<'de> Deserialize<'de> for ColumnSchema {
             n_categories,
             ordered,
             lineage,
+            from_cells,
         } = RawColumn::deserialize(deserializer)?;
         let dtype = if dtype == "Enum" {
             ColumnDtype::Enum {
@@ -206,6 +246,7 @@ impl<'de> Deserialize<'de> for ColumnSchema {
             name,
             dtype,
             lineage,
+            from_cells,
         })
     }
 }
@@ -225,6 +266,7 @@ impl From<ColumnSchema> for RawColumn {
             n_categories,
             ordered,
             lineage: column.lineage,
+            from_cells: column.from_cells,
         }
     }
 }
@@ -259,6 +301,10 @@ mod tests {
             serde_json::to_string(&categorical).unwrap(),
             r#"{"name":"louvain","dtype":"Enum","n_categories":3,"ordered":false,"lineage":{"layer":"counts","node":"n3"}}"#
         );
+        let marked = ColumnSchema::new("means", ColumnDtype::Float64).computed_from_cells();
+        let text = r#"{"name":"means","dtype":"Float64","from_cells":true}"#;
+        assert_eq!(serde_json::to_string(&marked).unwrap(), text);
+        assert_eq!(parse(text).unwrap(), marked);
     }
 
     #[test]
@@ -289,6 +335,14 @@ mod tests {
                 "unknown field `n_categories`",
             ),
             (r#"{"dtype":"Int8"}"#, "missing field `name`"),
+            (
+                r#"{"name":"a","dtype":"Int8","from_cells":false}"#,
+                "invalid value: boolean `false`",
+            ),
+            (
+                r#"{"name":"a","dtype":"Int8","from_cells":null}"#,
+                "invalid type: null",
+            ),
             (
                 r#"{"name":"a","dtype":"Int8","lineage":null}"#,
                 "invalid type: null",

@@ -42,7 +42,8 @@
 //! recompute it (`recipe.rs`): only when the sink writes that layer and no node between
 //! the column and the sink rewrites it or changes the other axis, and the table columns
 //! it reads (a QC gene set's gene columns included) reach the sink unchanged (the stored
-//! values then are what the recipe gives on the new store).
+//! values then are what the recipe gives on the new store). A gene column computed from the
+//! cells that gets no `lineage` gets `from_cells` instead (issue #16).
 //! Does not: remote targets (the path is a local path), or count the tables,
 //! embeddings and graphs it holds in the estimate (5.10). Cluster labels (6.8) arrive
 //! as an `Enum` computed column and are written as one.
@@ -74,6 +75,9 @@ pub(crate) struct WrittenColumn {
     /// Lineage carried over from the scanned store (a stored derived column), or of a
     /// column the plan computes from one layer (task 5.11).
     pub(crate) lineage: Option<Lineage>,
+    /// A gene column computed from the cells that has no `lineage` to say so (format.md
+    /// §8, issue #16).
+    pub(crate) from_cells: bool,
     /// An `Enum` recorded as ordered in the scanned store.
     pub(crate) ordered: bool,
     /// The dtype the plan declares (an empty computed column has it).
@@ -237,6 +241,7 @@ fn written_columns(
             };
             Some(WrittenColumn {
                 name: column.name.clone(),
+                from_cells: axis == Axis::Genes && lineage.is_none() && column.describes_cells(),
                 lineage,
                 ordered: matches!(column.dtype, ColumnDtype::Enum { ordered: true, .. }),
                 dtype: column.dtype,
@@ -524,6 +529,9 @@ impl Pipeline {
                 if let Some(lineage) = &column.lineage {
                     writer.set_lineage(axis, &column.name, lineage.clone());
                 }
+                if column.from_cells {
+                    writer.mark_from_cells(&column.name);
+                }
             }
         }
         let mut positions: Vec<IdxSize> = Vec::new();
@@ -744,6 +752,16 @@ impl OutputWriter {
         match self {
             Self::Store(writer) | Self::H5adThroughStore(writer, _) => {
                 writer.set_lineage(axis, column, lineage);
+            }
+            Self::H5ad(_) => {}
+        }
+    }
+
+    /// As [`OutputWriter::set_lineage`]: an `.h5ad` has no place for the mark.
+    fn mark_from_cells(&mut self, column: &str) {
+        match self {
+            Self::Store(writer) | Self::H5adThroughStore(writer, _) => {
+                writer.mark_from_cells(column);
             }
             Self::H5ad(_) => {}
         }

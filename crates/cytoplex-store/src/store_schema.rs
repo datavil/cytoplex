@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use cytoplex_core::{AtlasSchema, ColumnDtype};
+use cytoplex_core::{AtlasSchema, ColumnDtype, ColumnSchema};
 use cytoplex_error::CytoplexError;
 use zarrs::filesystem::FilesystemStore;
 
@@ -37,6 +37,8 @@ pub(crate) struct StoreSchema {
     pub layers: Vec<SchemaLayer>,
     /// `Enum` columns with `ordered: true`.
     pub ordered: Vec<(TableAxis, String)>,
+    /// Gene columns computed from the cells: with `from_cells` or `lineage` (§8).
+    pub from_cells: Vec<String>,
 }
 
 /// Read `schema.json` of the local store at `store`.
@@ -73,6 +75,11 @@ pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
         return Err(corrupt(
             "it lists modalities, which format 0.1 stores do not have".to_owned(),
         ));
+    }
+    if let Some((_, name)) = schema.marked_cell_column() {
+        return Err(corrupt(format!(
+            "its cell column '{name}' has from_cells, which only gene columns can have"
+        )));
     }
     TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling)?;
     Ok(schema)
@@ -119,10 +126,18 @@ pub(crate) fn read_schema(store: &Path) -> Result<StoreSchema, CytoplexError> {
             }
         }
     }
+    let from_cells = schema
+        .genes
+        .columns
+        .into_iter()
+        .filter(ColumnSchema::describes_cells)
+        .map(|column| column.name)
+        .collect();
     Ok(StoreSchema {
         grid,
         layers,
         ordered,
+        from_cells,
     })
 }
 
@@ -178,6 +193,10 @@ mod tests {
             (
                 &VALID.replace("\"n_genes\": 2,", "\"n_genes\": 2, \"extra\": 0,"),
                 "unknown field `extra`",
+            ),
+            (
+                &VALID.replace("\"ordered\": true", "\"ordered\": true, \"from_cells\": true"),
+                "its cell column 'stage' has from_cells",
             ),
             (
                 &VALID.replace("\"graphs\": []", "\"graphs\": [], \"modalities\": [{\"name\": \"adt\", \"n_features\": 1, \"features\": {\"columns\": []}, \"layers\": []}]"),

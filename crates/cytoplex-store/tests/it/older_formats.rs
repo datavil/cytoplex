@@ -3,7 +3,7 @@
 //! `tests/fixtures/stores/format_0_1/store.cpx` was written by cytoplex's 0.1 writer
 //! (`514becb`, `uint32` `indices`) from `source.h5ad` beside it, with 64-cell by 16-gene
 //! tiles and 32-entry inner chunks, so it has many tiles and chunks. The same source
-//! converted today gives a 0.2 store (`uint16` `indices`). Both must give the same
+//! converted today gives `uint16` `indices`, as every version from 0.2 on. Both must give the same
 //! schema, tables and blocks, for every selection, and the old store must keep its
 //! version (reading never upgrades it).
 
@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cytoplex_store::{
-    AxisSelection, ConvertOptions, FORMAT_VERSION, FORMAT_VERSION_0_1, LayerReader,
-    LayerWriteOptions, SelectedBlock, TableAxis, TileGrid, Tiling, check_format_version, convert,
-    read_atlas_schema, read_table,
+    AxisSelection, ConvertOptions, FORMAT_VERSION, FORMAT_VERSION_0_1, FORMAT_VERSION_0_2,
+    LayerReader, LayerWriteOptions, SelectedBlock, TableAxis, TileGrid, Tiling,
+    check_format_version, convert, read_atlas_schema, read_table,
 };
 use serde_json::Value;
 use zarrs::filesystem::FilesystemStore;
@@ -119,6 +119,27 @@ fn a_format_0_1_store_reads_as_its_source_converted_today() {
         check_format_version(&storage, "old").unwrap(),
         FORMAT_VERSION_0_1
     );
+}
+
+/// `format_0_2/store.cpx` is what cytoplex 0.3.0, the last 0.2 writer, wrote from the 0.1
+/// store beside it (tests/test_release.py checks its values against its plan run today).
+#[test]
+fn a_format_0_2_store_reads_with_uint16_indices() {
+    let old = fixture().join("../format_0_2/store.cpx");
+    let storage = FilesystemStore::new(&old).unwrap();
+    assert_eq!(
+        check_format_version(&storage, "old").unwrap(),
+        FORMAT_VERSION_0_2
+    );
+    for layer in ["counts", "umi"] {
+        assert_eq!(indices_dtype(&old, layer), "uint16", "{layer}");
+        let all = AxisSelection::All;
+        assert_eq!(
+            blocks(&old, layer, &all, &all),
+            blocks(&fixture().join("store.cpx"), layer, &all, &all),
+            "{layer}"
+        );
+    }
 }
 
 /// `read_layer` checks the root's version too: a 0.1 store's `uint32` indices read, and

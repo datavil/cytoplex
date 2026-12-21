@@ -7,7 +7,9 @@
 //! reserved (`cell_id` and `gene_id` in either table, `symbol` in the gene table:
 //! `CP-E215`). Its output schema replaces a column of the same name in place and
 //! appends the others, each with no lineage (computed by this plan, so never stale)
-//! and the dtype [`column_dtype`] declares (Polars' own inference). Changes no axis.
+//! and the dtype [`column_dtype`] declares (Polars' own inference). A gene column whose
+//! expression reads values of the cells is marked `from_cells` (format.md §8, issue #16).
+//! Changes no axis.
 //! Cell columns are
 //! per-cell; gene columns are cross-cell when they read more than gene metadata
 //! (`cell_profile`, gene embeddings), per-cell otherwise.
@@ -26,6 +28,7 @@ use cytoplex_core::{
 use cytoplex_error::CytoplexError;
 use polars::prelude::{DataFrame, DataType, IntoLazy, Series, col};
 
+use crate::members::for_each_leaf;
 use crate::node::{CellScope, LogicalNode, Transform};
 use crate::plan::Plan;
 use crate::plan_schema::PlanSchema;
@@ -122,7 +125,9 @@ impl Transform for WithColumns {
             let input = schema.clone();
             columns.iter().fold(schema, |schema, (name, expr)| {
                 let dtype = column_dtype(&input, A::AXIS, expr.node());
-                schema.with_column(A::AXIS, ColumnSchema::new(name.clone(), dtype))
+                let mut column = ColumnSchema::new(name.clone(), dtype);
+                column.from_cells = A::AXIS == Axis::Genes && reads_cells(&input, expr.node());
+                schema.with_column(A::AXIS, column)
             })
         }
         match &self.columns {
@@ -130,6 +135,22 @@ impl Transform for WithColumns {
             Columns::Genes(columns) => add(input.clone(), columns),
         }
     }
+}
+
+/// Whether the gene expression `node` reads values computed from the cells: a layer, a gene
+/// embedding (only `pca` computes one), or a gene column that itself describes the cells.
+/// Gene metadata alone (`gene_column("chromosome") == "MT"`) does not.
+fn reads_cells(schema: &PlanSchema, node: &ExprNode) -> bool {
+    let mut found = false;
+    for_each_leaf(node, &mut |source| {
+        found |= match source {
+            Source::Column { name } => schema
+                .column(Axis::Genes, name)
+                .is_some_and(ColumnSchema::describes_cells),
+            _ => true,
+        };
+    });
+    found
 }
 
 /// The dtype a column computed by `node` on the table of `axis` is declared with.

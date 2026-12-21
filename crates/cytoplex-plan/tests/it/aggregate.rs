@@ -522,6 +522,15 @@ fn highly_variable_genes_columns_are_dropped() {
         let reads = plan.root().aggregated().unwrap().reads();
         assert!(!reads.contains(&Member::GeneColumn("highly_variable".to_owned())));
     }
+    // The recorded plan of a store before format 0.3: its `collect` step has no marks.
+    let sunk = collected.recorded().unwrap();
+    let marks = r#","from_cells":true"#;
+    assert!(sunk.to_json().contains(marks));
+    let old = Plan::from_json(&sunk.to_json().replace(marks, "")).unwrap();
+    let plan = old
+        .aggregate("sample", Some("counts"), AggregateHow::Sum)
+        .unwrap();
+    assert_eq!(gene_columns(&plan), ["gene_id", "symbol"]);
     // A column a later step wrote again is that step's and stays; the others go.
     let rewritten = hvg
         .with_genes([("means".to_owned(), GeneExpr::column("symbol"))])

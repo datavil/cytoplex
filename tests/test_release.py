@@ -18,6 +18,7 @@ from types import ModuleType
 import cytoplex as cp
 import polars as pl
 import pytest
+from polars.testing import assert_frame_equal
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,7 +42,7 @@ def _supported_format_versions() -> list[str]:
     source = (ROOT / "crates/cytoplex-store/src/store_version.rs").read_text("utf-8")
     constants = dict(re.findall(r'pub const (\w+): &str = "([^"]+)";', source))
     listed = re.search(
-        r"pub const SUPPORTED_FORMAT_VERSIONS: &\[&str\] = &\[(.*)\];", source
+        r"pub const SUPPORTED_FORMAT_VERSIONS: &\[&str\] =\s*&\[([^\]]*)\];", source
     )
     assert "FORMAT_VERSION" in constants and listed is not None
     return [
@@ -165,9 +166,9 @@ def test_this_cytoplex_writes_the_newest_version_it_reads(written_store: Path) -
     assert cp.scan(written_store).count_cells() == wheel_smoke.N_CELLS
 
 
-# "0.0" is older than any version cytoplex has written, "0.3" newer; "1.0" and "1.1" are
+# "0.0" is older than any version cytoplex has written, "0.4" newer; "1.0" and "1.1" are
 # what a 1.x cytoplex writes. Before 1.0 every one of them is refused.
-@pytest.mark.parametrize("version", ["0.0", "0.3", "1.0", "1.1", "0.01", "1"])
+@pytest.mark.parametrize("version", ["0.0", "0.4", "1.0", "1.1", "0.01", "1"])
 def test_unread_format_versions_are_refused_with_ky_e115(
     written_store: Path, tmp_path: Path, version: str
 ) -> None:
@@ -194,7 +195,7 @@ def test_a_format_0_1_store_gives_what_its_source_gives_today(tmp_path: Path) ->
     """A store written by the 0.1 writer (``uint32`` indices, task 10.4) still reads.
 
     ``store.cpx`` was written from ``source.h5ad`` by cytoplex at ``514becb`` (64-cell by
-    16-gene tiles); the same source converted now is a 0.2 store. A plan over each
+    16-gene tiles); the same source converted now is a store of today's format. A plan over each
     gives the same frame, and reading leaves the old store at 0.1.
     """
     old = FORMAT_0_1 / "store.cpx"
@@ -225,15 +226,76 @@ def test_a_format_0_1_store_gives_what_its_source_gives_today(tmp_path: Path) ->
     assert version(old) == "0.1"
 
 
+FORMAT_0_2 = ROOT / "tests" / "fixtures" / "stores" / "format_0_2" / "store.cpx"
+
+
+def test_a_format_0_2_store_gives_what_its_plan_gives_today(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store of the last 0.2 writer (cytoplex 0.3.0) still reads, every kind of member.
+
+    A pipeline over the 0.1 fixture wrote it, one of its layers copied from there. Its
+    recorded plan, run today, gives a 0.3 store with the same values; only the gene columns
+    computed from the cells are marked there.
+    """
+    monkeypatch.chdir(ROOT)  # the recorded plan scans the 0.1 fixture by relative path
+    before = {p: p.read_bytes() for p in FORMAT_0_2.rglob("*") if p.is_file()}
+    new = tmp_path / "new.cpx"
+    old_atlas = cp.scan(FORMAT_0_2)
+    old_atlas.provenance().sink_zarr(new)
+    new_atlas = cp.scan(new)
+
+    def root(store: Path) -> str:
+        metadata = json.loads((store / "zarr.json").read_text(encoding="utf-8"))
+        return str(metadata["attributes"]["cytoplex"]["format_version"])
+
+    def marks(store: Path) -> list[str]:
+        schema = json.loads((store / "schema.json").read_text(encoding="utf-8"))
+        columns = schema["genes"]["columns"]
+        return [column["name"] for column in columns if "from_cells" in column]
+
+    assert (root(FORMAT_0_2), root(new)) == ("0.2", "0.3")
+    hvg = ["highly_variable", "means", "dispersions", "dispersions_norm"]
+    assert (marks(FORMAT_0_2), marks(new)) == ([], ["two_layers", *hvg])
+    assert_frame_equal(old_atlas.cells.to_polars(), new_atlas.cells.to_polars())
+    assert_frame_equal(old_atlas.genes.to_polars(), new_atlas.genes.to_polars())
+    for layer in ("counts", "umi", "normalized", "log1p"):
+        old_layer = old_atlas.layer(layer).to_scipy()
+        assert abs(old_layer - new_atlas.layer(layer).to_scipy()).max() <= 1e-6
+    for name in ("X_pca", "X_pca_loadings"):
+        old_rows = old_atlas.embedding(name).to_numpy()
+        new_rows = new_atlas.embedding(name).to_numpy()
+        assert abs(old_rows - new_rows).max() < 1e-3
+    for name in ("distances", "connectivities"):
+        old_graph = old_atlas.graph(name).to_scipy()
+        assert abs(old_graph - new_atlas.graph(name).to_scipy()).max() < 1e-3
+    # Nothing marks the unmarked columns of an old store; those with lineage are left out.
+    kept = old_atlas.aggregate("group", layer="counts").genes.names()
+    assert kept == ["gene_id", "symbol", "two_layers", *hvg]
+    kept = new_atlas.aggregate("group", layer="counts").genes.names()
+    assert kept == ["gene_id", "symbol"]
+    assert before == {p: p.read_bytes() for p in FORMAT_0_2.rglob("*") if p.is_file()}
+
+
 def test_release_md_reads_table_matches_the_store_reader() -> None:
     text = (ROOT / "docs" / "release.md").read_text(encoding="utf-8")
     rows = re.findall(
-        r"^\| (\d+\.\d+)\.x \| ([\d., ]+) \| ([\d., ]+) \|$", text, re.MULTILINE
+        r"^\| (\d+\.\d+)\.x( \(not released yet\))? \| ([\d., ]+) \| ([\d., ]+) \|$",
+        text,
+        re.MULTILINE,
     )
     assert rows, "docs/release.md has no 'cytoplex | Writes | Reads' rows"
-    series, writes, reads = rows[-1]
+    series, unreleased, writes, reads = rows[-1]
     supported = _supported_format_versions()
-    assert cp.__version__.startswith(f"{series}.")
+    # The last row is this version's, or the next release's until its version is set.
+    released = cp.__version__.rsplit(".", 1)[0]
+    if unreleased:
+        assert [int(n) for n in series.split(".")] > [
+            int(n) for n in released.split(".")
+        ]
+        assert released in [row[0] for row in rows]
+    else:
+        assert series == released
     assert writes.strip() == supported[-1]
     assert [v.strip() for v in reads.split(",")] == supported
 

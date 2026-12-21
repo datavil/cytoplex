@@ -1,4 +1,4 @@
-# cytoplex store format, v0 (`format_version` "0.2")
+# cytoplex store format, v0 (`format_version` "0.3")
 
 Status: v0, task 2.1. This document is the contract between every cytoplex writer and
 reader. Cite it by section number, for example `format.md §4.3`. Section numbers are
@@ -112,15 +112,15 @@ The root `zarr.json` is a Zarr v3 group whose attributes carry the version under
   "node_type": "group",
   "attributes": {
     "cytoplex": {
-      "format_version": "0.2"
+      "format_version": "0.3"
     }
   }
 }
 ```
 
 - `format_version` is a string `"MAJOR.MINOR"`, both parts decimal integers without
-  leading zeros. This document defines `"0.2"` and, where they differ, `"0.1"`
-  (§11.1). Compatibility rules are in §11.
+  leading zeros. This document defines `"0.3"` and, where they differ, `"0.2"`
+  and `"0.1"` (§11.1). Compatibility rules are in §11.
 - A directory is a cytoplex store only if the root `zarr.json` exists and has
   `attributes.cytoplex.format_version`. Writers write the root `zarr.json` **last** (§10.2),
   so it doubles as the commit marker.
@@ -485,7 +485,8 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
   "genes": {
     "columns": [
       {"name": "gene_id", "dtype": "String"},
-      {"name": "symbol", "dtype": "Enum", "n_categories": 32738, "ordered": false}
+      {"name": "symbol", "dtype": "Enum", "n_categories": 32738, "ordered": false},
+      {"name": "highly_variable", "dtype": "Boolean", "from_cells": true}
     ]
   },
   "layers": [{"name": "counts", "dtype": "uint32", "nnz": 2286884}],
@@ -511,6 +512,23 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
   recompute, the executor (5.11) reads the plan back from `provenance.json` (§9) and
   takes the expression of node `node` for the column (`CP-E303` when the plan is
   missing or that node does not compute it). Importers write no `lineage`.
+- `from_cells` (optional, from 0.3, issue 16) is `true` on a gene column whose values were
+  computed from the cells of the store, and left out otherwise; `false`, or the key on a
+  cell column, is not valid. A column with `lineage` was computed from them too and does not
+  need the key. Only `aggregate()` reads it: its groups replace the cells, so it leaves out
+  every gene column with `from_cells` or `lineage`. Cell filters, `CP-E301` and
+  `.recompute()` do not look at it. A cytoplex sink writes it, on a gene column without
+  `lineage`, for:
+  - the columns of `highly_variable_genes()`;
+  - a `with_genes()` column whose expression reads a layer, a gene embedding (only `pca()`
+    computes one), or a gene column with `from_cells` or `lineage`;
+  - a column carried over from a store that marks it, or whose `lineage` this store cannot
+    keep (the layer it names is not written). `concat` marks a column that has `from_cells`
+    or `lineage` in any source.
+
+  An import and `join_genes` never write it, and an `.h5ad` has no place for it. Stores of
+  0.1 and 0.2 have no marks: there a column without `lineage` counts as not computed from
+  the cells.
 - JSON integers (`nnz`, counts) can exceed `2^53`; readers MUST parse them as `u64`,
   not as floating point.
 - `layers`, `embeddings` and `graphs` list every member of the matching group, sorted by
@@ -706,11 +724,14 @@ thread and at one thread per core, in both sinks (full check and CI).
 | Version | Change | Written by | Read by |
 | --- | --- | --- | --- |
 | 0.1 | First version (task 2.1) | cytoplex before task 10.4 | every cytoplex 0.1.x |
-| 0.2 | A layer's `indices` are `uint16` when `G <= 65536` (§4.2), a new allowed dtype, so a minor bump. Everything else as 0.1. | cytoplex from task 10.4 (Dec 1, 2026) | cytoplex from task 10.4 |
+| 0.2 | A layer's `indices` are `uint16` when `G <= 65536` (§4.2), a new allowed dtype, so a minor bump. Everything else as 0.1. | cytoplex from task 10.4 (Dec 1, 2026) to 0.3.x | cytoplex from task 10.4 |
+| 0.3 | The optional `from_cells` on gene columns (§8). Everything else as 0.2. | cytoplex after 0.3.x | cytoplex after 0.3.x |
 
-cytoplex from task 10.4 reads 0.1 and 0.2 and writes 0.2. A 0.1 store is read as it is
-and never rewritten. `tests/fixtures/stores/format_0_1` holds a store written by the
+cytoplex reads 0.1, 0.2 and 0.3 and writes 0.3, for every new store. An older store is read
+as it is and never rewritten. `tests/fixtures/stores/format_0_1` holds a store written by the
 0.1 writer, and tests check that it reads as its source converted today does.
+`tests/fixtures/stores/format_0_2` holds one that cytoplex 0.3.0, the last 0.2 writer, wrote
+from that store with a pipeline; tests check that it reads as the same pipeline run today.
 
 ## 12. Differences from anndata's on-disk Zarr format
 

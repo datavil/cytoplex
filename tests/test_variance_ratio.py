@@ -72,7 +72,7 @@ def test_saving_filtering_and_threads_keep_the_bits(
         assert_frame_equal(got, expected, check_exact=True)
     # The format version is not raised (decided by the user, Dec 19, 2026).
     root = json.loads((tmp_path / "first.cpx" / "zarr.json").read_text())
-    assert root["attributes"]["cytoplex"]["format_version"] == "0.2"
+    assert root["attributes"]["cytoplex"]["format_version"] == "0.3"
 
 
 def test_an_embedding_without_variances_is_refused(

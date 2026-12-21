@@ -89,6 +89,8 @@ struct Source<'a> {
     cells: DataFrame,
     genes: DataFrame,
     ordered: Vec<(TableAxis, String)>,
+    /// Gene columns computed from the source's cells (format.md §8); none for an import.
+    from_cells: Vec<String>,
     layers: Vec<ImportLayer<'a>>,
     /// Rows read per step: a store's cell block size, else the output's.
     step: u64,
@@ -188,6 +190,16 @@ pub fn concat(
     )?;
     for column in gene_ordered {
         writer.mark_ordered(TableAxis::Genes, &column);
+    }
+    // Equal in every source, yet over the cells of one: `aggregate()` leaves them out.
+    for column in genes.columns() {
+        let name = column.name().as_str();
+        if read
+            .iter()
+            .any(|source| source.from_cells.iter().any(|marked| marked == name))
+        {
+            writer.mark_from_cells(name);
+        }
     }
     for column in cell_ordered {
         writer.mark_ordered(TableAxis::Cells, &column);
@@ -321,6 +333,7 @@ fn read_source<'a>(
         cells,
         genes,
         ordered,
+        from_cells: Vec::new(),
         layers,
         step: block_rows.max(1),
     })
@@ -353,6 +366,7 @@ fn read_store<'a>(store: &Path) -> Result<Source<'a>, CytoplexError> {
         cells,
         genes,
         ordered: schema.ordered,
+        from_cells: schema.from_cells,
         layers,
         step: schema.grid.cell_block_size().max(1),
     })

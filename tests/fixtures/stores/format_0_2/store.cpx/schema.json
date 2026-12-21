@@ -1,0 +1,128 @@
+{
+  "n_cells": 300,
+  "n_genes": 40,
+  "tiling": {
+    "cell_block_size": 64,
+    "gene_block_size": 16
+  },
+  "cells": {
+    "columns": [
+      {
+        "name": "cell_id",
+        "dtype": "String"
+      },
+      {
+        "name": "group",
+        "dtype": "Enum",
+        "n_categories": 3,
+        "ordered": false
+      },
+      {
+        "name": "total",
+        "dtype": "Float64",
+        "lineage": {
+          "layer": "counts",
+          "node": "2"
+        }
+      },
+      {
+        "name": "leiden",
+        "dtype": "Enum",
+        "n_categories": 20,
+        "ordered": false
+      }
+    ]
+  },
+  "genes": {
+    "columns": [
+      {
+        "name": "gene_id",
+        "dtype": "String"
+      },
+      {
+        "name": "symbol",
+        "dtype": "Enum",
+        "n_categories": 40,
+        "ordered": false
+      },
+      {
+        "name": "n_detected",
+        "dtype": "UInt32",
+        "lineage": {
+          "layer": "counts",
+          "node": "3"
+        }
+      },
+      {
+        "name": "two_layers",
+        "dtype": "Float64"
+      },
+      {
+        "name": "highly_variable",
+        "dtype": "Boolean"
+      },
+      {
+        "name": "means",
+        "dtype": "Float64"
+      },
+      {
+        "name": "dispersions",
+        "dtype": "Float64"
+      },
+      {
+        "name": "dispersions_norm",
+        "dtype": "Float64"
+      }
+    ]
+  },
+  "layers": [
+    {
+      "name": "counts",
+      "dtype": "float32",
+      "nnz": 2456
+    },
+    {
+      "name": "log1p",
+      "dtype": "float32",
+      "nnz": 2456
+    },
+    {
+      "name": "normalized",
+      "dtype": "float32",
+      "nnz": 2456
+    },
+    {
+      "name": "umi",
+      "dtype": "uint32",
+      "nnz": 2456
+    }
+  ],
+  "embeddings": [
+    {
+      "name": "X_pca",
+      "axis": "cells",
+      "width": 5,
+      "dtype": "float32"
+    },
+    {
+      "name": "X_pca_loadings",
+      "axis": "genes",
+      "width": 5,
+      "dtype": "float32"
+    }
+  ],
+  "graphs": [
+    {
+      "name": "connectivities",
+      "axis": "cells",
+      "dtype": "float32",
+      "nnz": 1682
+    },
+    {
+      "name": "distances",
+      "axis": "cells",
+      "dtype": "float32",
+      "nnz": 1200
+    }
+  ]
+}

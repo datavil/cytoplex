@@ -228,8 +228,8 @@ A store has a format_version this cytoplex does not read (format.md section 11).
 - Hint: `open the store with the cytoplex version that wrote it, or rewrite it with this one`
 - Fields:
     - `store` (str): The store path. Example: `pbmc.cpx`.
-    - `found` (str): The store's format_version. Example: `0.3`.
-    - `supported` (list[str]): The format versions this cytoplex reads. Example: `'0.1', '0.2'`.
+    - `found` (str): The store's format_version. Example: `0.4`.
+    - `supported` (list[str]): The format versions this cytoplex reads. Example: `'0.1', '0.2', '0.3'`.
 
 ## CP-E116
 

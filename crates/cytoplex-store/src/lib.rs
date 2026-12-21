@@ -96,8 +96,8 @@ pub use selection::AxisSelection;
 pub use store_json::ImportSource;
 pub use store_schema::{open_atlas_schema, read_atlas_schema};
 pub use store_version::{
-    FORMAT_VERSION, FORMAT_VERSION_0_1, MAX_U16_GENE_BLOCK_SIZE, SUPPORTED_FORMAT_VERSIONS,
-    check_format_version,
+    FORMAT_VERSION, FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, MAX_U16_GENE_BLOCK_SIZE,
+    SUPPORTED_FORMAT_VERSIONS, check_format_version,
 };
 pub use store_writer::{LayerSpec, StoreWriter};
 pub use table_axis::TableAxis;

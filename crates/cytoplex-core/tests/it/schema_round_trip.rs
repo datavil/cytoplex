@@ -38,11 +38,14 @@ fn table() -> impl Strategy<Value = TableSchema> {
     let lineage =
         proptest::option::of((name(), name()).prop_map(|(layer, node)| Lineage { layer, node }));
     proptest::collection::vec(
-        (name(), column_dtype(), lineage).prop_map(|(name, dtype, lineage)| ColumnSchema {
-            name,
-            dtype,
-            lineage,
-        }),
+        (name(), column_dtype(), lineage, any::<bool>()).prop_map(
+            |(name, dtype, lineage, from_cells)| ColumnSchema {
+                name,
+                dtype,
+                lineage,
+                from_cells,
+            },
+        ),
         0..4,
     )
     .prop_map(|columns| TableSchema { columns })

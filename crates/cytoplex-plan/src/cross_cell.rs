@@ -189,7 +189,8 @@ pub fn loadings_name(into: &str) -> String {
 /// `pca(genes="auto")` uses when the plan has it.
 pub const HIGHLY_VARIABLE: &str = "highly_variable";
 
-/// The gene columns `highly_variable_genes` writes, in order, with their dtypes.
+/// The gene columns `highly_variable_genes` writes, in order, with their dtypes, each
+/// marked as computed from the cells (`from_cells`, format.md §8, issue #16).
 pub fn hvg_columns(flavor: HvgFlavor, batched: bool) -> Vec<ColumnSchema> {
     let float = |name: &str| ColumnSchema::new(name, ColumnDtype::Float64);
     let mut columns = vec![ColumnSchema::new(HIGHLY_VARIABLE, ColumnDtype::Boolean)];
@@ -223,6 +224,9 @@ pub fn hvg_columns(flavor: HvgFlavor, batched: bool) -> Vec<ColumnSchema> {
         }
     }
     columns
+        .into_iter()
+        .map(ColumnSchema::computed_from_cells)
+        .collect()
 }
 
 impl LogicalNode for CrossCell {

@@ -441,7 +441,7 @@ fn highly_variable_genes_adds_the_flavours_columns() {
         .unwrap();
     assert_eq!(
         *replaced,
-        ColumnSchema::new("highly_variable", ColumnDtype::Boolean)
+        ColumnSchema::new("highly_variable", ColumnDtype::Boolean).computed_from_cells()
     );
     assert_eq!(plan.cell_scope(), CellScope::CrossCell);
     assert_eq!(plan.changes_axis(), None);

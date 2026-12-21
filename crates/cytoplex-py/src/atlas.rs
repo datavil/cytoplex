@@ -1699,17 +1699,15 @@ impl Atlas {
     /// ``cell_id`` (the group name), each column of ``by`` and ``n_cells`` (the cells
     /// in the group: drop small groups with ``filter(cell_column("n_cells") >= 10)``);
     /// its one layer, named ``layer``, holds the sums (sparse); its gene table is this
-    /// plan's, without the stored columns computed from the cells (those ``with_genes``
-    /// derived from one layer before a ``collect()`` or sink), which the groups make
-    /// stale; a gene column this plan itself computes with ``with_genes`` stays as
-    /// computed, as after a cell filter. The columns of a ``highly_variable_genes`` step
-    /// of this plan (``highly_variable``, ``means``, ``dispersions``, ...), also one
-    /// before a ``collect()`` of this session, are left out too, unless a later step
-    /// wrote them again. In a store scanned later nothing marks them yet, so there they
-    /// stay and still describe the cells (until store format 0.3). To keep only the
-    /// variable genes, filter on ``gene_column("highly_variable")`` before this step;
-    /// for statistics of the groups, run ``highly_variable_genes`` again after it. When ``by`` is one column and the plan has the cell embedding ``by +
-    /// "_centroids"`` (what ``metacells(into=by)`` writes) it is carried over, one row
+    /// plan's, without the columns computed from the cells, which the groups replace:
+    /// those of ``highly_variable_genes`` (``highly_variable``, ``means``, ...) and those
+    /// ``with_genes`` computes from a layer or from such a column, in this plan or in the
+    /// store it scans. Imported and joined columns stay. A store written by cytoplex 0.3 or
+    /// older does not mark all of them, so there those of ``highly_variable_genes`` stay
+    /// until it runs again. To keep only the variable genes, filter on
+    /// ``gene_column("highly_variable")`` before this step; for statistics of the groups,
+    /// run ``highly_variable_genes`` again after it. When ``by`` is one column and the plan
+    /// has the cell embedding ``by + "_centroids"`` (what ``metacells(into=by)`` writes) it is carried over, one row
     /// per group, and ``neighbors`` searches it by default. Every later step
     /// (``neighbors``, ``leiden``, ``rank_genes_groups``, ``deseq2``, the sinks) runs
     /// on the groups as on any atlas.

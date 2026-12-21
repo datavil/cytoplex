@@ -667,13 +667,13 @@ fn open_checks_format_version_and_layer() {
                 .to_string()
                 .contains("not valid JSON")
         );
-        for version in ["0.3", "1.0", "0.10", ""] {
+        for version in ["0.4", "1.0", "0.10", ""] {
             std::fs::write(&root, root_json(version)).unwrap();
             let error = error_of(try_open(LAYER));
             assert_eq!(error.code(), "CP-E115", "{version}");
             assert!(
                 error.to_string().contains(&format!(
-                    "has format_version '{version}', but this cytoplex reads only '0.1', '0.2'"
+                    "has format_version '{version}', but this cytoplex reads only '0.1', '0.2', '0.3'"
                 )),
                 "{error}"
             );
@@ -689,8 +689,10 @@ fn open_checks_format_version_and_layer() {
                 .contains("array indices has dtype uint16, not uint32 (format_version 0.1"),
             "{error}"
         );
-        std::fs::write(&root, root_json("0.2")).unwrap();
-        try_open(LAYER).unwrap();
+        for version in ["0.2", "0.3"] {
+            std::fs::write(&root, root_json(version)).unwrap();
+            try_open(LAYER).unwrap();
+        }
         assert_eq!(error_of(try_open("y")).code(), "CP-E109");
         assert_eq!(error_of(try_open("a/b")).code(), "CP-E102");
     }

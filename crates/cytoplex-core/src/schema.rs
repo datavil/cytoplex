@@ -186,3 +186,14 @@ pub struct AtlasSchema {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modalities: Vec<ModalitySchema>,
 }
+
+impl AtlasSchema {
+    /// The position and name of the first cell column marked `from_cells`, which no store
+    /// has: the mark is for gene columns (format.md §8).
+    pub fn marked_cell_column(&self) -> Option<(usize, &str)> {
+        let mut columns = self.cells.columns.iter().enumerate();
+        columns
+            .find(|(_, column)| column.from_cells)
+            .map(|(position, column)| (position, column.name.as_str()))
+    }
+}
