@@ -1,7 +1,7 @@
 # Store format 0.3: a proposal
 
-Status: decisions 1 to 4 were accepted by the user on Dec 19, 2026; 5 to 8 are still
-recommendations. Steps 5 and 6 of §9 are built (decision 8 as recommended, §8). It covers
+Status: decisions 1 to 4 were accepted by the user on Dec 19, 2026, and 8 on Dec 21, 2026; 5
+to 7 are still recommendations. Steps 5 and 6 of §9 are built. It covers
 [#16](https://github.com/datavil/cytoplex/issues/16) and
 [#42](https://github.com/datavil/cytoplex/issues/42) in one format change, and splits the work
 for [#51](https://github.com/datavil/cytoplex/issues/51). The rules move to
@@ -28,7 +28,7 @@ work on it.
 | 7 | Do proteins and peaks keep the names `genes` and `gene_id`? | **Yes** | R4 names the two axes. A third name would touch the whole API for a word |
 | 8 | What else goes into this change (§8)? | **Three small rules, nothing more** | Each is nearly free now and would cost a version later |
 
-Decisions 1 to 4 are accepted. Decisions 5 to 8 wait for the step that uses them.
+Decisions 1 to 4 and 8 are accepted. Decisions 5 to 7 wait for the step that uses them.
 
 ## 2. What is there today
 
