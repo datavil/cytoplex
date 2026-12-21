@@ -898,12 +898,13 @@ pub fn check_sink_target(plan: &Plan, overwrite: bool) -> Result<(), CytoplexErr
 }
 
 /// Fail before reading anything if the target may not be written: it exists and
-/// `overwrite` is off, or it is one of the plan's `inputs` or lies inside one.
+/// `overwrite` is off, or it is one of the plan's `inputs`, lies inside one or holds one.
 fn check_target<'a>(
     sink: &Sink,
-    mut inputs: impl Iterator<Item = &'a str>,
+    inputs: impl Iterator<Item = &'a str>,
     overwrite: bool,
 ) -> Result<(), CytoplexError> {
+    let inputs: Vec<&str> = inputs.collect();
     let target = Path::new(sink.path());
     let exists = |problem: &str| match sink {
         Sink::Zarr { .. } => CytoplexError::StoreExists {
@@ -932,13 +933,28 @@ fn check_target<'a>(
             .canonicalize()
             .is_ok_and(|input| resolved.starts_with(input))
     };
-    if resolved.is_some_and(|resolved| inputs.any(|input| holds(&resolved, input))) {
+    if resolved.is_some_and(|resolved| inputs.iter().any(|input| holds(&resolved, input))) {
         return Err(exists(
             "it is the store or file the plan reads, or lies inside it; write elsewhere",
         ));
     }
-    if target.symlink_metadata().is_ok() && !overwrite {
-        return Err(exists("it exists; pass overwrite to replace it"));
+    if target.symlink_metadata().is_ok() {
+        if !overwrite {
+            return Err(exists("it exists; pass overwrite to replace it"));
+        }
+        // Replacing a store deletes what it holds, a modality the plan reads included.
+        let held = target.canonicalize().is_ok_and(|target| {
+            inputs.iter().any(|input| {
+                Path::new(input)
+                    .canonicalize()
+                    .is_ok_and(|input| input.starts_with(&target))
+            })
+        });
+        if held {
+            return Err(exists(
+                "it holds the store or file the plan reads; write elsewhere",
+            ));
+        }
     }
     Ok(())
 }

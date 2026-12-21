@@ -12,6 +12,9 @@
 //! [`StoreWriter::add_graph`] are held whole and written by `finish` (format.md §6, §7;
 //! task 5.11), and [`StoreWriter::set_plan`] records the plan JSON that wrote the store
 //! in `provenance.json` (§9).
+//! [`StoreWriter::modality`] starts a modality of the store (format.md §2.2), written by a
+//! writer of its own into the same temporary directory; the store's `finish` checks every
+//! modality against the root and renames the whole tree once.
 //! [`StoreWriter::set_seeds`] and [`StoreWriter::set_run`] add the seeds, start time and
 //! node timings (task 8.5).
 //! Does not: stream the
@@ -22,13 +25,13 @@
 //! `indptr` shard (see `layer_stream`). The gene table is held until `finish`.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use cytoplex_core::{Axis, LayerSchema, Lineage};
+use cytoplex_core::{Axis, LayerSchema, Lineage, ModalityEntry};
 use cytoplex_error::CytoplexError;
-use polars::prelude::DataFrame;
+use polars::prelude::{DataFrame, PolarsError};
 use rayon::prelude::*;
 use zarrs::filesystem::FilesystemStore;
 
@@ -39,13 +42,15 @@ use crate::embedding_io::{Embedding, write_embedding};
 use crate::graph_io::{Graph, write_graph};
 use crate::layer_open::{LAYER_KIND, ValueDtype};
 use crate::layer_stream::LayerStream;
+use crate::modalities::{MODALITIES, MODALITY_KIND, join_ids, match_rows, modality_path};
 use crate::names::validate_member_name;
 use crate::store_json::{ImportSource, StoreMembers, atlas_schema, provenance_json};
+use crate::store_schema::read_atlas_schema;
 use crate::store_version::FORMAT_VERSION;
 use crate::table_axis::TableAxis;
 use crate::table_check::{PlainStrings, check_table};
 use crate::table_columns::{ColumnDtype, ColumnSchema};
-use crate::table_io::write_table_columns;
+use crate::table_io::{read_ids, write_table_columns};
 use crate::tiling::{TileGrid, Tiling};
 use crate::write_options::LayerWriteOptions;
 use crate::zarr_arrays::{store_group, store_io};
@@ -74,7 +79,14 @@ enum LayerState {
 /// the target absent and a `.<name>.cpx-tmp-<random>` directory, deleted by the next
 /// write to the same target.
 pub struct StoreWriter {
-    dir: AtomicDir,
+    /// The temporary directory of the whole tree, shared with the modalities' writers.
+    dir: Arc<AtomicDir>,
+    /// Where this writer writes: `dir`, or a modality's folder in it.
+    path: PathBuf,
+    /// Whether this writes a modality, which the store's own writer renames.
+    is_modality: bool,
+    /// The modalities started, in order (format.md §2.2).
+    modalities: Vec<String>,
     storage: Arc<FilesystemStore>,
     tiling: Tiling,
     genes: DataFrame,
@@ -132,28 +144,26 @@ impl StoreWriter {
         tiling: Tiling,
         overwrite: bool,
     ) -> Result<Self, CytoplexError> {
+        check_inputs(genes, layers, tiling)?;
+        let dir = Arc::new(AtomicDir::create(target, overwrite)?);
+        let path = dir.path().to_path_buf();
+        Self::start(dir, path, false, genes, layers, tiling)
+    }
+
+    /// Start writing at `path` in the temporary directory `dir`; the inputs are checked.
+    fn start(
+        dir: Arc<AtomicDir>,
+        path: PathBuf,
+        is_modality: bool,
+        genes: &DataFrame,
+        layers: &[LayerSpec],
+        tiling: Tiling,
+    ) -> Result<Self, CytoplexError> {
         let started_at = SystemTime::now();
-        check_table(TableAxis::Genes, genes, PlainStrings::Allowed)?;
         let n_genes = genes.height() as u64;
-        TileGrid::new(0, n_genes, tiling)?;
-        for (position, layer) in layers.iter().enumerate() {
-            validate_member_name("layer", &layer.name)?;
-            layer.options.validate()?;
-            if let Some(earlier) = layers[..position]
-                .iter()
-                .find(|earlier| earlier.name.eq_ignore_ascii_case(&layer.name))
-            {
-                return Err(CytoplexError::MemberExists {
-                    kind: "layer".to_owned(),
-                    name: layer.name.clone(),
-                    existing: earlier.name.clone(),
-                });
-            }
-        }
-        let dir = AtomicDir::create(target, overwrite)?;
-        let storage = FilesystemStore::new(dir.path())
+        let storage = FilesystemStore::new(&path)
             .map(Arc::new)
-            .map_err(|error| store_io("open store", &dir.path().display().to_string(), error))?;
+            .map_err(|error| store_io("open store", &path.display().to_string(), error))?;
         let streams = layers
             .iter()
             .map(|layer| {
@@ -178,6 +188,9 @@ impl StoreWriter {
             .collect::<Result<Vec<_>, CytoplexError>>()?;
         Ok(Self {
             dir,
+            path,
+            is_modality,
+            modalities: Vec::new(),
             storage,
             tiling,
             genes: genes.clone(),
@@ -198,6 +211,126 @@ impl StoreWriter {
             devices: None,
             failed: false,
         })
+    }
+
+    /// Start the modality `name` of this store (format.md §2.2): the writer returned takes
+    /// its rows and members and is finished like any other, before this one. It writes to
+    /// `modalities/<name>/` of this writer's temporary directory, so nothing exists at the
+    /// target until this writer's `finish` renames the whole tree.
+    ///
+    /// This writer is then the store's joint level: it has no genes and no layers, and the
+    /// cell table given to its `finish` holds every cell of every modality (see
+    /// [`StoreWriter::joint_cell_ids`]). The modality uses this store's cell block size and
+    /// its own `gene_block_size`. `schema.json` lists the modalities in the order started.
+    ///
+    /// # Errors
+    /// - `CP-E104` if this writer has genes or layers, or writes a modality itself; `CP-E102`
+    ///   or `CP-E103` for a bad or repeated modality name.
+    /// - Those of [`StoreWriter::create`] for `genes`, `layers` and the tile size.
+    pub fn modality(
+        &mut self,
+        name: &str,
+        genes: &DataFrame,
+        layers: &[LayerSpec],
+        gene_block_size: u64,
+    ) -> Result<Self, CytoplexError> {
+        self.check_usable()?;
+        if self.is_modality || self.genes.height() != 0 || !self.names.is_empty() {
+            return Err(CytoplexError::InvalidParameter {
+                parameter: format!("modality '{name}'"),
+                value: if self.is_modality {
+                    "a modality of a modality".to_owned()
+                } else {
+                    format!(
+                        "a modality of a store with {} genes and {} layers",
+                        self.genes.height(),
+                        self.names.len()
+                    )
+                },
+                accepted: "a modality of a store with no genes and no layers of its own \
+                           (format.md section 2.2)"
+                    .to_owned(),
+            });
+        }
+        validate_member_name(MODALITY_KIND, name)?;
+        if let Some(existing) = self
+            .modalities
+            .iter()
+            .find(|earlier| earlier.eq_ignore_ascii_case(name))
+        {
+            return Err(CytoplexError::MemberExists {
+                kind: MODALITY_KIND.to_owned(),
+                name: name.to_owned(),
+                existing: existing.clone(),
+            });
+        }
+        let tiling = Tiling {
+            cell_block_size: self.tiling.cell_block_size,
+            gene_block_size,
+        };
+        check_inputs(genes, layers, tiling)?;
+        let path = modality_path(&self.path, name);
+        std::fs::create_dir_all(&path)
+            .map_err(|error| store_io("create folder", &path.display().to_string(), error))?;
+        // Listed from here on, so a modality that is never finished fails `finish`.
+        self.modalities.push(name.to_owned());
+        Self::start(Arc::clone(&self.dir), path, true, genes, layers, tiling)
+    }
+
+    /// The cell IDs of this store's modalities in the order of its cell table (format.md
+    /// §2.2): the first modality's cells, then the cells each later one adds. Call it once
+    /// they are all finished; the cell table may also have another order or more cells.
+    ///
+    /// # Errors
+    /// `CP-E110` if a modality is not finished or cannot be read.
+    pub fn joint_cell_ids(&self) -> Result<Vec<String>, CytoplexError> {
+        let ids = self
+            .modalities
+            .iter()
+            .map(|name| self.modality_cell_ids(name));
+        Ok(join_ids(ids.collect::<Result<_, _>>()?))
+    }
+
+    /// The cell IDs of the finished modality `name`.
+    fn modality_cell_ids(&self, name: &str) -> Result<Vec<String>, CytoplexError> {
+        let path = modality_path(&self.path, name);
+        // Its `finish` writes the root `zarr.json` last (format.md §3).
+        if !path.join("zarr.json").is_file() {
+            return Err(store_io(
+                "finish",
+                &self.path.display().to_string(),
+                format!("its modality '{name}' was not finished"),
+            ));
+        }
+        let n_cells = read_atlas_schema(&path)?.n_cells;
+        read_ids(&path, TableAxis::Cells, n_cells)
+    }
+
+    /// The `modalities` of `schema.json` for a store with the cell table `cells`, one
+    /// modality's IDs in memory at a time.
+    fn modality_entries(&self, cells: &DataFrame) -> Result<Vec<ModalityEntry>, CytoplexError> {
+        if self.modalities.is_empty() {
+            return Ok(Vec::new());
+        }
+        let root = string_ids(cells)?;
+        self.modalities
+            .iter()
+            .map(|name| {
+                let ids = self.modality_cell_ids(name)?;
+                match_rows(&root, &ids, |cell| CytoplexError::InvalidTableColumn {
+                    axis: TableAxis::Cells.as_str().to_owned(),
+                    column: TableAxis::Cells.id_column().to_owned(),
+                    problem: format!("lacks the cell '{cell}' of modality '{name}'"),
+                    accepted: "give the store every cell of every modality (format.md \
+                               section 2.2)"
+                        .to_owned(),
+                })?;
+                Ok(ModalityEntry {
+                    name: name.clone(),
+                    same_cells: ids == root,
+                })
+            })
+            .collect()
     }
 
     /// Record the `Enum` column `column` of the `axis` table as ordered in
@@ -338,7 +471,9 @@ impl StoreWriter {
     /// `cells` is the cell table, one row per pushed row (format.md §5.1); with no
     /// layers, its height is `n_cells`. `source` is recorded in `provenance.json` for an
     /// import (§9). On success the target holds a complete store; on error the target is
-    /// as it was and the temporary directory is deleted.
+    /// as it was and the temporary directory is deleted. A modality's writer
+    /// ([`StoreWriter::modality`]) completes its folder and leaves the rename to the
+    /// store's own writer.
     ///
     /// # Errors
     /// - `CP-E111`, `CP-E112` or `CP-E101` if `cells` breaks format.md §5.
@@ -347,6 +482,8 @@ impl StoreWriter {
     ///   for an embedding without one row per cell (gene) or width 0, or a graph that
     ///   breaks format.md §7 over the store's cells.
     /// - `CP-E105` if `n_cells` is above `2^32 - 1`.
+    /// - `CP-E112` if `cells` lacks a cell of a modality, `CP-E110` if a modality was not
+    ///   finished.
     /// - `CP-E118` if the target appeared meanwhile and may not be replaced.
     /// - `CP-E110` if the file system fails, or an earlier write did.
     pub fn finish(
@@ -387,6 +524,7 @@ impl StoreWriter {
         let n_genes = self.genes.height() as u64;
         TileGrid::new(n_cells, n_genes, self.tiling)?;
         check_members(&self.embeddings, &self.graphs, n_cells, n_genes)?;
+        let modalities = self.modality_entries(cells)?;
 
         // Format.md §10.2, at the end: arrays' zarr.json and tile_offsets, ...
         let mut summaries = Vec::with_capacity(self.layers.len());
@@ -425,8 +563,11 @@ impl StoreWriter {
         for group in ["/layers", "/embeddings", "/graphs"] {
             store_group(storage, group, None)?;
         }
+        if !modalities.is_empty() {
+            store_group(storage, &format!("/{MODALITIES}"), None)?;
+        }
         // ... the tables, provenance.json, schema.json, ...
-        let store = self.dir.path().to_path_buf();
+        let store = self.path.clone();
         let mut gene_columns =
             write_table_columns(&store, TableAxis::Genes, &self.genes, self.tiling)?;
         let mut cell_columns = write_table_columns(&store, TableAxis::Cells, cells, self.tiling)?;
@@ -473,13 +614,29 @@ impl StoreWriter {
                 layers: summaries,
                 embeddings: self.embeddings.iter().map(Embedding::schema).collect(),
                 graphs: self.graphs.iter().map(Graph::schema).collect(),
+                modalities,
             },
         );
         write_json(&store.join("schema.json"), &schema)?;
+        if self.is_modality {
+            before_commit()?;
+        }
         // ... and the root zarr.json last (format.md §3).
         let cytoplex = serde_json::json!({ "format_version": FORMAT_VERSION });
         store_group(storage, "/", Some(cytoplex))?;
-        self.dir.commit(before_commit)
+        if self.is_modality {
+            return Ok(()); // The store's own writer renames the tree.
+        }
+        let Self { dir, path, .. } = self;
+        Arc::try_unwrap(dir)
+            .map_err(|_| {
+                store_io(
+                    "finish",
+                    &path.display().to_string(),
+                    "a modality of the store is still being written",
+                )
+            })?
+            .commit(before_commit)
     }
 
     /// `CP-E110` if an earlier write failed.
@@ -487,12 +644,47 @@ impl StoreWriter {
         if self.failed {
             return Err(store_io(
                 "continue writing",
-                &self.dir.path().display().to_string(),
+                &self.path.display().to_string(),
                 "an earlier write to this store failed; start a new writer",
             ));
         }
         Ok(())
     }
+}
+
+/// Check what [`StoreWriter::create`] and [`StoreWriter::modality`] are given.
+fn check_inputs(
+    genes: &DataFrame,
+    layers: &[LayerSpec],
+    tiling: Tiling,
+) -> Result<(), CytoplexError> {
+    check_table(TableAxis::Genes, genes, PlainStrings::Allowed)?;
+    TileGrid::new(0, genes.height() as u64, tiling)?;
+    for (position, layer) in layers.iter().enumerate() {
+        validate_member_name("layer", &layer.name)?;
+        layer.options.validate()?;
+        if let Some(earlier) = layers[..position]
+            .iter()
+            .find(|earlier| earlier.name.eq_ignore_ascii_case(&layer.name))
+        {
+            return Err(CytoplexError::MemberExists {
+                kind: "layer".to_owned(),
+                name: layer.name.clone(),
+                existing: earlier.name.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The IDs of a checked cell table.
+fn string_ids(cells: &DataFrame) -> Result<Vec<String>, CytoplexError> {
+    let failed = |error: PolarsError| store_io("read the cell IDs of", "the cell table", error);
+    let ids = cells
+        .column(TableAxis::Cells.id_column())
+        .and_then(|column| column.str())
+        .map_err(failed)?;
+    Ok(ids.iter().flatten().map(str::to_owned).collect())
 }
 
 /// Check `embeddings` and `graphs` against the output's `n_cells` and `n_genes`

@@ -15,8 +15,20 @@ workflow refuses a tag without that section, `scripts/release_version.py`).
 Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3". cytoplex 0.3.x and older
 cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
+### Added
+
+- Store format 0.3 can hold several modalities, such as RNA and surface proteins, with
+  different cells and a joint level (docs/format.md, section 2.2). The Rust store crate writes
+  them (`StoreWriter::modality`) and reads them (`MultimodalStore`). In Python, scan one
+  modality's folder, `cytoplex.scan("cite.cpx/modalities/rna")`; the store itself is refused with
+  the new `CP-E131`, by `concat` too, until `Atlas.modality()` can open it (#54). (#53)
+
 ### Changed
 
+- A sink refuses, with `CP-E118` (`CP-E123` for `.h5ad`), to replace a store that holds the store
+  its plan reads, and nothing is written into a store's `modalities/` folder. A layer, embedding or graph named
+  `zarr.json` is refused by name (`CP-E102`); before, writing the store failed at the end.
+  (#53)
 - Every new store has format 0.3. Stores of 0.1 and 0.2 are read as before and never
   rewritten. (#16)
 - `aggregate()` leaves out every gene column computed from the cells. New: a column that

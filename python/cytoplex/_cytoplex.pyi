@@ -2264,7 +2264,8 @@ class Atlas:
         r"""
         A modality, as a read-only, lazy handle (nothing is read).
 
-        Store format v0 holds no modalities, so for now this always raises.
+        An atlas reads one modality, so for now this always raises. In a store with several,
+        each is a store of its own: ``scan("<store>/modalities/<name>")``.
 
         Parameters
         ----------
@@ -3905,9 +3906,9 @@ class Modality:
     r"""
     A modality of a plan, a second feature space on the same cells: read-only and lazy.
 
-    Taken from ``Atlas.modality(name)``. Provisional and minimal: store format v0 holds
-    no modalities, so no store has one yet, and the format version that adds them fixes
-    the schema and the terminals. It has no method that changes it or the plan (R2).
+    Taken from ``Atlas.modality(name)``. Provisional: ``scan`` reads one modality at a
+    time (the folder ``modalities/<name>`` of a store with several is a store), so no
+    atlas has one yet. It has no method that changes it or the plan (R2).
 
     Examples
     --------
@@ -3927,7 +3928,7 @@ class Modality:
         """
     def schema(self) -> ModalitySchema:
         r"""
-        The modality's schema (provisional, as format v0 stores none).
+        The modality's schema (provisional, as no atlas has one yet).
 
         Returns
         -------
@@ -5177,7 +5178,7 @@ class GraphSchema(TypedDict):
     nnz: int
 
 class ModalitySchema(TypedDict):
-    """A modality's schema (provisional: format v0 stores none)."""
+    """A modality's schema (provisional: no atlas has one yet)."""
 
     name: str
     n_features: int

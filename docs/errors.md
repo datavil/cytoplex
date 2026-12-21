@@ -38,7 +38,7 @@ Ranges:
 | `LineageError` | `ValueError` | A column is asked to be recomputed but records no lineage to recompute it from. | [CP-E302](#cp-e302), [CP-E303](#cp-e303), [CP-E304](#cp-e304) |
 | `MemoryLimitError` | `MemoryError` | A plan cannot run within its memory limit. | [CP-E401](#cp-e401), [CP-E402](#cp-e402) |
 | `DeviceError` | `RuntimeError` | The requested device cannot run part of the plan. | [CP-E501](#cp-e501), [CP-E502](#cp-e502), [CP-E504](#cp-e504), [CP-E505](#cp-e505) |
-| `StoreInputError` | `ValueError` | Data, names, parameters or selections given to a store writer or reader break the store format (docs/format.md). | [CP-E102](#cp-e102), [CP-E103](#cp-e103), [CP-E104](#cp-e104), [CP-E105](#cp-e105), [CP-E106](#cp-e106), [CP-E111](#cp-e111), [CP-E112](#cp-e112), [CP-E114](#cp-e114), [CP-E117](#cp-e117), [CP-E118](#cp-e118), [CP-E119](#cp-e119), [CP-E123](#cp-e123), [CP-E124](#cp-e124), [CP-E125](#cp-e125), [CP-E128](#cp-e128) |
+| `StoreInputError` | `ValueError` | Data, names, parameters or selections given to a store writer or reader break the store format (docs/format.md). | [CP-E102](#cp-e102), [CP-E103](#cp-e103), [CP-E104](#cp-e104), [CP-E105](#cp-e105), [CP-E106](#cp-e106), [CP-E111](#cp-e111), [CP-E112](#cp-e112), [CP-E114](#cp-e114), [CP-E117](#cp-e117), [CP-E118](#cp-e118), [CP-E119](#cp-e119), [CP-E123](#cp-e123), [CP-E124](#cp-e124), [CP-E125](#cp-e125), [CP-E128](#cp-e128), [CP-E131](#cp-e131) |
 | `CorruptStoreError` | `ValueError` | A store on disk breaks the store format (docs/format.md). | [CP-E107](#cp-e107), [CP-E113](#cp-e113), [CP-E116](#cp-e116), [CP-E122](#cp-e122), [CP-E126](#cp-e126), [CP-E127](#cp-e127) |
 | `FormatVersionError` | `ValueError` | A store has a format_version this cytoplex does not read (format.md section 11). | [CP-E115](#cp-e115) |
 | `StoreIOError` | `RuntimeError` | The file system or the Zarr layer failed while reading or writing a store. | [CP-E110](#cp-e110) |
@@ -64,11 +64,11 @@ IDs written to a store are not unique.
 
 ## CP-E102
 
-A layer, embedding or graph name breaks the naming rules of format.md section 2.1.
+A layer, embedding, graph or modality name breaks the naming rules of format.md section 2.1.
 
 - Class: `StoreInputError`
 - Message: `invalid {kind} name '{name}': {rule}`
-- Hint: `use 1 to 64 characters from A-Z a-z 0-9 _ . - that do not start with . or __, do not end with . and are not a Windows device name such as CON`
+- Hint: `use 1 to 64 characters from A-Z a-z 0-9 _ . - that do not start with . or __, do not end with . and are neither zarr.json nor a Windows device name such as CON`
 - Fields:
     - `kind` (str): The member kind: `layer`, `embedding`, `graph` or `modality`. Example: `layer`.
     - `name` (str): The name as given. Example: `log1p/counts`.
@@ -406,6 +406,18 @@ Two groups of a multi-column aggregate step have one name (their values joined w
     - `name` (str): The name both groups would take. Example: `s_1_T`.
     - `first` (str): The first group's values, in `by` order. Example: `'s_1', 'T'`.
     - `second` (str): The second group's values, in `by` order. Example: `'s', '1_T'`.
+
+## CP-E131
+
+A store with modalities is given where a store with one matrix is needed (format.md section 2.2).
+
+- Class: `StoreInputError`
+- Message: `the store at '{store}' keeps its data in modalities ({modalities}), so there is no single matrix to read`
+- Hint: `give one modality's folder, which is a complete store: cytoplex.scan('{folder}')`
+- Fields:
+    - `store` (str): The store path. Example: `cite.cpx`.
+    - `modalities` (list[str]): Its modalities, in the store's order. Example: `'rna', 'protein'`.
+    - `folder` (str): The folder of the first one. Example: `cite.cpx/modalities/rna`.
 
 ## CP-E201
 

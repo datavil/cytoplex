@@ -1,7 +1,7 @@
 # Store format 0.3: a proposal
 
 Status: decisions 1 to 4 were accepted by the user on Dec 19, 2026; 5 to 8 are still
-recommendations. Nothing here is built. It covers
+recommendations. Steps 5 and 6 of §9 are built (decision 8 as recommended, §8). It covers
 [#16](https://github.com/datavil/cytoplex/issues/16) and
 [#42](https://github.com/datavil/cytoplex/issues/42) in one format change, and splits the work
 for [#51](https://github.com/datavil/cytoplex/issues/51). The rules move to
@@ -354,10 +354,10 @@ step can land alone.
 closes #16. Steps 6 to 11 close #42. A release makes sense after step 9: CITE-seq then works from
 file to saved result.
 
-**Overwrite check for step 7.** Today a sink refuses a target inside its input, but not a target
-that contains its input (`sink.rs`). With modalities, a plan on `cite.cpx/modalities/rna` could
-overwrite `cite.cpx` and delete the protein data. Both that and writing into a `modalities/`
-folder must be `CP-E118`.
+**Overwrite check for step 7.** Done with step 6. A sink refused a target inside its input, but
+not a target that contains its input (`sink.rs`). With modalities, a plan on
+`cite.cpx/modalities/rna` could overwrite `cite.cpx` and delete the protein data. Both that and
+writing into a `modalities/` folder are now `CP-E118`.
 
 ## 10. Assumptions to check while building
 

@@ -1070,7 +1070,7 @@ fn snapshot(
 }
 
 /// What makes `schema` one no store has: the checks the store reader makes beyond
-/// serde (format v0 stores no modalities, block sizes are positive), and names that
+/// serde (a scanned store lists no modalities, block sizes are positive), and names that
 /// repeat within a member group or a table (the writers refuse them; a plan built on
 /// them would resolve a name to whichever came first). With the problem, where it is
 /// within the schema (a JSON Pointer).
@@ -1078,7 +1078,7 @@ fn schema_problem(schema: &AtlasSchema) -> Option<(String, String)> {
     if !schema.modalities.is_empty() {
         return Some((
             "/modalities".to_owned(),
-            "its schema lists modalities, which format 0.1 stores do not have".to_owned(),
+            "its schema lists modalities, but a plan scans one modality's store".to_owned(),
         ));
     }
     for (name, size) in [

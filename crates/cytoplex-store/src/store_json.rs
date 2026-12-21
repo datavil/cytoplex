@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cytoplex_core::{
-    AtlasSchema, ColumnSchema, EmbeddingSchema, GraphSchema, LayerSchema, TableSchema, Tiling,
+    AtlasSchema, ColumnSchema, EmbeddingSchema, GraphSchema, LayerSchema, ModalityEntry,
+    TableSchema, Tiling,
 };
 use serde_json::{Map, Value, json};
 
@@ -24,13 +25,18 @@ pub struct ImportSource {
     pub path: String,
     /// Lowercase hex SHA-256 of the input file.
     pub sha256: String,
+    /// The part of the input the store came from, when it is not the whole input, such as
+    /// `mod/rna` or `Antibody Capture`; written only when given.
+    pub member: Option<String>,
 }
 
-/// The members of a new store besides its tables: layers, embeddings and graphs.
+/// The members of a new store besides its tables.
 pub(crate) struct StoreMembers {
     pub(crate) layers: Vec<LayerSchema>,
     pub(crate) embeddings: Vec<EmbeddingSchema>,
     pub(crate) graphs: Vec<GraphSchema>,
+    /// In the order given, which the schema keeps (§8).
+    pub(crate) modalities: Vec<ModalityEntry>,
 }
 
 /// The [`AtlasSchema`] of a new store (format.md §8), layers, embeddings and graphs
@@ -47,6 +53,7 @@ pub(crate) fn atlas_schema(
         mut layers,
         mut embeddings,
         mut graphs,
+        modalities,
     } = members;
     layers.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
     embeddings.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
@@ -64,7 +71,7 @@ pub(crate) fn atlas_schema(
         layers,
         embeddings,
         graphs,
-        modalities: Vec::new(),
+        modalities,
     }
 }
 
@@ -97,11 +104,7 @@ pub(crate) fn provenance_json(
             "zstd": zstd_safe::version_string(),
         },
         "plan": plan,
-        "source": source.map(|source| json!({
-            "kind": source.kind,
-            "path": source.path,
-            "sha256": source.sha256,
-        })),
+        "source": source.map(source_json),
         "seeds": seeds,
         "device": device,
         "devices": devices,
@@ -111,6 +114,19 @@ pub(crate) fn provenance_json(
             "timings": timings,
         },
     })
+}
+
+/// The `source` object of `provenance.json` (format.md §9).
+fn source_json(source: &ImportSource) -> Value {
+    let mut described = json!({
+        "kind": source.kind,
+        "path": source.path,
+        "sha256": source.sha256,
+    });
+    if let Some(member) = &source.member {
+        described["member"] = json!(member);
+    }
+    described
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ`, whole seconds, UTC. Times before 1970 give the epoch.

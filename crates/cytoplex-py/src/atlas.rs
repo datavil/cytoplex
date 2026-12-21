@@ -2894,7 +2894,8 @@ impl Atlas {
 
     /// A modality, as a read-only, lazy handle (nothing is read).
     ///
-    /// Store format v0 holds no modalities, so for now this always raises.
+    /// An atlas reads one modality, so for now this always raises. In a store with several,
+    /// each is a store of its own: ``scan("<store>/modalities/<name>")``.
     ///
     /// Parameters
     /// ----------

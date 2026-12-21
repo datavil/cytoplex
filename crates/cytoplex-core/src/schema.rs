@@ -117,12 +117,22 @@ pub struct GraphSchema {
     pub nnz: u64,
 }
 
-/// A second feature space measured on the same cells (for example surface proteins),
-/// with its own feature table and layers.
+/// A modality of a store with several (format.md §2.2, §8, from 0.3): its name and how its
+/// cells relate to the root's. Everything else about it is in its own `schema.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModalityEntry {
+    /// Modality name (format.md §2.1); its store is `modalities/<name>/`.
+    pub name: String,
+    /// Whether its cells are exactly the root's, in the same order.
+    pub same_cells: bool,
+}
+
+/// What the `Modality` handle of a plan describes: a second feature space with its own
+/// feature table and layers.
 ///
-/// Provisional: format v0 reserves `modalities` and stores none (format.md §2, §13.2),
-/// so a v0 schema always has an empty list and `schema.json` omits the key. The shape
-/// is fixed by the format version that adds modalities.
+/// Provisional and not part of `schema.json`, which lists a [`ModalityEntry`] per modality:
+/// a plan reads one modality, so no plan has such a handle yet (issue #54).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModalitySchema {
@@ -142,7 +152,8 @@ pub struct ModalitySchema {
 /// Serializes to `schema.json`'s keys in spec order; deserializing rejects unknown keys,
 /// `null` for optional keys and wrong types, so any accepted text writes back exactly
 /// (same formatter). The one exception: an empty `modalities` list is accepted and not
-/// written back, as v0 writers never write the key. Member lists keep their order (writers sort them by name, §8).
+/// written back, as a store without modalities has no such key. Member lists keep their
+/// order (writers sort them by name, except `modalities`, §8).
 ///
 /// # Examples
 /// ```
@@ -182,9 +193,10 @@ pub struct AtlasSchema {
     pub embeddings: Vec<EmbeddingSchema>,
     /// The sparse graphs.
     pub graphs: Vec<GraphSchema>,
-    /// Further modalities; always empty in format v0, and then not written.
+    /// The modalities of a store with several, in the store's order; empty for any other
+    /// store, and then not written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub modalities: Vec<ModalitySchema>,
+    pub modalities: Vec<ModalityEntry>,
 }
 
 impl AtlasSchema {

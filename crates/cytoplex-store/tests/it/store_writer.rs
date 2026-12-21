@@ -373,6 +373,7 @@ fn small_store(target: &Path, overwrite: bool) -> Result<(), cytoplex_error::Cyt
         kind: "h5ad".to_owned(),
         path: "in.h5ad".to_owned(),
         sha256: "00".repeat(32),
+        member: None,
     };
     writer.finish(&table("cell_id", "c", 2), Some(&source))
 }

@@ -378,7 +378,7 @@ def _run_examples(
     return runner.tries, without_examples
 
 
-# Modality cannot be built from a v0 store, so its methods have no runnable example.
+# No atlas has a Modality yet, so its methods have no runnable example.
 NO_EXAMPLE = {"Modality.names", "Modality.schema", "Modality.estimate"}
 
 

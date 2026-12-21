@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use cytoplex_error::CytoplexError;
 
-use crate::atomic_dir::{random_suffix, sync_dir};
+use crate::atomic_dir::{IN_MODALITIES, in_modalities, random_suffix, sync_dir};
 use crate::commit_check::CommitCheck;
 use crate::zarr_arrays::store_io;
 
@@ -125,14 +125,17 @@ impl Drop for AtomicFile {
 
 /// `CP-E123` unless `target` is absent, or it is a file (or a link to one) and
 /// `overwrite` is set. A link is replaced by the new file; the file it points to is
-/// left as it is.
+/// left as it is. Also `CP-E123` in the `modalities/` folder of a store (format.md §2.2).
 fn check_target(target: &Path, overwrite: bool) -> Result<(), CytoplexError> {
-    let Ok(metadata) = target.symlink_metadata() else {
-        return Ok(());
-    };
     let exists = |problem: &str| CytoplexError::OutputExists {
         path: target.display().to_string(),
         problem: problem.to_owned(),
+    };
+    if in_modalities(target) {
+        return Err(exists(IN_MODALITIES));
+    }
+    let Ok(metadata) = target.symlink_metadata() else {
+        return Ok(());
     };
     if target.is_dir() {
         return Err(exists(

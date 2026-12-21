@@ -351,7 +351,7 @@ class StoreInputError(CytoplexError, ValueError):
 
     Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 
-    - ``CP-E102``: A layer, embedding or graph name breaks the naming rules of format.md section 2.1.
+    - ``CP-E102``: A layer, embedding, graph or modality name breaks the naming rules of format.md section 2.1.
     - ``CP-E103``: A member with the same name, compared case-insensitively, is already in the store.
     - ``CP-E104``: A store writer parameter (tile or chunk size, compression level) is out of range.
     - ``CP-E105``: A size is above a limit of the store format (format.md section 4.5).
@@ -366,6 +366,7 @@ class StoreInputError(CytoplexError, ValueError):
     - ``CP-E124``: A store holds a name or value the export format cannot hold (sink_h5ad, task 2.7).
     - ``CP-E125``: A remote store URL or one of its storage options cannot be used to open an object store (task 2.8).
     - ``CP-E128``: The groups of an aggregate step cannot become the cells of the aggregated atlas.
+    - ``CP-E131``: A store with modalities is given where a store with one matrix is needed (format.md section 2.2).
 
     See `CytoplexError` for the parameters and attributes.
 
@@ -601,7 +602,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E102": _Entry(
         class_name="StoreInputError",
         message="invalid {kind} name '{name}': {rule}",
-        hint="use 1 to 64 characters from A-Z a-z 0-9 _ . - that do not start with . or __, do not end with . and are not a Windows device name such as CON",
+        hint="use 1 to 64 characters from A-Z a-z 0-9 _ . - that do not start with . or __, do not end with . and are neither zarr.json nor a Windows device name such as CON",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e102",
         fields=(
             _Field("kind", "str"),
@@ -912,6 +913,17 @@ _REGISTRY: Final[dict[str, _Entry]] = {
             _Field("name", "str"),
             _Field("first", "str"),
             _Field("second", "str"),
+        ),
+    ),
+    "CP-E131": _Entry(
+        class_name="StoreInputError",
+        message="the store at '{store}' keeps its data in modalities ({modalities}), so there is no single matrix to read",
+        hint="give one modality's folder, which is a complete store: cytoplex.scan('{folder}')",
+        docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e131",
+        fields=(
+            _Field("store", "str"),
+            _Field("modalities", "list[str]"),
+            _Field("folder", "str"),
         ),
     ),
     "CP-E201": _Entry(

@@ -90,7 +90,7 @@ def checksums(store: Path, scanned: Path | None = None) -> dict[str, str]:
             continue
         data = path.read_bytes()
         name = path.relative_to(store).as_posix()
-        if name == "provenance.json":
+        if path.name == "provenance.json":
             provenance = json.loads(data)
             del provenance["run"]
             del provenance["cytoplex_version"]

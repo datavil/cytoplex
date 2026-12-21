@@ -1,4 +1,5 @@
-//! Member names: the rules of format.md §2.1 for layers, embeddings and graphs.
+//! Member names: the rules of format.md §2.1 for layers, embeddings, graphs and
+//! modalities.
 //!
 //! Does: check one name's syntax (the rules are `cytoplex_core::member_name_problem`), and
 //! find a member of a group directory whose name equals a given one case-insensitively.
@@ -11,7 +12,7 @@ use cytoplex_error::CytoplexError;
 /// Check a member name against format.md §2.1 (the rules live in cytoplex-core, shared
 /// with the plan).
 ///
-/// `kind` is `layer`, `embedding` or `graph`, used in the error.
+/// `kind` is `layer`, `embedding`, `graph` or `modality`, used in the error.
 ///
 /// # Errors
 /// `CP-E102` naming the rule the name breaks.

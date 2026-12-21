@@ -20,6 +20,8 @@ use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 
 /// Set in the child: the target path to write.
 const TARGET_VARIABLE: &str = "CYTOPLEX_KILL_TEST_TARGET";
+/// Set in the child to write a store with modalities (format.md §2.2): killed in the second.
+const MODALITIES_VARIABLE: &str = "CYTOPLEX_KILL_TEST_MODALITIES";
 const N_GENES: u64 = 50;
 const TILING: Tiling = Tiling {
     cell_block_size: 8,
@@ -71,7 +73,17 @@ fn child_writes_until_killed() {
     };
     let target = PathBuf::from(target);
     let genes = table("gene_id", "g", N_GENES);
-    let mut writer = StoreWriter::create(&target, &genes, &spec(), TILING, false).unwrap();
+    let mut root;
+    let mut writer = if std::env::var_os(MODALITIES_VARIABLE).is_some() {
+        let no_genes = table("gene_id", "g", 0);
+        root = StoreWriter::create(&target, &no_genes, &[], TILING, false).unwrap();
+        let mut first = root.modality("rna", &genes, &spec(), 16).unwrap();
+        first.push(&[block(0)]).unwrap();
+        first.finish(&table("cell_id", "c", 10), None).unwrap();
+        root.modality("protein", &genes, &spec(), 16).unwrap()
+    } else {
+        StoreWriter::create(&target, &genes, &spec(), TILING, false).unwrap()
+    };
     let mut seed = 0_u32;
     loop {
         writer.push(&[block(seed)]).unwrap();
@@ -106,11 +118,25 @@ fn count_files(dir: &Path) -> usize {
 
 #[test]
 fn killing_a_write_midway_leaves_the_target_absent() {
+    kill_midway(false);
+}
+
+#[test]
+fn killing_a_write_between_modalities_leaves_the_target_absent() {
+    kill_midway(true);
+}
+
+/// Kill the child midway, with a modality complete when `modalities`, and write again.
+fn kill_midway(modalities: bool) {
     use std::io::{BufRead, BufReader};
 
     let parent = tempfile::tempdir().unwrap();
     let target = parent.path().join("killed.cpx");
-    let mut child = Command::new(std::env::current_exe().unwrap())
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    if modalities {
+        command.env(MODALITIES_VARIABLE, "1");
+    }
+    let mut child = command
         .args([
             "--exact",
             "store_writer_kill::child_writes_until_killed",
@@ -146,6 +172,8 @@ fn killing_a_write_midway_leaves_the_target_absent() {
     assert!(temporaries[0].starts_with(".killed.cpx.cpx-tmp-"));
     assert!(count_files(&parent.path().join(&temporaries[0])) > 10);
     assert!(!target.exists());
+    let first = parent.path().join(&temporaries[0]).join("modalities/rna");
+    assert_eq!(first.join("zarr.json").is_file(), modalities);
 
     child.kill().unwrap(); // SIGKILL / TerminateProcess
     let status = child.wait().unwrap();

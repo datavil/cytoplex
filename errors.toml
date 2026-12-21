@@ -122,9 +122,9 @@ fields = [
 code = "CP-E102"
 variant = "InvalidMemberName"
 class = "StoreInputError"
-summary = "A layer, embedding or graph name breaks the naming rules of format.md section 2.1."
+summary = "A layer, embedding, graph or modality name breaks the naming rules of format.md section 2.1."
 message = "invalid {kind} name '{name}': {rule}"
-hint = "use 1 to 64 characters from A-Z a-z 0-9 _ . - that do not start with . or __, do not end with . and are not a Windows device name such as CON"
+hint = "use 1 to 64 characters from A-Z a-z 0-9 _ . - that do not start with . or __, do not end with . and are neither zarr.json nor a Windows device name such as CON"
 fields = [
     { name = "kind", type = "str", doc = "The member kind: `layer`, `embedding`, `graph` or `modality`.", example = "layer" },
     { name = "name", type = "str", doc = "The name as given.", example = "log1p/counts" },
@@ -490,6 +490,19 @@ fields = [
     { name = "name", type = "str", doc = "The name both groups would take.", example = "s_1_T" },
     { name = "first", type = "str", doc = "The first group's values, in `by` order.", example = "'s_1', 'T'" },
     { name = "second", type = "str", doc = "The second group's values, in `by` order.", example = "'s', '1_T'" },
+]
+
+[[errors]]
+code = "CP-E131"
+variant = "MultimodalStore"
+class = "StoreInputError"
+summary = "A store with modalities is given where a store with one matrix is needed (format.md section 2.2)."
+message = "the store at '{store}' keeps its data in modalities ({modalities}), so there is no single matrix to read"
+hint = "give one modality's folder, which is a complete store: cytoplex.scan('{folder}')"
+fields = [
+    { name = "store", type = "str", doc = "The store path.", example = "cite.cpx" },
+    { name = "modalities", type = "list[str]", doc = "Its modalities, in the store's order.", example = ["rna", "protein"] },
+    { name = "folder", type = "str", doc = "The folder of the first one.", example = "cite.cpx/modalities/rna" },
 ]
 
 [[errors]]

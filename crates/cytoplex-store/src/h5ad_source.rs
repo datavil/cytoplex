@@ -106,6 +106,7 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
             layers,
             embeddings: Vec::new(),
             graphs: Vec::new(),
+            modalities: Vec::new(),
         },
     ))
 }

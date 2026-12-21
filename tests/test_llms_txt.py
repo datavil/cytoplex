@@ -32,7 +32,7 @@ _LLMS = Path(__file__).resolve().parents[1] / "llms.txt"
 
 # Items with no runnable example, and why (llms.txt says so in their entry).
 NO_EXAMPLE = {
-    # Store format v0 holds no modalities, so no store can build a Modality yet.
+    # No atlas has a modality yet (`scan` reads one at a time).
     "Modality.names",
     "Modality.schema",
     "Modality.estimate",
@@ -95,7 +95,7 @@ def test_every_entry_has_an_example() -> None:
     without = {name for name, entry in _ENTRIES.items() if example(entry) is None}
     assert without == NO_EXAMPLE
     for name in NO_EXAMPLE:
-        assert "No example: store format v0 holds no modalities" in _ENTRIES[name]
+        assert "No example: no atlas has a modality yet" in _ENTRIES[name]
 
 
 def _store(folder: Path) -> Path:

@@ -600,7 +600,7 @@
             }
           }
         },
-        "modalities": {"type": "array", "maxItems": 0, "description": "Format 0.1 stores have no modalities."}
+        "modalities": {"type": "array", "maxItems": 0, "description": "Always empty: a plan scans one modality's store (docs/format.md section 2.2)."}
       }
     },
     "table": {

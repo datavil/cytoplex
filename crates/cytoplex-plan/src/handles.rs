@@ -306,8 +306,9 @@ impl Graph {
 
 /// A modality of a plan: a second feature space on the same cells.
 ///
-/// Minimal: format v0 stores no modalities and `ModalitySchema` is provisional (3.1),
-/// so a v0 plan has none and [`Modality::new`] always fails on one.
+/// Provisional: a plan reads one store without modalities, or one modality of a store with
+/// several (its folder is a store), so no plan has one and [`Modality::new`] always fails.
+/// Issue #54 replaces it.
 #[derive(Clone)]
 pub struct Modality {
     plan: Arc<Plan>,
@@ -318,19 +319,9 @@ impl Modality {
     /// The modality `name` of `plan`.
     ///
     /// # Errors
-    /// `CP-E109` if the plan's schema has no modality named `name` (case-sensitive).
+    /// `CP-E109`, always: no plan has a modality.
     pub fn new(plan: &Arc<Plan>, name: &str) -> Result<Self, CytoplexError> {
-        let modality = plan
-            .schema()
-            .modalities
-            .iter()
-            .find(|modality| modality.name == name)
-            .ok_or_else(|| missing(plan, "modality", name))?
-            .clone();
-        Ok(Self {
-            plan: Arc::clone(plan),
-            modality,
-        })
+        Err(missing(plan, "modality", name))
     }
 
     /// The plan the handle was taken from.

@@ -25,6 +25,7 @@ use cytoplex_error::CytoplexError;
 use zarrs::filesystem::FilesystemStore;
 
 use crate::commit_check::CommitCheck;
+use crate::modalities::MODALITIES;
 use crate::store_version::check_format_version;
 use crate::zarr_arrays::store_io;
 
@@ -32,6 +33,9 @@ use crate::zarr_arrays::store_io;
 const TMP_MARKER: &str = ".cpx-tmp-";
 /// Marker of an old store renamed aside during an overwrite.
 const OLD_MARKER: &str = ".cpx-old-";
+/// Why nothing is written where [`in_modalities`] is true.
+pub(crate) const IN_MODALITIES: &str =
+    "it lies in the modalities of a store, which are only written with the whole store";
 /// Extension of a temporary directory's lock file.
 const LOCK_EXTENSION: &str = ".lock";
 
@@ -209,18 +213,23 @@ impl Drop for AtomicDir {
     }
 }
 
-/// `CP-E118` unless `target` is absent, or it is a cytoplex store and `overwrite` is set.
+/// `CP-E118` unless `target` is absent, or it is a cytoplex store and `overwrite` is set. Also
+/// `CP-E118` for a target in the `modalities/` folder of a store: a store is written whole, so
+/// a modality is never added or replaced in place (format.md §2.2).
 ///
 /// # Errors
 /// `CP-E118`, as every store writer raises it for `target`.
 pub fn check_target(target: &Path, overwrite: bool) -> Result<(), CytoplexError> {
-    if target.symlink_metadata().is_err() {
-        return Ok(());
-    }
     let exists = |problem: &str| CytoplexError::StoreExists {
         path: target.display().to_string(),
         problem: problem.to_owned(),
     };
+    if in_modalities(target) {
+        return Err(exists(IN_MODALITIES));
+    }
+    if target.symlink_metadata().is_err() {
+        return Ok(());
+    }
     let is_store = is_cytoplex_store(target);
     match (overwrite, is_store) {
         (true, true) => Ok(()),
@@ -230,6 +239,25 @@ pub fn check_target(target: &Path, overwrite: bool) -> Result<(), CytoplexError>
         (false, true) => Err(exists("a cytoplex store already exists there")),
         (false, false) => Err(exists("the path already exists")),
     }
+}
+
+/// True if `target` lies in the `modalities/` folder of a cytoplex store. The parent is
+/// resolved first, so neither a relative path nor a symbolic link hides the store.
+pub(crate) fn in_modalities(target: &Path) -> bool {
+    let parent = match target.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    // A missing parent is reported when the temporary directory is created.
+    let Ok(parent) = parent.canonicalize() else {
+        return false;
+    };
+    parent.ancestors().any(|folder| {
+        let named = folder
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(MODALITIES));
+        named && folder.parent().is_some_and(is_cytoplex_store)
+    })
 }
 
 /// True if `path` is a directory with a cytoplex root `zarr.json` of any `format_version`.

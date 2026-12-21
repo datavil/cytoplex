@@ -83,13 +83,13 @@ def _bare_pipeline(store: Path) -> _cytoplex.Atlas:
 
 def _cytoplex_checksums(store: Path) -> dict[str, str]:
     """SHA-256 of every file of ``store`` by relative path (format.md section 10.3):
-    ``provenance.json`` is hashed without ``run`` and ``source.path``, the rest as is."""
+    every ``provenance.json`` (a modality has its own) is hashed without ``run`` and ``source.path``, the rest as is."""
     checksums: dict[str, str] = {}
     for path in sorted(store.rglob("*")):
         if not path.is_file():
             continue
         data = path.read_bytes()
-        if path.relative_to(store).as_posix() == "provenance.json":
+        if path.name == "provenance.json":
             provenance = json.loads(data)
             del provenance["run"]
             if provenance["source"] is not None:

@@ -5,10 +5,7 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{
-    AtlasSchema, Axis, ColumnDtype, ColumnSchema, GeneIds, LayerDtype, LayerSchema, ModalitySchema,
-    TableSchema,
-};
+use cytoplex_core::{AtlasSchema, Axis, GeneIds, LayerDtype};
 use cytoplex_plan::{EDGE_COLUMNS, Embedding, Estimate, Graph, Matrix, Modality, Plan, Table};
 
 fn schema() -> AtlasSchema {
@@ -118,29 +115,6 @@ fn graph() {
             dense_bytes: Some(4 * 4 * 4)
         }
     );
-}
-
-#[test]
-fn modality() {
-    let mut schema = schema();
-    schema.modalities.push(ModalitySchema {
-        name: "adt".to_owned(),
-        n_features: 2,
-        features: TableSchema {
-            columns: vec![ColumnSchema::new("feature_id", ColumnDtype::String)],
-        },
-        layers: vec![LayerSchema {
-            name: "counts".to_owned(),
-            dtype: LayerDtype::Uint32,
-            nnz: 6,
-        }],
-    });
-    let plan = Plan::scan("pbmc.cpx", schema, GeneIds::default());
-    let modality = Modality::new(&plan, "adt").unwrap();
-    assert_eq!(modality.names(), ["counts"]);
-    assert_eq!(modality.schema().n_features, 2);
-    assert_eq!(modality.estimate().n_rows, Some(4));
-    assert_eq!(modality.estimate().n_columns, Some(2));
 }
 
 #[test]

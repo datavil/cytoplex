@@ -1,7 +1,7 @@
 //! Name rules of the store format, shared by the store and the plan.
 //!
-//! Does: say which rule of format.md a name breaks: §2.1 for layers, embeddings and
-//! graphs (Zarr node names), §5.6 for table columns. cytoplex-store turns a broken rule
+//! Does: say which rule of format.md a name breaks: §2.1 for layers, embeddings,
+//! graphs and modalities (Zarr node names), §5.6 for table columns. cytoplex-store turns a broken rule
 //! into `CP-E102` when it reads or writes; cytoplex-plan into `CP-E215` when a step names
 //! a new member or column (task 4.2), so the sink never meets a name it cannot write.
 //! Does not: check uniqueness (case-insensitive for members), which needs the group
@@ -38,6 +38,9 @@ pub fn member_name_problem(name: &str) -> Option<String> {
     }
     if name.ends_with('.') {
         return Some("it ends with '.'".to_owned());
+    }
+    if name.eq_ignore_ascii_case("zarr.json") {
+        return Some("'zarr.json' is the metadata file of the group it would be in".to_owned());
     }
     let stem = name.split('.').next().unwrap_or(name);
     if WINDOWS_DEVICES

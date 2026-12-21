@@ -1590,7 +1590,7 @@ Modality.names() -> list[str]
 
 The names of its layers.
 
-No example: store format v0 holds no modalities, so no store can build one yet.
+No example: no atlas has a modality yet: scan reads one modality at a time.
 
 ### Modality.schema
 
@@ -1598,9 +1598,9 @@ No example: store format v0 holds no modalities, so no store can build one yet.
 Modality.schema() -> ModalitySchema
 ```
 
-The modality's schema (provisional, as format v0 stores none).
+The modality's schema (provisional, as no atlas has one yet).
 
-No example: store format v0 holds no modalities, so no store can build one yet.
+No example: no atlas has a modality yet: scan reads one modality at a time.
 
 ### Modality.estimate
 
@@ -1610,7 +1610,7 @@ Modality.estimate() -> Estimate
 
 What the modality looks like, from metadata alone (no data is read).
 
-No example: store format v0 holds no modalities, so no store can build one yet.
+No example: no atlas has a modality yet: scan reads one modality at a time.
 
 ### Table
 

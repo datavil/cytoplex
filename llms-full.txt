@@ -2976,7 +2976,8 @@ Atlas.modality(name: str, /) -> Modality
 
 A modality, as a read-only, lazy handle (nothing is read).
 
-Store format v0 holds no modalities, so for now this always raises.
+An atlas reads one modality, so for now this always raises. In a store with several,
+each is a store of its own: ``scan("<store>/modalities/<name>")``.
 
 Parameters
 ----------
@@ -4469,9 +4470,9 @@ class Modality
 
 A modality of a plan, a second feature space on the same cells: read-only and lazy.
 
-Taken from ``Atlas.modality(name)``. Provisional and minimal: store format v0 holds
-no modalities, so no store has one yet, and the format version that adds them fixes
-the schema and the terminals. It has no method that changes it or the plan (R2).
+Taken from ``Atlas.modality(name)``. Provisional: ``scan`` reads one modality at a
+time (the folder ``modalities/<name>`` of a store with several is a store), so no
+atlas has one yet. It has no method that changes it or the plan (R2).
 
 Examples
 --------
@@ -4499,7 +4500,7 @@ list of str
 Modality.schema() -> ModalitySchema
 ```
 
-The modality's schema (provisional, as format v0 stores none).
+The modality's schema (provisional, as no atlas has one yet).
 
 Returns
 -------
@@ -6072,7 +6073,7 @@ Data, names, parameters or selections given to a store writer or reader break th
 
 Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 
-- ``CP-E102``: A layer, embedding or graph name breaks the naming rules of format.md section 2.1.
+- ``CP-E102``: A layer, embedding, graph or modality name breaks the naming rules of format.md section 2.1.
 - ``CP-E103``: A member with the same name, compared case-insensitively, is already in the store.
 - ``CP-E104``: A store writer parameter (tile or chunk size, compression level) is out of range.
 - ``CP-E105``: A size is above a limit of the store format (format.md section 4.5).
@@ -6087,6 +6088,7 @@ Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 - ``CP-E124``: A store holds a name or value the export format cannot hold (sink_h5ad, task 2.7).
 - ``CP-E125``: A remote store URL or one of its storage options cannot be used to open an object store (task 2.8).
 - ``CP-E128``: The groups of an aggregate step cannot become the cells of the aggregated atlas.
+- ``CP-E131``: A store with modalities is given where a store with one matrix is needed (format.md section 2.2).
 
 See `CytoplexError` for the parameters and attributes.
 

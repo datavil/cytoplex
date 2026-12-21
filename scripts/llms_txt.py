@@ -42,7 +42,7 @@ NAMESPACES = ("cytoplex", "cytoplex.qc", "cytoplex.dtypes")
 # What an item without an example says instead (`tests/test_llms_txt.py` allows no
 # other item to lack one).
 NO_EXAMPLE = {
-    "Modality": "store format v0 holds no modalities, so no store can build one yet",
+    "Modality": "no atlas has a modality yet: scan reads one modality at a time",
 }
 
 INTRODUCTION = """\

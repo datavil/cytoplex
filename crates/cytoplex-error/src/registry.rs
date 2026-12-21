@@ -17,7 +17,7 @@ pub enum CytoplexError {
         /// The first duplicated IDs, in the order they repeat (at most 5).
         ids: Vec<String>,
     },
-    /// CP-E102: A layer, embedding or graph name breaks the naming rules of format.md section 2.1.
+    /// CP-E102: A layer, embedding, graph or modality name breaks the naming rules of format.md section 2.1.
     #[error("CP-E102: invalid {kind} name '{name}': {rule}")]
     InvalidMemberName {
         /// The member kind: `layer`, `embedding`, `graph` or `modality`.
@@ -300,6 +300,16 @@ pub enum CytoplexError {
         first: String,
         /// The second group's values, in `by` order.
         second: String,
+    },
+    /// CP-E131: A store with modalities is given where a store with one matrix is needed (format.md section 2.2).
+    #[error("CP-E131: the store at '{store}' keeps its data in modalities ({}), so there is no single matrix to read", quoted_list(.modalities))]
+    MultimodalStore {
+        /// The store path.
+        store: String,
+        /// Its modalities, in the store's order.
+        modalities: Vec<String>,
+        /// The folder of the first one.
+        folder: String,
     },
     /// CP-E201: A feature name matches more than one feature.
     #[error("CP-E201: ambiguous name '{name}': it matches {}", quoted_list(.candidates))]
@@ -609,7 +619,7 @@ pub enum CytoplexError {
 
 impl CytoplexError {
     /// Every registered code, in `errors.toml` order.
-    pub const CODES: [&'static str; 62] = [
+    pub const CODES: [&'static str; 63] = [
         "CP-E101",
         "CP-E102",
         "CP-E103",
@@ -640,6 +650,7 @@ impl CytoplexError {
         "CP-E128",
         "CP-E129",
         "CP-E130",
+        "CP-E131",
         "CP-E201",
         "CP-E202",
         "CP-E203",
@@ -707,6 +718,7 @@ impl CytoplexError {
             Self::AggregateGroups { .. } => "CP-E128",
             Self::PseudobulkSamples { .. } => "CP-E129",
             Self::AggregateGroupNames { .. } => "CP-E130",
+            Self::MultimodalStore { .. } => "CP-E131",
             Self::AmbiguousName { .. } => "CP-E201",
             Self::MixedAxes { .. } => "CP-E202",
             Self::RemovedGene { .. } => "CP-E203",
@@ -775,6 +787,7 @@ impl CytoplexError {
             Self::AggregateGroups { .. } => "StoreInputError",
             Self::PseudobulkSamples { .. } => "PlanError",
             Self::AggregateGroupNames { .. } => "DuplicateIdError",
+            Self::MultimodalStore { .. } => "StoreInputError",
             Self::AmbiguousName { .. } => "ResolutionError",
             Self::MixedAxes { .. } => "AxisError",
             Self::RemovedGene { .. } => "RemovedFeatureError",
@@ -903,6 +916,9 @@ impl CytoplexError {
             Self::AggregateGroupNames { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e130"
             }
+            Self::MultimodalStore { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e131"
+            }
             Self::AmbiguousName { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e201"
             }
@@ -1009,7 +1025,7 @@ impl CytoplexError {
                 format!("IDs on the {axis} axis must be unique (exact byte comparison); drop or rename the duplicates before writing, or import with on_duplicate_ids='suffix' to make them unique")
             }
             Self::InvalidMemberName { .. } => {
-                String::from("use 1 to 64 characters from A-Z a-z 0-9 _ . - that do not start with . or __, do not end with . and are not a Windows device name such as CON")
+                String::from("use 1 to 64 characters from A-Z a-z 0-9 _ . - that do not start with . or __, do not end with . and are neither zarr.json nor a Windows device name such as CON")
             }
             Self::MemberExists { .. } => {
                 String::from("choose another name; names are compared case-insensitively because macOS and Windows file systems are")
@@ -1094,6 +1110,9 @@ impl CytoplexError {
             }
             Self::AggregateGroupNames { .. } => {
                 String::from("the groups become cells, and cell IDs are unique: recode one of the columns before aggregate so no two combinations join to one name (with_cells(...) to replace '_' in its values, for example), or group by fewer columns")
+            }
+            Self::MultimodalStore { folder, .. } => {
+                format!("give one modality's folder, which is a complete store: cytoplex.scan('{folder}')")
             }
             Self::AmbiguousName { candidates, .. } => {
                 format!("pass one full name instead, one of {}; where two share a full name, use cell_column(...), gene_expression(..., layer=...) or cell_embedding(...)", quoted_list(candidates))
@@ -1343,6 +1362,11 @@ impl CytoplexError {
                 ("name", FieldValue::Str(name.clone())),
                 ("first", FieldValue::Str(first.clone())),
                 ("second", FieldValue::Str(second.clone())),
+            ],
+            Self::MultimodalStore { store, modalities, folder } => vec![
+                ("store", FieldValue::Str(store.clone())),
+                ("modalities", FieldValue::StrList(modalities.clone())),
+                ("folder", FieldValue::Str(folder.clone())),
             ],
             Self::AmbiguousName { name, candidates } => vec![
                 ("name", FieldValue::Str(name.clone())),
@@ -1649,6 +1673,11 @@ impl CytoplexError {
                 name: "s_1_T".to_owned(),
                 first: "'s_1', 'T'".to_owned(),
                 second: "'s', '1_T'".to_owned(),
+            },
+            Self::MultimodalStore {
+                store: "cite.cpx".to_owned(),
+                modalities: vec!["rna".to_owned(), "protein".to_owned()],
+                folder: "cite.cpx/modalities/rna".to_owned(),
             },
             Self::AmbiguousName {
                 name: "CD3E".to_owned(),

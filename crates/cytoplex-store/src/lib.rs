@@ -16,7 +16,8 @@
 //! or HTTP read through [`RemoteStorage`] by the same [`LayerReader`] (task 2.8), and `schema.json` read as a
 //! [`cytoplex_core::AtlasSchema`] by [`read_atlas_schema`] (task 3.1), the one typed model the
 //! writer also writes it from, and several stores or inputs combined into one by [`concat`]
-//! (task 2.9).
+//! (task 2.9), and stores with several modalities written by [`StoreWriter::modality`] and
+//! opened as a [`MultimodalStore`] (issue #53, §2.2).
 #![forbid(unsafe_code)]
 
 mod aligned_buffer;
@@ -52,6 +53,7 @@ mod import_transpose;
 mod layer_io;
 mod layer_open;
 mod layer_stream;
+mod modalities;
 mod names;
 mod remote_store;
 mod selection;
@@ -90,6 +92,7 @@ pub use import_convert::{ConvertOptions, DEFAULT_IMPORT_BUDGET_BYTES, convert};
 pub use import_ids::OnDuplicateIds;
 pub use layer_io::{read_layer, write_layer};
 pub use layer_open::ValueDtype;
+pub use modalities::{MultimodalStore, StoredModality};
 pub use names::validate_member_name;
 pub use remote_store::RemoteStorage;
 pub use selection::AxisSelection;

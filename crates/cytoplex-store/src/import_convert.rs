@@ -248,6 +248,7 @@ fn write_import(
             .clone()
             .unwrap_or_else(|| source.display().to_string()),
         sha256: sha256_file(hashed)?,
+        member: None,
     };
     writer.finish(&import.cells, Some(&provenance))
 }

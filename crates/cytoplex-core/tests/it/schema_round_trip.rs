@@ -4,7 +4,7 @@
 
 use cytoplex_core::{
     AtlasSchema, Axis, ColumnDtype, ColumnSchema, EmbeddingSchema, FloatDtype, GraphSchema,
-    LayerDtype, LayerSchema, Lineage, ModalitySchema, TableSchema, Tiling,
+    LayerDtype, LayerSchema, Lineage, ModalityEntry, TableSchema, Tiling,
 };
 use proptest::prelude::*;
 
@@ -95,14 +95,7 @@ fn schema() -> impl Strategy<Value = AtlasSchema> {
         0..3,
     );
     let modalities = proptest::collection::vec(
-        (name(), any::<u64>(), table(), layers()).prop_map(
-            |(name, n_features, features, layers)| ModalitySchema {
-                name,
-                n_features,
-                features,
-                layers,
-            },
-        ),
+        (name(), any::<bool>()).prop_map(|(name, same_cells)| ModalityEntry { name, same_cells }),
         0..2,
     );
     (

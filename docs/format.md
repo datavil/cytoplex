@@ -21,6 +21,7 @@ cell blocks it touches.
 | cell, gene | The two named axes (R4). Cells are rows of every layer, genes are columns. |
 | `n_cells`, `n_genes` | Axis lengths, recorded in `schema.json` (§8). |
 | `C`, `G` | `cell_block_size` and `gene_block_size` (§4.1). Same for every layer of a store. |
+| modality | One kind of measurement (RNA, surface proteins, open chromatin) with its own genes and layers, in a store that holds several (§2.2). |
 | cell block `b`, gene block `g` | Consecutive runs of `C` cells and `G` genes (§4.1). |
 | tile `(b, g)` | The submatrix of one layer at cell block `b` and gene block `g`. |
 | tile number `t` | `t = b * n_gene_blocks + g` (cell-block major). |
@@ -74,6 +75,9 @@ are registered by the task that implements the check, not by this spec.
       indptr/                uint64 [n_cells + 1]
       indices/               uint32 [nnz]
       data/                  float32 or float64 [nnz]
+  modalities/                Zarr group, only in a store with modalities (§2.2) optional
+    zarr.json
+    <modality>/              a complete store, laid out as this one            one or more
 ```
 
 - Each Zarr array directory holds its own `zarr.json` and its chunk keys (`c/...`) as
@@ -82,24 +86,58 @@ are registered by the task that implements the check, not by this spec.
   Zarr v3 has no implicit groups, so each has a `zarr.json`.
 - `cells.parquet`, `genes.parquet`, `schema.json` and `provenance.json` are plain
   files. Zarr readers ignore them; they are not Zarr nodes.
-- The name `modalities` is reserved at the root. v0 writers MUST NOT create it.
+- `modalities/` exists exactly when `schema.json` lists modalities (§8). Before 0.3 the name
+  was reserved, and those writers do not create it.
 - Readers MUST ignore entries this section does not name, at the root and inside
   member groups (for example `.DS_Store`). Writers MUST NOT create any.
 
 ### 2.1 Member names
 
-Names of layers, embeddings and graphs are Zarr node names and also appear in
+Names of layers, embeddings, graphs and modalities are Zarr node names and also appear in
 resolved feature names (`log1p:CD3E`, R6). They MUST:
 
 - match `[A-Za-z0-9_.-]+` and be at most 64 bytes,
 - not start with `.` or `__` (Zarr reserves `__`), and not end with `.`,
 - not be a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`,
-  `LPT1`-`LPT9`, in any case, with or without an extension).
+  `LPT1`-`LPT9`, in any case, with or without an extension),
+- not be `zarr.json`, in any case: the group's own metadata file has that name, so no store
+  could ever hold such a member.
 
 Names MUST be unique within their group, compared case-insensitively (macOS and
 Windows file systems are case-insensitive). A layer, an embedding and a graph MAY share a
 name; the feature resolver (3.5) tells them apart by kind
 ([feature_names.md](feature_names.md)). Column names follow §5.6.
+
+### 2.2 Several modalities
+
+A store of one modality, such as plain RNA, has no `modalities/` folder and no `modalities`
+key. A store of several (issue 42, from 0.3) is a folder of such stores and a joint level at
+the root for what belongs to the cells as a whole. No modality is special.
+
+| Part | Where it lives |
+| --- | --- |
+| Layers and the gene table | Only in a modality. Gene IDs are unique within a modality, not across them |
+| Embeddings and graphs of one modality | In that modality, over its own cells |
+| Joint embeddings and graphs | At the root, over the root's cells |
+| Cell columns of one modality (such as `n_genes`) | In that modality's `cells.parquet` |
+| Shared cell columns (such as `donor`) | In the root's `cells.parquet` |
+
+1. A modality `modalities/<modality>/` follows every rule of a store, so any reader of a store
+   can open its folder. Its `format_version` MUST be the root's.
+2. A modality MUST NOT have modalities.
+3. A root with modalities has no genes and no layers: `n_genes` is 0, `genes.parquet` has 0
+   rows and `layers/` is empty.
+4. Modality names follow §2.1.
+5. Modalities may hold different cells. `cell_id` links them: every cell of a modality MUST be
+   in the root's `cells.parquet`. cytoplex writes there the first modality's cells, then the
+   cells each later one adds, unless its input gives an order. The root MAY hold cells that no
+   modality has.
+6. Every modality has the root's `C`. `G` is each modality's own.
+7. The whole tree is written and renamed as one store (§10.1). A modality is never added,
+   changed or replaced in place: a writer MUST refuse a target inside `modalities/`.
+
+Reading what needs one matrix (a scan, `concat`, the `.h5ad` export) from the root of such a
+store is an error (`CP-E131`), never the joint level alone.
 
 ## 3. Root group and `format_version`
 
@@ -124,7 +162,8 @@ The root `zarr.json` is a Zarr v3 group whose attributes carry the version under
 - A directory is a cytoplex store only if the root `zarr.json` exists and has
   `attributes.cytoplex.format_version`. Writers write the root `zarr.json` **last** (§10.2),
   so it doubles as the commit marker.
-- `format_version` lives only here. No other member repeats it.
+- `format_version` lives only here. No other member repeats it, except that each modality has
+  a root `zarr.json` of its own with the same version (§2.2).
 
 ## 4. Tiled sparse layers
 
@@ -137,6 +176,7 @@ shape and the same tiling, so tiles of two layers line up.
   per store in `schema.json` `tiling` (§8). They are writer parameters (plan 2.2).
 - `n_cell_blocks = ceil(n_cells / C)`, `n_gene_blocks = ceil(n_genes / G)`,
   `n_tiles = n_cell_blocks * n_gene_blocks`.
+- The modalities of a store share its `C`; each has its own `G` (§2.2).
 - Cell block `b` holds cells `[b*C, min((b+1)*C, n_cells))`; its row count
   `rows(b)` is `C` except possibly for the last block.
 - Gene block `g` holds genes `[g*G, min((g+1)*G, n_genes))`; its width `width(g)` is
@@ -442,6 +482,9 @@ Embedding `<embedding>` is a Zarr array `embeddings/<embedding>`:
   `null` stands for `NaN`. Written from cytoplex 0.2.1 with no change of `format_version`, an
   exception to §11 decided by the user on Dec 19, 2026: readers of 0.2 use no attribute here
   but `axis`, so they read such a store as before.
+- Readers MUST ignore attributes this section does not name, on an embedding and on a graph
+  (§7), inside `cytoplex` and beside it. A method can so store its own values with its result
+  without a new version.
 - Row `i` of a cells embedding is cell `i`; row `j` of a genes embedding is gene `j`
   (for example PCA loadings, anndata `varm`).
 
@@ -462,6 +505,7 @@ plain (untiled) CSR. v0 has cell graphs only (`axis` is always `"cells"`).
 - A stored entry is an **edge**; its weight MAY be 0 (for example a distance of 0 to a
   duplicate cell). Absence means no edge, read as 0 when densified. This differs from
   layers (§4.6) on purpose; see §13.2.
+- Extra attributes are ignored, as for embeddings (§6).
 - Self loops are allowed. Symmetry is not required.
 - Graphs are untiled because they are read whole (6.7 to 6.9).
 
@@ -533,6 +577,16 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
   not as floating point.
 - `layers`, `embeddings` and `graphs` list every member of the matching group, sorted by
   name (byte order). Array dtypes use Zarr names.
+- `modalities` (from 0.3) comes after `graphs`, only in a store with modalities (§2.2):
+
+  ```json
+  "modalities": [{"name": "rna", "same_cells": true}, {"name": "protein", "same_cells": false}]
+  ```
+
+  It lists every modality, in the order the store was given them. `same_cells` is `true` when
+  the modality has exactly the root's cells in the same order, so blocks can be read side by
+  side without matching IDs. The writer works it out. Everything else about a modality is in
+  its own `schema.json`.
 - Every value here MUST agree with the member it describes (Parquet schema, `zarr.json`
   shapes and dtypes). A reader that finds a mismatch raises a coded storage error.
 - Unknown keys: see §11.
@@ -559,11 +613,15 @@ How the store was made (task 8.5; 4.3 defines the plan JSON). v0 keys:
 | `cytoplex_version` | yes | cytoplex package version that wrote the store |
 | `dependencies` | yes | versions of libraries that affect the bytes or the numbers, name to version string |
 | `plan` | yes | the plan JSON (4.3) whose output the store holds, without its sink step (a cytoplex sink writes it, 5.11; the target path is not recorded, so it does not vary with where the store is written, 8.5), or `null` for a plain import. Stores written before 8.5 recorded the sink step too; readers drop a trailing sink step. A plan with an `aggregate` is recorded whole, from its scan, under the node IDs it was built with; stores written before issue 3 was fixed (cytoplex 0.1.0) recorded only the steps after the aggregate, over a scan of a temporary store deleted since. A plan with a `collect()` is recorded whole too, with a `collect` step (below) |
-| `source` | yes | for an import: input kind, path as given (`"<AnnData>"` for `from_anndata`, whose `.h5ad` file is temporary), and the SHA-256 of the input file (computed while streaming it); otherwise `null` |
+| `source` | yes | for an import: input kind, path as given (`"<AnnData>"` for `from_anndata`, whose `.h5ad` file is temporary), and the SHA-256 of the input file (computed while streaming it); otherwise `null`. Optional last key `member` (from 0.3): the part of the input the store came from, such as `mod/rna` or `Antibody Capture`, left out when it is the whole input |
 | `seeds` | yes | plan node ID to seed, for every seeded node of `plan` (a step with an integer `seed` argument), keyed `n<ID>` in ID order (`{}` if none). The seeds are also in `plan`; this is the summary |
 | `device` | yes | the device the run computed on, as `explain()` names it: `"cpu"`, or the GPU (`"cuda"`, `"metal"`, `"vulkan"`, `"dx12"`) a step was placed on (9.1); the device asked for is the plan's `on` step |
 | `devices` | yes | where the plan ran (9.9), as `explain(format="json")` gives it: `requested` (the device asked for with `on`, `"cpu"` without one) and `found` (the devices found, `"cpu, metal"`), as its `optimized.device`, and `nodes`: plan node ID (keyed `n<ID>`, in ID order) to `{"device", "device_note"}`, as the optimized node it ran in gives them (every node a fused pass came from gets the pass's), for each node of the run, the sink included; a node with no work at run time (an `on` step) has no optimized node and is not listed. `found` depends on the machine and the build, not on the thread count. `null` when `plan` is (an import, a `concat`). After an `aggregate` or a `collect`, `device` and `nodes` cover the last run only: the last of those steps in `plan` and the steps after it. The steps before it ran on their own, and where they ran is not recorded |
 | `run` | yes | `started_at` and `finished_at` (RFC 3339, UTC, whole seconds) and `timings`: plan node ID (keyed `n<ID>`, in ID order) to seconds, for each node that runs its own passes or in-memory step (a cross-cell node such as a median `normalize_total`, `highly_variable_genes`, `scale`, `pca` or `scrublet`; a gene step; `neighbors`, `leiden`/`louvain`, `umap`) and for the sink node, whose time is the output's stream with the per-cell steps fused into it and the writes. After an `aggregate` or a `collect`, only the steps after the last one are timed. `{}` for an import |
+
+In a store with modalities (§2.2) each modality records its own `provenance.json`. The root's
+records how the joint level was made: `plan` and `source` are both `null` when it was only put
+together from modalities.
 
 `run` and `source.path` are the only parts that vary between identical runs; 8.7
 excludes them when comparing stores (§10.3). Unknown keys: see §11.
@@ -676,6 +734,10 @@ marker (§3).
   `genes.parquet` (and `cells.parquet` if buffered), `provenance.json`, then
   `schema.json` with final counts.
 - The root `zarr.json` is written **last**.
+- With modalities (§2.2), each modality is written whole in this order, its own `zarr.json`
+  last, into `modalities/<modality>/` of the same temporary directory. The root's part follows,
+  its `zarr.json` last of all, and then the single rename of §10.1. If any modality fails, there
+  is no store.
 - Writer memory (2.5): per layer, fewer than `C` buffered rows, fewer than `S`
   unwritten entries and `tile_offsets` (8 bytes per tile) between pushes; during a push,
   a copy of the pushed rows and one `indptr` shard. Never a whole layer. `StoreWriter`
@@ -686,15 +748,16 @@ marker (§3).
 The same input, plan and seed, written by the same cytoplex version with the same
 `dependencies` (zstd and Parquet writer versions change bytes), MUST give
 byte-identical files for every member except the `run` object and `source.path` of
-`provenance.json`, on any thread count. This follows from: fixed
+each `provenance.json`, on any thread count. This follows from: fixed
 tile order (§4.3), canonical CSR (§4.6), no all-fill chunks (§4.4), fixed codec
-parameters, JSON keys in the order this spec lists them, member lists sorted by name,
+parameters, JSON keys in the order this spec lists them, member lists in the order of §8,
 and no timestamps outside `run`.
 
 **The checksum rule (8.7).** Two writes are the same store when the SHA-256 of every
 file, keyed by its path relative to the store root, is the same, with one exception:
-`provenance.json` is hashed after parsing it, deleting `run` and `source.path` (when
-`source` is not `null`), and dumping it again (key order kept). Nothing else is left
+every `provenance.json`, the root's and each modality's (§2.2), is hashed after parsing it,
+deleting `run` and `source.path` (when `source` is not `null`), and dumping it again (key order
+kept). Nothing else is left
 out: every data member (layer, embedding and graph chunks and `zarr.json` files,
 `cells.parquet`, `genes.parquet`, `schema.json`, the root `zarr.json`) is compared
 byte for byte, and the two stores must hold the same set of paths. An `.h5ad` written
@@ -725,7 +788,7 @@ thread and at one thread per core, in both sinks (full check and CI).
 | --- | --- | --- | --- |
 | 0.1 | First version (task 2.1) | cytoplex before task 10.4 | every cytoplex 0.1.x |
 | 0.2 | A layer's `indices` are `uint16` when `G <= 65536` (§4.2), a new allowed dtype, so a minor bump. Everything else as 0.1. | cytoplex from task 10.4 (Dec 1, 2026) to 0.3.x | cytoplex from task 10.4 |
-| 0.3 | The optional `from_cells` on gene columns (§8). Everything else as 0.2. | cytoplex after 0.3.x | cytoplex after 0.3.x |
+| 0.3 | The optional `from_cells` on gene columns (§8), stores with several modalities (§2.2), the optional `source.member` (§9), and the rule that extra attributes of embeddings and graphs are ignored (§6, which readers already followed). Everything else as 0.2. | cytoplex after 0.3.x | cytoplex after 0.3.x |
 
 cytoplex reads 0.1, 0.2 and 0.3 and writes 0.3, for every new store. An older store is read
 as it is and never rewritten. `tests/fixtures/stores/format_0_1` holds a store written by the
@@ -775,4 +838,4 @@ Semantic differences are rows in [deviations.md](../deviations.md).
   `distances`.
 - **`n_cells <= 2^32 - 1`.** Set by `u32` graph indices and Polars' default index. Raise
   it in a later version if an atlas needs more.
-- **Dense layers, `varp`, `uns`, modalities.** Not in v0; each needs a minor version.
+- **Dense layers, `varp`, `uns`.** Not in v0; each needs a minor version.

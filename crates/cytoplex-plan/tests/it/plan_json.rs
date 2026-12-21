@@ -961,9 +961,9 @@ fn a_scan_schema_no_store_has_is_refused() {
         (
             edited(&plan, |json| {
                 json["nodes"][0]["step"]["schema"]["modalities"] =
-                    serde_json::json!([{"name": "adt", "n_features": 1}]);
+                    serde_json::json!([{"name": "adt", "same_cells": true}]);
             }),
-            "line 1 column",
+            "its schema lists modalities, but a plan scans one modality",
         ),
     ];
     for (text, expected) in cases {

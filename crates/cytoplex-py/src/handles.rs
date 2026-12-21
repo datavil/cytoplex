@@ -191,10 +191,6 @@ pub fn atlas_schema_dict<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'p
     for graph in &schema.graphs {
         graphs.append(graph_dict(py, graph)?)?;
     }
-    let modalities = PyList::empty(py);
-    for modality in &schema.modalities {
-        modalities.append(modality_dict(py, modality)?)?;
-    }
     let dict = PyDict::new(py);
     dict.set_item("n_cells", output.n_cells())?;
     dict.set_item("n_genes", output.n_genes())?;
@@ -205,7 +201,8 @@ pub fn atlas_schema_dict<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'p
     dict.set_item("layers", layers)?;
     dict.set_item("embeddings", embeddings)?;
     dict.set_item("graphs", graphs)?;
-    dict.set_item("modalities", modalities)?;
+    // A plan reads one modality, so it lists none (the store reader refuses a root).
+    dict.set_item("modalities", PyList::empty(py))?;
     Ok(dict)
 }
 
@@ -1681,9 +1678,9 @@ impl PyGraph {
 
 /// A modality of a plan, a second feature space on the same cells: read-only and lazy.
 ///
-/// Taken from ``Atlas.modality(name)``. Provisional and minimal: store format v0 holds
-/// no modalities, so no store has one yet, and the format version that adds them fixes
-/// the schema and the terminals. It has no method that changes it or the plan (R2).
+/// Taken from ``Atlas.modality(name)``. Provisional: ``scan`` reads one modality at a
+/// time (the folder ``modalities/<name>`` of a store with several is a store), so no
+/// atlas has one yet. It has no method that changes it or the plan (R2).
 ///
 /// Examples
 /// --------
@@ -1717,7 +1714,7 @@ impl PyModality {
         self.handle.names()
     }
 
-    /// The modality's schema (provisional, as format v0 stores none).
+    /// The modality's schema (provisional, as no atlas has one yet).
     ///
     /// Returns
     /// -------

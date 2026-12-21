@@ -84,7 +84,7 @@ class GraphSchema(TypedDict):
     nnz: int
 
 class ModalitySchema(TypedDict):
-    """A modality's schema (provisional: format v0 stores none)."""
+    """A modality's schema (provisional: no atlas has one yet)."""
 
     name: str
     n_features: int

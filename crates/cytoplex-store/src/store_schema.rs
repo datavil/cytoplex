@@ -2,19 +2,21 @@
 //! parts of it a reader needs before it opens a layer.
 //!
 //! Does: parse `schema.json` with serde into an [`AtlasSchema`] (unknown keys and wrong
-//! types are `CP-E122`), check the tiling and that a v0 store has no modalities, and
+//! types are `CP-E122`), check the tiling and the modality list (format.md §2.2), and
 //! derive the [`StoreSchema`] view (tile grid, layers with their value dtype, the
-//! `ordered` flag of every `Enum` column).
+//! `ordered` flag of every `Enum` column). A store with modalities has no matrix of its own:
+//! what reads one refuses it (`CP-E131`), so its joint cells are never taken for the data.
 //! Does not: check that `schema.json` agrees with the members it describes (each reader
 //! checks what it opens: the tile reader the layer arrays, `read_table` the tables).
 
 use std::path::Path;
 
-use cytoplex_core::{AtlasSchema, ColumnDtype, ColumnSchema};
+use cytoplex_core::{AtlasSchema, ColumnDtype, ColumnSchema, member_name_problem};
 use cytoplex_error::CytoplexError;
 use zarrs::filesystem::FilesystemStore;
 
 use crate::layer_open::ValueDtype;
+use crate::modalities::modality_path;
 use crate::store_version::check_format_version;
 use crate::table_axis::TableAxis;
 use crate::tiling::TileGrid;
@@ -49,7 +51,7 @@ pub(crate) struct StoreSchema {
 /// # Errors
 /// - `CP-E110` if the file cannot be read.
 /// - `CP-E122` if it is not JSON, a key is missing, unknown or of the wrong type, or it
-///   lists modalities (format v0 has none).
+///   lists modalities with a bad or repeated name, or genes or layers beside them.
 /// - `CP-E104`/`CP-E105` (from [`TileGrid::new`]) if the tiling is invalid.
 pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
     let store_text = store.display().to_string();
@@ -71,10 +73,10 @@ pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
         };
         corrupt(problem)
     })?;
-    if !schema.modalities.is_empty() {
-        return Err(corrupt(
-            "it lists modalities, which format 0.1 stores do not have".to_owned(),
-        ));
+    if !schema.modalities.is_empty()
+        && let Some(problem) = modalities_problem(&schema)
+    {
+        return Err(corrupt(problem));
     }
     if let Some((_, name)) = schema.marked_cell_column() {
         return Err(corrupt(format!(
@@ -85,26 +87,67 @@ pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
     Ok(schema)
 }
 
+/// What makes the modality list of `schema` one no store has (format.md §2.2). The names
+/// become paths, so they are checked before any is opened.
+fn modalities_problem(schema: &AtlasSchema) -> Option<String> {
+    if schema.n_genes != 0 || !schema.layers.is_empty() {
+        return Some("it lists modalities, so it cannot have genes or layers itself".to_owned());
+    }
+    for (position, entry) in schema.modalities.iter().enumerate() {
+        let name = &entry.name;
+        if let Some(rule) = member_name_problem(name) {
+            return Some(format!("it lists a modality named '{name}': {rule}"));
+        }
+        if schema.modalities[..position]
+            .iter()
+            .any(|earlier| earlier.name.eq_ignore_ascii_case(name))
+        {
+            return Some(format!("it lists the modality '{name}' twice"));
+        }
+    }
+    None
+}
+
+/// `CP-E131` if `schema`, of the store at `store`, has modalities.
+fn check_one_modality(store: &Path, schema: &AtlasSchema) -> Result<(), CytoplexError> {
+    let Some(first) = schema.modalities.first() else {
+        return Ok(());
+    };
+    Err(CytoplexError::MultimodalStore {
+        store: store.display().to_string(),
+        modalities: schema
+            .modalities
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect(),
+        folder: modality_path(store, &first.name).display().to_string(),
+    })
+}
+
 /// Check that `store` is a local cytoplex store of a supported format version, then read
 /// its `schema.json` (what a scan needs; reads no table or matrix).
 ///
 /// # Errors
 /// - `CP-E116`, `CP-E115` if `store` is not a cytoplex store of a supported version.
+/// - `CP-E131` if it has modalities: each is a store to open on its own.
 /// - As [`read_atlas_schema`] otherwise.
 pub fn open_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
     let store_text = store.display().to_string();
     let storage =
         FilesystemStore::new(store).map_err(|error| store_io("open store", &store_text, error))?;
     check_format_version(&storage, &store_text)?;
-    read_atlas_schema(store)
+    let schema = read_atlas_schema(store)?;
+    check_one_modality(store, &schema)?;
+    Ok(schema)
 }
 
 /// Read `schema.json` of the store at `store` and derive the reader's view of it.
 ///
 /// # Errors
-/// As [`read_atlas_schema`].
+/// As [`read_atlas_schema`], and `CP-E131` if the store has modalities.
 pub(crate) fn read_schema(store: &Path) -> Result<StoreSchema, CytoplexError> {
     let schema = read_atlas_schema(store)?;
+    check_one_modality(store, &schema)?;
     let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling)?;
     let layers = schema
         .layers
@@ -182,10 +225,22 @@ mod tests {
     fn bad_schemas_are_e122() {
         for (text, needle) in [
             ("not json", "not valid JSON"),
-            (&VALID.replace("\"n_genes\": 2,", ""), "missing field `n_genes`"),
-            (&VALID.replace("\"uint32\"", "\"int64\""), "unknown variant `int64`"),
-            (&VALID.replace("\"nnz\": 4", "\"nnz\": -1"), "invalid value: integer `-1`"),
-            (&VALID.replace("\"ordered\": true", "\"ordered\": 1"), "invalid type"),
+            (
+                &VALID.replace("\"n_genes\": 2,", ""),
+                "missing field `n_genes`",
+            ),
+            (
+                &VALID.replace("\"uint32\"", "\"int64\""),
+                "unknown variant `int64`",
+            ),
+            (
+                &VALID.replace("\"nnz\": 4", "\"nnz\": -1"),
+                "invalid value: integer `-1`",
+            ),
+            (
+                &VALID.replace("\"ordered\": true", "\"ordered\": 1"),
+                "invalid type",
+            ),
             (
                 &VALID.replace("\"cell_block_size\": 4,", ""),
                 "missing field `cell_block_size`",
@@ -195,12 +250,18 @@ mod tests {
                 "unknown field `extra`",
             ),
             (
-                &VALID.replace("\"ordered\": true", "\"ordered\": true, \"from_cells\": true"),
+                &VALID.replace(
+                    "\"ordered\": true",
+                    "\"ordered\": true, \"from_cells\": true",
+                ),
                 "its cell column 'stage' has from_cells",
             ),
             (
-                &VALID.replace("\"graphs\": []", "\"graphs\": [], \"modalities\": [{\"name\": \"adt\", \"n_features\": 1, \"features\": {\"columns\": []}, \"layers\": []}]"),
-                "lists modalities",
+                &VALID.replace(
+                    "\"graphs\": []",
+                    "\"graphs\": [], \"modalities\": [{\"name\": \"adt\", \"same_cells\": true}]",
+                ),
+                "it lists modalities, so it cannot have genes or layers itself",
             ),
         ] {
             let (_dir, result) = write_schema(text);
