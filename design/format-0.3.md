@@ -22,7 +22,7 @@ work on it.
 | 1 | How do several modalities sit in one store (§4)? | **Equal modalities under `modalities/<name>/`**, each a complete store, with a joint level at the root | Most of the code is reused, no modality is special, and it matches MuData |
 | 2 | May modalities hold different cells (§4.3)? | **Yes.** Each keeps its own cell table; cells are matched by `cell_id` | Quality control drops different cells per modality. Filling the gaps with empty rows would make "not measured" look like zero |
 | 3 | What marks a gene column as computed from the cells (§3)? | **`"from_cells": true`** on the column in `schema.json`, read only by `aggregate()` | Fixes #16 and changes nothing else. Using `lineage` instead would make stored `highly_variable` columns unreadable after a cell filter |
-| 4 | Does every new store become 0.3, plain RNA too (§6)? | **Yes** | Keeps the rule "one release writes one version". The cost: cytoplex 0.2.x cannot read any store the new release writes |
+| 4 | Does every new store become 0.3, plain RNA too (§6)? | **Yes** | Keeps the rule "one release writes one version". The cost: cytoplex 0.3.x and older cannot read any store the new release writes |
 | 5 | Does a 10x file with proteins split by itself on `convert` (§7.2)? | **No, only when asked** with `modalities=` | Existing scripts keep their result. The default can change later without a format change |
 | 6 | What does `Atlas.modality(name)` return (§7.1)? | **An `Atlas`**, not today's placeholder `Modality` handle | Every existing method then works on a modality. `modality()` always raises today, so no working code breaks, though the public `Modality` class goes away |
 | 7 | Do proteins and peaks keep the names `genes` and `gene_id`? | **Yes** | R4 names the two axes. A third name would touch the whole API for a word |
@@ -170,7 +170,7 @@ keeps its modality folder, so its name and joint data survive.
 
 ## 6. Reading and compatibility
 
-| Store | New version | cytoplex 0.1.x and 0.2.x |
+| Store | New version | cytoplex 0.1.x to 0.3.x |
 | --- | --- | --- |
 | 0.1, 0.2 | Read as today, never rewritten | Read as today |
 | 0.3, one modality | Read | Refused with `CP-E115` |
@@ -180,7 +180,8 @@ keeps its modality folder, so its name and joint data survive.
   and the versions that can be read.
 - Plan JSON contains the scanned schema, so older versions also refuse a saved plan that has the
   new keys.
-- The release should be 0.3.0, since its stores cannot be read by 0.2.x.
+- The release should be 0.4.0, since its stores cannot be read by 0.3.x (package 0.3.0 went
+  out on Dec 21, 2026 with store format 0.2).
 - **No release between steps 5 and 6 of §9.** Otherwise two different formats would both be
   called 0.3.
 
@@ -196,12 +197,12 @@ All names are proposals.
 
 ```python
 store = cp.scan("cite.cpx")
-store.modalities                      # ["rna", "protein"]
-rna = store.modality("rna")           # an Atlas: every existing method works
+store.modalities  # ["rna", "protein"]
+rna = store.modality("rna")  # an Atlas: every existing method works
 protein = store.modality("protein")
 
-store.cells.to_polars()               # shared columns
-store.embedding("X_totalVI")          # a joint embedding
+store.cells.to_polars()  # shared columns
+store.embedding("X_totalVI")  # a joint embedding
 ```
 
 - `scan` returns an `Atlas` in every case (R3). On a root with modalities, a step that needs a
@@ -219,11 +220,14 @@ rna = rna.join_cells(shared, on="cell_id")
 
 ```python
 # 10x: name the modalities by feature type
-cp.convert("cite.h5", "cite.cpx",
-           modalities={"rna": "Gene Expression", "protein": "Antibody Capture"})
+cp.convert(
+    "cite.h5",
+    "cite.cpx",
+    modalities={"rna": "Gene Expression", "protein": "Antibody Capture"},
+)
 
-cp.convert("cite.h5", "cite.cpx")     # as today: one matrix
-cp.convert("cite.h5mu", "cite.cpx")   # modalities come from the file
+cp.convert("cite.h5", "cite.cpx")  # as today: one matrix
+cp.convert("cite.h5mu", "cite.cpx")  # modalities come from the file
 ```
 
 A feature type that is in the file but not in `modalities` is an error that lists it, so nothing
@@ -235,7 +239,7 @@ is dropped unseen.
 cp.sink_modalities(
     {"rna": rna.filter(...), "protein": protein.filter(...)},
     "clean.cpx",
-    cells="shared",       # only cells kept in every modality; "all" keeps each one's own
+    cells="shared",  # only cells kept in every modality; "all" keeps each one's own
 )
 ```
 
@@ -251,7 +255,7 @@ joint = (
     .neighbors("X_totalVI")
     .leiden(seed=0)
 )
-joint.sink_zarr("joint.cpx")          # the modalities are copied along
+joint.sink_zarr("joint.cpx")  # the modalities are copied along
 ```
 
 If such a plan filters cells, the first version refuses to write it and points to
