@@ -1724,7 +1724,7 @@ impl CytoplexError {
                 kind: "feature".to_owned(),
                 name: "CD3".to_owned(),
                 expression: "feature('CD3')".to_owned(),
-                problem: "it is not a column of the cell table or a gene ID".to_owned(),
+                problem: "it is not a column of the cell table, a gene ID or a gene symbol".to_owned(),
                 suggestions: vec!["CD3E (gene symbol)".to_owned(), "CD3D (gene symbol)".to_owned(), "CD3G (gene symbol)".to_owned()].into_boxed_slice(),
             },
             Self::NoDefaultLayer {

@@ -209,7 +209,7 @@ fn unknown_feature_names_say_why() {
     let problem = |name: &str| unknown(&feature(name, Some("log1p")).unwrap_err()).3;
     assert_eq!(
         problem("CD3"),
-        "it is not a column of the cell table or a gene ID"
+        "it is not a column of the cell table, a gene ID or a gene symbol"
     );
     assert_eq!(
         problem("pca"),
@@ -238,7 +238,7 @@ fn unknown_feature_names_say_why() {
     assert_eq!(
         error.to_string(),
         "CP-E210: unknown feature 'CD3' in feature('CD3'): it is not a column of the cell \
-         table or a gene ID; did you mean 'CD3E', 'CD4'?"
+         table, a gene ID or a gene symbol; did you mean 'CD3E', 'CD4'?"
     );
 }
 

@@ -629,7 +629,7 @@ fields = [
     { name = "kind", type = "str", doc = "What the name should name: `cell column`, `gene column`, `gene`, `gene symbol`, `cell`, `cell embedding`, `gene embedding`, `embedding component` or `feature`.", example = "feature" },
     { name = "name", type = "str", doc = "The name as written.", example = "CD3" },
     { name = "expression", type = "str", doc = "The expression it was written in, as code.", example = "feature('CD3')" },
-    { name = "problem", type = "str", doc = "Why nothing matches.", example = "it is not a column of the cell table or a gene ID" },
+    { name = "problem", type = "str", doc = "Why nothing matches.", example = "it is not a column of the cell table, a gene ID or a gene symbol" },
     { name = "suggestions", type = "suggestions", doc = "Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a gene ID or a feature name reads `CD3E (gene symbol)`. Empty when none is close.", example = ["CD3E (gene symbol)", "CD3D (gene symbol)", "CD3G (gene symbol)"] },
 ]
 

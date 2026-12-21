@@ -328,7 +328,8 @@ impl Plan {
             &state.source,
         )
         .with_removed_genes(&state.removed_genes)
-        .with_rewritten_layers(&state.rewritten_layers);
+        .with_rewritten_layers(&state.rewritten_layers)
+        .with_chain_layer(state.chain_layer.as_deref());
         if let Some(changed_by) = state.gene_axis_changed_by {
             resolver = resolver.with_gene_axis_changed_by(changed_by);
         }

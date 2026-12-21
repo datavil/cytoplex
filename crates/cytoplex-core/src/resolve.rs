@@ -5,7 +5,10 @@
 //! embedding component, by kind against the schema, with no priority order: a name
 //! that matches two features is `CP-E201` (docs/feature_names.md has the grammar);
 //! write the default layer into every gene and cell read that left it out (so the
-//! stored expression names its layer in full); check every column, gene, layer and
+//! stored expression names its layer in full), and for a gene named without a layer,
+//! when there is no default layer, the layer the latest `normalize_total`, `log1p` or
+//! `scale` wrote; match a short `feature` name that is no cell column or gene ID to the
+//! one gene with that symbol; check every column, gene, layer and
 //! embedding name, and the cell ID of `cell_profile` for being non-empty; set each
 //! column's dtype kind from the schema and check the operations on it again
 //! (`CP-E205`), including ordering, which an unordered categorical column does not
@@ -60,6 +63,9 @@ pub struct Resolver<'a> {
     cell_axis_changed_by: Option<&'a str>,
     rewritten_layers: Option<&'a BTreeMap<String, String>>,
     default_layer: Option<&'a str>,
+    /// The layer a gene read without one uses when there is no default layer: the one the
+    /// latest `normalize_total`, `log1p` or `scale` wrote (`Plan::chain_layer`).
+    chain_layer: Option<&'a str>,
     store: &'a str,
 }
 
@@ -159,8 +165,24 @@ impl<'a> Resolver<'a> {
             cell_axis_changed_by: None,
             rewritten_layers: None,
             default_layer,
+            chain_layer: None,
             store,
         }
+    }
+
+    /// This resolver, reading a gene named without a layer (`gene_expression`, a short
+    /// `feature` name) from `chain_layer` when there is no default layer. The caller
+    /// guarantees it is a layer of the schema.
+    pub fn with_chain_layer(self, chain_layer: Option<&'a str>) -> Self {
+        Self {
+            chain_layer,
+            ..self
+        }
+    }
+
+    /// The layer a gene read without one uses: the default layer, else the chain layer.
+    fn gene_layer(&self) -> Option<&'a str> {
+        self.default_layer.or(self.chain_layer)
     }
 
     /// This resolver, refusing reads of the genes in `removed_genes` (`CP-E203`). The
@@ -430,8 +452,14 @@ impl<'a> Resolver<'a> {
             .find(|embedding| embedding.name == name)
     }
 
-    /// The layer to read: `layer` if given (checked), else the default layer.
-    fn layer(&self, layer: Option<&str>, expression: &str) -> Result<String, CytoplexError> {
+    /// The layer to read: `layer` if given (checked), else `fallback` (the default layer,
+    /// or for a gene read [`Self::gene_layer`]).
+    fn layer_or(
+        &self,
+        layer: Option<&str>,
+        fallback: Option<&str>,
+        expression: &str,
+    ) -> Result<String, CytoplexError> {
         match layer {
             Some(layer) if self.has_layer(layer) => Ok(layer.to_owned()),
             Some(layer) => Err(CytoplexError::MissingMember {
@@ -444,15 +472,18 @@ impl<'a> Resolver<'a> {
                 )
                 .into(),
             }),
-            None => {
-                self.default_layer
-                    .map(str::to_owned)
-                    .ok_or_else(|| CytoplexError::NoDefaultLayer {
-                        expression: expression.to_owned(),
-                        layers: self.layer_names(),
-                    })
-            }
+            None => fallback
+                .map(str::to_owned)
+                .ok_or_else(|| CytoplexError::NoDefaultLayer {
+                    expression: expression.to_owned(),
+                    layers: self.layer_names(),
+                }),
         }
+    }
+
+    /// The layer to read: `layer` if given (checked), else the default layer.
+    fn layer(&self, layer: Option<&str>, expression: &str) -> Result<String, CytoplexError> {
+        self.layer_or(layer, self.default_layer, expression)
     }
 
     /// The resolved leaf reading `source` on axis `A`.
@@ -510,7 +541,7 @@ impl<'a> Resolver<'a> {
                     ));
                 }
                 self.check_not_removed(gene_id)?;
-                let layer = self.layer(layer.as_deref(), &code())?;
+                let layer = self.layer_or(layer.as_deref(), self.gene_layer(), &code())?;
                 (
                     Source::Expression {
                         layer: Some(layer),
@@ -522,7 +553,7 @@ impl<'a> Resolver<'a> {
             Source::GeneSymbol { layer, symbol } => {
                 let gene_id = self.gene_by_symbol(symbol, &unknown)?;
                 self.check_not_removed(&gene_id)?;
-                let layer = self.layer(layer.as_deref(), &code())?;
+                let layer = self.layer_or(layer.as_deref(), self.gene_layer(), &code())?;
                 (
                     Source::Expression {
                         layer: Some(layer),
@@ -686,18 +717,26 @@ impl<'a> Resolver<'a> {
         match name {
             FeatureName::Short { name } => {
                 self.push_column(&mut candidates, name);
-                if self.gene_ids.contains(name) {
-                    match self.default_layer {
+                // A gene ID, else, when nothing else has the name, a gene symbol.
+                let gene_id = if self.gene_ids.contains(name) {
+                    Some(name.clone())
+                } else if candidates.is_empty() {
+                    self.gene_of_symbol(name)?
+                } else {
+                    None
+                };
+                if let Some(gene_id) = gene_id {
+                    match self.gene_layer() {
                         Some(layer) => candidates.push(Candidate::Gene {
                             layer: layer.to_owned(),
-                            gene_id: name.clone(),
+                            gene_id,
                         }),
                         None => {
                             needs_default_layer = true;
                             candidates.extend(self.schema.layers.iter().map(|layer| {
                                 Candidate::Gene {
                                     layer: layer.name.clone(),
-                                    gene_id: name.clone(),
+                                    gene_id: gene_id.clone(),
                                 }
                             }));
                         }
@@ -755,6 +794,28 @@ impl<'a> Resolver<'a> {
             _ => Err(CytoplexError::AmbiguousName {
                 name: name.to_string(),
                 candidates: Self::candidate_names(&candidates),
+            }),
+        }
+    }
+
+    /// The gene a short `feature` name names by symbol: `None` when no gene kept has it or
+    /// the store has no usable `symbol` column, `CP-E204` listing the IDs when several do.
+    fn gene_of_symbol(&self, symbol: &str) -> Result<Option<String>, CytoplexError> {
+        if !self.gene_ids.has_symbols() {
+            return Ok(None);
+        }
+        let kept: Vec<&str> = (self.gene_ids.with_symbol(symbol).into_iter())
+            .filter(|gene_id| {
+                self.removed_genes
+                    .is_none_or(|removed| removed.removed_by(gene_id).is_none())
+            })
+            .collect();
+        match kept.as_slice() {
+            [] => Ok(None),
+            [gene_id] => Ok(Some((*gene_id).to_owned())),
+            gene_ids => Err(CytoplexError::AmbiguousSymbol {
+                symbol: symbol.to_owned(),
+                gene_ids: gene_ids.iter().map(|&id| id.to_owned()).collect(),
             }),
         }
     }
@@ -901,7 +962,7 @@ impl<'a> Resolver<'a> {
                 if self.cell_embedding(name).is_some() {
                     format!("'{name}' is an embedding; name one component, such as '{name}:0'")
                 } else {
-                    "it is not a column of the cell table or a gene ID".to_owned()
+                    "it is not a column of the cell table, a gene ID or a gene symbol".to_owned()
                 }
             }
             FeatureName::Full { prefix, name } => {

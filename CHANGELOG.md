@@ -30,6 +30,12 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Changed
 
+- A short `feature` name, as `select()` and `pull()` take it, also matches a gene symbol
+  when it is no cell column or gene ID and exactly one gene has the symbol, so
+  `atlas.select("leiden", "X_umap:0", "X_umap:1", "CST3")` works. A gene read without a
+  layer (`feature`, `gene_expression`) uses the default layer, or without one the layer the
+  latest `normalize_total`, `log1p` or `scale` wrote, as `pca()` does; until now it was
+  `CP-E211`. Each is fixed when the plan is built and shown by `explain()`.
 - A sink refuses, with `CP-E118` (`CP-E123` for `.h5ad`), to replace a store that holds the store
   its plan reads, and nothing is written into a store's `modalities/` folder. A layer, embedding or graph named
   `zarr.json` is refused by name (`CP-E102`); before, writing the store failed at the end.

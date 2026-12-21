@@ -125,8 +125,8 @@ def test_resolved_kinds_come_from_the_schema(atlas: _cytoplex.Atlas) -> None:
             cytoplex.feature("CD3"),
             "CP-E210",
             (
-                "unknown feature 'CD3' in feature('CD3'): it is not a column of the cell table "
-                "or a gene ID"
+                "unknown feature 'CD3' in feature('CD3'): it is not a column of the cell table, "
+                "a gene ID or a gene symbol"
             ),
         ),
         (
@@ -203,3 +203,35 @@ def test_resolve_names_the_wrong_type_with_its_article(atlas: _cytoplex.Atlas) -
     with pytest.raises(cytoplex.ExpressionError) as raised:
         atlas.resolve(5)  # type: ignore[call-overload]  # pyright: ignore[reportCallIssue, reportArgumentType]
     assert "got an int: 5" in _code(raised, "CP-E205")
+
+
+def test_select_takes_symbols_and_reads_the_latest_layer(tmp_path: Path) -> None:
+    """``select("leiden", "CST3")`` as in scanpy: a short name that is no column or gene ID
+    is a gene symbol, read from the layer the latest step wrote."""
+    source = tmp_path / "mtx"
+    source.mkdir()
+    (source / "matrix.mtx").write_text(
+        "%%MatrixMarket matrix coordinate integer general\n3 2 4\n"
+        "1 1 4\n2 1 1\n3 1 2\n2 2 9\n"
+    )
+    (source / "barcodes.tsv").write_text("A-1\nB-1\n")
+    (source / "features.tsv").write_text(
+        "ENSG01\tCST3\tGene Expression\nENSG02\tTBCE\tGene Expression\n"
+        "ENSG03\tTBCE\tGene Expression\n"
+    )
+    store = tmp_path / "pbmc.cpx"
+    cytoplex.convert(source, store, layer="counts")
+    atlas = cytoplex.scan(store).normalize_total(10.0, layer="counts").log1p()
+    frame = atlas.select("CST3")
+    assert frame.columns == ["cell_id", "CST3"]
+    expected = np.log1p(np.array([4 / 7 * 10, 0.0], dtype=np.float32))
+    assert np.allclose(frame["CST3"].to_numpy(), expected, rtol=1e-6)
+    resolved = atlas.resolve(cytoplex.feature("CST3"))
+    assert repr(resolved) == "gene_expression('ENSG01', layer='log1p')"
+    with pytest.raises(cytoplex.ResolutionError) as raised:
+        atlas.resolve(cytoplex.feature("TBCE"))
+    assert "ENSG02" in _code(raised, "CP-E204")
+    # Without a step that wrote a layer, a gene still needs one.
+    with pytest.raises(cytoplex.ResolutionError) as raised:
+        cytoplex.scan(store).select("CST3")
+    _code(raised, "CP-E211")

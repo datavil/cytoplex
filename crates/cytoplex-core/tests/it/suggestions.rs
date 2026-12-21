@@ -85,7 +85,7 @@ fn a_short_name_gets_columns_gene_ids_and_labelled_symbols() {
     assert_eq!(
         error.to_string(),
         "CP-E210: unknown feature 'CD3' in feature('CD3'): it is not a column of the \
-         cell table or a gene ID; did you mean 'CD3E (gene symbol)', 'CD3D (gene symbol)', \
+         cell table, a gene ID or a gene symbol; did you mean 'CD3E (gene symbol)', 'CD3D (gene symbol)', \
          'CD3G (gene symbol)'?"
     );
     assert!(error.hint().contains("by='symbol'"), "{}", error.hint());

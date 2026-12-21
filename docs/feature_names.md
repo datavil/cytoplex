@@ -42,10 +42,17 @@ those that exist:
 A short name has no `:`. It matches:
 
 - the cell table column of that name, and
-- the gene of that ID, read from the plan's default layer.
+- the gene of that ID, read from the gene layer (below);
+- only when it matches neither: the gene with that symbol (§3.1), read from the gene
+  layer. A symbol that two or more kept genes share is `CP-E204`, listing their IDs.
 
-A short name never names an embedding (it needs a component). A `feature(...)` name
-is never a gene symbol: full names hold gene IDs.
+The gene layer is the plan's default layer, or without one the layer the latest
+`normalize_total`, `log1p` or `scale` wrote (as `pca()` reads, task 7.10), so after
+`log1p()` a gene is read log-normalized, as scanpy reads `X`. With neither, a gene name
+is `CP-E211`.
+
+A short name never names an embedding (it needs a component). Full names hold gene IDs,
+never symbols: the resolved expression is `<layer>:<gene_id>`, which `explain()` shows.
 
 ## 3.1 Gene symbols
 
@@ -72,12 +79,12 @@ There is no priority order.
 | exactly one | that feature |
 | none | `CP-E210`, saying why for each form that could apply |
 | two or more | `CP-E201`, listing every full name it matches |
-| a gene, no default layer, and no column | `CP-E211`, listing the layers |
+| a gene, no gene layer, and no column | `CP-E211`, listing the layers |
 
 Where two matches have the same full name (a layer `meta` with a gene `cluster`, and a
 column `cluster`), `CP-E201` adds the kind to each (`meta:cluster (cell column)`,
 `meta:cluster (gene)`); name the one you mean with its constructor instead. A short
-gene name with no default layer that also names a column is `CP-E201` and lists the
+gene name with no gene layer that also names a column is `CP-E201` and lists the
 gene in every layer.
 
 ## 5. The other constructors
@@ -95,7 +102,8 @@ The resolver checks the names given to every constructor too:
   other categories, is `CP-E205` when the plan runs. `==` and `!=` compare labels,
   whatever the categories.
 - `gene_expression`: the gene ID must exist (`CP-E210`); a named layer must exist
-  (`CP-E109`); without one the default layer is written in, or `CP-E211`.
+  (`CP-E109`); without one the gene layer (§3) is written in, or `CP-E211`. The same
+  for `by="symbol"`.
 - `cell_profile`: the cell ID must not be empty (`CP-E210`); the layer as above. The
   plan holds no cell IDs, so whether the cell exists is checked when the plan runs.
 - `cell_embedding` / `gene_embedding`: the embedding must exist (`CP-E109`), be of the

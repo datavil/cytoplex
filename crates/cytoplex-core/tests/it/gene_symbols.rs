@@ -188,3 +188,65 @@ fn symbols_are_held_per_gene_in_table_order() {
     assert_eq!(long.with_symbol("X"), ["A"]);
     assert!(!GeneIds::new(["A".to_owned()]).has_symbols());
 }
+
+/// `feature(name)` resolved with `default_layer` and `chain_layer`, as text.
+fn feature(
+    name: &str,
+    default_layer: Option<&str>,
+    chain_layer: Option<&str>,
+) -> Result<String, CytoplexError> {
+    let schema = schema(Some(ENUM));
+    let genes = genes();
+    Resolver::new(&schema, &genes, default_layer, "pbmc.cpx")
+        .with_chain_layer(chain_layer)
+        .resolve(&CellExpr::feature(name).unwrap())
+        .map(|resolved| resolved.to_string())
+}
+
+#[test]
+fn a_short_feature_name_matches_a_unique_symbol() {
+    let resolved = feature("OTHER", Some("log1p"), None).unwrap();
+    assert_eq!(resolved, "gene_expression('CD3E', layer='log1p')");
+    // A gene ID comes before a symbol: `CD3E` is the gene of that ID, not ENSG02.
+    let resolved = feature("CD3E", Some("log1p"), None).unwrap();
+    assert_eq!(resolved, "gene_expression('CD3E', layer='log1p')");
+    // A repeated symbol lists its genes rather than choose one.
+    let error = feature("TBCE", Some("log1p"), None).unwrap_err();
+    assert_eq!(error.code(), "CP-E204");
+    assert!(error.to_string().contains("ENSG01") && error.to_string().contains("ENSG03"));
+}
+
+#[test]
+fn a_symbol_does_not_shadow_a_cell_column() {
+    let mut schema = schema(Some(ENUM));
+    let column = serde_json::from_str(r#"{"name": "OTHER", "dtype": "Float32"}"#).unwrap();
+    schema.cells.columns.push(column);
+    let genes = genes();
+    let resolved = Resolver::new(&schema, &genes, Some("log1p"), "pbmc.cpx")
+        .resolve(&CellExpr::feature("OTHER").unwrap())
+        .unwrap();
+    assert_eq!(resolved.to_string(), "cell_column('OTHER')");
+}
+
+#[test]
+fn a_gene_read_without_a_default_layer_uses_the_chain_layer() {
+    for name in ["OTHER", "CD3E"] {
+        let resolved = feature(name, None, Some("log1p")).unwrap();
+        assert_eq!(resolved, "gene_expression('CD3E', layer='log1p')");
+    }
+    // The default layer, set by the user, comes first.
+    let resolved = feature("OTHER", Some("counts"), Some("log1p")).unwrap();
+    assert_eq!(resolved, "gene_expression('CD3E', layer='counts')");
+    let schema = schema(Some(ENUM));
+    let genes = genes();
+    let resolved = Resolver::new(&schema, &genes, None, "pbmc.cpx")
+        .with_chain_layer(Some("log1p"))
+        .resolve(&by_symbol("CD3E"))
+        .unwrap();
+    assert_eq!(
+        resolved.to_string(),
+        "gene_expression('ENSG02', layer='log1p')"
+    );
+    // With neither, the user names the layer.
+    assert_eq!(feature("OTHER", None, None).unwrap_err().code(), "CP-E211");
+}

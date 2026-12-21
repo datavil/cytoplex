@@ -534,7 +534,7 @@ A name does not match any column, gene, cell, embedding component or feature of 
     - `kind` (str): What the name should name: `cell column`, `gene column`, `gene`, `gene symbol`, `cell`, `cell embedding`, `gene embedding`, `embedding component` or `feature`. Example: `feature`.
     - `name` (str): The name as written. Example: `CD3`.
     - `expression` (str): The expression it was written in, as code. Example: `feature('CD3')`.
-    - `problem` (str): Why nothing matches. Example: `it is not a column of the cell table or a gene ID`.
+    - `problem` (str): Why nothing matches. Example: `it is not a column of the cell table, a gene ID or a gene symbol`.
     - `suggestions` (suggestions): Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a gene ID or a feature name reads `CD3E (gene symbol)`. Empty when none is close. Example: `'CD3E (gene symbol)', 'CD3D (gene symbol)', 'CD3G (gene symbol)'`.
 
 ## CP-E211

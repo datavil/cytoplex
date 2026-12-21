@@ -347,7 +347,10 @@ def test_metadata_is_the_provenance(store: Path) -> None:
 def test_errors_are_coded(store: Path) -> None:
     atlas = cytoplex.scan(store).with_default_layer("counts")
     with pytest.raises(ResolutionError, match=r"CP-E210.*'CD3E \(gene symbol\)'"):
-        atlas.pull("CD3E")
+        atlas.pull("CD3")
+    # A unique symbol is a gene (docs/feature_names.md section 3).
+    by_symbol = cytoplex.gene_expression("CD3E", by="symbol")
+    assert atlas.pull("CD3E").to_list() == atlas.pull(by_symbol).to_list()
     with pytest.raises(ResolutionError, match="CP-E211"):
         cytoplex.scan(store).pull("ENSG01")
     with pytest.raises(ResolutionError, match="CP-E210"):
