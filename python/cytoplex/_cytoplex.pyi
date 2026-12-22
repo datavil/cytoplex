@@ -61,6 +61,7 @@ __all__ = [
     "from_json",
     "handoff_example",
     "is_outlier",
+    "pack",
     "percent_counts_in",
     "percent_counts_in_top_features",
     "percent_dropout",
@@ -70,6 +71,7 @@ __all__ = [
     "sink_h5ad",
     "total_counts",
     "total_counts_in",
+    "unpack",
     "validate_plan",
 ]
 
@@ -4974,6 +4976,17 @@ def is_outlier(
     is_outlier(percent_counts_in(feature_column('symbol').str.starts_with('MT-')), 3.0, side='higher', constant=1.4826)
     """
 
+def pack(
+    source: builtins.str | os.PathLike[builtins.str],
+    target: builtins.str | os.PathLike[builtins.str],
+    /,
+    *,
+    overwrite: builtins.bool,
+) -> None:
+    r"""
+    Write the store folder `source` as the one file `target`.
+    """
+
 def percent_counts_in(
     features: _FeatureExprBoolean | _ColExprBoolean,
     /,
@@ -5314,6 +5327,17 @@ def total_counts_in(
     --------
     >>> total_counts_in(feature_column("symbol").str.starts_with("MT-"))
     total_counts_in(feature_column('symbol').str.starts_with('MT-'))
+    """
+
+def unpack(
+    source: builtins.str | os.PathLike[builtins.str],
+    target: builtins.str | os.PathLike[builtins.str],
+    /,
+    *,
+    overwrite: builtins.bool,
+) -> None:
+    r"""
+    Write the one-file store `source` as the folder `target`.
     """
 
 def validate_plan(text: builtins.str, /) -> list[PlanDiagnostic]:

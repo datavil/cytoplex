@@ -32,6 +32,9 @@ use crate::zarr_arrays::store_io;
 use crate::zip_index::{LOCAL_SIGNATURE, ReadAt, ZipEntry, ZipIndex, ZipProblem};
 use crate::zip_writer::{EntryStream, ZipWriter};
 
+/// Bytes [`StoreStorage::copy`] holds at a time.
+const COPY_BYTES: u64 = 1 << 20;
+
 /// Where a store path leads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StorePlace {
@@ -311,6 +314,43 @@ impl StoreStorage {
         }
     }
 
+    /// The names of all files of a one-file store opened for reading, in byte order; none for
+    /// any other.
+    pub(crate) fn names(&self) -> Vec<&str> {
+        match &self.backing {
+            Backing::File(zip) => zip.index.names(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Copy the file `name` of a one-file store opened for reading to `out` piece by piece,
+    /// checked against its checksum at the end.
+    pub(crate) fn copy(&self, name: &str, out: &mut impl Write) -> std::io::Result<()> {
+        let Backing::File(zip) = &self.backing else {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        };
+        let entry = zip.index.entry(name).ok_or(std::io::ErrorKind::NotFound)?;
+        let mut at = zip
+            .index
+            .data_start(&zip.file, name, entry)
+            .map_err(std::io::Error::other)?;
+        let end = at + entry.size;
+        let mut piece = vec![0; entry.size.min(COPY_BYTES) as usize];
+        let mut crc = crc32fast::Hasher::new();
+        while at < end {
+            let piece = &mut piece[..(end - at).min(COPY_BYTES) as usize];
+            read_exact_at(&zip.file, piece, at)?;
+            crc.update(piece);
+            out.write_all(piece)?;
+            at += piece.len() as u64;
+        }
+        if crc.finalize() == entry.crc {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(wrong_crc(name)))
+        }
+    }
+
     /// The bytes of the plain file `name`; why it cannot be read otherwise.
     pub(crate) fn read(&self, name: &str) -> Result<Vec<u8>, String> {
         if let Backing::Folder(_, folder) = &self.backing {
@@ -436,9 +476,11 @@ pub(crate) fn check_crc(name: &str, entry: &ZipEntry, bytes: &[u8]) -> Result<()
     if crc32fast::hash(bytes) == entry.crc {
         return Ok(());
     }
-    Err(StorageError::Other(format!(
-        "the zip is damaged: the bytes of its entry '{name}' do not have the checksum it gives"
-    )))
+    Err(StorageError::Other(wrong_crc(name)))
+}
+
+fn wrong_crc(name: &str) -> String {
+    format!("the zip is damaged: the bytes of its entry '{name}' do not have the checksum it gives")
 }
 
 /// The position and length of `range` in an entry of `size` bytes that starts at `start`.

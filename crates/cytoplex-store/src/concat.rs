@@ -261,7 +261,7 @@ fn source_name(source: &Path) -> String {
 }
 
 /// `CP-E118` if `target` is one of the sources, lies inside one or holds one.
-fn check_target(sources: &[PathBuf], target: &Path) -> Result<(), CytoplexError> {
+pub(crate) fn check_target(sources: &[PathBuf], target: &Path) -> Result<(), CytoplexError> {
     let parent = match target.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),

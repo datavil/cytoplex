@@ -231,3 +231,49 @@ def test_a_store_replaced_while_it_is_read(small: Path, tmp_path: Path) -> None:
         atlas.with_default_layer("counts").cells.to_polars()
         atlas.pull("counts:g1")
     assert cp.scan(store).pull("x:g1").to_list() == [5, 0, 0]
+
+
+def test_pack_and_unpack_keep_every_byte(small: Path, tmp_path: Path) -> None:
+    folder, file, back = (tmp_path / name for name in ("a.cpx", "b.cpx", "c.cpx"))
+    cp.convert(small, folder, layout="folder")
+    cp.pack(folder, file)
+    cp.unpack(file, back)
+    assert _files(folder) == _files(file) == _files(back)
+    raw = {path.relative_to(folder): path for path in folder.rglob("*")}
+    for name, path in raw.items():
+        assert path.is_dir() or (back / name).read_bytes() == path.read_bytes()
+    # What Python's zipfile unpacks is the folder too.
+    with zipfile.ZipFile(file) as archive:
+        archive.extractall(tmp_path / "d.cpx")
+    assert cp.scan(tmp_path / "d.cpx").pull("counts:g1").to_list() == [5, 0, 0]
+
+    for again in (lambda: cp.pack(folder, file), lambda: cp.unpack(file, back)):
+        with pytest.raises(cp.StoreInputError, match="CP-E118"):
+            again()
+    cp.pack(folder, file, overwrite=True)
+    cp.unpack(file, back, overwrite=True)
+    with pytest.raises(cp.StoreInputError, match="CP-E104"):
+        cp.pack(file, tmp_path / "e.cpx")
+
+
+def test_what_the_scan_error_advises_works(small: Path, tmp_path: Path) -> None:
+    """A zip made with a common tool: compressed, or the store in one more folder."""
+    folder = tmp_path / "store.cpx"
+    cp.convert(small, folder, layout="folder")
+    names = [path for path in folder.rglob("*") if path.is_file()]
+    for number, (method, root) in enumerate(
+        [(zipfile.ZIP_DEFLATED, folder), (zipfile.ZIP_STORED, tmp_path)]
+    ):
+        zipped = tmp_path / f"zipped-{number}.cpx"
+        with zipfile.ZipFile(zipped, "w", method) as archive:
+            for path in names:
+                archive.write(path, path.relative_to(root).as_posix())
+        with pytest.raises(cp.CytoplexError, match=r"CP-E116(?s:.*)cytoplex\.pack"):
+            cp.scan(zipped)
+        unzipped = tmp_path / f"unzipped-{number}"
+        with zipfile.ZipFile(zipped) as archive:
+            archive.extractall(unzipped)
+        top = unzipped if root == folder else unzipped / "store.cpx"
+        packed = tmp_path / f"packed-{number}.cpx"
+        cp.pack(top, packed)
+        assert cp.scan(packed).pull("counts:g1").to_list() == [5, 0, 0]

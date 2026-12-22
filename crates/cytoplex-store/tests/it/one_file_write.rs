@@ -37,7 +37,7 @@ fn masked(name: &str, bytes: Vec<u8>) -> Vec<u8> {
 }
 
 /// The entries of the one-file store `file` in the order of its list, masked.
-fn listed(file: &Path) -> Vec<Found> {
+pub fn listed(file: &Path) -> Vec<Found> {
     let mut found = unzip(&std::fs::read(file).unwrap());
     for entry in &mut found {
         entry.bytes = masked(&entry.name, std::mem::take(&mut entry.bytes));
@@ -56,7 +56,7 @@ fn in_file_order(file: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 /// `file` holds the files of `folder`, listed as format.md §14 says.
-fn assert_holds(file: &Path, folder: &Path) {
+pub fn assert_holds(file: &Path, folder: &Path) {
     let mut expected: Vec<Entry> = folder_entries(folder);
     expected.sort_by_key(|entry| !entry.name.ends_with(".json"));
     let expected: Vec<_> = expected
@@ -75,7 +75,7 @@ fn assert_holds(file: &Path, folder: &Path) {
 }
 
 /// What lies in `folder`.
-fn names(folder: &Path) -> Vec<String> {
+pub fn names(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(folder)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -84,7 +84,7 @@ fn names(folder: &Path) -> Vec<String> {
     names
 }
 
-fn on_threads<R: Send>(threads: usize, run: impl FnOnce() -> R + Send) -> R {
+pub fn on_threads<R: Send>(threads: usize, run: impl FnOnce() -> R + Send) -> R {
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()

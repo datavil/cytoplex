@@ -212,6 +212,13 @@ impl ZipIndex {
         self.entries.contains_key(&format!("{folder}/schema.json"))
     }
 
+    /// The names of all entries, in byte order.
+    pub(crate) fn names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self.entries.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        names
+    }
+
     /// The entry `name`.
     pub(crate) fn entry(&self, name: &str) -> Option<&ZipEntry> {
         self.entries.get(name)

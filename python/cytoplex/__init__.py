@@ -4,7 +4,8 @@ The top level holds what task 7.1 lists (``scan``, ``convert``, ``from_json``, t
 expression constructors and the exception classes), ``concat`` (2.9) and the plan
 JSON checks of task 8.4 (``validate_plan``, ``plan_json_schema``), the short aliases
 ``cell_col`` and ``feature_col`` of ``cell_column`` and ``feature_column`` (7.11),
-``from_anndata``, ``convert`` for an ``AnnData`` in memory (issue 24), and
+``from_anndata``, ``convert`` for an ``AnnData`` in memory (issue 24), ``pack`` and
+``unpack``, which turn a store folder into one file and back (issue 75), and
 ``Atlas``, the type ``scan`` returns, for annotations and ``isinstance``: it cannot be
 constructed directly (issue 20). Everything else lives in a namespace:
 ``cytoplex.qc`` (QC metric expressions), ``cytoplex.errors`` (the exception classes again),
@@ -35,6 +36,7 @@ from cytoplex._cytoplex import (
 from cytoplex._cytoplex import (
     __version__ as __version__,
 )
+from cytoplex._pack import pack, unpack
 from cytoplex.errors import (
     AxisError,
     CorruptStoreError,
@@ -91,7 +93,9 @@ __all__ = [
     "feature_embedding",
     "from_anndata",
     "from_json",
+    "pack",
     "plan_json_schema",
     "scan",
+    "unpack",
     "validate_plan",
 ]

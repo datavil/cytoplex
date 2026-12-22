@@ -247,6 +247,31 @@ Traceback (most recent call last):
 cytoplex.errors.PlanError: CP-E218: the plan JSON has version 1, but this cytoplex reads only version 2...
 ```
 
+### pack
+
+```python
+pack(source: str | os.PathLike[str], target: str | os.PathLike[str], /, *, overwrite: bool = False) -> None
+```
+
+Make one ``.cpx`` file of a ``.cpx`` folder.
+
+```python
+>>> import tempfile
+>>> from pathlib import Path
+>>> import cytoplex as cp
+>>> work = Path(tempfile.mkdtemp())
+>>> _ = (work / "matrix.mtx").write_text(
+...     "%%MatrixMarket matrix coordinate integer general\n3 2 3\n"
+...     "1 1 5\n3 1 1\n2 2 7\n"
+... )
+>>> _ = (work / "barcodes.tsv").write_text("AAAC-1\nAAAG-1\n")
+>>> _ = (work / "genes.tsv").write_text("g1\tCD3E\ng2\tCD4\ng3\tMS4A1\n")
+>>> cp.convert(work, work / "folder.cpx", layout="folder")
+>>> cp.pack(work / "folder.cpx", work / "pbmc.cpx")
+>>> (work / "pbmc.cpx").is_file(), cp.scan(work / "pbmc.cpx").pull("counts:g1").to_list()
+(True, [5, 0])
+```
+
 ### plan_json_schema
 
 ```python
@@ -296,6 +321,31 @@ SCAN "..." (2 cells x 3 features)
 Traceback (most recent call last):
     ...
 cytoplex.errors.CorruptStoreError: CP-E116: ...
+```
+
+### unpack
+
+```python
+unpack(source: str | os.PathLike[str], target: str | os.PathLike[str], /, *, overwrite: bool = False) -> None
+```
+
+Make a ``.cpx`` folder of a ``.cpx`` file.
+
+```python
+>>> import tempfile
+>>> from pathlib import Path
+>>> import cytoplex as cp
+>>> work = Path(tempfile.mkdtemp())
+>>> _ = (work / "matrix.mtx").write_text(
+...     "%%MatrixMarket matrix coordinate integer general\n3 2 3\n"
+...     "1 1 5\n3 1 1\n2 2 7\n"
+... )
+>>> _ = (work / "barcodes.tsv").write_text("AAAC-1\nAAAG-1\n")
+>>> _ = (work / "genes.tsv").write_text("g1\tCD3E\ng2\tCD4\ng3\tMS4A1\n")
+>>> cp.convert(work, work / "pbmc.cpx", layout="file")
+>>> cp.unpack(work / "pbmc.cpx", work / "folder.cpx")
+>>> (work / "folder.cpx" / "cells.parquet").is_file()
+True
 ```
 
 ### validate_plan

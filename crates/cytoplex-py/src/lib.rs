@@ -21,6 +21,7 @@ pub mod handoff;
 pub mod join_frame;
 pub mod lazy_table;
 pub mod materialize;
+pub mod pack;
 pub mod pca_features;
 pub mod plan_validate;
 pub mod qc;
@@ -85,6 +86,8 @@ fn _cytoplex(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(qc::feature_mean_counts, module)?)?;
     module.add_function(wrap_pyfunction!(qc::percent_dropout, module)?)?;
     module.add_function(wrap_pyfunction!(convert::convert, module)?)?;
+    module.add_function(wrap_pyfunction!(pack::pack, module)?)?;
+    module.add_function(wrap_pyfunction!(pack::unpack, module)?)?;
     module.add_function(wrap_pyfunction!(from_anndata::from_anndata, module)?)?;
     module.add_function(wrap_pyfunction!(concat::concat, module)?)?;
     module.add_function(wrap_pyfunction!(sink_h5ad::sink_h5ad, module)?)?;

@@ -70,8 +70,10 @@ EXPECTED_ALL = [
     "feature_embedding",
     "from_anndata",  # issue 24
     "from_json",
+    "pack",  # issue 75
     "plan_json_schema",
     "scan",
+    "unpack",  # issue 75
     "validate_plan",
 ]
 
