@@ -243,6 +243,16 @@ fn a_changed_byte_of_an_entry_is_an_error() {
     }
     let error = refusal(&zip(&entries, false));
     assert!(error.to_string().contains("checksum"), "{error}");
+
+    // Of a table too, which Polars would read with another value.
+    for entry in &mut entries {
+        entry.wrong_crc = entry.name == "cells.parquet";
+    }
+    let parent = tempfile::tempdir().unwrap();
+    let file = parent.path().join("one.cpx");
+    std::fs::write(&file, zip(&entries, false)).unwrap();
+    let error = read_table(&file, TableAxis::Cells).unwrap_err();
+    assert!(error.to_string().contains("checksum"), "{error}");
 }
 
 /// The file is read as it was opened, whatever is renamed over it (§14).

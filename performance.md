@@ -3152,6 +3152,34 @@ marrow cells repeated 6 times; scaled is `scale(max_value=10)`.
 - Pure noise (20,000 cells, 2,000 genes, 10 components), the hardest spectrum, took 1.65 s
   against 1.54 s before (one run each).
 
+## A store in one file against a folder (issue #75)
+
+`benchmarks/scanpy_workflow/one_file.py`, interleaved with `interleave.py`; 100,000 cells x
+20,000 genes, 142 million values, Apple M4 Pro (12 cores), Dec 22, 2026, on a machine in use
+(load 5 to 30). Seconds of the operation alone; median, with the fastest run in brackets.
+"sink" is `normalize_total` and `log1p` with all three layers written (733 MB).
+
+| Operation | Runs | Folder (s) | File (s) | Ratio of medians | Peak memory, folder / file (MB) |
+| --- | --- | --- | --- | --- | --- |
+| `convert` an `.h5ad` | 8 | 2.10 (2.03) | 2.09 (2.04) | 1.00 | 356 / 356 |
+| sink, 12 threads | 20 | 2.83 (1.61) | 2.25 (1.66) | 0.79 | 885 / 889 |
+| sink, 1 thread | 5 | 9.38 (9.28) | 9.24 (9.13) | 0.99 | 904 / 888 |
+| read, 12 threads | 10 | 0.278 (0.268) | 0.275 (0.265) | 0.99 | 749 / 743 |
+| read, 1 thread | 5 | 1.375 (1.373) | 1.362 (1.362) | 0.99 | 432 / 432 |
+
+- **Where the file loses:** with a disk that keeps up, the fastest sinks on 12 threads take
+  0.05 s (3%) longer. **Where it wins:** a folder is flushed file by file, 917 of them, which
+  took from 0.03 s to 4.3 s depending on what else used the disk; one file took at most 0.12 s.
+- CPU time is the same (12.2 s against 12.3 s for the sink).
+- Memory was measured on its own, 10 runs with 1 thread and 12 runs with 12; runs vary by about
+  10%. The 1-thread times are from just before the layers took turns by whole cell blocks,
+  which changed only what waits in memory.
+- Disk: 218.4 MB against 219.0 MB (`convert`), 733.4 MB against 735.3 MB (sink). The zip adds
+  0.02%, less than the rounding of a folder's files. While it is written, the file system can
+  reserve up to 6% more for the file; that is given back at the end.
+- `cytoplex.pack` took 0.27 s for the 733 MB store and `unpack` 0.23 s, with the files in the
+  system's cache; 1.6 to 4.6 s on a busy disk.
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

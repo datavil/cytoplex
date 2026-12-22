@@ -31,7 +31,7 @@ const MAX_COMMENT: u64 = u16::MAX as u64;
 /// Bytes at a position of one file or object.
 pub(crate) trait ReadAt {
     /// The `len` bytes at `offset`; what failed otherwise, a range past the end included.
-    fn read_at(&self, offset: u64, len: u64) -> Result<Bytes, String>;
+    fn read_at(&self, offset: u64, len: u64) -> std::io::Result<Bytes>;
 }
 
 /// Why a zip's list of contents cannot be used.
@@ -69,7 +69,9 @@ impl ZipIndex {
     pub(crate) fn read(source: &impl ReadAt, size: u64) -> Result<Self, ZipProblem> {
         let tail_len = size.min(END64_LEN + LOCATOR_LEN + END_LEN + MAX_COMMENT);
         let tail_at = size - tail_len;
-        let tail = source.read_at(tail_at, tail_len).map_err(ZipProblem::Io)?;
+        let tail = source
+            .read_at(tail_at, tail_len)
+            .map_err(|error| ZipProblem::Io(error.to_string()))?;
         let Some(end) = find_end(&tail) else {
             return Err(no_end(source, size));
         };
@@ -231,7 +233,7 @@ impl ZipIndex {
         source: &impl ReadAt,
         name: &str,
         entry: &ZipEntry,
-    ) -> Result<u64, String> {
+    ) -> std::io::Result<u64> {
         if let Some(&start) = entry.data.get() {
             return Ok(start);
         }
@@ -244,7 +246,9 @@ impl ZipIndex {
             || usize::from(u16_at(&header, 26)) != name.len()
             || start + entry.size > self.list
         {
-            return Err(format!("the zip is damaged at its entry '{name}'"));
+            return Err(std::io::Error::other(format!(
+                "the zip is damaged at its entry '{name}'"
+            )));
         }
         Ok(*entry.data.get_or_init(|| start))
     }
@@ -265,7 +269,7 @@ fn no_end(source: &impl ReadAt, size: u64) -> ZipProblem {
         return ZipProblem::NotAStore("the file is empty".to_owned());
     }
     match source.read_at(0, size.min(4)) {
-        Err(error) => ZipProblem::Io(error),
+        Err(error) => ZipProblem::Io(error.to_string()),
         Ok(first) if first.len() == 4 && u32_at(&first, 0) == LOCAL_SIGNATURE => {
             damaged("it has no list of contents at its end, so it was probably cut off")
         }
@@ -289,7 +293,9 @@ fn part(
     match offset.checked_sub(tail_at) {
         // Both ends are in the tail, so they fit `usize`.
         Some(at) => Ok(tail.slice(at as usize..(at + len) as usize)),
-        None => source.read_at(offset, len).map_err(ZipProblem::Io),
+        None => source
+            .read_at(offset, len)
+            .map_err(|error| ZipProblem::Io(error.to_string())),
     }
 }
 

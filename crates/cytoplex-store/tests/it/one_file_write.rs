@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use cytoplex_core::Axis;
 use cytoplex_store::{
     CellBlock, ConcatOptions, ConvertOptions, Embedding, FloatValues, LayerWriteOptions,
-    OnDuplicateIds, StoreLayout, StoreStorage, StoreWriter, Tiling, check_target, concat, convert,
-    open_atlas_schema, read_atlas_schema,
+    OnDuplicateIds, SinkH5adOptions, StoreLayout, StoreStorage, StoreWriter, Tiling, check_target,
+    concat, convert, open_atlas_schema, pack, read_atlas_schema, sink_h5ad,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -370,4 +370,52 @@ fn a_store_of_many_files_is_one_file() {
     assert!(unzip(&std::fs::read(&target).unwrap()).len() > 65_535);
     let matrix = cytoplex_store::read_layer::<u32>(&target, "counts", n_cells, 4, tiling).unwrap();
     assert_eq!(matrix.data, (1..=nnz).collect::<Vec<_>>());
+}
+
+/// Of several writers that start on a new target at once, one gets it and the others fail:
+/// no finished store is lost (format.md §10.1).
+#[test]
+fn one_of_several_writers_gets_a_new_target() {
+    let parent = tempfile::tempdir().unwrap();
+    let source = parent.path().join("source.cpx");
+    small_store_as(StoreLayout::Folder, &source, false).unwrap();
+    for round in 0..20 {
+        let target = parent.path().join(format!("{round}.cpx"));
+        let start = std::sync::Barrier::new(3);
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let write = || {
+                start.wait();
+                pack(&source, &target, false)
+            };
+            let writers: Vec<_> = (0..3).map(|_| scope.spawn(write)).collect();
+            writers.into_iter().map(|one| one.join().unwrap()).collect()
+        });
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        for error in results.into_iter().filter_map(Result::err) {
+            assert_eq!(error.code(), "CP-E118", "{error}");
+        }
+        open_atlas_schema(&target).unwrap();
+        std::fs::remove_file(&target).unwrap();
+        assert_eq!(names(parent.path()), ["source.cpx"]);
+    }
+}
+
+/// `.h5ad` files never replace a store in one file, the exported one included.
+#[test]
+fn an_h5ad_export_never_replaces_a_store() {
+    let parent = tempfile::tempdir().unwrap();
+    let (store, other) = (parent.path().join("a.cpx"), parent.path().join("b.cpx"));
+    write_cite_as(StoreLayout::File, &store);
+    small_store_as(StoreLayout::File, &other, false).unwrap();
+    let rna = store.join("modalities/rna");
+    let before = std::fs::read(&store).unwrap();
+    let options = SinkH5adOptions {
+        overwrite: true,
+        ..SinkH5adOptions::default()
+    };
+    for (from, to) in [(&other, &store), (&rna, &store), (&other, &other)] {
+        let error = sink_h5ad(from, to, &options).unwrap_err();
+        assert_eq!(error.code(), "CP-E123", "{error}");
+    }
+    assert_eq!(std::fs::read(&store).unwrap(), before);
 }

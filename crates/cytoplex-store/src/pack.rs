@@ -48,6 +48,7 @@ pub fn pack(source: &Path, target: &Path, overwrite: bool) -> Result<(), Cytople
     let text = source.display().to_string();
     check_format_version(&StoreStorage::open(source)?, &text)?;
     check_target(&[source.to_path_buf()], target)?;
+    let before = identity(source)?;
     let mut files = Vec::new();
     list_files(source, "", &mut files)?;
     files.sort_by(|(left, _), (right, _)| {
@@ -94,6 +95,13 @@ pub fn pack(source: &Path, target: &Path, overwrite: bool) -> Result<(), Cytople
         rest = later;
     }
     storage.finish().map_err(|error| failed(&error))?;
+    if identity(source)? != before {
+        return Err(store_io(
+            "read",
+            &text,
+            "the store was replaced while it was packed; pack it again",
+        ));
+    }
     drop(storage); // Closed before the rename, which Windows refuses for an open file.
     dir.commit(&proceed)
 }
@@ -156,6 +164,17 @@ pub fn unpack(source: &Path, target: &Path, overwrite: bool) -> Result<(), Cytop
     // The first error in name order, on any number of threads (R11).
     written.into_iter().collect::<Result<(), _>>()?;
     dir.commit(&proceed)
+}
+
+/// What differs between two stores written to the same path: both files name what was written
+/// and when.
+fn identity(folder: &Path) -> Result<[Option<Vec<u8>>; 2], CytoplexError> {
+    let read = |name: &str| match std::fs::read(folder.join(name)) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(store_io("read", &folder.display().to_string(), error)),
+    };
+    Ok([read("schema.json")?, read("provenance.json")?])
 }
 
 /// `CP-E104` for a `source` of the other form.

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use cytoplex_error::CytoplexError;
 
-use crate::atomic_dir::{IN_MODALITIES, in_modalities, random_suffix, sync_dir};
+use crate::atomic_dir::{IN_MODALITIES, in_modalities, is_cytoplex_store, random_suffix, sync_dir};
 use crate::commit_check::CommitCheck;
 use crate::zarr_arrays::store_io;
 
@@ -140,6 +140,13 @@ fn check_target(target: &Path, overwrite: bool) -> Result<(), CytoplexError> {
     if target.is_dir() {
         return Err(exists(
             "a directory exists there, and overwrite never replaces one",
+        ));
+    }
+    // A store in one file is protected as one in a folder is.
+    if overwrite && is_cytoplex_store(target) {
+        return Err(exists(
+            "a cytoplex store exists there, and overwrite never replaces one with another kind \
+             of file",
         ));
     }
     if !overwrite {

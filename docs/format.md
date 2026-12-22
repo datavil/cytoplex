@@ -900,10 +900,9 @@ store of any version may be put in one file.
   Readers MUST read them.
 - **Order.** The list of contents at the end of the file names the `.json` files first, then
   the others, each in byte order. The entries themselves lie in the order they were written
-  (§10.2). While several layers are written at once they take turns, shard by shard within
-  each cell block, so the order depends neither on the number of threads nor on how the rows
-  were batched. `cytoplex.pack` puts the entries in the
-  order of the list.
+  (§10.2). While several layers are written at once they take turns, each with all shards of
+  a cell block, so the order depends neither on the number of threads nor on how the rows
+  were batched. `cytoplex.pack` puts the entries in the order of the list.
 - **Determinism** (§10.3). Entries are dated 1980-01-01 00:00 and have the permissions
   `0644`, so a file has the same bytes whenever and wherever it is written, apart from `run`
   in `provenance.json` and what follows from its length.

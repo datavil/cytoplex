@@ -1,7 +1,9 @@
 """One store operation, as one ``.cpx`` file or as a folder (issue 75).
 
 Usage: ``one_file.py {convert,sink,read,pack,unpack} SOURCE OUT [--layout file|folder]
-[--threads N]``, timed interleaved with ``interleave.py``: one arm per layout.
+[--threads N] [--log FILE] [--disk]``, timed interleaved with ``interleave.py``: one arm per
+layout. Compare the ``seconds`` in ``--log``, not the wall time of ``interleave.py``: that
+one also counts deleting the old ``OUT``, which takes far longer for a folder.
 
 - ``convert``: an ``.h5ad`` to a store. ``convert`` takes no thread count and uses every core.
 - ``sink``: ``normalize_total`` and ``log1p`` of the counts of a store, written with
@@ -10,9 +12,11 @@ Usage: ``one_file.py {convert,sink,read,pack,unpack} SOURCE OUT [--layout file|f
   Compare ``SOURCE`` as a file with ``SOURCE`` as a folder.
 - ``pack``, ``unpack``: turn one form into the other.
 
-Prints one JSON line: ``seconds``, ``peak_mb`` (resident memory of the process), the
-``bytes`` of the output and ``peak_disk``, the most that ``OUT`` and its temporary took on
-disk while it was written, looked at every 20 ms. Any old ``OUT`` is deleted first.
+Prints one JSON line, and appends it to ``--log``: ``seconds`` and ``cpu`` of the operation
+alone, and ``peak_mb`` (resident memory of the process). With ``--disk`` (not for timing, it
+costs time) also ``bytes``, what the output takes on disk, and ``peak_disk``, the most that
+``OUT`` and its temporary took while it was written, looked at every 20 ms. Any old ``OUT`` is
+deleted first.
 """
 
 from __future__ import annotations
@@ -53,6 +57,8 @@ def main() -> None:
     parser.add_argument("output", type=Path)
     parser.add_argument("--layout", choices=("file", "folder"), default="folder")
     parser.add_argument("--threads", type=int, default=None)
+    parser.add_argument("--log", type=Path)
+    parser.add_argument("--disk", action="store_true")
     arguments = parser.parse_args()
 
     import cytoplex as cp
@@ -69,9 +75,9 @@ def main() -> None:
             peak_disk = max(peak_disk, sum(disk_bytes(path) for path in found))
 
     watcher = threading.Thread(target=watch)
-    if arguments.operation != "read":
+    if arguments.disk:
         watcher.start()
-    start = time.perf_counter()
+    start, cpu = time.perf_counter(), time.process_time()
     if arguments.operation == "convert":
         cp.convert(source, output, layout=arguments.layout)
     elif arguments.operation == "pack":
@@ -84,13 +90,20 @@ def main() -> None:
             plan.sink_zarr(output, layout=arguments.layout, threads=arguments.threads)
         else:
             plan._execute(threads=arguments.threads)  # pyright: ignore[reportPrivateUsage]
-    seconds = time.perf_counter() - start
-    done.set()
-    result = {"seconds": seconds, "peak_mb": peak_rss_mb()}
-    if arguments.operation != "read":
+    result = {
+        "seconds": time.perf_counter() - start,
+        "cpu": time.process_time() - cpu,
+        "peak_mb": peak_rss_mb(),
+    }
+    if arguments.disk:
+        done.set()
         watcher.join()
         result |= {"bytes": disk_bytes(output), "peak_disk": peak_disk}
-    print(json.dumps(result))
+    line = json.dumps(result)
+    print(line)
+    if arguments.log is not None:
+        with arguments.log.open("a") as log:
+            log.write(line + "\n")
 
 
 if __name__ == "__main__":

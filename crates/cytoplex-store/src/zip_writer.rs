@@ -9,8 +9,8 @@
 //! one (see `zip_index`).
 //!
 //! Order: whoever appends alone is placed at once. Layers written side by side take turns
-//! ([`ZipWriter::start_turns`]) in rounds, one for each cell block: layer 0's first batch,
-//! layer 1's first, ..., layer 0's second, and so on, a layer that ended its round left out.
+//! ([`ZipWriter::start_turns`]) in rounds, one for each cell block: all batches of layer 0,
+//! then all of layer 1, and so on. On one thread, which writes them in that order, none waits.
 //! So the order depends only on what each layer writes for each cell block, not on threads or
 //! on how the rows were batched. A batch that comes before its turn waits in memory,
 //! compressed; no thread ever waits, which on a rayon pool could block for good.
@@ -18,8 +18,11 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{Error, ErrorKind, Result, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
 
+use rayon::prelude::*;
 use zarrs::storage::Bytes;
 
 use crate::positioned::write_all_at;
@@ -59,20 +62,16 @@ enum Step {
     EndOfRound,
 }
 
-/// One of the layers that take turns.
-#[derive(Debug, Default)]
-struct Turn {
-    waiting: VecDeque<Step>,
-    /// Whether it ended the current round.
-    finished: bool,
-}
+/// Bytes written before a flush in the background.
+const FLUSH_BYTES: u64 = 64 << 20;
 
 #[derive(Debug, Default)]
 struct State {
     /// Where the next entry goes.
     end: u64,
     entries: BTreeMap<String, Placed>,
-    turns: Vec<Turn>,
+    /// What waits, of each of the layers that take turns.
+    turns: Vec<VecDeque<Step>>,
     /// Whose turn it is.
     next: usize,
 }
@@ -82,6 +81,10 @@ struct State {
 pub(crate) struct ZipWriter {
     file: File,
     state: Mutex<State>,
+    /// Bytes written since the last flush in the background began.
+    unflushed: AtomicU64,
+    /// That flush, running or done.
+    flush: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl ZipWriter {
@@ -90,6 +93,8 @@ impl ZipWriter {
         Self {
             file,
             state: Mutex::default(),
+            unflushed: AtomicU64::new(0),
+            flush: Mutex::default(),
         }
     }
 
@@ -110,17 +115,23 @@ impl ZipWriter {
 
     /// Let `count` layers take turns, all of which end the same number of rounds, until the
     /// next call; with 0, everything is placed at once again.
-    pub(crate) fn start_turns(&self, count: usize) {
+    ///
+    /// # Errors
+    /// If something still waits for its turn: another thread writes layers to the same store
+    /// now, or a write before failed. Nothing is dropped.
+    pub(crate) fn start_turns(&self, count: usize) -> Result<()> {
         let mut state = self.lock();
-        state.turns = (0..count).map(|_| Turn::default()).collect();
+        state.check_none_waits()?;
+        state.turns = (0..count).map(|_| VecDeque::new()).collect();
         state.next = 0;
+        Ok(())
     }
 
     /// Layer `layer` has nothing more to write in this round.
     pub(crate) fn end_round(&self, layer: usize) -> Result<()> {
         let mut state = self.lock();
         if let Some(turn) = state.turns.get_mut(layer) {
-            turn.waiting.push_back(Step::EndOfRound);
+            turn.push_back(Step::EndOfRound);
         }
         let ready = state.take_ready()?;
         drop(state);
@@ -134,7 +145,7 @@ impl ZipWriter {
     /// If a name is taken or too long, or the file cannot be written.
     pub(crate) fn append(&self, layer: Option<usize>, batch: Vec<(String, Bytes)>) -> Result<()> {
         let batch: Vec<Item> = batch
-            .into_iter()
+            .into_par_iter()
             .map(|(name, bytes)| {
                 let crc = crc32fast::hash(&bytes);
                 (name, bytes, crc)
@@ -143,7 +154,7 @@ impl ZipWriter {
         let mut state = self.lock();
         let ready = match layer {
             Some(layer) if layer < state.turns.len() => {
-                state.turns[layer].waiting.push_back(Step::Batch(batch));
+                state.turns[layer].push_back(Step::Batch(batch));
                 state.take_ready()?
             }
             _ => state.place(batch)?,
@@ -152,14 +163,44 @@ impl ZipWriter {
         self.write(&ready)
     }
 
-    /// Write entries at their places, outside the lock.
+    /// Write entries at their places, in parallel and outside the lock.
     fn write(&self, ready: &[(Placed, Item)]) -> Result<()> {
-        for (placed, (name, bytes, crc)) in ready {
-            let header = local_header(name, *crc, placed.size, placed.size >= WIDE);
-            write_all_at(&self.file, &header, placed.header)?;
-            write_all_at(&self.file, bytes, placed.data)?;
-        }
+        let written: Vec<Result<()>> = ready
+            .par_iter()
+            .map(|(placed, (name, bytes, crc))| {
+                let header = local_header(name, *crc, placed.size, placed.size >= WIDE);
+                write_all_at(&self.file, &header, placed.header)?;
+                write_all_at(&self.file, bytes, placed.data)
+            })
+            .collect();
+        // The first error in the order of the entries, on any number of threads (R11).
+        written.into_iter().collect::<Result<()>>()?;
+        self.flush_behind(ready.iter().map(|(placed, _)| placed.size).sum());
         Ok(())
+    }
+
+    /// `written` more bytes were written; every [`FLUSH_BYTES`], start to flush them on a
+    /// thread of their own, unless one still runs. Otherwise all of a large file waits in the
+    /// system's cache for the end, which one thread then writes out. Only for speed: what fails
+    /// here fails again in the sync before the rename (format.md §10.1).
+    fn flush_behind(&self, written: u64) {
+        if self.unflushed.fetch_add(written, Ordering::Relaxed) + written < FLUSH_BYTES {
+            return;
+        }
+        let Ok(mut flush) = self.flush.try_lock() else {
+            return;
+        };
+        if flush.as_ref().is_some_and(|running| !running.is_finished()) {
+            return;
+        }
+        self.unflushed.store(0, Ordering::Relaxed);
+        if let Ok(file) = self.file.try_clone() {
+            let run = move || drop(file.sync_data());
+            *flush = std::thread::Builder::new()
+                .name("cytoplex-flush".to_owned())
+                .spawn(run)
+                .ok();
+        }
     }
 
     /// Start the entry `name`, whose bytes are given piece by piece. Nothing else is written
@@ -185,9 +226,7 @@ impl ZipWriter {
     /// each in byte order of the names (format.md §14).
     pub(crate) fn finish(&self) -> Result<()> {
         let state = self.lock();
-        if state.turns.iter().any(|turn| !turn.waiting.is_empty()) {
-            return Err(Error::other("a layer was not written to its end"));
-        }
+        state.check_none_waits()?;
         let mut entries: Vec<_> = state.entries.iter().collect();
         entries.sort_by_key(|(name, _)| !name.ends_with(".json"));
         let mut list = Vec::new();
@@ -196,11 +235,36 @@ impl ZipWriter {
         }
         let list_len = list.len() as u64;
         end_records(&mut list, entries.len() as u64, state.end, list_len);
-        write_all_at(&self.file, &list, state.end)
+        write_all_at(&self.file, &list, state.end)?;
+        // APFS keeps space it reserved past the end of a file that grew by scattered writes
+        // (up to 6% of a store) until the file is cut shorter; to the same length does nothing.
+        let size = state.end + list.len() as u64;
+        self.file.set_len(size + 1)?;
+        self.file.set_len(size)
+    }
+}
+
+impl Drop for ZipWriter {
+    /// The flush has the file open, and Windows neither renames nor deletes an open file.
+    fn drop(&mut self) {
+        let flush = self.flush.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if let Some(running) = flush.take() {
+            let _ = running.join();
+        }
     }
 }
 
 impl State {
+    fn check_none_waits(&self) -> Result<()> {
+        if self.turns.iter().any(|turn| !turn.is_empty()) {
+            return Err(Error::other(
+                "the layers of a one-file store were not written to their end, or by two \
+                 writers at a time; write its modalities one after the other",
+            ));
+        }
+        Ok(())
+    }
+
     fn check_name(&self, name: &str) -> Result<()> {
         if self.entries.contains_key(name) {
             return Err(Error::new(
@@ -239,21 +303,13 @@ impl State {
     /// Give a place to every batch whose turn has come.
     fn take_ready(&mut self) -> Result<Vec<(Placed, Item)>> {
         let mut ready = Vec::new();
-        while !self.turns.is_empty() {
-            if self.turns.iter().all(|turn| turn.finished) {
-                // The next round, in which layer 0 is first again.
-                self.turns.iter_mut().for_each(|turn| turn.finished = false);
-                self.next = 0;
+        while let Some(turn) = self.turns.get_mut(self.next) {
+            match turn.pop_front() {
+                Some(Step::Batch(batch)) => ready.extend(self.place(batch)?),
+                // After the last layer comes the next round, in which layer 0 is first again.
+                Some(Step::EndOfRound) => self.next = (self.next + 1) % self.turns.len(),
+                None => break,
             }
-            let turn = &mut self.turns[self.next];
-            if !turn.finished {
-                match turn.waiting.pop_front() {
-                    Some(Step::Batch(batch)) => ready.extend(self.place(batch)?),
-                    Some(Step::EndOfRound) => turn.finished = true,
-                    None => break,
-                }
-            }
-            self.next = (self.next + 1) % self.turns.len();
         }
         Ok(ready)
     }
@@ -456,12 +512,12 @@ mod tests {
         assert_eq!(last.unwrap().unwrap(), b"last".as_slice());
     }
 
-    /// Whoever is faster, the turns decide; a layer that ended its round is left out.
+    /// Whoever is faster, the turns decide: a layer's whole round, then the next layer's.
     #[test]
     fn layers_take_turns_in_rounds() {
         let parent = tempfile::tempdir().unwrap();
         let zip = writer(&parent.path().join("turns.cpx"));
-        zip.start_turns(2);
+        zip.start_turns(2).unwrap();
         let write = |layer: usize, name: &str| {
             let batch = vec![(name.to_owned(), name.as_bytes().to_vec().into())];
             zip.append(Some(layer), batch).unwrap();
@@ -473,9 +529,11 @@ mod tests {
         zip.end_round(1).unwrap();
         assert!(zip.entry("b1").is_none(), "it is layer 0's turn");
         assert!(zip.finish().is_err(), "nothing that waits is lost silently");
+        assert!(zip.start_turns(2).is_err(), "nor by a second writer");
         write(0, "a1");
-        assert!(zip.entry("b1").is_some());
+        assert!(zip.entry("a1").is_some() && zip.entry("b1").is_none());
         zip.end_round(0).unwrap();
+        assert!(zip.entry("b2").is_some() && zip.entry("b3").is_none());
         write(0, "a2");
         zip.end_round(0).unwrap();
         let mut order: Vec<_> = ["a1", "b1", "b2", "a2", "b3"]

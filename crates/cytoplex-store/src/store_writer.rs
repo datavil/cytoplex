@@ -471,7 +471,7 @@ impl StoreWriter {
                 advice: "split the cells into several stores".to_owned(),
             });
         }
-        self.storage.start_turns(self.layers.len());
+        self.storage.start_turns(self.layers.len())?;
         let results: Vec<Result<(), CytoplexError>> = self
             .layers
             .par_iter_mut()
@@ -557,7 +557,7 @@ impl StoreWriter {
         let modalities = self.modality_entries(cells)?;
 
         // Format.md §10.2, at the end: arrays' zarr.json and tile_offsets, ...
-        self.storage.start_turns(0);
+        self.storage.start_turns(0)?;
         let mut summaries = Vec::with_capacity(self.layers.len());
         for ((layer, name), dtype) in std::mem::take(&mut self.layers)
             .into_iter()

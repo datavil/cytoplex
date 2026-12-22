@@ -204,10 +204,13 @@ impl AtomicDir {
                 old = Some(aside);
             }
         }
-        if let Err(error) = std::fs::rename(&self.temporary, &self.target) {
+        if let Err(error) = self.publish() {
             if let Some(aside) = &old {
                 // Put the old store back, so a failed overwrite changes nothing.
                 let _ = std::fs::rename(aside, &self.target);
+            }
+            if error.kind() == ErrorKind::AlreadyExists {
+                check_target(&self.target, self.overwrite)?; // `CP-E118`: another was faster.
             }
             return Err(rename_error(error));
         }
@@ -219,6 +222,23 @@ impl AtomicDir {
         }
         self.release_lock();
         synced
+    }
+
+    /// Give the finished store its name. Unlike a folder, a file would replace one that
+    /// appeared there since the check, so without `overwrite` it is linked, which fails then.
+    fn publish(&self) -> std::io::Result<()> {
+        if !self.overwrite && !self.temporary.is_dir() {
+            match std::fs::hard_link(&self.temporary, &self.target) {
+                Ok(()) => {
+                    // The store is in place; a leftover name is deleted by the next write.
+                    let _ = std::fs::remove_file(&self.temporary);
+                    return Ok(());
+                }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => return Err(error),
+                Err(_) => {} // A file system without links, such as exFAT.
+            }
+        }
+        std::fs::rename(&self.temporary, &self.target)
     }
 
     /// Unlock and delete the lock file.
@@ -303,7 +323,7 @@ pub(crate) fn in_modalities(target: &Path) -> bool {
 }
 
 /// True if `path` is a folder or a one-file store with a cytoplex root `zarr.json` of any `format_version`.
-fn is_cytoplex_store(path: &Path) -> bool {
+pub(crate) fn is_cytoplex_store(path: &Path) -> bool {
     let Ok(storage) = StoreStorage::open(path) else {
         return false;
     };

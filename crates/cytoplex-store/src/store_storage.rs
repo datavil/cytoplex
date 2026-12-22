@@ -109,8 +109,8 @@ pub(crate) fn starts_as_zip(path: &Path) -> bool {
 ///
 /// # Errors
 /// Why it cannot be read, as text for the caller's own error.
-pub fn read_store_file(store: &Path, name: &str) -> Result<Vec<u8>, String> {
-    let storage = StoreStorage::open(store).map_err(|error| error.to_string())?;
+pub fn read_store_file(store: &Path, name: &str) -> std::io::Result<Vec<u8>> {
+    let storage = StoreStorage::open(store).map_err(std::io::Error::other)?;
     storage.read(name)
 }
 
@@ -122,11 +122,11 @@ struct ZipFile {
 }
 
 impl ReadAt for File {
-    fn read_at(&self, offset: u64, len: u64) -> Result<Bytes, String> {
+    fn read_at(&self, offset: u64, len: u64) -> std::io::Result<Bytes> {
         // Every caller checked `len` against the file's size, so no damaged file asks for
         // more memory than it has bytes.
-        let mut bytes = vec![0; usize::try_from(len).map_err(|error| error.to_string())?];
-        read_exact_at(self, &mut bytes, offset).map_err(|error| error.to_string())?;
+        let mut bytes = vec![0; usize::try_from(len).map_err(std::io::Error::other)?];
+        read_exact_at(self, &mut bytes, offset)?;
         Ok(bytes.into())
     }
 }
@@ -251,9 +251,15 @@ impl StoreStorage {
     /// Let `count` layers take turns, cell block by cell block, so a one-file store has the
     /// same order whichever thread is faster; 0 when they are written one after the other
     /// again. A folder has no order.
-    pub(crate) fn start_turns(&self, count: usize) {
-        if let Backing::New(zip) = &self.backing {
-            zip.start_turns(count);
+    ///
+    /// # Errors
+    /// `CP-E110` if another thread is writing layers to the same one-file store.
+    pub(crate) fn start_turns(&self, count: usize) -> Result<(), CytoplexError> {
+        match &self.backing {
+            Backing::New(zip) => zip
+                .start_turns(count)
+                .map_err(|error| store_io("write", "the new store", error)),
+            _ => Ok(()),
         }
     }
 
@@ -330,10 +336,7 @@ impl StoreStorage {
             return Err(std::io::ErrorKind::Unsupported.into());
         };
         let entry = zip.index.entry(name).ok_or(std::io::ErrorKind::NotFound)?;
-        let mut at = zip
-            .index
-            .data_start(&zip.file, name, entry)
-            .map_err(std::io::Error::other)?;
+        let mut at = zip.index.data_start(&zip.file, name, entry)?;
         let end = at + entry.size;
         let mut piece = vec![0; entry.size.min(COPY_BYTES) as usize];
         let mut crc = crc32fast::Hasher::new();
@@ -352,43 +355,45 @@ impl StoreStorage {
     }
 
     /// The bytes of the plain file `name`; why it cannot be read otherwise.
-    pub(crate) fn read(&self, name: &str) -> Result<Vec<u8>, String> {
+    pub(crate) fn read(&self, name: &str) -> std::io::Result<Vec<u8>> {
         if let Backing::Folder(_, folder) = &self.backing {
-            return std::fs::read(folder.join(name)).map_err(|error| error.to_string());
+            return std::fs::read(folder.join(name));
         }
-        let key = StoreKey::new(name).map_err(|error| error.to_string())?;
+        let key = StoreKey::new(name).map_err(std::io::Error::other)?;
         match self.get(&key) {
             Ok(Some(bytes)) => Ok(bytes.into()),
-            Ok(None) => Err("the store has no such file".to_owned()),
-            Err(error) => Err(error.to_string()),
+            Ok(None) => Err(no_such_file()),
+            Err(error) => Err(std::io::Error::other(error)),
         }
     }
 
-    /// The plain file `name` mapped into memory, as Polars maps a table it opens itself; why
-    /// it cannot be otherwise.
-    pub(crate) fn map(&self, name: &str) -> Result<MappedFile, String> {
+    /// The plain file `name` mapped into memory, as Polars maps a table it opens itself, and in
+    /// a one-file store checked against its checksum; why it cannot be otherwise.
+    pub(crate) fn map(&self, name: &str) -> std::io::Result<MappedFile> {
         let mapped = match &self.backing {
             Backing::Folder(_, folder) => {
-                let file = File::open(folder.join(name)).map_err(|error| error.to_string())?;
+                let file = File::open(folder.join(name))?;
                 MMapSemaphore::new_from_file(&file)
             }
             Backing::File(zip) => {
                 let name = format!("{}{name}", self.prefix);
-                let entry = zip
-                    .index
-                    .entry(&name)
-                    .ok_or_else(|| "the store has no such file".to_owned())?;
+                let entry = zip.index.entry(&name).ok_or_else(no_such_file)?;
                 let start = zip.index.data_start(&zip.file, &name, entry)?;
-                let len = usize::try_from(entry.size).map_err(|error| error.to_string())?;
+                let len = usize::try_from(entry.size).map_err(std::io::Error::other)?;
                 let mut options = MmapOptions::new();
                 options.offset(start).len(len);
-                MMapSemaphore::new_from_file_with_options(&zip.file, options)
+                let mapped = MMapSemaphore::new_from_file_with_options(&zip.file, options);
+                // Polars checks little of what it reads, so damage could change a value.
+                if let Ok(mapped) = &mapped {
+                    check_crc(&name, entry, mapped.as_ref()).map_err(std::io::Error::other)?;
+                }
+                mapped
             }
             Backing::New(zip) => {
                 let entry = zip
                     .entry(&format!("{}{name}", self.prefix))
-                    .ok_or_else(|| "the store has no such file".to_owned())?;
-                let len = usize::try_from(entry.size).map_err(|error| error.to_string())?;
+                    .ok_or_else(no_such_file)?;
+                let len = usize::try_from(entry.size).map_err(std::io::Error::other)?;
                 let mut options = MmapOptions::new();
                 options.offset(entry.data).len(len);
                 MMapSemaphore::new_from_file_with_options(zip.file(), options)
@@ -396,7 +401,7 @@ impl StoreStorage {
         };
         mapped
             .map(|mapped| MappedFile(Arc::new(mapped)))
-            .map_err(|error| error.to_string())
+            .map_err(std::io::Error::other)
     }
 
     /// The name of `key` in the zip.
@@ -465,7 +470,7 @@ impl ZipFile {
             .index
             .data_start(&self.file, name, entry)
             .and_then(|start| self.file.read_at(start, entry.size))
-            .map_err(StorageError::Other)?;
+            .map_err(unread)?;
         check_crc(name, entry, &bytes)?;
         Ok(Some(bytes))
     }
@@ -477,6 +482,14 @@ pub(crate) fn check_crc(name: &str, entry: &ZipEntry, bytes: &[u8]) -> Result<()
         return Ok(());
     }
     Err(StorageError::Other(wrong_crc(name)))
+}
+
+fn no_such_file() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::NotFound, "the store has no such file")
+}
+
+fn unread(error: std::io::Error) -> StorageError {
+    StorageError::Other(error.to_string())
 }
 
 fn wrong_crc(name: &str) -> String {
@@ -517,7 +530,7 @@ impl ReadableStorageTraits for StoreStorage {
                     return Ok(None);
                 };
                 let bytes = zip.file().read_at(entry.data, entry.size);
-                bytes.map(Some).map_err(StorageError::Other)
+                bytes.map(Some).map_err(unread)
             }
         }
     }
@@ -537,7 +550,7 @@ impl ReadableStorageTraits for StoreStorage {
                 };
                 return Ok(Some(Box::new(byte_ranges.map(move |range| {
                     let (at, len) = place_range(&name, entry.data, entry.size, range)?;
-                    zip.file().read_at(at, len).map_err(StorageError::Other)
+                    zip.file().read_at(at, len).map_err(unread)
                 }))));
             }
         };
@@ -548,10 +561,10 @@ impl ReadableStorageTraits for StoreStorage {
         let start = zip
             .index
             .data_start(&zip.file, &name, entry)
-            .map_err(StorageError::Other)?;
+            .map_err(unread)?;
         Ok(Some(Box::new(byte_ranges.map(move |range| {
             let (at, len) = place_range(&name, start, entry.size, range)?;
-            zip.file.read_at(at, len).map_err(StorageError::Other)
+            zip.file.read_at(at, len).map_err(unread)
         }))))
     }
 

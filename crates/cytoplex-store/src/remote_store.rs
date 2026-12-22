@@ -84,17 +84,13 @@ struct RemoteObject<'a> {
 }
 
 impl ReadAt for RemoteObject<'_> {
-    fn read_at(&self, offset: u64, len: u64) -> Result<Bytes, String> {
+    fn read_at(&self, offset: u64, len: u64) -> std::io::Result<Bytes> {
         let range = ByteRange::FromStart(offset, Some(len));
         let read = RemoteStorage::read_range(&*self.storage.store, self.path, range, self.version);
-        match self
-            .storage
-            .block_on(read)
-            .map_err(|error| error.to_string())?
-        {
+        match self.storage.block_on(read).map_err(std::io::Error::other)? {
             Ok(Some(bytes)) => Ok(bytes),
-            Ok(None) => Err("the file is gone".to_owned()),
-            Err(error) => Err(error.to_string()),
+            Ok(None) => Err(std::io::ErrorKind::NotFound.into()),
+            Err(error) => Err(std::io::Error::other(error)),
         }
     }
 }
@@ -427,7 +423,7 @@ impl ReadableStorageTraits for RemoteStorage {
             let start = file
                 .index
                 .data_start(&object, &name, entry)
-                .map_err(StorageError::Other)?;
+                .map_err(|error| StorageError::Other(error.to_string()))?;
             for range in &mut ranges {
                 let (at, len) = place_range(&name, start, entry.size, *range)?;
                 *range = ByteRange::FromStart(at, Some(len));
