@@ -37,6 +37,10 @@ def convert(
     code ``-1``, masked nullable entries, and ``NaN`` in a float column (anndata has no
     nullable float). A ``NaN`` in a matrix stays a value.
 
+    In an ``.h5ad`` file, a text column named ``cell_id`` in ``obs`` or ``feature_id`` in
+    ``var`` holds the IDs, as ``Atlas.to_anndata(var_names="symbol")`` writes them; the index
+    does otherwise. An index with a name of its own is then kept as a column.
+
     Parameters
     ----------
     source : str or os.PathLike[str]

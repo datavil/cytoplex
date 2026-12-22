@@ -2235,7 +2235,8 @@ class Atlas:
             ``AnnData.var_names_make_unique`` does (a numbered suffix such as ``-1``
             on later occurrences, skipping one a feature already has) and a feature with no
             value keeps its feature ID; the feature IDs move to the ``var`` column
-            ``feature_id``. ``None`` keeps the feature IDs.
+            ``feature_id``, where ``from_anndata`` and ``convert`` find them again. ``None``
+            keeps the feature IDs.
         memory_limit : str or int or None, default=None
             The most memory this call may add to the process, such as ``"4GB"``,
             ``"512MiB"`` or a number of bytes: the process's peak resident memory while the
@@ -4677,6 +4678,11 @@ def from_anndata(
     ``convert``; add an embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
     it in place.
 
+    ``obs_names`` and ``var_names`` are the IDs, unless ``obs`` has a text column ``cell_id``
+    or ``var`` one named ``feature_id``: that column holds them then, as in the result of
+    ``Atlas.to_anndata(var_names="symbol")``. An index with a name of its own is then kept
+    as a column.
+
     Parameters
     ----------
     adata : anndata.AnnData
@@ -4739,7 +4745,7 @@ def from_anndata(
     The object first goes to a temporary ``.h5ad`` file, uncompressed, so the call needs
     disk space for one more copy in the system's temporary folder (``TMPDIR`` chooses
     another). The file is deleted when the call ends, also on an error or Ctrl-C. An error
-    about the content names that file.
+    about the content names the object and its member, as in ``<AnnData>:/obs/batch``.
 
     An object backed by a file (``read_h5ad(path, backed="r")``) is read into memory
     first; ``convert(path, target)`` streams it instead.

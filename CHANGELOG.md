@@ -98,6 +98,12 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   with the values of the cells the groups replace. New stores mark them (`from_cells` in
   `schema.json`); in a store written by an older cytoplex they stay until the step runs again.
   (#16)
+- An `AnnData` or `.h5ad` file that `to_anndata(var_names="symbol")` made is read back by
+  `from_anndata`, `convert`, `concat` and `scan`, with its original feature IDs. It was refused
+  (`CP-E121`). The rule: a text column named `feature_id` in `var`, or `cell_id` in `obs`, holds
+  the IDs; an index with a name of its own is kept as a column, one without a name is dropped
+  (docs/format.md §5.2). Errors of `from_anndata` name `<AnnData>` and the member instead of a
+  temporary file that is gone. (#79)
 
 ## [0.3.0] - 2026-12-21
 

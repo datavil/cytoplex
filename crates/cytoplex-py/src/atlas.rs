@@ -2783,7 +2783,8 @@ impl Atlas {
     ///     ``AnnData.var_names_make_unique`` does (a numbered suffix such as ``-1``
     ///     on later occurrences, skipping one a feature already has) and a feature with no
     ///     value keeps its feature ID; the feature IDs move to the ``var`` column
-    ///     ``feature_id``. ``None`` keeps the feature IDs.
+    ///     ``feature_id``, where ``from_anndata`` and ``convert`` find them again. ``None``
+    ///     keeps the feature IDs.
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, such as ``"4GB"``,
     ///     ``"512MiB"`` or a number of bytes: the process's peak resident memory while the

@@ -54,8 +54,8 @@ pub struct ConvertOptions {
     /// Bytes of buffered entries per layer for inputs not stored by cell, and of a
     /// dense slab. Larger budgets read such inputs fewer times.
     pub memory_budget_bytes: u64,
-    /// What `provenance.json` records as the input's path, for an input the caller deletes
-    /// afterwards (`from_anndata`); `None` records the path given.
+    /// What `provenance.json` and the errors about the input's content call its path, for an
+    /// input the caller deletes afterwards (`from_anndata`); `None` for the path given.
     pub recorded_path: Option<String>,
 }
 
@@ -159,9 +159,13 @@ pub fn convert(
     let kind = input_kind(source)?;
     let budget = options.memory_budget_bytes;
     let block_rows = options.tiling.cell_block_size;
+    let shown_path = || {
+        let recorded = options.recorded_path.clone();
+        recorded.unwrap_or_else(|| source.display().to_string())
+    };
     if options.raw_layer.is_some() && kind != InputKind::H5ad {
         return Err(CytoplexError::UnsupportedInput {
-            path: source.display().to_string(),
+            path: shown_path(),
             problem: "raw_layer names the raw matrix of an .h5ad file, and this is not one"
                 .to_owned(),
             accepted: "leave raw_layer out; layer names the matrix of a 10x input".to_owned(),
@@ -169,7 +173,7 @@ pub fn convert(
     }
     match kind {
         InputKind::H5ad => {
-            let file = H5File::open(source)?;
+            let file = H5File::open_as(source, shown_path())?;
             let import = read_h5ad(
                 &file,
                 &options.layer,
@@ -180,7 +184,7 @@ pub fn convert(
             write_import(import, source, source, target, options)
         }
         InputKind::TenxH5 => {
-            let file = H5File::open(source)?;
+            let file = H5File::open_as(source, shown_path())?;
             let import = read_10x(&file, &options.layer)?;
             write_import(import, source, source, target, options)
         }

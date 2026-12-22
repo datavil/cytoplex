@@ -23,7 +23,7 @@ pub(crate) const READ_CHUNK: usize = 1 << 20;
 /// Longest fixed-length string read (bytes).
 const MAX_FIXED_STRING: usize = 4096;
 
-/// An open HDF5 input and the path it was opened from, for messages.
+/// An open HDF5 input and the path messages give for it.
 pub(crate) struct H5File {
     pub file: File,
     pub path: String,
@@ -35,7 +35,14 @@ impl H5File {
     /// # Errors
     /// `CP-E110` if it is missing or cannot be read, `CP-E120` if it is not HDF5.
     pub(crate) fn open(path: &Path) -> Result<Self, CytoplexError> {
-        let text = path.display().to_string();
+        Self::open_as(path, path.display().to_string())
+    }
+
+    /// Open `path` read-only; messages call it `text`.
+    ///
+    /// # Errors
+    /// As [`Self::open`].
+    pub(crate) fn open_as(path: &Path, text: String) -> Result<Self, CytoplexError> {
         if let Err(error) = std::fs::metadata(path) {
             return Err(CytoplexError::StoreIo {
                 operation: "open input".to_owned(),

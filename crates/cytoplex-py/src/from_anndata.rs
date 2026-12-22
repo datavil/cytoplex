@@ -19,7 +19,8 @@ use crate::atlas::{Atlas, scan_store, wrong_type};
 use crate::errors::to_py_err;
 use crate::to_anndata::temporary_folder;
 
-/// What the store records as the path of its source: the temporary file is gone.
+/// What the store records as the path of its source, and errors about the content name: the
+/// temporary file is gone.
 const RECORDED_PATH: &str = "<AnnData>";
 
 /// Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
@@ -29,6 +30,11 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// members (``obsm``, ``varm``, ``obsp``, ``varp``, ``uns``) are not imported, as by
 /// ``convert``; add an embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
 /// it in place.
+///
+/// ``obs_names`` and ``var_names`` are the IDs, unless ``obs`` has a text column ``cell_id``
+/// or ``var`` one named ``feature_id``: that column holds them then, as in the result of
+/// ``Atlas.to_anndata(var_names="symbol")``. An index with a name of its own is then kept
+/// as a column.
 ///
 /// Parameters
 /// ----------
@@ -92,7 +98,7 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// The object first goes to a temporary ``.h5ad`` file, uncompressed, so the call needs
 /// disk space for one more copy in the system's temporary folder (``TMPDIR`` chooses
 /// another). The file is deleted when the call ends, also on an error or Ctrl-C. An error
-/// about the content names that file.
+/// about the content names the object and its member, as in ``<AnnData>:/obs/batch``.
 ///
 /// An object backed by a file (``read_h5ad(path, backed="r")``) is read into memory
 /// first; ``convert(path, target)`` streams it instead.

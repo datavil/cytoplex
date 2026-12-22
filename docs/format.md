@@ -403,6 +403,12 @@ fit a memory limit); tiles stay the storage unit.
   comparison, no normalisation). Writers check this and raise `CP-E101` on duplicates
   (plan 2.3).
 - `cell_id` and `feature_id` are reserved: no other column of either table may use them.
+- An `.h5ad` file or `AnnData` whose `obs` has a column named `cell_id`, or whose `var` has
+  one named `feature_id`, gives the IDs in that column, not in its index (issue 79):
+  `to_anndata(var_names="symbol")` writes such a `var`, and reading it back gives the
+  original IDs. The column must hold text (`CP-E121`) and follow the rules above. An index
+  with a name of its own is kept as a column of that name, unless there is one already; an
+  index without a name (`_index`) is dropped.
 - `symbol` is reserved in `features.parquet` for gene symbols (plan 3.9). It is optional;
   when present it follows §5.3 like any string column. Symbols need not be unique.
 
@@ -835,7 +841,7 @@ integers and booleans carry a mask. cytoplex maps them as follows.
 | --- | --- | --- |
 | `X` | a named layer | No unnamed matrix (R4). `convert` (2.6) names it by its `layer` argument, default `counts`. |
 | `layers/*` | `layers/<name>` | Tiled canonical CSR only (§4); dense, CSC, unsorted and duplicate-index inputs are converted on import (duplicates summed, as scipy does; repeated booleans stay 1). |
-| `obs`, `var` (dataframe groups, `_index`) | `cells.parquet`, `features.parquet` with `cell_id`, `feature_id` | IDs must be unique (§5.2); anndata only warns. |
+| `obs`, `var` (dataframe groups, `_index`) | `cells.parquet`, `features.parquet` with `cell_id`, `feature_id` | IDs must be unique (§5.2); anndata only warns. They are the index, or the column named `cell_id` or `feature_id` if there is one (§5.2). |
 | categoricals (`codes` + `categories`, `ordered`) | Polars `Enum` + `ordered` in `schema.json` | Category order and unused categories kept; code `-1` becomes null (§5.4). Plain string columns also become `Enum`. |
 | nullable masks in `obs`, `var` | Polars nulls | Masked entries become null (§5.5). |
 | `NaN` in `obs`, `var` float columns | Polars nulls | anndata's missing float (no nullable float encoding); `NaN` in `X` and `layers` stays a value (§5.5). |

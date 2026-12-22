@@ -81,6 +81,9 @@ fn checked_encoding(
     }
 }
 
+/// The member anndata writes an index without a name to.
+const UNNAMED_INDEX: &str = "_index";
+
 /// The member that holds the matrix of `AnnData.raw`.
 pub(crate) const RAW_MATRIX: &str = "raw/X";
 
@@ -120,7 +123,7 @@ pub(crate) fn read_h5ad<'a>(
         }
     }
     if let Some(name) = raw_layer {
-        check_raw_features(file, &features)?;
+        check_raw_features(file)?;
         layers.push(ImportLayer {
             name: name.to_owned(),
             source: matrix(file, RAW_MATRIX, shape, budget_bytes, block_rows)?,
@@ -135,12 +138,11 @@ pub(crate) fn read_h5ad<'a>(
     })
 }
 
-/// `raw/X` can be a layer only if `raw` has the features of `var` (`features`), in their
-/// order.
+/// `raw/X` can be a layer only if `raw` has the features of `var`, in their order.
 ///
 /// # Errors
 /// `CP-E120` if the file has no `raw/X`, or `raw/var` has other features.
-fn check_raw_features(file: &H5File, features: &DataFrame) -> Result<(), CytoplexError> {
+fn check_raw_features(file: &H5File) -> Result<(), CytoplexError> {
     if !file.exists("raw") || !file.exists(RAW_MATRIX) {
         return Err(file.unsupported(
             RAW_MATRIX,
@@ -148,23 +150,10 @@ fn check_raw_features(file: &H5File, features: &DataFrame) -> Result<(), Cytople
             "leave raw_layer out; layer names the matrix X",
         ));
     }
-    // The feature IDs only, as written: before any suffix for repeated ones.
-    let raw = read_dataframe(
-        file,
-        "raw/var",
-        TableAxis::Features,
-        Some(&[]),
-        &mut Vec::new(),
-    )?;
-    let id = TableAxis::Features.id_column();
-    let ids = |frame: &DataFrame| {
-        frame
-            .column(id)
-            .cloned()
-            .map_err(|error| file.read_error("raw/var", error))
-    };
-    let (raw_ids, main_ids) = (ids(&raw)?, ids(features)?);
-    if raw_ids.equals_missing(&main_ids) {
+    // The two indexes as written: before any suffix for repeated names, and whichever of
+    // the tables has a column that holds the IDs.
+    let (raw_ids, main_ids) = (index_values(file, "raw/var")?, index_values(file, "var")?);
+    if raw_ids == main_ids {
         return Ok(());
     }
     let problem = if raw_ids.len() == main_ids.len() {
@@ -182,6 +171,21 @@ fn check_raw_features(file: &H5File, features: &DataFrame) -> Result<(), Cytople
         "leave raw_layer out; to import the raw values of X's features, set \
          adata.layers['counts'] = adata.raw[:, adata.var_names].X in anndata and save the file",
     ))
+}
+
+/// The index of the dataframe group `member`.
+fn index_values(file: &H5File, member: &str) -> Result<Vec<Option<String>>, CytoplexError> {
+    let group = file.group(member, "store obs and var as anndata dataframes")?;
+    string_element(
+        file,
+        &format!("{member}/{}", index_name(file, member, &group)?),
+    )
+}
+
+/// The name of the member that holds the index of a dataframe group.
+fn index_name(file: &H5File, member: &str, group: &Location) -> Result<String, CytoplexError> {
+    attr_string(group, "_index")
+        .ok_or_else(|| file.unsupported(member, "it has no _index attribute", OLD_ANNDATA))
 }
 
 /// A matrix member (`X`, a layer or `raw/X`) as a row source.
@@ -277,9 +281,12 @@ fn expect_kind(
     }
 }
 
-/// A dataframe group as a table: the index as the ID column, then the columns in
-/// `column-order` (those named in `only`, if given). Ordered categoricals are added to
-/// `ordered`.
+/// A dataframe group as a table: the ID column, then the columns in `column-order` (those
+/// named in `only`, if given). Ordered categoricals are added to `ordered`.
+///
+/// The IDs are the index, unless a column has the ID column's name (`to_anndata` with
+/// `var_names` keeps them there): then that column is, and the index, if it has a name of
+/// its own, becomes a column (format.md §12).
 pub(crate) fn read_dataframe(
     file: &H5File,
     member: &str,
@@ -291,20 +298,16 @@ pub(crate) fn read_dataframe(
     let group = file.group(member, accepted)?;
     let kind = checked_encoding(file, member, &group, accepted)?;
     expect_kind(file, member, &kind, &["dataframe"], accepted)?;
-    let index = attr_string(&group, "_index")
-        .ok_or_else(|| file.unsupported(member, "it has no _index attribute", OLD_ANNDATA))?;
+    let index = index_name(file, member, &group)?;
     let column_order = attr_strings(&group, "column-order")
         .ok_or_else(|| file.unsupported(member, "it has no column-order attribute", OLD_ANNDATA))?;
     let index_member = format!("{member}/{index}");
-    let ids = string_element(file, &index_member)?;
-    let n_rows = ids.len() as u64;
-    let mut columns: Vec<Column> = vec![Series::new(axis.id_column().into(), ids).into_column()];
-    for name in column_order {
-        if only.is_some_and(|only| !only.contains(&name.as_str())) {
-            continue;
-        }
+    let index_values = string_element(file, &index_member)?;
+    let n_rows = index_values.len() as u64;
+    let wanted = |name: &str| only.is_none_or(|only| only.contains(&name));
+    let read_column = |name: &str| {
         let column_member = format!("{member}/{name}");
-        let (series, is_ordered) = column(file, &column_member, &name)?;
+        let (series, is_ordered) = column(file, &column_member, name)?;
         if series.len() as u64 != n_rows {
             return Err(CytoplexError::InvalidInput {
                 path: file.label(&column_member),
@@ -313,6 +316,25 @@ pub(crate) fn read_dataframe(
                 advice: "save the file again with anndata, which keeps columns aligned".to_owned(),
             });
         }
+        Ok((series, is_ordered))
+    };
+    let id_name = axis.id_column();
+    let mut columns: Vec<Column> = Vec::with_capacity(column_order.len() + 2);
+    if column_order.iter().any(|name| name == id_name) {
+        let (ids, _) = read_column(id_name)?;
+        columns.push(text_ids(file, member, ids)?.into_column());
+        let named = index != UNNAMED_INDEX && index != id_name && !column_order.contains(&index);
+        if named && wanted(&index) {
+            columns.push(Series::new(index.as_str().into(), index_values).into_column());
+        }
+    } else {
+        columns.push(Series::new(id_name.into(), index_values).into_column());
+    }
+    for name in column_order {
+        if name == id_name || !wanted(&name) {
+            continue;
+        }
+        let (series, is_ordered) = read_column(&name)?;
         if is_ordered {
             ordered.push((axis, name));
         }
@@ -323,6 +345,28 @@ pub(crate) fn read_dataframe(
         location: "the column names".to_owned(),
         problem: error.to_string(),
         advice: "give every column a unique name".to_owned(),
+    })
+}
+
+/// The column of `member` that is named like the ID column, as strings.
+///
+/// # Errors
+/// `CP-E121` if it does not hold text.
+fn text_ids(file: &H5File, member: &str, ids: Series) -> Result<Series, CytoplexError> {
+    let name = ids.name().clone();
+    if matches!(ids.dtype(), DataType::String | DataType::Enum(..)) {
+        return ids
+            .cast(&DataType::String)
+            .map_err(|error| file.read_error(&format!("{member}/{name}"), error));
+    }
+    Err(CytoplexError::InvalidInput {
+        path: file.label(&format!("{member}/{name}")),
+        location: "the whole column".to_owned(),
+        problem: format!(
+            "a column named '{name}' holds the IDs, but this one has dtype {}, not text",
+            ids.dtype()
+        ),
+        advice: "rename the column; the index then gives the IDs".to_owned(),
     })
 }
 
