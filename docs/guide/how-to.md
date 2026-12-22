@@ -196,15 +196,15 @@ atlas = (
 
     ```text
     shape: (3, 3)
-    ┌───────────────────┬──────┬────────┐
-    │ name              ┆ kind ┆ symbol │
-    │ ---               ┆ ---  ┆ ---    │
-    │ str               ┆ str  ┆ str    │
-    ╞═══════════════════╪══════╪════════╡
-    │ counts:ENSG02     ┆ gene ┆ CST3   │
-    │ normalized:ENSG02 ┆ gene ┆ CST3   │
-    │ log1p:ENSG02      ┆ gene ┆ CST3   │
-    └───────────────────┴──────┴────────┘
+    ┌───────────────────┬─────────┬────────┐
+    │ name              ┆ kind    ┆ symbol │
+    │ ---               ┆ ---     ┆ ---    │
+    │ str               ┆ str     ┆ str    │
+    ╞═══════════════════╪═════════╪════════╡
+    │ counts:ENSG02     ┆ feature ┆ CST3   │
+    │ normalized:ENSG02 ┆ feature ┆ CST3   │
+    │ log1p:ENSG02      ┆ feature ┆ CST3   │
+    └───────────────────┴─────────┴────────┘
     ```
 
     `atlas.names()` lists every name that `pull` and `select` take, with its layer in
@@ -906,5 +906,5 @@ Polars frame write `pl.col`; on an atlas write `cp.col`.
 
 - [Getting started](getting-started.md): a first pipeline, from counts to markers.
 - [Moving from scanpy](../migration.md): every common scanpy call and its counterpart.
-- [Feature names](../feature_names.md): the full rules for what a name can mean.
+- [Names in expressions](../col_names.md): the full rules for what `cp.col("name")` can mean.
 - [Clustering tutorial](../tutorials/clustering.md): a whole analysis on real data.

@@ -121,6 +121,11 @@
   color: var(--md-default-fg-color--light);
 }
 
+/* The buttons wrap on a phone: keep the rows apart. */
+.md-typeset .hero .md-button {
+  margin-bottom: 0.4rem;
+}
+
 .md-typeset .hero .hero-code {
   flex: 1 1 22rem;
   max-width: 30rem;
