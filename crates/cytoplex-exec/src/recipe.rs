@@ -124,6 +124,28 @@ impl<'a> Recipes<'a> {
                     Arc::new(ExprNode::Log1p(new))
                 }
             }
+            ExprNode::IsIn { input, values } => {
+                let new = self.substitute(input, axis)?;
+                if Arc::ptr_eq(&new, input) {
+                    Arc::clone(node)
+                } else {
+                    Arc::new(ExprNode::IsIn {
+                        input: new,
+                        values: Arc::clone(values),
+                    })
+                }
+            }
+            ExprNode::Replace { input, mapping } => {
+                let new = self.substitute(input, axis)?;
+                if Arc::ptr_eq(&new, input) {
+                    Arc::clone(node)
+                } else {
+                    Arc::new(ExprNode::Replace {
+                        input: new,
+                        mapping: Arc::clone(mapping),
+                    })
+                }
+            }
         })
     }
 

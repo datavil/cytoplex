@@ -201,6 +201,19 @@ fn cell_predicates() -> Vec<CellExpr> {
             .str(StrFunction::EndsWith("-1".to_owned()))
             .unwrap(),
         cell("batch").null_test(NullTest::IsNull).unwrap(),
+        // Issue 81.
+        cell("batch")
+            .is_in(["a\"'\n", "✓"].map(|value| Literal::String(value.to_owned())))
+            .unwrap(),
+        cell("score")
+            .is_in([Literal::Int(i64::MIN), Literal::Float(0.1)])
+            .unwrap(),
+        cell("flag").is_in([]).unwrap(),
+        cell("batch")
+            .replace([("a".to_owned(), "b\n".to_owned())])
+            .unwrap()
+            .is_in([Literal::String("b\n".to_owned())])
+            .unwrap(),
         cell("score").null_test(NullTest::IsNotNull).unwrap(),
         cell("flag").not().unwrap(),
         bin(

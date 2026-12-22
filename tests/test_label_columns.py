@@ -83,6 +83,11 @@ def _copied_id(atlas: Atlas) -> Atlas:
     return atlas.with_cells(label=cell_column("cell_id"))
 
 
+def _renamed_label(atlas: Atlas) -> Atlas:
+    renamed = cell_column("first").replace({"0": "a"}).replace({"a": "0"})
+    return atlas.leiden(seed=0, into="first").with_cells(label=renamed)
+
+
 def _label_groups(atlas: Atlas) -> Atlas:
     return _leiden(atlas).aggregate("label", layer="counts")
 
@@ -91,7 +96,7 @@ def _id_groups(atlas: Atlas) -> Atlas:
     return _copied_id(atlas).aggregate("label", layer="counts")
 
 
-LABELS = [_leiden, _louvain, _metacells, _copied_label, _label_groups]
+LABELS = [_leiden, _louvain, _metacells, _copied_label, _renamed_label, _label_groups]
 TEXT = [*LABELS, _copied_id, _id_groups]
 Step = Callable[[Atlas], Atlas]
 

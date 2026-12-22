@@ -17,18 +17,20 @@
 use std::sync::Arc;
 
 use cytoplex_core::{
-    Axis, ColumnDtype, ColumnSchema, EmbeddingSchema, FloatDtype, GraphSchema, LayerDtype,
-    LayerSchema, ModalitySchema, TableSchema,
+    Axis, CellExpr, ColumnDtype, ColumnSchema, EmbeddingSchema, FeatureExpr, FloatDtype,
+    GraphSchema, LayerDtype, LayerSchema, ModalitySchema, TableSchema,
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{Estimate, Member, Plan, Returned};
 use cytoplex_store::{CsrMatrix, FloatValues, TableAxis};
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyDict, PyList, PyString};
 use pyo3_stub_gen::derive::*;
 
+use crate::atlas::wrong_type;
 use crate::batches::MatrixBatches;
+use crate::data_access::{self, RunArgs};
 use crate::errors::to_py_err;
 use crate::handoff;
 use crate::lazy_table;
@@ -362,6 +364,85 @@ impl PyTable {
     #[gen_stub(override_return_type(type_repr = "Estimate", imports = ()))]
     fn estimate<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         estimate_dict(py, self.handle.estimate())
+    }
+
+    /// One column of the table, as a Polars ``Series``.
+    ///
+    /// Runs the plan now, computing only this column (R1). ``atlas.features.pull("symbol")``
+    /// is ``atlas.pull(feature_column("symbol"))`` with the series named ``symbol``. For the
+    /// values of a gene, use ``Atlas.pull``.
+    ///
+    /// Parameters
+    /// ----------
+    /// column : str
+    ///     The name of a column of this table, one of ``columns``.
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
+    ///     it. The result counts, at the most it can be: how many cells or features a
+    ///     filter on data keeps is only known once it ran.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core. The result does
+    ///     not depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread while the plan runs.
+    ///
+    /// Returns
+    /// -------
+    /// polars.Series
+    ///     A new series the caller owns (R2), named ``column``: one row per cell or
+    ///     feature the plan keeps, in the order of ``to_polars()``. A stored text column is
+    ///     an ``Enum``. Handed to Polars without a copy (the Arrow C stream interface).
+    ///
+    /// Raises
+    /// ------
+    /// ResolutionError
+    ///     ``CP-E210``: the table has no such column, with close matches.
+    /// ExpressionError
+    ///     ``CP-E205``: ``column`` is not a ``str``.
+    /// PlanError
+    ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
+    ///     accepted.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
+    /// NotImplementedYetError
+    ///     ``CP-E601``: the plan has a step the executor does not run yet.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).features.pull("symbol").to_list()
+    /// ['CD3E', 'CD4', 'MS4A1']
+    #[pyo3(signature = (column, /, *, memory_limit = None, threads = None, progress = None))]
+    #[gen_stub(override_return_type(type_repr = "polars.Series", imports = ("polars",)))]
+    fn pull<'py>(
+        &self,
+        py: Python<'py>,
+        #[gen_stub(override_type(type_repr = "builtins.str", imports = ("builtins",)))]
+        column: &Bound<'py, PyAny>,
+        memory_limit: Option<&Bound<'py, PyAny>>,
+        threads: Option<&Bound<'py, PyAny>>,
+        progress: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let Ok(name) = column.cast::<PyString>() else {
+            let error = wrong_type("Table.pull", "a str, the name of a column", column);
+            return Err(to_py_err(py, &error));
+        };
+        let name = name.to_cow()?.into_owned();
+        let plan = self.handle.plan();
+        let args = RunArgs {
+            memory_limit,
+            threads,
+            progress,
+        };
+        match self.handle.axis() {
+            Axis::Cells => {
+                let expression = CellExpr::column(name.clone());
+                data_access::pull_cells(py, "Table.pull", plan, name, expression, args)
+            }
+            Axis::Features => {
+                let expression = FeatureExpr::column(name.clone());
+                data_access::pull_features_column(py, "Table.pull", plan, name, expression, args)
+            }
+        }
     }
 
     /// Run the plan and return the table as a Polars ``DataFrame``.

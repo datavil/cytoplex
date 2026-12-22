@@ -1029,7 +1029,9 @@ fn evaluate<A: ExprAxis>(expr: &Expr<A>, data: &Data) -> Result<Series, String> 
             ExprNode::Not(input)
             | ExprNode::Str { input, .. }
             | ExprNode::Null { input, .. }
-            | ExprNode::Log1p(input) => {
+            | ExprNode::Log1p(input)
+            | ExprNode::IsIn { input, .. }
+            | ExprNode::Replace { input, .. } => {
                 stack.push(input);
             }
         }

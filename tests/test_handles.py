@@ -41,7 +41,7 @@ HANDLES: dict[str, type] = {
 # read-only (see ALLOWED_PUBLIC).
 INSPECTION = {"names", "schema", "estimate"}
 TERMINALS = {
-    "Table": {"to_polars", "lazy", "columns"},
+    "Table": {"to_polars", "lazy", "columns", "pull"},
     "Matrix": {"to_scipy", "to_batches", "to_dense", "to_torch"},
     "Embedding": {"to_numpy", "to_torch", "variance_ratio"},
     "Graph": {"to_scipy", "to_edges"},
@@ -62,10 +62,10 @@ READ_ONLY_PROPERTIES = {"columns"}
 
 
 def _allowed_public(name: str) -> bool:
-    """A public member is an inspection method, ``lazy``, a ``to_*`` terminal or a PCA's
-    ``variance_ratio`` (issue 47), which reads only.
+    """A public member is an inspection method, ``lazy``, a ``to_*`` terminal, ``pull`` (one
+    column of a table, issue 81) or a PCA's ``variance_ratio`` (issue 47), which reads only.
     """
-    named = INSPECTION | READ_ONLY_PROPERTIES | {"lazy", "variance_ratio"}
+    named = INSPECTION | READ_ONLY_PROPERTIES | {"lazy", "pull", "variance_ratio"}
     return name in named or name.startswith("to_")
 
 

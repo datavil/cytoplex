@@ -6,8 +6,8 @@
 //! and every other feature is added to `Plan::removed_features`, so reading it later raises
 //! `CP-E203` at plan build (R9). Stored derived cell columns are stale downstream
 //! (`CP-E301`). Per-cell: a projection, each cell keeps its values of these features.
-//! Does not: look features up by symbol (`by='symbol'` is on `col` only) or
-//! check against an earlier filter on data, whose kept features are known only when the
+//! Symbols are resolved to IDs when the node is built (R6): the plan holds IDs only.
+//! Does not: check against an earlier filter on data, whose kept features are known only when the
 //! plan runs (the executor raises `CP-E203` for a selected feature it dropped).
 
 use std::collections::HashSet;
@@ -147,5 +147,33 @@ impl Plan {
             }
         }
         Ok(self.extend(SelectFeatures { feature_ids }, Self::SelectFeatures))
+    }
+
+    /// This plan keeping only the features whose symbols are `symbols`, in that order;
+    /// otherwise as [`Plan::select_features`].
+    ///
+    /// # Errors
+    /// `CP-E204` for a symbol several features share, listing them; `CP-E210` for one no
+    /// feature has, or a store without a text `symbol` column; and those of
+    /// [`Plan::select_features`].
+    pub fn select_features_by_symbol(
+        self: &Arc<Self>,
+        symbols: impl IntoIterator<Item = String>,
+    ) -> Result<Arc<Self>, CytoplexError> {
+        self.check_open("select_features")?;
+        let symbols: Vec<String> = symbols.into_iter().collect();
+        check_unique("select_features", "feature_ids", &symbols)?;
+        let resolver = self.resolver();
+        let feature_ids = symbols
+            .iter()
+            .map(|symbol| {
+                let call = format!(
+                    "select_features([..., {}, ...], by='symbol')",
+                    quoted(symbol)
+                );
+                resolver.feature_id_of_symbol(symbol, &call)
+            })
+            .collect::<Result<Vec<String>, CytoplexError>>()?;
+        self.select_features(feature_ids)
     }
 }

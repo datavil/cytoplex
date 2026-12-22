@@ -86,6 +86,7 @@ mod property_cases;
 mod qc;
 mod recipe;
 mod reduction;
+mod replaced_labels;
 mod run_control;
 mod run_members;
 mod scale;

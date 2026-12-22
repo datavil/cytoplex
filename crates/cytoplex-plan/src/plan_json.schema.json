@@ -408,7 +408,8 @@
           "enum": [
             "column", "recompute", "feature_values", "cell_values", "embedding",
             "col", "qc", "is_outlier", "feature_qc", "boolean", "int", "float", "string", "binary", "not",
-            "starts_with", "ends_with", "is_null", "is_not_null", "log1p"
+            "starts_with", "ends_with", "is_null", "is_not_null", "log1p",
+            "is_in", "replace"
           ]
         }
       },
@@ -428,7 +429,9 @@
         {"if": {"required": ["op"], "properties": {"op": {"const": "binary"}}}, "then": {"$ref": "#/$defs/entry_binary"}},
         {"if": {"required": ["op"], "properties": {"op": {"enum": ["not", "is_null", "is_not_null", "log1p"]}}}, "then": {"$ref": "#/$defs/entry_unary"}},
         {"if": {"required": ["op"], "properties": {"op": {"const": "starts_with"}}}, "then": {"$ref": "#/$defs/entry_starts_with"}},
-        {"if": {"required": ["op"], "properties": {"op": {"const": "ends_with"}}}, "then": {"$ref": "#/$defs/entry_ends_with"}}
+        {"if": {"required": ["op"], "properties": {"op": {"const": "ends_with"}}}, "then": {"$ref": "#/$defs/entry_ends_with"}},
+        {"if": {"required": ["op"], "properties": {"op": {"const": "is_in"}}}, "then": {"$ref": "#/$defs/entry_is_in"}},
+        {"if": {"required": ["op"], "properties": {"op": {"const": "replace"}}}, "then": {"$ref": "#/$defs/entry_replace"}}
       ]
     },
     "entry_name": {
@@ -546,6 +549,37 @@
       "required": ["suffix", "input"],
       "additionalProperties": false,
       "properties": {"op": true, "suffix": {"type": "string"}, "input": {"$ref": "#/$defs/uint"}}
+    },
+    "entry_is_in": {
+      "description": "values: a boolean, int, float or string entry each, all of the operand's kind.",
+      "required": ["values", "input"],
+      "additionalProperties": false,
+      "properties": {
+        "op": true,
+        "values": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {"$ref": "#/$defs/expr_entry"},
+              {"properties": {"op": {"enum": ["boolean", "int", "float", "string"]}}}
+            ]
+          }
+        },
+        "input": {"$ref": "#/$defs/uint"}
+      }
+    },
+    "entry_replace": {
+      "description": "mapping: pairs of an old and its new name.",
+      "required": ["mapping", "input"],
+      "additionalProperties": false,
+      "properties": {
+        "op": true,
+        "mapping": {
+          "type": "array",
+          "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}
+        },
+        "input": {"$ref": "#/$defs/uint"}
+      }
     },
 
     "atlas_schema": {

@@ -503,13 +503,16 @@ SCAN "..." (2 cells x 3 features)
 ### Atlas.select_features
 
 ```python
-Atlas.select_features(feature_ids: Sequence[str], /) -> Atlas
+Atlas.select_features(feature_ids: Sequence[str], /, *, by: Literal['id', 'symbol'] = 'id') -> Atlas
 ```
 
 Keep the given features, in the given order.
 
 ```python
 >>> print(scan(store).select_features(["ENSG03", "ENSG01"]))
+SELECT_FEATURES ['ENSG03', 'ENSG01']
+SCAN "..." (2 cells x 3 features)
+>>> print(scan(store).select_features(["MS4A1", "CD3E"], by="symbol"))
 SELECT_FEATURES ['ENSG03', 'ENSG01']
 SCAN "..." (2 cells x 3 features)
 ```
@@ -1725,6 +1728,19 @@ What the table looks like, from metadata alone (no data is read).
 {'n_rows': 3, 'n_columns': 3, 'nnz': None, 'dense_bytes': None}
 ```
 
+### Table.pull
+
+```python
+Table.pull(column: str, /, *, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> polars.Series
+```
+
+One column of the table, as a Polars ``Series``.
+
+```python
+>>> scan(store).features.pull("symbol").to_list()
+['CD3E', 'CD4', 'MS4A1']
+```
+
 ### Table.to_polars
 
 ```python
@@ -1816,6 +1832,32 @@ The natural logarithm of one plus each value: a float expression.
 ```python
 >>> cell_column("total_counts").log1p()
 cell_column('total_counts').log1p()
+```
+
+### CellExpr.is_in
+
+```python
+CellExpr.is_in(values: Iterable[str] | Iterable[float]) -> CellExpr[Boolean]
+```
+
+Whether each value is one of ``values``: a boolean expression.
+
+```python
+>>> cell_column("label").is_in(["1", "2"])
+cell_column('label').is_in(['1', '2'])
+```
+
+### CellExpr.replace
+
+```python
+CellExpr.replace(mapping: Mapping[str, str]) -> CellExpr[String]
+```
+
+This text with some values replaced by others, such as cluster labels by the names of cell types.
+
+```python
+>>> cell_column("label").replace({"0": "T cell"})
+cell_column('label').replace({'0': 'T cell'})
 ```
 
 ### CellExpr.recompute
@@ -1950,6 +1992,32 @@ The natural logarithm of one plus each value: a float expression.
 feature_column('total_counts').log1p()
 ```
 
+### FeatureExpr.is_in
+
+```python
+FeatureExpr.is_in(values: Iterable[str] | Iterable[float]) -> FeatureExpr[Boolean]
+```
+
+Whether each value is one of ``values``: a boolean expression.
+
+```python
+>>> feature_column("label").is_in(["1", "2"])
+feature_column('label').is_in(['1', '2'])
+```
+
+### FeatureExpr.replace
+
+```python
+FeatureExpr.replace(mapping: Mapping[str, str]) -> FeatureExpr[String]
+```
+
+This text with some values replaced by others, such as cluster labels by the names of cell types.
+
+```python
+>>> feature_column("label").replace({"0": "T cell"})
+feature_column('label').replace({'0': 'T cell'})
+```
+
 ### FeatureExpr.recompute
 
 ```python
@@ -2082,6 +2150,32 @@ The natural logarithm of one plus each value: a float expression.
 ```python
 >>> col("total_counts").log1p()
 col('total_counts').log1p()
+```
+
+### ColExpr.is_in
+
+```python
+ColExpr.is_in(values: Iterable[str] | Iterable[float]) -> ColExpr[Boolean]
+```
+
+Whether each value is one of ``values``: a boolean expression.
+
+```python
+>>> col("label").is_in(["1", "2"])
+col('label').is_in(['1', '2'])
+```
+
+### ColExpr.replace
+
+```python
+ColExpr.replace(mapping: Mapping[str, str]) -> ColExpr[String]
+```
+
+This text with some values replaced by others, such as cluster labels by the names of cell types.
+
+```python
+>>> col("label").replace({"0": "T cell"})
+col('label').replace({'0': 'T cell'})
 ```
 
 ### ColExpr.recompute

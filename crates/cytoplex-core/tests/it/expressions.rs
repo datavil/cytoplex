@@ -361,3 +361,98 @@ fn str_functions_work_on_categorical_columns() {
         .unwrap();
     assert_eq!(kept.height(), 2);
 }
+
+fn text(values: &[&str]) -> Vec<Literal> {
+    values
+        .iter()
+        .map(|value| Literal::String((*value).to_owned()))
+        .collect()
+}
+
+fn pairs(names: &[(&str, &str)]) -> Vec<(String, String)> {
+    names
+        .iter()
+        .map(|(old, new)| ((*old).to_owned(), (*new).to_owned()))
+        .collect()
+}
+
+#[test]
+fn is_in_and_replace_render_as_python() {
+    let label = CellExpr::column("leiden");
+    let inside = label.is_in(text(&["1", "it's"])).unwrap();
+    assert_eq!(inside.dtype(), ExprDtype::Boolean);
+    assert_eq!(
+        inside.to_string(),
+        "cell_column('leiden').is_in(['1', 'it\\'s'])"
+    );
+    let sum = CellExpr::binary(n_features(), BinaryOp::Add, Literal::Int(1)).unwrap();
+    assert_eq!(
+        sum.is_in([Literal::Int(1), Literal::Float(2.5)])
+            .unwrap()
+            .to_string(),
+        "(cell_column('n_features') + 1).is_in([1, 2.5])"
+    );
+    let renamed = label.replace(pairs(&[("0", "T"), ("1", "B")])).unwrap();
+    assert_eq!(renamed.dtype(), ExprDtype::String);
+    assert_eq!(
+        renamed.to_string(),
+        "cell_column('leiden').replace({'0': 'T', '1': 'B'})"
+    );
+}
+
+#[test]
+fn is_in_and_replace_check_their_operands() {
+    let flag = gt(&n_features(), 1);
+    for error in [
+        flag.is_in(text(&["1"])).unwrap_err(),
+        n_features()
+            .is_in([Literal::Int(1), Literal::String("1".to_owned())])
+            .unwrap_err(),
+        flag.replace(pairs(&[])).unwrap_err(),
+    ] {
+        assert_eq!(error.code(), "CP-E205");
+    }
+}
+
+#[test]
+fn is_in_and_replace_evaluate_with_nulls() {
+    let frame = DataFrame::new_infer_height(vec![
+        Series::new("label".into(), &[Some("0"), None, Some("1"), Some("2")]).into(),
+        Series::new("n".into(), &[Some(1_i64), None, Some(3), Some(4)]).into(),
+    ])
+    .unwrap();
+    let label = CellExpr::column("label");
+    let inside = label.is_in(text(&["0", "2", "9"])).unwrap();
+    let numbers = CellExpr::column("n")
+        .is_in([Literal::Int(3), Literal::Float(4.0), Literal::Int(9)])
+        .unwrap();
+    let swapped = label.replace(pairs(&[("0", "1"), ("1", "0")])).unwrap();
+    let out = frame
+        .lazy()
+        .select([
+            inside.to_polars().unwrap().alias("inside"),
+            numbers.to_polars().unwrap().alias("numbers"),
+            swapped.to_polars().unwrap().alias("swapped"),
+        ])
+        .collect()
+        .unwrap();
+    let booleans = |name: &str| -> Vec<Option<bool>> {
+        out.column(name).unwrap().bool().unwrap().iter().collect()
+    };
+    assert_eq!(
+        booleans("inside"),
+        [Some(true), None, Some(false), Some(true)]
+    );
+    assert_eq!(
+        booleans("numbers"),
+        [Some(false), None, Some(true), Some(true)]
+    );
+    let names: Vec<Option<&str>> = out
+        .column("swapped")
+        .unwrap()
+        .str()
+        .unwrap()
+        .iter()
+        .collect();
+    assert_eq!(names, [Some("1"), None, Some("0"), Some("2")]);
+}

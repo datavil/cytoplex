@@ -25,7 +25,7 @@ use cytoplex_plan::Plan;
 use pyo3::IntoPyObjectExt;
 use pyo3::basic::CompareOp;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyFloat, PyInt, PyString, PyType};
+use pyo3::types::{PyBool, PyFloat, PyInt, PyMapping, PyString, PyType};
 use pyo3_stub_gen::derive::*;
 
 use crate::errors::to_py_err;
@@ -94,6 +94,63 @@ fn literal(operation: &str, other: &Bound<'_, PyAny>) -> Result<Option<Literal>,
         )));
     }
     Ok(None)
+}
+
+/// The `CP-E205` error for `value`, an argument (or an item of one) of `operation`.
+fn wrong_argument(
+    py: Python<'_>,
+    operation: &str,
+    accepted: &str,
+    value: &Bound<'_, PyAny>,
+) -> PyErr {
+    let mut error = foreign_operand(operation, value);
+    if let CytoplexError::ExpressionOperand { accepted: text, .. } = &mut error {
+        accepted.clone_into(text);
+    }
+    to_py_err(py, &error)
+}
+
+/// The `values` of `is_in`: any iterable of literals but a `str`.
+fn literals(py: Python<'_>, values: &Bound<'_, PyAny>) -> PyResult<Vec<Literal>> {
+    const ACCEPTED: &str = "a list of str, or of bool, int and float; is_null() finds missing \
+                            values";
+    let refused = |value: &Bound<'_, PyAny>| wrong_argument(py, "is_in", ACCEPTED, value);
+    if values.is_instance_of::<PyString>() || AnyExpr::extract(values).is_some() {
+        return Err(refused(values));
+    }
+    let Ok(items) = values.try_iter() else {
+        return Err(refused(values));
+    };
+    items
+        .map(|item| {
+            let item = item?;
+            literal("is_in", &item)
+                .map_err(|error| to_py_err(py, &error))?
+                .ok_or_else(|| refused(&item))
+        })
+        .collect()
+}
+
+/// The `mapping` of `replace`: a dict of `str` to `str`, as pairs.
+fn names(py: Python<'_>, mapping: &Bound<'_, PyAny>) -> PyResult<Vec<(String, String)>> {
+    let refused =
+        |value: &Bound<'_, PyAny>| wrong_argument(py, "replace", "a dict of str to str", value);
+    let Ok(dict) = mapping.cast::<PyMapping>() else {
+        return Err(refused(mapping));
+    };
+    let text = |value: &Bound<'_, PyAny>| -> PyResult<String> {
+        match value.cast::<PyString>() {
+            Ok(text) => Ok(text.to_cow()?.into_owned()),
+            Err(_) => Err(refused(value)),
+        }
+    };
+    dict.items()?
+        .iter()
+        .map(|item| {
+            let (old, new) = item.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()?;
+            Ok((text(&old)?, text(&new)?))
+        })
+        .collect()
 }
 
 /// Any of the three expression classes, unwrapped.
@@ -522,6 +579,73 @@ macro_rules! expr_class {
             #[doc = concat!(" ", $column, "('total_counts').log1p()")]
             fn log1p(&self, py: Python<'_>) -> PyResult<Self> {
                 self.expr.log1p().map(|expr| Self { expr }).map_err(|error| to_py_err(py, &error))
+            }
+
+            /// Whether each value is one of ``values``: a boolean expression.
+            ///
+            /// The same as ``==`` with each value, joined by ``|``: a label the column does
+            /// not have matches no row, and a missing value stays missing, so a filter
+            /// drops it. An empty list matches no row.
+            ///
+            /// Parameters
+            /// ----------
+            /// values : list of str, or list of bool, int and float
+            ///     The values to look for, of the expression's kind. Any iterable but a
+            ///     ``str`` works, such as a Polars ``Series``.
+            ///
+            /// Returns
+            /// -------
+            /// The same expression class, of dtype ``Boolean``. Nothing is read.
+            ///
+            /// Raises
+            /// ------
+            /// ExpressionError
+            ///     ``CP-E205``: ``values`` is not a list, or a value is not of the
+            ///     expression's kind (cluster labels are text: ``"1"``, not ``1``) or is
+            ///     ``None`` (use ``is_null()``). ``CP-E207``: the expression would be too
+            ///     deep.
+            ///
+            /// Examples
+            /// --------
+            #[doc = concat!(" >>> ", $column, r#"("label").is_in(["1", "2"])"#)]
+            #[doc = concat!(" ", $column, "('label').is_in(['1', '2'])")]
+            fn is_in(&self, py: Python<'_>, values: &Bound<'_, PyAny>) -> PyResult<Self> {
+                let values = literals(py, values)?;
+                self.expr.is_in(values).map(|expr| Self { expr }).map_err(|error| to_py_err(py, &error))
+            }
+
+            /// This text with some values replaced by others, such as cluster labels by
+            /// the names of cell types.
+            ///
+            /// A value that is no key of ``mapping`` stays as it is, a missing one stays
+            /// missing, and a key the column does not have changes nothing. Two values
+            /// given one name are merged. Added as a column, the result of a categorical
+            /// column is an unordered categorical whose categories follow the column's: a
+            /// new name stands where the first of its old labels stood.
+            ///
+            /// Parameters
+            /// ----------
+            /// mapping : dict of str to str
+            ///     The new value of each old one.
+            ///
+            /// Returns
+            /// -------
+            /// The same expression class, of dtype ``String``. Nothing is read.
+            ///
+            /// Raises
+            /// ------
+            /// ExpressionError
+            ///     ``CP-E205``: the expression is not a string expression, or ``mapping``
+            ///     is not a dict of str to str. ``CP-E207``: the expression would be too
+            ///     deep.
+            ///
+            /// Examples
+            /// --------
+            #[doc = concat!(" >>> ", $column, r#"("label").replace({"0": "T cell"})"#)]
+            #[doc = concat!(" ", $column, "('label').replace({'0': 'T cell'})")]
+            fn replace(&self, py: Python<'_>, mapping: &Bound<'_, PyAny>) -> PyResult<Self> {
+                let mapping = names(py, mapping)?;
+                self.expr.replace(mapping).map(|expr| Self { expr }).map_err(|error| to_py_err(py, &error))
             }
 
             /// This column, computed again from its lineage instead of read as stored.

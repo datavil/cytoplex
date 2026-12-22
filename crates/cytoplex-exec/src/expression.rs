@@ -16,6 +16,7 @@ use cytoplex_error::CytoplexError;
 use polars::prelude::{DataFrame, DataType, IntoLazy, Series, col};
 
 use crate::compare_categories::compare_categories;
+use crate::replaced_labels::with_categories;
 
 /// A resolved expression and the table columns it reads.
 #[derive(Debug, Clone)]
@@ -116,6 +117,7 @@ impl Prepared {
                 .map_err(|error| corrupt(error.to_string()))?;
         }
         let result = frame
+            .clone()
             .lazy()
             .with_column(lowered.alias(VALUE))
             .select([col(VALUE)])
@@ -135,7 +137,7 @@ impl Prepared {
                 values.len()
             )));
         }
-        Ok(values)
+        with_categories(&self.node, values, &frame).map_err(|error| corrupt(error.to_string()))
     }
 }
 
@@ -162,7 +164,9 @@ fn sources(node: &ExprNode) -> Vec<&Source> {
             ExprNode::Not(input)
             | ExprNode::Str { input, .. }
             | ExprNode::Null { input, .. }
-            | ExprNode::Log1p(input) => {
+            | ExprNode::Log1p(input)
+            | ExprNode::IsIn { input, .. }
+            | ExprNode::Replace { input, .. } => {
                 stack.push(input);
             }
         }

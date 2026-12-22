@@ -416,7 +416,11 @@ class Atlas:
         axis: typing.Literal["cells", "features", 0, 1] | None = None,
     ) -> Atlas: ...
     def select_features(
-        self, feature_ids: collections.abc.Sequence[builtins.str], /
+        self,
+        feature_ids: collections.abc.Sequence[builtins.str],
+        /,
+        *,
+        by: typing.Literal["id", "symbol"] = "id",
     ) -> Atlas:
         r"""
         Keep the given features, in the given order.
@@ -424,7 +428,12 @@ class Atlas:
         Parameters
         ----------
         feature_ids : list of str
-            Feature IDs (the store's ``feature_id`` column, not symbols), each once.
+            Feature IDs (the store's ``feature_id`` column), or symbols with
+            ``by="symbol"``; each once.
+        by : {"id", "symbol"}, default="id"
+            Whether ``feature_ids`` holds feature IDs or symbols. A symbol must name exactly
+            one feature (``CP-E204`` lists the features otherwise). It is resolved to its
+            feature ID when called (R6).
 
         Returns
         -------
@@ -434,15 +443,20 @@ class Atlas:
         Raises
         ------
         ResolutionError
-            ``CP-E210``: a feature ID is not in the store, with the closest IDs.
+            ``CP-E210``: a feature ID or symbol is not in the store, with the closest ones.
+            ``CP-E204``: a symbol of several features. ``CP-E214``: ``by`` is not ``"id"`` or
+            ``"symbol"``.
         RemovedFeatureError
             ``CP-E203``: a feature was removed earlier in the plan.
         PlanError
-            ``CP-E215``: a feature ID is listed twice.
+            ``CP-E215``: a feature ID or symbol is listed twice.
 
         Examples
         --------
         >>> print(scan(store).select_features(["ENSG03", "ENSG01"]))
+        SELECT_FEATURES ['ENSG03', 'ENSG01']
+        SCAN "..." (2 cells x 3 features)
+        >>> print(scan(store).select_features(["MS4A1", "CD3E"], by="symbol"))
         SELECT_FEATURES ['ENSG03', 'ENSG01']
         SCAN "..." (2 cells x 3 features)
         """
@@ -4187,6 +4201,65 @@ class Table:
         >>> scan(store).features.estimate()
         {'n_rows': 3, 'n_columns': 3, 'nnz': None, 'dense_bytes': None}
         """
+    def pull(
+        self,
+        column: builtins.str,
+        /,
+        *,
+        memory_limit: builtins.str | builtins.int | None = None,
+        threads: builtins.int | None = None,
+        progress: collections.abc.Callable[
+            [builtins.int, builtins.int], builtins.object
+        ]
+        | None = None,
+    ) -> polars.Series:
+        r"""
+        One column of the table, as a Polars ``Series``.
+
+        Runs the plan now, computing only this column (R1). ``atlas.features.pull("symbol")``
+        is ``atlas.pull(feature_column("symbol"))`` with the series named ``symbol``. For the
+        values of a gene, use ``Atlas.pull``.
+
+        Parameters
+        ----------
+        column : str
+            The name of a column of this table, one of ``columns``.
+        memory_limit : str or int or None, default=None
+            The most memory this call may add to the process, as ``Atlas.collect`` takes
+            it. The result counts, at the most it can be: how many cells or features a
+            filter on data keeps is only known once it ran.
+        threads : int or None, default=None
+            Threads that run the plan; ``None`` for one per CPU core. The result does
+            not depend on it (R11).
+        progress : callable or None, default=None
+            Called as ``progress(done, total)`` on the calling thread while the plan runs.
+
+        Returns
+        -------
+        polars.Series
+            A new series the caller owns (R2), named ``column``: one row per cell or
+            feature the plan keeps, in the order of ``to_polars()``. A stored text column is
+            an ``Enum``. Handed to Polars without a copy (the Arrow C stream interface).
+
+        Raises
+        ------
+        ResolutionError
+            ``CP-E210``: the table has no such column, with close matches.
+        ExpressionError
+            ``CP-E205``: ``column`` is not a ``str``.
+        PlanError
+            ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
+            accepted.
+        MemoryLimitError
+            ``CP-E401``: the plan cannot run within ``memory_limit``.
+        NotImplementedYetError
+            ``CP-E601``: the plan has a step the executor does not run yet.
+
+        Examples
+        --------
+        >>> scan(store).features.pull("symbol").to_list()
+        ['CD3E', 'CD4', 'MS4A1']
+        """
     def to_polars(
         self,
         *,
@@ -5683,6 +5756,76 @@ class CellExpr(Generic[_D_co]):
          cell_column('total_counts').log1p()
         """
 
+    def is_in(
+        self,
+        values: collections.abc.Iterable[builtins.str]
+        | collections.abc.Iterable[float],
+    ) -> CellExpr[Boolean]:
+        """Whether each value is one of ``values``: a boolean expression.
+
+        The same as ``==`` with each value, joined by ``|``: a label the column does
+        not have matches no row, and a missing value stays missing, so a filter
+        drops it. An empty list matches no row.
+
+        Parameters
+        ----------
+        values : list of str, or list of bool, int and float
+            The values to look for, of the expression's kind. Any iterable but a
+            ``str`` works, such as a Polars ``Series``.
+
+        Returns
+        -------
+        The same expression class, of dtype ``Boolean``. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: ``values`` is not a list, or a value is not of the
+            expression's kind (cluster labels are text: ``"1"``, not ``1``) or is
+            ``None`` (use ``is_null()``). ``CP-E207``: the expression would be too
+            deep.
+
+        Examples
+        --------
+         >>> cell_column("label").is_in(["1", "2"])
+         cell_column('label').is_in(['1', '2'])
+        """
+
+    def replace(
+        self: _CellExprString,
+        mapping: collections.abc.Mapping[builtins.str, builtins.str],
+    ) -> CellExpr[String]:
+        """This text with some values replaced by others, such as cluster labels by
+        the names of cell types.
+
+        A value that is no key of ``mapping`` stays as it is, a missing one stays
+        missing, and a key the column does not have changes nothing. Two values
+        given one name are merged. Added as a column, the result of a categorical
+        column is an unordered categorical whose categories follow the column's: a
+        new name stands where the first of its old labels stood.
+
+        Parameters
+        ----------
+        mapping : dict of str to str
+            The new value of each old one.
+
+        Returns
+        -------
+        The same expression class, of dtype ``String``. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: the expression is not a string expression, or ``mapping``
+            is not a dict of str to str. ``CP-E207``: the expression would be too
+            deep.
+
+        Examples
+        --------
+         >>> cell_column("label").replace({"0": "T cell"})
+         cell_column('label').replace({'0': 'T cell'})
+        """
+
     def recompute(self) -> CellExpr[_D_co]:
         """This column, computed again from its lineage instead of read as stored.
 
@@ -6041,6 +6184,76 @@ class FeatureExpr(Generic[_D_co]):
         --------
          >>> feature_column("total_counts").log1p()
          feature_column('total_counts').log1p()
+        """
+
+    def is_in(
+        self,
+        values: collections.abc.Iterable[builtins.str]
+        | collections.abc.Iterable[float],
+    ) -> FeatureExpr[Boolean]:
+        """Whether each value is one of ``values``: a boolean expression.
+
+        The same as ``==`` with each value, joined by ``|``: a label the column does
+        not have matches no row, and a missing value stays missing, so a filter
+        drops it. An empty list matches no row.
+
+        Parameters
+        ----------
+        values : list of str, or list of bool, int and float
+            The values to look for, of the expression's kind. Any iterable but a
+            ``str`` works, such as a Polars ``Series``.
+
+        Returns
+        -------
+        The same expression class, of dtype ``Boolean``. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: ``values`` is not a list, or a value is not of the
+            expression's kind (cluster labels are text: ``"1"``, not ``1``) or is
+            ``None`` (use ``is_null()``). ``CP-E207``: the expression would be too
+            deep.
+
+        Examples
+        --------
+         >>> feature_column("label").is_in(["1", "2"])
+         feature_column('label').is_in(['1', '2'])
+        """
+
+    def replace(
+        self: _FeatureExprString,
+        mapping: collections.abc.Mapping[builtins.str, builtins.str],
+    ) -> FeatureExpr[String]:
+        """This text with some values replaced by others, such as cluster labels by
+        the names of cell types.
+
+        A value that is no key of ``mapping`` stays as it is, a missing one stays
+        missing, and a key the column does not have changes nothing. Two values
+        given one name are merged. Added as a column, the result of a categorical
+        column is an unordered categorical whose categories follow the column's: a
+        new name stands where the first of its old labels stood.
+
+        Parameters
+        ----------
+        mapping : dict of str to str
+            The new value of each old one.
+
+        Returns
+        -------
+        The same expression class, of dtype ``String``. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: the expression is not a string expression, or ``mapping``
+            is not a dict of str to str. ``CP-E207``: the expression would be too
+            deep.
+
+        Examples
+        --------
+         >>> feature_column("label").replace({"0": "T cell"})
+         feature_column('label').replace({'0': 'T cell'})
         """
 
     def recompute(self) -> FeatureExpr[_D_co]:
@@ -6477,6 +6690,76 @@ class ColExpr(Generic[_D_co]):
         --------
          >>> col("total_counts").log1p()
          col('total_counts').log1p()
+        """
+
+    def is_in(
+        self,
+        values: collections.abc.Iterable[builtins.str]
+        | collections.abc.Iterable[float],
+    ) -> ColExpr[Boolean]:
+        """Whether each value is one of ``values``: a boolean expression.
+
+        The same as ``==`` with each value, joined by ``|``: a label the column does
+        not have matches no row, and a missing value stays missing, so a filter
+        drops it. An empty list matches no row.
+
+        Parameters
+        ----------
+        values : list of str, or list of bool, int and float
+            The values to look for, of the expression's kind. Any iterable but a
+            ``str`` works, such as a Polars ``Series``.
+
+        Returns
+        -------
+        The same expression class, of dtype ``Boolean``. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: ``values`` is not a list, or a value is not of the
+            expression's kind (cluster labels are text: ``"1"``, not ``1``) or is
+            ``None`` (use ``is_null()``). ``CP-E207``: the expression would be too
+            deep.
+
+        Examples
+        --------
+         >>> col("label").is_in(["1", "2"])
+         col('label').is_in(['1', '2'])
+        """
+
+    def replace(
+        self: _ColExprString,
+        mapping: collections.abc.Mapping[builtins.str, builtins.str],
+    ) -> ColExpr[String]:
+        """This text with some values replaced by others, such as cluster labels by
+        the names of cell types.
+
+        A value that is no key of ``mapping`` stays as it is, a missing one stays
+        missing, and a key the column does not have changes nothing. Two values
+        given one name are merged. Added as a column, the result of a categorical
+        column is an unordered categorical whose categories follow the column's: a
+        new name stands where the first of its old labels stood.
+
+        Parameters
+        ----------
+        mapping : dict of str to str
+            The new value of each old one.
+
+        Returns
+        -------
+        The same expression class, of dtype ``String``. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: the expression is not a string expression, or ``mapping``
+            is not a dict of str to str. ``CP-E207``: the expression would be too
+            deep.
+
+        Examples
+        --------
+         >>> col("label").replace({"0": "T cell"})
+         col('label').replace({'0': 'T cell'})
         """
 
     def recompute(self) -> ColExpr[_D_co]:

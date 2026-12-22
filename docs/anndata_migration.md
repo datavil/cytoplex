@@ -46,7 +46,7 @@ column.
 | `adata.var_names` | `atlas.feature_ids()` | `pl.Series` (`feature_id`) |
 | `adata.obs["n_genes_by_counts"]` | `atlas.pull("n_genes_by_counts")` | `pl.Series` |
 | `adata.obs[["total_counts", "n_genes_by_counts"]]` | `atlas.select("total_counts", "n_genes_by_counts")` | `pl.DataFrame`, `cell_id` first |
-| `adata.var["symbol"]` | `atlas.pull(feature_column("symbol"))` | `pl.Series` |
+| `adata.var["symbol"]` | `atlas.features.pull("symbol")` | `pl.Series` |
 | `adata[:, "ENSG00000105374"].X.toarray().ravel()` | `atlas.pull("ENSG00000105374")` | `pl.Series` |
 | `sc.get.obs_df(adata, keys=["ENSG00000105374"])` | `atlas.pull_features(["ENSG00000105374"])` | `pl.DataFrame`, `cell_id` first |
 | `sc.get.obs_df(adata, keys=["CD3E", "MS4A1"], gene_symbols="symbol")` | `atlas.pull_features(["CD3E", "MS4A1"], by="symbol")` | `pl.DataFrame`, `cell_id` first |

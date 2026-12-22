@@ -159,7 +159,8 @@ fn reads_cells(schema: &PlanSchema, node: &ExprNode) -> bool {
 ///
 /// A plain read keeps its dtype: a column's (`Enum` included), a matrix read the
 /// layer's (`float32` is `Float32`, `uint32` is `UInt32`), an embedding component its
-/// dtype. Any other expression gets the dtype Polars infers for it, asked of Polars
+/// dtype. The replaced labels of an `Enum` column are an `Enum`, their number not known
+/// (issue 81). Any other expression gets the dtype Polars infers for it, asked of Polars
 /// itself with one empty stand-in column per leaf (`Enum` and `String` leaves stand in
 /// as `String`; `uint32` matrix reads, detected features and detected cells as `Float64`,
 /// so arithmetic on counts does not wrap, task 5.8), so supertypes, literals that adapt or
@@ -169,6 +170,12 @@ fn reads_cells(schema: &PlanSchema, node: &ExprNode) -> bool {
 pub fn column_dtype(schema: &PlanSchema, axis: Axis, node: &ExprNode) -> ColumnDtype {
     match node {
         ExprNode::Source(source) => source_dtype(schema, axis, source),
+        // Renamed labels are labels: how many are left is known once the plan runs. A
+        // replaced copy of the IDs stays text, as the copy.
+        ExprNode::Replace { input, .. } => match column_dtype(schema, axis, input) {
+            ColumnDtype::Enum { .. } => ColumnDtype::LABELS,
+            _ => ColumnDtype::String,
+        },
         _ => inferred_dtype(schema, axis, node).unwrap_or(ColumnDtype::Float64),
     }
 }

@@ -246,12 +246,12 @@ Tables come back as [Polars](https://docs.pola.rs/) frames. If you prefer pandas
 -   ### Get a feature column
 
     ```python
-    atlas.pull(cp.feature_column("symbol"))
+    atlas.features.pull("symbol")
     ```
 
     ```text
     shape: (6,)
-    Series: 'feature_column('symbol')' [enum]
+    Series: 'symbol' [enum]
     [
         "CD3E"
         "CST3"
@@ -262,8 +262,7 @@ Tables come back as [Polars](https://docs.pola.rs/) frames. If you prefer pandas
     ]
     ```
 
-    Like `adata.var["symbol"]`. A plain name in `pull` looks among the cells, so say that
-    you want a feature column.
+    Like `adata.var["symbol"]`. `atlas.pull("symbol")` would look among the cells.
 
 -   ### Get the expression of one gene
 
@@ -491,10 +490,7 @@ Polars.
 -   ### Keep some clusters
 
     ```python
-    kept = atlas.filter(
-        (cp.col("leiden") == "1")
-        | (cp.col("leiden") == "2")
-    )
+    kept = atlas.filter(cp.col("leiden").is_in(["1", "2"]))
     kept.count_cells()
     ```
 
@@ -542,23 +538,23 @@ Polars.
 -   ### Keep a list of genes
 
     ```python
-    kept = atlas.select_features(["ENSG03", "ENSG02"])
-    kept.pull(cp.feature_column("symbol")).to_list()
+    kept = atlas.select_features(["LYZ", "CST3"], by="symbol")
+    kept.features.pull("symbol").to_list()
     ```
 
     ```text
     ['LYZ', 'CST3']
     ```
 
-    Like `adata[:, ["ENSG03", "ENSG02"]]`. This takes feature IDs, not symbols, and keeps
-    the order of your list.
+    Leave out `by` to give feature IDs, like `adata[:, ["ENSG03", "ENSG02"]]`. Both keep the
+    order of your list.
 
 -   ### Remove genes by the start of their symbol
 
     ```python
     mito = cp.col("symbol").str.starts_with("MT-")
     kept = atlas.filter(~mito)
-    kept.pull(cp.feature_column("symbol")).to_list()
+    kept.features.pull("symbol").to_list()
     ```
 
     ```text
@@ -574,7 +570,7 @@ Polars.
     kept = atlas.filter(
         cp.col("total_counts") >= 14, axis="features"
     )
-    kept.pull(cp.feature_column("symbol")).to_list()
+    kept.features.pull("symbol").to_list()
     ```
 
     ```text
@@ -668,10 +664,7 @@ Polars.
 
     ```python
     names = {"0": "T cell", "1": "Mono", "2": "B cell"}
-    label = pl.col("cell_type").cast(str).replace(names)
-    table = atlas.select(cell_type="leiden")
-    table = table.with_columns(label)
-    named = atlas.join_cells(table, on="cell_id")
+    named = atlas.with_cells(cell_type=cp.col("leiden").replace(names))
     named.select("leiden", "cell_type").tail(3)
     ```
 
@@ -688,8 +681,8 @@ Polars.
     └─────────┴────────┴───────────┘
     ```
 
-    Like `adata.obs["leiden"].map(names)`. Take the labels out, rename them with Polars,
-    and join them back.
+    Like `adata.obs["leiden"].map(names)`, but a label you leave out keeps its name. Give two
+    clusters the same name to merge them.
 
 </div>
 

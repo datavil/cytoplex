@@ -237,7 +237,9 @@ pub fn holds_outlier(root: &ExprNode) -> bool {
             ExprNode::Not(input)
             | ExprNode::Str { input, .. }
             | ExprNode::Null { input, .. }
-            | ExprNode::Log1p(input) => stack.push(input),
+            | ExprNode::Log1p(input)
+            | ExprNode::IsIn { input, .. }
+            | ExprNode::Replace { input, .. } => stack.push(input),
         }
     }
     false

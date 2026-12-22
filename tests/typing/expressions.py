@@ -37,6 +37,11 @@ def accepted(
     )
     shifted: CellExpr[Numeric] = 1 - column * numeric + 0.5
     equal: CellExpr[Boolean] = (column == "B cell") | (numeric != 2) | (flag == True)
+    # Issue 81: `is_in` is boolean, `replace` text.
+    listed: CellExpr[Boolean] = column.is_in(["1", "2"]) | numeric.is_in([1, 2.5])
+    named: FeatureExpr[String] = symbol.replace({"0": "T cells"})
+    merged: ColExpr[Boolean] = col("leiden").replace({"0": "T"}).is_in({"T"})
+    _ = (listed, named, merged)
     return [keep, mito, shifted, equal, True & flag, text < "Z"]
 
 
@@ -57,6 +62,9 @@ def rejected(
     # Logic only on booleans, arithmetic only on numbers.
     _ = numeric & (numeric > 1)  # pyright: ignore[reportOperatorIssue]
     _ = ~numeric  # pyright: ignore[reportOperatorIssue]
+    _ = numeric.replace({"0": "T"})  # pyright: ignore[reportAttributeAccessIssue]
+    _ = text.replace({0: "T"})  # pyright: ignore[reportArgumentType]
+    _ = text.is_in(1)  # pyright: ignore[reportArgumentType]
     _ = text + 1  # pyright: ignore[reportOperatorIssue]
     _ = boolean < other_boolean  # pyright: ignore[reportOperatorIssue]
     # Ordering needs both sides of one kind (`==` cannot be checked statically).

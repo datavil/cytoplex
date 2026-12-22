@@ -3,7 +3,8 @@
 //!
 //! Does: build immutable expression trees from sources ([`Source`]), literals and
 //! operations (comparison, arithmetic, `&`, `|`, `~`, `str.starts_with`,
-//! `str.ends_with`, the null tests `is_null` and `is_not_null`), and mark a column read for
+//! `str.ends_with`, the null tests `is_null` and `is_not_null`; `is_in` and `replace` are
+//! built in `expr_labels`), and mark a column read for
 //! recomputing from its lineage (`recompute`, task 3.8); carry each expression's dtype kind ([`ExprDtype`]) and reject an
 //! operand of the wrong kind with `CP-E205`; write an expression as the Python code that
 //! builds it (`Display`, used in error messages).
@@ -283,6 +284,20 @@ pub enum ExprNode {
     },
     /// `input.log1p()`: the natural logarithm of one plus the input (task 6.13).
     Log1p(Arc<ExprNode>),
+    /// `input.is_in(values)` (issue 81).
+    IsIn {
+        /// The input.
+        input: Arc<ExprNode>,
+        /// The values, all of one kind.
+        values: Arc<[Literal]>,
+    },
+    /// `input.replace(mapping)` (issue 81).
+    Replace {
+        /// The string input.
+        input: Arc<ExprNode>,
+        /// Pairs of an old and its new name.
+        mapping: Arc<[(String, String)]>,
+    },
 }
 
 impl ExprNode {
@@ -296,7 +311,9 @@ impl ExprNode {
             Self::Not(input)
             | Self::Str { input, .. }
             | Self::Null { input, .. }
-            | Self::Log1p(input) => input.is_metadata_only(),
+            | Self::Log1p(input)
+            | Self::IsIn { input, .. }
+            | Self::Replace { input, .. } => input.is_metadata_only(),
         }
     }
 }
@@ -389,7 +406,7 @@ pub(crate) fn source_code<A: ExprSide>(source: &Source) -> String {
 }
 
 /// `a boolean expression`, `an unknown value`, ...
-fn describe_kind(dtype: ExprDtype, what: &str) -> String {
+pub(crate) fn describe_kind(dtype: ExprDtype, what: &str) -> String {
     let article = if dtype == ExprDtype::Unknown {
         "an"
     } else {
@@ -737,7 +754,7 @@ pub fn mixed_axes(operation: &str, cell: &CellExpr, feature: &FeatureExpr) -> Cy
 }
 
 /// The `CP-E205` error for an operand the operation does not accept.
-fn operand_error<A: ExprSide>(
+pub(crate) fn operand_error<A: ExprSide>(
     operation: &str,
     accepted: String,
     operand: &Operand<A>,
@@ -979,6 +996,33 @@ impl<A: ExprSide> fmt::Display for Code<'_, A> {
                     ExprNode::Binary { .. } | ExprNode::Not(_) | ExprNode::Literal(_)
                 );
                 write!(formatter, "{}.log1p()", Self::child(input, nested))
+            }
+            ExprNode::IsIn { input, values } => {
+                // A method, as the null tests above.
+                let nested = matches!(
+                    **input,
+                    ExprNode::Binary { .. } | ExprNode::Not(_) | ExprNode::Literal(_)
+                );
+                write!(formatter, "{}.is_in([", Self::child(input, nested))?;
+                for (position, value) in values.iter().enumerate() {
+                    if position > 0 {
+                        formatter.write_str(", ")?;
+                    }
+                    let value = ExprNode::Literal(value.clone());
+                    write!(formatter, "{}", Code::<A>::new(&value))?;
+                }
+                formatter.write_str("])")
+            }
+            ExprNode::Replace { input, mapping } => {
+                let nested = matches!(**input, ExprNode::Literal(_));
+                write!(formatter, "{}.replace({{", Self::child(input, nested))?;
+                for (position, (old, new)) in mapping.iter().enumerate() {
+                    if position > 0 {
+                        formatter.write_str(", ")?;
+                    }
+                    write!(formatter, "{}: {}", python_string(old), python_string(new))?;
+                }
+                formatter.write_str("})")
             }
         }
     }

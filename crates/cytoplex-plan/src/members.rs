@@ -401,7 +401,9 @@ pub(crate) fn for_each_leaf(root: &ExprNode, visit: &mut dyn FnMut(&Source)) {
             ExprNode::Not(input)
             | ExprNode::Str { input, .. }
             | ExprNode::Null { input, .. }
-            | ExprNode::Log1p(input) => {
+            | ExprNode::Log1p(input)
+            | ExprNode::IsIn { input, .. }
+            | ExprNode::Replace { input, .. } => {
                 stack.push(input);
             }
         }

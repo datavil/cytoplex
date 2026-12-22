@@ -29,6 +29,7 @@
 //! Does not: check that a cell ID exists (the plan holds no cell IDs).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 
@@ -409,6 +410,10 @@ impl<'a> Resolver<'a> {
             ExprNode::Str { function, input } => self.node::<A>(input)?.str(function.clone()),
             ExprNode::Null { test, input } => self.node::<A>(input)?.null_test(*test),
             ExprNode::Log1p(input) => self.node::<A>(input)?.log1p(),
+            ExprNode::IsIn { input, values } => self.node::<A>(input)?.is_in(Arc::clone(values)),
+            ExprNode::Replace { input, mapping } => {
+                self.node::<A>(input)?.replace(Arc::clone(mapping))
+            }
         }
     }
 
@@ -424,7 +429,11 @@ impl<'a> Resolver<'a> {
     /// `Enum`, so `collect()` does not change which orderings are refused (issue 4).
     /// `String` is the dtype of the ID column only (format.md §5.3): a step's copy of
     /// the IDs is declared `String` too and written as an `Enum`.
+    /// Replaced labels are stored as an unordered `Enum` as well.
     fn unordered<A: ExprAxis>(&self, expr: &Expr<A>) -> Option<&'static str> {
+        if matches!(expr.node().as_ref(), ExprNode::Replace { .. }) {
+            return Some("an unordered categorical column");
+        }
         let ExprNode::Source(Source::Column { name } | Source::Recompute { name }) =
             expr.node().as_ref()
         else {
@@ -455,6 +464,32 @@ impl<'a> Resolver<'a> {
             .columns
             .iter()
             .find(|column| column.name == name)
+    }
+
+    /// The ID of the one feature whose symbol is `symbol`, for a method that takes features
+    /// by symbol. `expression` is the call, for messages.
+    ///
+    /// # Errors
+    /// `CP-E204` listing the IDs if several features not removed upstream carry the symbol;
+    /// `CP-E210` if none of the store does or it has no text `symbol` column; `CP-E203` if
+    /// every feature that carries it was removed.
+    pub fn feature_id_of_symbol(
+        &self,
+        symbol: &str,
+        expression: &str,
+    ) -> Result<String, CytoplexError> {
+        let unknown = |kind: String, name: &str, problem: String, suggestions: Vec<String>| {
+            CytoplexError::UnknownName {
+                kind,
+                name: name.to_owned(),
+                expression: expression.to_owned(),
+                problem,
+                suggestions: suggestions.into(),
+            }
+        };
+        let feature_id = self.gene_by_symbol(symbol, &unknown)?;
+        self.check_not_removed(&feature_id)?;
+        Ok(feature_id)
     }
 
     /// The ID of the one feature whose symbol is `symbol` (task 3.9): `CP-E204` listing
@@ -970,7 +1005,9 @@ impl<'a> Resolver<'a> {
                 ExprNode::Not(input)
                 | ExprNode::Str { input, .. }
                 | ExprNode::Null { input, .. }
-                | ExprNode::Log1p(input) => {
+                | ExprNode::Log1p(input)
+                | ExprNode::IsIn { input, .. }
+                | ExprNode::Replace { input, .. } => {
                     stack.push(input);
                     continue;
                 }

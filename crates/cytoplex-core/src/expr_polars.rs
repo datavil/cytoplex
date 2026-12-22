@@ -8,6 +8,7 @@
 use polars::prelude::{DataType, Expr as PolarsExpr, Operator, binary_expr, col, lit};
 
 use crate::expr::{BinaryOp, Expr, ExprAxis, ExprNode, Literal, NullTest, StrFunction};
+use crate::expr_labels::{lower_is_in, lower_replace};
 use crate::expr_source::Source;
 
 impl<A: ExprAxis> Expr<A> {
@@ -84,5 +85,7 @@ fn lower(node: &ExprNode, leaf: &dyn Fn(&Source) -> Option<PolarsExpr>) -> Optio
         },
         // Polars: `Float32` stays `Float32`, every other number becomes `Float64`.
         ExprNode::Log1p(input) => lower(input, leaf)?.log1p(),
+        ExprNode::IsIn { input, values } => lower_is_in(lower(input, leaf)?, values),
+        ExprNode::Replace { input, mapping } => lower_replace(lower(input, leaf)?, mapping),
     })
 }

@@ -438,7 +438,12 @@ impl Atlas {
     /// Parameters
     /// ----------
     /// feature_ids : list of str
-    ///     Feature IDs (the store's ``feature_id`` column, not symbols), each once.
+    ///     Feature IDs (the store's ``feature_id`` column), or symbols with
+    ///     ``by="symbol"``; each once.
+    /// by : {"id", "symbol"}, default="id"
+    ///     Whether ``feature_ids`` holds feature IDs or symbols. A symbol must name exactly
+    ///     one feature (``CP-E204`` lists the features otherwise). It is resolved to its
+    ///     feature ID when called (R6).
     ///
     /// Returns
     /// -------
@@ -448,26 +453,39 @@ impl Atlas {
     /// Raises
     /// ------
     /// ResolutionError
-    ///     ``CP-E210``: a feature ID is not in the store, with the closest IDs.
+    ///     ``CP-E210``: a feature ID or symbol is not in the store, with the closest ones.
+    ///     ``CP-E204``: a symbol of several features. ``CP-E214``: ``by`` is not ``"id"`` or
+    ///     ``"symbol"``.
     /// RemovedFeatureError
     ///     ``CP-E203``: a feature was removed earlier in the plan.
     /// PlanError
-    ///     ``CP-E215``: a feature ID is listed twice.
+    ///     ``CP-E215``: a feature ID or symbol is listed twice.
     ///
     /// Examples
     /// --------
     /// >>> print(scan(store).select_features(["ENSG03", "ENSG01"]))
     /// SELECT_FEATURES ['ENSG03', 'ENSG01']
     /// SCAN "..." (2 cells x 3 features)
-    #[pyo3(signature = (feature_ids, /))]
+    /// >>> print(scan(store).select_features(["MS4A1", "CD3E"], by="symbol"))
+    /// SELECT_FEATURES ['ENSG03', 'ENSG01']
+    /// SCAN "..." (2 cells x 3 features)
+    #[pyo3(signature = (feature_ids, /, *, by = "id"))]
     fn select_features(
         &self,
         py: Python<'_>,
         #[gen_stub(override_type(type_repr = "collections.abc.Sequence[builtins.str]", imports = ("collections.abc",)))]
         feature_ids: &Bound<'_, PyAny>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"id\", \"symbol\"]", imports = ("typing",)))]
+        by: &str,
     ) -> PyResult<Self> {
-        let feature_ids = chain::strings(py, "select_features", "feature_ids", feature_ids)?;
-        self.derive(py, self.plan.select_features(feature_ids))
+        let by_symbol = by_symbol(py, "select_features", by)?;
+        let features = chain::strings(py, "select_features", "feature_ids", feature_ids)?;
+        let plan = if by_symbol {
+            self.plan.select_features_by_symbol(features)
+        } else {
+            self.plan.select_features(features)
+        };
+        self.derive(py, plan)
     }
 
     /// Keep the given cells.
@@ -3334,19 +3352,7 @@ impl Atlas {
         let function = "Atlas.pull_features";
         let features = chain::strings(py, function, "features", features)?;
         let layer = layer.map(str::to_owned);
-        let by_symbol = match by {
-            "id" => false,
-            "symbol" => true,
-            _ => {
-                let error = CytoplexError::InvalidChoice {
-                    function: function.to_owned(),
-                    parameter: "by".to_owned(),
-                    value: PyString::new(py, by).repr()?.to_string(),
-                    accepted: vec!["id".to_owned(), "symbol".to_owned()],
-                };
-                return Err(to_py_err(py, &error));
-            }
-        };
+        let by_symbol = by_symbol(py, function, by)?;
         let columns = features
             .into_iter()
             .map(|feature| {
@@ -4190,6 +4196,24 @@ fn no_columns(method: &str) -> CytoplexError {
         value: "{}".to_owned(),
         problem: "no column is given".to_owned(),
         accepted: format!("one or more name=expression pairs, such as {method}(n=...)"),
+    }
+}
+
+/// Whether the `by=` argument of `function` says symbols (`"symbol"`) or IDs (`"id"`);
+/// anything else is `CP-E214`.
+fn by_symbol(py: Python<'_>, function: &str, by: &str) -> PyResult<bool> {
+    match by {
+        "id" => Ok(false),
+        "symbol" => Ok(true),
+        _ => {
+            let error = CytoplexError::InvalidChoice {
+                function: function.to_owned(),
+                parameter: "by".to_owned(),
+                value: PyString::new(py, by).repr()?.to_string(),
+                accepted: vec!["id".to_owned(), "symbol".to_owned()],
+            };
+            Err(to_py_err(py, &error))
+        }
     }
 }
 

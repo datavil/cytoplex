@@ -197,6 +197,20 @@ pub enum ExprEntry {
         /// The entry of the operand.
         input: usize,
     },
+    /// `input.is_in(values)` (issue 81).
+    IsIn {
+        /// The values, each a literal's entry (`boolean`, `int`, `float` or `string`).
+        values: Vec<ExprEntry>,
+        /// The entry of the operand.
+        input: usize,
+    },
+    /// `input.replace(mapping)` (issue 81).
+    Replace {
+        /// Pairs of an old and its new name.
+        mapping: Vec<(String, String)>,
+        /// The entry of the operand.
+        input: usize,
+    },
 }
 
 /// How a [`ExprEntry::Col`] names a feature, when not by any name it can have.
@@ -391,7 +405,9 @@ fn operand_positions(entry: &ExprEntry) -> Vec<usize> {
         | ExprEntry::EndsWith { input, .. }
         | ExprEntry::IsNull { input }
         | ExprEntry::IsNotNull { input }
-        | ExprEntry::Log1p { input } => vec![*input],
+        | ExprEntry::Log1p { input }
+        | ExprEntry::IsIn { input, .. }
+        | ExprEntry::Replace { input, .. } => vec![*input],
         _ => Vec::new(),
     }
 }
@@ -404,7 +420,9 @@ fn operands(node: &Arc<ExprNode>) -> Vec<&Arc<ExprNode>> {
         ExprNode::Not(input)
         | ExprNode::Str { input, .. }
         | ExprNode::Null { input, .. }
-        | ExprNode::Log1p(input) => {
+        | ExprNode::Log1p(input)
+        | ExprNode::IsIn { input, .. }
+        | ExprNode::Replace { input, .. } => {
             vec![input]
         }
     }
@@ -466,14 +484,7 @@ fn entry_of(node: &ExprNode, position: impl Fn(&Arc<ExprNode>) -> usize) -> Expr
                 layer: layer.clone(),
             },
         },
-        ExprNode::Literal(literal) => match literal {
-            Literal::Boolean(value) => ExprEntry::Boolean { value: *value },
-            Literal::Int(value) => ExprEntry::Int { value: *value },
-            Literal::Float(value) => ExprEntry::Float { value: *value },
-            Literal::String(value) => ExprEntry::String {
-                value: value.clone(),
-            },
-        },
+        ExprNode::Literal(literal) => literal_entry(literal),
         ExprNode::Binary { op, left, right } => ExprEntry::Binary {
             operator: (*op).into(),
             left: position(left),
@@ -503,7 +514,38 @@ fn entry_of(node: &ExprNode, position: impl Fn(&Arc<ExprNode>) -> usize) -> Expr
         ExprNode::Log1p(input) => ExprEntry::Log1p {
             input: position(input),
         },
+        ExprNode::IsIn { input, values } => ExprEntry::IsIn {
+            values: values.iter().map(literal_entry).collect(),
+            input: position(input),
+        },
+        ExprNode::Replace { input, mapping } => ExprEntry::Replace {
+            mapping: mapping.to_vec(),
+            input: position(input),
+        },
     }
+}
+
+/// The entry of a literal.
+fn literal_entry(literal: &Literal) -> ExprEntry {
+    match literal {
+        Literal::Boolean(value) => ExprEntry::Boolean { value: *value },
+        Literal::Int(value) => ExprEntry::Int { value: *value },
+        Literal::Float(value) => ExprEntry::Float { value: *value },
+        Literal::String(value) => ExprEntry::String {
+            value: value.clone(),
+        },
+    }
+}
+
+/// The literal of `entry`, or `None` if it is another entry.
+fn entry_literal(entry: &ExprEntry) -> Option<Literal> {
+    Some(match entry {
+        ExprEntry::Boolean { value } => Literal::Boolean(*value),
+        ExprEntry::Int { value } => Literal::Int(*value),
+        ExprEntry::Float { value } => Literal::Float(*value),
+        ExprEntry::String { value } => Literal::String(value.clone()),
+        _ => return None,
+    })
 }
 
 /// The expression of `entry`, the `position`-th, given the ones `built` before it.
@@ -683,6 +725,20 @@ fn build_entry<A: ExprAxis>(
         ExprEntry::IsNull { input } => operand(*input)?.null_test(NullTest::IsNull),
         ExprEntry::IsNotNull { input } => operand(*input)?.null_test(NullTest::IsNotNull),
         ExprEntry::Log1p { input } => operand(*input)?.log1p(),
+        ExprEntry::IsIn { values, input } => {
+            let values = values
+                .iter()
+                .map(entry_literal)
+                .collect::<Option<Vec<Literal>>>()
+                .ok_or_else(|| {
+                    invalid(
+                        "a value of 'is_in' is not a boolean, int, float or string entry"
+                            .to_owned(),
+                    )
+                })?;
+            operand(*input)?.is_in(values)
+        }
+        ExprEntry::Replace { mapping, input } => operand(*input)?.replace(mapping.clone()),
     }
 }
 

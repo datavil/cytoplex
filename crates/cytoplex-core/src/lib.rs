@@ -22,6 +22,7 @@ mod col_name;
 mod expr;
 mod expr_dtype;
 mod expr_json;
+mod expr_labels;
 mod expr_polars;
 mod expr_source;
 mod feature_ids;
@@ -43,6 +44,7 @@ pub use expr::{
 };
 pub use expr_dtype::ExprDtype;
 pub use expr_json::{ColBy, ExprEntry, ExprJson, MAX_EXPANDED_NODES, Operator, QcMetricName};
+pub use expr_labels::replaced_label;
 pub use expr_source::Source;
 pub use feature_ids::FeatureIds;
 pub use feature_qc_metric::FeatureQcMetric;

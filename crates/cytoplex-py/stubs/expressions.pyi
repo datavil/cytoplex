@@ -9,6 +9,7 @@ extension at run time (names, signatures and docstrings).
 """
 
 import builtins
+import collections.abc
 from typing import (
     ClassVar,
     Generic,
@@ -438,6 +439,76 @@ class CellExpr(Generic[_D_co]):
          cell_column('total_counts').log1p()
         """
 
+    def is_in(
+        self,
+        values: collections.abc.Iterable[builtins.str]
+        | collections.abc.Iterable[float],
+    ) -> CellExpr[Boolean]:
+        """Whether each value is one of ``values``: a boolean expression.
+
+        The same as ``==`` with each value, joined by ``|``: a label the column does
+        not have matches no row, and a missing value stays missing, so a filter
+        drops it. An empty list matches no row.
+
+        Parameters
+        ----------
+        values : list of str, or list of bool, int and float
+            The values to look for, of the expression's kind. Any iterable but a
+            ``str`` works, such as a Polars ``Series``.
+
+        Returns
+        -------
+        The same expression class, of dtype ``Boolean``. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: ``values`` is not a list, or a value is not of the
+            expression's kind (cluster labels are text: ``"1"``, not ``1``) or is
+            ``None`` (use ``is_null()``). ``CP-E207``: the expression would be too
+            deep.
+
+        Examples
+        --------
+         >>> cell_column("label").is_in(["1", "2"])
+         cell_column('label').is_in(['1', '2'])
+        """
+
+    def replace(
+        self: _CellExprString,
+        mapping: collections.abc.Mapping[builtins.str, builtins.str],
+    ) -> CellExpr[String]:
+        """This text with some values replaced by others, such as cluster labels by
+        the names of cell types.
+
+        A value that is no key of ``mapping`` stays as it is, a missing one stays
+        missing, and a key the column does not have changes nothing. Two values
+        given one name are merged. Added as a column, the result of a categorical
+        column is an unordered categorical whose categories follow the column's: a
+        new name stands where the first of its old labels stood.
+
+        Parameters
+        ----------
+        mapping : dict of str to str
+            The new value of each old one.
+
+        Returns
+        -------
+        The same expression class, of dtype ``String``. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: the expression is not a string expression, or ``mapping``
+            is not a dict of str to str. ``CP-E207``: the expression would be too
+            deep.
+
+        Examples
+        --------
+         >>> cell_column("label").replace({"0": "T cell"})
+         cell_column('label').replace({'0': 'T cell'})
+        """
+
     def recompute(self) -> CellExpr[_D_co]:
         """This column, computed again from its lineage instead of read as stored.
 
@@ -796,6 +867,76 @@ class FeatureExpr(Generic[_D_co]):
         --------
          >>> feature_column("total_counts").log1p()
          feature_column('total_counts').log1p()
+        """
+
+    def is_in(
+        self,
+        values: collections.abc.Iterable[builtins.str]
+        | collections.abc.Iterable[float],
+    ) -> FeatureExpr[Boolean]:
+        """Whether each value is one of ``values``: a boolean expression.
+
+        The same as ``==`` with each value, joined by ``|``: a label the column does
+        not have matches no row, and a missing value stays missing, so a filter
+        drops it. An empty list matches no row.
+
+        Parameters
+        ----------
+        values : list of str, or list of bool, int and float
+            The values to look for, of the expression's kind. Any iterable but a
+            ``str`` works, such as a Polars ``Series``.
+
+        Returns
+        -------
+        The same expression class, of dtype ``Boolean``. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: ``values`` is not a list, or a value is not of the
+            expression's kind (cluster labels are text: ``"1"``, not ``1``) or is
+            ``None`` (use ``is_null()``). ``CP-E207``: the expression would be too
+            deep.
+
+        Examples
+        --------
+         >>> feature_column("label").is_in(["1", "2"])
+         feature_column('label').is_in(['1', '2'])
+        """
+
+    def replace(
+        self: _FeatureExprString,
+        mapping: collections.abc.Mapping[builtins.str, builtins.str],
+    ) -> FeatureExpr[String]:
+        """This text with some values replaced by others, such as cluster labels by
+        the names of cell types.
+
+        A value that is no key of ``mapping`` stays as it is, a missing one stays
+        missing, and a key the column does not have changes nothing. Two values
+        given one name are merged. Added as a column, the result of a categorical
+        column is an unordered categorical whose categories follow the column's: a
+        new name stands where the first of its old labels stood.
+
+        Parameters
+        ----------
+        mapping : dict of str to str
+            The new value of each old one.
+
+        Returns
+        -------
+        The same expression class, of dtype ``String``. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: the expression is not a string expression, or ``mapping``
+            is not a dict of str to str. ``CP-E207``: the expression would be too
+            deep.
+
+        Examples
+        --------
+         >>> feature_column("label").replace({"0": "T cell"})
+         feature_column('label').replace({'0': 'T cell'})
         """
 
     def recompute(self) -> FeatureExpr[_D_co]:
@@ -1232,6 +1373,76 @@ class ColExpr(Generic[_D_co]):
         --------
          >>> col("total_counts").log1p()
          col('total_counts').log1p()
+        """
+
+    def is_in(
+        self,
+        values: collections.abc.Iterable[builtins.str]
+        | collections.abc.Iterable[float],
+    ) -> ColExpr[Boolean]:
+        """Whether each value is one of ``values``: a boolean expression.
+
+        The same as ``==`` with each value, joined by ``|``: a label the column does
+        not have matches no row, and a missing value stays missing, so a filter
+        drops it. An empty list matches no row.
+
+        Parameters
+        ----------
+        values : list of str, or list of bool, int and float
+            The values to look for, of the expression's kind. Any iterable but a
+            ``str`` works, such as a Polars ``Series``.
+
+        Returns
+        -------
+        The same expression class, of dtype ``Boolean``. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: ``values`` is not a list, or a value is not of the
+            expression's kind (cluster labels are text: ``"1"``, not ``1``) or is
+            ``None`` (use ``is_null()``). ``CP-E207``: the expression would be too
+            deep.
+
+        Examples
+        --------
+         >>> col("label").is_in(["1", "2"])
+         col('label').is_in(['1', '2'])
+        """
+
+    def replace(
+        self: _ColExprString,
+        mapping: collections.abc.Mapping[builtins.str, builtins.str],
+    ) -> ColExpr[String]:
+        """This text with some values replaced by others, such as cluster labels by
+        the names of cell types.
+
+        A value that is no key of ``mapping`` stays as it is, a missing one stays
+        missing, and a key the column does not have changes nothing. Two values
+        given one name are merged. Added as a column, the result of a categorical
+        column is an unordered categorical whose categories follow the column's: a
+        new name stands where the first of its old labels stood.
+
+        Parameters
+        ----------
+        mapping : dict of str to str
+            The new value of each old one.
+
+        Returns
+        -------
+        The same expression class, of dtype ``String``. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: the expression is not a string expression, or ``mapping``
+            is not a dict of str to str. ``CP-E207``: the expression would be too
+            deep.
+
+        Examples
+        --------
+         >>> col("label").replace({"0": "T cell"})
+         col('label').replace({'0': 'T cell'})
         """
 
     def recompute(self) -> ColExpr[_D_co]:

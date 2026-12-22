@@ -77,7 +77,9 @@ wrote with zstd (`CP-E110`): save it with `compression="gzip"` or `"lzf"`.
 | `sc.pp.filter_cells(adata, min_genes=200)` | `atlas.filter(qc.features_detected() >= 200)` | A cell predicate keeps cells. |
 | `sc.pp.filter_genes(adata, min_cells=3)` | `atlas.filter(qc.cells_detected() >= 3)` | A feature predicate keeps features. |
 | `adata[adata.obs["pct_counts_mt"] < 5]` | `atlas.filter(cell_column("pct_counts_mt") < 5)` | No `__getitem__` (R4). `cell_col` and `feature_col` are short aliases of `cell_column` and `feature_column`. |
-| `adata[:, ["ENSG01", "ENSG02"]]` | `atlas.select_features(["ENSG01", "ENSG02"])` | By feature ID; `take_cells` does the same for cell IDs. |
+| `adata[:, ["ENSG01", "ENSG02"]]` | `atlas.select_features(["ENSG01", "ENSG02"])` | By feature ID, or by symbol with `by="symbol"`; `take_cells` does the same for cell IDs. |
+| `adata[adata.obs["leiden"].isin(["1", "2"])]` | `atlas.filter(cell_column("leiden").is_in(["1", "2"]))` | A cell without a label is in neither the filter nor its opposite `~`. |
+| `adata.obs["cell_type"] = adata.obs["leiden"].map({"0": "T cell"})` | `atlas.with_cells(cell_type=cell_column("leiden").replace({"0": "T cell"}))` | Labels the dict leaves out stay as they are; pandas gives them `NaN`. |
 | `adata.obs = adata.obs.join(frame)` | `atlas.join_cells(frame, on="cell_id")` | A Polars frame with a column of cell IDs; cells not in it get null. `join_features` does the same for `var`. |
 | `sc.pp.scrublet(adata, batch_key="sample")` | `atlas.scrublet(batch_key="sample", seed=0)` | Adds the doublet score and call as cell columns. |
 

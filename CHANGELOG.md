@@ -38,6 +38,15 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   (or `0`) and `axis="features"` (or `1`) name it. A name found on both axes is refused with
   the new `CP-E222`, which shows both matches; an `axis` that does not fit the expression is
   the new `CP-E223`. (#74)
+- Four short ways for everyday steps (#81):
+  - `cp.col("leiden").is_in(["1", "2"])`: the same as `==` with each value, joined by `|`.
+  - `cp.col("leiden").replace({"0": "T cells"})`: text with some values renamed; the others
+    stay, and two values given one name are merged. Of a categorical column it is an
+    unordered categorical, its categories in the order of the first label of each.
+  - `atlas.select_features(["CST3"], by="symbol")`: a symbol of several features is refused
+    (`CP-E204`), as in `col(..., by="symbol")`.
+  - `atlas.features.pull("symbol")`, and the same on `atlas.cells`: one column of a table as a
+    Polars `Series` named after it.
 
 ### Changed
 
