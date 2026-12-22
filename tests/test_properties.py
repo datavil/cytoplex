@@ -97,14 +97,24 @@ def _same_csr(first: Any, second: Any) -> None:
     assert first.data.tobytes() == second.data.tobytes()
 
 
-def _same_bits(first: _cytoplex.Atlas, second: _cytoplex.Atlas) -> None:
+def _same_bits(
+    first: _cytoplex.Atlas, second: _cytoplex.Atlas, *, same_plan: bool = True
+) -> None:
     """Two materialized plans with the same schema and the same bits in every member.
+    Unless both ran the ``same_plan``, the number of the step that made a column (its
+    lineage) may differ.
 
     The default layer is the plan's, not the store's: ``collect`` keeps it, a scan of a
     written store has none.
     """
     schema, other = first.schema(), second.schema()
     schema["default_layer"] = other["default_layer"] = None
+    if not same_plan:
+        for one in (schema, other):
+            for table in (one["cells"], one["features"]):
+                for column in table["columns"]:
+                    if "lineage" in column:
+                        column["lineage"]["node"] = ""
     assert schema == other
     assert_frame_equal(
         first.cells.to_polars(), second.cells.to_polars(), check_exact=True

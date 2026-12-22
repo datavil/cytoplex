@@ -505,3 +505,24 @@ kind = "relative"
 task = "6.20"
 tests = ["tests/test_deseq2.py"]
 reason = "Standard errors, Wald statistics, p-values and adjusted p-values move with the dispersions (as deseq2.log2_fold_change); measured at most 9e-5 relative on the five fixtures."
+
+[equivalence.statistics]
+value = 1e-12
+kind = "relative"
+task = "5.6"
+tests = ["tests/test_stress_equivalences.py"]
+reason = "cytoplex against itself on the same cells in another store (filtered before, reordered, in several files): float64 sums in another order; measured equal bit for bit on 25 small matrices, room for float64 rounding only."
+
+[equivalence.layer]
+value = 1.2e-7
+kind = "relative"
+task = "5.6"
+tests = ["tests/test_stress_equivalences.py"]
+reason = "As equivalence.statistics, for a float32 layer made with such a statistic (scale, the mean of a group): one float32 rounding, 2^-23 (measured equal)."
+
+[equivalence.pca]
+value = 1e-3
+kind = "relative"
+task = "5.6"
+tests = ["tests/test_stress_equivalences.py"]
+reason = "As equivalence.statistics, for the products of the cells' embeddings, relative to the largest: the solver stops within pca.embedding of the exact answer, wherever it started."
