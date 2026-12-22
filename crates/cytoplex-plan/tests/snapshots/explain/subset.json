@@ -17,7 +17,7 @@
     {
       "id": 3,
       "name": "WITH_CELLS",
-      "parameters": "\"g1\" = gene_expression('G1', layer='counts')",
+      "parameters": "\"g1\" = col('G1', layer='counts')",
       "input": 2,
       "note": null
     },
@@ -112,7 +112,7 @@
       {
         "index": 3,
         "name": "WITH_CELLS",
-        "parameters": "\"g1\" = gene_expression('G1', layer='counts')",
+        "parameters": "\"g1\" = col('G1', layer='counts')",
         "reads": null,
         "input": 2,
         "origin": [

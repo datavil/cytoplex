@@ -173,7 +173,7 @@ fn filter_features_bounds_the_feature_axis_and_reads_data_across_cells() {
 
     // A feature predicate on one cell's profile needs that cell before any feature.
     let profile = FeatureExpr::binary(
-        FeatureExpr::profile(Some("counts".to_owned()), "AAAC-1"),
+        FeatureExpr::cell_values(Some("counts".to_owned()), "AAAC-1"),
         BinaryOp::Gt,
         Literal::Int(0),
     )
@@ -206,7 +206,7 @@ fn select_features_sets_the_features_exactly_and_removes_the_others() {
 
     // Reading a removed feature, or selecting it again, is CP-E203.
     let read = plan
-        .resolve(&CellExpr::expression(Some("counts".to_owned()), "G2"))
+        .resolve(&CellExpr::feature_values(Some("counts".to_owned()), "G2"))
         .unwrap_err();
     assert_eq!(read.code(), "CP-E203");
     assert_eq!(
@@ -599,7 +599,7 @@ fn pca_over_a_feature_set_keeps_every_feature() {
         "{numeric}"
     );
     let profile = FeatureExpr::binary(
-        FeatureExpr::profile(Some("counts".to_owned()), "AAAC-1"),
+        FeatureExpr::cell_values(Some("counts".to_owned()), "AAAC-1"),
         BinaryOp::Gt,
         Literal::Int(0),
     )
@@ -678,7 +678,7 @@ fn with_cells_adds_and_replaces_columns_with_declared_dtypes() {
     )
     .unwrap();
     let flag = CellExpr::binary(CellExpr::column("score"), BinaryOp::Gt, Literal::Int(1)).unwrap();
-    let feature = CellExpr::expression(None, "G1");
+    let feature = CellExpr::feature_values(None, "G1");
     let plan = layered()
         .with_cells([
             ("score".to_owned(), doubled),
@@ -732,10 +732,7 @@ fn with_cells_adds_and_replaces_columns_with_declared_dtypes() {
     let cytoplex_plan::Columns::Cells(columns) = node.params().columns() else {
         panic!("not cell columns")
     };
-    assert_eq!(
-        columns[3].1.to_string(),
-        "gene_expression('G1', layer='log1p')"
-    );
+    assert_eq!(columns[3].1.to_string(), "col('G1', layer='log1p')");
     // A column it writes is read like any other.
     assert_eq!(
         plan.resolve(&CellExpr::column("ratio"))
@@ -802,7 +799,7 @@ fn with_features_is_cross_cell_when_it_reads_a_cell() {
     let profile = scan()
         .with_features([(
             "first_cell".to_owned(),
-            FeatureExpr::profile(Some("counts".to_owned()), "AAAC-1"),
+            FeatureExpr::cell_values(Some("counts".to_owned()), "AAAC-1"),
         )])
         .unwrap();
     assert_eq!(profile.cell_scope(), CellScope::CrossCell);
@@ -1219,14 +1216,14 @@ fn rewriting_a_layer_makes_columns_computed_from_it_stale() {
 
 #[test]
 fn a_symbol_shared_with_a_removed_feature_names_the_kept_one() {
-    let by_symbol = CellExpr::expression_by_symbol(Some("counts".to_owned()), "TBCE");
+    let by_symbol = CellExpr::col_by_symbol(Some("counts".to_owned()), "TBCE").unwrap();
     assert_eq!(scan().resolve(&by_symbol).unwrap_err().code(), "CP-E204");
     let kept = scan()
         .select_features(["G2", "G3"].map(str::to_owned))
         .unwrap();
     assert_eq!(
         kept.resolve(&by_symbol).unwrap().to_string(),
-        "gene_expression('G2', layer='counts')"
+        "col('G2', layer='counts')"
     );
     let neither = scan().select_features(["G3".to_owned()]).unwrap();
     let error = neither.resolve(&by_symbol).unwrap_err();

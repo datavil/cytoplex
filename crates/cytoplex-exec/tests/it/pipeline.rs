@@ -293,7 +293,7 @@ fn devices_auto_runs_the_same_bits_and_named_gpus_are_refused_first() {
 fn alternating(store: &Path, request: DeviceRequest, devices: Devices) -> PhysicalPlan {
     let total = CellExpr::qc(Some("log1p".to_owned()), QcMetric::TotalCounts).unwrap();
     let expressed = Expr::binary(total, BinaryOp::Gt, Literal::Float(0.0)).unwrap();
-    let value = CellExpr::expression(Some("log1p".to_owned()), "G0");
+    let value = CellExpr::feature_values(Some("log1p".to_owned()), "G0");
     let any_value = Expr::binary(value, BinaryOp::GtEq, Literal::Float(0.0)).unwrap();
     let expressed = Expr::binary(expressed, BinaryOp::And, any_value).unwrap();
     let plan = preprocess(store)
@@ -596,7 +596,7 @@ fn a_few_features_read_only_their_feature_blocks() {
     let whole = bytes_streamed(&store, &atlas, layer());
 
     let value = atlas
-        .resolve(&CellExpr::expression(Some("counts".to_owned()), "G290"))
+        .resolve(&CellExpr::feature_values(Some("counts".to_owned()), "G290"))
         .unwrap();
     let pulled = atlas.with_cells([("value".to_owned(), value)]).unwrap();
     let one = bytes_streamed(

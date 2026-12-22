@@ -12,7 +12,7 @@
 //! Changes no axis.
 //! Cell columns are
 //! per-cell; feature columns are cross-cell when they read more than feature metadata
-//! (`cell_profile`, feature embeddings), per-cell otherwise.
+//! (one cell's values, feature embeddings), per-cell otherwise.
 //! Does not: evaluate anything (the executor, which casts each result to its declared
 //! dtype so data and schema agree).
 
@@ -211,8 +211,8 @@ fn inferred_dtype(schema: &PlanSchema, axis: Axis, node: &ExprNode) -> Option<Co
 fn arithmetic_dtype(source: &Source, dtype: ColumnDtype) -> ColumnDtype {
     match (source, dtype) {
         (
-            Source::Expression { .. }
-            | Source::Profile { .. }
+            Source::FeatureValues { .. }
+            | Source::CellValues { .. }
             | Source::Qc { .. }
             | Source::FeatureQc { .. },
             ColumnDtype::UInt32,
@@ -261,7 +261,7 @@ fn source_dtype(schema: &PlanSchema, axis: Axis, source: &Source) -> ColumnDtype
         Source::Column { name } | Source::Recompute { name } => schema
             .column(axis, name)
             .map_or(ColumnDtype::Float64, |column| column.dtype),
-        Source::Expression { layer, .. } | Source::Profile { layer, .. } => {
+        Source::FeatureValues { layer, .. } | Source::CellValues { layer, .. } => {
             match layer.as_deref().and_then(|layer| schema.layer(layer)) {
                 Some(layer) => match layer.dtype {
                     LayerDtype::Float32 => ColumnDtype::Float32,
@@ -293,8 +293,8 @@ fn source_dtype(schema: &PlanSchema, axis: Axis, source: &Source) -> ColumnDtype
             | FeatureQcMetric::MeanCounts
             | FeatureQcMetric::PercentDropout => ColumnDtype::Float64,
         },
-        // Resolved expressions hold neither; a gene symbol reads a layer like a feature ID.
-        Source::GeneSymbol { .. } | Source::Feature { .. } => ColumnDtype::Float32,
+        // Resolved expressions hold no name left to resolve.
+        Source::Col { .. } => ColumnDtype::Float32,
     }
 }
 

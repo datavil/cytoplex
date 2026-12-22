@@ -422,7 +422,7 @@ def test_10x_feature_columns_keep_their_type(
     # Issue #15: any extra feature column that is not text was CP-E120.
     source = _tenx_h5(tmp_path / "in.h5", extra=values)
     cytoplex.convert(source, tmp_path / "out.cpx")
-    features = cytoplex.scan(tmp_path / "out.cpx").genes.to_polars()
+    features = cytoplex.scan(tmp_path / "out.cpx").features.to_polars()
     assert features["extra"].dtype == dtype
     assert features["extra"].to_list() == values.tolist()
 
@@ -431,13 +431,13 @@ def test_10x_gene_id_column_becomes_probe_gene_id(tmp_path: Path) -> None:
     # Issue #15: the file's own gene_id column was CP-E110, "could not read input".
     source = _tenx_h5(tmp_path / "in.h5", gene_id=np.array([b"ENSG1", b"ENSG1"]))
     cytoplex.convert(source, tmp_path / "out.cpx")
-    features = cytoplex.scan(tmp_path / "out.cpx").genes.to_polars()
+    features = cytoplex.scan(tmp_path / "out.cpx").features.to_polars()
     assert features["feature_id"].to_list() == ["ENSG1|CD3E|a", "ENSG1|CD3E|b"]
     assert features["probe_gene_id"].to_list() == ["ENSG1", "ENSG1"]
     # Without a gene_id of its own, a file may use the name probe_gene_id.
     source = _tenx_h5(tmp_path / "own.h5", probe_gene_id=np.array([b"P1", b"P2"]))
     cytoplex.convert(source, tmp_path / "own.cpx")
-    features = cytoplex.scan(tmp_path / "own.cpx").genes.to_polars()
+    features = cytoplex.scan(tmp_path / "own.cpx").features.to_polars()
     assert features["probe_gene_id"].to_list() == ["P1", "P2"]
 
 

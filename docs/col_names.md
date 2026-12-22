@@ -12,18 +12,51 @@ plan saw when it was built: the store's `schema.json`, the `feature_id` column o
 the plan stores. Adding a column, a layer or a feature to the store, or setting another
 default layer downstream, never changes an expression that is already resolved.
 
-## 2. Full names
+## 2. The axis
 
-`feature(name)` takes a short or a full name. A full name is `<prefix>:<rest>`, split
-at the **first** `:` (so a feature ID may contain `:`). There are three forms:
+`col(name)` names a column of a table, values of the matrix or a component of an
+embedding. It has no axis of its own: it takes the one it is used on.
 
-| Form | Means | Built by |
+| Used where one value is needed per | `col(name)` can mean |
+| --- | --- |
+| cell | a column of the cell table, a feature (its values in a layer), a component of a cell embedding |
+| feature | a column of the feature table, a cell (its values in a layer), a component of a feature embedding |
+
+- `with_cells`, `select` and `pull` need cells; `with_features` and the `features=` of
+  `pca` and the QC metrics need features.
+- Combined with an expression of a known axis (`cell_column`, `feature_column`, an
+  embedding, a QC metric), a name takes that axis.
+- `Atlas.filter` and `Atlas.resolve` take either. They look every name up on both axes
+  (`Resolver::infer_axis`):
+
+| The names are found on | Result |
+| --- | --- |
+| one axis | that axis |
+| both axes, for any one of them | `CP-E222`, naming both matches: pass `axis="cells"` or `axis="features"` |
+| the cells for one name, the features for another | `CP-E202` |
+| neither axis | `CP-E210` |
+
+`axis` takes `"cells"` or `0` and `"features"` or `1`, nothing else (`CP-E215`); one that
+does not fit an expression whose axis is known is `CP-E223`. A name found on an axis but
+not readable there (removed upstream, out of date, a symbol two features share) counts as
+found, so the error about it is the one shown. The plan holds no cell IDs, so without
+`axis` a name is never taken for one: the error says to pass `axis="features"` for it. The axis is decided when the step is added and is
+part of the plan (`FILTER_CELLS`, `FILTER_FEATURES`).
+
+## 3. Full names
+
+`col(name)` takes a short or a full name. A full name is `<prefix>:<rest>`, split
+at the **first** `:` (so an ID may contain `:`). There are three forms, each read on the
+axis the expression has:
+
+| Form | On the cells | On the features |
 | --- | --- | --- |
-| `meta:<column>` | a column of the cell table | `cell_column(column)` |
-| `<layer>:<feature_id>` | feature `feature_id` read from layer `layer` | `gene_expression(feature_id, layer=layer)` |
-| `<embedding>:<component>` | component `component` (0-based) of a cell embedding | `cell_embedding(embedding, component)` |
+| `meta:<column>` | `cell_column(column)` | `feature_column(column)` |
+| `<layer>:<id>` | `col(feature_id, layer=layer)` | `col(cell_id, layer=layer)` |
+| `<embedding>:<component>` | `cell_embedding(embedding, component)` | `feature_embedding(embedding, component)` |
 
-- `<component>` is written in decimal, without a sign or leading zeros (`0`, `12`).
+- `<component>` is 0-based and written in decimal, without a sign or leading zeros (`0`,
+  `12`).
 - Column names never contain `:` (format.md §5.6); member names match
   `[A-Za-z0-9_.-]+` (format.md §2.1).
 
@@ -32,36 +65,54 @@ name is forbidden: a layer may be named `meta`, and a layer and an embedding may
 name (format.md §2.1). The resolver tries every form against the schema and keeps
 those that exist:
 
-- `meta:<column>` matches if the cell table has that column.
-- `<layer>:<feature_id>` matches if `layer` is a layer and `feature_id` is a feature ID.
-- `<embedding>:<component>` matches if `embedding` is a cell embedding and
+- `meta:<column>` matches if the table of the axis has that column.
+- `<layer>:<id>` matches if `layer` is a layer and, on the cells, `id` is a feature ID. On
+  the features `id` is a cell ID; whether the cell exists is checked when the plan runs.
+- `<embedding>:<component>` matches if `embedding` is an embedding of the axis and
   `component` is below its width.
 
-## 3. Short names
+**With `layer=`** the name is always the ID of matrix values, never a column or a
+component, and it is not split at `:`. On the cells it is a feature ID, or, when no
+feature has that ID, a gene symbol (§4.1); on the features it is a cell ID.
 
-A short name has no `:`. It matches:
+## 4. Short names
+
+A short name has no `:`.
+
+**On the features** it is the feature table column of that name. When there is none it is
+taken for a cell ID, read from the feature layer (below). **This is checked late:** the plan
+holds no cell IDs (there may be millions, and building a plan reads no table of cells), so an
+ID the store does not have is `CP-E210` only when the plan runs, and so is a misspelled
+column name; that error says the name is neither. (Used as text or as true or false, it is `CP-E205`
+when the plan is built: the values of a cell are numbers.) `feature_column(name)` checks a column when
+the plan is built. When a column and a cell share a name, the short name reads the column;
+`col(name, layer=...)` reads the cell. Without a feature layer a name that is no column is
+`CP-E210` when the plan is built.
+
+**On the cells** it matches:
 
 - the cell table column of that name, and
 - the feature of that ID, read from the feature layer (below);
-- only when it matches neither: the feature with that symbol (§3.1), read from the feature
+- only when it matches neither: the feature with that symbol (§4.1), read from the feature
   layer. A symbol that two or more kept features share is `CP-E204`, listing their IDs.
 
 The feature layer is the plan's default layer, or without one the layer the latest
 `normalize_total`, `log1p` or `scale` wrote (as `pca()` reads, task 7.10), so after
-`log1p()` a feature is read log-normalized, as scanpy reads `X`. With neither, a gene name
-is `CP-E211`.
+`log1p()` a feature is read log-normalized, as scanpy reads `X`. With neither, the name of
+a feature is `CP-E211`.
 
 A short name never names an embedding (it needs a component). Full names hold feature IDs,
 never symbols: the resolved expression is `<layer>:<feature_id>`, which `explain()` shows.
 
-## 3.1 Gene symbols
+## 4.1 Gene symbols
 
-`gene_expression(symbol, by="symbol")` names a feature by its symbol, the `symbol` column
-of `features.parquet` (format.md §5.2), matched exactly (case included; nulls match
+`col(symbol, by="symbol")` names a feature by its symbol, also when a cell column or
+another feature's ID has that name. The symbol is looked up in the `symbol` column
+of `features.parquet` (format.md §5.2) and matched exactly (case included; nulls match
 nothing). A file that keeps symbols in another column, as CELLxGENE files do, names it when
 it is read: `convert(..., symbol="feature_name")`, and the same for `scan` of an `.h5ad`
 file, `from_anndata` and `concat`. The resolver turns it into the feature's ID once, when the plan is built (R6):
-the stored expression is `gene_expression(<feature_id>, layer=...)`, so its full name is
+the stored expression is `col(<feature_id>, layer=...)`, so its full name is
 `<layer>:<feature_id>`. Symbols need not be unique, so:
 
 | Features with this symbol | Result |
@@ -70,26 +121,27 @@ the stored expression is `gene_expression(<feature_id>, layer=...)`, so its full
 | none, or no string `symbol` column | `CP-E210` (kind `gene symbol`) |
 | two or more | `CP-E204`, listing their IDs in table order |
 
-## 4. One match or an error
+## 5. One match or an error
 
 There is no priority order.
 
 | Matches | Result |
 | --- | --- |
-| exactly one | that feature |
+| exactly one | what it names |
 | none | `CP-E210`, saying why for each form that could apply |
 | two or more | `CP-E201`, listing every full name it matches |
 | a feature, no feature layer, and no column | `CP-E211`, listing the layers |
 
 Where two matches have the same full name (a layer `meta` with a feature `cluster`, and a
 column `cluster`), `CP-E201` adds the kind to each (`meta:cluster (cell column)`,
-`meta:cluster (feature)`); name the one you mean with its constructor instead. A short
-gene name with no feature layer that also names a column is `CP-E201` and lists the
-feature in every layer.
+`meta:cluster (feature)`); name the column with its constructor and the feature with
+`layer=` instead. The short name of a feature that also names a column is `CP-E201`
+without a feature layer too, and lists the feature in every layer.
 
-## 5. The other constructors
+## 6. The other constructors
 
-The resolver checks the names given to every constructor too:
+The resolver checks the names given to every constructor too. With `layer=`, `col` needs
+a layer of the store (`CP-E109`).
 
 - `cell_column` / `feature_column`: the column must exist in the cell / feature table
   (`CP-E210`); its stored dtype sets the expression's kind, and every operation on it
@@ -101,11 +153,6 @@ The resolver checks the names given to every constructor too:
   ordering an ordered column against a label it does not have, or an ordered column with
   other categories, is `CP-E205` when the plan runs. `==` and `!=` compare labels,
   whatever the categories.
-- `gene_expression`: the feature ID must exist (`CP-E210`); a named layer must exist
-  (`CP-E109`); without one the feature layer (§3) is written in, or `CP-E211`. The same
-  for `by="symbol"`.
-- `cell_profile`: the cell ID must not be empty (`CP-E210`); the layer as above. The
-  plan holds no cell IDs, so whether the cell exists is checked when the plan runs.
 - `cell_embedding` / `feature_embedding`: the embedding must exist (`CP-E109`), be of the
   expression's axis and have the component (`CP-E210`).
 

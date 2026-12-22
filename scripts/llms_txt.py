@@ -61,9 +61,12 @@ How to use it:
 - Run it with a terminal: `collect()` or `sink_zarr(...)` / `sink_h5ad(...)`, or read
   parts as Polars, NumPy or SciPy through `pull`, `select` and the handles'
   `to_*` methods (each says whether it copies).
-- Expressions are typed by axis: `cell_column`, `gene_expression`, `cytoplex.qc.*`
-  build `CellExpr`, `feature_column` and `cell_profile` build `FeatureExpr`; mixing them
-  fails when the plan is built.
+- `col(name)` names anything: a cell column, a feature by ID or symbol or an embedding
+  component where one value per cell is needed, a feature column where one per feature is.
+  `filter` finds the axis its names belong to and asks for `axis=` when one is on both.
+- Expressions are typed by axis: `cell_column` and `cell_embedding` build `CellExpr`,
+  `feature_column` and `feature_embedding` build `FeatureExpr`; mixing them fails when the
+  plan is built.
 - Every error is a `CytoplexError` subclass with a stable `CP-Exxx` code and a fix.
 - Seed, layer, device and memory limit are arguments; there is no global state.
 

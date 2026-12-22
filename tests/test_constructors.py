@@ -1,9 +1,9 @@
 """Task 3.4: the expression constructors.
 
-``cell_column``, ``feature_column``, ``gene_expression``, ``cell_profile``,
-``cell_embedding``, ``feature_embedding`` and ``feature``: the class, axis and dtype each
-returns, explicit arguments (R7), the coded errors ``CP-E208`` and ``CP-E209``, and that
-``repr`` is code that rebuilds the expression. ``feature`` only parses its name; the
+``col``, ``cell_column``, ``feature_column``, ``cell_embedding`` and
+``feature_embedding``: the class, axis and dtype each returns, explicit arguments (R7),
+the coded errors ``CP-E208`` and ``CP-E209``, and that ``repr`` is code that rebuilds the
+expression. ``col`` only parses its name; the
 resolver is task 3.5. Doctests: ``tests/test_docstrings.py``. Rust tests:
 ``crates/cytoplex-core/tests/it/col_names.rs``.
 """
@@ -17,36 +17,32 @@ from cytoplex import (
     _cytoplex,
     cell_column,
     cell_embedding,
-    cell_profile,
-    feature,
+    col,
     feature_column,
     feature_embedding,
-    gene_expression,
 )
 from cytoplex.dtypes import Numeric, Unknown
 
 _CELL: list[tuple[Callable[[], Any], str, type]] = [
     (lambda: cell_column("n_features"), "cell_column('n_features')", Unknown),
-    (lambda: gene_expression("CD3E"), "gene_expression('CD3E')", Numeric),
+    (lambda: cell_embedding("pca", 0), "cell_embedding('pca', 0)", Numeric),
+]
+
+_COL: list[tuple[Callable[[], Any], str, type]] = [
+    (lambda: col("CD3E"), "col('CD3E')", Unknown),
+    (lambda: col("log1p:CD3E"), "col('log1p:CD3E')", Unknown),
+    (lambda: col("meta:cluster"), "col('meta:cluster')", Unknown),
+    (lambda: col("CD3E", layer="log1p"), "col('CD3E', layer='log1p')", Numeric),
+    (lambda: col("CD3E", by="symbol"), "col('CD3E', by='symbol')", Numeric),
     (
-        lambda: gene_expression("CD3E", layer="log1p"),
-        "gene_expression('CD3E', layer='log1p')",
+        lambda: col("a:b", layer="log1p", by="symbol"),
+        "col('a:b', layer='log1p', by='symbol')",
         Numeric,
     ),
-    (lambda: cell_embedding("pca", 0), "cell_embedding('pca', 0)", Numeric),
-    (lambda: feature("CD3E"), "feature('CD3E')", Unknown),
-    (lambda: feature("log1p:CD3E"), "feature('log1p:CD3E')", Unknown),
-    (lambda: feature("meta:cluster"), "feature('meta:cluster')", Unknown),
 ]
 
 _FEATURE: list[tuple[Callable[[], Any], str, type]] = [
     (lambda: feature_column("symbol"), "feature_column('symbol')", Unknown),
-    (lambda: cell_profile("AAAC-1"), "cell_profile('AAAC-1')", Numeric),
-    (
-        lambda: cell_profile("AAAC-1", layer="counts"),
-        "cell_profile('AAAC-1', layer='counts')",
-        Numeric,
-    ),
     (
         lambda: feature_embedding("loadings", 3),
         "feature_embedding('loadings', 3)",
@@ -71,7 +67,15 @@ def test_feature_constructors(build: Callable[[], Any], code: str, dtype: type) 
     assert isinstance(expression, _cytoplex.FeatureExpr)
 
 
-@pytest.mark.parametrize(("build", "code", "dtype"), _CELL + _FEATURE)
+@pytest.mark.parametrize(("build", "code", "dtype"), _COL)
+def test_col(build: Callable[[], Any], code: str, dtype: type) -> None:
+    expression = build()
+    assert repr(expression) == code
+    assert expression.dtype is dtype
+    assert isinstance(expression, _cytoplex.ColExpr)
+
+
+@pytest.mark.parametrize(("build", "code", "dtype"), _CELL + _FEATURE + _COL)
 def test_repr_rebuilds_the_expression(
     build: Callable[[], Any], code: str, dtype: type
 ) -> None:
@@ -85,38 +89,48 @@ def test_constructors_are_exported() -> None:
     for name in (
         "cell_column",
         "feature_column",
-        "gene_expression",
-        "cell_profile",
         "cell_embedding",
         "feature_embedding",
-        "feature",
+        "col",
     ):
         assert name in cytoplex.__all__
         assert getattr(cytoplex, name) is getattr(_cytoplex, name)
 
 
 def test_layer_is_keyword_only_and_names_positional_only() -> None:
-    call: Any = gene_expression
+    call: Any = col
     with pytest.raises(TypeError):
         call("CD3E", "log1p")
-    with pytest.raises(TypeError):
-        call(feature_id="CD3E")
-    call = cell_profile
-    with pytest.raises(TypeError):
-        call("AAAC-1", "counts")
-    call = feature
     with pytest.raises(TypeError):
         call(name="CD3E")
 
 
 def test_constructors_mix_axes_like_columns() -> None:
-    mixed: Any = gene_expression("CD3E")
+    mixed: Any = cell_embedding("pca", 0)
     with pytest.raises(cytoplex.AxisError) as raised:
-        _ = mixed & cell_profile("AAAC-1")
+        _ = mixed + feature_embedding("loadings", 0)
     assert raised.value.code == "CP-E202"
-    mixed_feature: Any = feature("CD3E")
-    with pytest.raises(cytoplex.AxisError):
-        _ = mixed_feature + feature_embedding("loadings", 0)
+
+
+def test_a_col_takes_the_axis_of_what_it_is_combined_with() -> None:
+    name: Any = col("n_counts")
+    for operand, kind in (
+        (cell_column("a"), _cytoplex.CellExpr),
+        (feature_column("a"), _cytoplex.FeatureExpr),
+        (col("a"), _cytoplex.ColExpr),
+        (1, _cytoplex.ColExpr),
+    ):
+        written: Any = operand
+        assert type(name > written) is kind
+        assert type(written + name) is kind
+    assert repr(name > cell_column("a")) == "col('n_counts') > cell_column('a')"
+    assert repr(cell_column("a") - name) == "cell_column('a') - col('n_counts')"
+    with pytest.raises(cytoplex.AxisError) as raised:
+        _ = (name > cell_column("a")) & feature_column("b")
+    assert raised.value.code == "CP-E202"
+    with pytest.raises(cytoplex.ExpressionError) as null:
+        _ = name == None
+    assert null.value.code == "CP-E212"
 
 
 @pytest.mark.parametrize(
@@ -136,7 +150,7 @@ def test_constructors_mix_axes_like_columns() -> None:
 )
 def test_feature_rejects_names_that_cannot_resolve(name: str, problem: str) -> None:
     with pytest.raises(cytoplex.ResolutionError) as raised:
-        feature(name)
+        col(name)
     assert raised.value.code == "CP-E208"
     assert isinstance(raised.value, ValueError)
     assert raised.value.fields == {"name": name, "problem": problem}
@@ -144,7 +158,7 @@ def test_feature_rejects_names_that_cannot_resolve(name: str, problem: str) -> N
 
 
 def test_feature_splits_at_the_first_colon() -> None:
-    assert repr(feature("counts:HLA:DRA")) == "feature('counts:HLA:DRA')"
+    assert repr(col("counts:HLA:DRA")) == "col('counts:HLA:DRA')"
 
 
 @pytest.mark.parametrize(

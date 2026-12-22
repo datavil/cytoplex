@@ -220,37 +220,33 @@ fn cell_predicates() -> Vec<CellExpr> {
         .null_test(NullTest::IsNotNull)
         .unwrap(),
         bin(
-            CellExpr::expression(None, "G3"),
+            CellExpr::feature_values(None, "G3"),
             BinaryOp::Gt,
             Literal::Float(0.5),
         ),
         bin(
-            CellExpr::expression(Some("counts".to_owned()), "G1"),
+            CellExpr::feature_values(Some("counts".to_owned()), "G1"),
             BinaryOp::Gt,
             Literal::Int(0),
         ),
         bin(
-            CellExpr::expression_by_symbol(None, "CD3E"),
+            CellExpr::col_by_symbol(None, "CD3E").unwrap(),
+            BinaryOp::Gt,
+            Literal::Int(0),
+        ),
+        bin(CellExpr::col("G3").unwrap(), BinaryOp::Gt, Literal::Int(0)),
+        bin(
+            CellExpr::col("counts:G2").unwrap(),
             BinaryOp::Gt,
             Literal::Int(0),
         ),
         bin(
-            CellExpr::feature("G3").unwrap(),
+            CellExpr::col("meta:score").unwrap(),
             BinaryOp::Gt,
             Literal::Int(0),
         ),
         bin(
-            CellExpr::feature("counts:G2").unwrap(),
-            BinaryOp::Gt,
-            Literal::Int(0),
-        ),
-        bin(
-            CellExpr::feature("meta:score").unwrap(),
-            BinaryOp::Gt,
-            Literal::Int(0),
-        ),
-        bin(
-            CellExpr::feature("X_pca:2").unwrap(),
+            CellExpr::col("X_pca:2").unwrap(),
             BinaryOp::Gt,
             Literal::Int(0),
         ),
@@ -297,12 +293,12 @@ fn feature_predicates() -> Vec<FeatureExpr> {
             .not()
             .unwrap(),
         bin(
-            FeatureExpr::profile(None, "AAAC-1"),
+            FeatureExpr::cell_values(None, "AAAC-1"),
             BinaryOp::Gt,
             Literal::Int(0),
         ),
         bin(
-            FeatureExpr::profile(Some("counts".to_owned()), "細胞"),
+            FeatureExpr::cell_values(Some("counts".to_owned()), "細胞"),
             BinaryOp::Gt,
             Literal::Int(0),
         ),
@@ -366,7 +362,7 @@ fn corpus() -> Vec<Arc<Plan>> {
     plans.push(
         selected
             .filter_cells(&bin(
-                CellExpr::expression_by_symbol(None, "TBCE"),
+                CellExpr::col_by_symbol(None, "TBCE").unwrap(),
                 BinaryOp::Gt,
                 Literal::Int(0),
             ))
@@ -452,7 +448,7 @@ fn corpus() -> Vec<Arc<Plan>> {
                 "score".to_owned(),
                 bin(cell("score"), BinaryOp::Mul, Literal::Float(f64::NAN)),
             ),
-            ("Ünï".to_owned(), CellExpr::expression(None, "G1")),
+            ("Ünï".to_owned(), CellExpr::feature_values(None, "G1")),
         ])
         .unwrap(),
     );
@@ -462,7 +458,10 @@ fn corpus() -> Vec<Arc<Plan>> {
                 "dispersion".to_owned(),
                 bin(feature("mean"), BinaryOp::Mul, Literal::Int(2)),
             ),
-            ("in_cell".to_owned(), FeatureExpr::profile(None, "AAAC-1")),
+            (
+                "in_cell".to_owned(),
+                FeatureExpr::cell_values(None, "AAAC-1"),
+            ),
         ])
         .unwrap(),
     );
@@ -714,14 +713,14 @@ fn reading_needs_no_store_and_names_stay_resolved() {
     // feature ID and the layer in full, and so does the plan read back.
     let plan = layered()
         .filter_cells(&bin(
-            CellExpr::expression_by_symbol(None, "CD3E"),
+            CellExpr::col_by_symbol(None, "CD3E").unwrap(),
             BinaryOp::Gt,
             Literal::Int(0),
         ))
         .unwrap();
     let json = assert_round_trip(&plan);
     assert!(
-        json.contains(r#"{"op":"gene_expression","layer":"log1p","feature_id":"G3"}"#),
+        json.contains(r#"{"op":"feature_values","layer":"log1p","feature_id":"G3"}"#),
         "{json}"
     );
 }
@@ -863,9 +862,9 @@ fn broken_text_is_ky_e217_with_where_and_what() {
         (
             edited(&plan, |json| {
                 json["nodes"][2]["step"]["predicate"][0] =
-                    serde_json::json!({"op": "cell_profile", "layer": null, "cell_id": "c"});
+                    serde_json::json!({"op": "cell_values", "layer": "counts", "cell_id": "c"});
             }),
-            "'cell_profile' makes a feature expression",
+            "'cell_values' makes a feature expression",
         ),
         (
             edited(&plan, |json| {
@@ -1033,7 +1032,7 @@ fn text_edited_into_an_invalid_plan_is_refused_by_the_builders() {
         (
             edited(&plan, |json| {
                 json["nodes"][2]["step"]["predicate"][0] =
-                    serde_json::json!({"op": "feature", "name": "log1p:"});
+                    serde_json::json!({"op": "col", "name": "log1p:", "layer": null, "by": null});
             }),
             "CP-E208",
         ),
@@ -1065,7 +1064,7 @@ fn cell_expr() -> impl Strategy<Value = CellExpr> {
         prop::sample::select(vec!["score", "flag", "batch", "stage", "total", "cell_id"])
             .prop_map(cell),
         prop::sample::select(vec!["G1", "G2", "G3"])
-            .prop_map(|feature_id| CellExpr::expression(None, feature_id)),
+            .prop_map(|feature_id| CellExpr::feature_values(None, feature_id)),
         (0..4_u64).prop_map(|component| CellExpr::embedding("X_pca", component)),
     ];
     leaf.prop_recursive(4, 24, 2, |inner| {

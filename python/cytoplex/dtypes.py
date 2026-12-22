@@ -54,9 +54,9 @@ class Numeric(ExprDtype):
 
     Examples
     --------
-    >>> from cytoplex import gene_expression
+    >>> from cytoplex import cell_embedding
     >>> from cytoplex.dtypes import Numeric
-    >>> gene_expression("CD3E").dtype is Numeric
+    >>> cell_embedding("X_pca", 0).dtype is Numeric
     True
     """
 

@@ -6,7 +6,7 @@
 //! and every other feature is added to `Plan::removed_features`, so reading it later raises
 //! `CP-E203` at plan build (R9). Stored derived cell columns are stale downstream
 //! (`CP-E301`). Per-cell: a projection, each cell keeps its values of these features.
-//! Does not: look features up by symbol (3.9's `by=` is on `gene_expression` only) or
+//! Does not: look features up by symbol (`by='symbol'` is on `col` only) or
 //! check against an earlier filter on data, whose kept features are known only when the
 //! plan runs (the executor raises `CP-E203` for a selected feature it dropped).
 

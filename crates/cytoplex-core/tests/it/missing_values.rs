@@ -131,7 +131,7 @@ fn null_tests_are_boolean_on_every_kind_and_written_as_python() {
             CellExpr::column("score"),
             CellExpr::column("cell_type"),
             CellExpr::column("is_doublet"),
-            CellExpr::expression(None, "CD3E"),
+            CellExpr::feature_values(None, "CD3E"),
         ] {
             let tested = expr.null_test(test).unwrap();
             assert_eq!(tested.dtype(), ExprDtype::Boolean);
@@ -266,7 +266,7 @@ fn nan_follows_polars_ordering() {
 
 #[test]
 fn null_tests_resolve_with_their_input() {
-    let expr = CellExpr::feature("cell_type")
+    let expr = CellExpr::col("cell_type")
         .unwrap()
         .null_test(NullTest::IsNull)
         .unwrap();
@@ -297,13 +297,13 @@ fn removed_feature(error: &CytoplexError) -> (&str, &str) {
 #[test]
 fn reading_a_removed_feature_raises_ky_e203() {
     let reads = [
-        CellExpr::expression(Some("log1p".to_owned()), "CD3E"),
-        CellExpr::expression(None, "CD3E"),
-        CellExpr::feature("CD3E").unwrap(),
-        CellExpr::feature("counts:CD3E").unwrap(),
+        CellExpr::feature_values(Some("log1p".to_owned()), "CD3E"),
+        CellExpr::feature_values(None, "CD3E"),
+        CellExpr::col("CD3E").unwrap(),
+        CellExpr::col("counts:CD3E").unwrap(),
         // Inside an operation and a null test too.
         CellExpr::binary(
-            CellExpr::expression(None, "CD3E"),
+            CellExpr::feature_values(None, "CD3E"),
             BinaryOp::Gt,
             Literal::Int(0),
         )
@@ -326,13 +326,13 @@ fn reading_a_removed_feature_raises_ky_e203() {
         );
     }
     // A kept feature reads as before.
-    let kept = resolve(&CellExpr::feature("MS4A1").unwrap(), Some("log1p")).unwrap();
-    assert_eq!(kept.to_string(), "gene_expression('MS4A1', layer='log1p')");
+    let kept = resolve(&CellExpr::col("MS4A1").unwrap(), Some("log1p")).unwrap();
+    assert_eq!(kept.to_string(), "col('MS4A1', layer='log1p')");
     // An unknown feature is still unknown, not removed.
-    let error = resolve(&CellExpr::expression(None, "NOPE"), Some("log1p")).unwrap_err();
+    let error = resolve(&CellExpr::feature_values(None, "NOPE"), Some("log1p")).unwrap_err();
     assert_eq!(error.code(), "CP-E210");
     // A cell profile reads the remaining features; removing some is not an error.
-    let profile = FeatureExpr::profile(None, "AAAC-1");
+    let profile = FeatureExpr::cell_values(None, "AAAC-1");
     let (schema, features, removed) = (schema(), features(), removed());
     let resolver = Resolver::new(&schema, &features, Some("log1p"), "pbmc.cpx")
         .with_removed_features(&removed);
@@ -343,13 +343,13 @@ fn reading_a_removed_feature_raises_ky_e203() {
 fn a_removed_feature_keeps_its_name_so_resolution_does_not_change() {
     // `CD4` is a column and a removed feature: still ambiguous (CP-E201), as before the
     // removal, so removing a feature never makes a short name mean something else.
-    let error = resolve(&CellExpr::feature("CD4").unwrap(), Some("log1p")).unwrap_err();
+    let error = resolve(&CellExpr::col("CD4").unwrap(), Some("log1p")).unwrap_err();
     assert_eq!(error.code(), "CP-E201", "{error}");
-    let column = resolve(&CellExpr::feature("meta:CD4").unwrap(), Some("log1p")).unwrap();
+    let column = resolve(&CellExpr::col("meta:CD4").unwrap(), Some("log1p")).unwrap();
     assert_eq!(column.to_string(), "cell_column('CD4')");
     // Without a default layer, a short removed feature asks for a layer first (CP-E211),
     // as for any short gene name.
-    let error = resolve(&CellExpr::feature("CD3E").unwrap(), None).unwrap_err();
+    let error = resolve(&CellExpr::col("CD3E").unwrap(), None).unwrap_err();
     assert_eq!(error.code(), "CP-E211", "{error}");
 }
 
@@ -372,14 +372,14 @@ fn a_resolver_without_removed_features_reads_every_feature() {
     let resolver = Resolver::new(&schema, &features, Some("log1p"), "pbmc.cpx");
     assert!(
         resolver
-            .resolve(&CellExpr::expression(None, "CD3E"))
+            .resolve(&CellExpr::feature_values(None, "CD3E"))
             .is_ok()
     );
     let empty = RemovedFeatures::new();
     assert!(
         resolver
             .with_removed_features(&empty)
-            .resolve(&CellExpr::expression(None, "CD3E"))
+            .resolve(&CellExpr::feature_values(None, "CD3E"))
             .is_ok()
     );
 }

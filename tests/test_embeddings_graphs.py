@@ -134,7 +134,7 @@ def test_every_handle_terminal_reads_what_the_whole_sink_holds(
     plan.sink_zarr(whole, threads=threads)
     sunk = _cytoplex.scan(whole)
     schema = plan.schema()
-    for table in ("cells", "genes"):
+    for table in ("cells", "features"):
         ours = getattr(plan, table).to_polars(threads=threads)
         assert ours.equals(getattr(sunk, table).to_polars()), table
     for layer in schema["layers"]:

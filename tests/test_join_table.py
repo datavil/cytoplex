@@ -76,20 +76,20 @@ def test_a_join_is_polars_left_join(store: Path) -> None:
 
 def test_features_join_by_id(store: Path) -> None:
     atlas = scan(store)
-    features = atlas.genes.to_polars()["feature_id"].to_list()
+    features = atlas.features.to_polars()["feature_id"].to_list()
     frame = pl.DataFrame(
         {"feature": [features[2], features[0], "none"], "weight": [2.5, 0.5, 9.0]}
     )
     joined = atlas.join_features(frame, on="feature")
-    weights = joined.genes.to_polars()["weight"].to_list()
+    weights = joined.features.to_polars()["weight"].to_list()
     assert weights == [0.5, None, 2.5] + [None] * (len(features) - 3)
-    kept = joined.filter(feature_column("weight") > 1).genes.to_polars()
+    kept = joined.filter(feature_column("weight") > 1).features.to_polars()
     assert kept["feature_id"].to_list() == [features[2]]
     # Every feature of the frame was removed before the join: nulls, not an error.
     others = atlas.select_features([features[3], features[1]]).join_features(
         frame, on="feature"
     )
-    assert others.genes.to_polars()["weight"].to_list() == [None, None]
+    assert others.features.to_polars()["weight"].to_list() == [None, None]
 
 
 def test_labels_land_on_their_cells_around_filters(store: Path) -> None:

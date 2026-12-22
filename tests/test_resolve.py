@@ -63,9 +63,9 @@ def test_adding_a_column_named_cd3e_does_not_change_a_built_plan(
 ) -> None:
     store = _store(tmp_path / "pbmc.cpx")
     plan = _cytoplex.scan(store).with_default_layer("log1p")
-    high = cytoplex.feature("CD3E") > 1
+    high = cytoplex.col("CD3E") > 1
     resolved = plan.resolve(high)
-    assert repr(resolved) == "gene_expression('CD3E', layer='log1p') > 1"
+    assert repr(resolved) == "col('CD3E', layer='log1p') > 1"
     plan_text = str(plan)
 
     # The store at the same path is rewritten with a cell column named CD3E.
@@ -82,7 +82,7 @@ def test_adding_a_column_named_cd3e_does_not_change_a_built_plan(
     assert str(plan) == plan_text
     assert repr(plan.resolve(high)) == repr(resolved)
     assert repr(rebuilt.resolve(resolved)) == repr(resolved)
-    assert repr(high) == "feature('CD3E') > 1"
+    assert repr(high) == "col('CD3E') > 1"
 
 
 @pytest.fixture
@@ -93,28 +93,26 @@ def atlas(tmp_path: Path) -> _cytoplex.Atlas:
 @pytest.mark.parametrize(
     ("expression", "expected"),
     [
-        (cytoplex.feature("CD4"), "gene_expression('CD4', layer='counts')"),
-        (cytoplex.feature("log1p:CD4"), "gene_expression('CD4', layer='log1p')"),
-        (cytoplex.feature("n_features") > 1, "cell_column('n_features') > 1"),
-        (cytoplex.feature("meta:cluster") == "T", "cell_column('cluster') == 'T'"),
-        (cytoplex.gene_expression("MS4A1"), "gene_expression('MS4A1', layer='counts')"),
-        (cytoplex.cell_profile("AAAC-1"), "cell_profile('AAAC-1', layer='counts')"),
+        (cytoplex.col("CD4"), "col('CD4', layer='counts')"),
+        (cytoplex.col("log1p:CD4"), "col('CD4', layer='log1p')"),
+        (cytoplex.col("n_features") > 1, "cell_column('n_features') > 1"),
+        (cytoplex.col("meta:cluster") == "T", "cell_column('cluster') == 'T'"),
+        (cytoplex.col("MS4A1"), "col('MS4A1', layer='counts')"),
         (cytoplex.feature_column("feature_id").str.ends_with("4"), None),
     ],
 )
 def test_resolves_to_full_names(
     atlas: _cytoplex.Atlas,
-    expression: _cytoplex.CellExpr[Any] | _cytoplex.FeatureExpr[Any],
+    expression: _cytoplex.ColExpr[Any],
     expected: str | None,
 ) -> None:
     resolved = atlas.resolve(expression)
-    assert type(resolved) is type(expression)
     assert repr(resolved) == (expected or repr(expression))
 
 
 def test_resolved_kinds_come_from_the_schema(atlas: _cytoplex.Atlas) -> None:
     assert atlas.resolve(cytoplex.cell_column("n_features")).dtype is dtypes.Numeric
-    assert atlas.resolve(cytoplex.feature("cluster")).dtype is dtypes.String
+    assert atlas.resolve(cytoplex.col("cluster")).dtype is dtypes.String
     assert cytoplex.cell_column("n_features").dtype is dtypes.Unknown
 
 
@@ -122,10 +120,10 @@ def test_resolved_kinds_come_from_the_schema(atlas: _cytoplex.Atlas) -> None:
     ("expression", "code", "message"),
     [
         (
-            cytoplex.feature("CD3"),
+            cytoplex.col("CD3"),
             "CP-E210",
             (
-                "unknown feature 'CD3' in feature('CD3'): it is not a column of the cell table, "
+                "unknown name 'CD3' in col('CD3'): it is not a column of the cell table, "
                 "a feature ID or a gene symbol"
             ),
         ),
@@ -142,15 +140,13 @@ def test_resolved_kinds_come_from_the_schema(atlas: _cytoplex.Atlas) -> None:
             "CP-E210",
             "unknown feature column 'n_features'",
         ),
-        (cytoplex.gene_expression(""), "CP-E210", "unknown feature ''"),
-        (cytoplex.cell_profile(""), "CP-E210", "cell IDs are never empty"),
         (
             cytoplex.cell_embedding("X_umap", 0),
             "CP-E109",
             "no embedding named 'X_umap'",
         ),
         (
-            cytoplex.gene_expression("CD4", layer="raw"),
+            cytoplex.col("CD4", layer="raw"),
             "CP-E109",
             "no layer named 'raw'",
         ),
@@ -164,7 +160,7 @@ def test_resolved_kinds_come_from_the_schema(atlas: _cytoplex.Atlas) -> None:
 )
 def test_names_are_checked(
     atlas: _cytoplex.Atlas,
-    expression: _cytoplex.CellExpr[Any] | _cytoplex.FeatureExpr[Any],
+    expression: _cytoplex.ColExpr[Any],
     code: str,
     message: str,
 ) -> None:
@@ -176,20 +172,20 @@ def test_names_are_checked(
 def test_short_feature_names_need_a_default_layer(tmp_path: Path) -> None:
     atlas = _cytoplex.scan(_store(tmp_path / "pbmc.cpx"))
     with pytest.raises(cytoplex.ResolutionError) as raised:
-        atlas.resolve(cytoplex.feature("CD3E"))
+        atlas.resolve(cytoplex.col("CD3E"))
     assert _code(raised, "CP-E211") == (
-        "CP-E211: feature('CD3E') reads the default layer, but the plan has none"
+        "CP-E211: col('CD3E') reads the default layer, but the plan has none"
     )
     assert "'counts', 'log1p'" in raised.value.hint
-    assert repr(atlas.resolve(cytoplex.feature("counts:CD3E"))) == (
-        "gene_expression('CD3E', layer='counts')"
+    assert repr(atlas.resolve(cytoplex.col("counts:CD3E"))) == (
+        "col('CD3E', layer='counts')"
     )
 
 
 def test_resolve_rejects_other_objects(atlas: _cytoplex.Atlas) -> None:
     with pytest.raises(cytoplex.ExpressionError) as raised:
         atlas.resolve("CD3E")  # type: ignore[call-overload]  # pyright: ignore[reportCallIssue, reportArgumentType]
-    assert "'resolve' needs a CellExpr or a FeatureExpr, got a str" in _code(
+    assert "'resolve' needs a CellExpr, a FeatureExpr or a ColExpr, got a str" in _code(
         raised, "CP-E205"
     )
 
@@ -230,10 +226,10 @@ def test_select_takes_symbols_and_reads_the_latest_layer(tmp_path: Path) -> None
     assert frame.columns == ["cell_id", "CST3"]
     expected = np.log1p(np.array([4 / 7 * 10, 0.0], dtype=np.float32))
     assert np.allclose(frame["CST3"].to_numpy(), expected, rtol=1e-6)
-    resolved = atlas.resolve(cytoplex.feature("CST3"))
-    assert repr(resolved) == "gene_expression('ENSG01', layer='log1p')"
+    resolved = atlas.resolve(cytoplex.col("CST3"))
+    assert repr(resolved) == "col('ENSG01', layer='log1p')"
     with pytest.raises(cytoplex.ResolutionError) as raised:
-        atlas.resolve(cytoplex.feature("TBCE"))
+        atlas.resolve(cytoplex.col("TBCE"))
     assert "ENSG02" in _code(raised, "CP-E204")
     # Without a step that wrote a layer, a feature still needs one.
     with pytest.raises(cytoplex.ResolutionError) as raised:

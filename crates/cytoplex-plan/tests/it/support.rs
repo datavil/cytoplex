@@ -1060,7 +1060,7 @@ fn leaf_values(source: &Source, axis: Axis, data: &Data) -> Result<Vec<f64>, Str
     let cell_ids = ids(&data.cells, "cell_id");
     match (source, axis) {
         (
-            Source::Expression {
+            Source::FeatureValues {
                 layer: Some(name),
                 feature_id,
             },
@@ -1070,7 +1070,7 @@ fn leaf_values(source: &Source, axis: Axis, data: &Data) -> Result<Vec<f64>, Str
             Ok(layer(data, name)?.iter().map(|row| row[feature]).collect())
         }
         (
-            Source::Profile {
+            Source::CellValues {
                 layer: Some(name),
                 cell_id,
             },

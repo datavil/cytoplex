@@ -43,7 +43,9 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Instant;
 
-use cytoplex_core::{AtlasSchema, Axis, CellExpr, ColumnDtype, ExprNode, Outlier, Source};
+use cytoplex_core::{
+    AtlasSchema, Axis, CellExpr, ColumnDtype, ExprNode, FeatureExpr, Outlier, Source,
+};
 use cytoplex_error::CytoplexError;
 use cytoplex_gpu::DeviceKernels;
 use cytoplex_plan::{
@@ -737,10 +739,7 @@ impl Pipeline {
                         let wanted = profiles
                             .iter()
                             .map(|(layer, cell_id)| {
-                                Ok((
-                                    layer.clone(),
-                                    tables.cell_position(cell_id, "a feature step's profile")?,
-                                ))
+                                Ok((layer.clone(), tables.cell_of_expression(cell_id, layer)?))
                             })
                             .collect::<Result<Vec<_>, CytoplexError>>()?;
                         let n_features = tables.features()?.len();
@@ -762,10 +761,7 @@ impl Pipeline {
                                 return Err(CytoplexError::UnknownName {
                                     kind: "cell".to_owned(),
                                     name: profile.1.clone(),
-                                    expression: format!(
-                                        "profile({:?}, layer={:?})",
-                                        profile.1, profile.0
-                                    ),
+                                    expression: cell_code(&profile.1, &profile.0),
                                     problem:
                                         "an earlier step (a cell filter or take_cells) removed it"
                                             .to_owned(),
@@ -1497,10 +1493,10 @@ fn check_leaves(stages: &[Stage]) -> Result<(), CytoplexError> {
             let supported = match leaf {
                 Source::Embedding { .. } => true,
                 Source::Outlier(_) => cells,
-                Source::Expression { layer, .. } | Source::Qc { layer, .. } => {
+                Source::FeatureValues { layer, .. } | Source::Qc { layer, .. } => {
                     cells && layer.is_some() && is_block_leaf(leaf)
                 }
-                Source::Profile { layer, .. } | Source::FeatureQc { layer, .. } => {
+                Source::CellValues { layer, .. } | Source::FeatureQc { layer, .. } => {
                     !cells && layer.is_some()
                 }
                 _ => false,
@@ -1553,6 +1549,11 @@ fn substitute_recipes(
         }
     }
     Ok(())
+}
+
+/// The Python code of the values of the cell `id` in `layer`, for messages.
+fn cell_code(id: &str, layer: &str) -> String {
+    FeatureExpr::cell_values(Some(layer.to_owned()), id.to_owned()).to_string()
 }
 
 /// The cell and feature tables of a run, read when a step first needs them (the cell
@@ -1683,8 +1684,19 @@ impl RunTables {
             .collect()
     }
 
-    fn cell_position(&mut self, id: &str, expression: &str) -> Result<u64, CytoplexError> {
-        Ok(self.cell_positions(&[id.to_owned()], expression)?[0])
+    /// The store position of the cell `id` that a feature expression reads from `layer`.
+    ///
+    /// # Errors
+    /// `CP-E210` if the store has no such cell. `col(name)` takes a name that is no feature
+    /// column for a cell ID when the plan is built, so the error says that too.
+    fn cell_of_expression(&mut self, id: &str, layer: &str) -> Result<u64, CytoplexError> {
+        let mut found = self.cell_positions(&[id.to_owned()], &cell_code(id, layer));
+        if let Err(CytoplexError::UnknownName { problem, .. }) = &mut found
+            && self.features()?.table().column(id).is_err()
+        {
+            problem.push_str(", and the feature table has no column of this name either");
+        }
+        Ok(found?[0])
     }
 
     /// `stage` with its leaves resolved against the features present, its embedding
@@ -1793,7 +1805,7 @@ impl RunTables {
             .leaves
             .iter()
             .map(|leaf| match leaf {
-                Source::Expression {
+                Source::FeatureValues {
                     layer: Some(layer),
                     feature_id,
                 } => {
@@ -1801,7 +1813,11 @@ impl RunTables {
                         CytoplexError::UnknownName {
                             kind: "feature".to_owned(),
                             name: feature_id.clone(),
-                            expression: format!("expression({feature_id:?}, layer={layer:?})"),
+                            expression: CellExpr::feature_values(
+                                Some(layer.clone()),
+                                feature_id.clone(),
+                            )
+                            .to_string(),
                             problem: "an earlier step (a feature filter or selection) removed it"
                                 .to_owned(),
                             suggestions: Box::default(),

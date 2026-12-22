@@ -117,7 +117,7 @@ fn scan(store: &Path) -> Arc<Plan> {
 /// kept are the cells `c` with `c % 5 == 0`), and `log1p` of the counts is the default
 /// layer.
 fn cell_steps(plan: &Arc<Plan>) -> Arc<Plan> {
-    let feature = |id: &str| CellExpr::expression(Some("counts".to_owned()), id);
+    let feature = |id: &str| CellExpr::feature_values(Some("counts".to_owned()), id);
     let total = Expr::binary(feature("G0"), BinaryOp::Add, feature("G5")).unwrap();
     let keep = Expr::binary(
         CellExpr::column("total"),

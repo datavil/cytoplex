@@ -105,7 +105,7 @@ fn a_column_computed_from_a_layer_is_refused_naming_the_step() {
 #[test]
 fn a_filter_on_expression_values_is_refused() {
     let expressed = Expr::binary(
-        CellExpr::expression(Some("counts".to_owned()), "G0"),
+        CellExpr::feature_values(Some("counts".to_owned()), "G0"),
         BinaryOp::Gt,
         Literal::Int(0),
     )

@@ -1,4 +1,4 @@
-//! Task 3.9: feature identity. Features are indexed by ID; `gene_expression(symbol,
+//! Task 3.9: feature identity. Features are indexed by ID; `col(symbol,
 //! by='symbol')` resolves to the ID of the one feature with that symbol when the plan is
 //! built (R6), `CP-E204` listing the IDs when several features carry it, `CP-E210` when
 //! none does or the store has no usable `symbol` column.
@@ -61,43 +61,40 @@ fn resolve(
 }
 
 fn by_symbol(symbol: &str) -> CellExpr {
-    CellExpr::expression_by_symbol(None, symbol)
+    CellExpr::col_by_symbol(None, symbol).unwrap()
 }
 
 #[test]
 fn a_unique_symbol_resolves_to_its_feature_id_once() {
     let resolved = resolve(&by_symbol("CD3E"), &features(), Some(ENUM)).unwrap();
     // The symbol `CD3E` is feature ENSG02, not the feature whose ID is `CD3E`.
-    assert_eq!(resolved, "gene_expression('ENSG02', layer='log1p')");
-    let layered = CellExpr::expression_by_symbol(Some("counts".to_owned()), "CD3E");
+    assert_eq!(resolved, "col('ENSG02', layer='log1p')");
+    let layered = CellExpr::col_by_symbol(Some("counts".to_owned()), "CD3E").unwrap();
     assert_eq!(
         layered.to_string(),
-        "gene_expression('CD3E', layer='counts', by='symbol')"
+        "col('CD3E', layer='counts', by='symbol')"
     );
     assert_eq!(
         resolve(&layered, &features(), Some(ENUM)).unwrap(),
-        "gene_expression('ENSG02', layer='counts')"
+        "col('ENSG02', layer='counts')"
     );
     // By ID, `CD3E` is the feature with that ID.
-    let by_id = CellExpr::expression(None, "CD3E");
+    let by_id = CellExpr::feature_values(None, "CD3E");
     assert_eq!(
         resolve(&by_id, &features(), Some(ENUM)).unwrap(),
-        "gene_expression('CD3E', layer='log1p')"
+        "col('CD3E', layer='log1p')"
     );
 }
 
 #[test]
 fn a_resolved_symbol_is_idempotent_and_inside_operations() {
     let expr = CellExpr::binary(by_symbol("CD3E"), BinaryOp::Gt, Literal::Int(1)).unwrap();
-    assert_eq!(expr.to_string(), "gene_expression('CD3E', by='symbol') > 1");
+    assert_eq!(expr.to_string(), "col('CD3E', by='symbol') > 1");
     let schema = schema(Some(ENUM));
     let features = features();
     let resolver = Resolver::new(&schema, &features, Some("log1p"), "pbmc.cpx");
     let once = resolver.resolve(&expr).unwrap();
-    assert_eq!(
-        once.to_string(),
-        "gene_expression('ENSG02', layer='log1p') > 1"
-    );
+    assert_eq!(once.to_string(), "col('ENSG02', layer='log1p') > 1");
     assert_eq!(resolver.resolve(&once).unwrap(), once);
 }
 
@@ -133,7 +130,7 @@ fn assert_unknown_symbol(error: &CytoplexError, symbol: &str, problem: &str) {
 
 #[test]
 fn an_unknown_symbol_is_ky_e210_and_matching_is_exact() {
-    for symbol in ["cd3e", "CD3", "", "ENSG02", " CD3E"] {
+    for symbol in ["cd3e", "CD3", "ENSG02", " CD3E"] {
         let error = resolve(&by_symbol(symbol), &features(), Some(ENUM)).unwrap_err();
         assert_unknown_symbol(&error, symbol, "no feature of the store has this symbol");
     }
@@ -191,8 +188,8 @@ fn symbols_are_held_per_feature_in_table_order() {
     assert!(!FeatureIds::new(["A".to_owned()]).has_symbols());
 }
 
-/// `feature(name)` resolved with `default_layer` and `chain_layer`, as text.
-fn feature(
+/// `col(name)` resolved with `default_layer` and `chain_layer`, as text.
+fn col(
     name: &str,
     default_layer: Option<&str>,
     chain_layer: Option<&str>,
@@ -201,19 +198,19 @@ fn feature(
     let features = features();
     Resolver::new(&schema, &features, default_layer, "pbmc.cpx")
         .with_chain_layer(chain_layer)
-        .resolve(&CellExpr::feature(name).unwrap())
+        .resolve(&CellExpr::col(name).unwrap())
         .map(|resolved| resolved.to_string())
 }
 
 #[test]
 fn a_short_name_matches_a_unique_symbol() {
-    let resolved = feature("OTHER", Some("log1p"), None).unwrap();
-    assert_eq!(resolved, "gene_expression('CD3E', layer='log1p')");
+    let resolved = col("OTHER", Some("log1p"), None).unwrap();
+    assert_eq!(resolved, "col('CD3E', layer='log1p')");
     // A feature ID comes before a symbol: `CD3E` is the feature of that ID, not ENSG02.
-    let resolved = feature("CD3E", Some("log1p"), None).unwrap();
-    assert_eq!(resolved, "gene_expression('CD3E', layer='log1p')");
+    let resolved = col("CD3E", Some("log1p"), None).unwrap();
+    assert_eq!(resolved, "col('CD3E', layer='log1p')");
     // A repeated symbol lists its features rather than choose one.
-    let error = feature("TBCE", Some("log1p"), None).unwrap_err();
+    let error = col("TBCE", Some("log1p"), None).unwrap_err();
     assert_eq!(error.code(), "CP-E204");
     assert!(error.to_string().contains("ENSG01") && error.to_string().contains("ENSG03"));
 }
@@ -225,7 +222,7 @@ fn a_symbol_does_not_shadow_a_cell_column() {
     schema.cells.columns.push(column);
     let features = features();
     let resolved = Resolver::new(&schema, &features, Some("log1p"), "pbmc.cpx")
-        .resolve(&CellExpr::feature("OTHER").unwrap())
+        .resolve(&CellExpr::col("OTHER").unwrap())
         .unwrap();
     assert_eq!(resolved.to_string(), "cell_column('OTHER')");
 }
@@ -233,22 +230,19 @@ fn a_symbol_does_not_shadow_a_cell_column() {
 #[test]
 fn a_feature_read_without_a_default_layer_uses_the_chain_layer() {
     for name in ["OTHER", "CD3E"] {
-        let resolved = feature(name, None, Some("log1p")).unwrap();
-        assert_eq!(resolved, "gene_expression('CD3E', layer='log1p')");
+        let resolved = col(name, None, Some("log1p")).unwrap();
+        assert_eq!(resolved, "col('CD3E', layer='log1p')");
     }
     // The default layer, set by the user, comes first.
-    let resolved = feature("OTHER", Some("counts"), Some("log1p")).unwrap();
-    assert_eq!(resolved, "gene_expression('CD3E', layer='counts')");
+    let resolved = col("OTHER", Some("counts"), Some("log1p")).unwrap();
+    assert_eq!(resolved, "col('CD3E', layer='counts')");
     let schema = schema(Some(ENUM));
     let features = features();
     let resolved = Resolver::new(&schema, &features, None, "pbmc.cpx")
         .with_chain_layer(Some("log1p"))
         .resolve(&by_symbol("CD3E"))
         .unwrap();
-    assert_eq!(
-        resolved.to_string(),
-        "gene_expression('ENSG02', layer='log1p')"
-    );
+    assert_eq!(resolved.to_string(), "col('ENSG02', layer='log1p')");
     // With neither, the user names the layer.
-    assert_eq!(feature("OTHER", None, None).unwrap_err().code(), "CP-E211");
+    assert_eq!(col("OTHER", None, None).unwrap_err().code(), "CP-E211");
 }

@@ -1,4 +1,4 @@
-//! The syntax of a feature name as passed to `feature(...)`: short (`CD3E`, `cluster`)
+//! The syntax of a name as passed to `col(...)`: short (`CD3E`, `cluster`)
 //! or full (`log1p:CD3E`, `meta:cluster`).
 //!
 //! Does: split a name at its first `:` into a prefix and a name, and reject names that
@@ -12,7 +12,7 @@ use std::fmt;
 
 use cytoplex_error::CytoplexError;
 
-/// A feature name, parsed but not resolved.
+/// A name given to `col(...)`, parsed but not resolved.
 ///
 /// Its `Display` is the text it was parsed from, so `parse(name.to_string())` gives the
 /// same name back.
@@ -35,7 +35,24 @@ pub enum ColName {
 }
 
 impl ColName {
-    /// Parse `text` as a short or full feature name.
+    /// `text` as a short name whatever it contains: a feature or cell ID or a symbol, whose
+    /// kind and layer are given apart from it.
+    ///
+    /// # Errors
+    /// `CP-E208` if `text` is empty.
+    pub fn verbatim(text: &str) -> Result<Self, CytoplexError> {
+        if text.is_empty() {
+            return Err(CytoplexError::ColNameSyntax {
+                name: String::new(),
+                problem: "it is empty".to_owned(),
+            });
+        }
+        Ok(Self::Short {
+            name: text.to_owned(),
+        })
+    }
+
+    /// Parse `text` as a short or full name.
     ///
     /// # Errors
     /// `CP-E208` if `text` is empty, has an empty part around its first `:`, or has a

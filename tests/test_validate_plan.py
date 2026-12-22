@@ -126,7 +126,7 @@ _BROKEN: list[tuple[str, Callable[[dict[str, Any]], None], str, str]] = [
     ("method", _set([*_STEP_2, "method"], "filter_feature"), "CP-E217", "/nodes/2/step/method"),
     ("missing layer key", _delete(["nodes", 1, "step", "layer"]), "CP-E217", "/nodes/1/step"),
     ("layer type", _set(["nodes", 1, "step", "layer"], 3), "CP-E217", "/nodes/1/step/layer"),
-    ("op", _set([*_STEP_2, "predicate", 0, "op"], "col"), "CP-E217", "/nodes/2/step/predicate/0/op"),
+    ("op", _set([*_STEP_2, "predicate", 0, "op"], "columns"), "CP-E217", "/nodes/2/step/predicate/0/op"),
     ("block size", _set([*_SCHEMA, "tiling", "feature_block_size"], 0), "CP-E217", "/nodes/0/step/schema/tiling/feature_block_size"),
     ("id", _set(["nodes", 2, "id"], 7), "CP-E217", "/nodes/2/id"),
     ("input", _set(["nodes", 2, "input"], 0), "CP-E217", "/nodes/2/input"),
@@ -170,7 +170,7 @@ def test_past_the_shape_a_diagnostic_is_the_error_from_json_raises() -> None:
 def test_every_shape_problem_is_listed() -> None:
     def edit(document: dict[str, Any]) -> None:
         document["nodes"][1]["step"]["layer"] = 3
-        document["nodes"][2]["step"]["predicate"][0]["op"] = "col"
+        document["nodes"][2]["step"]["predicate"][0]["op"] = "columns"
 
     paths = [diagnostic["path"] for diagnostic in validate_plan(_edited(edit))]
     assert "/nodes/1/step/layer" in paths

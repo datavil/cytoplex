@@ -208,7 +208,7 @@ fn steps_after_it_resolve_against_the_groups() {
     plan.filter_cells(&gt("n_cells")).unwrap();
     // A feature removed below stays removed (R9).
     let error = plan
-        .resolve(&cytoplex_core::CellExpr::expression(
+        .resolve(&cytoplex_core::CellExpr::feature_values(
             Some("counts".to_owned()),
             "G2",
         ))

@@ -32,7 +32,7 @@ use pyo3_stub_gen::derive::*;
 
 use crate::data_access::{self, RunArgs};
 use crate::errors::to_py_err;
-use crate::expr::{PyCellExpr, PyFeatureExpr};
+use crate::expr::{AnyExpr, PyCellExpr, PyFeatureExpr, SidedExpr, axis_argument};
 use crate::handles::{PyEmbedding, PyGraph, PyMatrix, PyModality, PyTable};
 use crate::pca_features::PcaFeatures;
 use crate::run::run_plan;
@@ -142,7 +142,7 @@ impl Atlas {
 
     /// The layer ``with_default_layer`` set, or ``None`` (a property).
     ///
-    /// ``gene_expression`` and short feature names read it. Steps that take ``layer=None``
+    /// ``col("CD3E")`` reads a feature from it. Steps that take ``layer=None``
     /// (``normalize_total``, ``pca``, ``rank_genes_groups``, ...) read the layer the
     /// latest step wrote first, and this one only when no step wrote one: pass
     /// ``layer=`` to make both read the same.
@@ -261,7 +261,7 @@ impl Atlas {
 
     /// Resolve the names in an expression against this plan (R6).
     ///
-    /// Every ``feature(...)`` name becomes the one column, feature or embedding component
+    /// Every ``col(...)`` name becomes the one column, feature or embedding component
     /// it names; every feature or cell read without a ``layer`` gets the plan's default
     /// layer; every column, feature, layer and embedding name is checked against the
     /// store's schema and feature IDs as read when the plan was built; every column gets
@@ -269,23 +269,26 @@ impl Atlas {
     /// result names everything in full, so it keeps its meaning whatever is added to
     /// the store or the plan later. Full names are ``meta:<column>``,
     /// ``<layer>:<feature_id>`` and ``<embedding>:<component>``; a name that matches more
-    /// than one feature is an error, never a guess.
+    /// than one of them is an error, never a guess.
     ///
     /// Parameters
     /// ----------
-    /// expression : CellExpr or FeatureExpr
+    /// expression : CellExpr, FeatureExpr or ColExpr
     ///     The expression to resolve.
+    /// axis : {"cells", "features"} or None, default=None
+    ///     The axis a ``ColExpr`` runs over, as ``filter`` takes it.
     ///
     /// Returns
     /// -------
     /// CellExpr or FeatureExpr
-    ///     A new expression of the same axis; ``expression`` is unchanged. Nothing is
-    ///     read or copied.
+    ///     A new expression of the same axis (for a ``ColExpr``, of ``axis`` or the one its
+    ///     names are found on); ``expression`` is unchanged. Nothing is read or copied.
     ///
     /// Raises
     /// ------
     /// ResolutionError
-    ///     ``CP-E201``: a ``feature(...)`` name matches more than one feature.
+    ///     ``CP-E201``: a ``col(...)`` name matches more than one thing on its axis.
+    ///     ``CP-E222``: it means something on both axes, and ``axis`` is not given.
     ///     ``CP-E210``: a name matches nothing, or a cell ID is empty.
     ///     ``CP-E211``: a feature or cell is read from the default layer, and the plan has
     ///     none.
@@ -301,15 +304,19 @@ impl Atlas {
     ///     ``cell_column(name).recompute()`` instead.
     /// LineageError
     ///     ``CP-E302``: a ``.recompute()`` names a column that records no lineage.
+    /// AxisError
+    ///     ``CP-E202``, ``CP-E223``: as ``filter``.
     ///
     /// Examples
     /// --------
     /// >>> atlas = scan(store).with_default_layer("counts")
-    /// >>> atlas.resolve(feature("ENSG01") > 1)
-    /// gene_expression('ENSG01', layer='counts') > 1
-    /// >>> atlas.resolve(feature("meta:cell_id").str.starts_with("AAA"))
+    /// >>> atlas.resolve(col("CD3E") > 1)
+    /// col('ENSG01', layer='counts') > 1
+    /// >>> atlas.resolve(col("symbol") == "CD3E")
+    /// feature_column('symbol') == 'CD3E'
+    /// >>> atlas.resolve(col("meta:cell_id").str.starts_with("AAA"))
     /// cell_column('cell_id').str.starts_with('AAA')
-    #[pyo3(signature = (expression, /))]
+    #[pyo3(signature = (expression, /, axis = None))]
     #[gen_stub(override_return_type(type_repr = "FeatureExpr[_D]", imports = ()))]
     fn resolve(
         &self,
@@ -318,30 +325,43 @@ impl Atlas {
             '_,
             PyAny,
         >,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"features\", 1] | None", imports = ("typing",)))]
+        axis: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Py<PyAny>> {
-        if let Ok(expression) = expression.cast::<PyCellExpr>() {
-            let resolved = self
-                .plan
-                .resolve(expression.get().core())
-                .map_err(|error| to_py_err(py, &error))?;
-            return PyCellExpr::from_core(resolved).into_py_any(py);
+        let axis = axis_argument("resolve", axis).map_err(|error| to_py_err(py, &error))?;
+        let Some(any) = AnyExpr::extract(expression) else {
+            return Err(to_py_err(
+                py,
+                &wrong_type(
+                    "resolve",
+                    "a CellExpr, a FeatureExpr or a ColExpr",
+                    expression,
+                ),
+            ));
+        };
+        match any
+            .on_axis(&self.plan, "resolve", axis)
+            .map_err(|error| to_py_err(py, &error))?
+        {
+            SidedExpr::Cell(expression) => {
+                let resolved = self.plan.resolve(&expression);
+                PyCellExpr::from_core(resolved.map_err(|error| to_py_err(py, &error))?)
+                    .into_py_any(py)
+            }
+            SidedExpr::Feature(expression) => {
+                let resolved = self.plan.resolve(&expression);
+                PyFeatureExpr::from_core(resolved.map_err(|error| to_py_err(py, &error))?)
+                    .into_py_any(py)
+            }
         }
-        if let Ok(expression) = expression.cast::<PyFeatureExpr>() {
-            let resolved = self
-                .plan
-                .resolve(expression.get().core())
-                .map_err(|error| to_py_err(py, &error))?;
-            return PyFeatureExpr::from_core(resolved).into_py_any(py);
-        }
-        Err(to_py_err(
-            py,
-            &wrong_type("resolve", "a CellExpr or a FeatureExpr", expression),
-        ))
     }
 
     /// Keep the cells or the features where a boolean expression is true.
     ///
-    /// A ``CellExpr`` filters cells, a ``FeatureExpr`` filters features (R5). The predicate
+    /// A ``CellExpr`` filters cells, a ``FeatureExpr`` filters features (R5). An expression
+    /// of ``col(...)`` names filters the axis its names are found on: ``col("n_counts") >
+    /// 200`` the cells, ``col("highly_variable")`` the features. A name found on both axes is
+    /// an error that asks for ``axis=``, never a guess. The predicate
     /// is resolved against this plan now (R6): its names are checked and stored in full.
     /// Which cells or features it keeps is known only when the plan runs. After a feature
     /// filter, a derived cell column that the store computed over all features (one whose
@@ -350,10 +370,14 @@ impl Atlas {
     ///
     /// Parameters
     /// ----------
-    /// predicate : CellExpr[Boolean] or FeatureExpr[Boolean]
+    /// predicate : CellExpr[Boolean], FeatureExpr[Boolean] or ColExpr[Boolean]
     ///     One value per cell or feature; where it is ``True`` the cell or feature is kept,
     ///     where it is ``False`` or null it is dropped. A column read (``Unknown`` until
     ///     resolved) must be stored as ``Boolean``.
+    /// axis : {"cells", "features"} or None, default=None
+    ///     The axis to filter: ``"cells"`` or ``0``, ``"features"`` or ``1``. ``None`` takes
+    ///     it from the predicate. The axis of a ``CellExpr`` or ``FeatureExpr`` is known, so
+    ///     there it can only confirm it.
     ///
     /// Returns
     /// -------
@@ -363,11 +387,16 @@ impl Atlas {
     /// Raises
     /// ------
     /// ExpressionError
-    ///     ``CP-E205``: ``predicate`` is not a ``CellExpr`` or a ``FeatureExpr``, or not
-    ///     boolean once resolved.
+    ///     ``CP-E205``: ``predicate`` is not an expression, or not boolean once resolved.
     /// ResolutionError
-    ///     ``CP-E210``: a name in ``predicate`` matches nothing, and the other
+    ///     ``CP-E222``: a ``col(...)`` name means something on both axes, and ``axis`` is not
+    ///     given. ``CP-E210``: a name in ``predicate`` matches nothing, and the other
     ///     errors of ``resolve``.
+    /// AxisError
+    ///     ``CP-E223``: ``axis`` is not the axis of ``predicate``. ``CP-E202``: one
+    ///     ``col(...)`` name is found on the cells only and another on the features only.
+    /// PlanError
+    ///     ``CP-E215``: ``axis`` is none of the values above.
     ///
     /// Examples
     /// --------
@@ -378,24 +407,29 @@ impl Atlas {
     /// >>> print(atlas.filter(total_counts(layer="counts") >= 6))
     /// FILTER_CELLS total_counts(layer='counts') >= 6
     /// SCAN "..." (2 cells x 3 features)
-    #[pyo3(signature = (predicate, /))]
+    /// >>> print(atlas.filter(col("symbol") == "CD3E"))
+    /// FILTER_FEATURES feature_column('symbol') == 'CD3E'
+    /// SCAN "..." (2 cells x 3 features)
+    #[pyo3(signature = (predicate, /, axis = None))]
     fn filter(
         &self,
         py: Python<'_>,
         #[gen_stub(override_type(type_repr = "_FeatureExprBoolean", imports = ()))]
         predicate: &Bound<'_, PyAny>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"features\", 1] | None", imports = ("typing",)))]
+        axis: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let plan = if let Ok(predicate) = predicate.cast::<PyCellExpr>() {
-            self.plan.filter_cells(predicate.get().core())
-        } else if let Ok(predicate) = predicate.cast::<PyFeatureExpr>() {
-            self.plan.filter_features(predicate.get().core())
-        } else {
-            Err(wrong_type(
-                "filter",
-                "a boolean CellExpr or FeatureExpr",
-                predicate,
-            ))
+        let axis = axis_argument("filter", axis).map_err(|error| to_py_err(py, &error))?;
+        let Some(any) = AnyExpr::extract(predicate) else {
+            let error = wrong_type("filter", "a boolean CellExpr or FeatureExpr", predicate);
+            return Err(to_py_err(py, &error));
         };
+        let plan = any
+            .on_axis(&self.plan, "filter", axis)
+            .and_then(|predicate| match predicate {
+                SidedExpr::Cell(predicate) => self.plan.filter_cells(&predicate),
+                SidedExpr::Feature(predicate) => self.plan.filter_features(&predicate),
+            });
         self.derive(py, plan)
     }
 
@@ -483,8 +517,8 @@ impl Atlas {
     ///
     /// Parameters
     /// ----------
-    /// **columns : CellExpr
-    ///     The new columns, by name.
+    /// **columns : CellExpr or ColExpr
+    ///     The new columns, by name. A ``ColExpr`` is read on the cells.
     ///
     /// Returns
     /// -------
@@ -510,17 +544,16 @@ impl Atlas {
     fn with_cells(
         &self,
         py: Python<'_>,
-        #[gen_stub(override_type(type_repr = "CellExpr[ExprDtype]", imports = ()))] columns: Option<
-            &Bound<'_, PyDict>,
-        >,
+        #[gen_stub(override_type(type_repr = "CellExpr[ExprDtype] | ColExpr[ExprDtype]", imports = ()))]
+        columns: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let mut named = Vec::new();
         for (name, value) in columns.into_iter().flatten() {
-            let Ok(expression) = value.cast::<PyCellExpr>() else {
+            let Some(expression) = AnyExpr::cell(&value) else {
                 let error = wrong_type("with_cells", "a CellExpr", &value);
                 return Err(to_py_err(py, &error));
             };
-            named.push((name.extract::<String>()?, expression.get().core().clone()));
+            named.push((name.extract::<String>()?, expression));
         }
         if named.is_empty() {
             return Err(to_py_err(py, &no_columns("with_cells")));
@@ -535,8 +568,8 @@ impl Atlas {
     ///
     /// Parameters
     /// ----------
-    /// **columns : FeatureExpr
-    ///     The new columns, by name.
+    /// **columns : FeatureExpr or ColExpr
+    ///     The new columns, by name. A ``ColExpr`` is read on the features.
     ///
     /// Returns
     /// -------
@@ -562,16 +595,16 @@ impl Atlas {
     fn with_features(
         &self,
         py: Python<'_>,
-        #[gen_stub(override_type(type_repr = "FeatureExpr[ExprDtype]", imports = ()))]
+        #[gen_stub(override_type(type_repr = "FeatureExpr[ExprDtype] | ColExpr[ExprDtype]", imports = ()))]
         columns: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let mut named = Vec::new();
         for (name, value) in columns.into_iter().flatten() {
-            let Ok(expression) = value.cast::<PyFeatureExpr>() else {
+            let Some(expression) = AnyExpr::feature(&value) else {
                 let error = wrong_type("with_features", "a FeatureExpr", &value);
                 return Err(to_py_err(py, &error));
             };
-            named.push((name.extract::<String>()?, expression.get().core().clone()));
+            named.push((name.extract::<String>()?, expression));
         }
         if named.is_empty() {
             return Err(to_py_err(py, &no_columns("with_features")));
@@ -689,7 +722,7 @@ impl Atlas {
     /// >>> print(atlas)
     /// JOIN_FEATURES "lineage" (2 IDs)
     /// SCAN "..." (2 cells x 3 features)
-    /// >>> atlas.genes.to_polars()["lineage"].to_list()
+    /// >>> atlas.features.to_polars()["lineage"].to_list()
     /// ['T', None, 'B']
     #[pyo3(signature = (frame, /, *, on))]
     fn join_features(
@@ -2903,10 +2936,10 @@ impl Atlas {
     ///
     /// Examples
     /// --------
-    /// >>> scan(store).genes.names()
+    /// >>> scan(store).features.names()
     /// ['feature_id', 'symbol', 'feature_type']
     #[getter]
-    fn genes(&self) -> PyTable {
+    fn features(&self) -> PyTable {
         PyTable::new(
             cytoplex_plan::Table::new(&self.plan, cytoplex_core::Axis::Features),
             self.collected.clone(),
@@ -3034,22 +3067,19 @@ impl Atlas {
             .map_err(|error| to_py_err(py, &error))
     }
 
-    /// One feature of every cell (or feature) of the plan's output, as a Polars ``Series``.
+    /// One value of every cell (or feature) of the plan's output, as a Polars ``Series``.
     ///
-    /// Runs the plan now, computing only what the feature reads (R1): no layer is read
-    /// that the feature does not read, and nothing is written. The feature is resolved
+    /// Runs the plan now, computing only what the column reads (R1): no other layer is
+    /// read, and nothing is written. Its names are resolved
     /// against this plan when called (R6), so a typo fails before anything runs.
     ///
     /// Parameters
     /// ----------
-    /// feature : str or CellExpr or FeatureExpr
-    ///     A feature name, as ``feature`` takes it (a cell column such as
-    ///     ``"total_counts"``, a feature ID of the default layer such as ``"ENSG01"``, or a
-    ///     full name such as ``"meta:cell_type"`` or ``"log1p:ENSG01"``), or an
-    ///     expression. To read a feature by its symbol, pass
-    ///     ``gene_expression("CD3E", by="symbol")`` or use ``pull_features(...,
-    ///     by="symbol")``. A ``FeatureExpr`` gives one value per feature instead of per
-    ///     cell.
+    /// column : str, CellExpr, ColExpr or FeatureExpr
+    ///     A name, as ``col`` takes it (a cell column such as ``"total_counts"``, a feature
+    ///     ID or symbol such as ``"CD3E"``, or a full name such as ``"meta:cell_type"`` or
+    ///     ``"log1p:ENSG01"``), or an expression. Names are read on the cells. A
+    ///     ``FeatureExpr`` gives one value per feature instead of per cell.
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
     ///     it. The result counts, at the most it can be: how many cells or features a
@@ -3065,7 +3095,7 @@ impl Atlas {
     /// polars.Series
     ///     A new series the caller owns (R2): one row per cell (``cell_ids()`` order) or,
     ///     for a ``FeatureExpr``, per feature (``feature_ids()`` order). It is named
-    ///     ``feature`` for a name, and the expression's text for an expression. A sparse
+    ///     ``column`` for a name, and the expression's text for an expression. A sparse
     ///     value that is absent is 0 (R9). A stored text column is an ``Enum`` with its
     ///     stored categories, also when the plan keeps no cells; labels the plan computes
     ///     (``leiden``, ``metacells``) are then an ``Enum`` without categories.
@@ -3077,7 +3107,7 @@ impl Atlas {
     ///     ``CP-E210`` (with close matches), ``CP-E201``, ``CP-E204``, ``CP-E211`` and the
     ///     other errors of ``resolve``.
     /// ExpressionError
-    ///     ``CP-E205``: ``feature`` is not a ``str``, ``CellExpr`` or ``FeatureExpr``.
+    ///     ``CP-E205``: ``column`` is not a ``str`` or an expression.
     /// PlanError
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     ///     accepted.
@@ -3091,17 +3121,17 @@ impl Atlas {
     /// >>> atlas = scan(store).with_default_layer("counts")
     /// >>> atlas.pull("ENSG01").to_list()
     /// [5, 0]
-    /// >>> atlas.pull(gene_expression("CD3E", by="symbol") * 2).to_list()
+    /// >>> atlas.pull(col("CD3E", by="symbol") * 2).to_list()
     /// [10.0, 0.0]
     /// >>> atlas.pull(feature_column("symbol")).to_list()
     /// ['CD3E', 'CD4', 'MS4A1']
-    #[pyo3(signature = (feature, /, *, memory_limit = None, threads = None, progress = None))]
+    #[pyo3(signature = (column, /, *, memory_limit = None, threads = None, progress = None))]
     #[gen_stub(override_return_type(type_repr = "polars.Series", imports = ("polars",)))]
     fn pull<'py>(
         &self,
         py: Python<'py>,
-        #[gen_stub(override_type(type_repr = "builtins.str | CellExpr[ExprDtype] | FeatureExpr[ExprDtype]", imports = ()))]
-        feature: &Bound<'py, PyAny>,
+        #[gen_stub(override_type(type_repr = "builtins.str | CellExpr[ExprDtype] | FeatureExpr[ExprDtype] | ColExpr[ExprDtype]", imports = ()))]
+        column: &Bound<'py, PyAny>,
         memory_limit: Option<&Bound<'py, PyAny>>,
         threads: Option<&Bound<'py, PyAny>>,
         progress: Option<&Bound<'py, PyAny>>,
@@ -3111,7 +3141,7 @@ impl Atlas {
             threads,
             progress,
         };
-        if let Ok(expression) = feature.cast::<PyFeatureExpr>() {
+        if let Ok(expression) = column.cast::<PyFeatureExpr>() {
             let expression = expression.get().core().clone();
             let name = expression.to_string();
             return data_access::pull_features_column(
@@ -3123,20 +3153,20 @@ impl Atlas {
                 args,
             );
         }
-        let (name, expression) = cell_expression(py, "Atlas.pull", feature)?;
+        let (name, expression) = cell_expression(py, "Atlas.pull", column)?;
         data_access::pull_cells(py, "Atlas.pull", &self.plan, name, expression, args)
     }
 
-    /// Features of every cell of the plan's output, as a Polars ``DataFrame`` with
+    /// Values of every cell of the plan's output, as a Polars ``DataFrame`` with
     /// ``cell_id`` first.
     ///
-    /// Runs the plan now, computing only what the features read (R1); nothing is
-    /// written. Each feature is resolved against this plan when called (R6).
+    /// Runs the plan now, computing only what the columns read (R1); nothing is
+    /// written. Each name is resolved against this plan when called (R6).
     ///
     /// Parameters
     /// ----------
-    /// *features : str
-    ///     Feature names, as ``pull`` takes them; each column is named as written.
+    /// *columns : str
+    ///     Names, as ``pull`` takes them; each column is named as written.
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
     ///     it. The result counts, at the most it can be: how many cells or features a
@@ -3146,8 +3176,8 @@ impl Atlas {
     ///     depend on it (R11).
     /// progress : callable or None, default=None
     ///     Called as ``progress(done, total)`` on the calling thread while the plan runs.
-    /// **named : str or CellExpr
-    ///     More features, each a name or a cell expression, in a column named by its
+    /// **named : str, CellExpr or ColExpr
+    ///     More columns, each a name or a cell expression, in a column named by its
     ///     keyword (after the positional ones). ``memory_limit``, ``threads`` and
     ///     ``progress`` are taken by the arguments above.
     ///
@@ -3155,8 +3185,8 @@ impl Atlas {
     /// -------
     /// polars.DataFrame
     ///     A new frame the caller owns (R2): ``cell_id`` (``String``), then one column per
-    ///     feature in the order given, one row per cell in ``cell_ids()`` order. Even one
-    ///     feature gives a frame (R3). A sparse value that is absent is 0 (R9). A stored
+    ///     name in the order given, one row per cell in ``cell_ids()`` order. Even one
+    ///     name gives a frame (R3). A sparse value that is absent is 0 (R9). A stored
     ///     text column is an ``Enum`` with its stored categories, also when the plan keeps
     ///     no cells; labels the plan computes (``leiden``, ``metacells``) are then an
     ///     ``Enum`` without categories.
@@ -3168,10 +3198,10 @@ impl Atlas {
     ///     ``CP-E210`` (with close matches), ``CP-E201``, ``CP-E204``, ``CP-E211`` and the
     ///     other errors of ``resolve``.
     /// ExpressionError
-    ///     ``CP-E205``: a positional feature that is not a ``str``, or a keyword one that
-    ///     is not a ``str`` or ``CellExpr``.
+    ///     ``CP-E205``: a positional column that is not a ``str``, or a keyword one that
+    ///     is not a ``str``, ``CellExpr`` or ``ColExpr``.
     /// PlanError
-    ///     ``CP-E215``: no feature, a name given twice or ``cell_id``, or a
+    ///     ``CP-E215``: no column, a name given twice or ``cell_id``, or a
     ///     ``memory_limit``, ``threads`` or ``progress`` that is not accepted.
     /// MemoryLimitError
     ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
@@ -3186,45 +3216,45 @@ impl Atlas {
     /// ['cell_id', 'ENSG01', 'n_counts']
     /// >>> frame.rows()
     /// [('AAAC-1', 5, 6.0), ('AAAG-1', 0, 7.0)]
-    #[pyo3(signature = (*features, memory_limit = None, threads = None, progress = None, **named))]
+    #[pyo3(signature = (*columns, memory_limit = None, threads = None, progress = None, **named))]
     #[gen_stub(override_return_type(type_repr = "polars.DataFrame", imports = ("polars",)))]
     fn select<'py>(
         &self,
         py: Python<'py>,
-        #[gen_stub(override_type(type_repr = "builtins.str", imports = ()))] features: &Bound<
+        #[gen_stub(override_type(type_repr = "builtins.str", imports = ()))] columns: &Bound<
             'py,
             PyTuple,
         >,
         memory_limit: Option<&Bound<'py, PyAny>>,
         threads: Option<&Bound<'py, PyAny>>,
         progress: Option<&Bound<'py, PyAny>>,
-        #[gen_stub(override_type(type_repr = "builtins.str | CellExpr[ExprDtype]", imports = ()))]
+        #[gen_stub(override_type(type_repr = "builtins.str | CellExpr[ExprDtype] | ColExpr[ExprDtype]", imports = ()))]
         named: Option<&Bound<'py, PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut columns = Vec::new();
-        for feature in features.iter() {
-            let Ok(name) = feature.cast::<PyString>() else {
+        let mut expressions = Vec::new();
+        for column in columns.iter() {
+            let Ok(name) = column.cast::<PyString>() else {
                 let error = wrong_type(
                     "Atlas.select",
-                    "a feature name (str); pass an expression as a keyword, select(name=expression)",
-                    &feature,
+                    "a name (str); pass an expression as a keyword, select(name=expression)",
+                    &column,
                 );
                 return Err(to_py_err(py, &error));
             };
             let name = name.to_cow()?.into_owned();
-            let expression = CellExpr::feature(&name).map_err(|error| to_py_err(py, &error))?;
-            columns.push((name, expression));
+            let expression = CellExpr::col(&name).map_err(|error| to_py_err(py, &error))?;
+            expressions.push((name, expression));
         }
         for (name, value) in named.into_iter().flatten() {
             let (_, expression) = cell_expression(py, "Atlas.select", &value)?;
-            columns.push((name.extract::<String>()?, expression));
+            expressions.push((name.extract::<String>()?, expression));
         }
         let args = RunArgs {
             memory_limit,
             threads,
             progress,
         };
-        data_access::select_cells(py, "Atlas.select", &self.plan, "features", columns, args)
+        data_access::select_cells(py, "Atlas.select", &self.plan, "columns", expressions, args)
     }
 
     /// Features' values in every cell of the plan's output, as a Polars ``DataFrame`` with
@@ -3303,9 +3333,9 @@ impl Atlas {
         let function = "Atlas.pull_features";
         let features = chain::strings(py, function, "features", features)?;
         let layer = layer.map(str::to_owned);
-        let build = match by {
-            "id" => CellExpr::expression,
-            "symbol" => CellExpr::expression_by_symbol,
+        let by_symbol = match by {
+            "id" => false,
+            "symbol" => true,
             _ => {
                 let error = CytoplexError::InvalidChoice {
                     function: function.to_owned(),
@@ -3319,10 +3349,15 @@ impl Atlas {
         let columns = features
             .into_iter()
             .map(|feature| {
-                let expression = build(layer.clone(), feature.clone());
-                (feature, expression)
+                let expression = if by_symbol {
+                    CellExpr::col_by_symbol(layer.clone(), &feature)?
+                } else {
+                    CellExpr::feature_values(layer.clone(), feature.clone())
+                };
+                Ok((feature, expression))
             })
-            .collect();
+            .collect::<Result<_, CytoplexError>>()
+            .map_err(|error| to_py_err(py, &error))?;
         let args = RunArgs {
             memory_limit,
             threads,
@@ -3331,11 +3366,11 @@ impl Atlas {
         data_access::select_cells(py, function, &self.plan, "features", columns, args)
     }
 
-    /// The feature names this plan resolves, as a Polars ``DataFrame``; reads no data.
+    /// The names this plan resolves for a cell, as a Polars ``DataFrame``; reads no data.
     ///
     /// One row per cell column (``meta:<column>``), per feature of each layer
     /// (``<layer>:<feature_id>``, with the feature's symbol) and per component of each cell
-    /// embedding (``<embedding>:<component>``): the full names ``feature``, ``pull`` and
+    /// embedding (``<embedding>:<component>``): the full names ``col``, ``pull`` and
     /// ``select`` take (docs/col_names.md). Features removed by ``select_features`` are
     /// left out; after a filter on data (``filter`` with a ``FeatureExpr``) the features
     /// are those that may remain, known only when the plan runs.
@@ -3343,24 +3378,24 @@ impl Atlas {
     /// Returns
     /// -------
     /// polars.DataFrame
-    ///     A new frame: ``feature`` (``String``), ``kind`` (``"cell column"``,
+    ///     A new frame: ``name`` (``String``), ``kind`` (``"cell column"``,
     ///     ``"feature"`` or ``"embedding component"``) and ``symbol`` (``String``, null
     ///     except for features with a symbol). Nothing is read from the store.
     ///     Handed to Polars without a copy (the Arrow C stream interface).
     ///
     /// Examples
     /// --------
-    /// >>> frame = scan(store).features()
-    /// >>> frame["feature"].to_list()
+    /// >>> frame = scan(store).names()
+    /// >>> frame["name"].to_list()
     /// ['meta:cell_id', 'counts:ENSG01', 'counts:ENSG02', 'counts:ENSG03']
     /// >>> frame.row(1)
     /// ('counts:ENSG01', 'feature', 'CD3E')
     #[gen_stub(override_return_type(type_repr = "polars.DataFrame", imports = ("polars",)))]
-    fn features<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let frame = data_access::features(&self.plan).map_err(|error| {
+    fn names<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let frame = data_access::names(&self.plan).map_err(|error| {
             let error = CytoplexError::CorruptTable {
                 path: self.plan.root().source().to_owned(),
-                problem: format!("listing the features failed: {error}"),
+                problem: format!("listing the names failed: {error}"),
             };
             to_py_err(py, &error)
         })?;
@@ -4065,8 +4100,8 @@ impl Atlas {
 
 // The overloads the Rust signatures above cannot say (task 7.6): `pyo3-stub-gen` writes
 // these beside the generated `filter`, `resolve` and `explain`, all as `@overload`. A
-// `CellExpr` predicate filters cells, a `FeatureExpr` features; `resolve` keeps the axis
-// and dtype kind; `explain(format="json")` returns a dict.
+// `CellExpr` predicate filters cells, a `FeatureExpr` features, a `ColExpr` either;
+// `resolve` keeps the axis and dtype kind; `explain(format="json")` returns a dict.
 pyo3_stub_gen::inventory::submit! {
     gen_methods_from_python! {
         r#"
@@ -4075,9 +4110,38 @@ pyo3_stub_gen::inventory::submit! {
 
         class Atlas:
             @typing.overload
-            def filter(self, predicate: _CellExprBoolean, /) -> Atlas: ...
+            def filter(
+                self,
+                predicate: _CellExprBoolean,
+                /,
+                axis: typing.Literal["cells", 0] | None = None,
+            ) -> Atlas: ...
             @typing.overload
-            def resolve(self, expression: CellExpr[_D], /) -> CellExpr[_D]: ...
+            def filter(
+                self,
+                predicate: _ColExprBoolean,
+                /,
+                axis: typing.Literal["cells", "features", 0, 1] | None = None,
+            ) -> Atlas: ...
+            @typing.overload
+            def resolve(
+                self,
+                expression: CellExpr[_D],
+                /,
+                axis: typing.Literal["cells", 0] | None = None,
+            ) -> CellExpr[_D]: ...
+            @typing.overload
+            def resolve(
+                self, expression: ColExpr[_D], /, axis: typing.Literal["cells", 0]
+            ) -> CellExpr[_D]: ...
+            @typing.overload
+            def resolve(
+                self, expression: ColExpr[_D], /, axis: typing.Literal["features", 1]
+            ) -> FeatureExpr[_D]: ...
+            @typing.overload
+            def resolve(
+                self, expression: ColExpr[_D], /, axis: None = None
+            ) -> CellExpr[_D] | FeatureExpr[_D]: ...
             @typing.overload
             def explain(
                 self, *, format: typing.Literal["json"], threads: builtins.int | None = None
@@ -4087,8 +4151,8 @@ pyo3_stub_gen::inventory::submit! {
 }
 
 /// `CP-E215`: `with_cells()`/`with_features()` without a column.
-/// A feature of a cell result: a name (`feature(name)`, the column named as written)
-/// or a `CellExpr` (named by its text). `CP-E205` for anything else.
+/// A column of a cell result: a name (`col(name)` on the cells, the column named as
+/// written), a `CellExpr` or a `ColExpr` (named by its text). `CP-E205` for anything else.
 fn cell_expression(
     py: Python<'_>,
     function: &str,
@@ -4096,14 +4160,13 @@ fn cell_expression(
 ) -> PyResult<(String, CellExpr)> {
     if let Ok(name) = value.cast::<PyString>() {
         let name = name.to_cow()?.into_owned();
-        let expression = CellExpr::feature(&name).map_err(|error| to_py_err(py, &error))?;
+        let expression = CellExpr::col(&name).map_err(|error| to_py_err(py, &error))?;
         return Ok((name, expression));
     }
-    if let Ok(expression) = value.cast::<PyCellExpr>() {
-        let expression = expression.get().core().clone();
+    if let Some(expression) = AnyExpr::cell(value) {
         return Ok((expression.to_string(), expression));
     }
-    let error = wrong_type(function, "a feature name (str) or a CellExpr", value);
+    let error = wrong_type(function, "a name (str) or a CellExpr", value);
     Err(to_py_err(py, &error))
 }
 

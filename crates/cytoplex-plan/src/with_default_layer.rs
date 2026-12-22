@@ -1,4 +1,4 @@
-//! The node that sets the layer short gene names refer to (used by the resolver, 3.5).
+//! The node that sets the layer short feature names refer to (used by the resolver, 3.5).
 //!
 //! Does: hold the layer name, checked against the input's schema when built. Its
 //! output schema is its input's. Changes no axis; per-cell.

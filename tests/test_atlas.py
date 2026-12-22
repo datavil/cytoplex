@@ -138,7 +138,7 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         # Plotting hand-off (task 7.8).
         "to_anndata",
         "cells",
-        "genes",
+        "names",
         "features",
         "layer",
         "embedding",
@@ -200,11 +200,11 @@ def test_docstring_examples_run(store: Path) -> None:
         globs = {
             "scan": _cytoplex.scan,
             "store": store,
-            "feature": cytoplex.feature,
+            "col": cytoplex.col,
             "feature_column": cytoplex.feature_column,
             "from_json": cytoplex.from_json,
             "total_counts": cytoplex.qc.total_counts,
         }
         runner.run(parser.get_doctest(docstring, globs, name, None, 0))
     assert runner.failures == 0
-    assert runner.tries == 24
+    assert runner.tries == 26

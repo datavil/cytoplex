@@ -21,7 +21,7 @@ import cytoplex
 import pytest
 from cytoplex import (
     _cytoplex,
-    cell_profile,
+    col,
     feature_column,
     from_json,
 )
@@ -53,23 +53,27 @@ def store(tmp_path: Path) -> Path:
 def _plans(store: Path) -> list[_cytoplex.Atlas]:
     atlas = _cytoplex.scan(store)
     layered = atlas.with_default_layer("counts")
-    gene_expressions = (
+    feature_expressions = (
         feature_column("feature_type") == "Gene Expression",
         feature_column("feature_id").str.starts_with("ENSG0"),
         feature_column("feature_id").str.ends_with("1"),
         ~feature_column("symbol").is_null(),
         feature_column("symbol").is_not_null() & (feature_column("symbol") != "CD4"),
-        cell_profile("AAAC-1", layer="counts") > 0,
-        (cell_profile("AAAG-1") * 2.5 + 1) / 3 >= 0.1 + 0.2,
-        (cell_profile("AAAG-1") > float("inf")) | (cell_profile("AAAG-1") < -1e300),
-        cell_profile("AAAG-1") != float("nan"),  # noqa: PLW0177 (builds an expression)
+        col("AAAC-1", layer="counts") > 0,
+        (col("AAAG-1", layer="counts") * 2.5 + 1) / 3 >= 0.1 + 0.2,
+        (col("AAAG-1", layer="counts") > float("inf"))
+        | (col("AAAG-1", layer="counts") < -1e300),
+        col("AAAG-1", layer="counts") != float("nan"),  # noqa: PLW0177 (builds an expression)
         (feature_column("feature_type") == "Gene Expression") == True,
     )
     plans = [atlas, layered]
-    plans += [layered.filter(expression) for expression in gene_expressions]
+    plans += [
+        layered.filter(expression, axis="features")
+        for expression in feature_expressions
+    ]
     chained = layered
-    for expression in gene_expressions[:4]:
-        chained = chained.filter(expression)
+    for expression in feature_expressions[:4]:
+        chained = chained.filter(expression, axis="features")
     plans.append(chained)
     plans.append(layered.with_default_layer("counts"))
     return plans
@@ -83,7 +87,7 @@ def test_every_plan_round_trips_exactly(store: Path) -> None:
         assert back is not atlas
         assert back.to_json() == text
         assert str(back) == str(atlas)
-        assert back.genes.names() == atlas.genes.names()
+        assert back.features.names() == atlas.features.names()
         assert back.layer("counts").schema() == atlas.layer("counts").schema()
 
 
@@ -91,7 +95,7 @@ def test_the_text_is_versioned_with_stable_ids(store: Path) -> None:
     atlas = (
         _cytoplex.scan(store)
         .with_default_layer("counts")
-        .filter(cell_profile("AAAC-1") > 0)
+        .filter(col("AAAC-1", layer="counts") > 0, axis="features")
     )
     document: dict[str, Any] = json.loads(atlas.to_json())
     assert document["format"] == "cytoplex-plan"
@@ -109,7 +113,7 @@ def test_the_text_is_versioned_with_stable_ids(store: Path) -> None:
     assert nodes[0]["step"]["symbols"] == ["CD3E", "CD4", "MS4A1"]
     # Names are stored resolved (R6): the default layer is written in full.
     assert nodes[2]["step"]["predicate"][0] == {
-        "op": "cell_profile",
+        "op": "cell_values",
         "layer": "counts",
         "cell_id": "AAAC-1",
     }
@@ -163,10 +167,12 @@ def test_text_edited_into_an_invalid_plan_raises_the_builders_error(
 
 
 def test_expressions_of_the_other_axis_are_refused(store: Path) -> None:
-    atlas = _cytoplex.scan(store).filter(cell_profile("AAAC-1", layer="counts") > 0)
+    atlas = _cytoplex.scan(store).filter(
+        col("AAAC-1", layer="counts") > 0, axis="features"
+    )
     document: dict[str, Any] = json.loads(atlas.to_json())
     document["nodes"][1]["step"]["predicate"][0] = {
-        "op": "gene_expression",
+        "op": "feature_values",
         "layer": "counts",
         "feature_id": "ENSG01",
     }

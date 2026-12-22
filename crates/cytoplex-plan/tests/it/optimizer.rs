@@ -181,7 +181,7 @@ output #2 reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:tota
         ),
     );
     let profile = Expr::binary(
-        FeatureExpr::profile(Some("counts".to_owned()), "c1"),
+        FeatureExpr::cell_values(Some("counts".to_owned()), "c1"),
         BinaryOp::Gt,
         Literal::Float(0.0),
     )
@@ -197,7 +197,7 @@ output #2 reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:tota
             r#"
 output #2 reads {ALL}
 #2 FILTER_CELLS cell_column('score') > 0.0 <- #1 (node 2)
-#1 FILTER_FEATURES cell_profile('c1', layer='counts') > 0.0 <- #0 (node 1)
+#1 FILTER_FEATURES col('c1', layer='counts') > 0.0 <- #0 (node 1)
 #0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
@@ -239,7 +239,7 @@ fn predicate_pushdown_stops_where_the_predicate_reads_what_a_node_writes() {
         .log1p(None, "logc")
         .unwrap()
         .filter_cells(&gt(
-            CellExpr::expression(Some("logc".to_owned()), "G1"),
+            CellExpr::feature_values(Some("logc".to_owned()), "G1"),
             0.5,
         ))
         .unwrap();
@@ -248,7 +248,7 @@ fn predicate_pushdown_stops_where_the_predicate_reads_what_a_node_writes() {
         &format!(
             r#"
 output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
-#3 FILTER_CELLS gene_expression('G1', layer='logc') > 0.5 <- #2 (node 3)
+#3 FILTER_CELLS col('G1', layer='logc') > 0.5 <- #2 (node 3)
 #2 LOG1P "counts" -> "logc" <- #1 (node 2)
 #1 WITH_DEFAULT_LAYER "counts" <- #0 (node 1)
 #0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
@@ -307,7 +307,7 @@ output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score
         .log1p(Some("counts"), "logc")
         .unwrap()
         .filter_cells(&gt(
-            CellExpr::expression(Some("counts".to_owned()), "G1"),
+            CellExpr::feature_values(Some("counts".to_owned()), "G1"),
             0.0,
         ))
         .unwrap();
@@ -317,7 +317,7 @@ output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score
             r#"
 output #3 reads {ALL_LOGC}
 #3 LOG1P "counts" -> "logc" <- #2 (node 2)
-#2 FILTER_CELLS gene_expression('G1', layer='counts') > 0.0 <- #1 (node 3)
+#2 FILTER_CELLS col('G1', layer='counts') > 0.0 <- #1 (node 3)
 #1 FILTER_FEATURES feature_column('highly_variable') <- #0 (node 1)
 #0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
@@ -748,7 +748,7 @@ fn cell_expr() -> impl Strategy<Value = CellExpr> {
             prop::sample::select(vec!["G0", "G1", "G2", "G5"]),
             prop::sample::select(vec![None, Some("counts"), Some("a"), Some("b")])
         )
-            .prop_map(|(feature_id, layer)| CellExpr::expression(
+            .prop_map(|(feature_id, layer)| CellExpr::feature_values(
                 layer.map(str::to_owned),
                 feature_id
             )),
@@ -778,7 +778,7 @@ fn feature_expr() -> impl Strategy<Value = FeatureExpr> {
         .unwrap()),
         prop::sample::select(vec!["c0", "c1", "c7"]).prop_map(|cell_id| {
             Expr::binary(
-                FeatureExpr::profile(Some("counts".to_owned()), cell_id),
+                FeatureExpr::cell_values(Some("counts".to_owned()), cell_id),
                 BinaryOp::GtEq,
                 Literal::Float(1.0),
             )

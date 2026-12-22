@@ -172,7 +172,7 @@ class SideBySide:
             mean=qc.feature_mean_counts(),
             detected=qc.cells_detected(),
             dropout=qc.percent_dropout(),
-        ).genes.to_polars()
+        ).features.to_polars()
         for name, reference in {
             "total": "total_counts",
             "mean": "mean_counts",
@@ -277,7 +277,7 @@ class SideBySide:
             n_top_genes=n_top_genes,
             batch_key=batch_key,
         )
-        features = self.atlas.genes.to_polars()
+        features = self.atlas.features.to_polars()
         exact = ["highly_variable"]
         if batch_key is not None:
             exact.append("highly_variable_nbatches")

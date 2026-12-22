@@ -492,7 +492,7 @@ fn cell_expr() -> impl Strategy<Value = CellExpr> {
                 Some("b")
             ])
         )
-            .prop_map(|(feature_id, layer)| CellExpr::expression(
+            .prop_map(|(feature_id, layer)| CellExpr::feature_values(
                 layer.map(str::to_owned),
                 feature_id
             )),
@@ -528,7 +528,7 @@ fn feature_expr() -> impl Strategy<Value = FeatureExpr> {
         )
             .prop_map(|(cell_id, layer)| {
                 Expr::binary(
-                    FeatureExpr::profile(Some(layer.to_owned()), cell_id),
+                    FeatureExpr::cell_values(Some(layer.to_owned()), cell_id),
                     BinaryOp::GtEq,
                     Literal::Float(1.0),
                 )
@@ -680,7 +680,7 @@ fn a_standard_chain_matches_the_reference() {
         .with_features([(
             "seen".to_owned(),
             Expr::binary(
-                FeatureExpr::profile(Some("counts".to_owned()), "c1"),
+                FeatureExpr::cell_values(Some("counts".to_owned()), "c1"),
                 BinaryOp::Gt,
                 Literal::Int(0),
             )
@@ -693,7 +693,7 @@ fn a_standard_chain_matches_the_reference() {
         .unwrap()
         .with_cells([(
             "g0".to_owned(),
-            CellExpr::expression(Some("normalized".to_owned()), "G0"),
+            CellExpr::feature_values(Some("normalized".to_owned()), "G0"),
         )])
         .unwrap()
         .filter_cells(&Expr::binary(cell("g0"), BinaryOp::Gt, Literal::Float(0.0)).unwrap())
@@ -771,7 +771,10 @@ fn feature_qc_filters_match_the_reference() {
             &Expr::binary(
                 at_least(qc(FeatureQcMetric::MeanCounts, "counts"), 0.5),
                 BinaryOp::And,
-                at_least(FeatureExpr::profile(Some("counts".to_owned()), "c9"), 0.0),
+                at_least(
+                    FeatureExpr::cell_values(Some("counts".to_owned()), "c9"),
+                    0.0,
+                ),
             )
             .unwrap(),
         )
@@ -830,7 +833,7 @@ fn feature_qc_filters_match_the_reference() {
 
 #[test]
 fn uint32_arithmetic_does_not_wrap() {
-    let counts = || CellExpr::expression(Some("counts".to_owned()), "G0");
+    let counts = || CellExpr::feature_values(Some("counts".to_owned()), "G0");
     let plan = scan(&fixture().path)
         .with_cells([
             (
@@ -941,7 +944,7 @@ fn removed_features_and_cells_are_coded_errors() {
     let read = hvg
         .with_cells([(
             "g1".to_owned(),
-            CellExpr::expression(Some("counts".to_owned()), "G1"),
+            CellExpr::feature_values(Some("counts".to_owned()), "G1"),
         )])
         .unwrap();
     let error = execute(&read, all_rules()).unwrap_err();
@@ -952,7 +955,7 @@ fn removed_features_and_cells_are_coded_errors() {
         .unwrap()
         .filter_features(
             &Expr::binary(
-                FeatureExpr::profile(Some("counts".to_owned()), "c5"),
+                FeatureExpr::cell_values(Some("counts".to_owned()), "c5"),
                 BinaryOp::Gt,
                 Literal::Int(0),
             )
@@ -1136,7 +1139,7 @@ fn cell_steps_read_a_layer_the_output_does_not_keep() {
         .unwrap()
         .filter_cells(
             &Expr::binary(
-                CellExpr::expression(norm(), "G0"),
+                CellExpr::feature_values(norm(), "G0"),
                 BinaryOp::GtEq,
                 Literal::Float(0.0),
             )

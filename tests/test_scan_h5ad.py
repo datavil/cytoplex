@@ -111,7 +111,7 @@ def _assert_same_atlas(
             got["nnz"] = want["nnz"]
     assert actual == expected
     assert_frame_equal(direct.cells.to_polars(), stored.cells.to_polars())
-    assert_frame_equal(direct.genes.to_polars(), stored.genes.to_polars())
+    assert_frame_equal(direct.features.to_polars(), stored.features.to_polars())
     for threads in (1, 4):
         for described in expected["layers"]:
             got = direct.layer(described["name"]).to_scipy(threads=threads)
@@ -448,7 +448,7 @@ def test_the_scanned_file_is_never_the_target(tmp_path: Path) -> None:
 # Terminals that read the file: its tables, its matrices, or both.
 READS: dict[str, Callable[[_cytoplex.Atlas, Path], object]] = {
     "cells": lambda atlas, _: atlas.cells.to_polars(),
-    "features": lambda atlas, _: atlas.genes.to_polars(),
+    "features": lambda atlas, _: atlas.features.to_polars(),
     "layer": lambda atlas, _: atlas.layer("counts").to_scipy(),
     "dense_layer": lambda atlas, _: atlas.layer("dense_float64").to_scipy(),
     "pull_features": lambda atlas, _: atlas.with_default_layer("counts").pull_features(

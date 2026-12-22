@@ -255,7 +255,7 @@ fn read_checked(
 }
 
 /// Read the ID column of the `axis` table of the store at `store`, and only that column
-/// (task 3.5: plans resolve gene names against it). `n_rows` is the axis length from
+/// (task 3.5: plans resolve feature names against it). `n_rows` is the axis length from
 /// `schema.json`.
 ///
 /// Returns the IDs in table order, a new vector the caller owns.

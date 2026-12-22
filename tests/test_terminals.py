@@ -103,14 +103,14 @@ def _with_steps(store: Path) -> _cytoplex.Atlas:
 
 def test_table_terminals_return_polars(store: Path) -> None:
     atlas = cytoplex.scan(store)
-    for table in (atlas.cells, atlas.genes):
+    for table in (atlas.cells, atlas.features):
         frame = table.to_polars()
         assert type(frame) is pl.DataFrame
         assert frame.columns == table.names()
         lazy = table.lazy()
         assert type(lazy) is pl.LazyFrame
         assert lazy.collect().equals(frame)
-    features = atlas.genes.to_polars()
+    features = atlas.features.to_polars()
     assert features["feature_id"].to_list() == ["ENSG01", "ENSG02", "ENSG03"]
     assert features.schema["feature_id"] == pl.String
     assert isinstance(features.schema["symbol"], pl.Enum)
@@ -186,7 +186,7 @@ def test_plan_with_steps(store: Path) -> None:
     assert cells.columns == ["cell_id", "total"]
     assert cells["cell_id"].to_list() == ["AAAG-1"]
     assert cells["total"].to_list() == [7.0]
-    assert atlas.genes.to_polars()["feature_id"].to_list() == [
+    assert atlas.features.to_polars()["feature_id"].to_list() == [
         "ENSG01",
         "ENSG02",
         "ENSG03",
@@ -208,7 +208,7 @@ def test_selected_features(store: Path) -> None:
     """Features come back in the order ``select_features`` gave them, in the table and the
     matrix alike."""
     atlas = cytoplex.scan(store).select_features(["ENSG03", "ENSG01"])
-    assert atlas.genes.to_polars()["feature_id"].to_list() == ["ENSG03", "ENSG01"]
+    assert atlas.features.to_polars()["feature_id"].to_list() == ["ENSG03", "ENSG01"]
     expected = COUNTS[:, [2, 0]]
     np.testing.assert_array_equal(
         atlas.layer("counts").to_dense(max_bytes=16), expected
@@ -285,7 +285,7 @@ def test_frames_are_handed_over_without_a_copy() -> None:
 
 
 def test_table_dtypes_after_the_handoff(store: Path) -> None:
-    features = cytoplex.scan(store).genes.to_polars()
+    features = cytoplex.scan(store).features.to_polars()
     assert features.dtypes[0] == pl.String
     assert features.schema["symbol"] == pl.Enum(["CD3E", "CD4", "MS4A1"])
     cells = _with_steps(store).cells.to_polars()

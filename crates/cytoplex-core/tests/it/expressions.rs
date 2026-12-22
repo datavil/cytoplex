@@ -27,16 +27,13 @@ fn sources_carry_their_tag_and_dtype() {
             name: "n_features".to_owned()
         })
     );
-    let expression = CellExpr::expression(Some("log1p".to_owned()), "CD3E");
+    let expression = CellExpr::feature_values(Some("log1p".to_owned()), "CD3E");
     assert_eq!(expression.dtype(), ExprDtype::Numeric);
     assert!(!expression.is_metadata_only());
-    assert_eq!(
-        expression.to_string(),
-        "gene_expression('CD3E', layer='log1p')"
-    );
-    let profile = FeatureExpr::profile(None, "AAAC-1");
+    assert_eq!(expression.to_string(), "col('CD3E', layer='log1p')");
+    let profile = FeatureExpr::cell_values(None, "AAAC-1");
     assert_eq!(profile.dtype(), ExprDtype::Numeric);
-    assert_eq!(profile.to_string(), "cell_profile('AAAC-1')");
+    assert_eq!(profile.to_string(), "col('AAAC-1')");
     let embedding = FeatureExpr::embedding("pca", 3);
     assert_eq!(embedding.dtype(), ExprDtype::Numeric);
     assert_eq!(embedding.to_string(), "feature_embedding('pca', 3)");
@@ -116,18 +113,18 @@ fn wrong_operand_kinds_are_ky_e205() {
         "a string value",
         "'a'",
     );
-    let numeric = CellExpr::expression(None, "CD3E");
+    let numeric = CellExpr::feature_values(None, "CD3E");
     assert_operand_error(
         CellExpr::binary(numeric.clone(), BinaryOp::And, boolean.clone()).unwrap_err(),
         "&",
         "a numeric expression",
-        "gene_expression('CD3E')",
+        "col('CD3E')",
     );
     assert_operand_error(
         numeric.not().unwrap_err(),
         "~",
         "a numeric expression",
-        "gene_expression('CD3E')",
+        "col('CD3E')",
     );
     // Ordering booleans is not accepted.
     assert_operand_error(
@@ -140,7 +137,7 @@ fn wrong_operand_kinds_are_ky_e205() {
 
 #[test]
 fn comparing_different_kinds_is_ky_e205_and_blames_the_literal() {
-    let numeric = CellExpr::expression(None, "CD3E");
+    let numeric = CellExpr::feature_values(None, "CD3E");
     let error = CellExpr::binary(
         Literal::String("x".to_owned()),
         BinaryOp::Eq,
@@ -274,7 +271,7 @@ fn true_division_of_integers_gives_floats() {
 #[test]
 fn matrix_sources_inside_an_operation_do_not_lower() {
     let mixed = CellExpr::binary(
-        CellExpr::expression(None, "CD3E"),
+        CellExpr::feature_values(None, "CD3E"),
         BinaryOp::Gt,
         CellExpr::column("threshold"),
     )

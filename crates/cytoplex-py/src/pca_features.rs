@@ -18,7 +18,7 @@ use pyo3::{Borrowed, IntoPyObjectExt};
 
 use crate::atlas::wrong_type;
 use crate::errors::to_py_err;
-use crate::expr::PyFeatureExpr;
+use crate::expr::{AnyExpr, PyFeatureExpr};
 
 /// The word that asks for scanpy's default feature set.
 const AUTO: &str = "auto";
@@ -52,8 +52,8 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PcaFeatures {
         if object.is_none() {
             return Ok(Self::Every);
         }
-        if let Ok(features) = object.cast::<PyFeatureExpr>() {
-            return Ok(Self::Only(features.get().core().clone()));
+        if let Some(features) = AnyExpr::feature(&object) {
+            return Ok(Self::Only(features));
         }
         if let Ok(text) = object.cast::<PyString>()
             && text.to_str().is_ok_and(|text| text == AUTO)
@@ -72,7 +72,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PcaFeatures {
 impl pyo3_stub_gen::PyStubType for PcaFeatures {
     fn type_output() -> pyo3_stub_gen::TypeInfo {
         let mut info = pyo3_stub_gen::TypeInfo::unqualified(
-            "_FeatureExprBoolean | typing.Literal['auto'] | None",
+            "_FeatureExprBoolean | _ColExprBoolean | typing.Literal['auto'] | None",
         );
         info.import.insert("typing".into());
         info

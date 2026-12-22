@@ -32,7 +32,7 @@ fn features() -> FeatureIds {
 
 fn high_cd3e() -> CellExpr {
     CellExpr::binary(
-        CellExpr::feature("CD3E").unwrap(),
+        CellExpr::col("CD3E").unwrap(),
         BinaryOp::Gt,
         Literal::Int(1),
     )
@@ -45,10 +45,7 @@ fn adding_a_column_named_cd3e_does_not_change_a_built_plan() {
         .with_default_layer("log1p")
         .unwrap();
     let resolved = plan.resolve(&high_cd3e()).unwrap();
-    assert_eq!(
-        resolved.to_string(),
-        "gene_expression('CD3E', layer='log1p') > 1"
-    );
+    assert_eq!(resolved.to_string(), "col('CD3E', layer='log1p') > 1");
     let plan_text = plan.to_string();
 
     // The store gains a column `CD3E`: a plan built now sees two features.
@@ -76,7 +73,7 @@ fn adding_a_column_named_cd3e_does_not_change_a_built_plan() {
     assert_eq!(counts.resolve(&resolved).unwrap(), resolved);
     assert_eq!(
         counts.resolve(&high_cd3e()).unwrap().to_string(),
-        "gene_expression('CD3E', layer='counts') > 1"
+        "col('CD3E', layer='counts') > 1"
     );
 }
 
@@ -91,11 +88,11 @@ fn the_nearest_default_layer_is_used_and_a_scan_has_none() {
         .unwrap();
     assert_eq!(
         plan.resolve(&high_cd3e()).unwrap().to_string(),
-        "gene_expression('CD3E', layer='log1p') > 1"
+        "col('CD3E', layer='log1p') > 1"
     );
     // Unknown layers name the plan's store.
     let error = scan
-        .resolve(&CellExpr::expression(Some("raw".to_owned()), "CD3E"))
+        .resolve(&CellExpr::feature_values(Some("raw".to_owned()), "CD3E"))
         .unwrap_err();
     assert_eq!(
         error.to_string(),

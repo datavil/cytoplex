@@ -62,16 +62,14 @@ EXPECTED_ALL = [
     "cell_col",  # alias of cell_column (7.11)
     "cell_column",
     "cell_embedding",
-    "cell_profile",
+    "col",
     "concat",
     "convert",
-    "feature",
     "feature_col",  # alias of feature_column (7.11)
     "feature_column",
     "feature_embedding",
     "from_anndata",  # issue 24
     "from_json",
-    "gene_expression",
     "plan_json_schema",
     "scan",
     "validate_plan",

@@ -26,8 +26,8 @@ from cytoplex import (
     _cytoplex,
     cell_column,
     cell_embedding,
+    col,
     feature_column,
-    gene_expression,
 )
 from cytoplex.errors import (
     CorruptStoreError,
@@ -200,7 +200,7 @@ def test_return_types(store: Path) -> None:
     assert type(atlas.pull(feature_column("symbol"))) is pl.Series
     assert type(atlas.select("ENSG01")) is pl.DataFrame
     assert type(atlas.pull_features(["ENSG01"])) is pl.DataFrame
-    assert type(atlas.features()) is pl.DataFrame
+    assert type(atlas.names()) is pl.DataFrame
     assert type(atlas.cell_ids()) is pl.Series
     assert type(atlas.feature_ids()) is pl.Series
     assert type(atlas.count_cells()) is int
@@ -218,8 +218,8 @@ def test_values_names_and_dtypes(store: Path) -> None:
     )
     full = atlas.pull("counts:ENSG03")
     assert (full.name, full.to_list()) == ("counts:ENSG03", [1, 0])
-    expression = atlas.pull(gene_expression("ENSG02") + 1)
-    assert expression.name == "gene_expression('ENSG02') + 1"
+    expression = atlas.pull(col("ENSG02") + 1)
+    assert expression.name == "col('ENSG02') + 1"
     assert expression.to_list() == [1.0, 8.0]
     frame = atlas.pull_features(["MS4A1", "CD4"], by="symbol")
     assert frame.columns == ["cell_id", "MS4A1", "CD4"]
@@ -294,7 +294,7 @@ def test_reads_only_the_layers_the_features_read(two_layers: Path) -> None:
     expected = atlas.pull("doubled:ENSG02").to_list()
     shutil.rmtree(two_layers / "layers" / "counts")
     assert atlas.pull("doubled:ENSG02").to_list() == expected
-    assert atlas.select(d=gene_expression("ENSG02", layer="doubled")).height == 2
+    assert atlas.select(d=col("ENSG02", layer="doubled")).height == 2
     assert atlas.filter(cell_column("cell_id") == "AAAG-1").count_cells() == 1
 
 
@@ -310,22 +310,22 @@ def test_collected_atlas_and_embeddings(store: Path) -> None:
     assert pca.pull("X_pca:0").to_list() == component.to_list()
 
 
-def test_features_lists_full_names(store: Path) -> None:
+def test_names_lists_full_names(store: Path) -> None:
     atlas = cytoplex.scan(store).normalize_total(
         10.0, layer="counts", into="normalized"
     )
-    frame = atlas.features()
-    assert frame.columns == ["feature", "kind", "symbol"]
+    frame = atlas.names()
+    assert frame.columns == ["name", "kind", "symbol"]
     assert frame.filter(pl.col("kind") == "feature").height == 6
-    assert "normalized:ENSG03" in frame["feature"].to_list()
-    selected = cytoplex.scan(store).select_features(["ENSG02"]).features()
-    assert selected["feature"].to_list() == ["meta:cell_id", "counts:ENSG02"]
+    assert "normalized:ENSG03" in frame["name"].to_list()
+    selected = cytoplex.scan(store).select_features(["ENSG02"]).names()
+    assert selected["name"].to_list() == ["meta:cell_id", "counts:ENSG02"]
     pca = cytoplex.scan(store).pca(layer="counts", into="X_pca", n_components=2, seed=0)
-    components = pca.features().filter(pl.col("kind") == "embedding component")
-    assert components["feature"].to_list() == ["X_pca:0", "X_pca:1"]
+    components = pca.names().filter(pl.col("kind") == "embedding component")
+    assert components["name"].to_list() == ["X_pca:0", "X_pca:1"]
     # Every listed name resolves.
-    for name in frame["feature"].to_list():
-        atlas.resolve(cytoplex.feature(name))
+    for name in frame["name"].to_list():
+        atlas.resolve(cytoplex.col(name))
 
 
 def test_metadata_is_the_provenance(store: Path) -> None:
@@ -349,7 +349,7 @@ def test_errors_are_coded(store: Path) -> None:
     with pytest.raises(ResolutionError, match=r"CP-E210.*'CD3E \(gene symbol\)'"):
         atlas.pull("CD3")
     # A unique symbol is a feature (docs/col_names.md section 3).
-    by_symbol = cytoplex.gene_expression("CD3E", by="symbol")
+    by_symbol = cytoplex.col("CD3E", by="symbol")
     assert atlas.pull("CD3E").to_list() == atlas.pull(by_symbol).to_list()
     with pytest.raises(ResolutionError, match="CP-E211"):
         cytoplex.scan(store).pull("ENSG01")
@@ -434,7 +434,7 @@ def test_docstring_examples_run(tmp_path: Path, source: str) -> None:
             "store": _store(folder),
             "cell_column": cell_column,
             "feature_column": feature_column,
-            "gene_expression": gene_expression,
+            "col": col,
             "total_counts": cytoplex.qc.total_counts,
         }
         test = parser.get_doctest(docstring, globs, f"Atlas.{name}", None, 0)

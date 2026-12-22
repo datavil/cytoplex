@@ -73,47 +73,44 @@ fn of(expr: &CellExpr) -> (&'static str, Vec<String>) {
     suggestions(&error_of(expr, None))
 }
 
-fn feature(name: &str) -> (&'static str, Vec<String>) {
-    of(&CellExpr::feature(name).unwrap())
+fn col(name: &str) -> (&'static str, Vec<String>) {
+    of(&CellExpr::col(name).unwrap())
 }
 
 #[test]
 fn a_short_name_gets_columns_feature_ids_and_labelled_symbols() {
-    let error = error_of(&CellExpr::feature("CD3").unwrap(), None);
+    let error = error_of(&CellExpr::col("CD3").unwrap(), None);
     let symbols = ["CD3E", "CD3D", "CD3G"].map(|symbol| format!("{symbol} (gene symbol)"));
     assert_eq!(suggestions(&error), ("CP-E210", symbols.to_vec()));
     assert_eq!(
         error.to_string(),
-        "CP-E210: unknown feature 'CD3' in feature('CD3'): it is not a column of the \
+        "CP-E210: unknown name 'CD3' in col('CD3'): it is not a column of the \
          cell table, a feature ID or a gene symbol; did you mean 'CD3E (gene symbol)', 'CD3D (gene symbol)', \
          'CD3G (gene symbol)'?"
     );
     assert!(error.hint().contains("by='symbol'"), "{}", error.hint());
-    assert_eq!(feature("clustr"), ("CP-E210", vec!["cluster".to_owned()]));
+    assert_eq!(col("clustr"), ("CP-E210", vec!["cluster".to_owned()]));
     // A symbol that is also a feature ID is offered once, as the ID.
-    assert_eq!(feature("cd8a"), ("CP-E210", vec!["CD8A".to_owned()]));
+    assert_eq!(col("cd8a"), ("CP-E210", vec!["CD8A".to_owned()]));
 }
 
 #[test]
 fn a_full_name_gets_names_under_its_prefix_or_the_closest_prefixes() {
     assert_eq!(
-        feature("meta:clustr"),
+        col("meta:clustr"),
         ("CP-E210", vec!["meta:cluster".to_owned()])
     );
+    assert_eq!(col("log1p:CD8"), ("CP-E210", vec!["log1p:CD8A".to_owned()]));
     assert_eq!(
-        feature("log1p:CD8"),
+        col("logp1:CD8A"),
         ("CP-E210", vec!["log1p:CD8A".to_owned()])
     );
     assert_eq!(
-        feature("logp1:CD8A"),
-        ("CP-E210", vec!["log1p:CD8A".to_owned()])
-    );
-    assert_eq!(
-        feature("mtea:cluster"),
+        col("mtea:cluster"),
         ("CP-E210", vec!["meta:cluster".to_owned()])
     );
     // An embedding component out of range has nothing to suggest.
-    assert_eq!(feature("pca:7"), ("CP-E210", Vec::new()));
+    assert_eq!(col("pca:7"), ("CP-E210", Vec::new()));
 }
 
 #[test]
@@ -123,11 +120,11 @@ fn columns_features_and_symbols_get_their_own_kind() {
         ("CP-E210", vec!["n_features".to_owned()])
     );
     assert_eq!(
-        of(&CellExpr::expression(None, "cd8a")),
+        of(&CellExpr::feature_values(None, "cd8a")),
         ("CP-E210", vec!["CD8A".to_owned()])
     );
     assert_eq!(
-        of(&CellExpr::expression_by_symbol(None, "CD3")),
+        of(&CellExpr::col_by_symbol(None, "CD3").unwrap()),
         (
             "CP-E210",
             ["CD3E", "CD3D", "CD3G"].map(str::to_owned).to_vec()
@@ -147,7 +144,7 @@ fn columns_features_and_symbols_get_their_own_kind() {
 #[test]
 fn layers_and_embeddings_get_members_of_the_store() {
     let error = error_of(
-        &CellExpr::expression(Some("count".to_owned()), "CD8A"),
+        &CellExpr::feature_values(Some("count".to_owned()), "CD8A"),
         None,
     );
     assert_eq!(suggestions(&error), ("CP-E109", vec!["counts".to_owned()]));
@@ -165,7 +162,10 @@ fn layers_and_embeddings_get_members_of_the_store() {
 fn features_removed_upstream_are_not_suggested() {
     let mut removed = RemovedFeatures::new();
     removed.insert(["ENSG02".to_owned()], "select_features");
-    let error = error_of(&CellExpr::expression_by_symbol(None, "CD3"), Some(&removed));
+    let error = error_of(
+        &CellExpr::col_by_symbol(None, "CD3").unwrap(),
+        Some(&removed),
+    );
     assert_eq!(
         suggestions(&error),
         // CD34 (a different number, so less close) takes the free place.
@@ -178,7 +178,7 @@ fn features_removed_upstream_are_not_suggested() {
 
 #[test]
 fn nothing_close_suggests_nothing_and_the_message_says_nothing() {
-    let error = error_of(&CellExpr::feature("zzz").unwrap(), None);
+    let error = error_of(&CellExpr::col("zzz").unwrap(), None);
     assert_eq!(suggestions(&error), ("CP-E210", Vec::new()));
     assert!(!error.to_string().contains("did you mean"), "{error}");
 }

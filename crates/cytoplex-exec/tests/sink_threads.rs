@@ -94,7 +94,7 @@ fn plan(store: &Path) -> Arc<Plan> {
     let feature_ids =
         FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
     let scan = Plan::scan(store.display().to_string(), schema, feature_ids);
-    let feature = |id: &str| CellExpr::expression(Some("counts".to_owned()), id);
+    let feature = |id: &str| CellExpr::feature_values(Some("counts".to_owned()), id);
     let total = Expr::binary(feature("G0"), BinaryOp::Add, feature("G5")).unwrap();
     scan.with_cells([("total".to_owned(), total)])
         .unwrap()

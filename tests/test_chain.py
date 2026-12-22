@@ -395,6 +395,7 @@ def test_docstring_examples_run(tmp_path: Path, source: str) -> None:
             "scan": _cytoplex.scan,
             "store": _store(folder),
             "cell_column": cell_column,
+            "col": cytoplex.col,
             "feature_column": feature_column,
             "total_counts": cytoplex.qc.total_counts,
         }

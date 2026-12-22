@@ -42,7 +42,7 @@ fn pipelines() -> Vec<(&'static str, Arc<Plan>)> {
         .unwrap()
         .filter_features(&gt_feature(FeatureExpr::column("mean"), 0.5))
         .unwrap()
-        .filter_cells(&gt_cell(CellExpr::feature("G1").unwrap(), 0.0))
+        .filter_cells(&gt_cell(CellExpr::col("G1").unwrap(), 0.0))
         .unwrap();
     // 3. Standard preprocessing: normalize and log in one fused pass, HVG
     // (`seurat_v3`, 2 statistics passes), scale, PCA.
@@ -96,7 +96,7 @@ fn pipelines() -> Vec<(&'static str, Arc<Plan>)> {
         .unwrap()
         .with_cells([(
             "g1".to_owned(),
-            CellExpr::expression_by_symbol(Some("counts".to_owned()), "S1"),
+            CellExpr::col_by_symbol(Some("counts".to_owned()), "S1").unwrap(),
         )])
         .unwrap()
         .with_features([("in_c1".to_owned(), FeatureExpr::column("mean"))])
@@ -235,17 +235,11 @@ fn logical_section_is_every_node() {
 fn names_are_resolved() {
     let pipelines = pipelines();
     let qc = &pipelines[1].1.explain();
-    assert!(
-        qc.contains("gene_expression('G1', layer='counts') > 0.0"),
-        "{qc}"
-    );
-    assert!(!qc.contains("feature("), "{qc}");
+    assert!(qc.contains("col('G1', layer='counts') > 0.0"), "{qc}");
+    assert!(!qc.contains("col('G1')"), "{qc}");
     let subset = &pipelines[4].1.explain();
     // Read by its symbol `S1`, stored by its ID.
-    assert!(
-        subset.contains("gene_expression('G1', layer='counts')"),
-        "{subset}"
-    );
+    assert!(subset.contains("col('G1', layer='counts')"), "{subset}");
     assert!(!subset.contains("S1"), "{subset}");
 }
 

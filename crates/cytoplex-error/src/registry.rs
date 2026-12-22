@@ -311,10 +311,10 @@ pub enum CytoplexError {
         /// The folder of the first one.
         folder: String,
     },
-    /// CP-E201: A feature name matches more than one feature.
+    /// CP-E201: A name matches more than one thing on its axis.
     #[error("CP-E201: ambiguous name '{name}': it matches {}", quoted_list(.candidates))]
     AmbiguousName {
-        /// The name as written to feature(...).
+        /// The name as written to col(...).
         name: String,
         /// The full names it matches (docs/col_names.md), each followed by its kind when two are written alike.
         candidates: Vec<String>,
@@ -373,8 +373,8 @@ pub enum CytoplexError {
         /// The deepest expression cytoplex builds.
         limit: u64,
     },
-    /// CP-E208: A feature name cannot name any feature.
-    #[error("CP-E208: invalid feature name '{name}' in feature(...): {problem}")]
+    /// CP-E208: A name given to col(...) cannot name anything.
+    #[error("CP-E208: invalid name '{name}' in col(...): {problem}")]
     ColNameSyntax {
         /// The name as written.
         name: String,
@@ -393,10 +393,10 @@ pub enum CytoplexError {
         /// The component, written as code.
         component: String,
     },
-    /// CP-E210: A name does not match any column, feature, cell, embedding component or feature of the plan.
+    /// CP-E210: A name does not match any column, feature, cell or embedding component of the plan.
     #[error("CP-E210: unknown {kind} '{name}' in {expression}: {problem}{}", did_you_mean(.suggestions))]
     UnknownName {
-        /// What the name should name: `cell column`, `feature column`, `feature`, `gene symbol`, `cell`, `cell embedding`, `feature embedding`, `embedding component` or `feature`.
+        /// What the name should name: `cell column`, `feature column`, `feature`, `gene symbol`, `cell`, `cell embedding`, `feature embedding`, `embedding component`, or `name` for a name given to col(...), which can be any of them.
         kind: String,
         /// The name as written.
         name: String,
@@ -404,7 +404,7 @@ pub enum CytoplexError {
         expression: String,
         /// Why nothing matches.
         problem: String,
-        /// Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a feature ID or a feature name reads `CD3E (gene symbol)`. Empty when none is close.
+        /// Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a feature ID or a col(...) name reads `CD3E (gene symbol)`. Empty when none is close.
         suggestions: Box<[String]>,
     },
     /// CP-E211: A feature or cell is read from the default layer, but the plan has none.
@@ -512,6 +512,30 @@ pub enum CytoplexError {
         bound: u64,
         /// The method that counts them.
         counter: String,
+    },
+    /// CP-E222: A name given to col(...) means something on the cells and on the features.
+    #[error("CP-E222: '{name}' in {operation}() names something on both axes: {cell_match} and {feature_match}")]
+    NameOnBothAxes {
+        /// The name as written to col(...).
+        name: String,
+        /// The method the expression is given to.
+        operation: String,
+        /// What the name means on the cells, as code.
+        cell_match: String,
+        /// What the name means on the features, as code.
+        feature_match: String,
+    },
+    /// CP-E223: The axis= argument does not fit the axis of the expression.
+    #[error("CP-E223: {operation}(..., axis='{axis}') does not fit {expression}, an expression of the {expected}")]
+    AxisMismatch {
+        /// The method called.
+        operation: String,
+        /// The axis given: cells or features.
+        axis: String,
+        /// The expression, as code.
+        expression: String,
+        /// The expression's axis: cells or features.
+        expected: String,
     },
     /// CP-E301: A derived column is read after an upstream step changed its inputs.
     #[error("CP-E301: column '{column}' was computed before '{changed_by}' changed its inputs")]
@@ -629,7 +653,7 @@ pub enum CytoplexError {
 
 impl CytoplexError {
     /// Every registered code, in `errors.toml` order.
-    pub const CODES: [&'static str; 64] = [
+    pub const CODES: [&'static str; 66] = [
         "CP-E101",
         "CP-E102",
         "CP-E103",
@@ -682,6 +706,8 @@ impl CytoplexError {
         "CP-E219",
         "CP-E220",
         "CP-E221",
+        "CP-E222",
+        "CP-E223",
         "CP-E301",
         "CP-E302",
         "CP-E303",
@@ -751,6 +777,8 @@ impl CytoplexError {
             Self::PeekNeedsData { .. } => "CP-E219",
             Self::DefaultNameTaken { .. } => "CP-E220",
             Self::SizeNeedsRun { .. } => "CP-E221",
+            Self::NameOnBothAxes { .. } => "CP-E222",
+            Self::AxisMismatch { .. } => "CP-E223",
             Self::StaleColumn { .. } => "CP-E301",
             Self::NoLineage { .. } => "CP-E302",
             Self::NoRecipe { .. } => "CP-E303",
@@ -821,6 +849,8 @@ impl CytoplexError {
             Self::PeekNeedsData { .. } => "PlanError",
             Self::DefaultNameTaken { .. } => "PlanError",
             Self::SizeNeedsRun { .. } => "PlanError",
+            Self::NameOnBothAxes { .. } => "ResolutionError",
+            Self::AxisMismatch { .. } => "AxisError",
             Self::StaleColumn { .. } => "StaleColumnError",
             Self::NoLineage { .. } => "LineageError",
             Self::NoRecipe { .. } => "LineageError",
@@ -995,6 +1025,12 @@ impl CytoplexError {
             Self::SizeNeedsRun { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e221"
             }
+            Self::NameOnBothAxes { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e222"
+            }
+            Self::AxisMismatch { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e223"
+            }
             Self::StaleColumn { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e301"
             }
@@ -1131,7 +1167,7 @@ impl CytoplexError {
                 format!("give one modality's folder, which is a complete store: cytoplex.scan('{folder}')")
             }
             Self::AmbiguousName { candidates, .. } => {
-                format!("pass one full name instead, one of {}; where two share a full name, use cell_column(...), gene_expression(..., layer=...) or cell_embedding(...)", quoted_list(candidates))
+                format!("pass one full name instead, one of {}; where two share a full name, use cell_column(...) or feature_column(...), col(..., layer=...), or cell_embedding(...) or feature_embedding(...)", quoted_list(candidates))
             }
             Self::MixedAxes { .. } => {
                 String::from("combine expressions of one axis only: cell_column(...) with cell_column(...), feature_column(...) with feature_column(...)")
@@ -1140,7 +1176,7 @@ impl CytoplexError {
                 format!("read '{feature}' before '{removed_by}', or change the filter to keep it")
             }
             Self::AmbiguousSymbol { feature_ids, .. } => {
-                format!("select the feature by ID with by='id', one of {}", quoted_list(feature_ids))
+                format!("name the feature by its ID, one of {}", quoted_list(feature_ids))
             }
             Self::ExpressionOperand { operation, accepted, got, .. } => {
                 format!("pass {accepted} to '{operation}', or use an operation that accepts {got}")
@@ -1158,7 +1194,7 @@ impl CytoplexError {
                 format!("pass the component as an int from 0, such as {constructor}('{name}', 0) for the first one")
             }
             Self::UnknownName { name, .. } => {
-                format!("names are matched exactly, case included; check '{name}' against the store's schema, and read a feature by its symbol with gene_expression(symbol, by='symbol')")
+                format!("names are matched exactly, case included; check '{name}' against the store's schema, and name a feature by its symbol alone with col(symbol, by='symbol')")
             }
             Self::NoDefaultLayer { layers, .. } => {
                 format!("set one with .with_default_layer(...) before resolving, or name the layer; the store has {}", quoted_list(layers))
@@ -1192,6 +1228,12 @@ impl CytoplexError {
             }
             Self::SizeNeedsRun { counter, .. } => {
                 format!("count them with {counter}(), which runs the plan, or read shape before the filter")
+            }
+            Self::NameOnBothAxes { cell_match, feature_match, .. } => {
+                format!("say which with axis='cells' or axis='features', or write the one you mean, such as {cell_match} or {feature_match}")
+            }
+            Self::AxisMismatch { axis, expected, .. } => {
+                format!("leave axis out, or pass axis='{expected}'; to work on the {axis}, write an expression of the {axis}")
             }
             Self::StaleColumn { column, changed_by } => {
                 format!("call .recompute() on '{column}' after '{changed_by}', or read it before that step")
@@ -1488,6 +1530,18 @@ impl CytoplexError {
                 ("bound", FieldValue::Int(*bound)),
                 ("counter", FieldValue::Str(counter.clone())),
             ],
+            Self::NameOnBothAxes { name, operation, cell_match, feature_match } => vec![
+                ("name", FieldValue::Str(name.clone())),
+                ("operation", FieldValue::Str(operation.clone())),
+                ("cell_match", FieldValue::Str(cell_match.clone())),
+                ("feature_match", FieldValue::Str(feature_match.clone())),
+            ],
+            Self::AxisMismatch { operation, axis, expression, expected } => vec![
+                ("operation", FieldValue::Str(operation.clone())),
+                ("axis", FieldValue::Str(axis.clone())),
+                ("expression", FieldValue::Str(expression.clone())),
+                ("expected", FieldValue::Str(expected.clone())),
+            ],
             Self::StaleColumn { column, changed_by } => vec![
                 ("column", FieldValue::Str(column.clone())),
                 ("changed_by", FieldValue::Str(changed_by.clone())),
@@ -1745,14 +1799,14 @@ impl CytoplexError {
                 component: "-1".to_owned(),
             },
             Self::UnknownName {
-                kind: "feature".to_owned(),
+                kind: "name".to_owned(),
                 name: "CD3".to_owned(),
-                expression: "feature('CD3')".to_owned(),
+                expression: "col('CD3')".to_owned(),
                 problem: "it is not a column of the cell table, a feature ID or a gene symbol".to_owned(),
                 suggestions: vec!["CD3E (gene symbol)".to_owned(), "CD3D (gene symbol)".to_owned(), "CD3G (gene symbol)".to_owned()].into_boxed_slice(),
             },
             Self::NoDefaultLayer {
-                expression: "feature('CD3E')".to_owned(),
+                expression: "col('CD3E')".to_owned(),
                 layers: vec!["counts".to_owned(), "log1p".to_owned()],
             },
             Self::NullComparison {
@@ -1765,7 +1819,7 @@ impl CytoplexError {
                 example: "cell_column('n_features').recompute()".to_owned(),
             },
             Self::InvalidChoice {
-                function: "gene_expression".to_owned(),
+                function: "col".to_owned(),
                 parameter: "by".to_owned(),
                 value: "'name'".to_owned(),
                 accepted: vec!["id".to_owned(), "symbol".to_owned()],
@@ -1803,6 +1857,18 @@ impl CytoplexError {
                 axis: "cells".to_owned(),
                 bound: 2700,
                 counter: "count_cells".to_owned(),
+            },
+            Self::NameOnBothAxes {
+                name: "label".to_owned(),
+                operation: "filter".to_owned(),
+                cell_match: "cell_column('label')".to_owned(),
+                feature_match: "feature_column('label')".to_owned(),
+            },
+            Self::AxisMismatch {
+                operation: "filter".to_owned(),
+                axis: "features".to_owned(),
+                expression: "cell_column('n_features') > 200".to_owned(),
+                expected: "cells".to_owned(),
             },
             Self::StaleColumn {
                 column: "n_features".to_owned(),

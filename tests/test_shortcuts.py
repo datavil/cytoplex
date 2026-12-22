@@ -19,7 +19,7 @@ def store(tmp_path: Path) -> Path:
 def test_scanned_atlas(store: Path) -> None:
     atlas = cytoplex.scan(store)
     assert atlas.cells.columns == atlas.cells.names() == ["cell_id"]
-    assert atlas.genes.columns == ["feature_id", "symbol", "feature_type"]
+    assert atlas.features.columns == ["feature_id", "symbol", "feature_type"]
     assert atlas.layers == ["counts"]
     assert atlas.embeddings == []
     assert atlas.graphs == []

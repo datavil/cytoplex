@@ -74,8 +74,8 @@ def test_the_nearest_of_a_written_layer_and_the_default_layer_wins(
     named = atlas.pca(layer="counts", into="pcs", n_components=1, seed=0)
     assert str(named).startswith('PCA "counts" -> "pcs"')
     # Expressions keep reading the default layer.
-    assert repr(atlas.resolve(cytoplex.feature("ENSG01"))) == (
-        "gene_expression('ENSG01', layer='counts')"
+    assert repr(atlas.resolve(cytoplex.col("ENSG01"))) == (
+        "col('ENSG01', layer='counts')"
     )
 
 

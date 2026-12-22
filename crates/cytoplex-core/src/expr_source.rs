@@ -1,10 +1,9 @@
 //! Where the values of an expression come from: the leaves of an expression tree.
 //!
-//! Does: name the four source tags (`Column`, `Expression`, `Profile`, `Embedding`),
+//! Does: name the four source tags (`Column`, `FeatureValues`, `CellValues`, `Embedding`),
 //! plus `Qc`, a per-cell QC metric (task 6.1), `FeatureQc`, a per-feature QC metric (task
 //! 6.13), `Outlier`, an outlier flag by median absolute deviations (task 6.22),
-//! `Feature`, a name not yet resolved to one of them (task 3.4), `GeneSymbol`, a
-//! feature named by symbol and not yet resolved to its ID (task 3.9), and `Recompute`, a
+//! `Col`, a name not yet resolved to one of them (tasks 3.4 and 3.9), and `Recompute`, a
 //! derived column computed again from its lineage (task 3.8); and say whether a source
 //! is metadata (a table column) or reads the matrix or an embedding.
 //!
@@ -27,24 +26,14 @@ pub enum Source {
         name: String,
     },
     /// The values of one feature across cells: a cell expression.
-    Expression {
+    FeatureValues {
         /// The layer to read; `None` means the plan's default layer.
         layer: Option<String>,
         /// The feature ID, as written.
         feature_id: String,
     },
-    /// The values of the one feature whose symbol is `symbol` across cells, not resolved
-    /// yet: what `gene_expression('CD3E', by='symbol')` builds. The feature resolver
-    /// replaces it with [`Source::Expression`] of that feature's ID when the plan is
-    /// built (R6, task 3.9); a symbol that several features carry is `CP-E204`.
-    GeneSymbol {
-        /// The layer to read; `None` means the plan's default layer.
-        layer: Option<String>,
-        /// The gene symbol, as written.
-        symbol: String,
-    },
     /// The values of one cell across features: a feature expression.
-    Profile {
+    CellValues {
         /// The layer to read; `None` means the plan's default layer.
         layer: Option<String>,
         /// The cell ID, as written.
@@ -57,12 +46,19 @@ pub enum Source {
         /// The component, 0-based.
         component: u64,
     },
-    /// A feature name given to `feature(...)` and not resolved yet: the feature
-    /// resolver (task 3.5) replaces it with one of the tags above when the plan is
-    /// built (R6). Not metadata until then.
-    Feature {
-        /// The parsed name.
+    /// A name given to `col(...)` and not resolved yet: the resolver (task 3.5)
+    /// replaces it with one of the tags above when the plan is built (R6), by the axis it
+    /// is used on. Not metadata until then.
+    Col {
+        /// The name: parsed, or, with a `layer` or `by_symbol`, as written (a feature or
+        /// cell ID may contain `:`), then always [`ColName::Short`].
         name: ColName,
+        /// The layer to read the name's values from (`layer=`): the name is then a
+        /// feature ID or symbol (cell axis) or a cell ID (feature axis), never a table
+        /// column or an embedding component.
+        layer: Option<String>,
+        /// Whether the name is a gene symbol (`by='symbol'`), whatever else has it.
+        by_symbol: bool,
     },
     /// A per-cell QC metric computed from a layer of the cells' rows when the plan is
     /// read (task 6.1): what `total_counts()`, `features_detected()`,

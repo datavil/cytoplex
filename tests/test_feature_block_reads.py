@@ -12,8 +12,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
-from cytoplex import _cytoplex
-from cytoplex import gene_expression as feature
+from cytoplex import _cytoplex, col
 from scipy.sparse import random as random_matrix
 
 N_CELLS, N_FEATURES = 5000, 3000
@@ -66,12 +65,12 @@ def test_features_read_alone_have_their_values(
 
 def _steps(atlas: _cytoplex.Atlas) -> dict[str, _cytoplex.Atlas]:
     """Plans whose later steps need other features than the one read at the end."""
-    expressed = atlas.filter(feature("g2999", layer="counts") > 0)
+    expressed = atlas.filter(col("g2999", layer="counts") > 0)
     return {
         "a filter on another feature": expressed,
         "a filter, then a selection": expressed.select_features(["g1500", "g7"]),
         "a computed layer": atlas.normalize_total(layer="counts", into="norm").filter(
-            feature("g2999", layer="counts") > 0
+            col("g2999", layer="counts") > 0
         ),
     }
 
@@ -96,7 +95,7 @@ def test_whole_layers_and_totals_still_read_every_feature(
 ) -> None:
     store, counts = opened
     atlas = cytoplex.scan(store)
-    expressed = atlas.filter(feature("g2999", layer="counts") > 0)
+    expressed = atlas.filter(col("g2999", layer="counts") > 0)
     kept = counts[counts[:, 2999] > 0]
     np.testing.assert_array_equal(expressed.layer("counts").to_scipy().toarray(), kept)
     normalized = atlas.normalize_total(target_sum=100.0, layer="counts", into="norm")
@@ -104,8 +103,6 @@ def test_whole_layers_and_totals_still_read_every_feature(
     expected = counts[:, 7] * 100.0 / counts.sum(axis=1)
     np.testing.assert_allclose(pulled, expected, rtol=1e-5)
     # Two layers in one read, one feature each.
-    both = atlas.select(
-        a=feature("g7", layer="counts"), b=feature("g2999", layer="log")
-    )
+    both = atlas.select(a=col("g7", layer="counts"), b=col("g2999", layer="log"))
     np.testing.assert_array_equal(both["a"].to_numpy(), counts[:, 7])
     np.testing.assert_allclose(both["b"].to_numpy(), np.log1p(counts[:, 2999]))

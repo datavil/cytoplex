@@ -393,13 +393,13 @@ fn single_layer(expression: &Arc<ExprNode>) -> Option<String> {
     let mut found: Option<String> = None;
     for leaf in Prepared::new(expression).leaves {
         let layer = match leaf {
-            Source::Expression {
+            Source::FeatureValues {
                 layer: Some(layer), ..
             }
             | Source::Qc {
                 layer: Some(layer), ..
             }
-            | Source::Profile {
+            | Source::CellValues {
                 layer: Some(layer), ..
             }
             | Source::FeatureQc {

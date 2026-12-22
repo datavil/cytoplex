@@ -28,7 +28,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use cytoplex_core::{Axis, Expr, ExprAxis, LayerSchema, RemovedFeatures, Resolver};
+use cytoplex_core::{Axis, ColExpr, Expr, ExprAxis, LayerSchema, RemovedFeatures, Resolver};
 use cytoplex_error::CytoplexError;
 
 use crate::cluster::Cluster;
@@ -303,8 +303,8 @@ impl Plan {
 
     /// `expr` with every name resolved against this plan (R6): its schema, its store's
     /// feature IDs as read when the plan was built, and its default layer. The result
-    /// names everything in full (`feature('CD3E')` becomes
-    /// `gene_expression('CD3E', layer='log1p')`), so it means the same thing whatever is
+    /// names everything in full (`col('CD3E')` becomes
+    /// `col('CD3E', layer='log1p')`), so it means the same thing whatever is
     /// added to the store or the plan later. See [`Resolver::resolve`].
     ///
     /// A feature removed upstream ([`Plan::removed_features`]) is refused with `CP-E203`. A
@@ -318,6 +318,16 @@ impl Plan {
     /// `CP-E301` or `CP-E302`, as [`Resolver::resolve`] lists them.
     pub fn resolve<A: ExprAxis>(&self, expr: &Expr<A>) -> Result<Expr<A>, CytoplexError> {
         self.resolver().resolve(expr)
+    }
+
+    /// The axis `expr`, an expression of `col(...)` names only, runs over in this plan: the
+    /// one on which its names mean something. `operation` is the method it is given to, for
+    /// messages. See [`Resolver::infer_axis`].
+    ///
+    /// # Errors
+    /// `CP-E222`, `CP-E202`, `CP-E210` or `CP-E109`, as [`Resolver::infer_axis`] lists them.
+    pub fn infer_axis(&self, operation: &str, expr: &ColExpr) -> Result<Axis, CytoplexError> {
+        self.resolver().infer_axis(operation, expr)
     }
 
     /// The resolver of this plan's names (see [`Plan::resolve`]).

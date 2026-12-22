@@ -8,7 +8,7 @@
 //! So far: [`AtlasSchema`], the typed contents of a store's `schema.json` (task 3.1);
 //! the typed expressions [`CellExpr`] and [`FeatureExpr`] with their [`ExprDtype`] and
 //! [`Source`] tag, lowered to Polars when they read metadata only (task 3.3); the
-//! parsed [`ColName`] of `feature(...)` (task 3.4); the [`Resolver`] that checks every
+//! parsed [`ColName`] of `col(...)` (task 3.4); the [`Resolver`] that checks every
 //! name against a plan's schema and [`FeatureIds`] and stores it in full (task 3.5); the
 //! missing-value rules of R9 (task 3.7): null tests on expressions ([`NullTest`]) and
 //! the [`RemovedFeatures`] a resolver refuses to read (`CP-E203`). The format's name rules
@@ -38,11 +38,11 @@ mod suggest;
 
 pub use col_name::ColName;
 pub use expr::{
-    BinaryOp, CellAxis, CellExpr, Expr, ExprAxis, ExprNode, FeatureAxis, FeatureExpr, Literal,
-    MAX_EXPR_DEPTH, NullTest, Operand, StrFunction, mixed_axes,
+    AnyAxis, BinaryOp, CellAxis, CellExpr, ColExpr, Expr, ExprAxis, ExprNode, ExprSide,
+    FeatureAxis, FeatureExpr, Literal, MAX_EXPR_DEPTH, NullTest, Operand, StrFunction, mixed_axes,
 };
 pub use expr_dtype::ExprDtype;
-pub use expr_json::{ExprEntry, ExprJson, MAX_EXPANDED_NODES, Operator, QcMetricName};
+pub use expr_json::{ColBy, ExprEntry, ExprJson, MAX_EXPANDED_NODES, Operator, QcMetricName};
 pub use expr_source::Source;
 pub use feature_ids::FeatureIds;
 pub use feature_qc_metric::FeatureQcMetric;

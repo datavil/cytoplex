@@ -142,7 +142,7 @@ def test_column_aliases_give_the_same_plan_and_result(store: Path) -> None:
     assert by_alias.to_json() == by_name.to_json()
     assert 'cell_col"' not in by_alias.to_json()
     assert str(by_alias.explain()) == str(by_name.explain())
-    assert by_alias.genes.to_polars().equals(by_name.genes.to_polars())
+    assert by_alias.features.to_polars().equals(by_name.features.to_polars())
     assert by_alias.cells.to_polars().equals(by_name.cells.to_polars())
 
 
@@ -164,8 +164,8 @@ def test_hvg_gives_the_same_plan_and_result(
     assert str(by_alias) == str(by_name)
     assert str(by_alias).startswith("HIGHLY_VARIABLE_GENES ")
     assert '"hvg"' not in by_alias.to_json()
-    first: pl.DataFrame = by_alias.genes.to_polars()
-    second: pl.DataFrame = by_name.genes.to_polars()
+    first: pl.DataFrame = by_alias.features.to_polars()
+    second: pl.DataFrame = by_name.features.to_polars()
     assert "highly_variable" in first.columns
     assert first.equals(second)
 

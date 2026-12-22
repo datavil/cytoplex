@@ -1,11 +1,11 @@
 logical plan
-  node 3 FILTER_CELLS gene_expression('G1', layer='counts') > 0.0 <- node 2
+  node 3 FILTER_CELLS col('G1', layer='counts') > 0.0 <- node 2
   node 2 FILTER_FEATURES feature_column('mean') > 0.5 <- node 1
   node 1 WITH_DEFAULT_LAYER "counts" <- node 0
   node 0 SCAN "synthetic.cpx" (24 cells x 6 features)
 optimized plan
   output #3 reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
-  #3 FILTER_CELLS gene_expression('G1', layer='counts') > 0.0 <- #2 (node 3) [device=cpu passes=1 blocks=4096 cells]
+  #3 FILTER_CELLS col('G1', layer='counts') > 0.0 <- #2 (node 3) [device=cpu passes=1 blocks=4096 cells]
   #2 FILTER_FEATURES feature_column('mean') > 0.5 <- #1 (node 2) [device=cpu passes=1 blocks=4096 cells]
   #1 WITH_DEFAULT_LAYER "counts" <- #0 (node 1) [device=cpu passes=0 no data]
   #0 SCAN "synthetic.cpx" (24 cells x 6 features) reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities] (node 0) [device=cpu passes=1 blocks=4096 cells]

@@ -77,7 +77,7 @@ def test_n_features_read_after_filter_features_is_ky_e301(store: Path) -> None:
     )
     assert ".recompute()" in str(error)
     with pytest.raises(cytoplex.StaleColumnError):
-        filtered.resolve(cytoplex.feature("n_features"))
+        filtered.resolve(cytoplex.col("n_features"))
     # The plan it was built from is unchanged (R2).
     assert str(atlas) == f'SCAN "{store}" (3 cells x 3 features)'
     assert repr(atlas.resolve(cell_column("n_features"))) == "cell_column('n_features')"
@@ -160,5 +160,5 @@ def test_handles_after_filter_features_report_unknown_sizes(store: Path) -> None
     assert estimate["nnz"] is None
     assert estimate["dense_bytes"] is None
     assert filtered.layer(layer).names() == atlas.layer(layer).names()
-    assert filtered.genes.estimate()["n_rows"] is None
+    assert filtered.features.estimate()["n_rows"] is None
     assert filtered.cells.estimate()["n_rows"] == 3

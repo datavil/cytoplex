@@ -27,7 +27,6 @@ use cytoplex_error::CytoplexError;
 use serde::de::{self, Unexpected};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::col_name::ColName;
 use crate::expr::{
     BinaryOp, CellAxis, CellExpr, Expr, ExprAxis, ExprNode, FeatureAxis, Literal, NullTest,
     Operand, StrFunction,
@@ -64,22 +63,15 @@ pub enum ExprEntry {
         /// The column name.
         name: String,
     },
-    /// `gene_expression(feature_id, layer=layer)` (cell axis only).
-    GeneExpression {
+    /// `col(feature_id, layer=layer)`, resolved to a feature (cell axis only).
+    FeatureValues {
         /// The layer; `null` is the plan's default layer (resolved plans name it).
         layer: Option<String>,
         /// The feature ID.
         feature_id: String,
     },
-    /// `gene_expression(symbol, by='symbol', layer=layer)`, unresolved (cell axis only).
-    GeneSymbol {
-        /// The layer; `null` is the plan's default layer.
-        layer: Option<String>,
-        /// The gene symbol.
-        symbol: String,
-    },
-    /// `cell_profile(cell_id, layer=layer)` (feature axis only).
-    CellProfile {
+    /// `col(cell_id, layer=layer)`, resolved to a cell (feature axis only).
+    CellValues {
         /// The layer; `null` is the plan's default layer (resolved plans name it).
         layer: Option<String>,
         /// The cell ID.
@@ -92,10 +84,14 @@ pub enum ExprEntry {
         /// The component, 0-based.
         component: u64,
     },
-    /// `feature(name)`, unresolved (cell axis only).
-    Feature {
+    /// `col(name, layer=layer, by=by)`, unresolved.
+    Col {
         /// The name as written (`CD3E`, `log1p:CD3E`).
         name: String,
+        /// The layer to read the name's values from; `null` when none was given.
+        layer: Option<String>,
+        /// `symbol` if the name is a gene symbol, else `null`.
+        by: Option<ColBy>,
     },
     /// `total_counts(layer=layer)`, `features_detected(...)`,
     /// `total_counts_in(features, ...)`,
@@ -201,6 +197,14 @@ pub enum ExprEntry {
         /// The entry of the operand.
         input: usize,
     },
+}
+
+/// How a [`ExprEntry::Col`] names a feature, when not by any name it can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColBy {
+    /// By its gene symbol (`by='symbol'`).
+    Symbol,
 }
 
 /// The constructor of a QC metric (task 6.1), as written in an [`ExprEntry::Qc`].
@@ -412,15 +416,11 @@ fn entry_of(node: &ExprNode, position: impl Fn(&Arc<ExprNode>) -> usize) -> Expr
         ExprNode::Source(source) => match source {
             Source::Column { name } => ExprEntry::Column { name: name.clone() },
             Source::Recompute { name } => ExprEntry::Recompute { name: name.clone() },
-            Source::Expression { layer, feature_id } => ExprEntry::GeneExpression {
+            Source::FeatureValues { layer, feature_id } => ExprEntry::FeatureValues {
                 layer: layer.clone(),
                 feature_id: feature_id.clone(),
             },
-            Source::GeneSymbol { layer, symbol } => ExprEntry::GeneSymbol {
-                layer: layer.clone(),
-                symbol: symbol.clone(),
-            },
-            Source::Profile { layer, cell_id } => ExprEntry::CellProfile {
+            Source::CellValues { layer, cell_id } => ExprEntry::CellValues {
                 layer: layer.clone(),
                 cell_id: cell_id.clone(),
             },
@@ -428,8 +428,14 @@ fn entry_of(node: &ExprNode, position: impl Fn(&Arc<ExprNode>) -> usize) -> Expr
                 name: name.clone(),
                 component: *component,
             },
-            Source::Feature { name } => ExprEntry::Feature {
+            Source::Col {
+                name,
+                layer,
+                by_symbol,
+            } => ExprEntry::Col {
                 name: name.to_string(),
+                layer: layer.clone(),
+                by: by_symbol.then_some(ColBy::Symbol),
             },
             Source::Qc { layer, metric } => ExprEntry::Qc {
                 metric: match metric {
@@ -539,30 +545,20 @@ fn build_entry<A: ExprAxis>(
     match entry {
         ExprEntry::Column { name } => Ok(Expr::column(name.clone())),
         ExprEntry::Recompute { name } => Expr::column(name.clone()).recompute(),
-        ExprEntry::GeneExpression { layer, feature_id } => {
-            only_on(Axis::Cells, "gene_expression")?;
+        ExprEntry::FeatureValues { layer, feature_id } => {
+            only_on(Axis::Cells, "feature_values")?;
             source(
-                Source::Expression {
+                Source::FeatureValues {
                     layer: layer.clone(),
                     feature_id: feature_id.clone(),
                 },
                 ExprDtype::Numeric,
             )
         }
-        ExprEntry::GeneSymbol { layer, symbol } => {
-            only_on(Axis::Cells, "gene_symbol")?;
+        ExprEntry::CellValues { layer, cell_id } => {
+            only_on(Axis::Features, "cell_values")?;
             source(
-                Source::GeneSymbol {
-                    layer: layer.clone(),
-                    symbol: symbol.clone(),
-                },
-                ExprDtype::Numeric,
-            )
-        }
-        ExprEntry::CellProfile { layer, cell_id } => {
-            only_on(Axis::Features, "cell_profile")?;
-            source(
-                Source::Profile {
+                Source::CellValues {
                     layer: layer.clone(),
                     cell_id: cell_id.clone(),
                 },
@@ -570,15 +566,11 @@ fn build_entry<A: ExprAxis>(
             )
         }
         ExprEntry::Embedding { name, component } => Ok(Expr::embedding(name.clone(), *component)),
-        ExprEntry::Feature { name } => {
-            only_on(Axis::Cells, "feature")?;
-            source(
-                Source::Feature {
-                    name: ColName::parse(name)?,
-                },
-                ExprDtype::Unknown,
-            )
-        }
+        ExprEntry::Col { name, layer, by } => match (by, layer) {
+            (Some(ColBy::Symbol), layer) => Expr::col_by_symbol(layer.clone(), name),
+            (None, Some(layer)) => Expr::col_in_layer(layer.clone(), name),
+            (None, None) => Expr::col(name),
+        },
         ExprEntry::Qc {
             metric,
             layer,

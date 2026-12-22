@@ -171,7 +171,7 @@ def test_feature_metrics_and_log1p_columns_match_scanpy(tmp_path: Path) -> None:
             log1p_n_genes_by_counts=features_detected().log1p(),
         )
     )
-    features = columns.genes.to_polars()
+    features = columns.features.to_polars()
     assert features["feature_id"].to_list() == list(adata.var_names)
     assert features.schema["n_cells_by_counts"] == pl.UInt32
     assert (

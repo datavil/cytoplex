@@ -377,13 +377,13 @@ def test_feature_columns_computed_over_the_cells_are_dropped(small: Path) -> Non
         expected = ["feature_id", "kept"]
         columns = groups.schema()["features"]["columns"]
         assert [column["name"] for column in columns] == expected
-        assert groups.genes.to_polars().columns == expected
-        assert groups.collect().genes.to_polars().columns == expected
+        assert groups.features.to_polars().columns == expected
+        assert groups.collect().features.to_polars().columns == expected
         with pytest.raises(ResolutionError, match="CP-E210"):
             groups.resolve(feature_column("n_detected"))
         # Computed again after the step, it is over the groups.
         detected = groups.with_features(n_detected=qc.cells_detected())
-        assert detected.collect().genes.to_polars()["n_detected"].max() == 2
+        assert detected.collect().features.to_polars()["n_detected"].max() == 2
 
 
 def test_feature_columns_the_plan_computes_from_the_cells_are_dropped(
@@ -403,10 +403,14 @@ def test_feature_columns_the_plan_computes_from_the_cells_are_dropped(
         )
         .aggregate("sample")
     )
-    assert groups.genes.names() == ["feature_id", "named"]
-    assert groups.collect().genes.to_polars()["named"].to_list() == [False, True, True]
+    assert groups.features.names() == ["feature_id", "named"]
+    assert groups.collect().features.to_polars()["named"].to_list() == [
+        False,
+        True,
+        True,
+    ]
     again = groups.with_features(n_detected=qc.cells_detected())
-    assert again.genes.to_polars()["n_detected"].max() == 2
+    assert again.features.to_polars()["n_detected"].max() == 2
 
 
 def test_highly_variable_genes_columns_are_dropped(tmp_path: Path) -> None:
@@ -435,11 +439,11 @@ def test_highly_variable_genes_columns_are_dropped(tmp_path: Path) -> None:
     )
     for atlas in (lazy, lazy.collect()):
         groups = atlas.aggregate("s", layer="counts")
-        assert groups.genes.to_polars().columns == ["feature_id"]
-        assert groups.collect().genes.to_polars().columns == ["feature_id"]
+        assert groups.features.to_polars().columns == ["feature_id"]
+        assert groups.collect().features.to_polars().columns == ["feature_id"]
     # Computed again on the groups, they stay through a second aggregate's input.
     again = lazy.aggregate("s", layer="counts").highly_variable_genes(n_top_genes=50)
-    assert "highly_variable" in again.genes.to_polars().columns
+    assert "highly_variable" in again.features.to_polars().columns
 
 
 @pytest.fixture
@@ -519,8 +523,8 @@ def test_a_saved_store_marks_the_columns_computed_from_the_cells(
             assert (marked, lineage) == (MARKED, ["one_layer"])
         assert all(entries[name]["from_cells"] is True for name in marked)
         groups = cytoplex.scan(store).aggregate("s", layer="counts")
-        assert groups.genes.names() == KEPT
-        assert groups.genes.to_polars().columns == KEPT
+        assert groups.features.names() == KEPT
+        assert groups.features.to_polars().columns == KEPT
         groups.sink_zarr(tmp_path / "groups.cpx", overwrite=True)
         written = _feature_entries(tmp_path / "groups.cpx")
         assert list(written) == KEPT
@@ -537,7 +541,7 @@ def test_only_aggregate_reads_the_mark(analysed: Path) -> None:
     # A cell filter makes no marked column stale (no CP-E301).
     half = atlas.filter(cell_column("s") == "a")
     assert half.filter(feature_column("highly_variable")).count_features() == 50
-    assert set(MARKED) <= set(half.collect().genes.names())
+    assert set(MARKED) <= set(half.collect().features.names())
 
 
 def test_lineage_a_store_cannot_keep_becomes_the_mark(

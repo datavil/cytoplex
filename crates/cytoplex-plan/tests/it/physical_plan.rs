@@ -104,7 +104,7 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
         (
             "filter_cells on data",
             base.filter_cells(&gt_cell(
-                CellExpr::expression(Some("counts".to_owned()), "G1"),
+                CellExpr::feature_values(Some("counts".to_owned()), "G1"),
                 0.0,
             ))
             .unwrap(),
@@ -123,7 +123,7 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
         (
             "filter_features on data",
             base.filter_features(&gt_feature(
-                FeatureExpr::profile(Some("counts".to_owned()), "c1"),
+                FeatureExpr::cell_values(Some("counts".to_owned()), "c1"),
                 0.0,
             ))
             .unwrap(),
@@ -216,7 +216,7 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
             "with_cells on data",
             base.with_cells([(
                 "g1".to_owned(),
-                CellExpr::expression(Some("counts".to_owned()), "G1"),
+                CellExpr::feature_values(Some("counts".to_owned()), "G1"),
             )])
             .unwrap(),
             1,
@@ -235,7 +235,7 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
             "with_features on data",
             base.with_features([(
                 "in_c1".to_owned(),
-                FeatureExpr::profile(Some("counts".to_owned()), "c1"),
+                FeatureExpr::cell_values(Some("counts".to_owned()), "c1"),
             )])
             .unwrap(),
             1,

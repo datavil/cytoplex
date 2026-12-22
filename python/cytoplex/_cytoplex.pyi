@@ -46,12 +46,11 @@ __all__ = [
     "cell_col",
     "cell_column",
     "cell_embedding",
-    "cell_profile",
     "cells_detected",
+    "col",
     "concat",
     "convert",
     "error_example_text",
-    "feature",
     "feature_col",
     "feature_column",
     "feature_embedding",
@@ -60,7 +59,6 @@ __all__ = [
     "features_detected",
     "from_anndata",
     "from_json",
-    "gene_expression",
     "handoff_example",
     "is_outlier",
     "percent_counts_in",
@@ -110,7 +108,7 @@ class Atlas:
         r"""
         The layer ``with_default_layer`` set, or ``None`` (a property).
 
-        ``gene_expression`` and short feature names read it. Steps that take ``layer=None``
+        ``col("CD3E")`` reads a feature from it. Steps that take ``layer=None``
         (``normalize_total``, ``pca``, ``rank_genes_groups``, ...) read the layer the
         latest step wrote first, and this one only when no step wrote one: pass
         ``layer=`` to make both read the same.
@@ -215,7 +213,7 @@ class Atlas:
         ['cell_id']
         """
     @property
-    def genes(self) -> Table:
+    def features(self) -> Table:
         r"""
         The feature table: a read-only, lazy handle (nothing is read).
 
@@ -226,7 +224,7 @@ class Atlas:
 
         Examples
         --------
-        >>> scan(store).genes.names()
+        >>> scan(store).features.names()
         ['feature_id', 'symbol', 'feature_type']
         """
     def with_default_layer(self, layer: builtins.str) -> Atlas:
@@ -256,11 +254,16 @@ class Atlas:
         SCAN "..." (2 cells x 3 features)
         """
     @typing.overload
-    def resolve(self, expression: FeatureExpr[_D], /) -> FeatureExpr[_D]:
+    def resolve(
+        self,
+        expression: FeatureExpr[_D],
+        /,
+        axis: typing.Literal["features", 1] | None = None,
+    ) -> FeatureExpr[_D]:
         r"""
         Resolve the names in an expression against this plan (R6).
 
-        Every ``feature(...)`` name becomes the one column, feature or embedding component
+        Every ``col(...)`` name becomes the one column, feature or embedding component
         it names; every feature or cell read without a ``layer`` gets the plan's default
         layer; every column, feature, layer and embedding name is checked against the
         store's schema and feature IDs as read when the plan was built; every column gets
@@ -268,23 +271,26 @@ class Atlas:
         result names everything in full, so it keeps its meaning whatever is added to
         the store or the plan later. Full names are ``meta:<column>``,
         ``<layer>:<feature_id>`` and ``<embedding>:<component>``; a name that matches more
-        than one feature is an error, never a guess.
+        than one of them is an error, never a guess.
 
         Parameters
         ----------
-        expression : CellExpr or FeatureExpr
+        expression : CellExpr, FeatureExpr or ColExpr
             The expression to resolve.
+        axis : {"cells", "features"} or None, default=None
+            The axis a ``ColExpr`` runs over, as ``filter`` takes it.
 
         Returns
         -------
         CellExpr or FeatureExpr
-            A new expression of the same axis; ``expression`` is unchanged. Nothing is
-            read or copied.
+            A new expression of the same axis (for a ``ColExpr``, of ``axis`` or the one its
+            names are found on); ``expression`` is unchanged. Nothing is read or copied.
 
         Raises
         ------
         ResolutionError
-            ``CP-E201``: a ``feature(...)`` name matches more than one feature.
+            ``CP-E201``: a ``col(...)`` name matches more than one thing on its axis.
+            ``CP-E222``: it means something on both axes, and ``axis`` is not given.
             ``CP-E210``: a name matches nothing, or a cell ID is empty.
             ``CP-E211``: a feature or cell is read from the default layer, and the plan has
             none.
@@ -300,23 +306,52 @@ class Atlas:
             ``cell_column(name).recompute()`` instead.
         LineageError
             ``CP-E302``: a ``.recompute()`` names a column that records no lineage.
+        AxisError
+            ``CP-E202``, ``CP-E223``: as ``filter``.
 
         Examples
         --------
         >>> atlas = scan(store).with_default_layer("counts")
-        >>> atlas.resolve(feature("ENSG01") > 1)
-        gene_expression('ENSG01', layer='counts') > 1
-        >>> atlas.resolve(feature("meta:cell_id").str.starts_with("AAA"))
+        >>> atlas.resolve(col("CD3E") > 1)
+        col('ENSG01', layer='counts') > 1
+        >>> atlas.resolve(col("symbol") == "CD3E")
+        feature_column('symbol') == 'CD3E'
+        >>> atlas.resolve(col("meta:cell_id").str.starts_with("AAA"))
         cell_column('cell_id').str.starts_with('AAA')
         """
     @typing.overload
-    def resolve(self, expression: CellExpr[_D], /) -> CellExpr[_D]: ...
+    def resolve(
+        self,
+        expression: CellExpr[_D],
+        /,
+        axis: typing.Literal["cells", 0] | None = None,
+    ) -> CellExpr[_D]: ...
     @typing.overload
-    def filter(self, predicate: _FeatureExprBoolean, /) -> Atlas:
+    def resolve(
+        self, expression: ColExpr[_D], /, axis: typing.Literal["cells", 0]
+    ) -> CellExpr[_D]: ...
+    @typing.overload
+    def resolve(
+        self, expression: ColExpr[_D], /, axis: typing.Literal["features", 1]
+    ) -> FeatureExpr[_D]: ...
+    @typing.overload
+    def resolve(
+        self, expression: ColExpr[_D], /, axis: None = None
+    ) -> CellExpr[_D] | FeatureExpr[_D]: ...
+    @typing.overload
+    def filter(
+        self,
+        predicate: _FeatureExprBoolean,
+        /,
+        axis: typing.Literal["features", 1] | None = None,
+    ) -> Atlas:
         r"""
         Keep the cells or the features where a boolean expression is true.
 
-        A ``CellExpr`` filters cells, a ``FeatureExpr`` filters features (R5). The predicate
+        A ``CellExpr`` filters cells, a ``FeatureExpr`` filters features (R5). An expression
+        of ``col(...)`` names filters the axis its names are found on: ``col("n_counts") >
+        200`` the cells, ``col("highly_variable")`` the features. A name found on both axes is
+        an error that asks for ``axis=``, never a guess. The predicate
         is resolved against this plan now (R6): its names are checked and stored in full.
         Which cells or features it keeps is known only when the plan runs. After a feature
         filter, a derived cell column that the store computed over all features (one whose
@@ -325,10 +360,14 @@ class Atlas:
 
         Parameters
         ----------
-        predicate : CellExpr[Boolean] or FeatureExpr[Boolean]
+        predicate : CellExpr[Boolean], FeatureExpr[Boolean] or ColExpr[Boolean]
             One value per cell or feature; where it is ``True`` the cell or feature is kept,
             where it is ``False`` or null it is dropped. A column read (``Unknown`` until
             resolved) must be stored as ``Boolean``.
+        axis : {"cells", "features"} or None, default=None
+            The axis to filter: ``"cells"`` or ``0``, ``"features"`` or ``1``. ``None`` takes
+            it from the predicate. The axis of a ``CellExpr`` or ``FeatureExpr`` is known, so
+            there it can only confirm it.
 
         Returns
         -------
@@ -338,11 +377,16 @@ class Atlas:
         Raises
         ------
         ExpressionError
-            ``CP-E205``: ``predicate`` is not a ``CellExpr`` or a ``FeatureExpr``, or not
-            boolean once resolved.
+            ``CP-E205``: ``predicate`` is not an expression, or not boolean once resolved.
         ResolutionError
-            ``CP-E210``: a name in ``predicate`` matches nothing, and the other
+            ``CP-E222``: a ``col(...)`` name means something on both axes, and ``axis`` is not
+            given. ``CP-E210``: a name in ``predicate`` matches nothing, and the other
             errors of ``resolve``.
+        AxisError
+            ``CP-E223``: ``axis`` is not the axis of ``predicate``. ``CP-E202``: one
+            ``col(...)`` name is found on the cells only and another on the features only.
+        PlanError
+            ``CP-E215``: ``axis`` is none of the values above.
 
         Examples
         --------
@@ -353,9 +397,24 @@ class Atlas:
         >>> print(atlas.filter(total_counts(layer="counts") >= 6))
         FILTER_CELLS total_counts(layer='counts') >= 6
         SCAN "..." (2 cells x 3 features)
+        >>> print(atlas.filter(col("symbol") == "CD3E"))
+        FILTER_FEATURES feature_column('symbol') == 'CD3E'
+        SCAN "..." (2 cells x 3 features)
         """
     @typing.overload
-    def filter(self, predicate: _CellExprBoolean, /) -> Atlas: ...
+    def filter(
+        self,
+        predicate: _CellExprBoolean,
+        /,
+        axis: typing.Literal["cells", 0] | None = None,
+    ) -> Atlas: ...
+    @typing.overload
+    def filter(
+        self,
+        predicate: _ColExprBoolean,
+        /,
+        axis: typing.Literal["cells", "features", 0, 1] | None = None,
+    ) -> Atlas: ...
     def select_features(
         self, feature_ids: collections.abc.Sequence[builtins.str], /
     ) -> Atlas:
@@ -419,7 +478,7 @@ class Atlas:
         TAKE_CELLS ['AAAG-1']
         SCAN "..." (2 cells x 3 features)
         """
-    def with_cells(self, **columns: CellExpr[ExprDtype]) -> Atlas:
+    def with_cells(self, **columns: CellExpr[ExprDtype] | ColExpr[ExprDtype]) -> Atlas:
         r"""
         Add or replace cell columns, each computed from a cell expression.
 
@@ -428,8 +487,8 @@ class Atlas:
 
         Parameters
         ----------
-        **columns : CellExpr
-            The new columns, by name.
+        **columns : CellExpr or ColExpr
+            The new columns, by name. A ``ColExpr`` is read on the cells.
 
         Returns
         -------
@@ -452,7 +511,9 @@ class Atlas:
         WITH_CELLS "n_counts" = total_counts(layer='counts')
         SCAN "..." (2 cells x 3 features)
         """
-    def with_features(self, **columns: FeatureExpr[ExprDtype]) -> Atlas:
+    def with_features(
+        self, **columns: FeatureExpr[ExprDtype] | ColExpr[ExprDtype]
+    ) -> Atlas:
         r"""
         Add or replace feature columns, each computed from a feature expression.
 
@@ -461,8 +522,8 @@ class Atlas:
 
         Parameters
         ----------
-        **columns : FeatureExpr
-            The new columns, by name.
+        **columns : FeatureExpr or ColExpr
+            The new columns, by name. A ``ColExpr`` is read on the features.
 
         Returns
         -------
@@ -588,7 +649,7 @@ class Atlas:
         >>> print(atlas)
         JOIN_FEATURES "lineage" (2 IDs)
         SCAN "..." (2 cells x 3 features)
-        >>> atlas.genes.to_polars()["lineage"].to_list()
+        >>> atlas.features.to_polars()["lineage"].to_list()
         ['T', None, 'B']
         """
     def with_embedding(
@@ -916,7 +977,10 @@ class Atlas:
         into: builtins.str | None = None,
         n_components: builtins.int | None = None,
         seed: builtins.int,
-        features: _FeatureExprBoolean | typing.Literal["auto"] | None = "auto",
+        features: _FeatureExprBoolean
+        | _ColExprBoolean
+        | typing.Literal["auto"]
+        | None = "auto",
     ) -> Atlas:
         r"""
         Principal components of a layer (scanpy's ``pca``, implicit centring).
@@ -2379,7 +2443,10 @@ class Atlas:
         """
     def pull(
         self,
-        feature: builtins.str | CellExpr[ExprDtype] | FeatureExpr[ExprDtype],
+        column: builtins.str
+        | CellExpr[ExprDtype]
+        | FeatureExpr[ExprDtype]
+        | ColExpr[ExprDtype],
         /,
         *,
         memory_limit: builtins.str | builtins.int | None = None,
@@ -2390,22 +2457,19 @@ class Atlas:
         | None = None,
     ) -> polars.Series:
         r"""
-        One feature of every cell (or feature) of the plan's output, as a Polars ``Series``.
+        One value of every cell (or feature) of the plan's output, as a Polars ``Series``.
 
-        Runs the plan now, computing only what the feature reads (R1): no layer is read
-        that the feature does not read, and nothing is written. The feature is resolved
+        Runs the plan now, computing only what the column reads (R1): no other layer is
+        read, and nothing is written. Its names are resolved
         against this plan when called (R6), so a typo fails before anything runs.
 
         Parameters
         ----------
-        feature : str or CellExpr or FeatureExpr
-            A feature name, as ``feature`` takes it (a cell column such as
-            ``"total_counts"``, a feature ID of the default layer such as ``"ENSG01"``, or a
-            full name such as ``"meta:cell_type"`` or ``"log1p:ENSG01"``), or an
-            expression. To read a feature by its symbol, pass
-            ``gene_expression("CD3E", by="symbol")`` or use ``pull_features(...,
-            by="symbol")``. A ``FeatureExpr`` gives one value per feature instead of per
-            cell.
+        column : str, CellExpr, ColExpr or FeatureExpr
+            A name, as ``col`` takes it (a cell column such as ``"total_counts"``, a feature
+            ID or symbol such as ``"CD3E"``, or a full name such as ``"meta:cell_type"`` or
+            ``"log1p:ENSG01"``), or an expression. Names are read on the cells. A
+            ``FeatureExpr`` gives one value per feature instead of per cell.
         memory_limit : str or int or None, default=None
             The most memory this call may add to the process, as ``Atlas.collect`` takes
             it. The result counts, at the most it can be: how many cells or features a
@@ -2421,7 +2485,7 @@ class Atlas:
         polars.Series
             A new series the caller owns (R2): one row per cell (``cell_ids()`` order) or,
             for a ``FeatureExpr``, per feature (``feature_ids()`` order). It is named
-            ``feature`` for a name, and the expression's text for an expression. A sparse
+            ``column`` for a name, and the expression's text for an expression. A sparse
             value that is absent is 0 (R9). A stored text column is an ``Enum`` with its
             stored categories, also when the plan keeps no cells; labels the plan computes
             (``leiden``, ``metacells``) are then an ``Enum`` without categories.
@@ -2433,7 +2497,7 @@ class Atlas:
             ``CP-E210`` (with close matches), ``CP-E201``, ``CP-E204``, ``CP-E211`` and the
             other errors of ``resolve``.
         ExpressionError
-            ``CP-E205``: ``feature`` is not a ``str``, ``CellExpr`` or ``FeatureExpr``.
+            ``CP-E205``: ``column`` is not a ``str`` or an expression.
         PlanError
             ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
             accepted.
@@ -2447,33 +2511,33 @@ class Atlas:
         >>> atlas = scan(store).with_default_layer("counts")
         >>> atlas.pull("ENSG01").to_list()
         [5, 0]
-        >>> atlas.pull(gene_expression("CD3E", by="symbol") * 2).to_list()
+        >>> atlas.pull(col("CD3E", by="symbol") * 2).to_list()
         [10.0, 0.0]
         >>> atlas.pull(feature_column("symbol")).to_list()
         ['CD3E', 'CD4', 'MS4A1']
         """
     def select(
         self,
-        *features: builtins.str,
+        *columns: builtins.str,
         memory_limit: builtins.str | builtins.int | None = None,
         threads: builtins.int | None = None,
         progress: collections.abc.Callable[
             [builtins.int, builtins.int], builtins.object
         ]
         | None = None,
-        **named: builtins.str | CellExpr[ExprDtype],
+        **named: builtins.str | CellExpr[ExprDtype] | ColExpr[ExprDtype],
     ) -> polars.DataFrame:
         r"""
-        Features of every cell of the plan's output, as a Polars ``DataFrame`` with
+        Values of every cell of the plan's output, as a Polars ``DataFrame`` with
         ``cell_id`` first.
 
-        Runs the plan now, computing only what the features read (R1); nothing is
-        written. Each feature is resolved against this plan when called (R6).
+        Runs the plan now, computing only what the columns read (R1); nothing is
+        written. Each name is resolved against this plan when called (R6).
 
         Parameters
         ----------
-        *features : str
-            Feature names, as ``pull`` takes them; each column is named as written.
+        *columns : str
+            Names, as ``pull`` takes them; each column is named as written.
         memory_limit : str or int or None, default=None
             The most memory this call may add to the process, as ``Atlas.collect`` takes
             it. The result counts, at the most it can be: how many cells or features a
@@ -2483,8 +2547,8 @@ class Atlas:
             depend on it (R11).
         progress : callable or None, default=None
             Called as ``progress(done, total)`` on the calling thread while the plan runs.
-        **named : str or CellExpr
-            More features, each a name or a cell expression, in a column named by its
+        **named : str, CellExpr or ColExpr
+            More columns, each a name or a cell expression, in a column named by its
             keyword (after the positional ones). ``memory_limit``, ``threads`` and
             ``progress`` are taken by the arguments above.
 
@@ -2492,8 +2556,8 @@ class Atlas:
         -------
         polars.DataFrame
             A new frame the caller owns (R2): ``cell_id`` (``String``), then one column per
-            feature in the order given, one row per cell in ``cell_ids()`` order. Even one
-            feature gives a frame (R3). A sparse value that is absent is 0 (R9). A stored
+            name in the order given, one row per cell in ``cell_ids()`` order. Even one
+            name gives a frame (R3). A sparse value that is absent is 0 (R9). A stored
             text column is an ``Enum`` with its stored categories, also when the plan keeps
             no cells; labels the plan computes (``leiden``, ``metacells``) are then an
             ``Enum`` without categories.
@@ -2505,10 +2569,10 @@ class Atlas:
             ``CP-E210`` (with close matches), ``CP-E201``, ``CP-E204``, ``CP-E211`` and the
             other errors of ``resolve``.
         ExpressionError
-            ``CP-E205``: a positional feature that is not a ``str``, or a keyword one that
-            is not a ``str`` or ``CellExpr``.
+            ``CP-E205``: a positional column that is not a ``str``, or a keyword one that
+            is not a ``str``, ``CellExpr`` or ``ColExpr``.
         PlanError
-            ``CP-E215``: no feature, a name given twice or ``cell_id``, or a
+            ``CP-E215``: no column, a name given twice or ``cell_id``, or a
             ``memory_limit``, ``threads`` or ``progress`` that is not accepted.
         MemoryLimitError
             ``CP-E401``: the plan cannot run within ``memory_limit``.
@@ -2596,13 +2660,13 @@ class Atlas:
         >>> atlas.pull_features(["CD3E", "CD4"], layer="counts", by="symbol").rows()
         [('AAAC-1', 5, 0), ('AAAG-1', 0, 7)]
         """
-    def features(self) -> polars.DataFrame:
+    def names(self) -> polars.DataFrame:
         r"""
-        The feature names this plan resolves, as a Polars ``DataFrame``; reads no data.
+        The names this plan resolves for a cell, as a Polars ``DataFrame``; reads no data.
 
         One row per cell column (``meta:<column>``), per feature of each layer
         (``<layer>:<feature_id>``, with the feature's symbol) and per component of each cell
-        embedding (``<embedding>:<component>``): the full names ``feature``, ``pull`` and
+        embedding (``<embedding>:<component>``): the full names ``col``, ``pull`` and
         ``select`` take (docs/col_names.md). Features removed by ``select_features`` are
         left out; after a filter on data (``filter`` with a ``FeatureExpr``) the features
         are those that may remain, known only when the plan runs.
@@ -2610,15 +2674,15 @@ class Atlas:
         Returns
         -------
         polars.DataFrame
-            A new frame: ``feature`` (``String``), ``kind`` (``"cell column"``,
+            A new frame: ``name`` (``String``), ``kind`` (``"cell column"``,
             ``"feature"`` or ``"embedding component"``) and ``symbol`` (``String``, null
             except for features with a symbol). Nothing is read from the store.
             Handed to Polars without a copy (the Arrow C stream interface).
 
         Examples
         --------
-        >>> frame = scan(store).features()
-        >>> frame["feature"].to_list()
+        >>> frame = scan(store).names()
+        >>> frame["name"].to_list()
         ['meta:cell_id', 'counts:ENSG01', 'counts:ENSG02', 'counts:ENSG03']
         >>> frame.row(1)
         ('counts:ENSG01', 'feature', 'CD3E')
@@ -3229,7 +3293,7 @@ class Embedding:
         -------
         list of str
             A new list; reads no data. For a cell embedding these are the full names
-            ``feature(...)`` accepts (docs/col_names.md).
+            ``col(...)`` accepts (docs/col_names.md).
 
         Examples
         --------
@@ -4046,7 +4110,7 @@ class Table:
     r"""
     The cell or feature table of a plan: read-only and lazy.
 
-    Taken from ``Atlas.cells`` or ``Atlas.genes``. It reads nothing: ``names()``,
+    Taken from ``Atlas.cells`` or ``Atlas.features``. It reads nothing: ``names()``,
     ``schema()`` and ``estimate()`` answer from the schema read when the plan was built,
     and the terminals ``to_polars()`` and ``lazy()`` run the plan (task 7.3). It has no
     method that changes it or the plan (R2).
@@ -4070,7 +4134,7 @@ class Table:
 
         Examples
         --------
-        >>> scan(store).genes.columns
+        >>> scan(store).features.columns
         ['feature_id', 'symbol', 'feature_type']
         """
     def names(self) -> builtins.list[builtins.str]:
@@ -4084,7 +4148,7 @@ class Table:
 
         Examples
         --------
-        >>> scan(store).genes.names()
+        >>> scan(store).features.names()
         ['feature_id', 'symbol', 'feature_type']
         """
     def schema(self) -> TableSchema:
@@ -4119,7 +4183,7 @@ class Table:
 
         Examples
         --------
-        >>> scan(store).genes.estimate()
+        >>> scan(store).features.estimate()
         {'n_rows': 3, 'n_columns': 3, 'nnz': None, 'dense_bytes': None}
         """
     def to_polars(
@@ -4174,7 +4238,7 @@ class Table:
 
         Examples
         --------
-        >>> scan(store).genes.to_polars()["feature_id"].to_list()
+        >>> scan(store).features.to_polars()["feature_id"].to_list()
         ['ENSG01', 'ENSG02', 'ENSG03']
         """
     def lazy(
@@ -4308,31 +4372,6 @@ def cell_embedding(name: builtins.str, component: builtins.int, /) -> CellExpr[N
     cell_embedding('pca', 0) * 2
     """
 
-def cell_profile(
-    cell_id: builtins.str, /, *, layer: builtins.str | None = None
-) -> FeatureExpr[Numeric]:
-    r"""
-    The values of one cell across features, as a ``FeatureExpr``.
-
-    Parameters
-    ----------
-    cell_id : str
-        The cell ID. It is checked against the schema when the plan is built (task 3.5).
-    layer : str or None, default=None
-        The layer to read. ``None`` reads the plan's default layer
-        (``Atlas.with_default_layer``).
-
-    Returns
-    -------
-    FeatureExpr
-        A numeric expression that reads nothing until a plan using it runs.
-
-    Examples
-    --------
-    >>> cell_profile("AAACATACAACCAC-1", layer="counts") > 0
-    cell_profile('AAACATACAACCAC-1', layer='counts') > 0
-    """
-
 def cells_detected(*, layer: builtins.str | None = None) -> FeatureExpr[Numeric]:
     r"""
     Each feature's number of cells with a non-zero value, as a ``FeatureExpr``.
@@ -4357,6 +4396,76 @@ def cells_detected(*, layer: builtins.str | None = None) -> FeatureExpr[Numeric]
     --------
     >>> cells_detected(layer="counts") >= 3
     cells_detected(layer='counts') >= 3
+    """
+
+def col(
+    name: builtins.str,
+    /,
+    *,
+    layer: builtins.str | None = None,
+    by: typing.Literal["symbol"] | None = None,
+) -> ColExpr[Unknown]:
+    r"""
+    A name, on the cells or on the features, as a ``ColExpr``.
+
+    What the name means depends on where the expression is used, and is looked up in the
+    plan when it is built (docs/col_names.md). With one value per cell (``with_cells``,
+    ``select``, ``pull``, ``filter(..., axis="cells")``) it is a column of the cell table or
+    a feature, by its ID or, when nothing else has the name, its gene symbol. With one value
+    per feature (``with_features``, ``filter(..., axis="features")``) it is a column of the
+    feature table or, when no column has the name, a cell by its ID. ``filter`` without
+    ``axis=`` finds the axis the name belongs to. A name that fits two things is an error,
+    never a guess.
+
+    A plan holds no cell IDs. Whether a cell exists is checked only when the plan runs
+    (``CP-E210``), so a misspelled feature column is found then too when the plan has a layer
+    to read; ``feature_column`` checks the column at once. ``filter`` without ``axis=`` never
+    takes a name for a cell ID.
+
+    A full name says which one: ``"meta:<column>"``, ``"<layer>:<feature ID>"`` (or
+    ``"<layer>:<cell ID>"`` on the features) or ``"<embedding>:<component>"``, split at the
+    first ``:``.
+
+    Parameters
+    ----------
+    name : str
+        The short or full name. With ``layer`` or ``by`` it is an ID or a symbol, taken as
+        written, ``:`` included.
+    layer : str or None, default=None
+        Read the name's values from this layer. The name is then always matrix values, never
+        a table column or an embedding component: a feature by ID or symbol on the cells, a
+        cell by ID on the features. Without it a feature is read from the plan's default
+        layer, or else from the one the latest ``normalize_total``, ``log1p`` or ``scale``
+        wrote.
+    by : {'symbol'} or None, default=None
+        ``'symbol'``: the name is a gene symbol (the ``symbol`` column of the feature
+        table), also when a cell column or another feature's ID has that name. A symbol
+        several features carry raises ``ResolutionError`` (``CP-E204``) listing their IDs.
+
+    Returns
+    -------
+    ColExpr
+        An expression that reads nothing until a plan using it runs.
+
+    Raises
+    ------
+    ResolutionError
+        ``CP-E208`` if ``name`` cannot name anything: it is empty, a part around its first
+        ``:`` is empty, or the prefix is not a valid layer or embedding name. ``CP-E214`` if
+        ``by`` is not ``'symbol'`` or ``None``.
+
+    Examples
+    --------
+    >>> col("CD3E", layer="log1p") > 1.5
+    col('CD3E', layer='log1p') > 1.5
+    >>> col("log1p:CD3E").dtype
+    <class 'cytoplex.dtypes.Unknown'>
+    >>> col("CD3E", by="symbol")
+    col('CD3E', by='symbol')
+    >>> col("log1p:")
+    Traceback (most recent call last):
+        ...
+    cytoplex.errors.ResolutionError: CP-E208: invalid name 'log1p:' in col(...)...
     """
 
 def concat(
@@ -4396,43 +4505,6 @@ def error_example_text(code: builtins.str) -> tuple[builtins.str, builtins.str] 
     Test hook: the Rust `Display` text and hint of the example error for `code`.
 
     Returns `None` if `code` is not registered.
-    """
-
-def feature(name: builtins.str, /) -> CellExpr[Unknown]:
-    r"""
-    A cell feature by name, as a ``CellExpr``.
-
-    The name is short (``"CD3E"``, ``"cluster"``) or full (``"<prefix>:<name>"``, such
-    as ``"log1p:CD3E"`` or ``"meta:cluster"``, split at the first ``:``). It is only
-    parsed here: the plan resolves it against the schema when it is built and stores
-    the full name (R6, task 3.5), so the expression's dtype is ``Unknown`` until then.
-
-    Parameters
-    ----------
-    name : str
-        The short or full feature name.
-
-    Returns
-    -------
-    CellExpr
-        An expression that reads nothing until a plan using it runs.
-
-    Raises
-    ------
-    ResolutionError
-        ``CP-E208`` if ``name`` cannot name any feature: it is empty, a part around its
-        first ``:`` is empty, or the prefix is not a valid layer or embedding name.
-
-    Examples
-    --------
-    >>> feature("log1p:CD3E") > 1.5
-    feature('log1p:CD3E') > 1.5
-    >>> feature("CD3E").dtype
-    <class 'cytoplex.dtypes.Unknown'>
-    >>> feature("log1p:")
-    Traceback (most recent call last):
-        ...
-    cytoplex.errors.ResolutionError: CP-E208: invalid feature name 'log1p:'...
     """
 
 def feature_col(name: builtins.str, /) -> FeatureExpr[Unknown]:
@@ -4736,52 +4808,6 @@ def from_json(text: builtins.str, /) -> Atlas:
     cytoplex.errors.PlanError: CP-E218: the plan JSON has version 1, but this cytoplex reads only version 2...
     """
 
-def gene_expression(
-    feature_id: builtins.str,
-    /,
-    *,
-    layer: builtins.str | None = None,
-    by: typing.Literal["id", "symbol"] = "id",
-) -> CellExpr[Numeric]:
-    r"""
-    The values of one feature across cells, as a ``CellExpr``.
-
-    Parameters
-    ----------
-    feature_id : str
-        The feature ID, or its symbol with ``by='symbol'``. It is checked against the
-        schema when the plan is built (task 3.5).
-    layer : str or None, default=None
-        The layer to read. ``None`` reads the plan's default layer
-        (``Atlas.with_default_layer``).
-    by : {'id', 'symbol'}, default='id'
-        How ``feature_id`` names the feature. ``'id'``: it is the feature ID (the
-        ``feature_id`` column). ``'symbol'``: it is a gene symbol (the ``symbol`` column of
-        the feature table), resolved once to the ID of the one feature that carries it when
-        the plan is built (R6). A symbol several features carry raises ``ResolutionError``
-        (``CP-E204``) listing their IDs; one no feature carries, or a store without
-        symbols, raises ``CP-E210``. Symbols are matched exactly, case included.
-
-    Returns
-    -------
-    CellExpr
-        A numeric expression that reads nothing until a plan using it runs.
-
-    Raises
-    ------
-    ResolutionError
-        ``CP-E214`` if ``by`` is not ``'id'`` or ``'symbol'``.
-
-    Examples
-    --------
-    >>> gene_expression("CD3E", layer="log1p") > 1.5
-    gene_expression('CD3E', layer='log1p') > 1.5
-    >>> gene_expression("CD3E").dtype
-    <class 'cytoplex.dtypes.Numeric'>
-    >>> gene_expression("CD3E", by="symbol")
-    gene_expression('CD3E', by='symbol')
-    """
-
 def handoff_example() -> tuple[polars.DataFrame, builtins.int, builtins.int]:
     r"""
     Test hook: a frame built in Rust (`x` `Float64`, `n` `UInt32`, `s` `String`, 1000
@@ -4790,7 +4816,7 @@ def handoff_example() -> tuple[polars.DataFrame, builtins.int, builtins.int]:
     """
 
 def is_outlier(
-    expr: _CellExprNumeric,
+    expr: _CellExprNumeric | _ColExprNumeric,
     n_mads: builtins.float,
     /,
     *,
@@ -4858,7 +4884,10 @@ def is_outlier(
     """
 
 def percent_counts_in(
-    features: _FeatureExprBoolean, /, *, layer: builtins.str | None = None
+    features: _FeatureExprBoolean | _ColExprBoolean,
+    /,
+    *,
+    layer: builtins.str | None = None,
 ) -> CellExpr[Numeric]:
     r"""
     Each cell's percentage of counts in a feature set, as a ``CellExpr``.
@@ -5156,7 +5185,10 @@ def total_counts(*, layer: builtins.str | None = None) -> CellExpr[Numeric]:
     """
 
 def total_counts_in(
-    features: _FeatureExprBoolean, /, *, layer: builtins.str | None = None
+    features: _FeatureExprBoolean | _ColExprBoolean,
+    /,
+    *,
+    layer: builtins.str | None = None,
 ) -> CellExpr[Numeric]:
     r"""
     Each cell's total count over a feature set, as a ``CellExpr``.
@@ -5418,9 +5450,9 @@ _T = TypeVar("_T")
 class CellExpr(Generic[_D_co]):
     """An expression with one value per cell.
 
-    Built with ``cell_column``, ``gene_expression``, ``cell_embedding`` or ``feature``
-    and combined with operators; it records what to compute and reads nothing. The type
-    parameter is the dtype kind (``cytoplex.dtypes``): ``.str`` exists only on ``String``
+    Built with ``cell_column``, ``cell_embedding`` or a ``cytoplex.qc`` metric, or from a
+    ``ColExpr`` combined with one, and combined with operators; it records what to
+    compute and reads nothing. The type parameter is the dtype kind (``cytoplex.dtypes``): ``.str`` exists only on ``String``
     (and ``Unknown``) expressions, ``&``, ``|`` and ``~`` only on ``Boolean`` ones,
     arithmetic only on ``Numeric`` ones. Combining it with a ``FeatureExpr`` raises
     ``AxisError`` (``CP-E202``, R5).
@@ -5446,12 +5478,18 @@ class CellExpr(Generic[_D_co]):
         """
 
     def __class_getitem__(cls, item: object) -> object:
-        """Subscripting the class, as in ``CellExpr[Numeric]``, gives a
+        """Subscripting the class, as in ``ColExpr[Boolean]``, gives a
         ``types.GenericAlias`` for annotations evaluated at run time.
         """
 
     def __eq__(  # type: ignore[override]
-        self, other: CellExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+        self,
+        other: CellExpr[ExprDtype]
+        | ColExpr[ExprDtype]
+        | builtins.bool
+        | float
+        | builtins.str,
+        /,
     ) -> CellExpr[Boolean]:
         """Compare with ``==``: a boolean expression.
 
@@ -5460,7 +5498,13 @@ class CellExpr(Generic[_D_co]):
         """
 
     def __ne__(  # type: ignore[override]
-        self, other: CellExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+        self,
+        other: CellExpr[ExprDtype]
+        | ColExpr[ExprDtype]
+        | builtins.bool
+        | float
+        | builtins.str,
+        /,
     ) -> CellExpr[Boolean]:
         """Compare with ``!=``: a boolean expression.
 
@@ -5470,46 +5514,46 @@ class CellExpr(Generic[_D_co]):
 
     @overload
     def __lt__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Boolean]:
         """Compare with ``<``: a boolean expression; both sides of one kind."""
 
     @overload
     def __lt__(
-        self: _CellExprString, other: _CellExprString | builtins.str, /
+        self: _CellExprString, other: _CellExprString | _ColExprString | builtins.str, /
     ) -> CellExpr[Boolean]: ...
     @overload
     def __le__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Boolean]:
         """Compare with ``<=``: a boolean expression; both sides of one kind."""
 
     @overload
     def __le__(
-        self: _CellExprString, other: _CellExprString | builtins.str, /
+        self: _CellExprString, other: _CellExprString | _ColExprString | builtins.str, /
     ) -> CellExpr[Boolean]: ...
     @overload
     def __gt__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Boolean]:
         """Compare with ``>``: a boolean expression; both sides of one kind."""
 
     @overload
     def __gt__(
-        self: _CellExprString, other: _CellExprString | builtins.str, /
+        self: _CellExprString, other: _CellExprString | _ColExprString | builtins.str, /
     ) -> CellExpr[Boolean]: ...
     @overload
     def __ge__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Boolean]:
         """Compare with ``>=``: a boolean expression; both sides of one kind."""
 
     @overload
     def __ge__(
-        self: _CellExprString, other: _CellExprString | builtins.str, /
+        self: _CellExprString, other: _CellExprString | _ColExprString | builtins.str, /
     ) -> CellExpr[Boolean]: ...
     def __add__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Numeric]:
         """``self + other``."""
 
@@ -5517,7 +5561,7 @@ class CellExpr(Generic[_D_co]):
         """``other + self``."""
 
     def __sub__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Numeric]:
         """``self - other``."""
 
@@ -5525,7 +5569,7 @@ class CellExpr(Generic[_D_co]):
         """``other - self``."""
 
     def __mul__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Numeric]:
         """``self * other``."""
 
@@ -5533,7 +5577,7 @@ class CellExpr(Generic[_D_co]):
         """``other * self``."""
 
     def __truediv__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Numeric]:
         """``self / other`` (true division)."""
 
@@ -5541,7 +5585,9 @@ class CellExpr(Generic[_D_co]):
         """``other / self`` (true division)."""
 
     def __and__(
-        self: _CellExprBoolean, other: _CellExprBoolean | builtins.bool, /
+        self: _CellExprBoolean,
+        other: _CellExprBoolean | _ColExprBoolean | builtins.bool,
+        /,
     ) -> CellExpr[Boolean]:
         """``self & other`` (logical and)."""
 
@@ -5549,7 +5595,9 @@ class CellExpr(Generic[_D_co]):
         """``other & self`` (logical and)."""
 
     def __or__(
-        self: _CellExprBoolean, other: _CellExprBoolean | builtins.bool, /
+        self: _CellExprBoolean,
+        other: _CellExprBoolean | _ColExprBoolean | builtins.bool,
+        /,
     ) -> CellExpr[Boolean]:
         """``self | other`` (logical or)."""
 
@@ -5732,8 +5780,8 @@ _CellExprString: TypeAlias = CellExpr[String] | CellExpr[Unknown]
 class FeatureExpr(Generic[_D_co]):
     """An expression with one value per feature.
 
-    Built with ``feature_column``, ``cell_profile`` or ``feature_embedding`` and
-    combined with operators; it records what to compute and reads nothing. The type
+    Built with ``feature_column``, ``feature_embedding`` or a ``cytoplex.qc`` metric, or
+    from a ``ColExpr`` combined with one, and combined with operators; it records what to compute and reads nothing. The type
     parameter is the dtype kind (``cytoplex.dtypes``): ``.str`` exists only on
     ``String`` (and ``Unknown``) expressions, ``&``, ``|`` and ``~`` only on ``Boolean``
     ones, arithmetic only on ``Numeric`` ones. Combining it with a ``CellExpr`` raises
@@ -5760,12 +5808,18 @@ class FeatureExpr(Generic[_D_co]):
         """
 
     def __class_getitem__(cls, item: object) -> object:
-        """Subscripting the class, as in ``CellExpr[Numeric]``, gives a
+        """Subscripting the class, as in ``ColExpr[Boolean]``, gives a
         ``types.GenericAlias`` for annotations evaluated at run time.
         """
 
     def __eq__(  # type: ignore[override]
-        self, other: FeatureExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+        self,
+        other: FeatureExpr[ExprDtype]
+        | ColExpr[ExprDtype]
+        | builtins.bool
+        | float
+        | builtins.str,
+        /,
     ) -> FeatureExpr[Boolean]:
         """Compare with ``==``: a boolean expression.
 
@@ -5774,7 +5828,13 @@ class FeatureExpr(Generic[_D_co]):
         """
 
     def __ne__(  # type: ignore[override]
-        self, other: FeatureExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+        self,
+        other: FeatureExpr[ExprDtype]
+        | ColExpr[ExprDtype]
+        | builtins.bool
+        | float
+        | builtins.str,
+        /,
     ) -> FeatureExpr[Boolean]:
         """Compare with ``!=``: a boolean expression.
 
@@ -5784,46 +5844,64 @@ class FeatureExpr(Generic[_D_co]):
 
     @overload
     def __lt__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Boolean]:
         """Compare with ``<``: a boolean expression; both sides of one kind."""
 
     @overload
     def __lt__(
-        self: _FeatureExprString, other: _FeatureExprString | builtins.str, /
+        self: _FeatureExprString,
+        other: _FeatureExprString | _ColExprString | builtins.str,
+        /,
     ) -> FeatureExpr[Boolean]: ...
     @overload
     def __le__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Boolean]:
         """Compare with ``<=``: a boolean expression; both sides of one kind."""
 
     @overload
     def __le__(
-        self: _FeatureExprString, other: _FeatureExprString | builtins.str, /
+        self: _FeatureExprString,
+        other: _FeatureExprString | _ColExprString | builtins.str,
+        /,
     ) -> FeatureExpr[Boolean]: ...
     @overload
     def __gt__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Boolean]:
         """Compare with ``>``: a boolean expression; both sides of one kind."""
 
     @overload
     def __gt__(
-        self: _FeatureExprString, other: _FeatureExprString | builtins.str, /
+        self: _FeatureExprString,
+        other: _FeatureExprString | _ColExprString | builtins.str,
+        /,
     ) -> FeatureExpr[Boolean]: ...
     @overload
     def __ge__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Boolean]:
         """Compare with ``>=``: a boolean expression; both sides of one kind."""
 
     @overload
     def __ge__(
-        self: _FeatureExprString, other: _FeatureExprString | builtins.str, /
+        self: _FeatureExprString,
+        other: _FeatureExprString | _ColExprString | builtins.str,
+        /,
     ) -> FeatureExpr[Boolean]: ...
     def __add__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Numeric]:
         """``self + other``."""
 
@@ -5831,7 +5909,9 @@ class FeatureExpr(Generic[_D_co]):
         """``other + self``."""
 
     def __sub__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Numeric]:
         """``self - other``."""
 
@@ -5839,7 +5919,9 @@ class FeatureExpr(Generic[_D_co]):
         """``other - self``."""
 
     def __mul__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Numeric]:
         """``self * other``."""
 
@@ -5847,7 +5929,9 @@ class FeatureExpr(Generic[_D_co]):
         """``other * self``."""
 
     def __truediv__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Numeric]:
         """``self / other`` (true division)."""
 
@@ -5857,7 +5941,9 @@ class FeatureExpr(Generic[_D_co]):
         """``other / self`` (true division)."""
 
     def __and__(
-        self: _FeatureExprBoolean, other: _FeatureExprBoolean | builtins.bool, /
+        self: _FeatureExprBoolean,
+        other: _FeatureExprBoolean | _ColExprBoolean | builtins.bool,
+        /,
     ) -> FeatureExpr[Boolean]:
         """``self & other`` (logical and)."""
 
@@ -5867,7 +5953,9 @@ class FeatureExpr(Generic[_D_co]):
         """``other & self`` (logical and)."""
 
     def __or__(
-        self: _FeatureExprBoolean, other: _FeatureExprBoolean | builtins.bool, /
+        self: _FeatureExprBoolean,
+        other: _FeatureExprBoolean | _ColExprBoolean | builtins.bool,
+        /,
     ) -> FeatureExpr[Boolean]:
         """``self | other`` (logical or)."""
 
@@ -6047,3 +6135,439 @@ class FeatureStringNamespace:
 _FeatureExprBoolean: TypeAlias = FeatureExpr[Boolean] | FeatureExpr[Unknown]
 _FeatureExprNumeric: TypeAlias = FeatureExpr[Numeric] | FeatureExpr[Unknown]
 _FeatureExprString: TypeAlias = FeatureExpr[String] | FeatureExpr[Unknown]
+
+@final
+class ColExpr(Generic[_D_co]):
+    """An expression of ``col(...)`` names, whose axis is not known yet.
+
+    Built with ``col`` and combined with operators; it records what to compute and reads
+    nothing. The method it is given to fixes whether it has one value per cell or per
+    feature: ``with_cells`` reads it on the cells, ``with_features`` on the features, and
+    ``filter`` on the axis its names are found on, or on ``axis=``. Combined with a
+    ``CellExpr`` or a ``FeatureExpr`` it becomes one. The type parameter is the dtype
+    kind (``cytoplex.dtypes``), as in ``CellExpr``.
+
+    Examples
+    --------
+    >>> col("n_features") > 200
+    col('n_features') > 200
+    >>> type(col("n_features") > cell_column("n_counts")).__name__
+    'CellExpr'
+    """
+
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+
+    @property
+    def dtype(self) -> type[_D_co]:
+        """The dtype kind: a class from ``cytoplex.dtypes``.
+
+        Examples
+        --------
+         >>> col("total_counts").dtype
+         <class 'cytoplex.dtypes.Unknown'>
+         >>> (col("total_counts") > 0).dtype
+         <class 'cytoplex.dtypes.Boolean'>
+        """
+
+    def __class_getitem__(cls, item: object) -> object:
+        """Subscripting the class, as in ``ColExpr[Boolean]``, gives a
+        ``types.GenericAlias`` for annotations evaluated at run time.
+        """
+
+    @overload
+    def __eq__(  # type: ignore[override]
+        self, other: ColExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+    ) -> ColExpr[Boolean]:
+        """Compare with ``==``: a boolean expression.
+
+        Both sides must be of one kind (``CP-E205`` otherwise); type checkers cannot
+        check that for ``==`` and ``!=``, they fall back to ``object.__eq__``.
+        """
+    @overload
+    def __eq__(self, other: CellExpr[ExprDtype], /) -> CellExpr[Boolean]: ...
+    @overload
+    def __eq__(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, other: FeatureExpr[ExprDtype], /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __ne__(  # type: ignore[override]
+        self, other: ColExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+    ) -> ColExpr[Boolean]:
+        """Compare with ``!=``: a boolean expression.
+
+        Both sides must be of one kind (``CP-E205`` otherwise); type checkers cannot
+        check that for ``==`` and ``!=``, they fall back to ``object.__eq__``.
+        """
+    @overload
+    def __ne__(self, other: CellExpr[ExprDtype], /) -> CellExpr[Boolean]: ...
+    @overload
+    def __ne__(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, other: FeatureExpr[ExprDtype], /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __lt__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Boolean]:
+        """Compare with ``<``: a boolean expression; both sides of one kind."""
+    @overload
+    def __lt__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __lt__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __lt__(
+        self: _ColExprString, other: _ColExprString | builtins.str, /
+    ) -> ColExpr[Boolean]: ...
+    @overload
+    def __lt__(
+        self: _ColExprString, other: _CellExprString, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __lt__(
+        self: _ColExprString, other: _FeatureExprString, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __le__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Boolean]:
+        """Compare with ``<=``: a boolean expression; both sides of one kind."""
+    @overload
+    def __le__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __le__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __le__(
+        self: _ColExprString, other: _ColExprString | builtins.str, /
+    ) -> ColExpr[Boolean]: ...
+    @overload
+    def __le__(
+        self: _ColExprString, other: _CellExprString, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __le__(
+        self: _ColExprString, other: _FeatureExprString, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __gt__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Boolean]:
+        """Compare with ``>``: a boolean expression; both sides of one kind."""
+    @overload
+    def __gt__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __gt__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __gt__(
+        self: _ColExprString, other: _ColExprString | builtins.str, /
+    ) -> ColExpr[Boolean]: ...
+    @overload
+    def __gt__(
+        self: _ColExprString, other: _CellExprString, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __gt__(
+        self: _ColExprString, other: _FeatureExprString, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __ge__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Boolean]:
+        """Compare with ``>=``: a boolean expression; both sides of one kind."""
+    @overload
+    def __ge__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __ge__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __ge__(
+        self: _ColExprString, other: _ColExprString | builtins.str, /
+    ) -> ColExpr[Boolean]: ...
+    @overload
+    def __ge__(
+        self: _ColExprString, other: _CellExprString, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __ge__(
+        self: _ColExprString, other: _FeatureExprString, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __add__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Numeric]:
+        """``self + other``."""
+    @overload
+    def __add__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Numeric]: ...
+    @overload
+    def __add__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Numeric]: ...
+    def __radd__(self: _ColExprNumeric, other: float, /) -> ColExpr[Numeric]:
+        """``other + self``."""
+
+    @overload
+    def __sub__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Numeric]:
+        """``self - other``."""
+    @overload
+    def __sub__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Numeric]: ...
+    @overload
+    def __sub__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Numeric]: ...
+    def __rsub__(self: _ColExprNumeric, other: float, /) -> ColExpr[Numeric]:
+        """``other - self``."""
+
+    @overload
+    def __mul__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Numeric]:
+        """``self * other``."""
+    @overload
+    def __mul__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Numeric]: ...
+    @overload
+    def __mul__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Numeric]: ...
+    def __rmul__(self: _ColExprNumeric, other: float, /) -> ColExpr[Numeric]:
+        """``other * self``."""
+
+    @overload
+    def __truediv__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Numeric]:
+        """``self / other`` (true division)."""
+    @overload
+    def __truediv__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Numeric]: ...
+    @overload
+    def __truediv__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Numeric]: ...
+    def __rtruediv__(self: _ColExprNumeric, other: float, /) -> ColExpr[Numeric]:
+        """``other / self`` (true division)."""
+
+    @overload
+    def __and__(
+        self: _ColExprBoolean, other: _ColExprBoolean | builtins.bool, /
+    ) -> ColExpr[Boolean]:
+        """``self & other`` (logical and)."""
+    @overload
+    def __and__(
+        self: _ColExprBoolean, other: _CellExprBoolean, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __and__(
+        self: _ColExprBoolean, other: _FeatureExprBoolean, /
+    ) -> FeatureExpr[Boolean]: ...
+    def __rand__(self: _ColExprBoolean, other: builtins.bool, /) -> ColExpr[Boolean]:
+        """``other & self`` (logical and)."""
+
+    @overload
+    def __or__(
+        self: _ColExprBoolean, other: _ColExprBoolean | builtins.bool, /
+    ) -> ColExpr[Boolean]:
+        """``self | other`` (logical or)."""
+    @overload
+    def __or__(
+        self: _ColExprBoolean, other: _CellExprBoolean, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __or__(
+        self: _ColExprBoolean, other: _FeatureExprBoolean, /
+    ) -> FeatureExpr[Boolean]: ...
+    def __ror__(self: _ColExprBoolean, other: builtins.bool, /) -> ColExpr[Boolean]:
+        """``other | self`` (logical or)."""
+
+    def __invert__(self: _ColExprBoolean) -> ColExpr[Boolean]:
+        """``~self`` (logical not)."""
+
+    def is_null(self) -> ColExpr[Boolean]:
+        """Whether each value is missing (null): a boolean expression.
+
+        Missing metadata is null (R9): a categorical code ``-1``, a masked
+        nullable entry or a float ``NaN`` of an imported ``.h5ad``. A ``NaN``
+        that cytoplex itself writes stays a value, not null. Matrix values and embeddings are never null (an absent
+        sparse value is 0), so on them the result is always ``False``. Comparing
+        with ``None`` (``x == None``) raises ``CP-E212``; use this instead.
+
+        Returns
+        -------
+        The same expression class, of dtype ``Boolean``, never null itself.
+        Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E207``: the expression would be too deep.
+
+        Examples
+        --------
+         >>> col("label").is_null()
+         col('label').is_null()
+        """
+
+    def is_not_null(self) -> ColExpr[Boolean]:
+        """Whether each value is present (not null): a boolean expression.
+
+        The negation of ``is_null()``; see there for what is null (R9).
+
+        Returns
+        -------
+        The same expression class, of dtype ``Boolean``, never null itself.
+        Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E207``: the expression would be too deep.
+
+        Examples
+        --------
+         >>> col("label").is_not_null()
+         col('label').is_not_null()
+        """
+
+    def log1p(self: _ColExprNumeric) -> ColExpr[Numeric]:
+        """The natural logarithm of one plus each value: a float expression.
+
+        ``numpy.log1p``: ``-1`` gives ``-inf``, a value below ``-1`` gives
+        ``NaN``, a missing value stays missing. scanpy's ``log1p_`` QC columns
+        are ``qc.total_counts().log1p()`` and the like. A ``Float32`` input
+        gives ``Float32``, every other number ``Float64``.
+
+        Returns
+        -------
+        The same expression class, numeric. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: the expression is not numeric. ``CP-E207``: the
+            expression would be too deep.
+
+        Examples
+        --------
+         >>> col("total_counts").log1p()
+         col('total_counts').log1p()
+        """
+
+    def recompute(self) -> ColExpr[_D_co]:
+        """This column, computed again from its lineage instead of read as stored.
+
+        A derived column the store computed (one whose ``schema.json`` entry
+        records ``lineage``, such as ``n_features``) goes stale once a step such as
+        a feature ``filter`` changes its inputs: reading it then raises ``CP-E301``.
+        A recomputed read is valid there. Nothing is computed now: the executor
+        (task 5.x) computes it when the plan runs.
+
+        Returns
+        -------
+        The same expression class and dtype. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E213``: the expression is not a plain column read.
+
+        Examples
+        --------
+        >>> cell_column("n_features").recompute()
+        cell_column('n_features').recompute()
+        """
+
+    def __bool__(self) -> NoReturn:
+        """Always raises ``ExpressionError`` (``CP-E206``): use ``&``, ``|``, ``~``."""
+
+    @property
+    def str(self: _ColExprString) -> ColStringNamespace:
+        """String functions; only on ``String`` (or ``Unknown``) expressions.
+
+        Examples
+        --------
+         >>> col("label").str.starts_with("MT-")
+         col('label').str.starts_with('MT-')
+        """
+
+@final
+class ColStringNamespace:
+    """String functions of a ``ColExpr`` (``ColExpr.str``).
+
+    Examples
+    --------
+    >>> col("symbol").str.starts_with("MT-")
+    col('symbol').str.starts_with('MT-')
+    """
+
+    def starts_with(self, prefix: builtins.str) -> ColExpr[Boolean]:
+        """Whether each value starts with ``prefix``.
+
+        Parameters
+        ----------
+        prefix : str
+            The prefix, compared byte for byte (case-sensitive).
+
+        Returns
+        -------
+         ColExpr[Boolean]
+            A new expression. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: the expression is not a string expression.
+
+        Examples
+        --------
+         >>> col("symbol").str.starts_with("MT-")
+         col('symbol').str.starts_with('MT-')
+        """
+
+    def ends_with(self, suffix: builtins.str) -> ColExpr[Boolean]:
+        """Whether each value ends with ``suffix``.
+
+        Parameters
+        ----------
+        suffix : str
+            The suffix, compared byte for byte (case-sensitive).
+
+        Returns
+        -------
+         ColExpr[Boolean]
+            A new expression. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: the expression is not a string expression.
+
+        Examples
+        --------
+         >>> col("name").str.ends_with("-1")
+         col('name').str.ends_with('-1')
+        """
+
+_ColExprBoolean: TypeAlias = ColExpr[Boolean] | ColExpr[Unknown]
+_ColExprNumeric: TypeAlias = ColExpr[Numeric] | ColExpr[Unknown]
+_ColExprString: TypeAlias = ColExpr[String] | ColExpr[Unknown]

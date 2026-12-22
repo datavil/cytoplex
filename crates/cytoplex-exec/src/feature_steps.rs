@@ -219,7 +219,7 @@ impl FeatureStepKind {
         let prepared = self.prepared();
         let mut profiles = Vec::new();
         for leaf in prepared.iter().flat_map(|prepared| &prepared.leaves) {
-            if let Source::Profile {
+            if let Source::CellValues {
                 layer: Some(layer),
                 cell_id,
             } = leaf
@@ -273,7 +273,7 @@ impl FeatureStepKind {
                 .leaves
                 .iter()
                 .map(|leaf| match leaf {
-                    Source::Profile {
+                    Source::CellValues {
                         layer: Some(layer),
                         cell_id,
                     } => profiles

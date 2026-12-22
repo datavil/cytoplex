@@ -105,7 +105,7 @@ def test_compare_to_upstream(
         .normalize_total(1e4)
         .log1p()
         .highly_variable_genes(flavor=flavor, n_top_genes=n_top_genes)
-        .genes.to_polars()
+        .features.to_polars()
     )
     assert stored.columns[1:] == [
         "means",
@@ -144,7 +144,7 @@ def test_compare_to_seurat_v3(tmp_path: Path) -> None:
         .filter(qc.features_detected() >= 200)
         .filter(qc.cells_detected() >= 3)
         .highly_variable_genes(flavor="seurat_v3", n_top_genes=1000)
-        .genes.to_polars()
+        .features.to_polars()
     )
     assert features.height == stored.height == 13714
     for name, theirs in (
@@ -438,7 +438,7 @@ def _assert_reads_as_scanpy(source: Path, store: Path, compressed: bool) -> Atla
     cytoplex.convert(source, store)
     atlas = cytoplex.scan(store)
     expected: Any = sc.read_10x_mtx(source, var_names="gene_ids", compressed=compressed)
-    features = atlas.genes.to_polars()
+    features = atlas.features.to_polars()
     assert features["feature_id"].to_list() == expected.var_names.tolist()
     assert features["symbol"].to_list() == expected.var["gene_symbols"].tolist()
     assert features["feature_type"].to_list() == expected.var["feature_types"].tolist()
@@ -455,7 +455,7 @@ def test_read_10x_mtx_int(tmp_path: Path) -> None:
     features = [("007405", "1"), ("574404", "2"), ("100862323", "3e5")]
     source = _tenx_folder(tmp_path / "in", features, gzipped=False)
     atlas = _assert_reads_as_scanpy(source, tmp_path / "a.cpx", compressed=False)
-    table = atlas.genes.to_polars()
+    table = atlas.features.to_polars()
     assert table.select("feature_id", "symbol").rows() == features
     assert table["feature_id"].dtype == pl.String
 
@@ -466,7 +466,7 @@ def test_read_10x_mtx_gene_symbol_nan(tmp_path: Path) -> None:
     features = [("FBgn0036414", "nan"), ("FBgn0000001", "mt:ND1"), ("FBgn2", "NA")]
     source = _tenx_folder(tmp_path / "in", features, gzipped=False)
     atlas = _assert_reads_as_scanpy(source, tmp_path / "a.cpx", compressed=False)
-    symbols = atlas.genes.to_polars()["symbol"]
+    symbols = atlas.features.to_polars()["symbol"]
     assert symbols.null_count() == 0
     assert symbols.to_list() == ["nan", "mt:ND1", "NA"]
 
@@ -537,7 +537,7 @@ def test_10x_probe_barcode_read(tmp_path: Path) -> None:
     source = _probe_h5(tmp_path / "raw_probe_bc_matrix.h5")
     cytoplex.convert(source, tmp_path / "probes.cpx")
     atlas = cytoplex.scan(tmp_path / "probes.cpx")
-    features = atlas.genes.to_polars()
+    features = atlas.features.to_polars()
     expected: Any = sc.read_10x_h5(source)
     columns = {
         "feature_id": "probe_ids",

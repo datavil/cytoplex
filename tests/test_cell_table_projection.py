@@ -31,8 +31,8 @@ from cytoplex import (
     _cytoplex,
     cell_column,
     cell_embedding,
+    col,
     feature_column,
-    gene_expression,
     qc,
 )
 from cytoplex.errors import CytoplexError
@@ -103,7 +103,7 @@ READS: dict[str, Callable[[_cytoplex.Atlas], pl.DataFrame]] = {
     # Steps reading different columns: each gets its own, read once.
     "filters": lambda atlas: (
         atlas.filter(cell_column("group") == "a")
-        .filter((cell_column("score") > -1.0) & (gene_expression("g1") >= 0.0))
+        .filter((cell_column("score") > -1.0) & (col("g1") >= 0.0))
         .select("meta:group", "meta:score")
     ),
     # A computed column, one replacing a stored column, and a step on both.
@@ -128,7 +128,7 @@ READS: dict[str, Callable[[_cytoplex.Atlas], pl.DataFrame]] = {
     # Outputs without a cell column, through a temporary store (issue 49).
     "features": lambda atlas: atlas.with_features(
         m=qc.feature_mean_counts(layer="counts")
-    ).genes.to_polars(),
+    ).features.to_polars(),
     "layer": lambda atlas: pl.DataFrame(
         atlas.filter(cell_column("group") == "a")
         .select_features(["g0", "g3"])
@@ -202,7 +202,7 @@ def test_lazy_table_is_the_whole_table(
     atlases: tuple[_cytoplex.Atlas, _cytoplex.Atlas],
 ) -> None:
     intact, broken = atlases
-    for table in (intact.cells, intact.genes):
+    for table in (intact.cells, intact.features):
         frame = table.to_polars()
         # The dtypes, with the categories of an Enum column, need no rows.
         assert table.lazy().collect_schema() == frame.schema
@@ -220,10 +220,10 @@ def test_lazy_features_read_the_columns_of_the_query(tmp_path: Path) -> None:
     _write_store(store, ["a", "b"], [1.0, 2.0])
     shutil.copytree(store, broken)
     _break_columns(broken / "features.parquet", ("note",))
-    lazy = cytoplex.scan(broken).genes.lazy()
+    lazy = cytoplex.scan(broken).features.lazy()
     assert_frame_equal(
         lazy.select("feature_id").collect(),
-        cytoplex.scan(store).genes.to_polars().select("feature_id"),
+        cytoplex.scan(store).features.to_polars().select("feature_id"),
     )
 
 

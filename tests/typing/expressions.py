@@ -10,8 +10,8 @@ off here, so each ignore names only the error under test.
 # pyright: reportUnnecessaryTypeIgnoreComment=error
 # pyright: reportUnknownVariableType=false, reportUnknownMemberType=false
 
-from cytoplex import cell_column, feature_column, gene_expression
-from cytoplex._cytoplex import Atlas, CellExpr, FeatureExpr
+from cytoplex import cell_column, col, feature_column
+from cytoplex._cytoplex import Atlas, CellExpr, ColExpr, FeatureExpr
 from cytoplex.dtypes import Boolean, ExprDtype, Numeric, String, Unknown
 from cytoplex.qc import (
     cells_detected,
@@ -102,13 +102,23 @@ def lineage(
     _ = atlas.filter(feature_column("n_cells") + 1)  # pyright: ignore[reportCallIssue, reportArgumentType]
 
 
-def gene_symbols(atlas: Atlas) -> None:
-    """``by`` takes ``'id'`` or ``'symbol'`` only; a symbol read is numeric and resolves
-    to the same axis and kind (task 3.9)."""
-    by_symbol: CellExpr[Numeric] = gene_expression("CD3E", layer="log1p", by="symbol")
-    resolved: CellExpr[Numeric] = atlas.resolve(gene_expression("CD3E", by="id"))
-    _ = (by_symbol, resolved)
-    _ = gene_expression("CD3E", by="name")  # pyright: ignore[reportArgumentType]
+def names(atlas: Atlas, flag: CellExpr[Boolean], text: FeatureExpr[String]) -> None:
+    """``col`` has no axis of its own: it is accepted on both, and takes the axis of the
+    expression it is combined with (issue 74); ``by`` takes ``'symbol'`` only."""
+    name: ColExpr[Unknown] = col("CD3E", layer="log1p", by="symbol")
+    high: ColExpr[Boolean] = name > 1.5
+    cells: CellExpr[Boolean] = high & flag
+    cells_too: CellExpr[Boolean] = flag & high
+    features: FeatureExpr[Boolean] = name == text
+    resolved: CellExpr[Unknown] = atlas.resolve(name, axis="cells")
+    either: CellExpr[Unknown] | FeatureExpr[Unknown] = atlas.resolve(name)
+    kept: Atlas = atlas.filter(high).filter(high, axis="features").filter(flag, axis=0)
+    added: Atlas = kept.with_cells(high=high).with_features(high=high)
+    _ = (cells, cells_too, features, resolved, either, added)
+    _ = col("CD3E", by="name")  # pyright: ignore[reportArgumentType]
+    _ = (high & flag) & (text < "Z")  # pyright: ignore[reportOperatorIssue]
+    _ = atlas.filter(flag, axis="features")  # pyright: ignore[reportCallIssue, reportArgumentType]
+    _ = atlas.filter(high, axis="genes")  # pyright: ignore[reportCallIssue, reportArgumentType]
 
 
 def qc_metrics(atlas: Atlas) -> None:

@@ -5,8 +5,8 @@
 //! predicate's axis: its output schema keeps every member and column, the axis length
 //! becomes an upper bound, and every `nnz` over that axis a bound. Downstream, stored
 //! derived columns of the other table are stale (`CP-E301`). Per-cell, except a feature
-//! predicate that reads more than feature metadata (`cell_profile` needs one cell's
-//! values before it keeps any feature; a feature embedding is counted the same way, to be
+//! predicate that reads more than feature metadata (one cell's
+//! values are needed before it keeps any feature; a feature embedding is counted the same way, to be
 //! safe), which is cross-cell.
 //! Does not: evaluate the predicate (the executor, 5.x) or know which rows it keeps,
 //! so it adds nothing to `Plan::removed_features` (task 3.7); a feature removed this way

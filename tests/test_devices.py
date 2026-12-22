@@ -273,7 +273,7 @@ def _alternating(store: Path, device: str) -> _cytoplex.Atlas:
         cytoplex.scan(store)
         .normalize_total(1e4, layer="counts", into="norm")
         .log1p(layer="norm", into="logn")
-        .filter(cytoplex.gene_expression("ENSG01", layer="logn") >= 0)
+        .filter(cytoplex.col("ENSG01", layer="logn") >= 0)
         .normalize_total(1e4, layer="logn", into="renorm")
         .on(device=device)  # pyright: ignore[reportArgumentType]
     )

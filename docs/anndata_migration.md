@@ -17,7 +17,7 @@ is read, with close matches (`CP-E210`).
 ```python
 import cytoplex as cp
 import scanpy as sc
-from cytoplex import cell_column, feature_column, gene_expression, qc
+from cytoplex import col, cell_column, feature_column, qc
 
 adata = sc.read_h5ad("pbmc3k.h5ad")
 sc.pp.calculate_qc_metrics(adata, percent_top=None, log1p=False, inplace=True)
@@ -50,7 +50,7 @@ column.
 | `adata[:, "ENSG00000105374"].X.toarray().ravel()` | `atlas.pull("ENSG00000105374")` | `pl.Series` |
 | `sc.get.obs_df(adata, keys=["ENSG00000105374"])` | `atlas.pull_features(["ENSG00000105374"])` | `pl.DataFrame`, `cell_id` first |
 | `sc.get.obs_df(adata, keys=["CD3E", "MS4A1"], gene_symbols="symbol")` | `atlas.pull_features(["CD3E", "MS4A1"], by="symbol")` | `pl.DataFrame`, `cell_id` first |
-| `sc.get.obs_df(adata, keys=["CD3E"], gene_symbols="symbol")["CD3E"]` | `atlas.pull(gene_expression("CD3E", by="symbol"))` | `pl.Series` |
+| `sc.get.obs_df(adata, keys=["CD3E"], gene_symbols="symbol")["CD3E"]` | `atlas.pull(col("CD3E", by="symbol"))` | `pl.Series` |
 | `adata[adata.obs["total_counts"] > 5000].obs_names` | `atlas.filter(cell_column("total_counts") > 5000).cell_ids()` | `pl.Series` |
 | `adata[:, adata.var["symbol"].str.startswith("MT-")].n_vars` | `atlas.filter(feature_column("symbol").str.starts_with("MT-")).count_features()` | `int` |
 
@@ -60,15 +60,14 @@ column.
   always a `pl.DataFrame` with `cell_id` first, even for one feature (R3). Rows are in
   `cell_ids()` order, as `adata.obs_names`.
 - **Symbols.** A feature is keyed by its ID. Read one by symbol with `pull_features(...,
-  by="symbol")` or `gene_expression(symbol, by="symbol")`: the symbol is resolved to
-  its feature ID when the call is made, and a symbol carried by several features raises
-  `CP-E204` with their IDs (scanpy's `obs_df` raises too). A bare short name such as
-  `pull("CD3E")` matches cell columns and feature IDs only (docs/col_names.md); its
-  error suggests `CD3E (gene symbol)`.
+  by="symbol")` or `col(symbol, by="symbol")`: the symbol is resolved to its feature ID
+  when the call is made, and a symbol carried by several features raises `CP-E204` with
+  their IDs (scanpy's `obs_df` raises too). A bare short name such as `pull("CD3E")`
+  matches cell columns and feature IDs first, then a unique symbol (docs/col_names.md).
 - **Dtypes.** Values keep the layer's dtype (`Float32` here; a store converted from 10x
   keeps `UInt32` counts), and QC columns are `Float64` (`total_counts`) and `UInt32`
   (`n_genes_by_counts`); scanpy writes `float32` and `int32` for these.
 - **No equivalent.** `adata.uns` is not stored (format.md section 12, a v0 gap).
   `atlas.metadata()` returns the store's `provenance.json` instead (how the store was
-  made). `atlas.features()` lists every full feature name the plan resolves, with no
+  made). `atlas.names()` lists every full name the plan resolves for a cell, with no
   AnnData counterpart.

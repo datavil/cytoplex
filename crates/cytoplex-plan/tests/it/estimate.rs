@@ -541,7 +541,7 @@ fn a_column_computed_in_the_stream_needs_a_final_pass() {
     let plan = scan()
         .with_cells([(
             "cd3".to_owned(),
-            CellExpr::expression(Some("counts".to_owned()), "G1"),
+            CellExpr::feature_values(Some("counts".to_owned()), "G1"),
         )])
         .unwrap();
     let estimate = estimate(&[Output::members(&plan, [Member::CellColumn("cd3".into())]).unwrap()]);
@@ -954,7 +954,7 @@ fn steps_read_the_tables_they_need() {
     let feature_values = scan()
         .with_cells([(
             "g1".to_owned(),
-            CellExpr::expression(Some("counts".to_owned()), "G1"),
+            CellExpr::feature_values(Some("counts".to_owned()), "G1"),
         )])
         .unwrap();
     assert_eq!(

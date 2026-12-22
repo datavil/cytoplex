@@ -72,7 +72,7 @@ fn n_features_read_after_filter_features_is_ky_e301() {
     let larger = CellExpr::binary(n_features(), BinaryOp::Gt, Literal::Int(200)).unwrap();
     assert_eq!(filtered.resolve(&larger).unwrap_err().code(), "CP-E301");
     for name in ["n_features", "meta:n_features"] {
-        let feature = CellExpr::feature(name).unwrap();
+        let feature = CellExpr::col(name).unwrap();
         assert_eq!(filtered.resolve(&feature).unwrap_err().code(), "CP-E301");
     }
     // Also further downstream, past other nodes.
@@ -155,7 +155,7 @@ fn recompute_needs_lineage_and_a_plain_column() {
         "CP-E213: '.recompute()' needs a plain column read such as \
          cell_column('n_features').recompute(), got cell_column('n_features') + 1"
     );
-    let profile = FeatureExpr::profile(None, "AAAC-1")
+    let profile = FeatureExpr::cell_values(None, "AAAC-1")
         .recompute()
         .unwrap_err();
     assert_eq!(profile.code(), "CP-E213");

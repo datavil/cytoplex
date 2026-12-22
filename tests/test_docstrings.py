@@ -62,8 +62,7 @@ def test_every_exported_function_is_covered() -> None:
     # (cytoplex.qc, 6.1) at least: guards the filter above.
     assert {
         "cell_column",
-        "feature",
-        "gene_expression",
+        "col",
         "scan",
         "convert",
         "total_counts",

@@ -648,11 +648,11 @@ pub fn count(
     })
 }
 
-/// The feature names `plan` resolves, as a frame (`feature`, `kind`, `symbol`): every
+/// The names `plan` resolves for a cell, as a frame (`name`, `kind`, `symbol`): every
 /// cell column (`meta:<column>`), every feature of every layer that may remain
 /// (`<layer>:<feature_id>`, with its symbol), and every component of every cell embedding
 /// (`<embedding>:<component>`). Metadata only.
-pub fn features(plan: &Plan) -> Result<DataFrame, polars::prelude::PolarsError> {
+pub fn names(plan: &Plan) -> Result<DataFrame, polars::prelude::PolarsError> {
     let schema = plan.schema();
     let mut names: Vec<String> = Vec::new();
     let mut kinds: Vec<&str> = Vec::new();
@@ -701,7 +701,7 @@ pub fn features(plan: &Plan) -> Result<DataFrame, polars::prelude::PolarsError> 
         }
     }
     DataFrame::new_infer_height(vec![
-        Series::new("feature".into(), names).into_column(),
+        Series::new("name".into(), names).into_column(),
         Series::new("kind".into(), kinds).into_column(),
         Series::new("symbol".into(), symbols).into_column(),
     ])

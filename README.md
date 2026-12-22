@@ -38,7 +38,7 @@ chain the steps:
 
 ```python
 import cytoplex as cp
-from cytoplex import cell_col, feature_col, gene_expression, qc
+from cytoplex import col, cell_col, feature_col, qc
 
 plan = (
     cp.scan("pbmc3k.cpx")
@@ -69,7 +69,7 @@ plan.sink_zarr("pbmc3k_hvg.cpx", memory_limit="4GB")  # now it runs
 markers = (
     cp.scan("pbmc3k_hvg.cpx")
     .with_default_layer("log1p")
-    .with_cells(nkg7_positive=gene_expression("NKG7", by="symbol") > 0)
+    .with_cells(nkg7_positive=col("NKG7", by="symbol") > 0)
     .rank_genes_groups("nkg7_positive", method="wilcoxon", n_features=5)
     .collect()
 )

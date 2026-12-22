@@ -103,7 +103,7 @@ fn plan_build_errors() -> Vec<CytoplexError> {
         error(
             layered().filter_cells(
                 &CellExpr::binary(
-                    CellExpr::feature("CD3E").unwrap(),
+                    CellExpr::col("CD3E").unwrap(),
                     BinaryOp::Gt,
                     Literal::Float(1.0),
                 )
@@ -115,12 +115,13 @@ fn plan_build_errors() -> Vec<CytoplexError> {
             layered()
                 .select_features(["G1".to_owned()])
                 .unwrap()
-                .with_cells([("x".to_owned(), CellExpr::expression(None, "CD3E"))]),
+                .with_cells([("x".to_owned(), CellExpr::feature_values(None, "CD3E"))]),
         ),
         // A symbol two features carry.
-        error(
-            layered().with_cells([("x".to_owned(), CellExpr::expression_by_symbol(None, "TBCE"))]),
-        ),
+        error(layered().with_cells([(
+            "x".to_owned(),
+            CellExpr::col_by_symbol(None, "TBCE").unwrap(),
+        )])),
         // A filter predicate that resolves to a number, not a boolean.
         error(scan().filter_cells(&column("score"))),
         // An expression deeper than cytoplex builds.
@@ -128,11 +129,11 @@ fn plan_build_errors() -> Vec<CytoplexError> {
             CellExpr::binary(expr, BinaryOp::Add, Literal::Int(1))
         })),
         // A feature name that cannot name anything.
-        error(CellExpr::feature("log1p:")),
+        error(CellExpr::col("log1p:")),
         // A name the plan does not have.
         error(scan().filter_features(&FeatureExpr::column("highly_variabel"))),
         // A feature read from the default layer of a plan that has none.
-        error(scan().with_cells([("x".to_owned(), CellExpr::expression(None, "G1"))])),
+        error(scan().with_cells([("x".to_owned(), CellExpr::feature_values(None, "G1"))])),
         // `.recompute()` on something other than a column read.
         error(
             CellExpr::binary(column("n_features"), BinaryOp::Add, Literal::Int(1))
@@ -162,7 +163,7 @@ fn plan_build_errors() -> Vec<CytoplexError> {
             scan()
                 .with_cells([(
                     "x".to_owned(),
-                    CellExpr::expression(Some("counts".to_owned()), "G1"),
+                    CellExpr::feature_values(Some("counts".to_owned()), "G1"),
                 )])
                 .and_then(|plan| plan.peek_output()),
         ),
@@ -172,7 +173,7 @@ fn plan_build_errors() -> Vec<CytoplexError> {
 }
 
 /// Codes only the Python layer raises: the Rust types rule the mistake out.
-const PYTHON_ONLY: [(&str, &str); 6] = [
+const PYTHON_ONLY: [(&str, &str); 8] = [
     (
         "CP-E202",
         "CellExpr and FeatureExpr are distinct Rust types; Python: cell_column(...) & feature_column(...)",
@@ -191,11 +192,19 @@ const PYTHON_ONLY: [(&str, &str); 6] = [
     ),
     (
         "CP-E214",
-        "`by` is a Rust function choice; Python: gene_expression(..., by='name')",
+        "`by` is a Rust function choice; Python: col(..., by='name')",
     ),
     (
         "CP-E221",
         "`shape` is a Python property; Python: scan(store).filter(...).shape",
+    ),
+    (
+        "CP-E222",
+        "raised by `Plan::infer_axis`, before a step is built; covered in cytoplex-core's col_axes.rs",
+    ),
+    (
+        "CP-E223",
+        "Rust has one method per axis; Python: scan(store).filter(cell_column(...), axis='features')",
     ),
 ];
 

@@ -171,7 +171,7 @@ def _same_bits(first: _cytoplex.Atlas, second: _cytoplex.Atlas) -> None:
         first.cells.to_polars(), second.cells.to_polars(), check_exact=True
     )
     assert_frame_equal(
-        first.genes.to_polars(), second.genes.to_polars(), check_exact=True
+        first.features.to_polars(), second.features.to_polars(), check_exact=True
     )
     for layer in schema["layers"]:
         name = layer["name"]

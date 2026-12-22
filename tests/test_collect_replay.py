@@ -252,7 +252,7 @@ def test_columns_from_both_sides_are_recomputed(
     assert cells["after_again"].to_list() == cells["after"].to_list()
     features = written.with_features(
         again=feature_column("seen").recompute()
-    ).genes.to_polars()
+    ).features.to_polars()
     assert features["again"].to_list() == features["seen"].to_list()
 
 

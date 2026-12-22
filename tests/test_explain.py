@@ -2,7 +2,7 @@
 device and pass count of every optimized node, as text or (``format="json"``) a dict.
 
 From Python, the plans that can be built are scans, ``with_default_layer`` and
-``filter_features`` (on feature metadata, or on ``cell_profile``, which needs a statistics
+``filter_features`` (on feature metadata, or on the values of a cell, which needs a statistics
 pass over all cells). Each optimized node line ends with its device and passes.
 Nothing is read: the store is deleted before ``explain()`` runs. Every node kind and
 rule is covered by the Rust tests (``crates/cytoplex-plan/tests/it/physical_plan.rs``), and the
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import cytoplex
 import pytest
-from cytoplex import _cytoplex, cell_profile, feature_column
+from cytoplex import _cytoplex, col, feature_column
 
 
 @pytest.fixture
@@ -53,7 +53,9 @@ def test_every_node_shows_device_and_passes(store: Path) -> None:
         atlas,
         atlas.with_default_layer("counts"),
         atlas.filter(feature_column("feature_type") == "Gene Expression"),
-        atlas.with_default_layer("counts").filter(cell_profile("AAAC-1") > 0),
+        atlas.with_default_layer("counts").filter(
+            col("AAAC-1", layer="counts") > 0, axis="features"
+        ),
     ]
     shutil.rmtree(store)  # explain() reads nothing
     for plan in plans:
@@ -66,7 +68,7 @@ def test_every_node_shows_device_and_passes(store: Path) -> None:
 def test_passes_per_node(store: Path) -> None:
     atlas = _cytoplex.scan(store).with_default_layer("counts")
     metadata = atlas.filter(feature_column("feature_type") == "Gene Expression")
-    profile = atlas.filter(cell_profile("AAAC-1") > 0)
+    profile = atlas.filter(col("AAAC-1", layer="counts") > 0, axis="features")
     assert _node_lines(metadata) == [
         (
             "#2 FILTER_FEATURES feature_column('feature_type') == 'Gene Expression' <- #1 (node 2)"
@@ -95,17 +97,17 @@ def test_text_snapshot(store: Path) -> None:
     atlas = (
         _cytoplex.scan(store)
         .with_default_layer("counts")
-        .filter(cell_profile("AAAC-1") > 0)
+        .filter(col("AAAC-1", layer="counts") > 0, axis="features")
     )
     text = atlas.explain().replace(str(store), "<store>")
     assert text == (
         "logical plan\n"
-        "  node 2 FILTER_FEATURES cell_profile('AAAC-1', layer='counts') > 0 <- node 1\n"
+        "  node 2 FILTER_FEATURES col('AAAC-1', layer='counts') > 0 <- node 1\n"
         '  node 1 WITH_DEFAULT_LAYER "counts" <- node 0\n'
         '  node 0 SCAN "<store>" (2 cells x 3 features)\n'
         "optimized plan\n"
         "  output #2 reads [layer:counts, features:feature_type, features:symbol]\n"
-        "  #2 FILTER_FEATURES cell_profile('AAAC-1', layer='counts') > 0 <- #1 (node 2)"
+        "  #2 FILTER_FEATURES col('AAAC-1', layer='counts') > 0 <- #1 (node 2)"
         " [device=cpu passes=2 (statistics=1 apply=1) blocks=4096 cells]\n"
         '  #1 WITH_DEFAULT_LAYER "counts" <- #0 (node 1) [device=cpu passes=0 no data]\n'
         '  #0 SCAN "<store>" (2 cells x 3 features) reads [layer:counts, features:feature_type,'

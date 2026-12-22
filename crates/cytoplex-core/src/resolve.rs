@@ -1,15 +1,18 @@
 //! The feature resolver (task 3.5): turns the names in an expression into full,
 //! checked names against one plan's schema, once, when the plan is built (R6).
 //!
-//! Does: resolve `feature(...)` names to a table column, a feature of a layer or an
-//! embedding component, by kind against the schema, with no priority order: a name
-//! that matches two features is `CP-E201` (docs/col_names.md has the grammar);
+//! Does: resolve `col(...)` names, on the axis the expression runs over, to a table column,
+//! a feature or a cell of a layer or an embedding component, by kind against the schema,
+//! with no priority order: a name that matches two of them is `CP-E201`
+//! (docs/col_names.md has the grammar); find the axis of an expression of `col(...)` names
+//! only ([`Resolver::infer_axis`]), refusing a name that means something on both
+//! (`CP-E222`);
 //! write the default layer into every feature and cell read that left it out (so the
 //! stored expression names its layer in full), and for a feature named without a layer,
 //! when there is no default layer, the layer the latest `normalize_total`, `log1p` or
-//! `scale` wrote; match a short `feature` name that is no cell column or feature ID to the
+//! `scale` wrote; match a short name that is no cell column or feature ID to the
 //! one feature with that symbol; check every column, feature, layer and
-//! embedding name, and the cell ID of `cell_profile` for being non-empty; set each
+//! embedding name, and a cell ID for being non-empty; set each
 //! column's dtype kind from the schema and check the operations on it again
 //! (`CP-E205`), including ordering, which an unordered categorical column does not
 //! have (pandas raises the same); refuse a feature read of a feature removed earlier in the
@@ -21,7 +24,7 @@
 //! (`CP-E302`). It also turns a feature named by symbol (`by='symbol'`, task 3.9) into
 //! its feature ID: a symbol must match exactly one feature not removed upstream (`CP-E204`
 //! lists the IDs otherwise).
-//! Every unknown column, feature, symbol, layer, embedding or `feature(...)` name gets
+//! Every unknown column, feature, symbol, layer, embedding or `col(...)` name gets
 //! up to three close matches of its kind (task 8.2, [`crate::suggest`]).
 //! Does not: check that a cell ID exists (the plan holds no cell IDs).
 
@@ -30,7 +33,7 @@ use std::collections::BTreeMap;
 use cytoplex_error::CytoplexError;
 
 use crate::col_name::ColName;
-use crate::expr::{Expr, ExprAxis, ExprNode, Operand, source_code};
+use crate::expr::{ColExpr, Expr, ExprAxis, ExprNode, Operand, source_code};
 use crate::expr_dtype::ExprDtype;
 use crate::expr_source::Source;
 use crate::feature_ids::FeatureIds;
@@ -39,7 +42,7 @@ use crate::qc_metric::feature_set_error;
 use crate::removed_features::RemovedFeatures;
 use crate::schema::{AtlasSchema, Axis, EmbeddingSchema, TableSchema};
 use crate::schema_column::{ColumnDtype, ColumnSchema};
-use crate::suggest::{closest, suggest};
+use crate::suggest::{MAX_SUGGESTIONS, closest, suggest};
 use crate::{BinaryOp, CellAxis, FeatureAxis};
 
 /// The feature table column that holds gene symbols (format.md §5.2, task 3.9).
@@ -69,14 +72,17 @@ pub struct Resolver<'a> {
     store: &'a str,
 }
 
-/// One feature a `feature(...)` name can mean.
+/// One thing a `col(...)` name can mean on the axis it is used on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Candidate {
-    /// A column of the cell table.
+    /// A column of the axis's table.
     Column { name: String, dtype: ExprDtype },
-    /// A feature of a layer.
+    /// A feature of a layer (cell axis).
     Feature { layer: String, feature_id: String },
-    /// A component of a cell embedding.
+    /// A cell of a layer (feature axis). The plan holds no cell IDs, so whether the cell
+    /// exists is checked when the plan runs.
+    Cell { layer: String, cell_id: String },
+    /// A component of an embedding of the axis.
     Embedding { name: String, component: u64 },
 }
 
@@ -86,6 +92,7 @@ impl Candidate {
         match self {
             Self::Column { name, .. } => format!("{META_PREFIX}:{name}"),
             Self::Feature { layer, feature_id } => format!("{layer}:{feature_id}"),
+            Self::Cell { layer, cell_id } => format!("{layer}:{cell_id}"),
             Self::Embedding { name, component } => format!("{name}:{component}"),
         }
     }
@@ -93,8 +100,9 @@ impl Candidate {
     /// The kind, added to the full name where two candidates are written alike.
     fn kind(&self) -> &'static str {
         match self {
-            Self::Column { .. } => "cell column",
+            Self::Column { .. } => "column",
             Self::Feature { .. } => "feature",
+            Self::Cell { .. } => "cell",
             Self::Embedding { .. } => "embedding component",
         }
     }
@@ -104,9 +112,16 @@ impl Candidate {
         match self {
             Self::Column { name, dtype } => (Source::Column { name }, dtype),
             Self::Feature { layer, feature_id } => (
-                Source::Expression {
+                Source::FeatureValues {
                     layer: Some(layer),
                     feature_id,
+                },
+                ExprDtype::Numeric,
+            ),
+            Self::Cell { layer, cell_id } => (
+                Source::CellValues {
+                    layer: Some(layer),
+                    cell_id,
                 },
                 ExprDtype::Numeric,
             ),
@@ -117,11 +132,75 @@ impl Candidate {
     }
 }
 
+/// What one `col(...)` name means on one axis, for [`Resolver::infer_axis`].
+enum Meaning {
+    /// Something: the code that reads it there.
+    Something(String),
+    /// Nothing, with the `CP-E210` that says why.
+    Nothing(CytoplexError),
+    /// On the feature axis, a cell of a layer, if there is a cell with this ID: the plan
+    /// cannot tell.
+    MaybeCell,
+}
+
 /// `cell` or `feature`.
 fn axis_word(axis: Axis) -> &'static str {
     match axis {
         Axis::Cells => "cell",
         Axis::Features => "feature",
+    }
+}
+
+/// What the error about a name found on neither axis says of cell IDs.
+const CELL_ID_NEEDS_AXIS: &str = "if it is a cell ID, pass axis='features'";
+
+/// The `CP-E210` error for a name that means nothing on either axis: why on the cells
+/// (`cell`), then on the features (`feature`), with the close matches of both.
+fn nothing_on_either_axis(cell: CytoplexError, feature: Meaning) -> CytoplexError {
+    let CytoplexError::UnknownName {
+        kind,
+        name,
+        expression,
+        problem,
+        suggestions,
+    } = cell
+    else {
+        return cell;
+    };
+    let (feature_problem, feature_suggestions) = match feature {
+        Meaning::Nothing(CytoplexError::UnknownName {
+            problem,
+            suggestions,
+            ..
+        }) => (problem, suggestions.to_vec()),
+        _ => (CELL_ID_NEEDS_AXIS.to_owned(), Vec::new()),
+    };
+    // Alternating, so that neither axis hides the other: a message shows only the first few.
+    let mut merged: Vec<String> = Vec::new();
+    let mut feature_suggestions = feature_suggestions.into_iter();
+    let mut cell_suggestions = suggestions.iter().cloned();
+    loop {
+        let (cell, feature) = (cell_suggestions.next(), feature_suggestions.next());
+        if cell.is_none() && feature.is_none() {
+            break;
+        }
+        for suggestion in cell.into_iter().chain(feature) {
+            if !merged.contains(&suggestion) {
+                merged.push(suggestion);
+            }
+        }
+    }
+    merged.truncate(MAX_SUGGESTIONS);
+    CytoplexError::UnknownName {
+        kind,
+        name,
+        expression,
+        problem: if feature_problem == problem {
+            problem
+        } else {
+            format!("{problem}; {feature_problem}")
+        },
+        suggestions: merged.into(),
     }
 }
 
@@ -170,8 +249,8 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// This resolver, reading a feature named without a layer (`gene_expression`, a short
-    /// `feature` name) from `chain_layer` when there is no default layer. The caller
+    /// This resolver, reading a feature named without a layer (`col('CD3E')`) from
+    /// `chain_layer` when there is no default layer. The caller
     /// guarantees it is a layer of the schema.
     pub fn with_chain_layer(self, chain_layer: Option<&'a str>) -> Self {
         Self {
@@ -268,21 +347,20 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// `expr` with every name resolved and checked: `feature(...)` replaced by the
-    /// column, feature or embedding component it names, every feature and cell read given
+    /// `expr` with every name resolved and checked: `col(...)` replaced by the column,
+    /// feature, cell or embedding component it names, every feature and cell read given
     /// its layer, every column given its dtype kind. A new expression; `expr` is
     /// unchanged. Resolving a resolved expression gives it back unchanged.
     ///
     /// # Errors
-    /// - `CP-E201` if a `feature(...)` name matches more than one feature.
-    /// - `CP-E210` if a column, feature, `feature(...)` name or embedding component
+    /// - `CP-E201` if a `col(...)` name matches more than one thing on this axis.
+    /// - `CP-E210` if a column, feature, `col(...)` name or embedding component
     ///   matches nothing, or a cell ID is empty.
     /// - `CP-E211` if a feature or cell is read from the default layer and there is none.
     /// - `CP-E109` if a layer or embedding named in full is not in the store.
     /// - `CP-E205` if a resolved column's kind does not fit an operation on it.
-    /// - `CP-E203` if a feature read (`gene_expression`, or a `feature(...)` name that
-    ///   resolves to one feature) names a feature removed earlier in the plan.
-    /// - `CP-E301` if a cell column read (`cell_column`, or a `feature(...)` name that
+    /// - `CP-E203` if a feature read (a `col(...)` name of a feature) names a feature removed earlier in the plan.
+    /// - `CP-E301` if a cell column read (`cell_column`, or a `col(...)` name that
     ///   resolves to one) names a stored derived column after the feature axis changed.
     /// - `CP-E302` if a `.recompute()`d column records no lineage.
     pub fn resolve<A: ExprAxis>(&self, expr: &Expr<A>) -> Result<Expr<A>, CytoplexError> {
@@ -406,7 +484,7 @@ impl<'a> Resolver<'a> {
         }
         let carriers = self.feature_ids.with_symbol(symbol);
         // Features removed upstream are not candidates (task 4.1): after
-        // `select_features`, a symbol shared with a removed gene names the kept one, as
+        // `select_features`, a symbol shared with a removed feature names the kept one, as
         // anndata's `var_names` hold only the kept features. If every carrier was removed,
         // the first one is returned so the caller raises `CP-E203` for it.
         let kept: Vec<&str> = carriers
@@ -531,7 +609,7 @@ impl<'a> Resolver<'a> {
                 }
                 (source.clone(), ExprDtype::of_column(column.dtype))
             }
-            Source::Expression { layer, feature_id } => {
+            Source::FeatureValues { layer, feature_id } => {
                 if !self.feature_ids.contains(feature_id) {
                     return Err(unknown(
                         "feature".to_owned(),
@@ -543,26 +621,14 @@ impl<'a> Resolver<'a> {
                 self.check_not_removed(feature_id)?;
                 let layer = self.layer_or(layer.as_deref(), self.feature_layer(), &code())?;
                 (
-                    Source::Expression {
+                    Source::FeatureValues {
                         layer: Some(layer),
                         feature_id: feature_id.clone(),
                     },
                     ExprDtype::Numeric,
                 )
             }
-            Source::GeneSymbol { layer, symbol } => {
-                let feature_id = self.gene_by_symbol(symbol, &unknown)?;
-                self.check_not_removed(&feature_id)?;
-                let layer = self.layer_or(layer.as_deref(), self.feature_layer(), &code())?;
-                (
-                    Source::Expression {
-                        layer: Some(layer),
-                        feature_id,
-                    },
-                    ExprDtype::Numeric,
-                )
-            }
-            Source::Profile { layer, cell_id } => {
+            Source::CellValues { layer, cell_id } => {
                 if cell_id.is_empty() {
                     return Err(unknown(
                         "cell".to_owned(),
@@ -573,7 +639,7 @@ impl<'a> Resolver<'a> {
                 }
                 let layer = self.layer(layer.as_deref(), &code())?;
                 (
-                    Source::Profile {
+                    Source::CellValues {
                         layer: Some(layer),
                         cell_id: cell_id.clone(),
                     },
@@ -687,38 +753,93 @@ impl<'a> Resolver<'a> {
                     ExprDtype::Boolean,
                 )
             }
-            Source::Feature { name } => self.feature::<A>(name, &code())?,
+            Source::Col {
+                name,
+                layer,
+                by_symbol,
+            } => match (layer.as_deref(), name) {
+                (layer, ColName::Short { name }) if *by_symbol || layer.is_some() => {
+                    self.values::<A>(name, layer, *by_symbol, &unknown, &code())?
+                }
+                _ => self.col::<A>(name, &code())?,
+            },
         };
         Ok(Expr::from_node(ExprNode::Source(resolved), dtype))
     }
 
-    /// The source a `feature(...)` name resolves to, and its dtype kind.
-    fn feature<A: ExprAxis>(
+    /// The matrix values a `col(name, layer=layer)` or `col(name, by='symbol')` names: a
+    /// feature by ID, else by symbol, on the cell axis; a cell on the feature axis.
+    fn values<A: ExprAxis>(
+        &self,
+        name: &str,
+        layer: Option<&str>,
+        by_symbol: bool,
+        unknown: &impl Fn(String, &str, String, Vec<String>) -> CytoplexError,
+        expression: &str,
+    ) -> Result<(Source, ExprDtype), CytoplexError> {
+        let layer = layer
+            .map(|layer| self.layer(Some(layer), expression))
+            .transpose()?;
+        let candidate = match A::AXIS {
+            Axis::Cells => {
+                let feature_id = if by_symbol {
+                    self.gene_by_symbol(name, unknown)?
+                } else if self.feature_ids.contains(name) {
+                    name.to_owned()
+                } else {
+                    self.gene_of_symbol(name)?.ok_or_else(|| {
+                        unknown(
+                            "feature".to_owned(),
+                            name,
+                            "no feature of the store has this feature_id or symbol".to_owned(),
+                            self.feature_suggestions(name),
+                        )
+                    })?
+                };
+                self.check_not_removed(&feature_id)?;
+                Candidate::Feature {
+                    layer: match layer {
+                        Some(layer) => layer,
+                        None => self.layer_or(None, self.feature_layer(), expression)?,
+                    },
+                    feature_id,
+                }
+            }
+            Axis::Features if by_symbol => {
+                return Err(unknown(
+                    "cell".to_owned(),
+                    name,
+                    "by='symbol' names a feature, whose values run over the cells; on the \
+                     features a name is a feature column, a cell ID or an embedding component"
+                        .to_owned(),
+                    Vec::new(),
+                ));
+            }
+            Axis::Features => Candidate::Cell {
+                layer: self.layer(layer.as_deref(), expression)?,
+                cell_id: name.to_owned(),
+            },
+        };
+        Ok(candidate.into_source())
+    }
+
+    /// The source a `col(name)` name resolves to on axis `A`, and its dtype kind.
+    fn col<A: ExprAxis>(
         &self,
         name: &ColName,
         expression: &str,
     ) -> Result<(Source, ExprDtype), CytoplexError> {
-        let unknown = |problem: String, suggestions: Vec<String>| CytoplexError::UnknownName {
-            kind: "feature".to_owned(),
-            name: name.to_string(),
-            expression: expression.to_owned(),
-            problem,
-            suggestions: suggestions.into(),
-        };
-        if A::AXIS != CellAxis::AXIS {
-            return Err(unknown(
-                "feature(...) names cell features only".to_owned(),
-                Vec::new(),
-            ));
-        }
+        let axis = A::AXIS;
         let mut candidates = Vec::new();
-        // A short gene name without a default layer could be read from every layer.
+        // A short feature name without a layer to read could be read from every layer.
         let mut needs_default_layer = false;
         match name {
             ColName::Short { name } => {
-                self.push_column(&mut candidates, name);
+                self.push_column(axis, &mut candidates, name);
                 // A feature ID, else, when nothing else has the name, a gene symbol.
-                let feature_id = if self.feature_ids.contains(name) {
+                let feature_id = if axis == Axis::Features {
+                    None
+                } else if self.feature_ids.contains(name) {
                     Some(name.clone())
                 } else if candidates.is_empty() {
                     self.gene_of_symbol(name)?
@@ -741,19 +862,38 @@ impl<'a> Resolver<'a> {
                             }));
                         }
                     }
+                } else if axis == Axis::Features
+                    && candidates.is_empty()
+                    && let Some(layer) = self.feature_layer()
+                {
+                    // No feature column: a cell ID, looked up when the plan runs. Without a
+                    // layer to read it is `CP-E210` below, which says a cell needs one.
+                    candidates.push(Candidate::Cell {
+                        layer: layer.to_owned(),
+                        cell_id: name.clone(),
+                    });
                 }
             }
             ColName::Full { prefix, name } => {
                 if prefix == META_PREFIX {
-                    self.push_column(&mut candidates, name);
+                    self.push_column(axis, &mut candidates, name);
                 }
-                if self.has_layer(prefix) && self.feature_ids.contains(name) {
-                    candidates.push(Candidate::Feature {
-                        layer: prefix.clone(),
-                        feature_id: name.clone(),
-                    });
+                if self.has_layer(prefix) {
+                    match axis {
+                        Axis::Cells if self.feature_ids.contains(name) => {
+                            candidates.push(Candidate::Feature {
+                                layer: prefix.clone(),
+                                feature_id: name.clone(),
+                            });
+                        }
+                        Axis::Cells => {}
+                        Axis::Features => candidates.push(Candidate::Cell {
+                            layer: prefix.clone(),
+                            cell_id: name.clone(),
+                        }),
+                    }
                 }
-                if let Some(embedding) = self.cell_embedding(prefix)
+                if let Some(embedding) = self.axis_embedding(axis, prefix)
                     && let Some(component) = parse_component(name)
                     && component < embedding.width
                 {
@@ -774,31 +914,168 @@ impl<'a> Resolver<'a> {
             });
         }
         match candidates.len() {
-            0 => Err(unknown(
-                self.no_col_problem(name),
-                self.col_suggestions(name),
-            )),
+            0 => Err(CytoplexError::UnknownName {
+                kind: "name".to_owned(),
+                name: name.to_string(),
+                expression: expression.to_owned(),
+                problem: self.no_col_problem(axis, name),
+                suggestions: self.col_suggestions(axis, name).into(),
+            }),
             1 => {
                 let candidate = candidates.remove(0);
                 match &candidate {
                     Candidate::Feature { feature_id, .. } => self.check_not_removed(feature_id)?,
                     Candidate::Column { name, .. } => {
-                        if let Some(column) = self.column(Axis::Cells, name) {
-                            self.check_not_stale(Axis::Cells, column)?;
+                        if let Some(column) = self.column(axis, name) {
+                            self.check_not_stale(axis, column)?;
                         }
                     }
-                    Candidate::Embedding { .. } => {}
+                    Candidate::Cell { .. } | Candidate::Embedding { .. } => {}
                 }
                 Ok(candidate.into_source())
             }
             _ => Err(CytoplexError::AmbiguousName {
                 name: name.to_string(),
-                candidates: Self::candidate_names(&candidates),
+                candidates: Self::candidate_names(axis, &candidates),
             }),
         }
     }
 
-    /// The feature a short `feature` name names by symbol: `None` when no feature kept has
+    /// The axis an expression of `col(...)` names only runs over: the one on which its
+    /// names mean something. `operation` is the method the expression is given to, for
+    /// messages.
+    ///
+    /// The plan holds no cell IDs, so a name that could only be a cell's
+    /// (`col(cell_id, layer=...)`) is not guessed: it needs the axis.
+    ///
+    /// # Errors
+    /// - `CP-E222` if a name means something on both axes.
+    /// - `CP-E202` if one name means something on the cells only and another on the
+    ///   features only.
+    /// - `CP-E210` if a name means nothing on either.
+    /// - `CP-E109` if a layer named with `layer=` is not in the store.
+    pub fn infer_axis(&self, operation: &str, expr: &ColExpr) -> Result<Axis, CytoplexError> {
+        let mut cells: Option<String> = None;
+        let mut features: Option<String> = None;
+        let mut stack = vec![expr.node().as_ref()];
+        while let Some(node) = stack.pop() {
+            let source = match node {
+                ExprNode::Source(source) => source,
+                ExprNode::Literal(_) => continue,
+                ExprNode::Binary { left, right, .. } => {
+                    // The left operand is looked at first.
+                    stack.extend([right.as_ref(), left.as_ref()]);
+                    continue;
+                }
+                ExprNode::Not(input)
+                | ExprNode::Str { input, .. }
+                | ExprNode::Null { input, .. }
+                | ExprNode::Log1p(input) => {
+                    stack.push(input);
+                    continue;
+                }
+            };
+            let name = match source {
+                Source::Col { name, .. } => name.to_string(),
+                _ => String::new(),
+            };
+            match (
+                self.meaning::<CellAxis>(source)?,
+                self.meaning::<FeatureAxis>(source)?,
+            ) {
+                (Meaning::Something(cell_match), Meaning::Something(feature_match)) => {
+                    return Err(CytoplexError::NameOnBothAxes {
+                        name,
+                        operation: operation.to_owned(),
+                        cell_match,
+                        feature_match,
+                    });
+                }
+                (Meaning::Something(code), _) => {
+                    cells.get_or_insert(code);
+                }
+                (_, Meaning::Something(code)) => {
+                    features.get_or_insert(code);
+                }
+                (Meaning::Nothing(cell), _)
+                    if matches!(
+                        source,
+                        Source::Col {
+                            by_symbol: true,
+                            ..
+                        }
+                    ) =>
+                {
+                    // A symbol is a feature's: the other axis has nothing to add.
+                    return Err(cell);
+                }
+                (Meaning::Nothing(cell), Meaning::MaybeCell)
+                    if matches!(
+                        source,
+                        Source::Col {
+                            name: ColName::Short { .. },
+                            layer: None,
+                            ..
+                        }
+                    ) =>
+                {
+                    // Most likely a column's name with a typo: say so on both axes.
+                    let Source::Col { name, .. } = source else {
+                        return Err(cell);
+                    };
+                    let problem = self.no_col_problem(Axis::Features, name);
+                    return Err(nothing_on_either_axis(
+                        cell,
+                        Meaning::Nothing(CytoplexError::UnknownName {
+                            kind: String::new(),
+                            name: String::new(),
+                            expression: String::new(),
+                            problem: format!("{problem}; {CELL_ID_NEEDS_AXIS}"),
+                            suggestions: self.col_suggestions(Axis::Features, name).into(),
+                        }),
+                    ));
+                }
+                (Meaning::Nothing(cell), feature) => {
+                    return Err(nothing_on_either_axis(cell, feature));
+                }
+                // The cell axis never answers "maybe a cell".
+                (Meaning::MaybeCell, _) => {}
+            }
+        }
+        match (cells, features) {
+            (Some(cell_expression), Some(feature_expression)) => Err(CytoplexError::MixedAxes {
+                operation: operation.to_owned(),
+                cell_expression,
+                feature_expression,
+            }),
+            (None, Some(_)) => Ok(Axis::Features),
+            _ => Ok(Axis::Cells),
+        }
+    }
+
+    /// What the leaf `source` means on axis `A`. A name that is found there but cannot be
+    /// read (removed, stale, ambiguous, no default layer) means something too.
+    fn meaning<A: ExprAxis>(&self, source: &Source) -> Result<Meaning, CytoplexError> {
+        match self.source::<A>(source) {
+            Ok(expr) => Ok(match expr.node().as_ref() {
+                ExprNode::Source(Source::CellValues { .. }) => Meaning::MaybeCell,
+                _ => Meaning::Something(expr.to_string()),
+            }),
+            Err(error @ CytoplexError::UnknownName { .. }) => Ok(Meaning::Nothing(error)),
+            // The layer of `layer=`: missing whatever the axis.
+            Err(error @ CytoplexError::MissingMember { .. }) => Err(error),
+            Err(_) => Ok(Meaning::Something(format!(
+                "{} on the {}",
+                source_code::<A>(source),
+                match A::AXIS {
+                    Axis::Cells => "cells",
+                    Axis::Features => "features",
+                }
+            ))),
+        }
+    }
+
+    /// The feature a short name names by symbol: `None` when no feature kept has
     /// it or the store has no usable `symbol` column, `CP-E204` listing the IDs when
     /// several do.
     fn gene_of_symbol(&self, symbol: &str) -> Result<Option<String>, CytoplexError> {
@@ -821,8 +1098,8 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn push_column(&self, candidates: &mut Vec<Candidate>, name: &str) {
-        if let Some(column) = self.column(Axis::Cells, name) {
+    fn push_column(&self, axis: Axis, candidates: &mut Vec<Candidate>, name: &str) {
+        if let Some(column) = self.column(axis, name) {
             candidates.push(Candidate::Column {
                 name: name.to_owned(),
                 dtype: ExprDtype::of_column(column.dtype),
@@ -830,20 +1107,25 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn cell_embedding(&self, name: &str) -> Option<&'a EmbeddingSchema> {
+    fn axis_embedding(&self, axis: Axis, name: &str) -> Option<&'a EmbeddingSchema> {
         self.embedding(name)
-            .filter(|embedding| embedding.axis == Axis::Cells)
+            .filter(|embedding| embedding.axis == axis)
     }
 
     /// The full names of `candidates`; a name two candidates share gets its kind.
-    fn candidate_names(candidates: &[Candidate]) -> Vec<String> {
+    fn candidate_names(axis: Axis, candidates: &[Candidate]) -> Vec<String> {
         let names: Vec<String> = candidates.iter().map(Candidate::full_name).collect();
         names
             .iter()
             .zip(candidates)
             .map(|(name, candidate)| {
                 if names.iter().filter(|other| *other == name).count() > 1 {
-                    format!("{name} ({})", candidate.kind())
+                    match candidate {
+                        Candidate::Column { .. } => {
+                            format!("{name} ({} {})", axis_word(axis), candidate.kind())
+                        }
+                        _ => format!("{name} ({})", candidate.kind()),
+                    }
                 } else {
                     name.clone()
                 }
@@ -908,38 +1190,41 @@ impl<'a> Resolver<'a> {
         )
     }
 
-    /// Close matches for a `feature(...)` name that matches nothing, written the way
-    /// it was: a short name gets cell columns, feature IDs and gene symbols; a full name
+    /// Close matches for a `col(...)` name that matches nothing on `axis`, written the way
+    /// it was: a short name gets columns and, on the cells, feature IDs and gene symbols; a full name
     /// gets the names under its prefix, or, when the prefix is not `meta`, a layer or
-    /// a cell embedding, the same name under the closest prefixes.
-    fn col_suggestions(&self, name: &ColName) -> Vec<String> {
+    /// an embedding of the axis, the same name under the closest prefixes.
+    fn col_suggestions(&self, axis: Axis, name: &ColName) -> Vec<String> {
         match name {
             ColName::Short { name } => {
                 let columns = self
-                    .schema
-                    .cells
+                    .table(axis)
                     .columns
                     .iter()
                     .map(|column| (column.name.as_str(), column.name.clone()));
-                closest(name, columns.chain(self.feature_candidates("")))
+                let features = match axis {
+                    Axis::Cells => self.feature_candidates(""),
+                    Axis::Features => Vec::new(),
+                };
+                closest(name, columns.chain(features))
             }
             ColName::Full { prefix, name } => {
                 let mut candidates: Vec<(&str, String)> = Vec::new();
                 if prefix == META_PREFIX {
-                    candidates.extend(self.schema.cells.columns.iter().map(|column| {
+                    candidates.extend(self.table(axis).columns.iter().map(|column| {
                         (
                             column.name.as_str(),
                             format!("{META_PREFIX}:{}", column.name),
                         )
                     }));
                 }
-                if self.has_layer(prefix) {
+                if axis == Axis::Cells && self.has_layer(prefix) {
                     candidates.extend(
                         self.kept_features()
                             .map(|(feature_id, _)| (feature_id, format!("{prefix}:{feature_id}"))),
                     );
                 }
-                if !candidates.is_empty() || self.cell_embedding(prefix).is_some() {
+                if !candidates.is_empty() || self.axis_embedding(axis, prefix).is_some() {
                     return closest(name, candidates);
                 }
                 let prefixes = std::iter::once(META_PREFIX)
@@ -948,7 +1233,7 @@ impl<'a> Resolver<'a> {
                         self.schema
                             .embeddings
                             .iter()
-                            .filter(|embedding| embedding.axis == Axis::Cells)
+                            .filter(|embedding| embedding.axis == axis)
                             .map(|embedding| embedding.name.as_str()),
                     );
                 closest(
@@ -959,25 +1244,38 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Why a `feature(...)` name matches nothing.
-    fn no_col_problem(&self, name: &ColName) -> String {
+    /// Why a `col(...)` name matches nothing on `axis`.
+    fn no_col_problem(&self, axis: Axis, name: &ColName) -> String {
         match name {
             ColName::Short { name } => {
-                if self.cell_embedding(name).is_some() {
+                if self.axis_embedding(axis, name).is_some() {
                     format!("'{name}' is an embedding; name one component, such as '{name}:0'")
                 } else {
-                    "it is not a column of the cell table, a feature ID or a gene symbol".to_owned()
+                    match axis {
+                        Axis::Cells => {
+                            "it is not a column of the cell table, a feature ID or a gene symbol"
+                        }
+                        Axis::Features if self.feature_layer().is_none() => {
+                            "it is not a column of the feature table (for a cell ID, pass \
+                             layer=: the plan has no default layer)"
+                        }
+                        Axis::Features => "it is not a column of the feature table",
+                    }
+                    .to_owned()
                 }
             }
             ColName::Full { prefix, name } => {
                 let mut reasons = Vec::new();
                 if prefix == META_PREFIX {
-                    reasons.push(format!("the cell table has no column '{name}'"));
+                    reasons.push(format!(
+                        "the {} table has no column '{name}'",
+                        axis_word(axis)
+                    ));
                 }
                 if self.has_layer(prefix) {
                     reasons.push(format!("layer '{prefix}' has no feature '{name}'"));
                 }
-                if let Some(embedding) = self.cell_embedding(prefix) {
+                if let Some(embedding) = self.axis_embedding(axis, prefix) {
                     reasons.push(match parse_component(name) {
                         Some(_) => format!("embedding '{prefix}' {}", component_range(embedding)),
                         None => format!(
@@ -988,7 +1286,8 @@ impl<'a> Resolver<'a> {
                 }
                 if reasons.is_empty() {
                     reasons.push(format!(
-                        "'{prefix}' is not '{META_PREFIX}', a layer or a cell embedding"
+                        "'{prefix}' is not '{META_PREFIX}', a layer or a {} embedding",
+                        axis_word(axis)
                     ));
                 }
                 reasons.join("; ")

@@ -211,9 +211,9 @@ _T = TypeVar("_T")  # noqa: PYI018 (used by the generated Atlas.pipe)
 class CellExpr(Generic[_D_co]):
     """An expression with one value per cell.
 
-    Built with ``cell_column``, ``gene_expression``, ``cell_embedding`` or ``feature``
-    and combined with operators; it records what to compute and reads nothing. The type
-    parameter is the dtype kind (``cytoplex.dtypes``): ``.str`` exists only on ``String``
+    Built with ``cell_column``, ``cell_embedding`` or a ``cytoplex.qc`` metric, or from a
+    ``ColExpr`` combined with one, and combined with operators; it records what to
+    compute and reads nothing. The type parameter is the dtype kind (``cytoplex.dtypes``): ``.str`` exists only on ``String``
     (and ``Unknown``) expressions, ``&``, ``|`` and ``~`` only on ``Boolean`` ones,
     arithmetic only on ``Numeric`` ones. Combining it with a ``FeatureExpr`` raises
     ``AxisError`` (``CP-E202``, R5).
@@ -239,12 +239,18 @@ class CellExpr(Generic[_D_co]):
         """
 
     def __class_getitem__(cls, item: object) -> object:
-        """Subscripting the class, as in ``CellExpr[Numeric]``, gives a
+        """Subscripting the class, as in ``ColExpr[Boolean]``, gives a
         ``types.GenericAlias`` for annotations evaluated at run time.
         """
 
     def __eq__(  # type: ignore[override]
-        self, other: CellExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+        self,
+        other: CellExpr[ExprDtype]
+        | ColExpr[ExprDtype]
+        | builtins.bool
+        | float
+        | builtins.str,
+        /,
     ) -> CellExpr[Boolean]:
         """Compare with ``==``: a boolean expression.
 
@@ -253,7 +259,13 @@ class CellExpr(Generic[_D_co]):
         """
 
     def __ne__(  # type: ignore[override]
-        self, other: CellExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+        self,
+        other: CellExpr[ExprDtype]
+        | ColExpr[ExprDtype]
+        | builtins.bool
+        | float
+        | builtins.str,
+        /,
     ) -> CellExpr[Boolean]:
         """Compare with ``!=``: a boolean expression.
 
@@ -263,46 +275,46 @@ class CellExpr(Generic[_D_co]):
 
     @overload
     def __lt__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Boolean]:
         """Compare with ``<``: a boolean expression; both sides of one kind."""
 
     @overload
     def __lt__(
-        self: _CellExprString, other: _CellExprString | builtins.str, /
+        self: _CellExprString, other: _CellExprString | _ColExprString | builtins.str, /
     ) -> CellExpr[Boolean]: ...
     @overload
     def __le__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Boolean]:
         """Compare with ``<=``: a boolean expression; both sides of one kind."""
 
     @overload
     def __le__(
-        self: _CellExprString, other: _CellExprString | builtins.str, /
+        self: _CellExprString, other: _CellExprString | _ColExprString | builtins.str, /
     ) -> CellExpr[Boolean]: ...
     @overload
     def __gt__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Boolean]:
         """Compare with ``>``: a boolean expression; both sides of one kind."""
 
     @overload
     def __gt__(
-        self: _CellExprString, other: _CellExprString | builtins.str, /
+        self: _CellExprString, other: _CellExprString | _ColExprString | builtins.str, /
     ) -> CellExpr[Boolean]: ...
     @overload
     def __ge__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Boolean]:
         """Compare with ``>=``: a boolean expression; both sides of one kind."""
 
     @overload
     def __ge__(
-        self: _CellExprString, other: _CellExprString | builtins.str, /
+        self: _CellExprString, other: _CellExprString | _ColExprString | builtins.str, /
     ) -> CellExpr[Boolean]: ...
     def __add__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Numeric]:
         """``self + other``."""
 
@@ -310,7 +322,7 @@ class CellExpr(Generic[_D_co]):
         """``other + self``."""
 
     def __sub__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Numeric]:
         """``self - other``."""
 
@@ -318,7 +330,7 @@ class CellExpr(Generic[_D_co]):
         """``other - self``."""
 
     def __mul__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Numeric]:
         """``self * other``."""
 
@@ -326,7 +338,7 @@ class CellExpr(Generic[_D_co]):
         """``other * self``."""
 
     def __truediv__(
-        self: _CellExprNumeric, other: _CellExprNumeric | float, /
+        self: _CellExprNumeric, other: _CellExprNumeric | _ColExprNumeric | float, /
     ) -> CellExpr[Numeric]:
         """``self / other`` (true division)."""
 
@@ -334,7 +346,9 @@ class CellExpr(Generic[_D_co]):
         """``other / self`` (true division)."""
 
     def __and__(
-        self: _CellExprBoolean, other: _CellExprBoolean | builtins.bool, /
+        self: _CellExprBoolean,
+        other: _CellExprBoolean | _ColExprBoolean | builtins.bool,
+        /,
     ) -> CellExpr[Boolean]:
         """``self & other`` (logical and)."""
 
@@ -342,7 +356,9 @@ class CellExpr(Generic[_D_co]):
         """``other & self`` (logical and)."""
 
     def __or__(
-        self: _CellExprBoolean, other: _CellExprBoolean | builtins.bool, /
+        self: _CellExprBoolean,
+        other: _CellExprBoolean | _ColExprBoolean | builtins.bool,
+        /,
     ) -> CellExpr[Boolean]:
         """``self | other`` (logical or)."""
 
@@ -525,8 +541,8 @@ _CellExprString: TypeAlias = CellExpr[String] | CellExpr[Unknown]
 class FeatureExpr(Generic[_D_co]):
     """An expression with one value per feature.
 
-    Built with ``feature_column``, ``cell_profile`` or ``feature_embedding`` and
-    combined with operators; it records what to compute and reads nothing. The type
+    Built with ``feature_column``, ``feature_embedding`` or a ``cytoplex.qc`` metric, or
+    from a ``ColExpr`` combined with one, and combined with operators; it records what to compute and reads nothing. The type
     parameter is the dtype kind (``cytoplex.dtypes``): ``.str`` exists only on
     ``String`` (and ``Unknown``) expressions, ``&``, ``|`` and ``~`` only on ``Boolean``
     ones, arithmetic only on ``Numeric`` ones. Combining it with a ``CellExpr`` raises
@@ -553,12 +569,18 @@ class FeatureExpr(Generic[_D_co]):
         """
 
     def __class_getitem__(cls, item: object) -> object:
-        """Subscripting the class, as in ``CellExpr[Numeric]``, gives a
+        """Subscripting the class, as in ``ColExpr[Boolean]``, gives a
         ``types.GenericAlias`` for annotations evaluated at run time.
         """
 
     def __eq__(  # type: ignore[override]
-        self, other: FeatureExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+        self,
+        other: FeatureExpr[ExprDtype]
+        | ColExpr[ExprDtype]
+        | builtins.bool
+        | float
+        | builtins.str,
+        /,
     ) -> FeatureExpr[Boolean]:
         """Compare with ``==``: a boolean expression.
 
@@ -567,7 +589,13 @@ class FeatureExpr(Generic[_D_co]):
         """
 
     def __ne__(  # type: ignore[override]
-        self, other: FeatureExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+        self,
+        other: FeatureExpr[ExprDtype]
+        | ColExpr[ExprDtype]
+        | builtins.bool
+        | float
+        | builtins.str,
+        /,
     ) -> FeatureExpr[Boolean]:
         """Compare with ``!=``: a boolean expression.
 
@@ -577,46 +605,64 @@ class FeatureExpr(Generic[_D_co]):
 
     @overload
     def __lt__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Boolean]:
         """Compare with ``<``: a boolean expression; both sides of one kind."""
 
     @overload
     def __lt__(
-        self: _FeatureExprString, other: _FeatureExprString | builtins.str, /
+        self: _FeatureExprString,
+        other: _FeatureExprString | _ColExprString | builtins.str,
+        /,
     ) -> FeatureExpr[Boolean]: ...
     @overload
     def __le__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Boolean]:
         """Compare with ``<=``: a boolean expression; both sides of one kind."""
 
     @overload
     def __le__(
-        self: _FeatureExprString, other: _FeatureExprString | builtins.str, /
+        self: _FeatureExprString,
+        other: _FeatureExprString | _ColExprString | builtins.str,
+        /,
     ) -> FeatureExpr[Boolean]: ...
     @overload
     def __gt__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Boolean]:
         """Compare with ``>``: a boolean expression; both sides of one kind."""
 
     @overload
     def __gt__(
-        self: _FeatureExprString, other: _FeatureExprString | builtins.str, /
+        self: _FeatureExprString,
+        other: _FeatureExprString | _ColExprString | builtins.str,
+        /,
     ) -> FeatureExpr[Boolean]: ...
     @overload
     def __ge__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Boolean]:
         """Compare with ``>=``: a boolean expression; both sides of one kind."""
 
     @overload
     def __ge__(
-        self: _FeatureExprString, other: _FeatureExprString | builtins.str, /
+        self: _FeatureExprString,
+        other: _FeatureExprString | _ColExprString | builtins.str,
+        /,
     ) -> FeatureExpr[Boolean]: ...
     def __add__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Numeric]:
         """``self + other``."""
 
@@ -624,7 +670,9 @@ class FeatureExpr(Generic[_D_co]):
         """``other + self``."""
 
     def __sub__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Numeric]:
         """``self - other``."""
 
@@ -632,7 +680,9 @@ class FeatureExpr(Generic[_D_co]):
         """``other - self``."""
 
     def __mul__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Numeric]:
         """``self * other``."""
 
@@ -640,7 +690,9 @@ class FeatureExpr(Generic[_D_co]):
         """``other * self``."""
 
     def __truediv__(
-        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+        self: _FeatureExprNumeric,
+        other: _FeatureExprNumeric | _ColExprNumeric | float,
+        /,
     ) -> FeatureExpr[Numeric]:
         """``self / other`` (true division)."""
 
@@ -650,7 +702,9 @@ class FeatureExpr(Generic[_D_co]):
         """``other / self`` (true division)."""
 
     def __and__(
-        self: _FeatureExprBoolean, other: _FeatureExprBoolean | builtins.bool, /
+        self: _FeatureExprBoolean,
+        other: _FeatureExprBoolean | _ColExprBoolean | builtins.bool,
+        /,
     ) -> FeatureExpr[Boolean]:
         """``self & other`` (logical and)."""
 
@@ -660,7 +714,9 @@ class FeatureExpr(Generic[_D_co]):
         """``other & self`` (logical and)."""
 
     def __or__(
-        self: _FeatureExprBoolean, other: _FeatureExprBoolean | builtins.bool, /
+        self: _FeatureExprBoolean,
+        other: _FeatureExprBoolean | _ColExprBoolean | builtins.bool,
+        /,
     ) -> FeatureExpr[Boolean]:
         """``self | other`` (logical or)."""
 
@@ -840,3 +896,439 @@ class FeatureStringNamespace:
 _FeatureExprBoolean: TypeAlias = FeatureExpr[Boolean] | FeatureExpr[Unknown]
 _FeatureExprNumeric: TypeAlias = FeatureExpr[Numeric] | FeatureExpr[Unknown]
 _FeatureExprString: TypeAlias = FeatureExpr[String] | FeatureExpr[Unknown]
+
+@final
+class ColExpr(Generic[_D_co]):
+    """An expression of ``col(...)`` names, whose axis is not known yet.
+
+    Built with ``col`` and combined with operators; it records what to compute and reads
+    nothing. The method it is given to fixes whether it has one value per cell or per
+    feature: ``with_cells`` reads it on the cells, ``with_features`` on the features, and
+    ``filter`` on the axis its names are found on, or on ``axis=``. Combined with a
+    ``CellExpr`` or a ``FeatureExpr`` it becomes one. The type parameter is the dtype
+    kind (``cytoplex.dtypes``), as in ``CellExpr``.
+
+    Examples
+    --------
+    >>> col("n_features") > 200
+    col('n_features') > 200
+    >>> type(col("n_features") > cell_column("n_counts")).__name__
+    'CellExpr'
+    """
+
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+
+    @property
+    def dtype(self) -> type[_D_co]:
+        """The dtype kind: a class from ``cytoplex.dtypes``.
+
+        Examples
+        --------
+         >>> col("total_counts").dtype
+         <class 'cytoplex.dtypes.Unknown'>
+         >>> (col("total_counts") > 0).dtype
+         <class 'cytoplex.dtypes.Boolean'>
+        """
+
+    def __class_getitem__(cls, item: object) -> object:
+        """Subscripting the class, as in ``ColExpr[Boolean]``, gives a
+        ``types.GenericAlias`` for annotations evaluated at run time.
+        """
+
+    @overload
+    def __eq__(  # type: ignore[override]
+        self, other: ColExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+    ) -> ColExpr[Boolean]:
+        """Compare with ``==``: a boolean expression.
+
+        Both sides must be of one kind (``CP-E205`` otherwise); type checkers cannot
+        check that for ``==`` and ``!=``, they fall back to ``object.__eq__``.
+        """
+    @overload
+    def __eq__(self, other: CellExpr[ExprDtype], /) -> CellExpr[Boolean]: ...
+    @overload
+    def __eq__(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, other: FeatureExpr[ExprDtype], /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __ne__(  # type: ignore[override]
+        self, other: ColExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+    ) -> ColExpr[Boolean]:
+        """Compare with ``!=``: a boolean expression.
+
+        Both sides must be of one kind (``CP-E205`` otherwise); type checkers cannot
+        check that for ``==`` and ``!=``, they fall back to ``object.__eq__``.
+        """
+    @overload
+    def __ne__(self, other: CellExpr[ExprDtype], /) -> CellExpr[Boolean]: ...
+    @overload
+    def __ne__(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, other: FeatureExpr[ExprDtype], /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __lt__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Boolean]:
+        """Compare with ``<``: a boolean expression; both sides of one kind."""
+    @overload
+    def __lt__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __lt__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __lt__(
+        self: _ColExprString, other: _ColExprString | builtins.str, /
+    ) -> ColExpr[Boolean]: ...
+    @overload
+    def __lt__(
+        self: _ColExprString, other: _CellExprString, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __lt__(
+        self: _ColExprString, other: _FeatureExprString, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __le__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Boolean]:
+        """Compare with ``<=``: a boolean expression; both sides of one kind."""
+    @overload
+    def __le__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __le__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __le__(
+        self: _ColExprString, other: _ColExprString | builtins.str, /
+    ) -> ColExpr[Boolean]: ...
+    @overload
+    def __le__(
+        self: _ColExprString, other: _CellExprString, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __le__(
+        self: _ColExprString, other: _FeatureExprString, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __gt__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Boolean]:
+        """Compare with ``>``: a boolean expression; both sides of one kind."""
+    @overload
+    def __gt__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __gt__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __gt__(
+        self: _ColExprString, other: _ColExprString | builtins.str, /
+    ) -> ColExpr[Boolean]: ...
+    @overload
+    def __gt__(
+        self: _ColExprString, other: _CellExprString, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __gt__(
+        self: _ColExprString, other: _FeatureExprString, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __ge__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Boolean]:
+        """Compare with ``>=``: a boolean expression; both sides of one kind."""
+    @overload
+    def __ge__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __ge__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __ge__(
+        self: _ColExprString, other: _ColExprString | builtins.str, /
+    ) -> ColExpr[Boolean]: ...
+    @overload
+    def __ge__(
+        self: _ColExprString, other: _CellExprString, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __ge__(
+        self: _ColExprString, other: _FeatureExprString, /
+    ) -> FeatureExpr[Boolean]: ...
+    @overload
+    def __add__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Numeric]:
+        """``self + other``."""
+    @overload
+    def __add__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Numeric]: ...
+    @overload
+    def __add__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Numeric]: ...
+    def __radd__(self: _ColExprNumeric, other: float, /) -> ColExpr[Numeric]:
+        """``other + self``."""
+
+    @overload
+    def __sub__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Numeric]:
+        """``self - other``."""
+    @overload
+    def __sub__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Numeric]: ...
+    @overload
+    def __sub__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Numeric]: ...
+    def __rsub__(self: _ColExprNumeric, other: float, /) -> ColExpr[Numeric]:
+        """``other - self``."""
+
+    @overload
+    def __mul__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Numeric]:
+        """``self * other``."""
+    @overload
+    def __mul__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Numeric]: ...
+    @overload
+    def __mul__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Numeric]: ...
+    def __rmul__(self: _ColExprNumeric, other: float, /) -> ColExpr[Numeric]:
+        """``other * self``."""
+
+    @overload
+    def __truediv__(
+        self: _ColExprNumeric, other: _ColExprNumeric | float, /
+    ) -> ColExpr[Numeric]:
+        """``self / other`` (true division)."""
+    @overload
+    def __truediv__(
+        self: _ColExprNumeric, other: _CellExprNumeric, /
+    ) -> CellExpr[Numeric]: ...
+    @overload
+    def __truediv__(
+        self: _ColExprNumeric, other: _FeatureExprNumeric, /
+    ) -> FeatureExpr[Numeric]: ...
+    def __rtruediv__(self: _ColExprNumeric, other: float, /) -> ColExpr[Numeric]:
+        """``other / self`` (true division)."""
+
+    @overload
+    def __and__(
+        self: _ColExprBoolean, other: _ColExprBoolean | builtins.bool, /
+    ) -> ColExpr[Boolean]:
+        """``self & other`` (logical and)."""
+    @overload
+    def __and__(
+        self: _ColExprBoolean, other: _CellExprBoolean, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __and__(
+        self: _ColExprBoolean, other: _FeatureExprBoolean, /
+    ) -> FeatureExpr[Boolean]: ...
+    def __rand__(self: _ColExprBoolean, other: builtins.bool, /) -> ColExpr[Boolean]:
+        """``other & self`` (logical and)."""
+
+    @overload
+    def __or__(
+        self: _ColExprBoolean, other: _ColExprBoolean | builtins.bool, /
+    ) -> ColExpr[Boolean]:
+        """``self | other`` (logical or)."""
+    @overload
+    def __or__(
+        self: _ColExprBoolean, other: _CellExprBoolean, /
+    ) -> CellExpr[Boolean]: ...
+    @overload
+    def __or__(
+        self: _ColExprBoolean, other: _FeatureExprBoolean, /
+    ) -> FeatureExpr[Boolean]: ...
+    def __ror__(self: _ColExprBoolean, other: builtins.bool, /) -> ColExpr[Boolean]:
+        """``other | self`` (logical or)."""
+
+    def __invert__(self: _ColExprBoolean) -> ColExpr[Boolean]:
+        """``~self`` (logical not)."""
+
+    def is_null(self) -> ColExpr[Boolean]:
+        """Whether each value is missing (null): a boolean expression.
+
+        Missing metadata is null (R9): a categorical code ``-1``, a masked
+        nullable entry or a float ``NaN`` of an imported ``.h5ad``. A ``NaN``
+        that cytoplex itself writes stays a value, not null. Matrix values and embeddings are never null (an absent
+        sparse value is 0), so on them the result is always ``False``. Comparing
+        with ``None`` (``x == None``) raises ``CP-E212``; use this instead.
+
+        Returns
+        -------
+        The same expression class, of dtype ``Boolean``, never null itself.
+        Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E207``: the expression would be too deep.
+
+        Examples
+        --------
+         >>> col("label").is_null()
+         col('label').is_null()
+        """
+
+    def is_not_null(self) -> ColExpr[Boolean]:
+        """Whether each value is present (not null): a boolean expression.
+
+        The negation of ``is_null()``; see there for what is null (R9).
+
+        Returns
+        -------
+        The same expression class, of dtype ``Boolean``, never null itself.
+        Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E207``: the expression would be too deep.
+
+        Examples
+        --------
+         >>> col("label").is_not_null()
+         col('label').is_not_null()
+        """
+
+    def log1p(self: _ColExprNumeric) -> ColExpr[Numeric]:
+        """The natural logarithm of one plus each value: a float expression.
+
+        ``numpy.log1p``: ``-1`` gives ``-inf``, a value below ``-1`` gives
+        ``NaN``, a missing value stays missing. scanpy's ``log1p_`` QC columns
+        are ``qc.total_counts().log1p()`` and the like. A ``Float32`` input
+        gives ``Float32``, every other number ``Float64``.
+
+        Returns
+        -------
+        The same expression class, numeric. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: the expression is not numeric. ``CP-E207``: the
+            expression would be too deep.
+
+        Examples
+        --------
+         >>> col("total_counts").log1p()
+         col('total_counts').log1p()
+        """
+
+    def recompute(self) -> ColExpr[_D_co]:
+        """This column, computed again from its lineage instead of read as stored.
+
+        A derived column the store computed (one whose ``schema.json`` entry
+        records ``lineage``, such as ``n_features``) goes stale once a step such as
+        a feature ``filter`` changes its inputs: reading it then raises ``CP-E301``.
+        A recomputed read is valid there. Nothing is computed now: the executor
+        (task 5.x) computes it when the plan runs.
+
+        Returns
+        -------
+        The same expression class and dtype. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E213``: the expression is not a plain column read.
+
+        Examples
+        --------
+        >>> cell_column("n_features").recompute()
+        cell_column('n_features').recompute()
+        """
+
+    def __bool__(self) -> NoReturn:
+        """Always raises ``ExpressionError`` (``CP-E206``): use ``&``, ``|``, ``~``."""
+
+    @property
+    def str(self: _ColExprString) -> ColStringNamespace:
+        """String functions; only on ``String`` (or ``Unknown``) expressions.
+
+        Examples
+        --------
+         >>> col("label").str.starts_with("MT-")
+         col('label').str.starts_with('MT-')
+        """
+
+@final
+class ColStringNamespace:
+    """String functions of a ``ColExpr`` (``ColExpr.str``).
+
+    Examples
+    --------
+    >>> col("symbol").str.starts_with("MT-")
+    col('symbol').str.starts_with('MT-')
+    """
+
+    def starts_with(self, prefix: builtins.str) -> ColExpr[Boolean]:
+        """Whether each value starts with ``prefix``.
+
+        Parameters
+        ----------
+        prefix : str
+            The prefix, compared byte for byte (case-sensitive).
+
+        Returns
+        -------
+         ColExpr[Boolean]
+            A new expression. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: the expression is not a string expression.
+
+        Examples
+        --------
+         >>> col("symbol").str.starts_with("MT-")
+         col('symbol').str.starts_with('MT-')
+        """
+
+    def ends_with(self, suffix: builtins.str) -> ColExpr[Boolean]:
+        """Whether each value ends with ``suffix``.
+
+        Parameters
+        ----------
+        suffix : str
+            The suffix, compared byte for byte (case-sensitive).
+
+        Returns
+        -------
+         ColExpr[Boolean]
+            A new expression. Nothing is read.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: the expression is not a string expression.
+
+        Examples
+        --------
+         >>> col("name").str.ends_with("-1")
+         col('name').str.ends_with('-1')
+        """
+
+_ColExprBoolean: TypeAlias = ColExpr[Boolean] | ColExpr[Unknown]
+_ColExprNumeric: TypeAlias = ColExpr[Numeric] | ColExpr[Unknown]
+_ColExprString: TypeAlias = ColExpr[String] | ColExpr[Unknown]

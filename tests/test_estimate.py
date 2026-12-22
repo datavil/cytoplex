@@ -16,7 +16,7 @@ from pathlib import Path
 
 import cytoplex
 import pytest
-from cytoplex import _cytoplex, cell_profile, feature_column
+from cytoplex import _cytoplex, col, feature_column
 
 # One pass over the 3-entry `uint32` layer: entries (8 bytes each), one tile's
 # `indptr` (4 097 x 4) and `tile_offsets` (2 x 8).
@@ -77,10 +77,12 @@ def test_estimates_read_nothing(store: Path) -> None:
         atlas,
         atlas.with_default_layer("counts"),
         atlas.filter(feature_column("feature_type") == "Gene Expression"),
-        atlas.with_default_layer("counts").filter(cell_profile("AAAC-1") > 0),
+        atlas.with_default_layer("counts").filter(
+            col("AAAC-1", layer="counts") > 0, axis="features"
+        ),
     ]
     shutil.rmtree(store)  # estimate() reads nothing
-    # The `cell_profile` filter makes a statistics pass and keeps 8 bytes per feature;
+    # The filter on a cell's values makes a statistics pass and keeps 8 bytes per feature;
     # its two passes read the store once, holding it (task 12.10): the 3 entries and
     # their indices, 8 bytes a cell of `indptr` and of position, 1 block.
     held = 3 * 8 + 2 * 8 + 512 + 2 * 8

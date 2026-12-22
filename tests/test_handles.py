@@ -124,17 +124,17 @@ def test_tables(store: Path) -> None:
     atlas = _cytoplex.scan(store)
     stored = _schema_json(store)
     assert atlas.cells.names() == ["cell_id"]
-    assert atlas.genes.names() == ["feature_id", "symbol", "feature_type"]
+    assert atlas.features.names() == ["feature_id", "symbol", "feature_type"]
     assert atlas.cells.schema() == stored["cells"]
-    assert atlas.genes.schema() == stored["features"]
+    assert atlas.features.schema() == stored["features"]
     assert atlas.cells.estimate() == {
         "n_rows": 2,
         "n_columns": 1,
         "nnz": None,
         "dense_bytes": None,
     }
-    assert atlas.genes.estimate()["n_rows"] == 3
-    assert repr(atlas.genes) == "<Table features: 3 rows x 3 columns>"
+    assert atlas.features.estimate()["n_rows"] == 3
+    assert repr(atlas.features) == "<Table features: 3 rows x 3 columns>"
 
 
 def test_matrix(store: Path) -> None:
@@ -176,7 +176,7 @@ def test_embedding_and_graph(store_with_members: Path) -> None:
 def test_embedding_names_resolve_as_features(store_with_members: Path) -> None:
     atlas = _cytoplex.scan(store_with_members)
     for name in atlas.embedding("X_pca").names():
-        assert repr(atlas.resolve(cytoplex.feature(name))).startswith("cell_embedding(")
+        assert repr(atlas.resolve(cytoplex.col(name))).startswith("cell_embedding(")
 
 
 def test_results_are_new_objects(store: Path) -> None:
@@ -184,19 +184,19 @@ def test_results_are_new_objects(store: Path) -> None:
     matrix = atlas.layer("counts")
     names = matrix.names()
     names.append("ENSG99")
-    schema = atlas.genes.schema()
+    schema = atlas.features.schema()
     schema["columns"].clear()
     estimate = matrix.estimate()
     estimate["nnz"] = 0
     assert matrix.names() == ["ENSG01", "ENSG02", "ENSG03"]
-    assert len(atlas.genes.schema()["columns"]) == 3
+    assert len(atlas.features.schema()["columns"]) == 3
     assert matrix.estimate()["nnz"] == 3
 
 
 def test_handles_leave_the_plan_unchanged(store: Path) -> None:
     atlas = _cytoplex.scan(store).with_default_layer("counts")
     before = str(atlas)
-    _ = (atlas.cells, atlas.genes, atlas.layer("counts"))
+    _ = (atlas.cells, atlas.features, atlas.layer("counts"))
     assert str(atlas) == before
     assert atlas.cells is not atlas.cells
 

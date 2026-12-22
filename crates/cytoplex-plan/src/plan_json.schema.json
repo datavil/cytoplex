@@ -406,17 +406,17 @@
       "properties": {
         "op": {
           "enum": [
-            "column", "recompute", "gene_expression", "gene_symbol", "cell_profile", "embedding",
-            "feature", "qc", "is_outlier", "feature_qc", "boolean", "int", "float", "string", "binary", "not",
+            "column", "recompute", "feature_values", "cell_values", "embedding",
+            "col", "qc", "is_outlier", "feature_qc", "boolean", "int", "float", "string", "binary", "not",
             "starts_with", "ends_with", "is_null", "is_not_null", "log1p"
           ]
         }
       },
       "allOf": [
-        {"if": {"required": ["op"], "properties": {"op": {"enum": ["column", "recompute", "feature"]}}}, "then": {"$ref": "#/$defs/entry_name"}},
-        {"if": {"required": ["op"], "properties": {"op": {"const": "gene_expression"}}}, "then": {"$ref": "#/$defs/entry_gene_expression"}},
-        {"if": {"required": ["op"], "properties": {"op": {"const": "gene_symbol"}}}, "then": {"$ref": "#/$defs/entry_gene_symbol"}},
-        {"if": {"required": ["op"], "properties": {"op": {"const": "cell_profile"}}}, "then": {"$ref": "#/$defs/entry_cell_profile"}},
+        {"if": {"required": ["op"], "properties": {"op": {"enum": ["column", "recompute"]}}}, "then": {"$ref": "#/$defs/entry_name"}},
+        {"if": {"required": ["op"], "properties": {"op": {"const": "feature_values"}}}, "then": {"$ref": "#/$defs/entry_feature_values"}},
+        {"if": {"required": ["op"], "properties": {"op": {"const": "col"}}}, "then": {"$ref": "#/$defs/entry_col"}},
+        {"if": {"required": ["op"], "properties": {"op": {"const": "cell_values"}}}, "then": {"$ref": "#/$defs/entry_cell_values"}},
         {"if": {"required": ["op"], "properties": {"op": {"const": "embedding"}}}, "then": {"$ref": "#/$defs/entry_embedding"}},
         {"if": {"required": ["op"], "properties": {"op": {"const": "qc"}}}, "then": {"$ref": "#/$defs/entry_qc"}},
         {"if": {"required": ["op"], "properties": {"op": {"const": "is_outlier"}}}, "then": {"$ref": "#/$defs/entry_is_outlier"}},
@@ -432,23 +432,24 @@
       ]
     },
     "entry_name": {
-      "description": "column / recompute: a table column; feature: a feature name as written.",
+      "description": "column / recompute: a table column.",
       "required": ["name"],
       "additionalProperties": false,
       "properties": {"op": true, "name": {"type": "string"}}
     },
-    "entry_gene_expression": {
+    "entry_feature_values": {
       "description": "A feature's values in a layer (cell expressions only).",
       "required": ["feature_id"],
       "additionalProperties": false,
       "properties": {"op": true, "layer": {"$ref": "#/$defs/string_or_null"}, "feature_id": {"type": "string"}}
     },
-    "entry_gene_symbol": {
-      "required": ["symbol"],
+    "entry_col": {
+      "description": "A name given to col(...), not resolved yet: with a layer, a feature ID or symbol (cell expressions) or a cell ID (feature expressions); by is symbol for a gene symbol.",
+      "required": ["name"],
       "additionalProperties": false,
-      "properties": {"op": true, "layer": {"$ref": "#/$defs/string_or_null"}, "symbol": {"type": "string"}}
+      "properties": {"op": true, "name": {"type": "string"}, "layer": {"$ref": "#/$defs/string_or_null"}, "by": {"enum": ["symbol", null]}}
     },
-    "entry_cell_profile": {
+    "entry_cell_values": {
       "description": "A cell's values in a layer (feature expressions only).",
       "required": ["cell_id"],
       "additionalProperties": false,

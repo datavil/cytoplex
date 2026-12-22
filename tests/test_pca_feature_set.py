@@ -115,7 +115,7 @@ def test_feature_set_arguments_are_coded(pbmc3k: Path) -> None:
         "highly_variable",
         cell_column("cell_id") == "x",
         feature_column("means"),
-        cytoplex.cell_profile("AAACATACAACCAC-1") > 0,
+        cytoplex.col("AAACATACAACCAC-1", layer="counts") > 0,
     ]
     for features in cases:
         with pytest.raises(cytoplex.ExpressionError) as raised:

@@ -218,7 +218,7 @@ fn estimate_dict<'py>(py: Python<'py>, estimate: Estimate) -> PyResult<Bound<'py
 
 /// The cell or feature table of a plan: read-only and lazy.
 ///
-/// Taken from ``Atlas.cells`` or ``Atlas.genes``. It reads nothing: ``names()``,
+/// Taken from ``Atlas.cells`` or ``Atlas.features``. It reads nothing: ``names()``,
 /// ``schema()`` and ``estimate()`` answer from the schema read when the plan was built,
 /// and the terminals ``to_polars()`` and ``lazy()`` run the plan (task 7.3). It has no
 /// method that changes it or the plan (R2).
@@ -302,7 +302,7 @@ impl PyTable {
     ///
     /// Examples
     /// --------
-    /// >>> scan(store).genes.names()
+    /// >>> scan(store).features.names()
     /// ['feature_id', 'symbol', 'feature_type']
     fn names(&self) -> Vec<String> {
         self.handle.names()
@@ -318,7 +318,7 @@ impl PyTable {
     ///
     /// Examples
     /// --------
-    /// >>> scan(store).genes.columns
+    /// >>> scan(store).features.columns
     /// ['feature_id', 'symbol', 'feature_type']
     #[getter]
     fn columns(&self) -> Vec<String> {
@@ -357,7 +357,7 @@ impl PyTable {
     ///
     /// Examples
     /// --------
-    /// >>> scan(store).genes.estimate()
+    /// >>> scan(store).features.estimate()
     /// {'n_rows': 3, 'n_columns': 3, 'nnz': None, 'dense_bytes': None}
     #[gen_stub(override_return_type(type_repr = "Estimate", imports = ()))]
     fn estimate<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
@@ -405,7 +405,7 @@ impl PyTable {
     ///
     /// Examples
     /// --------
-    /// >>> scan(store).genes.to_polars()["feature_id"].to_list()
+    /// >>> scan(store).features.to_polars()["feature_id"].to_list()
     /// ['ENSG01', 'ENSG02', 'ENSG03']
     #[pyo3(signature = (*, memory_limit = None, threads = None, progress = None))]
     #[gen_stub(override_return_type(type_repr = "polars.DataFrame", imports = ("polars",)))]
@@ -1095,7 +1095,7 @@ impl PyEmbedding {
     /// -------
     /// list of str
     ///     A new list; reads no data. For a cell embedding these are the full names
-    ///     ``feature(...)`` accepts (docs/col_names.md).
+    ///     ``col(...)`` accepts (docs/col_names.md).
     ///
     /// Examples
     /// --------

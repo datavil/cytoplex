@@ -31,7 +31,7 @@ import cytoplex
 import numpy as np
 import polars as pl
 import pytest
-from cytoplex import _cytoplex, cell_column, dtypes, feature_column, gene_expression
+from cytoplex import _cytoplex, cell_column, col, dtypes, feature_column
 from cytoplex.dtypes import Unknown
 
 
@@ -112,8 +112,8 @@ def test_null_tests_resolve_against_the_schema(tmp_path: Path) -> None:
     assert repr(resolved) == repr(keep)
     assert resolved.dtype is dtypes.Boolean
     # A matrix value is never null; the test is allowed (and always False).
-    assert repr(atlas.resolve(gene_expression("CD3E").is_null())) == (
-        "gene_expression('CD3E', layer='counts').is_null()"
+    assert repr(atlas.resolve(col("CD3E").is_null())) == (
+        "col('CD3E', layer='counts').is_null()"
     )
     with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.resolve(cell_column("missing").is_null())

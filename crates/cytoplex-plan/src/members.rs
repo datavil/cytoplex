@@ -313,8 +313,7 @@ pub(crate) fn reads_features(plan: &Plan) -> bool {
         found |= matches!(
             source,
             Source::Recompute { .. }
-                | Source::Expression { .. }
-                | Source::GeneSymbol { .. }
+                | Source::FeatureValues { .. }
                 | Source::Qc { .. }
                 | Source::Outlier(_)
         );
@@ -329,10 +328,10 @@ fn expr_reads<A: ExprAxis>(expr: &Expr<A>, input: &PlanSchema, reads: &mut Membe
         Source::Column { name } => {
             reads.insert(Member::column(A::AXIS, name.clone()));
         }
-        Source::Expression {
+        Source::FeatureValues {
             layer: Some(layer), ..
         }
-        | Source::Profile {
+        | Source::CellValues {
             layer: Some(layer), ..
         }
         | Source::FeatureQc {
@@ -370,11 +369,10 @@ fn expr_reads<A: ExprAxis>(expr: &Expr<A>, input: &PlanSchema, reads: &mut Membe
         }
         // A resolved expression names its layer and holds no symbol or feature leaf
         // (R6); nothing else to read.
-        Source::Expression { layer: None, .. }
-        | Source::Profile { layer: None, .. }
+        Source::FeatureValues { layer: None, .. }
+        | Source::CellValues { layer: None, .. }
         | Source::FeatureQc { layer: None, .. }
-        | Source::GeneSymbol { .. }
-        | Source::Feature { .. } => {}
+        | Source::Col { .. } => {}
     });
 }
 

@@ -203,16 +203,17 @@ class DuplicateIdError(CytoplexError, ValueError):
 
 
 class ResolutionError(CytoplexError, ValueError):
-    """A name or symbol does not resolve to exactly one feature.
+    """A name or symbol does not resolve to exactly one thing the plan holds.
 
     Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 
-    - ``CP-E201``: A feature name matches more than one feature.
+    - ``CP-E201``: A name matches more than one thing on its axis.
     - ``CP-E204``: A gene symbol matches more than one feature ID.
-    - ``CP-E208``: A feature name cannot name any feature.
-    - ``CP-E210``: A name does not match any column, feature, cell, embedding component or feature of the plan.
+    - ``CP-E208``: A name given to col(...) cannot name anything.
+    - ``CP-E210``: A name does not match any column, feature, cell or embedding component of the plan.
     - ``CP-E211``: A feature or cell is read from the default layer, but the plan has none.
     - ``CP-E214``: An argument that picks how a name is looked up is given a value it does not accept.
+    - ``CP-E222``: A name given to col(...) means something on the cells and on the features.
 
     See `CytoplexError` for the parameters and attributes.
 
@@ -232,6 +233,7 @@ class AxisError(CytoplexError, TypeError):
     Subclasses `CytoplexError` and `TypeError`. Raised with these codes:
 
     - ``CP-E202``: A cell expression and a feature expression are combined.
+    - ``CP-E223``: The axis= argument does not fit the axis of the expression.
 
     See `CytoplexError` for the parameters and attributes.
 
@@ -930,7 +932,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E201": _Entry(
         class_name="ResolutionError",
         message="ambiguous name '{name}': it matches {candidates}",
-        hint="pass one full name instead, one of {candidates}; where two share a full name, use cell_column(...), gene_expression(..., layer=...) or cell_embedding(...)",
+        hint="pass one full name instead, one of {candidates}; where two share a full name, use cell_column(...) or feature_column(...), col(..., layer=...), or cell_embedding(...) or feature_embedding(...)",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e201",
         fields=(
             _Field("name", "str"),
@@ -961,7 +963,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E204": _Entry(
         class_name="ResolutionError",
         message="symbol '{symbol}' matches more than one feature: {feature_ids}",
-        hint="select the feature by ID with by='id', one of {feature_ids}",
+        hint="name the feature by its ID, one of {feature_ids}",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e204",
         fields=(
             _Field("symbol", "str"),
@@ -1000,7 +1002,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     ),
     "CP-E208": _Entry(
         class_name="ResolutionError",
-        message="invalid feature name '{name}' in feature(...): {problem}",
+        message="invalid name '{name}' in col(...): {problem}",
         hint="write a short name such as 'CD3E' or 'cluster', or a full name '<prefix>:<name>' such as 'log1p:CD3E' or 'meta:cluster'",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e208",
         fields=(
@@ -1023,7 +1025,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E210": _Entry(
         class_name="ResolutionError",
         message="unknown {kind} '{name}' in {expression}: {problem}{suggestions}",
-        hint="names are matched exactly, case included; check '{name}' against the store's schema, and read a feature by its symbol with gene_expression(symbol, by='symbol')",
+        hint="names are matched exactly, case included; check '{name}' against the store's schema, and name a feature by its symbol alone with col(symbol, by='symbol')",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e210",
         fields=(
             _Field("kind", "str"),
@@ -1150,6 +1152,30 @@ _REGISTRY: Final[dict[str, _Entry]] = {
             _Field("axis", "str"),
             _Field("bound", "int"),
             _Field("counter", "str"),
+        ),
+    ),
+    "CP-E222": _Entry(
+        class_name="ResolutionError",
+        message="'{name}' in {operation}() names something on both axes: {cell_match} and {feature_match}",
+        hint="say which with axis='cells' or axis='features', or write the one you mean, such as {cell_match} or {feature_match}",
+        docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e222",
+        fields=(
+            _Field("name", "str"),
+            _Field("operation", "str"),
+            _Field("cell_match", "str"),
+            _Field("feature_match", "str"),
+        ),
+    ),
+    "CP-E223": _Entry(
+        class_name="AxisError",
+        message="{operation}(..., axis='{axis}') does not fit {expression}, an expression of the {expected}",
+        hint="leave axis out, or pass axis='{expected}'; to work on the {axis}, write an expression of the {axis}",
+        docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e223",
+        fields=(
+            _Field("operation", "str"),
+            _Field("axis", "str"),
+            _Field("expression", "str"),
+            _Field("expected", "str"),
         ),
     ),
     "CP-E301": _Entry(

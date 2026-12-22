@@ -422,10 +422,10 @@ impl CellStep {
 }
 
 /// The sources of a cell expression's leaves that a block computes (everything but
-/// table columns): [`Source::Expression`] and [`Source::Qc`]. Others are refused when
+/// table columns): [`Source::FeatureValues`] and [`Source::Qc`]. Others are refused when
 /// the pipeline is built.
 pub(crate) fn is_block_leaf(source: &Source) -> bool {
-    matches!(source, Source::Expression { .. } | Source::Qc { .. })
+    matches!(source, Source::FeatureValues { .. } | Source::Qc { .. })
 }
 
 /// `block` with only the rows where `keep` is set (all of it when every row is kept).

@@ -99,7 +99,7 @@ def _inspect(atlas: _cytoplex.Atlas) -> list[object]:
         atlas.schema(),
         atlas.peek(4).to_dict(as_series=False),
         atlas.peek(4).schema,
-        atlas.features().rows(),
+        atlas.names().rows(),
         atlas.estimate(),
         atlas.explain(),
         atlas.explain(format="json"),
@@ -220,7 +220,7 @@ def test_peek_refuses_a_cell_table_that_needs_the_matrix(
             total=total_counts(layer="counts")
         ),
         ("filter_cells", "layer:log1p"): atlas.filter(
-            cytoplex.gene_expression("ENSG01", layer="log1p") > 0
+            cytoplex.col("ENSG01", layer="log1p") > 0
         ).filter(cell_column("deep")),
         ("with_cells", "embedding:X_pca"): atlas.with_cells(
             first=cytoplex.cell_embedding("X_pca", 0)
@@ -262,7 +262,7 @@ def test_schema_of_a_scan_is_the_store_schema(store: Path) -> None:
     assert set(schema["tiling"]) == {"cell_block_size", "feature_block_size"}
     atlas = cytoplex.scan(store)
     assert schema["cells"] == atlas.cells.schema()
-    assert schema["features"] == atlas.genes.schema()
+    assert schema["features"] == atlas.features.schema()
     assert [column["name"] for column in schema["cells"]["columns"]] == [
         "cell_id",
         "depth",

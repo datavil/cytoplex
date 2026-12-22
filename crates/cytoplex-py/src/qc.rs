@@ -20,7 +20,7 @@ use pyo3_stub_gen::derive::*;
 use crate::atlas::wrong_type;
 use crate::chain;
 use crate::errors::to_py_err;
-use crate::expr::{PyCellExpr, PyFeatureExpr};
+use crate::expr::{AnyExpr, PyCellExpr, PyFeatureExpr};
 
 /// The QC leaf of `metric` on `layer`.
 fn qc(py: Python<'_>, layer: Option<&str>, metric: QcMetric) -> PyResult<PyCellExpr> {
@@ -29,19 +29,15 @@ fn qc(py: Python<'_>, layer: Option<&str>, metric: QcMetric) -> PyResult<PyCellE
         .map_err(|error| to_py_err(py, &error))
 }
 
-/// The feature set `features` given to `function`: a `FeatureExpr` (`CP-E205` otherwise).
+/// The feature set `features` given to `function`: a `FeatureExpr` or a `ColExpr` (`CP-E205`
+/// otherwise).
 fn feature_set(
     py: Python<'_>,
     function: &str,
     features: &Bound<'_, PyAny>,
 ) -> PyResult<FeatureExpr> {
-    match features.cast::<PyFeatureExpr>() {
-        Ok(features) => Ok(features.get().core().clone()),
-        Err(_) => Err(to_py_err(
-            py,
-            &wrong_type(function, "a boolean FeatureExpr", features),
-        )),
-    }
+    AnyExpr::feature(features)
+        .ok_or_else(|| to_py_err(py, &wrong_type(function, "a boolean FeatureExpr", features)))
 }
 
 /// Each cell's total count: the sum of its values over every feature, as a ``CellExpr``.
@@ -139,10 +135,8 @@ pub fn features_detected(py: Python<'_>, layer: Option<&str>) -> PyResult<PyCell
 #[gen_stub(override_return_type(type_repr = "CellExpr[Numeric]", imports = ()))]
 pub fn total_counts_in(
     py: Python<'_>,
-    #[gen_stub(override_type(type_repr = "_FeatureExprBoolean", imports = ()))] features: &Bound<
-        '_,
-        PyAny,
-    >,
+    #[gen_stub(override_type(type_repr = "_FeatureExprBoolean | _ColExprBoolean", imports = ()))]
+    features: &Bound<'_, PyAny>,
     layer: Option<&str>,
 ) -> PyResult<PyCellExpr> {
     let features = feature_set(py, "total_counts_in", features)?;
@@ -189,10 +183,8 @@ pub fn total_counts_in(
 #[gen_stub(override_return_type(type_repr = "CellExpr[Numeric]", imports = ()))]
 pub fn percent_counts_in(
     py: Python<'_>,
-    #[gen_stub(override_type(type_repr = "_FeatureExprBoolean", imports = ()))] features: &Bound<
-        '_,
-        PyAny,
-    >,
+    #[gen_stub(override_type(type_repr = "_FeatureExprBoolean | _ColExprBoolean", imports = ()))]
+    features: &Bound<'_, PyAny>,
     layer: Option<&str>,
 ) -> PyResult<PyCellExpr> {
     let features = feature_set(py, "percent_counts_in", features)?;
@@ -322,7 +314,7 @@ pub fn percent_counts_in_top_features(
 #[gen_stub(override_return_type(type_repr = "CellExpr[Boolean]", imports = ()))]
 pub fn is_outlier(
     py: Python<'_>,
-    #[gen_stub(override_type(type_repr = "_CellExprNumeric", imports = ()))] expr: &Bound<
+    #[gen_stub(override_type(type_repr = "_CellExprNumeric | _ColExprNumeric", imports = ()))] expr: &Bound<
         '_,
         PyAny,
     >,
@@ -332,14 +324,11 @@ pub fn is_outlier(
     side: &str,
     constant: f64,
 ) -> PyResult<PyCellExpr> {
-    let input = match expr.cast::<PyCellExpr>() {
-        Ok(expr) => expr.get().core().clone(),
-        Err(_) => {
-            return Err(to_py_err(
-                py,
-                &wrong_type("is_outlier", "a numeric CellExpr", expr),
-            ));
-        }
+    let Some(input) = AnyExpr::cell(expr) else {
+        return Err(to_py_err(
+            py,
+            &wrong_type("is_outlier", "a numeric CellExpr", expr),
+        ));
     };
     let Some(side) = OutlierSide::from_name(side) else {
         let error = CytoplexError::InvalidChoice {

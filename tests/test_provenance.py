@@ -215,7 +215,7 @@ def test_a_column_computed_after_an_aggregate_is_recomputed(tmp_path: Path) -> N
     assert cells["again"].to_list() == cells["depth"].to_list()
     features = written.with_features(
         again=feature_column("seen").recompute()
-    ).genes.to_polars()
+    ).features.to_polars()
     assert features["again"].to_list() == features["seen"].to_list()
 
 

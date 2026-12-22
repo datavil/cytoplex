@@ -31,8 +31,8 @@ Ranges:
 | Class | Builtin base | Raised when | Codes |
 | --- | --- | --- | --- |
 | `DuplicateIdError` | `ValueError` | Cell or feature IDs that must be unique are not. | [CP-E101](#cp-e101), [CP-E130](#cp-e130) |
-| `ResolutionError` | `ValueError` | A name or symbol does not resolve to exactly one feature. | [CP-E201](#cp-e201), [CP-E204](#cp-e204), [CP-E208](#cp-e208), [CP-E210](#cp-e210), [CP-E211](#cp-e211), [CP-E214](#cp-e214) |
-| `AxisError` | `TypeError` | An expression mixes the cells and features axes (R5). | [CP-E202](#cp-e202) |
+| `ResolutionError` | `ValueError` | A name or symbol does not resolve to exactly one thing the plan holds. | [CP-E201](#cp-e201), [CP-E204](#cp-e204), [CP-E208](#cp-e208), [CP-E210](#cp-e210), [CP-E211](#cp-e211), [CP-E214](#cp-e214), [CP-E222](#cp-e222) |
+| `AxisError` | `TypeError` | An expression mixes the cells and features axes (R5). | [CP-E202](#cp-e202), [CP-E223](#cp-e223) |
 | `RemovedFeatureError` | `ValueError` | A feature removed earlier in the plan is read again (R9). | [CP-E203](#cp-e203) |
 | `StaleColumnError` | `ValueError` | A derived column is read after its inputs changed upstream. | [CP-E301](#cp-e301) |
 | `LineageError` | `ValueError` | A column is asked to be recomputed but records no lineage to recompute it from. | [CP-E302](#cp-e302), [CP-E303](#cp-e303), [CP-E304](#cp-e304) |
@@ -421,13 +421,13 @@ A store with modalities is given where a store with one matrix is needed (format
 
 ## CP-E201
 
-A feature name matches more than one feature.
+A name matches more than one thing on its axis.
 
 - Class: `ResolutionError`
 - Message: `ambiguous name '{name}': it matches {candidates}`
-- Hint: `pass one full name instead, one of {candidates}; where two share a full name, use cell_column(...), gene_expression(..., layer=...) or cell_embedding(...)`
+- Hint: `pass one full name instead, one of {candidates}; where two share a full name, use cell_column(...) or feature_column(...), col(..., layer=...), or cell_embedding(...) or feature_embedding(...)`
 - Fields:
-    - `name` (str): The name as written to feature(...). Example: `CD3E`.
+    - `name` (str): The name as written to col(...). Example: `CD3E`.
     - `candidates` (list[str]): The full names it matches (docs/col_names.md), each followed by its kind when two are written alike. Example: `'meta:CD3E', 'log1p:CD3E'`.
 
 ## CP-E202
@@ -459,7 +459,7 @@ A gene symbol matches more than one feature ID.
 
 - Class: `ResolutionError`
 - Message: `symbol '{symbol}' matches more than one feature: {feature_ids}`
-- Hint: `select the feature by ID with by='id', one of {feature_ids}`
+- Hint: `name the feature by its ID, one of {feature_ids}`
 - Fields:
     - `symbol` (str): The symbol as written. Example: `TBCE`.
     - `feature_ids` (list[str]): The feature IDs that carry this symbol. Example: `'ENSG00000284770', 'ENSG00000285053'`.
@@ -501,10 +501,10 @@ An expression tree is deeper than cytoplex builds.
 
 ## CP-E208
 
-A feature name cannot name any feature.
+A name given to col(...) cannot name anything.
 
 - Class: `ResolutionError`
-- Message: `invalid feature name '{name}' in feature(...): {problem}`
+- Message: `invalid name '{name}' in col(...): {problem}`
 - Hint: `write a short name such as 'CD3E' or 'cluster', or a full name '<prefix>:<name>' such as 'log1p:CD3E' or 'meta:cluster'`
 - Fields:
     - `name` (str): The name as written. Example: `log1p:`.
@@ -525,17 +525,17 @@ An embedding component is not a non-negative int.
 
 ## CP-E210
 
-A name does not match any column, feature, cell, embedding component or feature of the plan.
+A name does not match any column, feature, cell or embedding component of the plan.
 
 - Class: `ResolutionError`
 - Message: `unknown {kind} '{name}' in {expression}: {problem}{suggestions}`
-- Hint: `names are matched exactly, case included; check '{name}' against the store's schema, and read a feature by its symbol with gene_expression(symbol, by='symbol')`
+- Hint: `names are matched exactly, case included; check '{name}' against the store's schema, and name a feature by its symbol alone with col(symbol, by='symbol')`
 - Fields:
-    - `kind` (str): What the name should name: `cell column`, `feature column`, `feature`, `gene symbol`, `cell`, `cell embedding`, `feature embedding`, `embedding component` or `feature`. Example: `feature`.
+    - `kind` (str): What the name should name: `cell column`, `feature column`, `feature`, `gene symbol`, `cell`, `cell embedding`, `feature embedding`, `embedding component`, or `name` for a name given to col(...), which can be any of them. Example: `name`.
     - `name` (str): The name as written. Example: `CD3`.
-    - `expression` (str): The expression it was written in, as code. Example: `feature('CD3')`.
+    - `expression` (str): The expression it was written in, as code. Example: `col('CD3')`.
     - `problem` (str): Why nothing matches. Example: `it is not a column of the cell table, a feature ID or a gene symbol`.
-    - `suggestions` (suggestions): Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a feature ID or a feature name reads `CD3E (gene symbol)`. Empty when none is close. Example: `'CD3E (gene symbol)', 'CD3D (gene symbol)', 'CD3G (gene symbol)'`.
+    - `suggestions` (suggestions): Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a feature ID or a col(...) name reads `CD3E (gene symbol)`. Empty when none is close. Example: `'CD3E (gene symbol)', 'CD3D (gene symbol)', 'CD3G (gene symbol)'`.
 
 ## CP-E211
 
@@ -545,7 +545,7 @@ A feature or cell is read from the default layer, but the plan has none.
 - Message: `{expression} reads the default layer, but the plan has none`
 - Hint: `set one with .with_default_layer(...) before resolving, or name the layer; the store has {layers}`
 - Fields:
-    - `expression` (str): The expression that reads it, as code. Example: `feature('CD3E')`.
+    - `expression` (str): The expression that reads it, as code. Example: `col('CD3E')`.
     - `layers` (list[str]): The store's layers. Example: `'counts', 'log1p'`.
 
 ## CP-E212
@@ -579,7 +579,7 @@ An argument that picks how a name is looked up is given a value it does not acce
 - Message: `{function}(..., {parameter}={value}) is not accepted`
 - Hint: `{parameter} takes one of {accepted}`
 - Fields:
-    - `function` (str): The function or method called. Example: `gene_expression`.
+    - `function` (str): The function or method called. Example: `col`.
     - `parameter` (str): The argument name. Example: `by`.
     - `value` (str): The value given, as code. Example: `'name'`.
     - `accepted` (list[str]): The values it accepts; of more than 5 groups of a column, the first 5 and '...'. Example: `'id', 'symbol'`.
@@ -666,6 +666,32 @@ Atlas.shape is read after a filter, when only an upper bound of a size is known.
     - `axis` (str): The axis whose size is not known: cells or features. Example: `cells`.
     - `bound` (int): The upper bound the plan knows. Example: `2700`.
     - `counter` (str): The method that counts them. Example: `count_cells`.
+
+## CP-E222
+
+A name given to col(...) means something on the cells and on the features.
+
+- Class: `ResolutionError`
+- Message: `'{name}' in {operation}() names something on both axes: {cell_match} and {feature_match}`
+- Hint: `say which with axis='cells' or axis='features', or write the one you mean, such as {cell_match} or {feature_match}`
+- Fields:
+    - `name` (str): The name as written to col(...). Example: `label`.
+    - `operation` (str): The method the expression is given to. Example: `filter`.
+    - `cell_match` (str): What the name means on the cells, as code. Example: `cell_column('label')`.
+    - `feature_match` (str): What the name means on the features, as code. Example: `feature_column('label')`.
+
+## CP-E223
+
+The axis= argument does not fit the axis of the expression.
+
+- Class: `AxisError`
+- Message: `{operation}(..., axis='{axis}') does not fit {expression}, an expression of the {expected}`
+- Hint: `leave axis out, or pass axis='{expected}'; to work on the {axis}, write an expression of the {axis}`
+- Fields:
+    - `operation` (str): The method called. Example: `filter`.
+    - `axis` (str): The axis given: cells or features. Example: `features`.
+    - `expression` (str): The expression, as code. Example: `cell_column('n_features') > 200`.
+    - `expected` (str): The expression's axis: cells or features. Example: `cells`.
 
 ## CP-E301
 

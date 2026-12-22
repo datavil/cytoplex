@@ -164,7 +164,7 @@ def main() -> None:
                     return execute(threads=threads)
 
                 outputs[threads] = [
-                    plan.genes.to_polars(threads=threads),
+                    plan.features.to_polars(threads=threads),
                     plan.cells.to_polars(threads=threads),
                 ]
             else:

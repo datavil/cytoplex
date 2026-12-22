@@ -115,7 +115,7 @@ fn resolving_names_the_layer_and_resolves_the_feature_set() {
 #[test]
 fn a_feature_set_must_be_a_boolean_predicate_on_feature_columns() {
     // Numeric at construction: refused at once.
-    let numeric = FeatureExpr::profile(None, "AAAC-1");
+    let numeric = FeatureExpr::cell_values(None, "AAAC-1");
     let error = CellExpr::qc(None, QcMetric::TotalCountsIn { features: numeric }).unwrap_err();
     assert_eq!(error.code(), "CP-E205");
     assert!(error.to_string().contains("total_counts_in"), "{error}");
@@ -133,7 +133,7 @@ fn a_feature_set_must_be_a_boolean_predicate_on_feature_columns() {
         "{error}"
     );
     // A boolean predicate reading matrix values is not a feature set.
-    let profile = FeatureExpr::profile(Some("counts".to_owned()), "AAAC-1");
+    let profile = FeatureExpr::cell_values(Some("counts".to_owned()), "AAAC-1");
     let reads_matrix = FeatureExpr::binary(
         Operand::Expr(profile),
         BinaryOp::Gt,

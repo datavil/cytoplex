@@ -1,7 +1,7 @@
 //! The feature identity of a store, as the feature resolver looks it up (tasks 3.5, 3.9).
 //!
 //! Does: hold the `feature_id` column of `features.parquet`, read once when a plan is
-//! scanned, as a set (so gene names resolve and are checked at plan build, R6) and in
+//! scanned, as a set (so feature names resolve and are checked at plan build, R6) and in
 //! table order (the column names of a layer, `Matrix.names()`, task 3.6); and, when the
 //! store has one, its `symbol` column as an index from each symbol to the IDs of the
 //! features that carry it, in table order (`by="symbol"`, task 3.9). Symbols need not be

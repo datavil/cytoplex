@@ -1,6 +1,6 @@
 //! Task 3.4: the syntax of `feature(...)` names. Short and full names parse, `Display`
 //! gives the parsed text back, names that can never resolve are `CP-E208`, and
-//! `CellExpr::feature` leaves an unresolved `Source::Feature` leaf (resolution is 3.5).
+//! `CellExpr::col` leaves an unresolved `Source::Feature` leaf (resolution is 3.5).
 #![allow(clippy::unwrap_used)]
 
 use cytoplex_core::{BinaryOp, CellExpr, ColName, ExprDtype, ExprNode, Literal, Source};
@@ -65,31 +65,30 @@ fn names_that_cannot_resolve_are_ky_e208() {
     assert_eq!(error.code(), "CP-E208");
     assert_eq!(
         error.to_string(),
-        "CP-E208: invalid feature name 'log1p:' in feature(...): nothing follows 'log1p:'"
+        "CP-E208: invalid name 'log1p:' in col(...): nothing follows 'log1p:'"
     );
     assert!(error.hint().contains("'log1p:CD3E'"));
 }
 
 #[test]
 fn col_leaves_an_unresolved_leaf() {
-    let expr = CellExpr::feature("log1p:CD3E").unwrap();
+    let expr = CellExpr::col("log1p:CD3E").unwrap();
     assert_eq!(expr.dtype(), ExprDtype::Unknown);
     assert_eq!(
         **expr.node(),
-        ExprNode::Source(Source::Feature {
-            name: full("log1p", "CD3E")
+        ExprNode::Source(Source::Col {
+            name: full("log1p", "CD3E"),
+            layer: None,
+            by_symbol: false,
         })
     );
     assert!(!expr.is_metadata_only());
     assert!(expr.to_polars().is_none());
-    assert_eq!(expr.to_string(), "feature('log1p:CD3E')");
+    assert_eq!(expr.to_string(), "col('log1p:CD3E')");
     let compared = CellExpr::binary(expr, BinaryOp::Gt, Literal::Float(1.5)).unwrap();
-    assert_eq!(compared.to_string(), "feature('log1p:CD3E') > 1.5");
-    assert_eq!(
-        CellExpr::feature("it's").unwrap().to_string(),
-        r"feature('it\'s')"
-    );
-    assert_eq!(CellExpr::feature("").unwrap_err().code(), "CP-E208");
+    assert_eq!(compared.to_string(), "col('log1p:CD3E') > 1.5");
+    assert_eq!(CellExpr::col("it's").unwrap().to_string(), r"col('it\'s')");
+    assert_eq!(CellExpr::col("").unwrap_err().code(), "CP-E208");
 }
 
 proptest! {

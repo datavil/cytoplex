@@ -341,7 +341,7 @@ fn an_on_between_maps_does_not_stop_their_fusion() {
 /// CPU; a filter on QC metrics alone has one since 9.10), a
 /// second `normalize_total` (GPU) reading the filter's output, then `scale` (CPU).
 fn alternating(request: DeviceRequest) -> Arc<Plan> {
-    let value = CellExpr::expression(Some("logn".to_owned()), "G0");
+    let value = CellExpr::feature_values(Some("logn".to_owned()), "G0");
     let expressed = Expr::binary(value, BinaryOp::GtEq, Literal::Float(0.0)).unwrap();
     scan()
         .normalize_total(Some(1e4), Some("counts"), "norm")
@@ -503,7 +503,7 @@ fn qc_steps(request: DeviceRequest) -> Arc<Plan> {
     let mixed = Expr::binary(
         qc(QcMetric::TotalCounts),
         BinaryOp::Add,
-        CellExpr::expression(Some("counts".to_owned()), "G0"),
+        CellExpr::feature_values(Some("counts".to_owned()), "G0"),
     )
     .unwrap();
     scan()

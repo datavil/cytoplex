@@ -35,7 +35,7 @@ doc = "Cell or feature IDs that must be unique are not."
 
 [classes.ResolutionError]
 base = "ValueError"
-doc = "A name or symbol does not resolve to exactly one feature."
+doc = "A name or symbol does not resolve to exactly one thing the plan holds."
 
 [classes.AxisError]
 base = "TypeError"
@@ -509,11 +509,11 @@ fields = [
 code = "CP-E201"
 variant = "AmbiguousName"
 class = "ResolutionError"
-summary = "A feature name matches more than one feature."
+summary = "A name matches more than one thing on its axis."
 message = "ambiguous name '{name}': it matches {candidates}"
-hint = "pass one full name instead, one of {candidates}; where two share a full name, use cell_column(...), gene_expression(..., layer=...) or cell_embedding(...)"
+hint = "pass one full name instead, one of {candidates}; where two share a full name, use cell_column(...) or feature_column(...), col(..., layer=...), or cell_embedding(...) or feature_embedding(...)"
 fields = [
-    { name = "name", type = "str", doc = "The name as written to feature(...).", example = "CD3E" },
+    { name = "name", type = "str", doc = "The name as written to col(...).", example = "CD3E" },
     { name = "candidates", type = "list[str]", doc = "The full names it matches (docs/col_names.md), each followed by its kind when two are written alike.", example = ["meta:CD3E", "log1p:CD3E"] },
 ]
 
@@ -548,7 +548,7 @@ variant = "AmbiguousSymbol"
 class = "ResolutionError"
 summary = "A gene symbol matches more than one feature ID."
 message = "symbol '{symbol}' matches more than one feature: {feature_ids}"
-hint = "select the feature by ID with by='id', one of {feature_ids}"
+hint = "name the feature by its ID, one of {feature_ids}"
 fields = [
     { name = "symbol", type = "str", doc = "The symbol as written.", example = "TBCE" },
     { name = "feature_ids", type = "list[str]", doc = "The feature IDs that carry this symbol.", example = ["ENSG00000284770", "ENSG00000285053"] },
@@ -596,8 +596,8 @@ fields = [
 code = "CP-E208"
 variant = "ColNameSyntax"
 class = "ResolutionError"
-summary = "A feature name cannot name any feature."
-message = "invalid feature name '{name}' in feature(...): {problem}"
+summary = "A name given to col(...) cannot name anything."
+message = "invalid name '{name}' in col(...): {problem}"
 hint = "write a short name such as 'CD3E' or 'cluster', or a full name '<prefix>:<name>' such as 'log1p:CD3E' or 'meta:cluster'"
 fields = [
     { name = "name", type = "str", doc = "The name as written.", example = "log1p:" },
@@ -622,15 +622,15 @@ fields = [
 code = "CP-E210"
 variant = "UnknownName"
 class = "ResolutionError"
-summary = "A name does not match any column, feature, cell, embedding component or feature of the plan."
+summary = "A name does not match any column, feature, cell or embedding component of the plan."
 message = "unknown {kind} '{name}' in {expression}: {problem}{suggestions}"
-hint = "names are matched exactly, case included; check '{name}' against the store's schema, and read a feature by its symbol with gene_expression(symbol, by='symbol')"
+hint = "names are matched exactly, case included; check '{name}' against the store's schema, and name a feature by its symbol alone with col(symbol, by='symbol')"
 fields = [
-    { name = "kind", type = "str", doc = "What the name should name: `cell column`, `feature column`, `feature`, `gene symbol`, `cell`, `cell embedding`, `feature embedding`, `embedding component` or `feature`.", example = "feature" },
+    { name = "kind", type = "str", doc = "What the name should name: `cell column`, `feature column`, `feature`, `gene symbol`, `cell`, `cell embedding`, `feature embedding`, `embedding component`, or `name` for a name given to col(...), which can be any of them.", example = "name" },
     { name = "name", type = "str", doc = "The name as written.", example = "CD3" },
-    { name = "expression", type = "str", doc = "The expression it was written in, as code.", example = "feature('CD3')" },
+    { name = "expression", type = "str", doc = "The expression it was written in, as code.", example = "col('CD3')" },
     { name = "problem", type = "str", doc = "Why nothing matches.", example = "it is not a column of the cell table, a feature ID or a gene symbol" },
-    { name = "suggestions", type = "suggestions", doc = "Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a feature ID or a feature name reads `CD3E (gene symbol)`. Empty when none is close.", example = ["CD3E (gene symbol)", "CD3D (gene symbol)", "CD3G (gene symbol)"] },
+    { name = "suggestions", type = "suggestions", doc = "Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a feature ID or a col(...) name reads `CD3E (gene symbol)`. Empty when none is close.", example = ["CD3E (gene symbol)", "CD3D (gene symbol)", "CD3G (gene symbol)"] },
 ]
 
 [[errors]]
@@ -641,7 +641,7 @@ summary = "A feature or cell is read from the default layer, but the plan has no
 message = "{expression} reads the default layer, but the plan has none"
 hint = "set one with .with_default_layer(...) before resolving, or name the layer; the store has {layers}"
 fields = [
-    { name = "expression", type = "str", doc = "The expression that reads it, as code.", example = "feature('CD3E')" },
+    { name = "expression", type = "str", doc = "The expression that reads it, as code.", example = "col('CD3E')" },
     { name = "layers", type = "list[str]", doc = "The store's layers.", example = ["counts", "log1p"] },
 ]
 
@@ -678,7 +678,7 @@ summary = "An argument that picks how a name is looked up is given a value it do
 message = "{function}(..., {parameter}={value}) is not accepted"
 hint = "{parameter} takes one of {accepted}"
 fields = [
-    { name = "function", type = "str", doc = "The function or method called.", example = "gene_expression" },
+    { name = "function", type = "str", doc = "The function or method called.", example = "col" },
     { name = "parameter", type = "str", doc = "The argument name.", example = "by" },
     { name = "value", type = "str", doc = "The value given, as code.", example = "'name'" },
     { name = "accepted", type = "list[str]", doc = "The values it accepts; of more than 5 groups of a column, the first 5 and '...'.", example = ["id", "symbol"] },
@@ -772,6 +772,34 @@ fields = [
     { name = "axis", type = "str", doc = "The axis whose size is not known: cells or features.", example = "cells" },
     { name = "bound", type = "int", doc = "The upper bound the plan knows.", example = 2700 },
     { name = "counter", type = "str", doc = "The method that counts them.", example = "count_cells" },
+]
+
+[[errors]]
+code = "CP-E222"
+variant = "NameOnBothAxes"
+class = "ResolutionError"
+summary = "A name given to col(...) means something on the cells and on the features."
+message = "'{name}' in {operation}() names something on both axes: {cell_match} and {feature_match}"
+hint = "say which with axis='cells' or axis='features', or write the one you mean, such as {cell_match} or {feature_match}"
+fields = [
+    { name = "name", type = "str", doc = "The name as written to col(...).", example = "label" },
+    { name = "operation", type = "str", doc = "The method the expression is given to.", example = "filter" },
+    { name = "cell_match", type = "str", doc = "What the name means on the cells, as code.", example = "cell_column('label')" },
+    { name = "feature_match", type = "str", doc = "What the name means on the features, as code.", example = "feature_column('label')" },
+]
+
+[[errors]]
+code = "CP-E223"
+variant = "AxisMismatch"
+class = "AxisError"
+summary = "The axis= argument does not fit the axis of the expression."
+message = "{operation}(..., axis='{axis}') does not fit {expression}, an expression of the {expected}"
+hint = "leave axis out, or pass axis='{expected}'; to work on the {axis}, write an expression of the {axis}"
+fields = [
+    { name = "operation", type = "str", doc = "The method called.", example = "filter" },
+    { name = "axis", type = "str", doc = "The axis given: cells or features.", example = "features" },
+    { name = "expression", type = "str", doc = "The expression, as code.", example = "cell_column('n_features') > 200" },
+    { name = "expected", type = "str", doc = "The expression's axis: cells or features.", example = "cells" },
 ]
 
 [[errors]]

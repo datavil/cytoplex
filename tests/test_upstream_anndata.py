@@ -68,7 +68,7 @@ def test_backwards_compat_files(tmp_path: Path, version: str) -> None:
     assert atlas.feature_ids().to_list() == var.index.tolist()
     for frame, expected in (
         (atlas.cells.to_polars(), obs),
-        (atlas.genes.to_polars(), var),
+        (atlas.features.to_polars(), var),
     ):
         assert frame.columns[1:] == expected.columns.tolist()
         for name in expected.columns:

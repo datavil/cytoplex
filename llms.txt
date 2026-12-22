@@ -19,9 +19,12 @@ How to use it:
 - Run it with a terminal: `collect()` or `sink_zarr(...)` / `sink_h5ad(...)`, or read
   parts as Polars, NumPy or SciPy through `pull`, `select` and the handles'
   `to_*` methods (each says whether it copies).
-- Expressions are typed by axis: `cell_column`, `gene_expression`, `cytoplex.qc.*`
-  build `CellExpr`, `feature_column` and `cell_profile` build `FeatureExpr`; mixing them
-  fails when the plan is built.
+- `col(name)` names anything: a cell column, a feature by ID or symbol or an embedding
+  component where one value per cell is needed, a feature column where one per feature is.
+  `filter` finds the axis its names belong to and asks for `axis=` when one is on both.
+- Expressions are typed by axis: `cell_column` and `cell_embedding` build `CellExpr`,
+  `feature_column` and `feature_embedding` build `FeatureExpr`; mixing them fails when the
+  plan is built.
 - Every error is a `CytoplexError` subclass with a stable `CP-Exxx` code and a fix.
 - Seed, layer, device and memory limit are arguments; there is no global state.
 
@@ -74,17 +77,25 @@ One component of a cell embedding, as a ``CellExpr``.
 cell_embedding('pca', 0) * 2
 ```
 
-### cell_profile
+### col
 
 ```python
-cell_profile(cell_id: str, /, *, layer: str | None = None) -> FeatureExpr[Numeric]
+col(name: str, /, *, layer: str | None = None, by: Literal['symbol'] | None = None) -> ColExpr[Unknown]
 ```
 
-The values of one cell across features, as a ``FeatureExpr``.
+A name, on the cells or on the features, as a ``ColExpr``.
 
 ```python
->>> cell_profile("AAACATACAACCAC-1", layer="counts") > 0
-cell_profile('AAACATACAACCAC-1', layer='counts') > 0
+>>> col("CD3E", layer="log1p") > 1.5
+col('CD3E', layer='log1p') > 1.5
+>>> col("log1p:CD3E").dtype
+<class 'cytoplex.dtypes.Unknown'>
+>>> col("CD3E", by="symbol")
+col('CD3E', by='symbol')
+>>> col("log1p:")
+Traceback (most recent call last):
+    ...
+cytoplex.errors.ResolutionError: CP-E208: invalid name 'log1p:' in col(...)...
 ```
 
 ### concat
@@ -145,25 +156,6 @@ Import a single-cell matrix file into a new cytoplex store.
 >>> schema = json.loads((folder / "pbmc.cpx" / "schema.json").read_text())
 >>> schema["n_cells"], schema["n_features"], schema["layers"]
 (2, 3, [{'name': 'counts', 'dtype': 'uint32', 'nnz': 3}])
-```
-
-### feature
-
-```python
-feature(name: str, /) -> CellExpr[Unknown]
-```
-
-A cell feature by name, as a ``CellExpr``.
-
-```python
->>> feature("log1p:CD3E") > 1.5
-feature('log1p:CD3E') > 1.5
->>> feature("CD3E").dtype
-<class 'cytoplex.dtypes.Unknown'>
->>> feature("log1p:")
-Traceback (most recent call last):
-    ...
-cytoplex.errors.ResolutionError: CP-E208: invalid feature name 'log1p:'...
 ```
 
 ### feature_column
@@ -253,23 +245,6 @@ SCAN "pbmc.cpx" (2 cells x 1 features)
 Traceback (most recent call last):
     ...
 cytoplex.errors.PlanError: CP-E218: the plan JSON has version 1, but this cytoplex reads only version 2...
-```
-
-### gene_expression
-
-```python
-gene_expression(feature_id: str, /, *, layer: str | None = None, by: Literal['id', 'symbol'] = 'id') -> CellExpr[Numeric]
-```
-
-The values of one feature across cells, as a ``CellExpr``.
-
-```python
->>> gene_expression("CD3E", layer="log1p") > 1.5
-gene_expression('CD3E', layer='log1p') > 1.5
->>> gene_expression("CD3E").dtype
-<class 'cytoplex.dtypes.Numeric'>
->>> gene_expression("CD3E", by="symbol")
-gene_expression('CD3E', by='symbol')
 ```
 
 ### plan_json_schema
@@ -452,16 +427,16 @@ The cell table: a read-only, lazy handle (nothing is read).
 ['cell_id']
 ```
 
-### Atlas.genes
+### Atlas.features
 
 ```python
-Atlas.genes: Table
+Atlas.features: Table
 ```
 
 The feature table: a read-only, lazy handle (nothing is read).
 
 ```python
->>> scan(store).genes.names()
+>>> scan(store).features.names()
 ['feature_id', 'symbol', 'feature_type']
 ```
 
@@ -483,25 +458,31 @@ SCAN "..." (2 cells x 3 features)
 ### Atlas.resolve
 
 ```python
-Atlas.resolve(expression: FeatureExpr[_D], /) -> FeatureExpr[_D]
-Atlas.resolve(expression: CellExpr[_D], /) -> CellExpr[_D]
+Atlas.resolve(expression: FeatureExpr[_D], /, axis: Literal['features', 1] | None = None) -> FeatureExpr[_D]
+Atlas.resolve(expression: CellExpr[_D], /, axis: Literal['cells', 0] | None = None) -> CellExpr[_D]
+Atlas.resolve(expression: ColExpr[_D], /, axis: Literal['cells', 0]) -> CellExpr[_D]
+Atlas.resolve(expression: ColExpr[_D], /, axis: Literal['features', 1]) -> FeatureExpr[_D]
+Atlas.resolve(expression: ColExpr[_D], /, axis: None = None) -> CellExpr[_D] | FeatureExpr[_D]
 ```
 
 Resolve the names in an expression against this plan (R6).
 
 ```python
 >>> atlas = scan(store).with_default_layer("counts")
->>> atlas.resolve(feature("ENSG01") > 1)
-gene_expression('ENSG01', layer='counts') > 1
->>> atlas.resolve(feature("meta:cell_id").str.starts_with("AAA"))
+>>> atlas.resolve(col("CD3E") > 1)
+col('ENSG01', layer='counts') > 1
+>>> atlas.resolve(col("symbol") == "CD3E")
+feature_column('symbol') == 'CD3E'
+>>> atlas.resolve(col("meta:cell_id").str.starts_with("AAA"))
 cell_column('cell_id').str.starts_with('AAA')
 ```
 
 ### Atlas.filter
 
 ```python
-Atlas.filter(predicate: _FeatureExprBoolean, /) -> Atlas
-Atlas.filter(predicate: _CellExprBoolean, /) -> Atlas
+Atlas.filter(predicate: _FeatureExprBoolean, /, axis: Literal['features', 1] | None = None) -> Atlas
+Atlas.filter(predicate: _CellExprBoolean, /, axis: Literal['cells', 0] | None = None) -> Atlas
+Atlas.filter(predicate: _ColExprBoolean, /, axis: Literal['cells', 'features', 0, 1] | None = None) -> Atlas
 ```
 
 Keep the cells or the features where a boolean expression is true.
@@ -513,6 +494,9 @@ FILTER_FEATURES feature_column('feature_type') == 'Gene Expression'
 SCAN "..." (2 cells x 3 features)
 >>> print(atlas.filter(total_counts(layer="counts") >= 6))
 FILTER_CELLS total_counts(layer='counts') >= 6
+SCAN "..." (2 cells x 3 features)
+>>> print(atlas.filter(col("symbol") == "CD3E"))
+FILTER_FEATURES feature_column('symbol') == 'CD3E'
 SCAN "..." (2 cells x 3 features)
 ```
 
@@ -547,7 +531,7 @@ SCAN "..." (2 cells x 3 features)
 ### Atlas.with_cells
 
 ```python
-Atlas.with_cells(**columns: CellExpr[ExprDtype]) -> Atlas
+Atlas.with_cells(**columns: CellExpr[ExprDtype] | ColExpr[ExprDtype]) -> Atlas
 ```
 
 Add or replace cell columns, each computed from a cell expression.
@@ -561,7 +545,7 @@ SCAN "..." (2 cells x 3 features)
 ### Atlas.with_features
 
 ```python
-Atlas.with_features(**columns: FeatureExpr[ExprDtype]) -> Atlas
+Atlas.with_features(**columns: FeatureExpr[ExprDtype] | ColExpr[ExprDtype]) -> Atlas
 ```
 
 Add or replace feature columns, each computed from a feature expression.
@@ -606,7 +590,7 @@ Add feature columns computed outside cytoplex, matched by feature ID.
 >>> print(atlas)
 JOIN_FEATURES "lineage" (2 IDs)
 SCAN "..." (2 cells x 3 features)
->>> atlas.genes.to_polars()["lineage"].to_list()
+>>> atlas.features.to_polars()["lineage"].to_list()
 ['T', None, 'B']
 ```
 
@@ -723,7 +707,7 @@ SCAN "..." (2 cells x 3 features)
 ### Atlas.pca
 
 ```python
-Atlas.pca(*, layer: str | None = None, into: str | None = None, n_components: int | None = None, seed: int, features: _FeatureExprBoolean | Literal['auto'] | None = 'auto') -> Atlas
+Atlas.pca(*, layer: str | None = None, into: str | None = None, n_components: int | None = None, seed: int, features: _FeatureExprBoolean | _ColExprBoolean | Literal['auto'] | None = 'auto') -> Atlas
 ```
 
 Principal components of a layer (scanpy's ``pca``, implicit centring).
@@ -1084,16 +1068,16 @@ cytoplex.errors.MissingMemberError: CP-E109: no modality named 'adt' in the stor
 ### Atlas.pull
 
 ```python
-Atlas.pull(feature: str | CellExpr[ExprDtype] | FeatureExpr[ExprDtype], /, *, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> polars.Series
+Atlas.pull(column: str | CellExpr[ExprDtype] | FeatureExpr[ExprDtype] | ColExpr[ExprDtype], /, *, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> polars.Series
 ```
 
-One feature of every cell (or feature) of the plan's output, as a Polars ``Series``.
+One value of every cell (or feature) of the plan's output, as a Polars ``Series``.
 
 ```python
 >>> atlas = scan(store).with_default_layer("counts")
 >>> atlas.pull("ENSG01").to_list()
 [5, 0]
->>> atlas.pull(gene_expression("CD3E", by="symbol") * 2).to_list()
+>>> atlas.pull(col("CD3E", by="symbol") * 2).to_list()
 [10.0, 0.0]
 >>> atlas.pull(feature_column("symbol")).to_list()
 ['CD3E', 'CD4', 'MS4A1']
@@ -1102,10 +1086,10 @@ One feature of every cell (or feature) of the plan's output, as a Polars ``Serie
 ### Atlas.select
 
 ```python
-Atlas.select(*features: str, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None, **named: str | CellExpr[ExprDtype]) -> polars.DataFrame
+Atlas.select(*columns: str, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None, **named: str | CellExpr[ExprDtype] | ColExpr[ExprDtype]) -> polars.DataFrame
 ```
 
-Features of every cell of the plan's output, as a Polars ``DataFrame`` with ``cell_id`` first.
+Values of every cell of the plan's output, as a Polars ``DataFrame`` with ``cell_id`` first.
 
 ```python
 >>> atlas = scan(store).with_default_layer("counts")
@@ -1130,17 +1114,17 @@ Features' values in every cell of the plan's output, as a Polars ``DataFrame`` w
 [('AAAC-1', 5, 0), ('AAAG-1', 0, 7)]
 ```
 
-### Atlas.features
+### Atlas.names
 
 ```python
-Atlas.features() -> polars.DataFrame
+Atlas.names() -> polars.DataFrame
 ```
 
-The feature names this plan resolves, as a Polars ``DataFrame``; reads no data.
+The names this plan resolves for a cell, as a Polars ``DataFrame``; reads no data.
 
 ```python
->>> frame = scan(store).features()
->>> frame["feature"].to_list()
+>>> frame = scan(store).names()
+>>> frame["name"].to_list()
 ['meta:cell_id', 'counts:ENSG01', 'counts:ENSG02', 'counts:ENSG03']
 >>> frame.row(1)
 ('counts:ENSG01', 'feature', 'CD3E')
@@ -1698,7 +1682,7 @@ Table.columns: list[str]
 The column names, ID column first, as Polars' ``DataFrame.columns`` gives them: the same list as :meth:`names`.
 
 ```python
->>> scan(store).genes.columns
+>>> scan(store).features.columns
 ['feature_id', 'symbol', 'feature_type']
 ```
 
@@ -1711,7 +1695,7 @@ Table.names() -> list[str]
 The column names, ID column first, in stored order.
 
 ```python
->>> scan(store).genes.names()
+>>> scan(store).features.names()
 ['feature_id', 'symbol', 'feature_type']
 ```
 
@@ -1737,7 +1721,7 @@ Table.estimate() -> Estimate
 What the table looks like, from metadata alone (no data is read).
 
 ```python
->>> scan(store).genes.estimate()
+>>> scan(store).features.estimate()
 {'n_rows': 3, 'n_columns': 3, 'nnz': None, 'dense_bytes': None}
 ```
 
@@ -1750,7 +1734,7 @@ Table.to_polars(*, memory_limit: str | int | None = None, threads: int | None = 
 Run the plan and return the table as a Polars ``DataFrame``.
 
 ```python
->>> scan(store).genes.to_polars()["feature_id"].to_list()
+>>> scan(store).features.to_polars()["feature_id"].to_list()
 ['ENSG01', 'ENSG02', 'ENSG03']
 ```
 
@@ -2031,6 +2015,140 @@ Whether each value ends with ``suffix``.
 feature_column('name').str.ends_with('-1')
 ```
 
+### ColExpr
+
+```python
+class ColExpr(Generic[_D_co])
+```
+
+An expression of ``col(...)`` names, whose axis is not known yet.
+
+```python
+>>> col("n_features") > 200
+col('n_features') > 200
+>>> type(col("n_features") > cell_column("n_counts")).__name__
+'CellExpr'
+```
+
+### ColExpr.dtype
+
+```python
+ColExpr.dtype: type[_D_co]
+```
+
+The dtype kind: a class from ``cytoplex.dtypes``.
+
+```python
+>>> col("total_counts").dtype
+<class 'cytoplex.dtypes.Unknown'>
+>>> (col("total_counts") > 0).dtype
+<class 'cytoplex.dtypes.Boolean'>
+```
+
+### ColExpr.is_null
+
+```python
+ColExpr.is_null() -> ColExpr[Boolean]
+```
+
+Whether each value is missing (null): a boolean expression.
+
+```python
+>>> col("label").is_null()
+col('label').is_null()
+```
+
+### ColExpr.is_not_null
+
+```python
+ColExpr.is_not_null() -> ColExpr[Boolean]
+```
+
+Whether each value is present (not null): a boolean expression.
+
+```python
+>>> col("label").is_not_null()
+col('label').is_not_null()
+```
+
+### ColExpr.log1p
+
+```python
+ColExpr.log1p() -> ColExpr[Numeric]
+```
+
+The natural logarithm of one plus each value: a float expression.
+
+```python
+>>> col("total_counts").log1p()
+col('total_counts').log1p()
+```
+
+### ColExpr.recompute
+
+```python
+ColExpr.recompute() -> ColExpr[_D_co]
+```
+
+This column, computed again from its lineage instead of read as stored.
+
+```python
+>>> cell_column("n_features").recompute()
+cell_column('n_features').recompute()
+```
+
+### ColExpr.str
+
+```python
+ColExpr.str: ColStringNamespace
+```
+
+String functions; only on ``String`` (or ``Unknown``) expressions.
+
+```python
+>>> col("label").str.starts_with("MT-")
+col('label').str.starts_with('MT-')
+```
+
+### ColStringNamespace
+
+```python
+class ColStringNamespace
+```
+
+String functions of a ``ColExpr`` (``ColExpr.str``).
+
+```python
+>>> col("symbol").str.starts_with("MT-")
+col('symbol').str.starts_with('MT-')
+```
+
+### ColStringNamespace.starts_with
+
+```python
+ColStringNamespace.starts_with(prefix: str) -> ColExpr[Boolean]
+```
+
+Whether each value starts with ``prefix``.
+
+```python
+>>> col("symbol").str.starts_with("MT-")
+col('symbol').str.starts_with('MT-')
+```
+
+### ColStringNamespace.ends_with
+
+```python
+ColStringNamespace.ends_with(suffix: str) -> ColExpr[Boolean]
+```
+
+Whether each value ends with ``suffix``.
+
+```python
+>>> col("name").str.ends_with("-1")
+col('name').str.ends_with('-1')
+```
+
 ## QC metrics (`cytoplex.qc`)
 
 ### qc.cells_detected
@@ -2088,7 +2206,7 @@ features_detected(layer='counts') >= 200
 ### qc.is_outlier
 
 ```python
-qc.is_outlier(expr: _CellExprNumeric, n_mads: float, /, *, by: str | None = None, side: Literal['both', 'lower', 'higher'] = 'both', constant: float = 1.0) -> CellExpr[Boolean]
+qc.is_outlier(expr: _CellExprNumeric | _ColExprNumeric, n_mads: float, /, *, by: str | None = None, side: Literal['both', 'lower', 'higher'] = 'both', constant: float = 1.0) -> CellExpr[Boolean]
 ```
 
 Whether each cell's value of ``expr`` is an outlier: more than ``n_mads`` median absolute deviations from the median, as a boolean ``CellExpr``.
@@ -2104,7 +2222,7 @@ is_outlier(percent_counts_in(feature_column('symbol').str.starts_with('MT-')), 3
 ### qc.percent_counts_in
 
 ```python
-qc.percent_counts_in(features: _FeatureExprBoolean, /, *, layer: str | None = None) -> CellExpr[Numeric]
+qc.percent_counts_in(features: _FeatureExprBoolean | _ColExprBoolean, /, *, layer: str | None = None) -> CellExpr[Numeric]
 ```
 
 Each cell's percentage of counts in a feature set, as a ``CellExpr``.
@@ -2157,7 +2275,7 @@ total_counts(layer='counts') > 500
 ### qc.total_counts_in
 
 ```python
-qc.total_counts_in(features: _FeatureExprBoolean, /, *, layer: str | None = None) -> CellExpr[Numeric]
+qc.total_counts_in(features: _FeatureExprBoolean | _ColExprBoolean, /, *, layer: str | None = None) -> CellExpr[Numeric]
 ```
 
 Each cell's total count over a feature set, as a ``CellExpr``.
@@ -2207,9 +2325,9 @@ class dtypes.Numeric(ExprDtype)
 Integers and floats: matrix values, embeddings and arithmetic.
 
 ```python
->>> from cytoplex import gene_expression
+>>> from cytoplex import cell_embedding
 >>> from cytoplex.dtypes import Numeric
->>> gene_expression("CD3E").dtype is Numeric
+>>> cell_embedding("X_pca", 0).dtype is Numeric
 True
 ```
 
@@ -2490,7 +2608,7 @@ True
 class ResolutionError(CytoplexError, ValueError)
 ```
 
-A name or symbol does not resolve to exactly one feature.
+A name or symbol does not resolve to exactly one thing the plan holds.
 
 ```python
 >>> error = ResolutionError("CP-E201", name="CD3E", candidates=["meta:CD3E", "log1p:CD3E"])

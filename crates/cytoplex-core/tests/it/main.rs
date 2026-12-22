@@ -6,6 +6,7 @@
 #[path = "../../../../tests/property_cases.rs"]
 mod property_cases;
 
+mod col_axes;
 mod col_names;
 mod expressions;
 mod feature_qc_metrics;

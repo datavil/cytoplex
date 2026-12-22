@@ -68,7 +68,7 @@ def _kept(atlas: _cytoplex.Atlas, column: Callable[[str], Any], expr: Any) -> li
     ids = (
         kept.cells.to_polars()["cell_id"]
         if column is cell_column
-        else kept.genes.to_polars()["feature_id"]
+        else kept.features.to_polars()["feature_id"]
     )
     return [int(name[1:]) for name in ids]
 

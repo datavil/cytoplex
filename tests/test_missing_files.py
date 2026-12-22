@@ -11,7 +11,7 @@ from typing import Any
 import cytoplex
 import numpy as np
 import pytest
-from cytoplex import Atlas, cell_column, cell_embedding, feature, feature_column, qc
+from cytoplex import Atlas, cell_column, cell_embedding, col, feature_column, qc
 
 ad = pytest.importorskip("anndata")
 
@@ -35,9 +35,7 @@ PATHS: dict[str, Callable[[Atlas, Path], Any]] = {
     "sink_zarr": lambda atlas, path: atlas.sink_zarr(path / "out.cpx"),
     "sink_h5ad": lambda atlas, path: atlas.sink_h5ad(path / "out.h5ad"),
     "qc": lambda atlas, _: atlas.with_cells(n=qc.total_counts()).cells.to_polars(),
-    "feature": lambda atlas, _: atlas.with_cells(
-        g=feature("counts:1")
-    ).cells.to_polars(),
+    "feature": lambda atlas, _: atlas.with_cells(g=col("counts:1")).cells.to_polars(),
     "normalize": lambda atlas, _: (
         atlas.normalize_total().layer("normalized").to_scipy()
     ),

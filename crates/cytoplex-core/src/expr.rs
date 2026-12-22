@@ -1,5 +1,5 @@
 //! Typed expressions over one axis: [`CellExpr`] (one value per cell) and [`FeatureExpr`]
-//! (one value per feature).
+//! (one value per feature), and [`ColExpr`], whose axis is not known yet.
 //!
 //! Does: build immutable expression trees from sources ([`Source`]), literals and
 //! operations (comparison, arithmetic, `&`, `|`, `~`, `str.starts_with`,
@@ -32,14 +32,22 @@ mod sealed {
     pub trait Sealed {}
     impl Sealed for super::CellAxis {}
     impl Sealed for super::FeatureAxis {}
+    impl Sealed for super::AnyAxis {}
+}
+
+/// What an expression can run over: an axis ([`ExprAxis`]), or [`AnyAxis`] while it is not
+/// known. Sealed.
+pub trait ExprSide: sealed::Sealed + Copy + fmt::Debug + PartialEq + 'static {
+    /// The Python constructor of a column on this side (`cell_column`, `feature_column`).
+    const COLUMN: &'static str;
+    /// The Python constructor of an embedding component on this side.
+    const EMBEDDING: &'static str;
+    /// A plain column read with `.recompute()`, for messages.
+    const RECOMPUTE: &'static str;
 }
 
 /// The axis an expression runs over: [`CellAxis`] or [`FeatureAxis`]. Sealed.
-pub trait ExprAxis: sealed::Sealed + Copy + fmt::Debug + PartialEq + 'static {
-    /// The Python constructor of a column on this axis (`cell_column`, `feature_column`).
-    const COLUMN: &'static str;
-    /// The Python constructor of an embedding component on this axis.
-    const EMBEDDING: &'static str;
+pub trait ExprAxis: ExprSide {
     /// The axis, as the schema names it (its table and its embeddings).
     const AXIS: Axis;
 }
@@ -52,15 +60,35 @@ pub struct CellAxis;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FeatureAxis;
 
-impl ExprAxis for CellAxis {
+/// Not known yet: every name in the expression was given to `col(...)`, which can mean
+/// something on either axis. The step that takes the expression fixes its axis
+/// ([`Expr::on_axis`], [`crate::Resolver::infer_axis`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AnyAxis;
+
+impl ExprSide for CellAxis {
     const COLUMN: &'static str = "cell_column";
     const EMBEDDING: &'static str = "cell_embedding";
+    const RECOMPUTE: &'static str = "cell_column('n_features').recompute()";
+}
+
+impl ExprSide for FeatureAxis {
+    const COLUMN: &'static str = "feature_column";
+    const EMBEDDING: &'static str = "feature_embedding";
+    const RECOMPUTE: &'static str = "feature_column('n_cells').recompute()";
+}
+
+impl ExprSide for AnyAxis {
+    const COLUMN: &'static str = "col";
+    const EMBEDDING: &'static str = "col";
+    const RECOMPUTE: &'static str = "cell_column('n_features').recompute()";
+}
+
+impl ExprAxis for CellAxis {
     const AXIS: Axis = Axis::Cells;
 }
 
 impl ExprAxis for FeatureAxis {
-    const COLUMN: &'static str = "feature_column";
-    const EMBEDDING: &'static str = "feature_embedding";
     const AXIS: Axis = Axis::Features;
 }
 
@@ -68,6 +96,8 @@ impl ExprAxis for FeatureAxis {
 pub type CellExpr = Expr<CellAxis>;
 /// An expression with one value per feature.
 pub type FeatureExpr = Expr<FeatureAxis>;
+/// An expression of `col(...)` names whose axis is not known yet.
+pub type ColExpr = Expr<AnyAxis>;
 
 /// A literal operand.
 #[derive(Debug, Clone, PartialEq)]
@@ -271,11 +301,11 @@ impl ExprNode {
     }
 }
 
-/// A typed expression over axis `A`: [`CellExpr`] or [`FeatureExpr`].
+/// A typed expression over axis `A`: [`CellExpr`], [`FeatureExpr`] or [`ColExpr`].
 ///
 /// Immutable: every operation returns a new expression sharing this one's tree.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Expr<A: ExprAxis> {
+pub struct Expr<A: ExprSide> {
     node: Arc<ExprNode>,
     dtype: ExprDtype,
     /// Levels in the tree: 1 for a source, so building deeper trees can be refused
@@ -292,26 +322,26 @@ pub const MAX_EXPR_DEPTH: u32 = 1000;
 
 /// One side of a binary operation: an expression of the same axis or a literal.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Operand<A: ExprAxis> {
+pub enum Operand<A: ExprSide> {
     /// An expression.
     Expr(Expr<A>),
     /// A literal.
     Literal(Literal),
 }
 
-impl<A: ExprAxis> From<Expr<A>> for Operand<A> {
+impl<A: ExprSide> From<Expr<A>> for Operand<A> {
     fn from(expr: Expr<A>) -> Self {
         Self::Expr(expr)
     }
 }
 
-impl<A: ExprAxis> From<Literal> for Operand<A> {
+impl<A: ExprSide> From<Literal> for Operand<A> {
     fn from(literal: Literal) -> Self {
         Self::Literal(literal)
     }
 }
 
-impl<A: ExprAxis> Operand<A> {
+impl<A: ExprSide> Operand<A> {
     fn dtype(&self) -> ExprDtype {
         match self {
             Self::Expr(expr) => expr.dtype,
@@ -354,7 +384,7 @@ impl<A: ExprAxis> Operand<A> {
 
 /// The Python code that builds a leaf reading `source` on axis `A`, such as
 /// `cell_column('n_features')`.
-pub(crate) fn source_code<A: ExprAxis>(source: &Source) -> String {
+pub(crate) fn source_code<A: ExprSide>(source: &Source) -> String {
     Code::<A>::new(&ExprNode::Source(source.clone())).to_string()
 }
 
@@ -368,7 +398,7 @@ fn describe_kind(dtype: ExprDtype, what: &str) -> String {
     format!("{article} {} {what}", dtype.name())
 }
 
-impl<A: ExprAxis> Expr<A> {
+impl<A: ExprSide> Expr<A> {
     pub(crate) fn from_node(node: ExprNode, dtype: ExprDtype) -> Self {
         Self::with_depth(node, dtype, 1)
     }
@@ -587,14 +617,7 @@ impl<A: ExprAxis> Expr<A> {
             }
             _ => Err(CytoplexError::RecomputeOperand {
                 expression: self.to_string(),
-                example: format!(
-                    "{}('{}').recompute()",
-                    A::COLUMN,
-                    match A::AXIS {
-                        Axis::Cells => "n_features",
-                        Axis::Features => "n_cells",
-                    }
-                ),
+                example: A::RECOMPUTE.to_owned(),
             }),
         }
     }
@@ -608,12 +631,65 @@ impl<A: ExprAxis> Expr<A> {
     }
 }
 
+impl<A: ExprSide> Expr<A> {
+    /// The name `name` (short, such as `CD3E`, or full, such as `log1p:CD3E`), left
+    /// unresolved as a [`Source::Col`] leaf for the resolver (task 3.5): what
+    /// `col(name)` builds. Its dtype is `Unknown` until then.
+    ///
+    /// # Errors
+    /// `CP-E208` if `name` cannot name anything (see [`ColName::parse`]).
+    pub fn col(name: &str) -> Result<Self, CytoplexError> {
+        Ok(Self::from_node(
+            ExprNode::Source(Source::Col {
+                name: ColName::parse(name)?,
+                layer: None,
+                by_symbol: false,
+            }),
+            ExprDtype::Unknown,
+        ))
+    }
+
+    /// The values of `name` in `layer`: what `col(name, layer=layer)` builds. On the cell
+    /// axis `name` is a feature ID or symbol, on the feature axis a cell ID. Numeric.
+    ///
+    /// # Errors
+    /// `CP-E208` if `name` is empty.
+    pub fn col_in_layer(layer: impl Into<String>, name: &str) -> Result<Self, CytoplexError> {
+        Self::matrix_values(Some(layer.into()), name, false)
+    }
+
+    /// The values of the feature whose symbol is `symbol`, from `layer` (`None`: the layer
+    /// a short name reads): what `col(symbol, by='symbol')` builds (task 3.9). Numeric.
+    ///
+    /// # Errors
+    /// `CP-E208` if `symbol` is empty.
+    pub fn col_by_symbol(layer: Option<String>, symbol: &str) -> Result<Self, CytoplexError> {
+        Self::matrix_values(layer, symbol, true)
+    }
+
+    /// A [`Source::Col`] leaf that always reads matrix values, its name as written.
+    fn matrix_values(
+        layer: Option<String>,
+        name: &str,
+        by_symbol: bool,
+    ) -> Result<Self, CytoplexError> {
+        Ok(Self::from_node(
+            ExprNode::Source(Source::Col {
+                name: ColName::verbatim(name)?,
+                layer,
+                by_symbol,
+            }),
+            ExprDtype::Numeric,
+        ))
+    }
+}
+
 impl CellExpr {
     /// The values of feature `feature_id` across cells, from `layer` (`None`: the plan's
-    /// default layer). Numeric.
-    pub fn expression(layer: Option<String>, feature_id: impl Into<String>) -> Self {
+    /// default layer): what a `col(...)` name of a feature is resolved to. Numeric.
+    pub fn feature_values(layer: Option<String>, feature_id: impl Into<String>) -> Self {
         Self::from_node(
-            ExprNode::Source(Source::Expression {
+            ExprNode::Source(Source::FeatureValues {
                 layer,
                 feature_id: feature_id.into(),
             }),
@@ -622,49 +698,32 @@ impl CellExpr {
     }
 }
 
-impl CellExpr {
-    /// The values of the feature whose symbol is `symbol` across cells, from `layer`
-    /// (`None`: the plan's default layer), left unresolved as a
-    /// [`Source::GeneSymbol`] leaf for the feature resolver (task 3.9). Numeric.
-    pub fn expression_by_symbol(layer: Option<String>, symbol: impl Into<String>) -> Self {
-        Self::from_node(
-            ExprNode::Source(Source::GeneSymbol {
-                layer,
-                symbol: symbol.into(),
-            }),
-            ExprDtype::Numeric,
-        )
-    }
-}
-
-impl CellExpr {
-    /// The feature `name` (short, such as `CD3E`, or full, such as `log1p:CD3E`), left
-    /// unresolved as a [`Source::Feature`] leaf for the feature resolver (task 3.5).
-    /// Its dtype is `Unknown` until then.
-    ///
-    /// # Errors
-    /// `CP-E208` if `name` cannot name any feature (see [`ColName::parse`]).
-    pub fn feature(name: &str) -> Result<Self, CytoplexError> {
-        Ok(Self::from_node(
-            ExprNode::Source(Source::Feature {
-                name: ColName::parse(name)?,
-            }),
-            ExprDtype::Unknown,
-        ))
-    }
-}
-
 impl FeatureExpr {
     /// The values of cell `cell_id` across features, from `layer` (`None`: the plan's
-    /// default layer). Numeric.
-    pub fn profile(layer: Option<String>, cell_id: impl Into<String>) -> Self {
+    /// default layer): what a `col(...)` name of a cell is resolved to. Numeric.
+    pub fn cell_values(layer: Option<String>, cell_id: impl Into<String>) -> Self {
         Self::from_node(
-            ExprNode::Source(Source::Profile {
+            ExprNode::Source(Source::CellValues {
                 layer,
                 cell_id: cell_id.into(),
             }),
             ExprDtype::Numeric,
         )
+    }
+}
+
+impl ColExpr {
+    /// This expression with its names read on axis `A`. Shares the tree.
+    ///
+    /// Its leaves are [`Source::Col`] names and literals only (nothing else builds a
+    /// `ColExpr`), so every tree is one of axis `A` too.
+    pub fn on_axis<A: ExprAxis>(&self) -> Expr<A> {
+        Expr {
+            node: Arc::clone(&self.node),
+            dtype: self.dtype,
+            depth: self.depth,
+            axis: PhantomData,
+        }
     }
 }
 
@@ -678,7 +737,7 @@ pub fn mixed_axes(operation: &str, cell: &CellExpr, feature: &FeatureExpr) -> Cy
 }
 
 /// The `CP-E205` error for an operand the operation does not accept.
-fn operand_error<A: ExprAxis>(
+fn operand_error<A: ExprSide>(
     operation: &str,
     accepted: String,
     operand: &Operand<A>,
@@ -692,12 +751,12 @@ fn operand_error<A: ExprAxis>(
 }
 
 /// Writes a node as the Python code that builds it, on axis `A`.
-struct Code<'a, A: ExprAxis> {
+struct Code<'a, A: ExprSide> {
     node: &'a ExprNode,
     axis: PhantomData<A>,
 }
 
-impl<'a, A: ExprAxis> Code<'a, A> {
+impl<'a, A: ExprSide> Code<'a, A> {
     fn new(node: &'a ExprNode) -> Self {
         Self {
             node,
@@ -708,8 +767,8 @@ impl<'a, A: ExprAxis> Code<'a, A> {
     /// The child, in parentheses if it is an operation Python would otherwise bind
     /// differently.
     fn child(node: &'a ExprNode, parenthesize: bool) -> impl fmt::Display + 'a {
-        struct Child<'a, A: ExprAxis>(Code<'a, A>, bool);
-        impl<A: ExprAxis> fmt::Display for Child<'_, A> {
+        struct Child<'a, A: ExprSide>(Code<'a, A>, bool);
+        impl<A: ExprSide> fmt::Display for Child<'_, A> {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 if self.1 {
                     write!(formatter, "({})", self.0)
@@ -785,29 +844,23 @@ fn layer_argument(layer: Option<&String>) -> String {
     })
 }
 
-impl<A: ExprAxis> fmt::Display for Code<'_, A> {
+impl<A: ExprSide> fmt::Display for Code<'_, A> {
     #[recursive::recursive]
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.node {
             ExprNode::Source(Source::Column { name }) => {
                 write!(formatter, "{}({})", A::COLUMN, python_string(name))
             }
-            ExprNode::Source(Source::Expression { layer, feature_id }) => write!(
+            ExprNode::Source(
+                Source::FeatureValues {
+                    layer,
+                    feature_id: id,
+                }
+                | Source::CellValues { layer, cell_id: id },
+            ) => write!(
                 formatter,
-                "gene_expression({}{})",
-                python_string(feature_id),
-                layer_argument(layer.as_ref())
-            ),
-            ExprNode::Source(Source::GeneSymbol { layer, symbol }) => write!(
-                formatter,
-                "gene_expression({}{}, by='symbol')",
-                python_string(symbol),
-                layer_argument(layer.as_ref())
-            ),
-            ExprNode::Source(Source::Profile { layer, cell_id }) => write!(
-                formatter,
-                "cell_profile({}{})",
-                python_string(cell_id),
+                "col({}{})",
+                python_string(id),
                 layer_argument(layer.as_ref())
             ),
             ExprNode::Source(Source::Embedding { name, component }) => write!(
@@ -816,9 +869,17 @@ impl<A: ExprAxis> fmt::Display for Code<'_, A> {
                 A::EMBEDDING,
                 python_string(name)
             ),
-            ExprNode::Source(Source::Feature { name }) => {
-                write!(formatter, "feature({})", python_string(&name.to_string()))
-            }
+            ExprNode::Source(Source::Col {
+                name,
+                layer,
+                by_symbol,
+            }) => write!(
+                formatter,
+                "col({}{}{})",
+                python_string(&name.to_string()),
+                layer_argument(layer.as_ref()),
+                if *by_symbol { ", by='symbol'" } else { "" }
+            ),
             ExprNode::Source(Source::Qc { layer, metric }) => {
                 let mut arguments = Vec::new();
                 if let Some(features) = metric.features() {
@@ -923,7 +984,7 @@ impl<A: ExprAxis> fmt::Display for Code<'_, A> {
     }
 }
 
-impl<A: ExprAxis> fmt::Display for Expr<A> {
+impl<A: ExprSide> fmt::Display for Expr<A> {
     /// The Python code that builds this expression, such as
     /// `cell_column('n_features') > 200`.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -282,7 +282,7 @@ def test_a_format_0_2_store_gives_what_its_steps_give_today(tmp_path: Path) -> N
         ["two_layers", *hvg],
     )
     assert_frame_equal(old_atlas.cells.to_polars(), new_atlas.cells.to_polars())
-    assert_frame_equal(old_atlas.genes.to_polars(), new_atlas.genes.to_polars())
+    assert_frame_equal(old_atlas.features.to_polars(), new_atlas.features.to_polars())
     for layer in ("counts", "umi", "normalized", "log1p"):
         old_layer = old_atlas.layer(layer).to_scipy()
         assert abs(old_layer - new_atlas.layer(layer).to_scipy()).max() <= 1e-6
@@ -294,9 +294,9 @@ def test_a_format_0_2_store_gives_what_its_steps_give_today(tmp_path: Path) -> N
         old_graph = old_atlas.graph(name).to_scipy()
         assert abs(old_graph - new_atlas.graph(name).to_scipy()).max() < 1e-3
     # Nothing marks the unmarked columns of an old store; those with lineage are left out.
-    kept = old_atlas.aggregate("group", layer="counts").genes.names()
+    kept = old_atlas.aggregate("group", layer="counts").features.names()
     assert kept == ["feature_id", "symbol", "two_layers", *hvg]
-    kept = new_atlas.aggregate("group", layer="counts").genes.names()
+    kept = new_atlas.aggregate("group", layer="counts").features.names()
     assert kept == ["feature_id", "symbol"]
     assert before == {p: p.read_bytes() for p in FORMAT_0_2.rglob("*") if p.is_file()}
 

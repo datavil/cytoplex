@@ -151,7 +151,7 @@ fn node_tables(plan: &Plan) -> (bool, bool) {
 /// values, or a QC metric over a feature set.
 fn reads_feature_values(root: &ExprNode) -> bool {
     any_leaf(root, |source| match source {
-        Source::Expression { .. } => true,
+        Source::FeatureValues { .. } => true,
         Source::Qc { metric, .. } => metric.features().is_some(),
         _ => false,
     })
@@ -159,7 +159,7 @@ fn reads_feature_values(root: &ExprNode) -> bool {
 
 /// Whether a feature expression finds a cell in the cell table: one cell's profile.
 fn reads_profiles(root: &ExprNode) -> bool {
-    any_leaf(root, |source| matches!(source, Source::Profile { .. }))
+    any_leaf(root, |source| matches!(source, Source::CellValues { .. }))
 }
 
 fn any_leaf(root: &ExprNode, test: impl Fn(&Source) -> bool) -> bool {
