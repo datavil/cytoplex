@@ -256,11 +256,11 @@ def test_peek_refuses_an_n_that_is_not_a_count(store: Path, n: object) -> None:
 def test_schema_of_a_scan_is_the_store_schema(store: Path) -> None:
     schema = cytoplex.scan(store).schema()
     assert schema["n_cells"] == N_CELLS
-    assert schema["n_genes"] == N_GENES
-    assert set(schema["tiling"]) == {"cell_block_size", "gene_block_size"}
+    assert schema["n_features"] == N_GENES
+    assert set(schema["tiling"]) == {"cell_block_size", "feature_block_size"}
     atlas = cytoplex.scan(store)
     assert schema["cells"] == atlas.cells.schema()
-    assert schema["genes"] == atlas.genes.schema()
+    assert schema["features"] == atlas.genes.schema()
     assert [column["name"] for column in schema["cells"]["columns"]] == [
         "cell_id",
         "depth",
@@ -278,11 +278,11 @@ def test_schema_of_a_scan_is_the_store_schema(store: Path) -> None:
     assert schema["modalities"] == []
     assert list(schema) == [
         "n_cells",
-        "n_genes",
+        "n_features",
         "tiling",
         "default_layer",
         "cells",
-        "genes",
+        "features",
         "layers",
         "embeddings",
         "graphs",
@@ -313,14 +313,14 @@ def test_schema_follows_the_plan(store: Path) -> None:
     )
     schema = plan.schema()
     assert schema["n_cells"] is None
-    assert schema["n_genes"] == N_GENES
+    assert schema["n_features"] == N_GENES
     assert schema["cells"]["columns"][-1] == {"name": "twice", "dtype": "Float64"}
     assert [layer["name"] for layer in schema["layers"]][-1] == "fresh"
     assert "X_fresh" in [embedding["name"] for embedding in schema["embeddings"]]
     genes = atlas.filter(gene_column("symbol") != "SYM3").schema()
-    assert (genes["n_cells"], genes["n_genes"]) == (N_CELLS, None)
+    assert (genes["n_cells"], genes["n_features"]) == (N_CELLS, None)
     selected = atlas.select_genes(["ENSG01", "ENSG05"]).schema()
-    assert selected["n_genes"] == 2
+    assert selected["n_features"] == 2
     # The earlier plan is unchanged (R2), and each call gives a new dict.
     assert atlas.schema()["n_cells"] == N_CELLS
     schema["layers"].clear()

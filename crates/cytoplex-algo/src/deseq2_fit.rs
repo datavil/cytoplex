@@ -29,7 +29,7 @@ pub(crate) struct Counts {
 }
 
 impl Counts {
-    pub(crate) fn n_genes(&self) -> usize {
+    pub(crate) fn n_features(&self) -> usize {
         self.values.len().checked_div(self.n_samples).unwrap_or(0)
     }
 
@@ -218,7 +218,7 @@ struct Prior {
 fn size_factors(counts: &Counts) -> Result<Vec<f64>, FitProblem> {
     let n = counts.n_samples;
     let mut log_ratios: Vec<Vec<f64>> = vec![Vec::new(); n];
-    for gene in 0..counts.n_genes() {
+    for gene in 0..counts.n_features() {
         let row = counts.gene(gene);
         if row.iter().any(|count| *count <= 0.0) {
             continue;
@@ -257,7 +257,7 @@ pub(crate) fn fit(
             coefficients: width,
         });
     }
-    let n_genes = counts.n_genes();
+    let n_features = counts.n_features();
     let size_factors = size_factors(counts)?;
     let model = Model {
         design,
@@ -266,10 +266,10 @@ pub(crate) fn fit(
         linear_mu: design.row_groups().1 == width,
     };
     let inverse_size_mean = size_factors.iter().map(|size| 1.0 / size).sum::<f64>() / n as f64;
-    let mut normed_means: Vec<f64> = (0..n_genes)
+    let mut normed_means: Vec<f64> = (0..n_features)
         .map(|gene| model.normed(counts.gene(gene)).iter().sum::<f64>() / n as f64)
         .collect();
-    let non_zero: Vec<usize> = (0..n_genes)
+    let non_zero: Vec<usize> = (0..n_features)
         .filter(|&gene| counts.gene(gene).iter().any(|count| *count != 0.0))
         .collect();
     let genewise: Vec<Genewise> = non_zero
@@ -298,8 +298,8 @@ pub(crate) fn fit(
             model.map_and_glm(counts.gene(gene), genewise, fitted, &prior)
         })
         .collect();
-    let mut coefficients = vec![vec![f64::NAN; width]; n_genes];
-    let mut dispersions = vec![f64::NAN; n_genes];
+    let mut coefficients = vec![vec![f64::NAN; width]; n_features];
+    let mut dispersions = vec![f64::NAN; n_features];
     for (&gene, (dispersion, fit)) in non_zero.iter().zip(&fits) {
         coefficients[gene].clone_from(&fit.beta);
         dispersions[gene] = *dispersion;
@@ -312,7 +312,7 @@ pub(crate) fn fit(
         .zip(&three_or_more)
         .map(|(group, kept)| kept.then_some(*group))
         .collect();
-    let mut cooks = vec![f64::NAN; n_genes * n];
+    let mut cooks = vec![f64::NAN; n_features * n];
     for (&gene, (_, fit)) in non_zero.iter().zip(&fits) {
         let normed = model.normed(counts.gene(gene));
         let robust = robust_moments(&normed, &robust_groups, n_row_groups);
@@ -325,7 +325,7 @@ pub(crate) fn fit(
         }
     }
     let cutoff = f_quantile(0.99, width as f64, (n - width) as f64);
-    let mut new_all_zero = vec![false; n_genes];
+    let mut new_all_zero = vec![false; n_features];
     let mut used_cooks = cooks.clone();
     let replaceable = design.replicated(options.min_replicates);
     if options.refit_cooks && replaceable.iter().any(|kept| *kept) {
@@ -379,7 +379,7 @@ pub(crate) fn fit(
         }
     }
     let two_groups = width == 2 && n_row_groups == 2;
-    let cooks_outlier: Vec<bool> = (0..n_genes)
+    let cooks_outlier: Vec<bool> = (0..n_features)
         .map(|gene| {
             let outlier = (0..n)
                 .any(|sample| three_or_more[sample] && used_cooks[gene * n + sample] > cutoff);

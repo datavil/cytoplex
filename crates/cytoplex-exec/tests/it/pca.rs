@@ -55,11 +55,11 @@ impl Lcg {
     }
 }
 
-/// `n_cells x n_genes` dense values of rank `rank` plus `noise`, negative values set to 0
+/// `n_cells x n_features` dense values of rank `rank` plus `noise`, negative values set to 0
 /// (sparse, as log data): scores times loadings with decaying scales.
 pub(crate) fn data(
     n_cells: usize,
-    n_genes: usize,
+    n_features: usize,
     rank: usize,
     noise: f64,
     seed: u64,
@@ -71,7 +71,7 @@ pub(crate) fn data(
     let loadings: Vec<Vec<f64>> = (0..rank)
         .map(|component| {
             let scale = 4.0 / (1.0 + component as f64);
-            (0..n_genes)
+            (0..n_features)
                 .map(|_| (random.next() * 2.0 - 1.0) * scale)
                 .collect()
         })
@@ -79,7 +79,7 @@ pub(crate) fn data(
     scores
         .iter()
         .map(|score| {
-            (0..n_genes)
+            (0..n_features)
                 .map(|gene| {
                     let value: f64 = score
                         .iter()
@@ -98,17 +98,17 @@ pub(crate) fn data(
 /// store with cell column `score` = the cell's position and the boolean gene column
 /// `selected` (false for every third gene, null for gene 1).
 pub(crate) fn write_store(target: &Path, rows: &[Vec<f32>], counts: bool) {
-    let n_genes = rows[0].len();
-    let gene_ids: Vec<String> = (0..n_genes).map(|gene| format!("G{gene}")).collect();
+    let n_features = rows[0].len();
+    let gene_ids: Vec<String> = (0..n_features).map(|gene| format!("G{gene}")).collect();
     let cell_ids: Vec<String> = (0..rows.len()).map(|cell| format!("c{cell}")).collect();
     let scores: Vec<f64> = (0..rows.len()).map(|cell| cell as f64).collect();
-    let selected: Vec<Option<bool>> = (0..n_genes)
+    let selected: Vec<Option<bool>> = (0..n_features)
         .map(|gene| (gene != 1).then_some(gene % 3 != 0))
         .collect();
     let genes = DataFrame::new(
-        n_genes,
+        n_features,
         vec![
-            Series::new("gene_id".into(), gene_ids).into_column(),
+            Series::new("feature_id".into(), gene_ids).into_column(),
             Series::new("selected".into(), selected).into_column(),
         ],
     )
@@ -132,7 +132,7 @@ pub(crate) fn write_store(target: &Path, rows: &[Vec<f32>], counts: bool) {
     }];
     let tiling = Tiling {
         cell_block_size: 32,
-        gene_block_size: 64,
+        feature_block_size: 64,
     };
     let mut writer = StoreWriter::create(target, &genes, &specs, tiling, false).unwrap();
     let mut indptr = vec![0_u64];
@@ -148,9 +148,9 @@ pub(crate) fn write_store(target: &Path, rows: &[Vec<f32>], counts: bool) {
     }
     let block = if counts {
         let data = data.iter().map(|&value| value as u32).collect();
-        CellBlock::from_u32(indptr, indices, data, n_genes as u64).unwrap()
+        CellBlock::from_u32(indptr, indices, data, n_features as u64).unwrap()
     } else {
-        CellBlock::from_f32(indptr, indices, data, n_genes as u64).unwrap()
+        CellBlock::from_f32(indptr, indices, data, n_features as u64).unwrap()
     };
     writer.push(&[block]).unwrap();
     writer.finish(&cells, None).unwrap();
@@ -158,7 +158,7 @@ pub(crate) fn write_store(target: &Path, rows: &[Vec<f32>], counts: bool) {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -711,7 +711,7 @@ fn a_gene_set_with_too_few_genes_is_refused() {
     );
     // No gene in the set at all.
     let none = Expr::binary(
-        GeneExpr::column("gene_id"),
+        GeneExpr::column("feature_id"),
         BinaryOp::Eq,
         Literal::String("none".to_owned()),
     )
@@ -738,7 +738,7 @@ fn the_default_number_of_components_follows_the_data() {
         let cells = Literal::Int(cells as i64);
         Expr::binary(CellExpr::column("score"), BinaryOp::Lt, cells).unwrap()
     };
-    for (n_cells, n_genes, kept, expected) in [
+    for (n_cells, n_features, kept, expected) in [
         (20, 30, 20, 19),
         (30, 20, 30, 19),
         (50, 70, 50, 49),
@@ -747,9 +747,11 @@ fn the_default_number_of_components_follows_the_data() {
         (60, 70, 8, 7),
         (60, 70, 2, 1),
     ] {
-        let label = format!("{kept} of {n_cells} cells, {n_genes} genes");
-        let store = work.path().join(format!("{n_cells}_{n_genes}_{kept}.cpx"));
-        let rows = data(n_cells, n_genes, 3, 0.5, 11);
+        let label = format!("{kept} of {n_cells} cells, {n_features} genes");
+        let store = work
+            .path()
+            .join(format!("{n_cells}_{n_features}_{kept}.cpx"));
+        let rows = data(n_cells, n_features, 3, 0.5, 11);
         write_store(&store, &rows, false);
         let plan = scan(&store)
             .filter_cells(&few_cells(kept))

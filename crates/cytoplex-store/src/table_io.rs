@@ -1,7 +1,7 @@
 //! Write and read a cell or gene table as Parquet with Polars (format.md §5).
 //!
 //! Does: [`write_table`] checks a table, turns every non-ID `String` column into an
-//! `Enum` and writes `cells.parquet` or `genes.parquet` with the settings of §5.7;
+//! `Enum` and writes `cells.parquet` or `features.parquet` with the settings of §5.7;
 //! [`read_table`] reads one back and checks it, [`read_table_columns`] only some of its
 //! columns, [`read_table_layout`] only its schema; [`read_ids`] and [`read_symbols`] read
 //! only the ID column or the gene `symbol` column (metadata for plan build, tasks 3.5
@@ -21,6 +21,7 @@ use polars::prelude::{
     ParquetReader, ParquetWriter, PolarsError, PolarsResult, SerReader, StatisticsOptions,
 };
 
+use crate::old_names::StoreNames;
 use crate::table_axis::TableAxis;
 use crate::table_check::{PlainStrings, check_column, check_id_column, check_table};
 use crate::table_columns::{ColumnSchema, table_columns};
@@ -29,7 +30,7 @@ use crate::zarr_arrays::store_io;
 
 /// Write `frame` as the `axis` table of the store at `store` (format.md §5).
 ///
-/// The first column must be the String ID column (`cell_id` or `gene_id`). Every other
+/// The first column must be the String ID column (`cell_id` or `feature_id`). Every other
 /// `String` column is stored as an `Enum` whose categories are its distinct non-null
 /// values in byte order (format.md §5.4), as anndata sorts the categories of string
 /// columns. `Enum` columns keep their categories, used or not, in order. Row groups
@@ -65,7 +66,7 @@ pub(crate) fn write_table_columns(
             return Err(CytoplexError::InvalidParameter {
                 parameter: match axis {
                     TableAxis::Cells => "cell_block_size",
-                    TableAxis::Genes => "gene_block_size",
+                    TableAxis::Genes => "feature_block_size",
                 }
                 .to_owned(),
                 value: "0".to_owned(),
@@ -197,6 +198,23 @@ fn read_frame(file: &File, names: Option<Vec<String>>) -> PolarsResult<DataFrame
     DataFrame::new(text.height(), columns)
 }
 
+/// `frame`, columns of a stored `axis` table, with today's names (format.md §11.2).
+fn current_columns(
+    mut frame: DataFrame,
+    names: StoreNames,
+    axis: TableAxis,
+) -> PolarsResult<DataFrame> {
+    if names == StoreNames::Genes {
+        let current: Vec<String> = frame
+            .get_column_names()
+            .iter()
+            .map(|name| names.swap_column(axis, name).to_owned())
+            .collect();
+        frame.set_column_names(&current)?;
+    }
+    Ok(frame)
+}
+
 /// Read the `axis` table of the store at `store` and check it (format.md §5).
 ///
 /// Returns a new frame the caller owns: the String ID column first, string columns as
@@ -216,13 +234,15 @@ fn read_checked(
     axis: TableAxis,
     slice: Option<(usize, usize)>,
 ) -> Result<DataFrame, CytoplexError> {
-    let path = store.join(axis.file_name());
+    let names = StoreNames::of_store(store);
+    let path = store.join(names.table_file(axis));
     let path_text = path.display().to_string();
     let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
     let frame = match slice {
         Some(_) => table_reader(file).with_slice(slice).finish(),
         None => read_frame(&file, None),
     }
+    .and_then(|frame| current_columns(frame, names, axis))
     .map_err(|error| store_io("read table", &path_text, error))?;
     check_table(axis, &frame, PlainStrings::Forbidden).map_err(|error| {
         CytoplexError::CorruptTable {
@@ -244,7 +264,8 @@ fn read_checked(
 /// - `CP-E113` if the ID column is not `String`, holds a null or a duplicate, or does
 ///   not have `n_rows` rows (format.md §5.1, §5.2).
 pub fn read_ids(store: &Path, axis: TableAxis, n_rows: u64) -> Result<Vec<String>, CytoplexError> {
-    let path = store.join(axis.file_name());
+    let names = StoreNames::of_store(store);
+    let path = store.join(names.table_file(axis));
     let path_text = path.display().to_string();
     let corrupt = |problem: String| CytoplexError::CorruptTable {
         path: path_text.clone(),
@@ -252,8 +273,11 @@ pub fn read_ids(store: &Path, axis: TableAxis, n_rows: u64) -> Result<Vec<String
     };
     let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
     let frame = table_reader(file)
-        .with_columns(Some(vec![axis.id_column().to_owned()]))
+        .with_columns(Some(vec![
+            names.swap_column(axis, axis.id_column()).to_owned(),
+        ]))
         .finish()
+        .and_then(|frame| current_columns(frame, names, axis))
         .map_err(|error| store_io("read table", &path_text, error))?;
     let column = frame
         .column(axis.id_column())
@@ -305,14 +329,17 @@ pub fn read_table_column(
     name: &str,
     n_rows: u64,
 ) -> Result<Column, CytoplexError> {
-    let path = store.join(axis.file_name());
+    let names = StoreNames::of_store(store);
+    let path = store.join(names.table_file(axis));
     let path_text = path.display().to_string();
     let corrupt = |problem: String| CytoplexError::CorruptTable {
         path: path_text.clone(),
         problem,
     };
     let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
-    let mut frame = read_frame(&file, Some(vec![name.to_owned()]))
+    let stored = names.swap_column(axis, name).to_owned();
+    let mut frame = read_frame(&file, Some(vec![stored]))
+        .and_then(|frame| current_columns(frame, names, axis))
         .map_err(|error| store_io("read table", &path_text, error))?;
     let column = frame
         .drop_in_place(name)
@@ -357,7 +384,8 @@ pub fn read_table_columns(
     names: &[&str],
     n_rows: u64,
 ) -> Result<DataFrame, CytoplexError> {
-    let path = store.join(axis.file_name());
+    let store_names = StoreNames::of_store(store);
+    let path = store.join(store_names.table_file(axis));
     let path_text = path.display().to_string();
     let corrupt = |problem: String| CytoplexError::CorruptTable {
         path: path_text.clone(),
@@ -376,13 +404,15 @@ pub fn read_table_columns(
         .schema()
         .map_err(read_error)?
         .iter_names()
-        .filter(|name| names.contains(&name.as_str()))
+        .filter(|name| names.contains(&store_names.swap_column(axis, name)))
         .map(ToString::to_string)
         .collect();
     if columns.is_empty() {
         return Ok(DataFrame::empty_with_height(stored_rows));
     }
-    let frame = read_frame(&file, Some(columns)).map_err(read_error)?;
+    let frame = read_frame(&file, Some(columns))
+        .and_then(|frame| current_columns(frame, store_names, axis))
+        .map_err(read_error)?;
     for column in frame.columns() {
         if column.name() == axis.id_column() {
             check_id_column(axis, column).map_err(|error| corrupt(problem_text(&error)))?;
@@ -418,7 +448,7 @@ fn problem_text(error: &CytoplexError) -> String {
 
 /// Read the `symbol` column of the gene table of the store at `store`, and only that
 /// column (task 3.9: `by='symbol'` resolves a symbol to its gene ID at plan build).
-/// `n_rows` is `n_genes` from `schema.json`. Call it only when `schema.json` lists a
+/// `n_rows` is `n_features` from `schema.json`. Call it only when `schema.json` lists a
 /// `symbol` column of dtype `Enum` (format.md §5.2: a string column, stored as `Enum`).
 ///
 /// Returns one symbol per gene in table order, `None` where it is null, a new vector
@@ -429,7 +459,7 @@ fn problem_text(error: &CytoplexError) -> String {
 /// - `CP-E113` if the column is not `Enum` or does not have `n_rows` rows.
 pub fn read_symbols(store: &Path, n_rows: u64) -> Result<Vec<Option<String>>, CytoplexError> {
     const SYMBOL: &str = "symbol";
-    let path = store.join(TableAxis::Genes.file_name());
+    let path = store.join(StoreNames::of_store(store).table_file(TableAxis::Genes));
     let path_text = path.display().to_string();
     let corrupt = |problem: String| CytoplexError::CorruptTable {
         path: path_text.clone(),

@@ -106,10 +106,10 @@ A size is above a limit of the store format (format.md section 4.5).
 - Message: `{quantity} is {value}, above the format limit of {limit}`
 - Hint: `{advice} to stay within the limits of format.md section 4.5`
 - Fields:
-    - `quantity` (str): What is too large. Example: `cell_block_size * gene_block_size`.
+    - `quantity` (str): What is too large. Example: `cell_block_size * feature_block_size`.
     - `value` (int): Its value. Example: `8589934592`.
     - `limit` (int): The largest value allowed. Example: `4294967295`.
-    - `advice` (str): How to get under the limit. Example: `use smaller cell_block_size or gene_block_size`.
+    - `advice` (str): How to get under the limit. Example: `use smaller cell_block_size or feature_block_size`.
 
 ## CP-E106
 
@@ -117,7 +117,7 @@ A sparse matrix given to a store writer is not valid CSR of the stated shape.
 
 - Class: `StoreInputError`
 - Message: `invalid sparse matrix for layer '{layer}': {problem}`
-- Hint: `pass CSR with indptr of length n_cells + 1 starting at 0 and non-decreasing, and sorted, unique gene indices below n_genes in each row (format.md section 4.3)`
+- Hint: `pass CSR with indptr of length n_cells + 1 starting at 0 and non-decreasing, and sorted, unique gene indices below n_features in each row (format.md section 4.3)`
 - Fields:
     - `layer` (str): The layer being written. Example: `counts`.
     - `problem` (str): What is wrong and where. Example: `row 4: gene index 7 follows 9; indices must be strictly increasing`.
@@ -248,7 +248,7 @@ A CellBlock is not valid CSR, or does not fit the store or layer it is written t
 
 - Class: `StoreInputError`
 - Message: `invalid CellBlock ({context}): {problem}`
-- Hint: `build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique gene positions below n_genes in each row; a store writer also needs one block per layer, in layer order, over all genes of the store, with the layer's dtype and the same rows in every layer`
+- Hint: `build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique gene positions below n_features in each row; a store writer also needs one block per layer, in layer order, over all genes of the store, with the layer's dtype and the same rows in every layer`
 - Fields:
     - `context` (str): Where the block was given: the constructor, or the writer layer. Example: `StoreWriter.push, layer 'counts'`.
     - `problem` (str): What is wrong and where (row, position). Example: `the block has 2000 genes but the store has 32738`.
@@ -439,7 +439,7 @@ A cell expression and a gene expression are combined.
 - Hint: `combine expressions of one axis only: cell_column(...) with cell_column(...), gene_column(...) with gene_column(...)`
 - Fields:
     - `operation` (str): The operator or method that combined them. Example: `&`.
-    - `cell_expression` (str): The cell expression. Example: `cell_column('n_genes') > 200`.
+    - `cell_expression` (str): The cell expression. Example: `cell_column('n_features') > 200`.
     - `gene_expression` (str): The gene expression. Example: `gene_column('highly_variable')`.
 
 ## CP-E203
@@ -475,7 +475,7 @@ An expression operation is given an operand of a dtype or type it does not accep
     - `operation` (str): The operator or method, such as `+`, `&` or `str.starts_with`. Example: `str.starts_with`.
     - `accepted` (str): What the operation accepts. Example: `a string expression`.
     - `got` (str): What it was given. Example: `a numeric expression`.
-    - `operand` (str): The operand, written as code. Example: `cell_column('n_genes') + 1`.
+    - `operand` (str): The operand, written as code. Example: `cell_column('n_features') + 1`.
 
 ## CP-E206
 
@@ -485,7 +485,7 @@ An expression is used where Python needs True or False.
 - Message: `the truth value of an expression is ambiguous: {expression}`
 - Hint: `combine conditions with &, | and ~ instead of and, or and not, and write a < b < c as (a < b) & (b < c); an expression is evaluated only when the plan runs`
 - Fields:
-    - `expression` (str): The expression, written as code. Example: `cell_column('n_genes') > 200`.
+    - `expression` (str): The expression, written as code. Example: `cell_column('n_features') > 200`.
 
 ## CP-E207
 
@@ -568,8 +568,8 @@ An expression is compared with None, which is not a test for missing values.
 - Message: `'.recompute()' needs a plain column read such as {example}, got {expression}`
 - Hint: `call .recompute() on the column read itself, then build on the result: write {example} first`
 - Fields:
-    - `expression` (str): The expression it was called on, as code. Example: `cell_column('n_genes') + 1`.
-    - `example` (str): A plain column read of the same axis, as code. Example: `cell_column('n_genes').recompute()`.
+    - `expression` (str): The expression it was called on, as code. Example: `cell_column('n_features') + 1`.
+    - `example` (str): A plain column read of the same axis, as code. Example: `cell_column('n_features').recompute()`.
 
 ## CP-E214
 
@@ -628,8 +628,8 @@ A plan JSON has a version this cytoplex does not read.
 - Message: `the plan JSON has version {found}, but this cytoplex reads only version {supported}`
 - Hint: `load it with the cytoplex version that wrote it, or build the plan again with this one and write it with Atlas.to_json()`
 - Fields:
-    - `found` (int): The version in the text. Example: `2`.
-    - `supported` (int): The version this cytoplex reads and writes. Example: `1`.
+    - `found` (int): The version in the text. Example: `1`.
+    - `supported` (int): The version this cytoplex reads and writes. Example: `2`.
 
 ## CP-E219
 
@@ -675,7 +675,7 @@ A derived column is read after an upstream step changed its inputs.
 - Message: `column '{column}' was computed before '{changed_by}' changed its inputs`
 - Hint: `call .recompute() on '{column}' after '{changed_by}', or read it before that step`
 - Fields:
-    - `column` (str): The derived column. Example: `n_genes`.
+    - `column` (str): The derived column. Example: `n_features`.
     - `changed_by` (str): The plan node that changed its inputs. Example: `filter_genes`.
 
 ## CP-E302
@@ -686,9 +686,9 @@ A column without lineage is asked to be recomputed.
 - Message: `{expression} asks to recompute {kind} '{column}', but the store records no lineage for it`
 - Hint: `only derived columns written by cytoplex record their lineage (schema.json); read '{column}' as stored, or compute it again from the matrix`
 - Fields:
-    - `expression` (str): The expression, as code. Example: `cell_column('n_genes').recompute()`.
+    - `expression` (str): The expression, as code. Example: `cell_column('n_features').recompute()`.
     - `kind` (str): `cell column` or `gene column`. Example: `cell column`.
-    - `column` (str): The column. Example: `n_genes`.
+    - `column` (str): The column. Example: `n_features`.
 
 ## CP-E303
 
@@ -698,9 +698,9 @@ A column with lineage is asked to be recomputed, but the store does not hold the
 - Message: `{expression} asks to recompute {kind} '{column}', but {problem}`
 - Hint: `only stores written by a cytoplex sink hold the plan that computed a column (provenance.json); read '{column}' as stored, or compute it again from the matrix`
 - Fields:
-    - `expression` (str): The expression, as code. Example: `cell_column('n_genes').recompute()`.
+    - `expression` (str): The expression, as code. Example: `cell_column('n_features').recompute()`.
     - `kind` (str): `cell column` or `gene column`. Example: `cell column`.
-    - `column` (str): The column. Example: `n_genes`.
+    - `column` (str): The column. Example: `n_features`.
     - `problem` (str): Why the recipe is missing. Example: `provenance.json records no plan (lineage names node 3)`.
 
 ## CP-E304

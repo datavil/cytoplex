@@ -64,8 +64,8 @@ def _log1p(store: Path) -> Atlas:
 def _exact(values: Matrix) -> tuple[Matrix, Matrix, Matrix]:
     """The variances, loadings (genes x components) and embedding of every component."""
     centred = values - values.mean(axis=0)
-    n_cells, n_genes = centred.shape
-    if n_genes <= n_cells:
+    n_cells, n_features = centred.shape
+    if n_features <= n_cells:
         squares, loadings = np.linalg.eigh(centred.T @ centred)
         order = slice(None, None, -1)
         squares, loadings = squares[order], loadings[:, order]

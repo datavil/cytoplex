@@ -121,13 +121,13 @@ fn aggregate_mean_var(moments: &GeneMoments) -> (Vec<f64>, Vec<f64>) {
     };
     let n_cells = moments.n_cells;
     let n = n_cells as f64;
-    let n_genes = welford.counts.len();
-    let mut means = vec![0.0; n_genes];
-    let mut variances = vec![0.0; n_genes];
+    let n_features = welford.counts.len();
+    let mut means = vec![0.0; n_features];
+    let mut variances = vec![0.0; n_features];
     if n_cells == 0 {
         return (means, variances);
     }
-    for gene in 0..n_genes {
+    for gene in 0..n_features {
         let stored = welford.counts[gene];
         let zeros = n_cells - stored;
         let mut mean = welford.means[gene];
@@ -204,17 +204,17 @@ fn dispersion_columns(
         .iter()
         .map(|batch| dispersions(&batch.moments, flavor, true, n_top_genes))
         .collect::<Result<Vec<_>, _>>()?;
-    let n_genes = statistics.moments.sums.len();
+    let n_features = statistics.moments.sums.len();
     // groupby(gene).agg(mean): Kahan means over the batches, NaN skipped.
     let mean_over = |pick: fn(&Dispersions) -> &Vec<f64>| -> Vec<f64> {
-        (0..n_genes)
+        (0..n_features)
             .map(|gene| kahan_mean(batches.iter().map(|batch| pick(batch)[gene])))
             .collect()
     };
     let means = mean_over(|batch| &batch.means);
     let dispersions = mean_over(|batch| &batch.dispersions);
     let mut normalized = mean_over(|batch| &batch.normalized);
-    let n_batches: Vec<i64> = (0..n_genes)
+    let n_batches: Vec<i64> = (0..n_features)
         .map(|gene| {
             batches
                 .iter()
@@ -230,14 +230,14 @@ fn dispersion_columns(
         Some(n_top_genes) => {
             // Sorted by batches flagging the gene, then normalised dispersion (both
             // descending, NaN last), ties in groupby's gene order (sorted IDs).
-            let mut order: Vec<usize> = (0..n_genes).collect();
+            let mut order: Vec<usize> = (0..n_features).collect();
             order.sort_by(|&left, &right| {
                 n_batches[right]
                     .cmp(&n_batches[left])
                     .then_with(|| descending_nan_last(normalized[left], normalized[right]))
                     .then_with(|| gene_ids[left].cmp(&gene_ids[right]))
             });
-            let mut flagged = vec![false; n_genes];
+            let mut flagged = vec![false; n_features];
             for &gene in order
                 .iter()
                 .take(usize::try_from(n_top_genes).unwrap_or(usize::MAX))
@@ -252,7 +252,7 @@ fn dispersion_columns(
                     *value = 0.0;
                 }
             }
-            (0..n_genes)
+            (0..n_features)
                 .map(|gene| in_bounds(means[gene], normalized[gene]))
                 .collect()
         }
@@ -287,8 +287,8 @@ fn dispersions(
     filter_unexpressed: bool,
     n_top_genes: Option<u64>,
 ) -> Result<Dispersions, CytoplexError> {
-    let n_genes = moments.sums.len();
-    let kept: Vec<usize> = (0..n_genes)
+    let n_features = moments.sums.len();
+    let kept: Vec<usize> = (0..n_features)
         .filter(|&gene| !filter_unexpressed || moments.positives[gene] > 0)
         .collect();
     let all_means = moments.means();
@@ -345,10 +345,10 @@ fn dispersions(
             .collect(),
     };
     let mut result = Dispersions {
-        means: vec![0.0; n_genes],
-        dispersions: vec![0.0; n_genes],
-        normalized: vec![0.0; n_genes],
-        highly_variable: vec![false; n_genes],
+        means: vec![0.0; n_features],
+        dispersions: vec![0.0; n_features],
+        normalized: vec![0.0; n_features],
+        highly_variable: vec![false; n_features],
     };
     for (index, &gene) in kept.iter().enumerate() {
         result.means[gene] = means[index];
@@ -624,7 +624,7 @@ fn seurat_v3_columns(
             .map(|batch| batch.clipped.as_ref())
             .collect()
     };
-    let n_genes = statistics.moments.sums.len();
+    let n_features = statistics.moments.sums.len();
     let n_top = n_top_genes as f64;
     let mut normalized_variances: Vec<Vec<f64>> = Vec::with_capacity(groups.len());
     let mut ranks: Vec<Vec<f64>> = Vec::with_capacity(groups.len());
@@ -634,7 +634,7 @@ fn seurat_v3_columns(
         };
         let moments = &clipped.moments;
         let n = moments.n_cells as f64;
-        let normalized: Vec<f64> = (0..n_genes)
+        let normalized: Vec<f64> = (0..n_features)
             .map(|gene| {
                 let std = clipped.regularized_std[gene];
                 let mean = clipped.means[gene];
@@ -644,19 +644,19 @@ fn seurat_v3_columns(
             })
             .collect();
         // argsort(argsort(-normalized)): stable, NaN last, -0 equal to 0.
-        let mut order: Vec<usize> = (0..n_genes).collect();
+        let mut order: Vec<usize> = (0..n_features).collect();
         order.sort_by(|&left, &right| descending_nan_last(normalized[left], normalized[right]));
-        let mut rank = vec![0.0; n_genes];
+        let mut rank = vec![0.0; n_features];
         for (position, &gene) in order.iter().enumerate() {
             rank[gene] = f64::from(position as f32);
         }
         normalized_variances.push(normalized);
         ranks.push(rank);
     }
-    let n_batches: Vec<i64> = (0..n_genes)
+    let n_batches: Vec<i64> = (0..n_features)
         .map(|gene| ranks.iter().filter(|rank| rank[gene] < n_top).count() as i64)
         .collect();
-    let median_rank: Vec<f64> = (0..n_genes)
+    let median_rank: Vec<f64> = (0..n_features)
         .map(|gene| {
             let kept: Vec<f64> = ranks
                 .iter()
@@ -666,7 +666,7 @@ fn seurat_v3_columns(
             median(&kept)
         })
         .collect();
-    let variances_norm: Vec<f64> = (0..n_genes)
+    let variances_norm: Vec<f64> = (0..n_features)
         .map(|gene| {
             let sum = normalized_variances
                 .iter()
@@ -676,12 +676,12 @@ fn seurat_v3_columns(
         .collect();
     // Sorted by median rank (NaN last), then batches flagging the gene (descending),
     // ties in gene order; the first n_top_genes are flagged.
-    let mut order: Vec<usize> = (0..n_genes).collect();
+    let mut order: Vec<usize> = (0..n_features).collect();
     order.sort_by(|&left, &right| {
         descending_nan_last(-median_rank[left], -median_rank[right])
             .then_with(|| n_batches[right].cmp(&n_batches[left]))
     });
-    let mut highly_variable = vec![false; n_genes];
+    let mut highly_variable = vec![false; n_features];
     for &gene in order
         .iter()
         .take(usize::try_from(n_top_genes).unwrap_or(usize::MAX))

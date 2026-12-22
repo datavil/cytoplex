@@ -17,7 +17,7 @@ use std::sync::Arc;
 use cytoplex_store::{
     AxisSelection, ConvertOptions, FORMAT_VERSION, FORMAT_VERSION_0_1, FORMAT_VERSION_0_2,
     LayerReader, LayerWriteOptions, SelectedBlock, TableAxis, TileGrid, Tiling,
-    check_format_version, convert, read_atlas_schema, read_table,
+    check_format_version, convert, read_atlas_schema, read_table, read_table_columns,
 };
 use serde_json::Value;
 use zarrs::filesystem::FilesystemStore;
@@ -39,7 +39,7 @@ fn blocks(
     genes: &AxisSelection,
 ) -> Vec<SelectedBlock> {
     let schema = read_atlas_schema(store).unwrap();
-    let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling).unwrap();
+    let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling).unwrap();
     let storage = Arc::new(FilesystemStore::new(store).unwrap());
     let reader = LayerReader::open(storage, "store", layer, grid).unwrap();
     reader
@@ -62,7 +62,7 @@ fn a_format_0_1_store_reads_as_its_source_converted_today() {
     let options = ConvertOptions {
         tiling: Tiling {
             cell_block_size: 64,
-            gene_block_size: 16,
+            feature_block_size: 16,
         },
         layer_options: LayerWriteOptions {
             nnz_chunk_size: 32,
@@ -142,25 +142,93 @@ fn a_format_0_2_store_reads_with_uint16_indices() {
     }
 }
 
+/// Stores before 0.3 name the second axis `genes` (format.md §11.2). An old gene table may
+/// have a column named `feature_id`, which was free then: it is read as `gene_id`. A store
+/// that says 0.3 but has the old names (a development build wrote those) is refused.
+#[test]
+fn old_names_are_read_under_an_old_version_only() {
+    let copy = tempfile::tempdir().unwrap();
+    let store = copy.path();
+    for name in ["zarr.json", "schema.json", "genes.parquet"] {
+        std::fs::copy(
+            fixture().join("../format_0_2/store.cpx").join(name),
+            store.join(name),
+        )
+        .unwrap();
+    }
+    let old = read_table(store, TableAxis::Genes).unwrap();
+    assert_eq!(old.get_column_names()[..2], ["feature_id", "symbol"]);
+    assert_eq!(
+        read_atlas_schema(store).unwrap().genes.columns[0].name,
+        "feature_id"
+    );
+
+    // `symbol` stands in for a column of the file's own named `feature_id`.
+    let mut renamed = old.clone();
+    renamed
+        .set_column_names(
+            ["gene_id", "feature_id"]
+                .into_iter()
+                .map(str::to_owned)
+                .chain(
+                    old.get_column_names()[2..]
+                        .iter()
+                        .map(|name| name.to_string()),
+                )
+                .collect::<Vec<_>>()
+                .as_slice(),
+        )
+        .unwrap();
+    let file = std::fs::File::create(store.join("genes.parquet")).unwrap();
+    polars::prelude::ParquetWriter::new(file)
+        .finish(&mut renamed)
+        .unwrap();
+    let read = read_table(store, TableAxis::Genes).unwrap();
+    assert_eq!(read.get_column_names()[..2], ["feature_id", "gene_id"]);
+    let ids = cytoplex_store::read_ids(store, TableAxis::Genes, 40).unwrap();
+    assert_eq!(
+        Some(ids[0].as_str()),
+        old.column("feature_id").unwrap().str().unwrap().get(0)
+    );
+    let own = read_table_columns(store, TableAxis::Genes, &["gene_id"], 40).unwrap();
+    assert_eq!(own.get_column_names(), ["gene_id"]);
+    assert!(
+        own.column("gene_id")
+            .unwrap()
+            .equals_missing(read.column("gene_id").unwrap())
+    );
+
+    let root = std::fs::read_to_string(store.join("zarr.json")).unwrap();
+    std::fs::write(store.join("zarr.json"), root.replace("0.2", "0.3")).unwrap();
+    let error = read_atlas_schema(store).unwrap_err();
+    assert_eq!(error.code(), "CP-E122");
+    assert!(error.to_string().contains("n_genes"), "{error}");
+}
+
 /// `read_layer` checks the root's version too: a 0.1 store's `uint32` indices read, and
 /// `uint16` indices under a 0.1 root are refused (format.md §4.2).
 #[test]
 fn read_layer_follows_the_root_version() {
     let old = fixture().join("store.cpx");
     let schema = read_atlas_schema(&old).unwrap();
-    let values: cytoplex_store::CsrMatrix<u32> =
-        cytoplex_store::read_layer(&old, "umi", schema.n_cells, schema.n_genes, schema.tiling)
-            .unwrap();
+    let values: cytoplex_store::CsrMatrix<u32> = cytoplex_store::read_layer(
+        &old,
+        "umi",
+        schema.n_cells,
+        schema.n_features,
+        schema.tiling,
+    )
+    .unwrap();
     assert!(!values.indices.is_empty());
 
     let dir = tempfile::tempdir().unwrap();
     let tiling = Tiling {
         cell_block_size: 2,
-        gene_block_size: 2,
+        feature_block_size: 2,
     };
     let matrix = cytoplex_store::CsrMatrix {
         n_cells: 2,
-        n_genes: 3,
+        n_features: 3,
         indptr: vec![0, 2, 3],
         indices: vec![0, 2, 1],
         data: vec![1.0_f32, 2.0, 3.0],

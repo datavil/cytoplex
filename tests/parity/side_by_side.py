@@ -442,7 +442,7 @@ class SideBySide:
         frames = [
             polars.from_pandas(sc.get.rank_genes_groups_df(adata, group))
             .with_columns(group=polars.lit(group))
-            .rename({"names": "gene_id"})
+            .rename({"names": "feature_id"})
             for group in adata.uns["rank_genes_groups"]["names"].dtype.names
         ]
         expected = polars.concat(frames)
@@ -460,8 +460,8 @@ class SideBySide:
         )
         assert result.height == expected.height
         joined = expected.join(
-            result.with_columns(polars.col("group", "gene_id").cast(polars.String)),
-            on=["group", "gene_id"],
+            result.with_columns(polars.col("group", "feature_id").cast(polars.String)),
+            on=["group", "feature_id"],
             how="inner",
         )
         assert joined.height == expected.height

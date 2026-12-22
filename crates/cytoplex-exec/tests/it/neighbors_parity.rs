@@ -346,7 +346,7 @@ fn exact_matches_scanpy_and_approximate_recall_on_fixtures() {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -365,7 +365,7 @@ fn pipeline_neighbors_on_cytoplexs_pca_match_scanpy() {
     let options = ConvertOptions {
         tiling: Tiling {
             cell_block_size: 256,
-            gene_block_size: 4096,
+            feature_block_size: 4096,
         },
         ..ConvertOptions::default()
     };

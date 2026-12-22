@@ -149,7 +149,7 @@ fn run(
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -176,7 +176,7 @@ type Moments = (u64, Vec<f64>, Vec<f64>);
 fn moments_by_hand(
     blocks: &[PipelineBlock],
     layer: &str,
-    n_genes: usize,
+    n_features: usize,
     transform: impl Fn(usize, f64) -> f64,
     float32: bool,
 ) -> (u64, Vec<f64>, Vec<f64>) {
@@ -188,7 +188,7 @@ fn moments_by_hand(
         {
             leaves.push((
                 block.cell_block,
-                (0, vec![0.0; n_genes], vec![0.0; n_genes]),
+                (0, vec![0.0; n_features], vec![0.0; n_features]),
             ));
         }
         let (_, (cells, sums, squares)) = leaves.last_mut().unwrap();
@@ -213,7 +213,7 @@ fn moments_by_hand(
     }
     let leaves: Vec<_> = leaves.into_iter().map(|(_, leaf)| leaf).collect();
     if leaves.is_empty() {
-        return (0, vec![0.0; n_genes], vec![0.0; n_genes]);
+        return (0, vec![0.0; n_features], vec![0.0; n_features]);
     }
     tree(&leaves)
 }
@@ -292,7 +292,7 @@ fn hvg_on_fixtures_needs_exactly_the_passes_explain_reports() {
         let convert_options = ConvertOptions {
             tiling: Tiling {
                 cell_block_size: 1024,
-                gene_block_size: 4096,
+                feature_block_size: 4096,
             },
             ..ConvertOptions::default()
         };
@@ -300,7 +300,7 @@ fn hvg_on_fixtures_needs_exactly_the_passes_explain_reports() {
         let storage = RecordingStore::new(FilesystemStore::new(&store).unwrap());
         let schema = open_atlas_schema(&store).unwrap();
         let layer = schema.layers[0].name.clone();
-        let n_genes = usize::try_from(schema.n_genes).unwrap();
+        let n_features = usize::try_from(schema.n_features).unwrap();
         let base = scan(&store);
 
         // One pass: the scan of the layer alone (task 5.2), as explain() says.
@@ -422,7 +422,7 @@ fn hvg_on_fixtures_needs_exactly_the_passes_explain_reports() {
                     let by_hand = moments_by_hand(
                         &logged,
                         "log1p",
-                        n_genes,
+                        n_features,
                         |_, value| f64::from(value.exp_m1() as f32),
                         true,
                     );
@@ -430,18 +430,19 @@ fn hvg_on_fixtures_needs_exactly_the_passes_explain_reports() {
                 }
                 HvgFlavor::CellRanger => {
                     let by_hand =
-                        moments_by_hand(&logged, "log1p", n_genes, |_, value| value, true);
+                        moments_by_hand(&logged, "log1p", n_features, |_, value| value, true);
                     assert_moments(hvg.moments(), &by_hand);
                 }
                 HvgFlavor::SeuratV3 => {
-                    let by_hand = moments_by_hand(&counts, &layer, n_genes, |_, value| value, true);
+                    let by_hand =
+                        moments_by_hand(&counts, &layer, n_features, |_, value| value, true);
                     assert_moments(hvg.moments(), &by_hand);
                     let clipped = hvg.clipped().unwrap();
                     let clip = clipped.clip();
                     let by_hand = moments_by_hand(
                         &counts,
                         &layer,
-                        n_genes,
+                        n_features,
                         |gene, value| value.min(clip[gene]),
                         false,
                     );
@@ -491,7 +492,7 @@ const N_GENES: usize = 200;
 const ZERO_CELL: usize = 3;
 const TILING: Tiling = Tiling {
     cell_block_size: 64,
-    gene_block_size: 128,
+    feature_block_size: 128,
 };
 
 /// A small deterministic generator (memory/test_seed_isolation.md).
@@ -529,7 +530,7 @@ fn write_store(target: &Path) {
     let cell_ids: Vec<String> = (0..N_CELLS).map(|cell| format!("c{cell}")).collect();
     let genes = DataFrame::new(
         N_GENES,
-        vec![Series::new("gene_id".into(), gene_ids).into_column()],
+        vec![Series::new("feature_id".into(), gene_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(

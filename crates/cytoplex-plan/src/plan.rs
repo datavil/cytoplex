@@ -246,7 +246,7 @@ impl Plan {
         &self.state().schema
     }
 
-    /// The plan's members and columns. Its `n_cells`, `n_genes` and `nnz` are upper
+    /// The plan's members and columns. Its `n_cells`, `n_features` and `nnz` are upper
     /// bounds; [`Plan::output_schema`] says which are exact.
     pub fn schema(&self) -> &cytoplex_core::AtlasSchema {
         self.output_schema().atlas()

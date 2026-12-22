@@ -22,7 +22,7 @@ from fixtures.dataset import Dataset
 def to_anndata(dataset: Dataset) -> AnnData:
     """Return a new AnnData with the counts of ``dataset`` in ``X`` (scipy CSR, float32).
 
-    ``obs`` is indexed by ``cell_id`` and ``var`` by ``gene_id``; the other columns
+    ``obs`` is indexed by ``cell_id`` and ``var`` by ``feature_id``; the other columns
     become string columns.
 
     Parameters
@@ -45,6 +45,6 @@ def to_anndata(dataset: Dataset) -> AnnData:
     )
     var = pd.DataFrame(
         {key: value.copy() for key, value in dataset.genes.items() if key != "gene_id"},
-        index=pd.Index(dataset.genes["gene_id"].copy(), name="gene_id"),
+        index=pd.Index(dataset.genes["gene_id"].copy(), name="feature_id"),
     )
     return AnnData(X=matrix, obs=obs, var=var)

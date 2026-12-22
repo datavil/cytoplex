@@ -58,7 +58,7 @@ pub fn write_layer<T: LayerValue>(
 ) -> Result<(), CytoplexError> {
     validate_member_name("layer", name)?;
     options.validate()?;
-    let grid = TileGrid::new(matrix.n_cells, matrix.n_genes, tiling)?;
+    let grid = TileGrid::new(matrix.n_cells, matrix.n_features, tiling)?;
     matrix.validate(name)?;
     if let Some(existing) = find_case_insensitive(&store.join("layers"), name)? {
         return Err(CytoplexError::MemberExists {
@@ -103,7 +103,7 @@ pub fn write_layer<T: LayerValue>(
             data.push(value);
             Ok(())
         })?;
-        if grid.n_gene_blocks() > 0 {
+        if grid.n_feature_blocks() > 0 {
             store_chunk(&indptr, &[block, 0, 0], &shard)?;
         }
     }
@@ -128,7 +128,7 @@ pub fn write_layer<T: LayerValue>(
 
 /// Read layer `name` of the store at `store` whole, as CSR (format.md §4).
 ///
-/// `n_cells`, `n_genes` and `tiling` come from the store's `schema.json` (§8); the
+/// `n_cells`, `n_features` and `tiling` come from the store's `schema.json` (§8); the
 /// layer's arrays must agree with them. Every tile is checked (format.md §1.2, §4.3).
 ///
 /// # Errors
@@ -144,11 +144,11 @@ pub fn read_layer<T: LayerValue>(
     store: &Path,
     name: &str,
     n_cells: u64,
-    n_genes: u64,
+    n_features: u64,
     tiling: Tiling,
 ) -> Result<CsrMatrix<T>, CytoplexError> {
     validate_member_name("layer", name)?;
-    let grid = TileGrid::new(n_cells, n_genes, tiling)?;
+    let grid = TileGrid::new(n_cells, n_features, tiling)?;
     let storage = open_storage(store)?;
     let store_text = store.display().to_string();
     // A store with a root group has a version, which fixes the indices dtype; a layer
@@ -174,19 +174,19 @@ pub fn read_layer<T: LayerValue>(
 
     let mut out = CsrMatrix {
         n_cells,
-        n_genes,
+        n_features,
         indptr: Vec::with_capacity(n_cells as usize + 1),
         indices: Vec::with_capacity(nnz as usize),
         data: Vec::with_capacity(nnz as usize),
     };
     out.indptr.push(0);
     for block in 0..grid.n_cell_blocks() {
-        let shard: Vec<u32> = if grid.n_gene_blocks() == 0 {
+        let shard: Vec<u32> = if grid.n_feature_blocks() == 0 {
             Vec::new()
         } else {
             let subset = ArraySubset::new_with_ranges(&[
                 block..block + 1,
-                0..grid.n_gene_blocks(),
+                0..grid.n_feature_blocks(),
                 0..grid.indptr_len(),
             ]);
             indptr

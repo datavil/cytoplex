@@ -36,14 +36,14 @@ pub(crate) struct GroupMoments {
 }
 
 impl GroupMoments {
-    pub(crate) fn new(kind: MomentKind, n_genes: usize) -> Self {
+    pub(crate) fn new(kind: MomentKind, n_features: usize) -> Self {
         Self {
             kind,
             n_cells: 0,
-            nonzero: vec![0; n_genes],
-            first: vec![0.0; n_genes],
+            nonzero: vec![0; n_features],
+            first: vec![0.0; n_features],
             second: match kind {
-                MomentKind::Welford => vec![0.0; n_genes],
+                MomentKind::Welford => vec![0.0; n_features],
                 MomentKind::Sums => Vec::new(),
             },
         }
@@ -86,19 +86,19 @@ impl GroupMoments {
     /// variance with `ddof=1` (`NaN` for one cell); a group without cells has mean and
     /// variance 0 (scanpy fills a missing group with zeros).
     pub(crate) fn mean_var(&self) -> (Vec<f64>, Option<Vec<f64>>) {
-        let n_genes = self.nonzero.len();
+        let n_features = self.nonzero.len();
         if self.n_cells == 0 {
-            let variances = (self.kind == MomentKind::Welford).then(|| vec![0.0; n_genes]);
-            return (vec![0.0; n_genes], variances);
+            let variances = (self.kind == MomentKind::Welford).then(|| vec![0.0; n_features]);
+            return (vec![0.0; n_features], variances);
         }
         let n = self.n_cells as f64;
         if self.kind == MomentKind::Sums {
             return (self.first.iter().map(|sum| sum / n).collect(), None);
         }
-        let mut means = vec![0.0; n_genes];
-        let mut variances = vec![0.0; n_genes];
+        let mut means = vec![0.0; n_features];
+        let mut variances = vec![0.0; n_features];
         let denominator = if self.n_cells > 1 { n - 1.0 } else { f64::NAN };
-        for gene in 0..n_genes {
+        for gene in 0..n_features {
             let stored = self.nonzero[gene];
             let zeros = self.n_cells - stored;
             let mut mean = self.first[gene];
@@ -158,9 +158,9 @@ impl GroupStatistics {
     /// (`_derive_rest_stats`): the total of `count * mean` over every group (the
     /// remainder included), minus the group's, over the other cells.
     pub(crate) fn rest_means(&self, group: usize, n_cells: u64) -> Vec<f64> {
-        let n_genes = self.means[group].len();
+        let n_features = self.means[group].len();
         let n_rest = (n_cells - self.counts[group]) as f64;
-        (0..n_genes)
+        (0..n_features)
             .map(|gene| {
                 let total = self
                     .counts
@@ -182,7 +182,7 @@ impl GroupStatistics {
         };
         let n_groups = self.counts.len();
         let selected = self.selected();
-        let n_genes = self.means[0].len();
+        let n_features = self.means[0].len();
         let counts: Vec<f64> = self.counts.iter().map(|count| *count as f64).collect();
         // M2 = var * (count - 1), 0 for groups of at most one cell.
         let squared: Vec<Vec<f64>> = (0..n_groups)
@@ -199,10 +199,10 @@ impl GroupStatistics {
                     .collect()
             })
             .collect();
-        let mut rest = vec![vec![0.0; n_genes]; selected];
+        let mut rest = vec![vec![0.0; n_features]; selected];
         let mut forward = vec![(0.0, 0.0, 0.0); n_groups];
         let mut backward = vec![(0.0, 0.0, 0.0); n_groups];
-        for gene in 0..n_genes {
+        for gene in 0..n_features {
             let stats =
                 |group: usize| (counts[group], self.means[group][gene], squared[group][gene]);
             let mut running = (0.0, 0.0, 0.0);

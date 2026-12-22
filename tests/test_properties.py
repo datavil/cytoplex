@@ -119,7 +119,7 @@ def _write_store(folder: Path, counts: NDArray[np.uint32]) -> Path:
     number = next(_stores)
     source = folder / f"source{number}"
     source.mkdir()
-    n_cells, n_genes = counts.shape
+    n_cells, n_features = counts.shape
     cells, genes = np.nonzero(counts)
     lines = [
         f"{gene + 1} {cell + 1} {counts[cell, gene]}\n"
@@ -127,13 +127,13 @@ def _write_store(folder: Path, counts: NDArray[np.uint32]) -> Path:
     ]
     (source / "matrix.mtx").write_text(
         "%%MatrixMarket matrix coordinate integer general\n"
-        f"{n_genes} {n_cells} {len(lines)}\n" + "".join(lines)
+        f"{n_features} {n_cells} {len(lines)}\n" + "".join(lines)
     )
     (source / "barcodes.tsv").write_text(
         "".join(f"C{cell}\n" for cell in range(n_cells))
     )
     symbols = [
-        ("MT-A", "MT-B")[gene] if gene < 2 else f"S{gene}" for gene in range(n_genes)
+        ("MT-A", "MT-B")[gene] if gene < 2 else f"S{gene}" for gene in range(n_features)
     ]
     (source / "features.tsv.gz").write_bytes(
         gzip.compress(

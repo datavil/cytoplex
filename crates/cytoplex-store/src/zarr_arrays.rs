@@ -102,16 +102,20 @@ impl LayerArrays<'_> {
             .map_err(|error| store_io("create array", &path, error))
     }
 
-    /// `indptr`: `uint32 [n_cell_blocks, n_gene_blocks, C + 1]`, one shard per cell
+    /// `indptr`: `uint32 [n_cell_blocks, n_feature_blocks, C + 1]`, one shard per cell
     /// block, one inner chunk per tile.
     pub(crate) fn indptr(&self) -> Result<StoreArray, CytoplexError> {
         let grid = self.grid;
         let row_len = grid.indptr_len();
-        let shape = vec![grid.n_cell_blocks(), grid.n_gene_blocks(), row_len];
-        let shard = vec![1, grid.n_gene_blocks().max(1), row_len];
+        let shape = vec![grid.n_cell_blocks(), grid.n_feature_blocks(), row_len];
+        let shard = vec![1, grid.n_feature_blocks().max(1), row_len];
         let mut builder = ArrayBuilder::new(shape, shard, DataType::UInt32, 0_u32);
         builder.array_to_bytes_codec(sharding(&[1, 1, row_len], self.options.zstd_level)?);
-        self.build("indptr", &mut builder, &["cell_block", "gene_block", "row"])
+        self.build(
+            "indptr",
+            &mut builder,
+            &["cell_block", "feature_block", "row"],
+        )
     }
 
     /// `tile_offsets`: `uint64 [n_tiles + 1]`, chunks of 65536, not sharded.
@@ -133,7 +137,7 @@ impl LayerArrays<'_> {
     /// `FORMAT_VERSION`). Write it with [`store_index_1d`] or [`store_index_shard`].
     pub(crate) fn indices(&self) -> Result<StoreArray, CytoplexError> {
         let options = self.options;
-        let data_type = index_dtype(FORMAT_VERSION, self.grid.gene_block_size());
+        let data_type = index_dtype(FORMAT_VERSION, self.grid.feature_block_size());
         let mut builder = if data_type == DataType::UInt16 {
             ArrayBuilder::new(
                 vec![self.nnz],
@@ -550,16 +554,16 @@ mod tests {
     fn indptr_shards_match_the_serial_encoder() {
         // `indptr`-like: shards [1, gene blocks, C + 1], inner chunks [1, 1, C + 1].
         let row = 33_usize;
-        let gene_blocks = 5_usize;
+        let feature_blocks = 5_usize;
         let shards = vec![
-            values(gene_blocks * row, 4, |position| position / row == 2),
-            vec![0; gene_blocks * row],
-            values(gene_blocks * row, 5, |_| false),
+            values(feature_blocks * row, 4, |position| position / row == 2),
+            vec![0; feature_blocks * row],
+            values(feature_blocks * row, 5, |_| false),
         ];
         same_bytes(
             DataType::UInt32,
             0_u32,
-            &[1, gene_blocks as u64, row as u64],
+            &[1, feature_blocks as u64, row as u64],
             &[1, 1, row as u64],
             &shards,
         );

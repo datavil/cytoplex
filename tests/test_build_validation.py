@@ -51,7 +51,7 @@ def _store(path: Path) -> Path:
         counts,
         obs=pd.DataFrame(
             {
-                "n_genes": np.array([2, 1, 1], dtype=np.int32),
+                "n_features": np.array([2, 1, 1], dtype=np.int32),
                 "CD3E": np.array([0.5, 1.5, 2.5], dtype=np.float32),
             },
             index=["AAAC-1", "AAAG-1", "AACT-1"],
@@ -71,7 +71,7 @@ def _store(path: Path) -> Path:
 
 
 def _deep() -> object:
-    expression: Any = cell_column("n_genes")
+    expression: Any = cell_column("n_features")
     for _ in range(1000):
         expression = expression + 1
     return expression
@@ -84,24 +84,24 @@ def test_every_ky_e2xx_code_fires_without_reading_the_store(tmp_path: Path) -> N
     shutil.rmtree(store)
     assert not store.exists()
 
-    loose: Any = cell_column("n_genes")
+    loose: Any = cell_column("n_features")
     cases: dict[str, Callable[[], object]] = {
         "CP-E201": lambda: atlas.resolve(feature("CD3E")),
         "CP-E202": lambda: loose & gene_column("highly_variable"),
         "CP-E204": lambda: atlas.resolve(gene_expression("TBCE", by="symbol")),
         "CP-E205": lambda: atlas.filter(cast(Any, gene_column("symbol"))),
-        "CP-E206": lambda: bool(cell_column("n_genes") > 1),
+        "CP-E206": lambda: bool(cell_column("n_features") > 1),
         "CP-E207": _deep,
         "CP-E208": lambda: feature("log1p:"),
         "CP-E209": lambda: cell_embedding("X_pca", -1),
         "CP-E210": lambda: atlas.resolve(cell_column("n_gene")),
         "CP-E211": lambda: bare.resolve(gene_expression("CD3E")),
         "CP-E212": lambda: loose == None,
-        "CP-E213": lambda: (cell_column("n_genes") + 1).recompute(),
+        "CP-E213": lambda: (cell_column("n_features") + 1).recompute(),
         "CP-E214": lambda: gene_expression("CD3E", by=cast(Any, "name")),
         "CP-E217": lambda: cytoplex.from_json(atlas.to_json()[:-1]),
         "CP-E218": lambda: cytoplex.from_json(
-            atlas.to_json().replace('"version":1', '"version":2', 1)
+            atlas.to_json().replace('"version":2', '"version":1', 1)
         ),
         # `peek` refuses before it reads (task 8.3).
         "CP-E219": lambda: atlas.with_cells(
@@ -109,6 +109,7 @@ def test_every_ky_e2xx_code_fires_without_reading_the_store(tmp_path: Path) -> N
         ).peek(),
         # A bare step whose default name the plan already has (task 7.10).
         "CP-E220": lambda: atlas.log1p().log1p(),
+        "CP-E221": lambda: atlas.filter(cell_column("CD3E") > 1).shape,
     }
     for code, build in cases.items():
         with pytest.raises(cytoplex.CytoplexError) as raised:

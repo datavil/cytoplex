@@ -13,7 +13,7 @@
 //! buffered rows, each batch's copy at its exact size (the rows that complete a cell block
 //! are encoded from the batch, never copied), one shard buffer of `S` entries,
 //! and `tile_offsets` (8 bytes per tile). While a cell block is written it also holds its
-//! `indptr` shard (`n_gene_blocks * (C + 1) * 4` bytes), and while a shard is written, the
+//! `indptr` shard (`n_feature_blocks * (C + 1) * 4` bytes), and while a shard is written, the
 //! shard's compressed chunks twice (one by one, then joined) and its `uint16` indices. It
 //! never holds the whole layer.
 //!
@@ -54,7 +54,7 @@ pub(crate) struct LayerStream<T> {
     storage: Arc<FilesystemStore>,
     group_path: String,
     tiling: Tiling,
-    n_genes: u64,
+    n_features: u64,
     options: LayerWriteOptions,
     /// Arrays shaped for the largest layer, used only to write chunks: a chunk's bytes do
     /// not depend on the array shape, which is known only at the end.
@@ -77,7 +77,7 @@ pub(crate) struct LayerStream<T> {
 }
 
 impl<T: LayerValue> LayerStream<T> {
-    /// Start layer `name` (already checked) of a store with `n_genes` genes. The tiling
+    /// Start layer `name` (already checked) of a store with `n_features` genes. The tiling
     /// and options must be valid (`TileGrid::new`, `LayerWriteOptions::validate`).
     ///
     /// # Errors
@@ -85,12 +85,12 @@ impl<T: LayerValue> LayerStream<T> {
     pub(crate) fn new(
         storage: Arc<FilesystemStore>,
         name: &str,
-        n_genes: u64,
+        n_features: u64,
         tiling: Tiling,
         options: LayerWriteOptions,
     ) -> Result<Self, CytoplexError> {
         let group_path = format!("/layers/{name}");
-        let grid = TileGrid::new(MAX_CELLS, n_genes, tiling)?;
+        let grid = TileGrid::new(MAX_CELLS, n_features, tiling)?;
         let arrays = LayerArrays {
             storage: &storage,
             group_path: &group_path,
@@ -105,7 +105,7 @@ impl<T: LayerValue> LayerStream<T> {
             storage: storage.clone(),
             group_path,
             tiling,
-            n_genes,
+            n_features,
             options,
             indptr,
             indices,
@@ -182,7 +182,7 @@ impl<T: LayerValue> LayerStream<T> {
             .chain(last)
             .collect();
         // One cell block of `C` rows: fewer rows (the layer's last block) are padded.
-        let grid = TileGrid::new(self.tiling.cell_block_size, self.n_genes, self.tiling)?;
+        let grid = TileGrid::new(self.tiling.cell_block_size, self.n_features, self.tiling)?;
         let mut tile_offsets = std::mem::take(&mut self.tile_offsets);
         // A shard's final size at once: growing would hold the buffer twice as it moves.
         let shard_len = self.options.nnz_shard_size as usize;
@@ -194,7 +194,7 @@ impl<T: LayerValue> LayerStream<T> {
             self.append(index, value, shard_len)
         })?;
         self.tile_offsets = tile_offsets;
-        if grid.n_gene_blocks() > 0 {
+        if grid.n_feature_blocks() > 0 {
             store_shard(
                 &self.storage,
                 &self.indptr,
@@ -278,7 +278,7 @@ impl<T: LayerValue> LayerStream<T> {
             self.write_shard()?;
         }
         let nnz = self.tile_offsets.last().copied().unwrap_or(0);
-        let grid = TileGrid::new(n_cells, self.n_genes, self.tiling)?;
+        let grid = TileGrid::new(n_cells, self.n_features, self.tiling)?;
         let arrays = LayerArrays {
             storage: &self.storage,
             group_path: &self.group_path,
@@ -326,20 +326,21 @@ mod tests {
         let storage = Arc::new(FilesystemStore::new(dir.path()).unwrap());
         let tiling = Tiling {
             cell_block_size: 4,
-            gene_block_size: 3,
+            feature_block_size: 3,
         };
         let options = LayerWriteOptions {
             nnz_chunk_size: 2,
             nnz_shard_size: 6,
             zstd_level: 3,
         };
-        let n_genes = 7_u64;
-        let mut stream = LayerStream::<u32>::new(storage, "x", n_genes, tiling, options).unwrap();
+        let n_features = 7_u64;
+        let mut stream =
+            LayerStream::<u32>::new(storage, "x", n_features, tiling, options).unwrap();
         // Dense rows in batches of 1, 5, 2, 9, 3 rows.
         let mut n_cells = 0;
         for rows in [1_u64, 5, 2, 9, 3] {
-            let indptr: Vec<u64> = (0..=rows).map(|row| row * n_genes).collect();
-            let indices: Vec<u32> = (0..rows).flat_map(|_| 0..n_genes as u32).collect();
+            let indptr: Vec<u64> = (0..=rows).map(|row| row * n_features).collect();
+            let indices: Vec<u32> = (0..rows).flat_map(|_| 0..n_features as u32).collect();
             let data = vec![1_u32; indices.len()];
             stream.push(&indptr, &indices, &data).unwrap();
             n_cells += rows;
@@ -347,6 +348,6 @@ mod tests {
             assert!(buffered_rows < tiling.cell_block_size);
             assert!(unwritten < options.nnz_shard_size as usize);
         }
-        assert_eq!(stream.finish(n_cells).unwrap(), n_cells * n_genes);
+        assert_eq!(stream.finish(n_cells).unwrap(), n_cells * n_features);
     }
 }

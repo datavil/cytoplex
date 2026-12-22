@@ -17,7 +17,7 @@ use polars::prelude::{
 
 const TILING: Tiling = Tiling {
     cell_block_size: 3,
-    gene_block_size: 2,
+    feature_block_size: 2,
 };
 
 fn strings(name: &str, values: &[Option<&str>]) -> Column {
@@ -71,12 +71,12 @@ fn duplicate_cell_ids_raise_ky_e101() {
 #[test]
 fn duplicate_gene_ids_raise_ky_e101() {
     let table = frame(vec![
-        ids("gene_id", &["ENSG1", "ENSG2", "ENSG1"]),
+        ids("feature_id", &["ENSG1", "ENSG2", "ENSG1"]),
         strings("symbol", &[Some("CD3E"), Some("CD3E"), None]),
     ]);
     let error = write_error(TableAxis::Genes, &table);
     assert_eq!(error.code(), "CP-E101");
-    assert!(error.to_string().contains("the genes table has 1 IDs"));
+    assert!(error.to_string().contains("the features table has 1 IDs"));
     assert!(error.to_string().contains("'ENSG1'"));
 }
 
@@ -109,7 +109,7 @@ fn null_and_empty_ids_raise_ky_e111() {
         "CP-E111: the cells table has 2 null IDs, first at rows '1', '3'"
     );
 
-    let table = frame(vec![ids("gene_id", &["a", "", "b"])]);
+    let table = frame(vec![ids("feature_id", &["a", "", "b"])]);
     let error = write_error(TableAxis::Genes, &table);
     assert_eq!(error.code(), "CP-E111");
     assert!(error.to_string().contains("1 empty IDs, first at rows '1'"));
@@ -134,7 +134,7 @@ fn id_column_must_be_first_and_string() {
     );
 
     let numeric = frame(vec![
-        Series::new("gene_id".into(), &[1_i64, 2]).into_column(),
+        Series::new("feature_id".into(), &[1_i64, 2]).into_column(),
     ]);
     let error = write_error(TableAxis::Genes, &numeric);
     assert!(error.to_string().contains("has dtype i64, not String"));
@@ -143,7 +143,7 @@ fn id_column_must_be_first_and_string() {
     assert!(
         error
             .to_string()
-            .contains("'gene_id' of the genes table is missing")
+            .contains("'feature_id' of the features table is missing")
     );
 }
 
@@ -151,7 +151,7 @@ fn id_column_must_be_first_and_string() {
 fn bad_column_names_raise_ky_e112() {
     for (name, problem) in [
         ("log1p:CD3E", "has ':' in its name"),
-        ("gene_id", "uses a reserved ID column name"),
+        ("feature_id", "uses a reserved ID column name"),
         ("", "has an empty name"),
     ] {
         let table = frame(vec![ids("cell_id", &["a"]), ids(name, &["x"])]);
@@ -197,14 +197,14 @@ fn existing_table_raises_ky_e103() {
 #[test]
 fn zero_block_size_raises_ky_e104() {
     let store = tempfile::tempdir().unwrap();
-    let table = frame(vec![ids("gene_id", &["a"])]);
+    let table = frame(vec![ids("feature_id", &["a"])]);
     let tiling = Tiling {
         cell_block_size: 4,
-        gene_block_size: 0,
+        feature_block_size: 0,
     };
     let error = write_table(store.path(), TableAxis::Genes, &table, tiling).unwrap_err();
     assert_eq!(error.code(), "CP-E104");
-    assert!(error.to_string().contains("gene_block_size"));
+    assert!(error.to_string().contains("feature_block_size"));
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn missing_file_raises_ky_e110() {
     let store = tempfile::tempdir().unwrap();
     let error = read_table(store.path(), TableAxis::Genes).unwrap_err();
     assert_eq!(error.code(), "CP-E110");
-    assert!(error.to_string().contains("genes.parquet"));
+    assert!(error.to_string().contains("features.parquet"));
 }
 
 /// Write `frame` with plain Polars, as a foreign or broken writer would.
@@ -259,7 +259,7 @@ fn stored_tables_that_break_section_5_raise_ky_e113() {
 
 fn seven_genes() -> DataFrame {
     frame(vec![
-        ids("gene_id", &["g0", "g1", "g2", "g3", "g4", "g5", "g6"]),
+        ids("feature_id", &["g0", "g1", "g2", "g3", "g4", "g5", "g6"]),
         strings(
             "symbol",
             &[
@@ -284,7 +284,7 @@ fn seven_genes() -> DataFrame {
 fn parquet_uses_zstd_statistics_and_block_row_groups() {
     let (store, result) = write(TableAxis::Genes, &seven_genes());
     result.unwrap();
-    let file = std::fs::File::open(store.path().join("genes.parquet")).unwrap();
+    let file = std::fs::File::open(store.path().join("features.parquet")).unwrap();
     let mut reader = ParquetReader::new(file);
     let metadata = reader.get_metadata().unwrap().clone();
     // Gene block size 2: row groups of 2, 2, 2 and 1 rows (format.md §5.7).
@@ -310,7 +310,7 @@ fn rewrites_are_byte_identical() {
     result.unwrap();
     let (second, result) = write(TableAxis::Genes, &table);
     result.unwrap();
-    let bytes = |store: &Path| std::fs::read(store.join("genes.parquet")).unwrap();
+    let bytes = |store: &Path| std::fs::read(store.join("features.parquet")).unwrap();
     assert_eq!(bytes(first.path()), bytes(second.path()));
 }
 
@@ -344,7 +344,10 @@ fn plain_strings_become_enums_of_sorted_categories() {
     ];
     assert_eq!(values, expected.map(|value| value.map(str::to_owned)));
     // The ID column stays String.
-    assert_eq!(read.column("gene_id").unwrap().dtype(), &DataType::String);
+    assert_eq!(
+        read.column("feature_id").unwrap().dtype(),
+        &DataType::String
+    );
     // An Enum given by the caller keeps its categories, used or not, in its order.
     let frozen = FrozenCategories::new(["z", "y", "unused"]).unwrap();
     let louvain = ids("louvain", &["y", "z"])
@@ -382,14 +385,14 @@ fn a_value_per_row_is_stored_once() {
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let (store, result) = write(
         TableAxis::Genes,
-        &frame(vec![ids("gene_id", &names), label.clone()]),
+        &frame(vec![ids("feature_id", &names), label.clone()]),
     );
     result.unwrap();
     let read = read_table(store.path(), TableAxis::Genes).unwrap();
     assert_eq!(read.column("label").unwrap().dtype(), label.dtype());
     assert!(read.column("label").unwrap().equals_missing(&label));
 
-    let file = std::fs::File::open(store.path().join("genes.parquet")).unwrap();
+    let file = std::fs::File::open(store.path().join("features.parquet")).unwrap();
     let metadata = ParquetReader::new(file).get_metadata().unwrap().clone();
     let stored: usize = metadata
         .row_groups

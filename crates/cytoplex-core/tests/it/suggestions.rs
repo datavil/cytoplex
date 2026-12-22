@@ -8,15 +8,15 @@ use cytoplex_error::CytoplexError;
 
 const SCHEMA: &str = r#"{
   "n_cells": 4,
-  "n_genes": 7,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 7,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [
     {"name": "cell_id", "dtype": "String"},
-    {"name": "n_genes", "dtype": "Int32"},
+    {"name": "n_features", "dtype": "Int32"},
     {"name": "cluster", "dtype": "Enum", "n_categories": 3, "ordered": false}
   ]},
-  "genes": {"columns": [
-    {"name": "gene_id", "dtype": "String"},
+  "features": {"columns": [
+    {"name": "feature_id", "dtype": "String"},
     {"name": "highly_variable", "dtype": "Boolean"},
     {"name": "symbol", "dtype": "Enum", "n_categories": 6, "ordered": false}
   ]},
@@ -25,7 +25,7 @@ const SCHEMA: &str = r#"{
     {"name": "log1p", "dtype": "float32", "nnz": 10}
   ],
   "embeddings": [
-    {"name": "loadings", "axis": "genes", "width": 3, "dtype": "float32"},
+    {"name": "loadings", "axis": "features", "width": 3, "dtype": "float32"},
     {"name": "pca", "axis": "cells", "width": 3, "dtype": "float32"}
   ],
   "graphs": []
@@ -119,8 +119,8 @@ fn a_full_name_gets_names_under_its_prefix_or_the_closest_prefixes() {
 #[test]
 fn columns_genes_and_symbols_get_their_own_kind() {
     assert_eq!(
-        of(&CellExpr::column("n_gene")),
-        ("CP-E210", vec!["n_genes".to_owned()])
+        of(&CellExpr::column("n_feature")),
+        ("CP-E210", vec!["n_features".to_owned()])
     );
     assert_eq!(
         of(&CellExpr::expression(None, "cd8a")),

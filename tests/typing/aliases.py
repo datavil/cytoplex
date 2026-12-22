@@ -16,9 +16,9 @@ from cytoplex.dtypes import Boolean, Unknown
 
 
 def accepted(atlas: Atlas) -> None:
-    assert_type(cell_col("n_genes"), CellExpr[Unknown])
+    assert_type(cell_col("n_features"), CellExpr[Unknown])
     assert_type(gene_col("symbol"), GeneExpr[Unknown])
-    assert_type(cell_col("n_genes") > 200, CellExpr[Boolean])
+    assert_type(cell_col("n_features") > 200, CellExpr[Boolean])
     assert_type(gene_col("symbol").str.starts_with("MT-"), GeneExpr[Boolean])
     assert_type(cell_col("a") & cell_column("b"), CellExpr[Boolean])
     assert_type(atlas.filter(gene_col("highly_variable")), Atlas)

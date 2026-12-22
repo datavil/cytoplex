@@ -4,7 +4,7 @@
 //! Does: hold the operation and its parameters, checked when built, with the input
 //! layer written in full (R6). Each one's output schema follows from its parameters:
 //! - `scale` writes layer `into` (`float32`); zero-centred it is dense, so its `nnz`
-//!   has the bound `n_cells x n_genes` (a value equal to its gene's mean becomes 0,
+//!   has the bound `n_cells x n_features` (a value equal to its gene's mean becomes 0,
 //!   so never exact), otherwise it keeps the input's `nnz`. Writing a
 //!   layer that exists makes stored columns computed from it stale (`CP-E301`).
 //! - `highly_variable_genes` adds scanpy's gene columns for its flavour (replacing
@@ -476,7 +476,7 @@ impl Plan {
     ///
     /// # Errors
     /// `CP-E109` and `CP-E211` for the layer as [`Plan::scale`]; `CP-E215` for
-    /// `n_components` of 0 or above the plan's bound of `min(n_cells, n_genes)`, or an
+    /// `n_components` of 0 or above the plan's bound of `min(n_cells, n_features)`, or an
     /// `into` such that `into` or `<into>_loadings` breaks format.md §2.1 or differs
     /// from an embedding of the plan only in case; any error of [`Plan::resolve`] for
     /// `genes`, and `CP-E205` if it is not a boolean expression on gene-table columns

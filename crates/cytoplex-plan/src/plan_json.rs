@@ -1,7 +1,7 @@
 //! The plan JSON (task 4.3): a versioned text form of a plan, read back into an equal
 //! plan.
 //!
-//! Does: write a plan as `{"format": "cytoplex-plan", "version": 1, "nodes": [...]}`, its
+//! Does: write a plan as `{"format": "cytoplex-plan", "version": 2, "nodes": [...]}`, its
 //! nodes from the scan up, each with its stable [`NodeId`] (`id`, the position from
 //! the scan), the ID of its input (`input`, `null` for the scan) and its step: the plan
 //! method that builds it (`method`) and that method's arguments as the plan stored them,
@@ -18,15 +18,16 @@
 //! A scan of an `.h5ad` file also has the key `h5ad`, how the file is read (task 2.10).
 //! It is left out for a store, and a file's scan without it reads with the defaults. A
 //! cytoplex older than the key refuses it as unknown (`CP-E217`); such a version could
-//! not run the plan either, so the version stays 1.
+//! not run the plan either, so the version did not change.
 //!
 //! A `collect` step (issue #26) is in the plan a sink records after `collect()`: the steps
 //! before it, then the snapshot (schema, gene IDs and symbols) of the temporary store it
 //! wrote, on which the steps after it were built. [`Plan::to_json`] of the collected atlas
 //! itself still scans that store. A cytoplex older than the step refuses it as an unknown
-//! method (`CP-E217`); the version stays 1, since the other plans read there as before.
+//! method (`CP-E217`); the version did not change, since the other plans read there as before.
 //!
-//! Versions: [`PLAN_JSON_VERSION`] is the one version written and read; another is
+//! Versions: [`PLAN_JSON_VERSION`] is the one version written and read. Version 1 called
+//! the second axis `genes` (issue #74). Another version is
 //! `CP-E218`, checked first, as soon as the text parses as a JSON object. Any other
 //! problem with the text is `CP-E217`, naming the line and column or the node.
 //!
@@ -68,7 +69,7 @@ use crate::with_embedding::{GivenValues, WithEmbedding};
 pub const PLAN_JSON_FORMAT: &str = "cytoplex-plan";
 
 /// The plan JSON version this cytoplex writes and reads.
-pub const PLAN_JSON_VERSION: u64 = 1;
+pub const PLAN_JSON_VERSION: u64 = 2;
 
 /// The whole text.
 #[derive(Serialize, Deserialize)]
@@ -1028,15 +1029,15 @@ fn snapshot(
             invalid(location, problem),
         ));
     }
-    let n_genes = gene_ids.len() as u64;
-    if n_genes != schema.n_genes {
+    let n_features = gene_ids.len() as u64;
+    if n_features != schema.n_features {
         return Err(Located::new(
             "/gene_ids",
             invalid(
                 location,
                 format!(
-                    "it lists {n_genes} gene IDs, and its schema has n_genes = {}",
-                    schema.n_genes
+                    "it lists {n_features} gene IDs, and its schema has n_features = {}",
+                    schema.n_features
                 ),
             ),
         ));
@@ -1057,7 +1058,7 @@ fn snapshot(
         ));
     }
     let mut ids = GeneIds::new(gene_ids);
-    if ids.len() as u64 != n_genes {
+    if ids.len() as u64 != n_features {
         return Err(Located::new(
             "/gene_ids",
             invalid(location, "its gene IDs are not unique"),
@@ -1083,7 +1084,7 @@ fn schema_problem(schema: &AtlasSchema) -> Option<(String, String)> {
     }
     for (name, size) in [
         ("cell_block_size", schema.tiling.cell_block_size),
-        ("gene_block_size", schema.tiling.gene_block_size),
+        ("feature_block_size", schema.tiling.feature_block_size),
     ] {
         if size == 0 {
             return Some((

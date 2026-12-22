@@ -42,7 +42,7 @@ const N_CELLS: usize = 120;
 const N_GENES: usize = 30;
 const TILING: Tiling = Tiling {
     cell_block_size: 16,
-    gene_block_size: 8,
+    feature_block_size: 8,
 };
 
 /// Three groups of 40 cells, each expressing its own ten genes (plus a little noise).
@@ -54,7 +54,7 @@ fn write_store(target: &Path) {
         .collect();
     let genes = DataFrame::new(
         N_GENES,
-        vec![Series::new("gene_id".into(), gene_ids).into_column()],
+        vec![Series::new("feature_id".into(), gene_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -96,7 +96,7 @@ fn write_store(target: &Path) {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -645,11 +645,11 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
     let work = tempfile::tempdir().unwrap();
     let store = work.path().join("atlas.cpx");
     write_store(&store);
-    let n_genes = || CellExpr::qc(Some("counts".to_owned()), QcMetric::GenesDetected).unwrap();
+    let n_features = || CellExpr::qc(Some("counts".to_owned()), QcMetric::GenesDetected).unwrap();
     let written = work.path().join("qc.cpx");
     sink(
         &scan(&store)
-            .with_cells([("n_genes".to_owned(), n_genes())])
+            .with_cells([("n_features".to_owned(), n_features())])
             .unwrap(),
         zarr(&written),
     )
@@ -659,7 +659,7 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
         .cells
         .columns
         .iter()
-        .find(|c| c.name == "n_genes")
+        .find(|c| c.name == "n_features")
         .unwrap();
     let lineage = column
         .lineage
@@ -671,7 +671,7 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
     );
 
     // On the store it wrote, the recipe gives the stored values exactly.
-    let recompute = || CellExpr::column("n_genes").recompute().unwrap();
+    let recompute = || CellExpr::column("n_features").recompute().unwrap();
     let again = work.path().join("again.cpx");
     sink(
         &scan(&written)
@@ -680,7 +680,10 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
         zarr(&again),
     )
     .unwrap();
-    assert_eq!(u32_column(&again, "again"), u32_column(&again, "n_genes"));
+    assert_eq!(
+        u32_column(&again, "again"),
+        u32_column(&again, "n_features")
+    );
     // A filter on the recomputed column runs too.
     let busy = Expr::binary(recompute(), BinaryOp::Gt, Literal::Int(9)).unwrap();
     let filtered = work.path().join("busy.cpx");
@@ -689,7 +692,7 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
         zarr(&filtered),
     )
     .unwrap();
-    let expected = u32_column(&written, "n_genes")
+    let expected = u32_column(&written, "n_features")
         .iter()
         .filter(|n| **n > 9)
         .count();
@@ -703,7 +706,7 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
             .unwrap()
             .with_cells([
                 ("recomputed".to_owned(), recompute()),
-                ("direct".to_owned(), n_genes()),
+                ("direct".to_owned(), n_features()),
             ])
             .unwrap(),
         zarr(&selected),
@@ -711,7 +714,7 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
     .unwrap();
     let recomputed = u32_column(&selected, "recomputed");
     assert_eq!(recomputed, u32_column(&selected, "direct"));
-    assert_ne!(recomputed, u32_column(&written, "n_genes"));
+    assert_ne!(recomputed, u32_column(&written, "n_features"));
 
     // Lineage is not recorded when a later node changes the genes or rewrites the layer.
     let lineage_of = |plan: Arc<Plan>, name: &str| {
@@ -722,13 +725,13 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
             .cells
             .columns
             .iter()
-            .find(|column| column.name == "n_genes")
+            .find(|column| column.name == "n_features")
             .unwrap()
             .lineage
             .clone()
     };
     let with_qc = scan(&store)
-        .with_cells([("n_genes".to_owned(), n_genes())])
+        .with_cells([("n_features".to_owned(), n_features())])
         .unwrap();
     let genes_changed = with_qc
         .select_genes((0..20).map(|gene| format!("G{gene}")))
@@ -760,7 +763,7 @@ fn lineage_needs_the_gene_set_columns_unchanged_at_the_sink() {
     write_store(&store);
     let flag = |gene: &str| {
         Expr::binary(
-            GeneExpr::column("gene_id"),
+            GeneExpr::column("feature_id"),
             BinaryOp::NotEq,
             Literal::String(gene.to_owned()),
         )
@@ -871,7 +874,7 @@ fn a_sink_of_one_member_writes_that_member_alone() {
                 .iter()
                 .map(|c| c.name.as_str())
                 .collect();
-            assert_eq!(gene_columns, ["gene_id"], "{member}");
+            assert_eq!(gene_columns, ["feature_id"], "{member}");
             let none: [&str; 0] = [];
             match &member {
                 Member::Embedding(name) => {
@@ -919,7 +922,7 @@ fn a_sink_of_one_member_writes_that_member_alone() {
                 }
             }
             assert_eq!(schema.n_cells, full_schema.n_cells);
-            assert_eq!(schema.n_genes, full_schema.n_genes);
+            assert_eq!(schema.n_features, full_schema.n_features);
         }
     }
 }

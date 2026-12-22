@@ -7,14 +7,14 @@
 use cytoplex_error::CytoplexError;
 
 // The tile sizes are part of the schema model (task 3.1); cytoplex-store re-exports them.
-pub use cytoplex_core::{DEFAULT_CELL_BLOCK_SIZE, DEFAULT_GENE_BLOCK_SIZE, Tiling};
+pub use cytoplex_core::{DEFAULT_CELL_BLOCK_SIZE, DEFAULT_FEATURE_BLOCK_SIZE, Tiling};
 
 /// Largest value of an axis length and of `C * G` (format.md §4.5).
 const U32_LIMIT: u64 = u32::MAX as u64;
 /// Largest size in bytes of one buffered `indptr` shard (format.md §4.5).
 const SHARD_BYTES_LIMIT: u64 = 1 << 31;
 
-/// The tile grid of one `n_cells x n_genes` layer under a [`Tiling`].
+/// The tile grid of one `n_cells x n_features` layer under a [`Tiling`].
 ///
 /// Built only by [`TileGrid::new`], which checks every limit of format.md §4.5 that
 /// depends on the shape and tile sizes, so the arithmetic below cannot overflow.
@@ -23,31 +23,31 @@ pub struct TileGrid {
     /// Number of cells.
     n_cells: u64,
     /// Number of genes.
-    n_genes: u64,
+    n_features: u64,
     /// `C`.
     cell_block_size: u64,
     /// `G`.
-    gene_block_size: u64,
+    feature_block_size: u64,
     /// `ceil(n_cells / C)`.
     n_cell_blocks: u64,
-    /// `ceil(n_genes / G)`.
-    n_gene_blocks: u64,
+    /// `ceil(n_features / G)`.
+    n_feature_blocks: u64,
 }
 
 impl TileGrid {
     /// Build the grid, checking the tile sizes and format limits.
     ///
     /// # Errors
-    /// `CP-E104` if a tile size is 0; `CP-E105` if `n_cells`, `n_genes`, `C * G` or
+    /// `CP-E104` if a tile size is 0; `CP-E105` if `n_cells`, `n_features`, `C * G` or
     /// one `indptr` shard is above its limit (format.md §4.5).
-    pub fn new(n_cells: u64, n_genes: u64, tiling: Tiling) -> Result<Self, CytoplexError> {
+    pub fn new(n_cells: u64, n_features: u64, tiling: Tiling) -> Result<Self, CytoplexError> {
         let Tiling {
             cell_block_size,
-            gene_block_size,
+            feature_block_size,
         } = tiling;
         for (parameter, value) in [
             ("cell_block_size", cell_block_size),
-            ("gene_block_size", gene_block_size),
+            ("feature_block_size", feature_block_size),
         ] {
             if value == 0 {
                 return Err(CytoplexError::InvalidParameter {
@@ -64,33 +64,33 @@ impl TileGrid {
             "split the cells into several stores",
         )?;
         check_limit(
-            "n_genes",
-            u128::from(n_genes),
+            "n_features",
+            u128::from(n_features),
             U32_LIMIT,
             "split the genes into several stores",
         )?;
         check_limit(
-            "cell_block_size * gene_block_size",
-            u128::from(cell_block_size) * u128::from(gene_block_size),
+            "cell_block_size * feature_block_size",
+            u128::from(cell_block_size) * u128::from(feature_block_size),
             U32_LIMIT,
-            "use a smaller cell_block_size or gene_block_size",
+            "use a smaller cell_block_size or feature_block_size",
         )?;
         let n_cell_blocks = n_cells.div_ceil(cell_block_size);
-        let n_gene_blocks = n_genes.div_ceil(gene_block_size);
+        let n_feature_blocks = n_features.div_ceil(feature_block_size);
         // C * G <= 2^32 - 1 with both >= 1, so C + 1 cannot overflow.
         check_limit(
-            "bytes of one indptr shard, max(1, n_gene_blocks) * (cell_block_size + 1) * 4",
-            u128::from(n_gene_blocks.max(1)) * u128::from(cell_block_size + 1) * 4,
+            "bytes of one indptr shard, max(1, n_feature_blocks) * (cell_block_size + 1) * 4",
+            u128::from(n_feature_blocks.max(1)) * u128::from(cell_block_size + 1) * 4,
             SHARD_BYTES_LIMIT,
-            "use a larger gene_block_size or a smaller cell_block_size",
+            "use a larger feature_block_size or a smaller cell_block_size",
         )?;
         Ok(Self {
             n_cells,
-            n_genes,
+            n_features,
             cell_block_size,
-            gene_block_size,
+            feature_block_size,
             n_cell_blocks,
-            n_gene_blocks,
+            n_feature_blocks,
         })
     }
 
@@ -100,8 +100,8 @@ impl TileGrid {
     }
 
     /// Number of genes.
-    pub fn n_genes(&self) -> u64 {
-        self.n_genes
+    pub fn n_features(&self) -> u64 {
+        self.n_features
     }
 
     /// `C`, cells per cell block.
@@ -110,8 +110,8 @@ impl TileGrid {
     }
 
     /// `G`, genes per gene block.
-    pub fn gene_block_size(&self) -> u64 {
-        self.gene_block_size
+    pub fn feature_block_size(&self) -> u64 {
+        self.feature_block_size
     }
 
     /// `ceil(n_cells / C)`.
@@ -119,15 +119,15 @@ impl TileGrid {
         self.n_cell_blocks
     }
 
-    /// `ceil(n_genes / G)`.
-    pub fn n_gene_blocks(&self) -> u64 {
-        self.n_gene_blocks
+    /// `ceil(n_features / G)`.
+    pub fn n_feature_blocks(&self) -> u64 {
+        self.n_feature_blocks
     }
 
-    /// Number of tiles, `n_cell_blocks * n_gene_blocks` (fits `u64`: both are
+    /// Number of tiles, `n_cell_blocks * n_feature_blocks` (fits `u64`: both are
     /// at most `2^32 - 1`).
     pub fn n_tiles(&self) -> u64 {
-        self.n_cell_blocks * self.n_gene_blocks
+        self.n_cell_blocks * self.n_feature_blocks
     }
 
     /// Row count of cell block `block`: `C`, except possibly for the last block.
@@ -138,8 +138,8 @@ impl TileGrid {
 
     /// Width of gene block `block`: `G`, except possibly for the last block.
     pub fn width(&self, block: u64) -> u64 {
-        let start = block * self.gene_block_size;
-        self.gene_block_size.min(self.n_genes - start)
+        let start = block * self.feature_block_size;
+        self.feature_block_size.min(self.n_features - start)
     }
 
     /// Length of one tile's `indptr` row, `C + 1`.
@@ -164,10 +164,10 @@ fn check_limit(quantity: &str, value: u128, limit: u64, advice: &str) -> Result<
 mod tests {
     use super::{TileGrid, Tiling};
 
-    fn tiling(cell_block_size: u64, gene_block_size: u64) -> Tiling {
+    fn tiling(cell_block_size: u64, feature_block_size: u64) -> Tiling {
         Tiling {
             cell_block_size,
-            gene_block_size,
+            feature_block_size,
         }
     }
 
@@ -175,7 +175,7 @@ mod tests {
     fn block_counts_rows_and_widths() {
         let grid = TileGrid::new(10, 7, tiling(4, 3)).unwrap();
         assert_eq!(
-            (grid.n_cell_blocks, grid.n_gene_blocks, grid.n_tiles()),
+            (grid.n_cell_blocks, grid.n_feature_blocks, grid.n_tiles()),
             (3, 3, 9)
         );
         assert_eq!([grid.rows(0), grid.rows(1), grid.rows(2)], [4, 4, 2]);
@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(error.code(), "CP-E104");
         assert!(error.to_string().contains("cell_block_size = 0"));
         let error = TileGrid::new(1, 1, tiling(3, 0)).unwrap_err();
-        assert!(error.to_string().contains("gene_block_size = 0"));
+        assert!(error.to_string().contains("feature_block_size = 0"));
     }
 
     #[test]
@@ -203,18 +203,18 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("cell_block_size * gene_block_size")
+                .contains("cell_block_size * feature_block_size")
         );
         TileGrid::new(1, 1, tiling(1 << 16, (1 << 16) - 1)).unwrap();
         let error = TileGrid::new(1 << 32, 1, tiling(4, 4)).unwrap_err();
         assert!(error.to_string().contains("n_cells is 4294967296"));
         let error = TileGrid::new(1, 1 << 32, tiling(4, 4)).unwrap_err();
-        assert!(error.to_string().contains("n_genes"));
+        assert!(error.to_string().contains("n_features"));
         // 2^20 gene blocks of width 1 with C = 1023: 2^20 * 1024 * 4 = 2^32 bytes.
         let error = TileGrid::new(1, 1 << 20, tiling(1023, 1)).unwrap_err();
         assert!(error.to_string().contains("indptr shard"));
         let fits = TileGrid::new(1, 1 << 19, tiling(1023, 1)).unwrap();
-        assert_eq!(fits.n_gene_blocks, 1 << 19);
+        assert_eq!(fits.n_feature_blocks, 1 << 19);
     }
 
     #[test]

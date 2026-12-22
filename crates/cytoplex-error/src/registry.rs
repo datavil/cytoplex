@@ -1053,7 +1053,7 @@ impl CytoplexError {
                 format!("{advice} to stay within the limits of format.md section 4.5")
             }
             Self::InvalidSparseMatrix { .. } => {
-                String::from("pass CSR with indptr of length n_cells + 1 starting at 0 and non-decreasing, and sorted, unique gene indices below n_genes in each row (format.md section 4.3)")
+                String::from("pass CSR with indptr of length n_cells + 1 starting at 0 and non-decreasing, and sorted, unique gene indices below n_features in each row (format.md section 4.3)")
             }
             Self::CorruptLayer { .. } => {
                 String::from("the store breaks docs/format.md section 4; rewrite the layer with cytoplex, or report a bug if cytoplex wrote it")
@@ -1086,7 +1086,7 @@ impl CytoplexError {
                 String::from("check the path; a cytoplex store has a root zarr.json with attributes.cytoplex.format_version, written last, so an interrupted write leaves none")
             }
             Self::InvalidCellBlock { .. } => {
-                String::from("build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique gene positions below n_genes in each row; a store writer also needs one block per layer, in layer order, over all genes of the store, with the layer's dtype and the same rows in every layer")
+                String::from("build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique gene positions below n_features in each row; a store writer also needs one block per layer, in layer order, over all genes of the store, with the layer's dtype and the same rows in every layer")
             }
             Self::StoreExists { .. } => {
                 String::from("choose another path, remove the existing one first, or write with overwrite=True to replace an existing cytoplex store that is not an input (it is replaced only after the new store is complete)")
@@ -1572,10 +1572,10 @@ impl CytoplexError {
                 accepted: "a positive multiple of nnz_chunk_size (256)".to_owned(),
             },
             Self::LimitExceeded {
-                quantity: "cell_block_size * gene_block_size".to_owned(),
+                quantity: "cell_block_size * feature_block_size".to_owned(),
                 value: 8589934592,
                 limit: 4294967295,
-                advice: "use smaller cell_block_size or gene_block_size".to_owned(),
+                advice: "use smaller cell_block_size or feature_block_size".to_owned(),
             },
             Self::InvalidSparseMatrix {
                 layer: "counts".to_owned(),
@@ -1709,7 +1709,7 @@ impl CytoplexError {
             },
             Self::MixedAxes {
                 operation: "&".to_owned(),
-                cell_expression: "cell_column('n_genes') > 200".to_owned(),
+                cell_expression: "cell_column('n_features') > 200".to_owned(),
                 gene_expression: "gene_column('highly_variable')".to_owned(),
             },
             Self::RemovedGene {
@@ -1724,10 +1724,10 @@ impl CytoplexError {
                 operation: "str.starts_with".to_owned(),
                 accepted: "a string expression".to_owned(),
                 got: "a numeric expression".to_owned(),
-                operand: "cell_column('n_genes') + 1".to_owned(),
+                operand: "cell_column('n_features') + 1".to_owned(),
             },
             Self::ExpressionTruthValue {
-                expression: "cell_column('n_genes') > 200".to_owned(),
+                expression: "cell_column('n_features') > 200".to_owned(),
             },
             Self::ExpressionDepth {
                 operation: "+".to_owned(),
@@ -1761,8 +1761,8 @@ impl CytoplexError {
                 suggestion: "cell_column('cell_type').is_null()".to_owned(),
             },
             Self::RecomputeOperand {
-                expression: "cell_column('n_genes') + 1".to_owned(),
-                example: "cell_column('n_genes').recompute()".to_owned(),
+                expression: "cell_column('n_features') + 1".to_owned(),
+                example: "cell_column('n_features').recompute()".to_owned(),
             },
             Self::InvalidChoice {
                 function: "gene_expression".to_owned(),
@@ -1786,8 +1786,8 @@ impl CytoplexError {
                 problem: "entry 3 reads entry 5, which is not written before it".to_owned(),
             },
             Self::PlanJsonVersion {
-                found: 2,
-                supported: 1,
+                found: 1,
+                supported: 2,
             },
             Self::PeekNeedsData {
                 step: "with_cells".to_owned(),
@@ -1805,18 +1805,18 @@ impl CytoplexError {
                 counter: "count_cells".to_owned(),
             },
             Self::StaleColumn {
-                column: "n_genes".to_owned(),
+                column: "n_features".to_owned(),
                 changed_by: "filter_genes".to_owned(),
             },
             Self::NoLineage {
-                expression: "cell_column('n_genes').recompute()".to_owned(),
+                expression: "cell_column('n_features').recompute()".to_owned(),
                 kind: "cell column".to_owned(),
-                column: "n_genes".to_owned(),
+                column: "n_features".to_owned(),
             },
             Self::NoRecipe {
-                expression: "cell_column('n_genes').recompute()".to_owned(),
+                expression: "cell_column('n_features').recompute()".to_owned(),
                 kind: "cell column".to_owned(),
-                column: "n_genes".to_owned(),
+                column: "n_features".to_owned(),
                 problem: "provenance.json records no plan (lineage names node 3)".to_owned(),
             },
             Self::NoProvenancePlan {

@@ -132,7 +132,7 @@ impl Table {
     }
 }
 
-/// A layer of a plan: a sparse `n_cells x n_genes` matrix.
+/// A layer of a plan: a sparse `n_cells x n_features` matrix.
 #[derive(Clone)]
 pub struct Matrix {
     plan: Arc<Plan>,
@@ -175,7 +175,7 @@ impl Matrix {
         self.plan.genes()
     }
 
-    /// `n_cells x n_genes`, the stored entries, and the bytes of the dense array, each
+    /// `n_cells x n_features`, the stored entries, and the bytes of the dense array, each
     /// `None` when a filter makes it unknown until the plan runs.
     pub fn estimate(&self) -> Estimate {
         let schema = self.plan.output_schema();
@@ -184,9 +184,9 @@ impl Matrix {
         };
         Estimate {
             n_rows: schema.n_cells(),
-            n_columns: schema.n_genes(),
+            n_columns: schema.n_features(),
             nnz: schema.nnz(&SparseMember::Layer(self.layer.name.clone())),
-            dense_bytes: known_dense_bytes(schema.n_cells(), schema.n_genes(), item_bytes),
+            dense_bytes: known_dense_bytes(schema.n_cells(), schema.n_features(), item_bytes),
         }
     }
 }

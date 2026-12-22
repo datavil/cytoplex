@@ -15,10 +15,10 @@ fn schema(symbol_dtype: Option<&str>) -> AtlasSchema {
     let text = format!(
         r#"{{
   "n_cells": 4,
-  "n_genes": 5,
-  "tiling": {{"cell_block_size": 4096, "gene_block_size": 1024}},
+  "n_features": 5,
+  "tiling": {{"cell_block_size": 4096, "feature_block_size": 1024}},
   "cells": {{"columns": [{{"name": "cell_id", "dtype": "String"}}]}},
-  "genes": {{"columns": [{{"name": "gene_id", "dtype": "String"}}{symbol}]}},
+  "features": {{"columns": [{{"name": "feature_id", "dtype": "String"}}{symbol}]}},
   "layers": [
     {{"name": "counts", "dtype": "uint32", "nnz": 10}},
     {{"name": "log1p", "dtype": "float32", "nnz": 10}}

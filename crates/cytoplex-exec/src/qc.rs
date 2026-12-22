@@ -2,7 +2,7 @@
 //! streamed block, so the values always follow the rows and genes being read.
 //!
 //! Does: turn a gene-set predicate into a mask over the store's genes
-//! ([`GeneSet::read`], a metadata read of `genes.parquet`), and compute each cell's
+//! ([`GeneSet::read`], a metadata read of `features.parquet`), and compute each cell's
 //! `total_counts`, `genes_detected`, `total_counts_in`, `percent_counts_in` or
 //! `percent_counts_in_top_genes` (task 6.22) from one layer's [`CellBlock`]
 //! ([`CellQc::evaluate`]), as `scanpy.pp.calculate_qc_metrics` defines them per cell.
@@ -50,7 +50,7 @@ impl GeneSet {
 
     /// The genes of the store at `store` where the resolved metadata predicate
     /// `genes` is true (null counts as false, as a filter keeps only true rows, R9).
-    /// Reads `genes.parquet` only (R1).
+    /// Reads `features.parquet` only (R1).
     ///
     /// # Errors
     /// - `CP-E110` or `CP-E113` if the gene table cannot be read
@@ -59,7 +59,7 @@ impl GeneSet {
     ///   unresolved predicate, or a table that changed since the plan was built).
     pub fn read(store: &Path, genes: &GeneExpr) -> Result<Self, CytoplexError> {
         let table = read_table(store, TableAxis::Genes)?;
-        let path = store.join("genes.parquet").display().to_string();
+        let path = store.join("features.parquet").display().to_string();
         Self::evaluate(&table, genes, &path)
     }
 
@@ -239,7 +239,7 @@ impl CellQc {
                         counts = gpu.row_nnz(indptr, RowValues::U32(values), self.operation)?;
                     }
                 }
-                // A row has at most n_genes values, and n_genes fits u32 (format.md §4.3).
+                // A row has at most n_features values, and n_features fits u32 (format.md §4.3).
                 Ok(QcValues::UInt32(
                     counts
                         .into_iter()
@@ -369,17 +369,17 @@ fn masked<T: KernelValue>(
     set: &GeneSet,
     zero: T,
 ) -> Result<Vec<T>, CytoplexError> {
-    let n_genes = block.n_genes();
-    if u64::try_from(set.mask.len()).ok() != Some(n_genes) {
+    let n_features = block.n_features();
+    if u64::try_from(set.mask.len()).ok() != Some(n_features) {
         return Err(CytoplexError::InvalidCellBlock {
             context: "QC gene set".to_owned(),
             problem: format!(
-                "the block has {n_genes} genes but the gene set has {} flags",
+                "the block has {n_features} genes but the gene set has {} flags",
                 set.mask.len()
             ),
         });
     }
-    // Gene positions are below n_genes (a checked CellBlock), so indexing is in range.
+    // Gene positions are below n_features (a checked CellBlock), so indexing is in range.
     Ok(values
         .iter()
         .zip(block.indices())

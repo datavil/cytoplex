@@ -2,7 +2,7 @@
 //!
 //! The plan cannot read data: cytoplex-plan does not depend on cytoplex-store, and a scan holds
 //! only the schema and gene IDs the caller read for it (`schema.json` and the ID column
-//! of `genes.parquet`, metadata). So every error below is raised with zero matrix reads.
+//! of `features.parquet`, metadata). So every error below is raised with zero matrix reads.
 //! `tests/test_build_validation.py` shows the same from Python on a real store that is
 //! deleted right after the scan.
 //!
@@ -24,17 +24,17 @@ use cytoplex_plan::{
 
 const SCHEMA: &str = r#"{
   "n_cells": 4,
-  "n_genes": 3,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 3,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [
     {"name": "cell_id", "dtype": "String"},
-    {"name": "n_genes", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "n3"}},
+    {"name": "n_features", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "n3"}},
     {"name": "CD3E", "dtype": "Float32"},
     {"name": "batch", "dtype": "Enum", "n_categories": 2, "ordered": false},
     {"name": "score", "dtype": "Int32"}
   ]},
-  "genes": {"columns": [
-    {"name": "gene_id", "dtype": "String"},
+  "features": {"columns": [
+    {"name": "feature_id", "dtype": "String"},
     {"name": "symbol", "dtype": "Enum", "n_categories": 2, "ordered": false},
     {"name": "highly_variable", "dtype": "Boolean"}
   ]},
@@ -44,7 +44,7 @@ const SCHEMA: &str = r#"{
   ],
   "embeddings": [
     {"name": "X_pca", "axis": "cells", "width": 3, "dtype": "float32"},
-    {"name": "PCs", "axis": "genes", "width": 3, "dtype": "float32"}
+    {"name": "PCs", "axis": "features", "width": 3, "dtype": "float32"}
   ],
   "graphs": [
     {"name": "connectivities", "axis": "cells", "dtype": "float32", "nnz": 6}
@@ -131,7 +131,7 @@ fn plan_build_errors() -> Vec<CytoplexError> {
         error(scan().with_cells([("x".to_owned(), CellExpr::expression(None, "G1"))])),
         // `.recompute()` on something other than a column read.
         error(
-            CellExpr::binary(column("n_genes"), BinaryOp::Add, Literal::Int(1))
+            CellExpr::binary(column("n_features"), BinaryOp::Add, Literal::Int(1))
                 .and_then(|expr| expr.recompute()),
         ),
         // A step argument out of range.
@@ -147,11 +147,11 @@ fn plan_build_errors() -> Vec<CytoplexError> {
         ),
         // Plan JSON that breaks its format (task 4.3): the plan is not built.
         error(Plan::from_json(
-            r#"{"format":"cytoplex-plan","version":1,"nodes":[]}"#,
+            r#"{"format":"cytoplex-plan","version":2,"nodes":[]}"#,
         )),
         // Plan JSON of a version this cytoplex does not read.
         error(Plan::from_json(
-            r#"{"format":"cytoplex-plan","version":2,"nodes":[]}"#,
+            r#"{"format":"cytoplex-plan","version":1,"nodes":[]}"#,
         )),
         // A peek at a cell table that needs a layer (task 8.3): refused before a read.
         error(
@@ -168,7 +168,7 @@ fn plan_build_errors() -> Vec<CytoplexError> {
 }
 
 /// Codes only the Python layer raises: the Rust types rule the mistake out.
-const PYTHON_ONLY: [(&str, &str); 5] = [
+const PYTHON_ONLY: [(&str, &str); 6] = [
     (
         "CP-E202",
         "CellExpr and GeneExpr are distinct Rust types; Python: cell_column(...) & gene_column(...)",
@@ -188,6 +188,10 @@ const PYTHON_ONLY: [(&str, &str); 5] = [
     (
         "CP-E214",
         "`by` is a Rust function choice; Python: gene_expression(..., by='name')",
+    ),
+    (
+        "CP-E221",
+        "`shape` is a Python property; Python: scan(store).filter(...).shape",
     ),
 ];
 
@@ -290,7 +294,9 @@ fn new_column_names_follow_the_column_rules() {
     assert!(refused(plan.with_cells([(String::new(), score.clone())])).contains("never empty"));
     assert!(refused(plan.with_cells([("cell_id".to_owned(), score.clone())])).contains("reserved"));
     // Either ID name in either table: the store writer refuses both (format.md §5.2).
-    assert!(refused(plan.with_cells([("gene_id".to_owned(), score.clone())])).contains("reserved"));
+    assert!(
+        refused(plan.with_cells([("feature_id".to_owned(), score.clone())])).contains("reserved")
+    );
     let hvg = GeneExpr::column("highly_variable");
     assert!(refused(plan.with_genes([("symbol".to_owned(), hvg.clone())])).contains("reserved"));
     assert!(

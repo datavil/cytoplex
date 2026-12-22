@@ -103,7 +103,7 @@ def test_marker_ranking_after_a_gene_set_pca_sees_every_gene(pbmc3k: Path) -> No
         .leiden(into="leiden", seed=0)
     )
     ranked = clustered.rank_genes_groups("leiden", method="wilcoxon").collect()
-    assert ranked["gene_id"].n_unique() == 32738
+    assert ranked["feature_id"].n_unique() == 32738
     assert ranked["group"].n_unique() >= 2
 
 
@@ -129,7 +129,7 @@ def test_gene_set_arguments_are_coded(pbmc3k: Path) -> None:
         base.pca(into="pca", seed=0, genes=gene_column("hvg"))
     assert unknown.value.code == "CP-E210"
     # An empty set is known only when the plan runs.
-    empty = base.pca(into="pca", seed=0, genes=gene_column("gene_id") == "none")
+    empty = base.pca(into="pca", seed=0, genes=gene_column("feature_id") == "none")
     with pytest.raises(cytoplex.PlanError) as none:
         empty.embedding("pca").to_numpy()
     assert none.value.code == "CP-E215"

@@ -26,7 +26,7 @@ use crate::plan_schema::PlanSchema;
 use crate::with_columns::Columns;
 
 const CELL_ID: &str = "cell_id";
-const GENE_ID: &str = "gene_id";
+const FEATURE_ID: &str = "feature_id";
 
 /// One member of an atlas, by name: what a terminal reads and a node reads or writes.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -89,7 +89,7 @@ pub fn all_members(schema: &AtlasSchema) -> Members {
         .genes
         .columns
         .iter()
-        .filter(|column| column.name != GENE_ID)
+        .filter(|column| column.name != FEATURE_ID)
         .map(|column| Member::GeneColumn(column.name.clone()));
     let embeddings = schema
         .embeddings

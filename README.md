@@ -68,7 +68,7 @@ markers = (
     cp.scan("pbmc3k_hvg.cpx")
     .with_default_layer("log1p")
     .with_cells(nkg7_positive=gene_expression("NKG7", by="symbol") > 0)
-    .rank_genes_groups("nkg7_positive", method="wilcoxon", n_genes=5)
+    .rank_genes_groups("nkg7_positive", method="wilcoxon", n_features=5)
     .collect()
 )
 ```

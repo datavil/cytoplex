@@ -140,11 +140,11 @@ fn read_lines(path: &Path) -> Vec<String> {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
-/// The scaled layer as dense rows (`n_cells x n_genes`, row-major, cell order) and
+/// The scaled layer as dense rows (`n_cells x n_features`, row-major, cell order) and
 /// the node's statistics.
 fn run(
     plan: &Arc<Plan>,
@@ -170,8 +170,8 @@ fn run(
             _ => None,
         })
         .expect("scale's statistics");
-    let n_genes = statistics.means().len();
-    let mut dense = vec![0.0_f32; n_cells * n_genes];
+    let n_features = statistics.means().len();
+    let mut dense = vec![0.0_f32; n_cells * n_features];
     let mut row = 0;
     for block in stream.by_ref() {
         let block = block.unwrap();
@@ -179,11 +179,11 @@ fn run(
         let CellValues::F32(values) = layer.data() else {
             panic!("scale writes float32")
         };
-        assert_eq!(layer.n_genes() as usize, n_genes);
+        assert_eq!(layer.n_features() as usize, n_features);
         for range in layer.indptr().windows(2) {
             let range = range[0] as usize..range[1] as usize;
             for (&gene, &value) in layer.indices()[range.clone()].iter().zip(&values[range]) {
-                dense[row * n_genes + gene as usize] = value;
+                dense[row * n_features + gene as usize] = value;
             }
             row += 1;
         }
@@ -240,7 +240,7 @@ fn scale_matches_scanpy_on_fixtures() {
         let options = ConvertOptions {
             tiling: Tiling {
                 cell_block_size: 256,
-                gene_block_size: 4096,
+                feature_block_size: 4096,
             },
             ..ConvertOptions::default()
         };

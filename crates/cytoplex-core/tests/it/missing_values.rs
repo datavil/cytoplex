@@ -18,17 +18,17 @@ use polars::prelude::{
 
 const SCHEMA: &str = r#"{
   "n_cells": 4,
-  "n_genes": 3,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 3,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [
     {"name": "cell_id", "dtype": "String"},
     {"name": "score", "dtype": "Float64"},
-    {"name": "n_genes", "dtype": "Int32"},
+    {"name": "n_features", "dtype": "Int32"},
     {"name": "is_doublet", "dtype": "Boolean"},
     {"name": "cell_type", "dtype": "Enum", "n_categories": 2, "ordered": false},
     {"name": "CD4", "dtype": "Float32"}
   ]},
-  "genes": {"columns": [{"name": "gene_id", "dtype": "String"}]},
+  "features": {"columns": [{"name": "feature_id", "dtype": "String"}]},
   "layers": [
     {"name": "counts", "dtype": "uint32", "nnz": 5},
     {"name": "log1p", "dtype": "float32", "nnz": 5}
@@ -73,7 +73,7 @@ fn cells() -> DataFrame {
         )
         .into(),
         Series::new(
-            "n_genes".into(),
+            "n_features".into(),
             &[Some(100_i32), None, Some(300), Some(900)],
         )
         .into(),
@@ -183,7 +183,7 @@ fn null_tests_count_toward_the_depth_limit() {
 
 #[test]
 fn missing_metadata_is_null_and_nan_is_a_value() {
-    for name in ["score", "n_genes", "is_doublet", "cell_type"] {
+    for name in ["score", "n_features", "is_doublet", "cell_type"] {
         let is_null = column(name).null_test(NullTest::IsNull).unwrap();
         assert!(is_null.is_metadata_only());
         // Only row 1 is missing; the NaN score of row 2 is a value (format.md §5.5).
@@ -200,7 +200,7 @@ fn missing_metadata_is_null_and_nan_is_a_value() {
 #[test]
 fn nulls_propagate_through_operations_and_filters_drop_them() {
     // A comparison with a null is null, never true or false.
-    let high = compare("n_genes", BinaryOp::Gt, Literal::Int(200));
+    let high = compare("n_features", BinaryOp::Gt, Literal::Int(200));
     assert_eq!(evaluate(&high), [Some(false), None, Some(true), Some(true)]);
     assert_eq!(kept(&high), [2, 3]);
     // ~null is null: the missing row is dropped by both a filter and its negation
@@ -217,7 +217,7 @@ fn nulls_propagate_through_operations_and_filters_drop_them() {
     assert_eq!(kept(&not_b), [2, 3]);
     // Arithmetic keeps the null.
     let doubled = CellExpr::binary(
-        CellExpr::binary(column("n_genes"), BinaryOp::Mul, Literal::Int(2)).unwrap(),
+        CellExpr::binary(column("n_features"), BinaryOp::Mul, Literal::Int(2)).unwrap(),
         BinaryOp::GtEq,
         Literal::Int(0),
     )
@@ -230,7 +230,7 @@ fn nulls_propagate_through_operations_and_filters_drop_them() {
     let either = CellExpr::binary(
         column("is_doublet"),
         BinaryOp::Or,
-        compare("n_genes", BinaryOp::Gt, Literal::Int(-1))
+        compare("n_features", BinaryOp::Gt, Literal::Int(-1))
             .null_test(NullTest::IsNull)
             .unwrap(),
     )
@@ -246,7 +246,7 @@ fn nulls_propagate_through_operations_and_filters_drop_them() {
     let low_or_missing = CellExpr::binary(
         low,
         BinaryOp::Or,
-        column("n_genes").null_test(NullTest::IsNull).unwrap(),
+        column("n_features").null_test(NullTest::IsNull).unwrap(),
     )
     .unwrap();
     assert_eq!(kept(&low_or_missing), [0, 1]);

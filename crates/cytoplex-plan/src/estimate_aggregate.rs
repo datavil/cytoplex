@@ -50,9 +50,9 @@ impl Aggregate {
             let scan = ScanLayer::new(&sizes, layer);
             (scan.block_bytes(), scan.tile_offsets_bytes())
         });
-        let group_nnz = nnz.min(n_groups.saturating_mul(input.n_genes));
+        let group_nnz = nnz.min(n_groups.saturating_mul(input.n_features));
         // One dense row of sums, and which genes it holds.
-        let scratch = u128::from(input.n_genes) * 13;
+        let scratch = u128::from(input.n_features) * 13;
 
         let output = AtlasSchema {
             n_cells: n_groups,
@@ -87,7 +87,7 @@ impl Aggregate {
                 .collect(),
         };
         let (cells, cells_reading) = table_bytes(&read, input.n_cells);
-        let (genes, genes_reading) = table_bytes(&input.genes, input.n_genes);
+        let (genes, genes_reading) = table_bytes(&input.genes, input.n_features);
         let centroids = input
             .embeddings
             .iter()

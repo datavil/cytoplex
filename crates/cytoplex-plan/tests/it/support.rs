@@ -112,7 +112,7 @@ pub fn dataset() -> Data {
     let genes = DataFrame::new(
         N_GENES,
         vec![
-            Column::new("gene_id".into(), gene_id_list()),
+            Column::new("feature_id".into(), gene_id_list()),
             Column::new(
                 "symbol".into(),
                 (0..N_GENES)
@@ -157,16 +157,16 @@ pub fn dataset() -> Data {
 
 const SCHEMA: &str = r#"{
   "n_cells": 24,
-  "n_genes": 6,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 6,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [
     {"name": "cell_id", "dtype": "String"},
     {"name": "batch", "dtype": "Enum", "n_categories": 3, "ordered": false},
     {"name": "score", "dtype": "Int32"},
     {"name": "total_counts", "dtype": "Float32", "lineage": {"layer": "counts", "node": "n2"}}
   ]},
-  "genes": {"columns": [
-    {"name": "gene_id", "dtype": "String"},
+  "features": {"columns": [
+    {"name": "feature_id", "dtype": "String"},
     {"name": "symbol", "dtype": "Enum", "n_categories": 6, "ordered": false},
     {"name": "highly_variable", "dtype": "Boolean"},
     {"name": "mean", "dtype": "Float64"}
@@ -177,7 +177,7 @@ const SCHEMA: &str = r#"{
   ],
   "embeddings": [
     {"name": "X_pca", "axis": "cells", "width": 3, "dtype": "float32"},
-    {"name": "PCs", "axis": "genes", "width": 2, "dtype": "float32"}
+    {"name": "PCs", "axis": "features", "width": 2, "dtype": "float32"}
   ],
   "graphs": [
     {"name": "connectivities", "axis": "cells", "dtype": "float32", "nnz": 150}
@@ -250,7 +250,7 @@ fn load(store: &Data, reads: &Members) -> Data {
         cells: columns(&store.cells, "cell_id", &|name| {
             has(Member::CellColumn(name.to_owned()))
         }),
-        genes: columns(&store.genes, "gene_id", &|name| {
+        genes: columns(&store.genes, "feature_id", &|name| {
             has(Member::GeneColumn(name.to_owned()))
         }),
         layers: filtered(&store.layers, |name| has(Member::Layer(name.to_owned()))),
@@ -281,8 +281,8 @@ pub fn view(data: &Data, reads: &Members) -> BTreeMap<String, String> {
         format!("{:?}", ids(&data.cells, "cell_id")),
     );
     view.insert(
-        "gene_id".to_owned(),
-        format!("{:?}", ids(&data.genes, "gene_id")),
+        "feature_id".to_owned(),
+        format!("{:?}", ids(&data.genes, "feature_id")),
     );
     for member in reads {
         let text = match member {
@@ -394,7 +394,7 @@ fn apply(plan: &Plan, data: &mut Data) -> Result<(), String> {
             }
         },
         Plan::SelectGenes(node) => {
-            let rows = positions(&ids(&data.genes, "gene_id"), node.params().gene_ids())?;
+            let rows = positions(&ids(&data.genes, "feature_id"), node.params().gene_ids())?;
             select_genes(data, &rows);
             Ok(())
         }
@@ -438,7 +438,7 @@ fn apply(plan: &Plan, data: &mut Data) -> Result<(), String> {
             let join = node.params();
             let (table, key) = match join.axis() {
                 Axis::Cells => (&mut data.cells, "cell_id"),
-                Axis::Genes => (&mut data.genes, "gene_id"),
+                Axis::Genes => (&mut data.genes, "feature_id"),
             };
             let present = ids(table, key);
             for column in join.columns() {
@@ -790,11 +790,11 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
             batch_key,
         } => {
             let (means, variances) = gene_moments(layer(data, name)?, data.genes.height());
-            let n_genes = means.len();
-            let n_top = n_top_genes.map_or(n_genes / 2, |n| n as usize);
-            let rank: Vec<usize> = (0..n_genes)
+            let n_features = means.len();
+            let n_top = n_top_genes.map_or(n_features / 2, |n| n as usize);
+            let rank: Vec<usize> = (0..n_features)
                 .map(|gene| {
-                    (0..n_genes)
+                    (0..n_features)
                         .filter(|&other| {
                             variances[other] > variances[gene]
                                 || (variances[other] == variances[gene] && other < gene)
@@ -823,7 +823,7 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                         rank.iter().map(|rank| *rank < n_top).collect::<Vec<_>>(),
                     ),
                     "highly_variable_nbatches" => {
-                        Column::new(name.into(), vec![n_batches; n_genes])
+                        Column::new(name.into(), vec![n_batches; n_features])
                     }
                     "highly_variable_rank" => Column::new(
                         name.into(),
@@ -851,17 +851,17 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
         } => {
             let input = layer(data, name)?;
             let (means, _) = gene_moments(input, data.genes.height());
-            let n_genes = means.len();
-            let limit = input.len().min(n_genes) as u64;
+            let n_features = means.len();
+            let limit = input.len().min(n_features) as u64;
             let width = pca_components(*n_components, limit) as usize;
             let embedding = input
                 .iter()
                 .map(|row| {
                     (0..width)
-                        .map(|component| match n_genes {
+                        .map(|component| match n_features {
                             0 => 0.0,
                             _ => {
-                                (row[component % n_genes] - means[component % n_genes])
+                                (row[component % n_features] - means[component % n_features])
                                     * (component + 1) as f64
                             }
                         })
@@ -905,12 +905,12 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
 }
 
 /// Each gene's mean and (population) variance over the cells.
-fn gene_moments(input: &[Vec<f64>], n_genes: usize) -> (Vec<f64>, Vec<f64>) {
+fn gene_moments(input: &[Vec<f64>], n_features: usize) -> (Vec<f64>, Vec<f64>) {
     let n_cells = input.len() as f64;
-    let means: Vec<f64> = (0..n_genes)
+    let means: Vec<f64> = (0..n_features)
         .map(|gene| input.iter().map(|row| row[gene]).sum::<f64>() / n_cells)
         .collect();
-    let variances = (0..n_genes)
+    let variances = (0..n_features)
         .map(|gene| {
             input
                 .iter()
@@ -1049,17 +1049,17 @@ fn evaluate<A: ExprAxis>(expr: &Expr<A>, data: &Data) -> Result<Series, String> 
 }
 
 fn leaf_values(source: &Source, axis: Axis, data: &Data) -> Result<Vec<f64>, String> {
-    let gene_ids = ids(&data.genes, "gene_id");
+    let gene_ids = ids(&data.genes, "feature_id");
     let cell_ids = ids(&data.cells, "cell_id");
     match (source, axis) {
         (
             Source::Expression {
                 layer: Some(name),
-                gene_id,
+                feature_id,
             },
             Axis::Cells,
         ) => {
-            let gene = positions(&gene_ids, std::slice::from_ref(gene_id))?[0];
+            let gene = positions(&gene_ids, std::slice::from_ref(feature_id))?[0];
             Ok(layer(data, name)?.iter().map(|row| row[gene]).collect())
         }
         (

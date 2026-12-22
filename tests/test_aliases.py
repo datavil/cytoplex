@@ -122,10 +122,10 @@ def test_llms_txt_lists_each_alias_right_after_its_original() -> None:
 
 
 def test_column_aliases_build_the_same_expression() -> None:
-    assert repr(cytoplex.cell_col("n_genes") > 200) == repr(
-        cytoplex.cell_column("n_genes") > 200
+    assert repr(cytoplex.cell_col("n_features") > 200) == repr(
+        cytoplex.cell_column("n_features") > 200
     )
-    assert repr(cytoplex.cell_col("n_genes")) == "cell_column('n_genes')"
+    assert repr(cytoplex.cell_col("n_features")) == "cell_column('n_features')"
     assert repr(cytoplex.gene_col("symbol")) == "gene_column('symbol')"
     assert type(cytoplex.cell_col("a")) is type(cytoplex.cell_column("a"))
     assert type(cytoplex.gene_col("a")) is type(cytoplex.gene_column("a"))

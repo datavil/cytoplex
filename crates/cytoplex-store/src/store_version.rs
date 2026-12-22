@@ -28,13 +28,13 @@ pub const SUPPORTED_FORMAT_VERSIONS: &[&str] =
 
 /// Widest gene block whose local indices a layer from 0.2 on stores as `uint16` (format.md
 /// §4.2): local indices run from 0 to `G - 1`.
-pub const MAX_U16_GENE_BLOCK_SIZE: u64 = 1 << 16;
+pub const MAX_U16_FEATURE_BLOCK_SIZE: u64 = 1 << 16;
 
 /// The dtype of a layer's `indices` in a store of `format_version` `version` whose
-/// gene blocks are `gene_block_size` wide (format.md §4.2): `uint16` from 0.2 on when
+/// gene blocks are `feature_block_size` wide (format.md §4.2): `uint16` from 0.2 on when
 /// every local index fits, else `uint32`.
-pub(crate) fn index_dtype(version: &str, gene_block_size: u64) -> zarrs::array::DataType {
-    if version != FORMAT_VERSION_0_1 && gene_block_size <= MAX_U16_GENE_BLOCK_SIZE {
+pub(crate) fn index_dtype(version: &str, feature_block_size: u64) -> zarrs::array::DataType {
+    if version != FORMAT_VERSION_0_1 && feature_block_size <= MAX_U16_FEATURE_BLOCK_SIZE {
         zarrs::array::DataType::UInt16
     } else {
         zarrs::array::DataType::UInt32

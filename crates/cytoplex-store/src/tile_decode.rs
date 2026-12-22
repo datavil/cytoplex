@@ -65,7 +65,7 @@ pub(crate) fn check_tile_offsets(
 
 /// Check every tile of cell block `block` and append its rows to `out`.
 ///
-/// `indptr` is the block's shard (`n_gene_blocks * (C + 1)` values). `entries` holds
+/// `indptr` is the block's shard (`n_feature_blocks * (C + 1)` values). `entries` holds
 /// the whole layer: its `tile_offsets` passed [`check_tile_offsets`] and its `indices`
 /// and `data` have equal length. `out.indptr` must end at `out.indices.len()`.
 ///
@@ -86,31 +86,31 @@ pub(crate) fn decode_cell_block<T: Copy>(
     } = entries;
     let rows = grid.rows(block) as usize;
     let row_len = grid.indptr_len() as usize;
-    let n_gene_blocks = grid.n_gene_blocks() as usize;
-    let first_tile = (block * grid.n_gene_blocks()) as usize;
-    for (gene_block, tile_indptr) in indptr.chunks_exact(row_len).enumerate() {
-        let tile = first_tile + gene_block;
+    let n_feature_blocks = grid.n_feature_blocks() as usize;
+    let first_tile = (block * grid.n_feature_blocks()) as usize;
+    for (feature_block, tile_indptr) in indptr.chunks_exact(row_len).enumerate() {
+        let tile = first_tile + feature_block;
         let start = tile_offsets[tile];
         let tile_nnz = tile_offsets[tile + 1] - start;
-        let tile_id = (block, gene_block as u64);
+        let tile_id = (block, feature_block as u64);
         check_tile_indptr(layer, tile_id, tile_indptr, rows, tile_nnz)?;
         check_tile_rows(
             layer,
             tile_id,
             tile_indptr,
             0..rows,
-            grid.width(gene_block as u64),
+            grid.width(feature_block as u64),
             &indices[start as usize..(start + tile_nnz) as usize],
         )?;
     }
     for row in 0..rows {
-        for gene_block in 0..n_gene_blocks {
-            let tile_indptr = &indptr[gene_block * row_len..(gene_block + 1) * row_len];
-            let start = tile_offsets[first_tile + gene_block] as usize;
+        for feature_block in 0..n_feature_blocks {
+            let tile_indptr = &indptr[feature_block * row_len..(feature_block + 1) * row_len];
+            let start = tile_offsets[first_tile + feature_block] as usize;
             let from = start + tile_indptr[row] as usize;
             let to = start + tile_indptr[row + 1] as usize;
-            let gene_start = gene_block as u64 * grid.gene_block_size();
-            // Checked above: local < width(g), so gene_start + local < n_genes <= 2^32 - 1.
+            let gene_start = feature_block as u64 * grid.feature_block_size();
+            // Checked above: local < width(g), so gene_start + local < n_features <= 2^32 - 1.
             out.indices.extend(
                 indices[from..to]
                     .iter()
@@ -128,7 +128,7 @@ pub(crate) fn decode_cell_block<T: Copy>(
 /// by its rows, so a corrupt `indptr` never sizes a read.
 pub(crate) fn check_tile_indptr(
     layer: &str,
-    (block, gene_block): (u64, u64),
+    (block, feature_block): (u64, u64),
     tile_indptr: &[u32],
     rows: usize,
     tile_nnz: u64,
@@ -136,7 +136,7 @@ pub(crate) fn check_tile_indptr(
     let fail = |what: String| {
         Err(corrupt(
             layer,
-            format!("tile ({block}, {gene_block}): {what}"),
+            format!("tile ({block}, {feature_block}): {what}"),
         ))
     };
     if tile_indptr.first() != Some(&0) {
@@ -165,7 +165,7 @@ pub(crate) fn check_tile_indptr(
 /// `row_indices` holds the tile's entries `indptr[rows.start]..indptr[rows.end]`.
 pub(crate) fn check_tile_rows(
     layer: &str,
-    (block, gene_block): (u64, u64),
+    (block, feature_block): (u64, u64),
     tile_indptr: &[u32],
     rows: Range<usize>,
     width: u64,
@@ -174,7 +174,7 @@ pub(crate) fn check_tile_rows(
     let fail = |what: String| {
         Err(corrupt(
             layer,
-            format!("tile ({block}, {gene_block}): {what}"),
+            format!("tile ({block}, {feature_block}): {what}"),
         ))
     };
     let base = tile_indptr[rows.start] as usize;
@@ -213,7 +213,7 @@ mod tests {
     fn grid() -> TileGrid {
         let tiling = Tiling {
             cell_block_size: 2,
-            gene_block_size: 2,
+            feature_block_size: 2,
         };
         TileGrid::new(3, 5, tiling).unwrap()
     }
@@ -221,7 +221,7 @@ mod tests {
     fn empty_out() -> CsrMatrix<f32> {
         CsrMatrix {
             n_cells: 3,
-            n_genes: 5,
+            n_features: 5,
             indptr: vec![0],
             indices: Vec::new(),
             data: Vec::new(),
@@ -324,7 +324,7 @@ mod tests {
     fn unsorted_row_is_reported() {
         let tiling = Tiling {
             cell_block_size: 1,
-            gene_block_size: 4,
+            feature_block_size: 4,
         };
         let grid = TileGrid::new(1, 4, tiling).unwrap();
         let mut out = empty_out();

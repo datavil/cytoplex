@@ -152,7 +152,7 @@ impl CellBlockParts {
 ///
 /// Row `r` holds entries `indptr[r]..indptr[r + 1]` of `indices` and `data`. `indices`
 /// are positions in the gene selection (not table positions), strictly increasing
-/// within each row and below [`CellBlock::n_genes`] (format.md §4.8). An absent entry
+/// within each row and below [`CellBlock::n_features`] (format.md §4.8). An absent entry
 /// is 0 (R9). Blocks from the tile reader hold no zeros (format.md §4.6); a block built
 /// with [`CellBlock::from_f32`] or [`CellBlock::from_u32`] may (for example after a
 /// subtraction), and the store writer drops them.
@@ -161,7 +161,7 @@ pub struct CellBlock {
     indptr: AlignedBuffer<u64>,
     indices: AlignedBuffer<u32>,
     data: CellData,
-    n_genes: u64,
+    n_features: u64,
 }
 
 impl CellBlock {
@@ -171,13 +171,13 @@ impl CellBlock {
         indptr: AlignedBuffer<u64>,
         indices: AlignedBuffer<u32>,
         data: CellData,
-        n_genes: u64,
+        n_features: u64,
     ) -> Self {
         Self {
             indptr,
             indices,
             data,
-            n_genes,
+            n_features,
         }
     }
 
@@ -189,25 +189,25 @@ impl CellBlock {
     /// # Errors
     /// `CP-E117` if `indptr` is empty, does not start at 0, decreases or does not end
     /// at `indices.len()`, if `data` has another length, or if a row's `indices` are not
-    /// strictly increasing and below `n_genes`.
+    /// strictly increasing and below `n_features`.
     pub fn from_f32(
         indptr: Vec<u64>,
         indices: Vec<u32>,
         data: Vec<f32>,
-        n_genes: u64,
+        n_features: u64,
     ) -> Result<Self, CytoplexError> {
         check_parts(
             "CellBlock::from_f32",
             &indptr,
             &indices,
             data.len(),
-            n_genes,
+            n_features,
         )?;
         Ok(Self::new(
             AlignedBuffer::from(&indptr[..]),
             AlignedBuffer::from(&indices[..]),
             CellData::F32(AlignedBuffer::from(&data[..])),
-            n_genes,
+            n_features,
         ))
     }
 
@@ -221,20 +221,20 @@ impl CellBlock {
         indptr: Vec<u64>,
         indices: Vec<u32>,
         data: Vec<u32>,
-        n_genes: u64,
+        n_features: u64,
     ) -> Result<Self, CytoplexError> {
         check_parts(
             "CellBlock::from_u32",
             &indptr,
             &indices,
             data.len(),
-            n_genes,
+            n_features,
         )?;
         Ok(Self::new(
             AlignedBuffer::from(&indptr[..]),
             AlignedBuffer::from(&indices[..]),
             CellData::U32(AlignedBuffer::from(&data[..])),
-            n_genes,
+            n_features,
         ))
     }
 
@@ -245,15 +245,20 @@ impl CellBlock {
     ///
     /// # Errors
     /// `CP-E117` as for [`CellBlock::from_f32`].
-    pub fn from_parts(parts: CellBlockParts, n_genes: u64) -> Result<Self, CytoplexError> {
+    pub fn from_parts(parts: CellBlockParts, n_features: u64) -> Result<Self, CytoplexError> {
         check_parts(
             "CellBlock::from_parts",
             parts.indptr.as_slice(),
             parts.indices.as_slice(),
             parts.data.len(),
-            n_genes,
+            n_features,
         )?;
-        Ok(Self::new(parts.indptr, parts.indices, parts.data, n_genes))
+        Ok(Self::new(
+            parts.indptr,
+            parts.indices,
+            parts.data,
+            n_features,
+        ))
     }
 
     /// Build a block from filled buffers whose `indptr` and `indices` are a copy of
@@ -286,7 +291,7 @@ impl CellBlock {
             parts.indptr,
             parts.indices,
             parts.data,
-            like.n_genes,
+            like.n_features,
         ))
     }
 
@@ -320,7 +325,7 @@ impl CellBlock {
                 CellData::U32(AlignedBuffer::from(values.as_slice()))
             }
         };
-        Self::new(indptr, indices, data, self.n_genes)
+        Self::new(indptr, indices, data, self.n_features)
     }
 
     /// The block's buffers, values kept (no copy), to reuse or rebuild a block from.
@@ -361,8 +366,8 @@ impl CellBlock {
     }
 
     /// Number of columns: the length of the gene selection.
-    pub fn n_genes(&self) -> u64 {
-        self.n_genes
+    pub fn n_features(&self) -> u64 {
+        self.n_features
     }
 
     /// Number of stored entries.
@@ -370,15 +375,15 @@ impl CellBlock {
         self.indices.len() as u64
     }
 
-    /// The block as a dense row-major `n_rows x n_genes` array: the value of row `r` and
-    /// gene position `g` is at `r * n_genes + g`, and every entry the block does not store
+    /// The block as a dense row-major `n_rows x n_features` array: the value of row `r` and
+    /// gene position `g` is at `r * n_features + g`, and every entry the block does not store
     /// is 0 (R9). Stored values, `NaN` included, are copied as they are.
     ///
     /// Allocates the whole array: callers bound its size first (R8; `to_dense(max_bytes=)`
     /// is task 7.3, block sizes are the physical plan's, task 4.5).
     ///
     /// # Errors
-    /// `CP-E117` if `n_rows x n_genes` values are more bytes than this platform can
+    /// `CP-E117` if `n_rows x n_features` values are more bytes than this platform can
     /// address (`isize::MAX`), or if the allocation fails.
     pub fn to_dense(&self) -> Result<DenseValues, CytoplexError> {
         Ok(match &self.data {
@@ -391,14 +396,14 @@ impl CellBlock {
     /// row order; a row that does not store the gene gives 0 (R9).
     ///
     /// # Errors
-    /// `CP-E117` if `position` is not below [`CellBlock::n_genes`].
+    /// `CP-E117` if `position` is not below [`CellBlock::n_features`].
     pub fn gene_values(&self, position: u32) -> Result<DenseValues, CytoplexError> {
-        if u64::from(position) >= self.n_genes {
+        if u64::from(position) >= self.n_features {
             return Err(CytoplexError::InvalidCellBlock {
                 context: "CellBlock::gene_values".to_owned(),
                 problem: format!(
-                    "gene position {position} is not below n_genes = {}",
-                    self.n_genes
+                    "gene position {position} is not below n_features = {}",
+                    self.n_features
                 ),
             });
         }
@@ -415,7 +420,7 @@ impl CellBlock {
         indptr[row] as usize..indptr[row + 1] as usize
     }
 
-    /// `values` written into a zeroed row-major `n_rows x n_genes` array.
+    /// `values` written into a zeroed row-major `n_rows x n_features` array.
     fn scatter<T: Copy + Default>(&self, values: &[T]) -> Result<Vec<T>, CytoplexError> {
         let too_large = |reason: &str| CytoplexError::InvalidCellBlock {
             context: "CellBlock::to_dense".to_owned(),
@@ -423,14 +428,14 @@ impl CellBlock {
                 "{} rows x {} genes of {} bytes each {reason}; densify fewer rows or genes \
                  at a time",
                 self.n_rows(),
-                self.n_genes,
+                self.n_features,
                 size_of::<T>()
             ),
         };
-        let n_genes = usize::try_from(self.n_genes).ok();
-        let length = n_genes.and_then(|n_genes| n_genes.checked_mul(self.n_rows()));
+        let n_features = usize::try_from(self.n_features).ok();
+        let length = n_features.and_then(|n_features| n_features.checked_mul(self.n_rows()));
         let bytes = length.and_then(|length| length.checked_mul(size_of::<T>()));
-        let (Some(n_genes), Some(length), Some(bytes)) = (n_genes, length, bytes) else {
+        let (Some(n_features), Some(length), Some(bytes)) = (n_features, length, bytes) else {
             return Err(too_large("are more bytes than this platform can address"));
         };
         if isize::try_from(bytes).is_err() {
@@ -443,7 +448,7 @@ impl CellBlock {
         dense.resize(length, T::default());
         for row in 0..self.n_rows() {
             let range = self.row_range(row);
-            let start = row * n_genes;
+            let start = row * n_features;
             for (&gene, &value) in self.indices.as_slice()[range.clone()]
                 .iter()
                 .zip(&values[range])
@@ -475,7 +480,7 @@ fn check_parts(
     indptr: &[u64],
     indices: &[u32],
     n_values: usize,
-    n_genes: u64,
+    n_features: u64,
 ) -> Result<(), CytoplexError> {
     let invalid = |problem: String| {
         Err(CytoplexError::InvalidCellBlock {
@@ -511,9 +516,9 @@ fn check_parts(
     for (row, bounds) in indptr.windows(2).enumerate() {
         let row_indices = &indices[bounds[0] as usize..bounds[1] as usize];
         for (position, &gene) in row_indices.iter().enumerate() {
-            if u64::from(gene) >= n_genes {
+            if u64::from(gene) >= n_features {
                 return invalid(format!(
-                    "row {row}: gene position {gene} is not below n_genes = {n_genes}"
+                    "row {row}: gene position {gene} is not below n_features = {n_features}"
                 ));
             }
             if position > 0 && gene <= row_indices[position - 1] {
@@ -531,12 +536,12 @@ fn check_parts(
 mod tests {
     use super::CellBlock;
 
-    fn problem(indptr: &[u64], indices: &[u32], n_values: usize, n_genes: u64) -> String {
+    fn problem(indptr: &[u64], indices: &[u32], n_values: usize, n_features: u64) -> String {
         let error = CellBlock::from_u32(
             indptr.to_vec(),
             indices.to_vec(),
             vec![1; n_values],
-            n_genes,
+            n_features,
         )
         .unwrap_err();
         assert_eq!(error.code(), "CP-E117");
@@ -547,7 +552,7 @@ mod tests {
     fn valid_parts_build_a_block() {
         let block =
             CellBlock::from_f32(vec![0, 2, 2, 3], vec![0, 4, 1], vec![1.0, 0.0, 2.0], 5).unwrap();
-        assert_eq!((block.n_rows(), block.nnz(), block.n_genes()), (3, 3, 5));
+        assert_eq!((block.n_rows(), block.nnz(), block.n_features()), (3, 3, 5));
         let empty = CellBlock::from_u32(vec![0], Vec::new(), Vec::new(), 0).unwrap();
         assert_eq!(empty.n_rows(), 0);
     }
@@ -559,7 +564,7 @@ mod tests {
         assert!(problem(&[0, 1], &[0, 1], 2, 3).contains("ends at Some(1)"));
         assert!(problem(&[0, 1], &[0], 2, 3).contains("2 values"));
         assert!(problem(&[0, 2, 1, 2], &[0, 1], 2, 3).contains("decreases at row 1"));
-        assert!(problem(&[0, 1], &[3], 1, 3).contains("not below n_genes = 3"));
+        assert!(problem(&[0, 1], &[3], 1, 3).contains("not below n_features = 3"));
         assert!(problem(&[0, 2], &[2, 1], 2, 3).contains("follows 2"));
         assert!(problem(&[0, 2], &[1, 1], 2, 3).contains("follows 1"));
     }

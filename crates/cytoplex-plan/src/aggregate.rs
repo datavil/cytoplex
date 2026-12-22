@@ -173,7 +173,7 @@ impl Aggregate {
         write!(
             formatter,
             " (<= {} cells x {} genes)",
-            schema.n_cells, schema.n_genes
+            schema.n_cells, schema.n_features
         )
     }
 }
@@ -250,8 +250,8 @@ impl Plan {
         let atlas = aggregated_schema(self, &columns, &layer, how, centroids.as_ref());
         let mut output =
             PlanSchema::of_store(atlas.clone()).with_axis_changed(Axis::Cells, None, atlas.n_cells);
-        if schema.n_genes().is_none() {
-            output = output.with_axis_changed(Axis::Genes, None, atlas.n_genes);
+        if schema.n_features().is_none() {
+            output = output.with_axis_changed(Axis::Genes, None, atlas.n_features);
         }
         let origin = Aggregate {
             input: Arc::clone(self),
@@ -462,7 +462,7 @@ fn aggregated_schema(
         .map(|column| groups_bound(input, column))
         .fold(1_u64, u64::saturating_mul)
         .min(schema.n_cells);
-    let n_genes = schema.n_genes;
+    let n_features = schema.n_features;
     let stored = schema
         .layers
         .iter()
@@ -470,7 +470,7 @@ fn aggregated_schema(
         .map_or((LayerDtype::Float32, 0), |stored| {
             (stored.dtype, stored.nnz)
         });
-    let nnz = stored.1.min(n_groups.saturating_mul(n_genes));
+    let nnz = stored.1.min(n_groups.saturating_mul(n_features));
     let mut cells = vec![ColumnSchema::new(CELL_ID, ColumnDtype::String)];
     for by in by.iter().filter(|by| *by != CELL_ID) {
         let by_dtype = schema
@@ -484,7 +484,7 @@ fn aggregated_schema(
     cells.push(ColumnSchema::new(GROUP_SIZE_COLUMN, ColumnDtype::Int64));
     AtlasSchema {
         n_cells: n_groups,
-        n_genes,
+        n_features,
         tiling: schema.tiling,
         cells: TableSchema { columns: cells },
         genes: TableSchema {

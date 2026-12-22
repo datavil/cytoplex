@@ -39,9 +39,9 @@ impl FilterByExpression {
     /// Whether each gene is kept: `counts` gene-major (`counts[gene * n_samples +
     /// sample]`), `groups` each sample's group (the condition's level).
     pub(crate) fn keep(&self, counts: &[f64], n_samples: usize, groups: &[usize]) -> Vec<bool> {
-        let n_genes = counts.len().checked_div(n_samples).unwrap_or(0);
+        let n_features = counts.len().checked_div(n_samples).unwrap_or(0);
         let mut library_sizes = vec![0.0; n_samples];
-        for gene in 0..n_genes {
+        for gene in 0..n_features {
             for (sample, size) in library_sizes.iter_mut().enumerate() {
                 *size += counts[gene * n_samples + sample];
             }
@@ -67,7 +67,7 @@ impl FilterByExpression {
         } else {
             smallest
         };
-        (0..n_genes)
+        (0..n_features)
             .map(|gene| {
                 let row = &counts[gene * n_samples..(gene + 1) * n_samples];
                 let expressed = row

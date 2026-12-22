@@ -68,7 +68,7 @@ fn run(
 fn axis_name(axis: Axis) -> &'static str {
     match axis {
         Axis::Cells => "cells",
-        Axis::Genes => "genes",
+        Axis::Genes => "features",
     }
 }
 
@@ -169,7 +169,7 @@ fn modality_dict<'py>(py: Python<'py>, modality: &ModalitySchema) -> PyResult<Bo
 }
 
 /// The output schema of `plan` as a new dict shaped like `schema.json` (format.md §8),
-/// for `Atlas.schema()` (task 8.3): `n_cells` and `n_genes` are `None` when only
+/// for `Atlas.schema()` (task 8.3): `n_cells` and `n_features` are `None` when only
 /// running the plan can tell them (after a filter on that axis); the members are as
 /// the handles' `schema()` gives them (an `nnz` is then an upper bound). Also the plan's
 /// `default_layer`, which a store does not record (issue 48).
@@ -178,7 +178,7 @@ pub fn atlas_schema_dict<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'p
     let schema = output.atlas();
     let tiling = PyDict::new(py);
     tiling.set_item("cell_block_size", schema.tiling.cell_block_size)?;
-    tiling.set_item("gene_block_size", schema.tiling.gene_block_size)?;
+    tiling.set_item("feature_block_size", schema.tiling.feature_block_size)?;
     let layers = PyList::empty(py);
     for layer in &schema.layers {
         layers.append(layer_dict(py, layer)?)?;
@@ -193,11 +193,11 @@ pub fn atlas_schema_dict<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'p
     }
     let dict = PyDict::new(py);
     dict.set_item("n_cells", output.n_cells())?;
-    dict.set_item("n_genes", output.n_genes())?;
+    dict.set_item("n_features", output.n_features())?;
     dict.set_item("tiling", tiling)?;
     dict.set_item("default_layer", plan.default_layer())?;
     dict.set_item("cells", table_dict(py, &schema.cells)?)?;
-    dict.set_item("genes", table_dict(py, &schema.genes)?)?;
+    dict.set_item("features", table_dict(py, &schema.genes)?)?;
     dict.set_item("layers", layers)?;
     dict.set_item("embeddings", embeddings)?;
     dict.set_item("graphs", graphs)?;
@@ -303,7 +303,7 @@ impl PyTable {
     /// Examples
     /// --------
     /// >>> scan(store).genes.names()
-    /// ['gene_id', 'symbol', 'feature_type']
+    /// ['feature_id', 'symbol', 'feature_type']
     fn names(&self) -> Vec<String> {
         self.handle.names()
     }
@@ -319,7 +319,7 @@ impl PyTable {
     /// Examples
     /// --------
     /// >>> scan(store).genes.columns
-    /// ['gene_id', 'symbol', 'feature_type']
+    /// ['feature_id', 'symbol', 'feature_type']
     #[getter]
     fn columns(&self) -> Vec<String> {
         self.handle.names()
@@ -405,7 +405,7 @@ impl PyTable {
     ///
     /// Examples
     /// --------
-    /// >>> scan(store).genes.to_polars()["gene_id"].to_list()
+    /// >>> scan(store).genes.to_polars()["feature_id"].to_list()
     /// ['ENSG01', 'ENSG02', 'ENSG03']
     #[pyo3(signature = (*, memory_limit = None, threads = None, progress = None))]
     #[gen_stub(override_return_type(type_repr = "polars.DataFrame", imports = ("polars",)))]
@@ -562,26 +562,26 @@ impl PyMatrix {
         let dtype = self.handle.schema().dtype;
         py.detach(|| {
             let schema = store.source.schema()?;
-            let (n_cells, n_genes, tiling) = (schema.n_cells, schema.n_genes, schema.tiling);
+            let (n_cells, n_features, tiling) = (schema.n_cells, schema.n_features, schema.tiling);
             // Both layer dtypes are 4 bytes a value.
-            let bytes = handoff::dense_bytes::<u32>(n_cells, n_genes);
+            let bytes = handoff::dense_bytes::<u32>(n_cells, n_features);
             if let Some(max_bytes) = max_bytes
                 && bytes > u128::from(max_bytes)
             {
                 return Err(handoff::dense_too_large(
                     method,
                     n_cells,
-                    n_genes,
+                    n_features,
                     bytes,
                     format!("max_bytes is {max_bytes}"),
                 ));
             }
             Ok(match dtype {
                 LayerDtype::Float32 => {
-                    Layer::Float32(store.source.layer(name, n_cells, n_genes, tiling)?)
+                    Layer::Float32(store.source.layer(name, n_cells, n_features, tiling)?)
                 }
                 LayerDtype::Uint32 => {
-                    Layer::Uint32(store.source.layer(name, n_cells, n_genes, tiling)?)
+                    Layer::Uint32(store.source.layer(name, n_cells, n_features, tiling)?)
                 }
             })
         })
@@ -1606,7 +1606,7 @@ impl PyGraph {
                 py,
                 CsrMatrix {
                     n_cells,
-                    n_genes: n_cells,
+                    n_features: n_cells,
                     indptr,
                     indices,
                     data,
@@ -1616,7 +1616,7 @@ impl PyGraph {
                 py,
                 CsrMatrix {
                     n_cells,
-                    n_genes: n_cells,
+                    n_features: n_cells,
                     indptr,
                     indices,
                     data,

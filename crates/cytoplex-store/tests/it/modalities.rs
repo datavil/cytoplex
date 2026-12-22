@@ -23,7 +23,7 @@ use serde_json::Value;
 
 const TILING: Tiling = Tiling {
     cell_block_size: 2,
-    gene_block_size: 1,
+    feature_block_size: 1,
 };
 /// Two genes per block for RNA, more than the root's: `G` is each modality's own.
 const RNA_G: u64 = 2;
@@ -44,7 +44,7 @@ fn table(id_column: &str, ids: &[&str]) -> DataFrame {
 
 fn genes(prefix: &str, n: usize) -> DataFrame {
     let ids: Vec<String> = (0..n).map(|gene| format!("{prefix}{gene}")).collect();
-    DataFrame::new(n, vec![Series::new("gene_id".into(), ids).into_column()]).unwrap()
+    DataFrame::new(n, vec![Series::new("feature_id".into(), ids).into_column()]).unwrap()
 }
 
 fn counts_layer() -> Vec<LayerSpec> {
@@ -60,13 +60,13 @@ fn counts_layer() -> Vec<LayerSpec> {
 }
 
 /// A dense matrix with values from `first`.
-fn dense(n_cells: u64, n_genes: u64, first: u32) -> CsrMatrix<u32> {
+fn dense(n_cells: u64, n_features: u64, first: u32) -> CsrMatrix<u32> {
     CsrMatrix {
         n_cells,
-        n_genes,
-        indptr: (0..=n_cells).map(|row| row * n_genes).collect(),
-        indices: (0..n_cells).flat_map(|_| 0..n_genes as u32).collect(),
-        data: (first..).take((n_cells * n_genes) as usize).collect(),
+        n_features,
+        indptr: (0..=n_cells).map(|row| row * n_features).collect(),
+        indices: (0..n_cells).flat_map(|_| 0..n_features as u32).collect(),
+        data: (first..).take((n_cells * n_features) as usize).collect(),
     }
 }
 
@@ -83,7 +83,7 @@ fn block(matrix: &CsrMatrix<u32>) -> CellBlock {
         matrix.indptr.clone(),
         matrix.indices.clone(),
         matrix.data.clone(),
-        matrix.n_genes,
+        matrix.n_features,
     )
     .unwrap()
 }
@@ -117,11 +117,11 @@ fn write_modality(
     name: &str,
     cells: &[&str],
     matrix: &CsrMatrix<u32>,
-    gene_block_size: u64,
+    feature_block_size: u64,
 ) {
-    let table_of_genes = genes(name, matrix.n_genes as usize);
+    let table_of_genes = genes(name, matrix.n_features as usize);
     let mut writer = root
-        .modality(name, &table_of_genes, &counts_layer(), gene_block_size)
+        .modality(name, &table_of_genes, &counts_layer(), feature_block_size)
         .unwrap();
     writer.push(&[block(matrix)]).unwrap();
     writer.add_embedding(embedding("X_pca", cells.len()));
@@ -153,7 +153,7 @@ fn read_counts(store: &Path) -> Result<CsrMatrix<u32>, CytoplexError> {
         store,
         "counts",
         schema.n_cells,
-        schema.n_genes,
+        schema.n_features,
         schema.tiling,
     )
 }
@@ -208,16 +208,16 @@ fn modalities_and_the_joint_level_round_trip() {
         store.schema().modalities,
         [entry("rna", false), entry("protein", false)]
     );
-    assert_eq!((store.schema().n_cells, store.schema().n_genes), (6, 0));
+    assert_eq!((store.schema().n_cells, store.schema().n_features), (6, 0));
     let names: Vec<_> = store.modalities().iter().map(|found| &found.name).collect();
     assert_eq!(names, ["rna", "protein"]);
 
     let rna = store.modality("rna").unwrap();
     assert_eq!(read_counts(&rna.path).unwrap(), rna_matrix());
-    assert_eq!(rna.schema.tiling.gene_block_size, RNA_G);
+    assert_eq!(rna.schema.tiling.feature_block_size, RNA_G);
     let protein = store.modality("protein").unwrap();
     assert_eq!(read_counts(&protein.path).unwrap(), protein_matrix());
-    assert_eq!(protein.schema.tiling.gene_block_size, PROTEIN_G);
+    assert_eq!(protein.schema.tiling.feature_block_size, PROTEIN_G);
     assert_eq!(
         read_ids(&protein.path, TableAxis::Genes, 3).unwrap(),
         ["protein0", "protein1", "protein2"]
@@ -244,7 +244,7 @@ fn a_modality_has_the_bytes_of_a_store_of_its_own() {
     let (parent, target) = cite();
     let alone = parent.path().join("rna.cpx");
     let tiling = Tiling {
-        gene_block_size: RNA_G,
+        feature_block_size: RNA_G,
         ..TILING
     };
     let mut writer =
@@ -277,7 +277,7 @@ fn the_root_holds_only_the_joint_level() {
             "cells.parquet",
             "embeddings/X_pca/zarr.json",
             "embeddings/zarr.json",
-            "genes.parquet",
+            "features.parquet",
             "graphs/wnn/data/zarr.json",
             "graphs/wnn/indices/zarr.json",
             "graphs/wnn/indptr/zarr.json",
@@ -353,7 +353,7 @@ fn a_store_without_modalities_has_no_trace_of_them() {
         [
             "cells.parquet",
             "embeddings/zarr.json",
-            "genes.parquet",
+            "features.parquet",
             "graphs/zarr.json",
             "layers/counts/data/zarr.json",
             "layers/counts/indices/zarr.json",
@@ -491,7 +491,9 @@ fn a_damaged_tree_is_refused() {
         (
             "it cannot have genes or layers itself",
             damaged(|store| {
-                edit_json(&store.join(schema), |schema| schema["n_genes"] = 3.into());
+                edit_json(&store.join(schema), |schema| {
+                    schema["n_features"] = 3.into()
+                });
             }),
         ),
     ];
@@ -536,7 +538,7 @@ fn a_lost_chunk_of_a_modality_is_an_error_and_an_empty_one_is_not() {
     // Rows 2 and 3 (the second cell block) hold nothing, so its indptr chunk is not written.
     let matrix = CsrMatrix {
         n_cells: 6,
-        n_genes: 2,
+        n_features: 2,
         indptr: vec![0, 1, 2, 2, 2, 3, 4],
         indices: vec![0, 1, 0, 1],
         data: vec![1, 2, 3, 4],

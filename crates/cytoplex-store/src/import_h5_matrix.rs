@@ -224,7 +224,7 @@ pub(crate) struct DenseRows<'a> {
     dataset: Dataset,
     boolean: bool,
     dtype: ValueDtype,
-    n_genes: u64,
+    n_features: u64,
     slab_rows: u64,
     entries: Vec<(u32, f64)>,
 }
@@ -237,10 +237,10 @@ impl<'a> DenseRows<'a> {
         member: &str,
         dataset: Dataset,
         dtype: ValueDtype,
-        n_genes: u64,
+        n_features: u64,
         budget_bytes: u64,
     ) -> Self {
-        let row_bytes = (n_genes * 8).max(1);
+        let row_bytes = (n_features * 8).max(1);
         Self {
             file,
             member: member.to_owned(),
@@ -248,7 +248,7 @@ impl<'a> DenseRows<'a> {
             boolean: is_boolean(&dataset),
             dataset,
             dtype,
-            n_genes,
+            n_features,
             slab_rows: (budget_bytes / row_bytes).max(1),
             entries: Vec::new(),
         }
@@ -261,11 +261,11 @@ impl RowSource for DenseRows<'_> {
     }
 
     fn read_rows(&mut self, start: u64, end: u64) -> Result<CellBlock, CytoplexError> {
-        let mut builder = BlockBuilder::new(self.dtype, self.n_genes, start, &self.label);
+        let mut builder = BlockBuilder::new(self.dtype, self.n_features, start, &self.label);
         let mut slab_start = start;
         while slab_start < end {
             let slab_end = (slab_start + self.slab_rows).min(end);
-            let width = self.n_genes as usize;
+            let width = self.n_features as usize;
             let slab = (slab_start as usize..slab_end as usize, 0..width);
             let values = if width == 0 {
                 Vec::new()

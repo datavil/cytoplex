@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 const TILING: Tiling = Tiling {
     cell_block_size: 2,
-    gene_block_size: 2,
+    feature_block_size: 2,
 };
 const OPTIONS: LayerWriteOptions = LayerWriteOptions {
     nnz_chunk_size: 2,
@@ -26,7 +26,7 @@ const OPTIONS: LayerWriteOptions = LayerWriteOptions {
 fn matrix() -> CsrMatrix<f32> {
     CsrMatrix {
         n_cells: 3,
-        n_genes: 5,
+        n_features: 5,
         indptr: vec![0, 3, 3, 4],
         indices: vec![0, 2, 4, 1],
         data: vec![1.0, 2.0, 3.0, 4.0],
@@ -99,7 +99,7 @@ fn metadata_matches_format_4_2_and_4_4() {
             json!([1, 3, 3]),
             json!(0),
             sharding(json!([1, 1, 3])),
-            json!(["cell_block", "gene_block", "row"])
+            json!(["cell_block", "feature_block", "row"])
         )
     );
     let plain = json!([
@@ -148,22 +148,23 @@ fn metadata_matches_format_4_2_and_4_4() {
 fn index_width_follows_the_gene_block_size() {
     let wide = CsrMatrix {
         n_cells: 2,
-        n_genes: 70_000,
+        n_features: 70_000,
         indptr: vec![0, 3, 4],
         indices: vec![0, 65_535, 69_999, 65_536],
         data: vec![1.0_f32, 2.0, 3.0, 4.0],
     };
-    for (gene_block_size, dtype) in [(65_536, "uint16"), (65_537, "uint32"), (70_000, "uint32")] {
+    for (feature_block_size, dtype) in [(65_536, "uint16"), (65_537, "uint32"), (70_000, "uint32")]
+    {
         let store = tempfile::tempdir().unwrap();
         let tiling = Tiling {
             cell_block_size: 2,
-            gene_block_size,
+            feature_block_size,
         };
         write_layer(store.path(), "counts", &wide, tiling, &OPTIONS).unwrap();
         let metadata = read_json(&store.path().join("layers/counts/indices/zarr.json"));
-        assert_eq!(metadata["data_type"], dtype, "G = {gene_block_size}");
+        assert_eq!(metadata["data_type"], dtype, "G = {feature_block_size}");
         let back: CsrMatrix<f32> = read_layer(store.path(), "counts", 2, 70_000, tiling).unwrap();
-        assert_eq!(back, wide, "G = {gene_block_size}");
+        assert_eq!(back, wide, "G = {feature_block_size}");
     }
 }
 
@@ -233,18 +234,18 @@ fn rewrites_are_byte_identical() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
     // A larger layer too, so shards hold many inner chunks for parallel encoders to race on.
-    let (n_cells, n_genes) = (60_u64, 50_u64);
+    let (n_cells, n_features) = (60_u64, 50_u64);
     let mut large = CsrMatrix {
         n_cells,
-        n_genes,
+        n_features,
         indptr: vec![0],
         indices: Vec::new(),
         data: Vec::new(),
     };
     for cell in 0..n_cells {
-        for gene in (cell % 3..n_genes).step_by(2) {
+        for gene in (cell % 3..n_features).step_by(2) {
             large.indices.push(gene as u32);
-            large.data.push((cell * n_genes + gene) as f32);
+            large.data.push((cell * n_features + gene) as f32);
         }
         large.indptr.push(large.indices.len() as u64);
     }

@@ -25,7 +25,7 @@ const MODALITIES_VARIABLE: &str = "CYTOPLEX_KILL_TEST_MODALITIES";
 const N_GENES: u64 = 50;
 const TILING: Tiling = Tiling {
     cell_block_size: 8,
-    gene_block_size: 16,
+    feature_block_size: 16,
 };
 const OPTIONS: LayerWriteOptions = LayerWriteOptions {
     nnz_chunk_size: 64,
@@ -72,10 +72,10 @@ fn child_writes_until_killed() {
         return;
     };
     let target = PathBuf::from(target);
-    let genes = table("gene_id", "g", N_GENES);
+    let genes = table("feature_id", "g", N_GENES);
     let mut root;
     let mut writer = if std::env::var_os(MODALITIES_VARIABLE).is_some() {
-        let no_genes = table("gene_id", "g", 0);
+        let no_genes = table("feature_id", "g", 0);
         root = StoreWriter::create(&target, &no_genes, &[], TILING, false).unwrap();
         let mut first = root.modality("rna", &genes, &spec(), 16).unwrap();
         first.push(&[block(0)]).unwrap();
@@ -185,7 +185,7 @@ fn kill_midway(modalities: bool) {
     assert_eq!(names(parent.path()), [temporaries[0].clone(), lock]);
 
     // The next write to the same target deletes the stale temporary and succeeds.
-    let genes = table("gene_id", "g", N_GENES);
+    let genes = table("feature_id", "g", N_GENES);
     let mut writer = StoreWriter::create(&target, &genes, &spec(), TILING, false).unwrap();
     writer.push(&[block(0)]).unwrap();
     writer.finish(&table("cell_id", "c", 10), None).unwrap();

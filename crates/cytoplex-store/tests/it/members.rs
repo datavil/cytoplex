@@ -33,7 +33,7 @@ const N_GENES: u64 = 3;
 fn tiling() -> Tiling {
     Tiling {
         cell_block_size: 2,
-        gene_block_size: 2,
+        feature_block_size: 2,
     }
 }
 
@@ -74,7 +74,7 @@ fn write(
 ) -> Result<(), cytoplex_error::CytoplexError> {
     let mut writer = StoreWriter::create(
         target,
-        &table("gene_id", "g", N_GENES),
+        &table("feature_id", "g", N_GENES),
         &[],
         tiling(),
         false,

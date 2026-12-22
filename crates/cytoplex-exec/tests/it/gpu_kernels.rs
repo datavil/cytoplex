@@ -566,7 +566,7 @@ fn qc_metrics() -> [QcMetric; 4] {
 }
 
 /// A block of the rows `indptr` cuts from `data`, each row's genes `0, 1, ...`.
-fn block(indptr: &[u64], data: CellData, n_genes: u64) -> CellBlock {
+fn block(indptr: &[u64], data: CellData, n_features: u64) -> CellBlock {
     let indices: Vec<u32> = indptr
         .windows(2)
         .flat_map(|row| 0..(row[1] - row[0]) as u32)
@@ -576,17 +576,17 @@ fn block(indptr: &[u64], data: CellData, n_genes: u64) -> CellBlock {
         indices: indices.as_slice().into(),
         data,
     };
-    CellBlock::from_parts(parts, n_genes).unwrap()
+    CellBlock::from_parts(parts, n_features).unwrap()
 }
 
 #[test]
 fn qc_metrics_on_the_gpu_match_the_cpu() {
-    let n_genes = 5000_u64;
-    let set = GeneSet::from_mask((0..n_genes).map(|gene| gene % 3 == 0).collect());
+    let n_features = 5000_u64;
+    let set = GeneSet::from_mask((0..n_features).map(|gene| gene % 3 == 0).collect());
     for gpu in gpus() {
         let device = gpu.device();
         let (mut indptr, mut values, counts) = rows(11, 2000);
-        let counts = block(&indptr, CellData::U32(counts.as_slice().into()), n_genes);
+        let counts = block(&indptr, CellData::U32(counts.as_slice().into()), n_features);
         // Rows whose float32 sum overflows, or holding NaN or infinities: summed again
         // on the CPU.
         for row in [
@@ -600,7 +600,7 @@ fn qc_metrics_on_the_gpu_match_the_cpu() {
             values.extend(row);
             indptr.push(values.len() as u64);
         }
-        let floats = block(&indptr, CellData::F32(values.as_slice().into()), n_genes);
+        let floats = block(&indptr, CellData::F32(values.as_slice().into()), n_features);
         for metric in qc_metrics() {
             let cpu = CellQc::new(&metric, Some(set.clone()));
             let on_gpu = cpu.clone().on_gpu(Some(gpu.clone()));

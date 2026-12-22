@@ -14,18 +14,18 @@ use cytoplex_error::CytoplexError;
 /// cell column `CD4` that is also a gene ID, and a gene `cluster` that is also a column.
 const SCHEMA: &str = r#"{
   "n_cells": 4,
-  "n_genes": 6,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 6,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [
     {"name": "cell_id", "dtype": "String"},
-    {"name": "n_genes", "dtype": "Int32"},
+    {"name": "n_features", "dtype": "Int32"},
     {"name": "cluster", "dtype": "Enum", "n_categories": 3, "ordered": false},
     {"name": "stage", "dtype": "Enum", "n_categories": 3, "ordered": true},
     {"name": "is_doublet", "dtype": "Boolean"},
     {"name": "CD4", "dtype": "Float32"}
   ]},
-  "genes": {"columns": [
-    {"name": "gene_id", "dtype": "String"},
+  "features": {"columns": [
+    {"name": "feature_id", "dtype": "String"},
     {"name": "highly_variable", "dtype": "Boolean"}
   ]},
   "layers": [
@@ -34,7 +34,7 @@ const SCHEMA: &str = r#"{
     {"name": "meta", "dtype": "float32", "nnz": 10}
   ],
   "embeddings": [
-    {"name": "loadings", "axis": "genes", "width": 3, "dtype": "float32"},
+    {"name": "loadings", "axis": "features", "width": 3, "dtype": "float32"},
     {"name": "log1p", "axis": "cells", "width": 2, "dtype": "float32"},
     {"name": "pca", "axis": "cells", "width": 3, "dtype": "float32"}
   ],
@@ -75,7 +75,7 @@ fn resolved(name: &str) -> String {
 #[test]
 fn short_names_resolve_to_a_column_or_a_gene_of_the_default_layer() {
     assert_eq!(resolved("CD3E"), "gene_expression('CD3E', layer='log1p')");
-    assert_eq!(resolved("n_genes"), "cell_column('n_genes')");
+    assert_eq!(resolved("n_features"), "cell_column('n_features')");
     assert_eq!(
         feature("CD3E", Some("counts")).unwrap().to_string(),
         "gene_expression('CD3E', layer='counts')"
@@ -84,7 +84,7 @@ fn short_names_resolve_to_a_column_or_a_gene_of_the_default_layer() {
 
 #[test]
 fn full_names_resolve_by_kind() {
-    assert_eq!(resolved("meta:n_genes"), "cell_column('n_genes')");
+    assert_eq!(resolved("meta:n_features"), "cell_column('n_features')");
     assert_eq!(
         resolved("counts:CD3E"),
         "gene_expression('CD3E', layer='counts')"
@@ -107,7 +107,7 @@ fn full_names_resolve_by_kind() {
 #[test]
 fn resolved_kinds_come_from_the_schema() {
     let kind = |name: &str| feature(name, Some("log1p")).unwrap().dtype();
-    assert_eq!(kind("n_genes"), ExprDtype::Numeric);
+    assert_eq!(kind("n_features"), ExprDtype::Numeric);
     assert_eq!(kind("stage"), ExprDtype::String);
     assert_eq!(kind("meta:cell_id"), ExprDtype::String);
     assert_eq!(kind("is_doublet"), ExprDtype::Boolean);
@@ -256,7 +256,7 @@ fn constructor_names_are_checked() {
     );
     let error = resolve_cell(&CellExpr::column(""), None).unwrap_err();
     assert_eq!(unknown(&error).0, "cell column");
-    let error = resolve_gene(&GeneExpr::column("n_genes"), None).unwrap_err();
+    let error = resolve_gene(&GeneExpr::column("n_features"), None).unwrap_err();
     assert_eq!(unknown(&error).0, "gene column");
     // Genes: unknown and empty IDs.
     for gene in ["CD3", ""] {
@@ -303,7 +303,7 @@ fn layers_are_written_in_full() {
         expr.node().as_ref(),
         &ExprNode::Source(Source::Expression {
             layer: Some("counts".to_owned()),
-            gene_id: "CD3E".to_owned()
+            feature_id: "CD3E".to_owned()
         })
     );
     let expr = resolve_gene(&GeneExpr::profile(None, "AAAC-1"), Some("log1p")).unwrap();
@@ -321,7 +321,7 @@ fn layers_are_written_in_full() {
 fn operations_are_rechecked_with_resolved_kinds() {
     let column = |name: &str| CellExpr::column(name);
     // `~` on an integer column (Polars would do a bitwise not).
-    let error = resolve_cell(&column("n_genes").not().unwrap(), None).unwrap_err();
+    let error = resolve_cell(&column("n_features").not().unwrap(), None).unwrap_err();
     assert_eq!(error.code(), "CP-E205");
     assert!(
         error.to_string().contains("a numeric expression"),
@@ -330,32 +330,32 @@ fn operations_are_rechecked_with_resolved_kinds() {
     // Arithmetic on a string column, `&` on a number, `.str` on a number.
     let plus = CellExpr::binary(column("cluster"), BinaryOp::Add, Literal::Int(1)).unwrap();
     assert_eq!(resolve_cell(&plus, None).unwrap_err().code(), "CP-E205");
-    let and = CellExpr::binary(column("n_genes"), BinaryOp::And, column("is_doublet")).unwrap();
+    let and = CellExpr::binary(column("n_features"), BinaryOp::And, column("is_doublet")).unwrap();
     assert_eq!(resolve_cell(&and, None).unwrap_err().code(), "CP-E205");
-    let starts = column("n_genes")
+    let starts = column("n_features")
         .str(StrFunction::StartsWith("1".to_owned()))
         .unwrap();
     assert_eq!(resolve_cell(&starts, None).unwrap_err().code(), "CP-E205");
     // Comparing a number with a string.
     let compare = CellExpr::binary(
-        column("n_genes"),
+        column("n_features"),
         BinaryOp::Eq,
         Literal::String("a".to_owned()),
     )
     .unwrap();
     assert_eq!(resolve_cell(&compare, None).unwrap_err().code(), "CP-E205");
     // Unknown on both sides, resolved to different kinds.
-    let mixed = CellExpr::binary(column("n_genes"), BinaryOp::Lt, column("cluster")).unwrap();
+    let mixed = CellExpr::binary(column("n_features"), BinaryOp::Lt, column("cluster")).unwrap();
     assert_eq!(resolve_cell(&mixed, None).unwrap_err().code(), "CP-E205");
     // `feature` operands are rechecked the same way.
-    let feature_not = CellExpr::feature("n_genes").unwrap().not().unwrap();
+    let feature_not = CellExpr::feature("n_features").unwrap().not().unwrap();
     assert_eq!(
         resolve_cell(&feature_not, None).unwrap_err().code(),
         "CP-E205"
     );
     // Kinds that fit still resolve, nested.
     let fine = CellExpr::binary(
-        CellExpr::binary(column("n_genes"), BinaryOp::Gt, Literal::Int(200)).unwrap(),
+        CellExpr::binary(column("n_features"), BinaryOp::Gt, Literal::Int(200)).unwrap(),
         BinaryOp::And,
         column("is_doublet").not().unwrap(),
     )
@@ -464,7 +464,7 @@ fn resolving_twice_changes_nothing() {
 
 #[test]
 fn deep_trees_resolve_without_overflow() {
-    let mut expr = CellExpr::column("n_genes");
+    let mut expr = CellExpr::column("n_features");
     for _ in 1..cytoplex_core::MAX_EXPR_DEPTH {
         expr = CellExpr::binary(expr, BinaryOp::Add, Literal::Int(1)).unwrap();
     }

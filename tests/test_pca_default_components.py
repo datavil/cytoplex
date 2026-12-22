@@ -17,16 +17,16 @@ ad = pytest.importorskip("anndata")
 sc = pytest.importorskip("scanpy")
 
 
-def _adata(n_cells: int, n_genes: int) -> Any:
+def _adata(n_cells: int, n_features: int) -> Any:
     # Falling gene scales keep the variances apart: rounding mixes nearly equal ones.
-    scales = 5 * 0.95 ** np.arange(n_genes)
-    values = np.random.default_rng(0).standard_normal((n_cells, n_genes)) * scales
+    scales = 5 * 0.95 ** np.arange(n_features)
+    values = np.random.default_rng(0).standard_normal((n_cells, n_features)) * scales
     adata = ad.AnnData(values.astype(np.float32))
     adata.obs_names = [f"c{cell}" for cell in range(n_cells)]
-    adata.var_names = [f"G{gene}" for gene in range(n_genes)]
+    adata.var_names = [f"G{gene}" for gene in range(n_features)]
     adata.obs["position"] = np.arange(n_cells)
     adata.obs["sample"] = [f"s{cell % 6}" for cell in range(n_cells)]
-    adata.var["chosen"] = np.arange(n_genes) < 12
+    adata.var["chosen"] = np.arange(n_features) < 12
     return adata
 
 
@@ -37,10 +37,10 @@ def _scan(adata: Any, tmp_path: Path) -> Atlas:
 
 
 @pytest.mark.parametrize(
-    ("n_cells", "n_genes"), [(20, 30), (30, 20), (50, 70), (51, 70), (80, 60)]
+    ("n_cells", "n_features"), [(20, 30), (30, 20), (50, 70), (51, 70), (80, 60)]
 )
-def test_the_default_is_scanpys(tmp_path: Path, n_cells: int, n_genes: int) -> None:
-    adata = _adata(n_cells, n_genes)
+def test_the_default_is_scanpys(tmp_path: Path, n_cells: int, n_features: int) -> None:
+    adata = _adata(n_cells, n_features)
     found = _scan(adata, tmp_path).pca(seed=0).embedding("X_pca").to_numpy()
     # In float64: scanpy's own rounding in float32 is larger than cytoplex's.
     adata.X = adata.X.astype(np.float64)

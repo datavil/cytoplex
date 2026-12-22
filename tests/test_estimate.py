@@ -28,7 +28,7 @@ _BLOCKS = 2 * 65536 * 8
 # tile's `indptr` twice and `tile_offsets`.
 _WRITER = 3 * 8 + 4097 * 8 + 2**20 * 8 + 3 * 10 + 2 * 4097 * 4 + 2 * 8
 # Held until the run ends: the reader's 2 `tile_offsets`, and both tables, which a sink
-# writes (task 5.10). The gene table: `gene_id`
+# writes (task 5.10). The gene table: `feature_id`
 # at 40 bytes a String value, and the Enum columns `symbol` (3 categories) and
 # `feature_type` (2) at a 4-byte code per gene and 160 bytes per category.
 _GENE_TABLE = 3 * 40 + (3 * 4 + 3 * 160) + (3 * 4 + 2 * 160)

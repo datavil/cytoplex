@@ -4,7 +4,7 @@
 //! Does: hold the named expressions, each resolved against the input when built (R6;
 //! an expression sees the input's columns, not its siblings', as in Polars). Names
 //! must be distinct, valid column names (format.md §5.6: non-empty, no `:`) and not
-//! reserved (`cell_id` and `gene_id` in either table, `symbol` in the gene table:
+//! reserved (`cell_id` and `feature_id` in either table, `symbol` in the gene table:
 //! `CP-E215`). Its output schema replaces a column of the same name in place and
 //! appends the others, each with no lineage (computed by this plan, so never stale)
 //! and the dtype [`column_dtype`] declares (Polars' own inference). A gene column whose

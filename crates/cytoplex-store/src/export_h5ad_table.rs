@@ -1,6 +1,6 @@
 //! Write a cell or gene table as an anndata dataframe group (`obs`, `var`; task 2.7).
 //!
-//! Does: write the ID column as the index (`_index` names it: `cell_id`, `gene_id`) and
+//! Does: write the ID column as the index (`_index` names it: `cell_id`, `feature_id`) and
 //! every other column in table order as anndata 0.13's h5py writer does: numbers and
 //! booleans as `array` 0.2.0, integers and booleans with nulls as `nullable-integer` /
 //! `nullable-boolean` 0.1.0 (values 0 / false under the mask), `Enum` columns as

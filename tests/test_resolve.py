@@ -25,7 +25,7 @@ from cytoplex import _cytoplex, dtypes
 
 def _store(path: Path, *, cd3e_column: bool = False) -> Path:
     """A 3-cell store with genes CD3E, CD4, MS4A1, layers counts and log1p, and cell
-    columns ``n_genes`` and ``cluster`` (and ``CD3E``). The importer does not bring
+    columns ``n_features`` and ``cluster`` (and ``CD3E``). The importer does not bring
     ``obsm`` over yet, so embeddings are tested in Rust only."""
     anndata = pytest.importorskip("anndata")
     import pandas as pd
@@ -34,7 +34,7 @@ def _store(path: Path, *, cd3e_column: bool = False) -> Path:
     counts = csr_matrix(np.array([[1, 0, 2], [0, 3, 0], [4, 0, 0]], dtype=np.float32))
     obs = pd.DataFrame(
         {
-            "n_genes": np.array([2, 1, 1], dtype=np.int32),
+            "n_features": np.array([2, 1, 1], dtype=np.int32),
             "cluster": pd.Categorical(["T", "B", "T"]),
         },
         index=["AAAC-1", "AAAG-1", "AACT-1"],
@@ -95,11 +95,11 @@ def atlas(tmp_path: Path) -> _cytoplex.Atlas:
     [
         (cytoplex.feature("CD4"), "gene_expression('CD4', layer='counts')"),
         (cytoplex.feature("log1p:CD4"), "gene_expression('CD4', layer='log1p')"),
-        (cytoplex.feature("n_genes") > 1, "cell_column('n_genes') > 1"),
+        (cytoplex.feature("n_features") > 1, "cell_column('n_features') > 1"),
         (cytoplex.feature("meta:cluster") == "T", "cell_column('cluster') == 'T'"),
         (cytoplex.gene_expression("MS4A1"), "gene_expression('MS4A1', layer='counts')"),
         (cytoplex.cell_profile("AAAC-1"), "cell_profile('AAAC-1', layer='counts')"),
-        (cytoplex.gene_column("gene_id").str.ends_with("4"), None),
+        (cytoplex.gene_column("feature_id").str.ends_with("4"), None),
     ],
 )
 def test_resolves_to_full_names(
@@ -113,9 +113,9 @@ def test_resolves_to_full_names(
 
 
 def test_resolved_kinds_come_from_the_schema(atlas: _cytoplex.Atlas) -> None:
-    assert atlas.resolve(cytoplex.cell_column("n_genes")).dtype is dtypes.Numeric
+    assert atlas.resolve(cytoplex.cell_column("n_features")).dtype is dtypes.Numeric
     assert atlas.resolve(cytoplex.feature("cluster")).dtype is dtypes.String
-    assert cytoplex.cell_column("n_genes").dtype is dtypes.Unknown
+    assert cytoplex.cell_column("n_features").dtype is dtypes.Unknown
 
 
 @pytest.mark.parametrize(
@@ -137,7 +137,11 @@ def test_resolved_kinds_come_from_the_schema(atlas: _cytoplex.Atlas) -> None:
                 "this name"
             ),
         ),
-        (cytoplex.gene_column("n_genes"), "CP-E210", "unknown gene column 'n_genes'"),
+        (
+            cytoplex.gene_column("n_features"),
+            "CP-E210",
+            "unknown gene column 'n_features'",
+        ),
         (cytoplex.gene_expression(""), "CP-E210", "unknown gene ''"),
         (cytoplex.cell_profile(""), "CP-E210", "cell IDs are never empty"),
         (
@@ -150,7 +154,7 @@ def test_resolved_kinds_come_from_the_schema(atlas: _cytoplex.Atlas) -> None:
             "CP-E109",
             "no layer named 'raw'",
         ),
-        (~cytoplex.cell_column("n_genes"), "CP-E205", "got a numeric expression"),
+        (~cytoplex.cell_column("n_features"), "CP-E205", "got a numeric expression"),
         (
             cytoplex.cell_column("cluster") < "T",
             "CP-E205",
@@ -192,8 +196,8 @@ def test_resolve_rejects_other_objects(atlas: _cytoplex.Atlas) -> None:
 
 def test_scan_reads_gene_ids_and_checks_them(tmp_path: Path) -> None:
     store = _store(tmp_path / "pbmc.cpx")
-    genes = pl.read_parquet(store / "genes.parquet")
-    genes.head(2).write_parquet(store / "genes.parquet")
+    genes = pl.read_parquet(store / "features.parquet")
+    genes.head(2).write_parquet(store / "features.parquet")
     with pytest.raises(cytoplex.CorruptStoreError) as raised:
         _cytoplex.scan(store)
     assert "it has 2 rows, but schema.json says 3" in _code(raised, "CP-E113")

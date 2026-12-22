@@ -50,8 +50,8 @@ def cite(tmp_path: Path) -> Path:
     for name in ("rna", "protein"):
         shutil.copytree(plain, root / "modalities" / name)
     shutil.copy(root / "layers" / "zarr.json", root / "modalities" / "zarr.json")
-    pl.read_parquet(root / "genes.parquet").clear().write_parquet(
-        root / "genes.parquet"
+    pl.read_parquet(root / "features.parquet").clear().write_parquet(
+        root / "features.parquet"
     )
     modalities = [
         {"name": "rna", "same_cells": True},
@@ -59,7 +59,7 @@ def cite(tmp_path: Path) -> Path:
     ]
     _edit(
         root / "schema.json",
-        lambda schema: schema.update(n_genes=0, layers=[], modalities=modalities),
+        lambda schema: schema.update(n_features=0, layers=[], modalities=modalities),
     )
     return root
 

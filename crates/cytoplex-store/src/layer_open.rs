@@ -18,7 +18,7 @@ use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
 use crate::empty_chunks::find_lost;
 use crate::names::validate_member_name;
-use crate::store_version::{MAX_U16_GENE_BLOCK_SIZE, index_dtype};
+use crate::store_version::{MAX_U16_FEATURE_BLOCK_SIZE, index_dtype};
 use crate::tile_decode::check_tile_offsets;
 use crate::tiling::TileGrid;
 use crate::value::LayerValue;
@@ -68,7 +68,7 @@ impl ValueDtype {
 pub(crate) struct OpenedLayer<S: ?Sized> {
     /// The layer name.
     pub name: String,
-    /// `indptr`, `uint32 [n_cell_blocks, n_gene_blocks, C + 1]`.
+    /// `indptr`, `uint32 [n_cell_blocks, n_feature_blocks, C + 1]`.
     pub indptr: Array<S>,
     /// `indices`, `uint16` or `uint32 [nnz]` (format.md §4.2).
     pub indices: Array<S>,
@@ -229,7 +229,7 @@ pub(crate) fn open_layer<S: ?Sized + ReadableStorageTraits + 'static>(
     };
     let indptr_shape = vec![
         grid.n_cell_blocks(),
-        grid.n_gene_blocks(),
+        grid.n_feature_blocks(),
         grid.indptr_len(),
     ];
     let indptr = open("indptr", Some(DataType::UInt32), Some(indptr_shape))?;
@@ -250,9 +250,9 @@ pub(crate) fn open_layer<S: ?Sized + ReadableStorageTraits + 'static>(
         )));
     };
     let expected = match version {
-        Some(version) => Some(index_dtype(version, grid.gene_block_size())),
+        Some(version) => Some(index_dtype(version, grid.feature_block_size())),
         // Without a version, uint16 only where every local index fits.
-        None if narrow_indices && grid.gene_block_size() > MAX_U16_GENE_BLOCK_SIZE => {
+        None if narrow_indices && grid.feature_block_size() > MAX_U16_FEATURE_BLOCK_SIZE => {
             Some(DataType::UInt32)
         }
         None => None,
@@ -263,7 +263,7 @@ pub(crate) fn open_layer<S: ?Sized + ReadableStorageTraits + 'static>(
         return Err(corrupt(format!(
             "array indices has dtype {stored_index}, not {expected} (format_version {}, gene blocks of {})",
             version.unwrap_or("unknown"),
-            grid.gene_block_size()
+            grid.feature_block_size()
         )));
     }
     let data = open("data", None, Some(indices.shape().to_vec()))?;
@@ -281,9 +281,9 @@ pub(crate) fn open_layer<S: ?Sized + ReadableStorageTraits + 'static>(
     // Check the entry count before reading entries, so a bad zarr.json cannot make a
     // reader allocate more than a dense matrix of the given shape.
     let nnz = indices.shape().first().copied().unwrap_or(0);
-    if u128::from(nnz) > u128::from(grid.n_cells()) * u128::from(grid.n_genes()) {
+    if u128::from(nnz) > u128::from(grid.n_cells()) * u128::from(grid.n_features()) {
         return Err(corrupt(format!(
-            "indices holds {nnz} entries, more than n_cells * n_genes"
+            "indices holds {nnz} entries, more than n_cells * n_features"
         )));
     }
     let offsets_array = tile_offsets;

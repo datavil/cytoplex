@@ -1,6 +1,6 @@
 //! The gene identity of a store, as the feature resolver looks it up (tasks 3.5, 3.9).
 //!
-//! Does: hold the `gene_id` column of `genes.parquet`, read once when a plan is
+//! Does: hold the `feature_id` column of `features.parquet`, read once when a plan is
 //! scanned, as a set (so gene names resolve and are checked at plan build, R6) and in
 //! table order (the column names of a layer, `Matrix.names()`, task 3.6); and, when the
 //! store has one, its `symbol` column as an index from each symbol to the IDs of the
@@ -53,9 +53,9 @@ impl GeneIds {
         self
     }
 
-    /// Whether `gene_id` is one of the IDs (exact byte comparison, format.md §5.2).
-    pub fn contains(&self, gene_id: &str) -> bool {
-        self.ids.contains(gene_id)
+    /// Whether `feature_id` is one of the IDs (exact byte comparison, format.md §5.2).
+    pub fn contains(&self, feature_id: &str) -> bool {
+        self.ids.contains(feature_id)
     }
 
     /// Whether symbols were read (the store has a `symbol` column).

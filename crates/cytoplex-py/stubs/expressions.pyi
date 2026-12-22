@@ -56,7 +56,7 @@ class ColumnSchema(TypedDict):
     lineage: NotRequired[ColumnLineage]
 
 class TableSchema(TypedDict):
-    """The ``cells`` or ``genes`` entry of ``schema.json``."""
+    """The ``cells`` or ``features`` entry of ``schema.json``."""
 
     columns: list[ColumnSchema]
 
@@ -71,7 +71,7 @@ class EmbeddingSchema(TypedDict):
     """One ``embeddings`` entry of ``schema.json``."""
 
     name: str
-    axis: Literal["cells", "genes"]
+    axis: Literal["cells", "features"]
     width: int
     dtype: Literal["float32", "float64"]
 
@@ -79,7 +79,7 @@ class GraphSchema(TypedDict):
     """One ``graphs`` entry of ``schema.json``."""
 
     name: str
-    axis: Literal["cells", "genes"]
+    axis: Literal["cells", "features"]
     dtype: Literal["float32", "float64"]
     nnz: int
 
@@ -95,18 +95,18 @@ class TilingSchema(TypedDict):
     """The ``tiling`` entry of ``schema.json``: the tile sizes of every layer."""
 
     cell_block_size: int
-    gene_block_size: int
+    feature_block_size: int
 
 class AtlasSchema(TypedDict):
     """What ``Atlas.schema()`` returns: a plan's output schema, shaped like
     ``schema.json``; a size is ``None`` if not known without running the plan."""
 
     n_cells: int | None
-    n_genes: int | None
+    n_features: int | None
     tiling: TilingSchema
     default_layer: str | None
     cells: TableSchema
-    genes: TableSchema
+    features: TableSchema
     layers: list[LayerSchema]
     embeddings: list[EmbeddingSchema]
     graphs: list[GraphSchema]
@@ -220,8 +220,8 @@ class CellExpr(Generic[_D_co]):
 
     Examples
     --------
-    >>> cell_column("n_genes") > 200
-    cell_column('n_genes') > 200
+    >>> cell_column("n_features") > 200
+    cell_column('n_features') > 200
     """
 
     __hash__: ClassVar[None]  # type: ignore[assignment]
@@ -426,7 +426,7 @@ class CellExpr(Generic[_D_co]):
         """This column, computed again from its lineage instead of read as stored.
 
         A derived column the store computed (one whose ``schema.json`` entry
-        records ``lineage``, such as ``n_genes``) goes stale once a step such as
+        records ``lineage``, such as ``n_features``) goes stale once a step such as
         a gene ``filter`` changes its inputs: reading it then raises ``CP-E301``.
         A recomputed read is valid there. Nothing is computed now: the executor
         (task 5.x) computes it when the plan runs.
@@ -442,8 +442,8 @@ class CellExpr(Generic[_D_co]):
 
         Examples
         --------
-        >>> cell_column("n_genes").recompute()
-        cell_column('n_genes').recompute()
+        >>> cell_column("n_features").recompute()
+        cell_column('n_features').recompute()
         """
 
     def __bool__(self) -> NoReturn:
@@ -740,7 +740,7 @@ class GeneExpr(Generic[_D_co]):
         """This column, computed again from its lineage instead of read as stored.
 
         A derived column the store computed (one whose ``schema.json`` entry
-        records ``lineage``, such as ``n_genes``) goes stale once a step such as
+        records ``lineage``, such as ``n_features``) goes stale once a step such as
         a gene ``filter`` changes its inputs: reading it then raises ``CP-E301``.
         A recomputed read is valid there. Nothing is computed now: the executor
         (task 5.x) computes it when the plan runs.
@@ -756,8 +756,8 @@ class GeneExpr(Generic[_D_co]):
 
         Examples
         --------
-        >>> cell_column("n_genes").recompute()
-        cell_column('n_genes').recompute()
+        >>> cell_column("n_features").recompute()
+        cell_column('n_features').recompute()
         """
 
     def __bool__(self) -> NoReturn:

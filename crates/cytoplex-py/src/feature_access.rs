@@ -598,7 +598,7 @@ pub fn gene_ids(
     args: RunArgs<'_, '_>,
 ) -> PyResult<Vec<String>> {
     let returned = Returned::Columns(Axis::Genes, 0);
-    if plan.output_schema().n_genes().is_some() {
+    if plan.output_schema().n_features().is_some() {
         args.check(py, function, returned.memory(plan))?;
         return Ok(plan.genes().to_vec());
     }
@@ -643,7 +643,7 @@ pub fn count(
         Axis::Genes => streamed
             .genes
             .as_ref()
-            .map_or(streamed.staged.plan.root().schema().n_genes, |genes| {
+            .map_or(streamed.staged.plan.root().schema().n_features, |genes| {
                 genes.len() as u64
             }),
     })
@@ -651,7 +651,7 @@ pub fn count(
 
 /// The feature names `plan` resolves, as a frame (`feature`, `kind`, `symbol`): every
 /// cell column (`meta:<column>`), every gene of every layer that may remain
-/// (`<layer>:<gene_id>`, with its symbol), and every component of every cell embedding
+/// (`<layer>:<feature_id>`, with its symbol), and every component of every cell embedding
 /// (`<embedding>:<component>`). Metadata only.
 pub fn features(plan: &Plan) -> Result<DataFrame, polars::prelude::PolarsError> {
     let schema = plan.schema();

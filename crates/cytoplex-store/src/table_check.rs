@@ -116,7 +116,7 @@ pub(crate) fn check_column(
     if RESERVED_ID_COLUMNS.contains(&name) {
         return Err((
             "uses a reserved ID column name".to_owned(),
-            "rename it; 'cell_id' and 'gene_id' are only the first column of their own table"
+            "rename it; 'cell_id' and 'feature_id' are only the first column of their own table"
                 .to_owned(),
         ));
     }

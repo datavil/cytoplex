@@ -18,7 +18,10 @@ digits of the PCA and the graphs' values, and so the UMAP layout; the neighbours
 Leiden labels did not change) and by issue #68 (arrays list their empty chunks: only the
 ``zarr.json`` of embeddings, graphs and the layers' ``indices`` and ``tile_offsets``) and
 by issue #16 (format 0.3: only the root ``zarr.json``, its version, and ``schema.json``,
-``from_cells`` on the gene columns of ``highly_variable_genes``);
+``from_cells`` on the gene columns of ``highly_variable_genes``) and by issue #74 (the
+second axis is named ``features``: ``genes.parquet`` became ``features.parquet`` and the
+key names changed in ``schema.json``, ``provenance.json`` and the ``zarr.json`` of the
+loadings and the layers' ``indptr``);
 ``tests/test_metacells.py`` compares the current build with it. Regenerate only on purpose, when a later task changes these outputs:
 
     uv run --directory tests python metacells_baseline.py

@@ -9,8 +9,8 @@ use cytoplex_core::{
 use cytoplex_error::CytoplexError;
 use polars::prelude::{DataFrame, IntoLazy, NamedFrom, Series, col};
 
-fn n_genes() -> CellExpr {
-    CellExpr::column("n_genes")
+fn n_features() -> CellExpr {
+    CellExpr::column("n_features")
 }
 
 fn gt(expr: &CellExpr, value: i64) -> CellExpr {
@@ -19,12 +19,12 @@ fn gt(expr: &CellExpr, value: i64) -> CellExpr {
 
 #[test]
 fn sources_carry_their_tag_and_dtype() {
-    let column = n_genes();
+    let column = n_features();
     assert_eq!(column.dtype(), ExprDtype::Unknown);
     assert_eq!(
         **column.node(),
         ExprNode::Source(Source::Column {
-            name: "n_genes".to_owned()
+            name: "n_features".to_owned()
         })
     );
     let expression = CellExpr::expression(Some("log1p".to_owned()), "CD3E");
@@ -49,9 +49,9 @@ fn sources_carry_their_tag_and_dtype() {
 
 #[test]
 fn operations_set_the_result_dtype() {
-    let numeric = CellExpr::binary(n_genes(), BinaryOp::Add, Literal::Int(1)).unwrap();
+    let numeric = CellExpr::binary(n_features(), BinaryOp::Add, Literal::Int(1)).unwrap();
     assert_eq!(numeric.dtype(), ExprDtype::Numeric);
-    let boolean = gt(&n_genes(), 200);
+    let boolean = gt(&n_features(), 200);
     assert_eq!(boolean.dtype(), ExprDtype::Boolean);
     let both = CellExpr::binary(boolean.clone(), BinaryOp::And, boolean.clone()).unwrap();
     assert_eq!(both.dtype(), ExprDtype::Boolean);
@@ -64,7 +64,7 @@ fn operations_set_the_result_dtype() {
 
 #[test]
 fn operations_leave_their_inputs_unchanged() {
-    let column = n_genes();
+    let column = n_features();
     let before = column.clone();
     let _ = gt(&column, 1);
     assert_eq!(column, before);
@@ -89,7 +89,7 @@ fn assert_operand_error(error: CytoplexError, operation: &str, got: &str, operan
 
 #[test]
 fn str_on_a_numeric_expression_is_ky_e205() {
-    let numeric = CellExpr::binary(n_genes(), BinaryOp::Add, Literal::Int(1)).unwrap();
+    let numeric = CellExpr::binary(n_features(), BinaryOp::Add, Literal::Int(1)).unwrap();
     let error = numeric
         .str(StrFunction::StartsWith("MT-".to_owned()))
         .unwrap_err();
@@ -97,21 +97,21 @@ fn str_on_a_numeric_expression_is_ky_e205() {
         error,
         "str.starts_with",
         "a numeric expression",
-        "cell_column('n_genes') + 1",
+        "cell_column('n_features') + 1",
     );
 }
 
 #[test]
 fn wrong_operand_kinds_are_ky_e205() {
-    let boolean = gt(&n_genes(), 200);
+    let boolean = gt(&n_features(), 200);
     assert_operand_error(
         CellExpr::binary(boolean.clone(), BinaryOp::Add, Literal::Int(1)).unwrap_err(),
         "+",
         "a boolean expression",
-        "cell_column('n_genes') > 200",
+        "cell_column('n_features') > 200",
     );
     assert_operand_error(
-        CellExpr::binary(n_genes(), BinaryOp::Mul, Literal::String("a".to_owned())).unwrap_err(),
+        CellExpr::binary(n_features(), BinaryOp::Mul, Literal::String("a".to_owned())).unwrap_err(),
         "*",
         "a string value",
         "'a'",
@@ -134,7 +134,7 @@ fn wrong_operand_kinds_are_ky_e205() {
         CellExpr::binary(boolean.clone(), BinaryOp::Lt, Literal::Boolean(true)).unwrap_err(),
         "<",
         "a boolean expression",
-        "cell_column('n_genes') > 200",
+        "cell_column('n_features') > 200",
     );
 }
 
@@ -156,37 +156,37 @@ fn comparing_different_kinds_is_ky_e205_and_blames_the_literal() {
         other => panic!("unexpected {other:?}"),
     }
     // An unknown column is checked when the plan resolves it, not here.
-    assert!(CellExpr::binary(n_genes(), BinaryOp::Eq, Literal::String("x".to_owned())).is_ok());
+    assert!(CellExpr::binary(n_features(), BinaryOp::Eq, Literal::String("x".to_owned())).is_ok());
 }
 
 #[test]
 fn mixed_axes_is_ky_e202_with_both_sides() {
-    let cell = gt(&n_genes(), 200);
+    let cell = gt(&n_features(), 200);
     let gene = GeneExpr::column("highly_variable");
     let error = mixed_axes("&", &cell, &gene);
     assert_eq!(error.code(), "CP-E202");
     assert_eq!(
         error.to_string(),
-        "CP-E202: '&' mixes a cell expression (cell_column('n_genes') > 200) with a gene \
+        "CP-E202: '&' mixes a cell expression (cell_column('n_features') > 200) with a gene \
          expression (gene_column('highly_variable'))"
     );
 }
 
 #[test]
 fn display_parenthesizes_nested_operations_and_escapes_strings() {
-    let left = gt(&n_genes(), 200);
+    let left = gt(&n_features(), 200);
     let right = CellExpr::column("it's \\ odd")
         .str(StrFunction::EndsWith("x\n".to_owned()))
         .unwrap();
     let both = CellExpr::binary(left, BinaryOp::And, right).unwrap();
     assert_eq!(
         both.not().unwrap().to_string(),
-        "~((cell_column('n_genes') > 200) & cell_column('it\\'s \\\\ odd').str.ends_with('x\\n'))"
+        "~((cell_column('n_features') > 200) & cell_column('it\\'s \\\\ odd').str.ends_with('x\\n'))"
     );
-    let reversed = CellExpr::binary(Literal::Float(1.5), BinaryOp::Sub, n_genes()).unwrap();
-    assert_eq!(reversed.to_string(), "1.5 - cell_column('n_genes')");
-    let nan = CellExpr::binary(n_genes(), BinaryOp::Lt, Literal::Float(f64::NAN)).unwrap();
-    assert_eq!(nan.to_string(), "cell_column('n_genes') < float('nan')");
+    let reversed = CellExpr::binary(Literal::Float(1.5), BinaryOp::Sub, n_features()).unwrap();
+    assert_eq!(reversed.to_string(), "1.5 - cell_column('n_features')");
+    let nan = CellExpr::binary(n_features(), BinaryOp::Lt, Literal::Float(f64::NAN)).unwrap();
+    assert_eq!(nan.to_string(), "cell_column('n_features') < float('nan')");
     let negated = CellExpr::column("flag").not().unwrap();
     assert_eq!(negated.to_string(), "~cell_column('flag')");
 }
@@ -194,13 +194,13 @@ fn display_parenthesizes_nested_operations_and_escapes_strings() {
 #[test]
 fn metadata_expressions_lower_to_polars_and_evaluate() {
     let frame = DataFrame::new_infer_height(vec![
-        Series::new("n_genes".into(), &[100_i64, 250, 300, 900]).into(),
+        Series::new("n_features".into(), &[100_i64, 250, 300, 900]).into(),
         Series::new("symbol".into(), &["MT-CO1", "CD3E", "MT-ND1", "CD4"]).into(),
         Series::new("doublet".into(), &[false, false, true, false]).into(),
     ])
     .unwrap();
-    // (n_genes / 2 > 120) & ~doublet & ~symbol.str.starts_with("MT-"), plus n_genes - 1 >= 899
-    let half = CellExpr::binary(n_genes(), BinaryOp::Div, Literal::Int(2)).unwrap();
+    // (n_features / 2 > 120) & ~doublet & ~symbol.str.starts_with("MT-"), plus n_features - 1 >= 899
+    let half = CellExpr::binary(n_features(), BinaryOp::Div, Literal::Int(2)).unwrap();
     let many = CellExpr::binary(half, BinaryOp::Gt, Literal::Int(120)).unwrap();
     let single = CellExpr::column("doublet").not().unwrap();
     let mito = CellExpr::column("symbol")
@@ -215,7 +215,7 @@ fn metadata_expressions_lower_to_polars_and_evaluate() {
     )
     .unwrap();
     let last = CellExpr::binary(
-        CellExpr::binary(n_genes(), BinaryOp::Sub, Literal::Int(1)).unwrap(),
+        CellExpr::binary(n_features(), BinaryOp::Sub, Literal::Int(1)).unwrap(),
         BinaryOp::GtEq,
         Literal::Int(899),
     )
@@ -308,7 +308,7 @@ fn column_dtypes_map_to_kinds() {
 #[test]
 fn trees_deeper_than_the_limit_are_ky_e207() {
     use cytoplex_core::MAX_EXPR_DEPTH;
-    let mut expr = n_genes();
+    let mut expr = n_features();
     for _ in 1..MAX_EXPR_DEPTH {
         expr = CellExpr::binary(expr, BinaryOp::Add, Literal::Int(1)).unwrap();
     }

@@ -40,7 +40,9 @@ _OPERATORS: dict[str, Callable[[Any, Any], Any]] = {
 @pytest.mark.parametrize("operation", list(_OPERATORS))
 def test_cell_and_gene_expressions_never_mix(operation: str) -> None:
     apply = _OPERATORS[operation]
-    cell: Any = cell_column("n_genes") > 200 if operation in "&|" else cell_column("n")
+    cell: Any = (
+        cell_column("n_features") > 200 if operation in "&|" else cell_column("n")
+    )
     gene: Any = gene_column("highly_variable")
     for left, right in ((cell, gene), (gene, cell)):
         with pytest.raises(cytoplex.AxisError) as raised:
@@ -55,15 +57,15 @@ def test_cell_and_gene_expressions_never_mix(operation: str) -> None:
 
 def test_done_when_message() -> None:
     with pytest.raises(cytoplex.AxisError, match="CP-E202") as raised:
-        _OPERATORS["&"](cell_column("n_genes"), gene_column("highly_variable"))
+        _OPERATORS["&"](cell_column("n_features"), gene_column("highly_variable"))
     assert str(raised.value).startswith(
-        "CP-E202: '&' mixes a cell expression (cell_column('n_genes')) with a gene "
+        "CP-E202: '&' mixes a cell expression (cell_column('n_features')) with a gene "
         "expression (gene_column('highly_variable'))"
     )
 
 
 def test_dtype_follows_the_operations() -> None:
-    column = cell_column("n_genes")
+    column = cell_column("n_features")
     assert column.dtype is Unknown
     assert (column + 1).dtype is Numeric
     assert (1 - column).dtype is Numeric
@@ -76,12 +78,12 @@ def test_dtype_follows_the_operations() -> None:
 
 
 def test_repr_is_the_code_that_builds_the_expression() -> None:
-    column = cell_column("n_genes")
-    assert repr(200 < column) == "cell_column('n_genes') > 200"
-    assert repr(2 / column) == "2 / cell_column('n_genes')"
-    assert repr(True & (column >= 1.5)) == "True & (cell_column('n_genes') >= 1.5)"
+    column = cell_column("n_features")
+    assert repr(200 < column) == "cell_column('n_features') > 200"
+    assert repr(2 / column) == "2 / cell_column('n_features')"
+    assert repr(True & (column >= 1.5)) == "True & (cell_column('n_features') >= 1.5)"
     assert repr(~((column == "a") | (column != "b"))) == (
-        "~((cell_column('n_genes') == 'a') | (cell_column('n_genes') != 'b'))"
+        "~((cell_column('n_features') == 'a') | (cell_column('n_features') != 'b'))"
     )
     assert repr(gene_column("it's").str.ends_with("\n")) == (
         "gene_column('it\\'s').str.ends_with('\\n')"
@@ -90,7 +92,7 @@ def test_repr_is_the_code_that_builds_the_expression() -> None:
 
 
 def test_str_on_a_numeric_expression_is_ky_e205() -> None:
-    numeric: Any = cell_column("n_genes") + 1
+    numeric: Any = cell_column("n_features") + 1
     with pytest.raises(cytoplex.ExpressionError) as raised:
         numeric.str.starts_with("MT-")
     error = raised.value
@@ -100,7 +102,7 @@ def test_str_on_a_numeric_expression_is_ky_e205() -> None:
         "operation": "str.starts_with",
         "accepted": "a string expression",
         "got": "a numeric expression",
-        "operand": "cell_column('n_genes') + 1",
+        "operand": "cell_column('n_features') + 1",
     }
 
 
@@ -121,7 +123,7 @@ _WRONG_OPERANDS: dict[str, tuple[Callable[[Any], object], str, str]] = {
 def test_wrong_operands_are_ky_e205(case: str) -> None:
     build, operation, got = _WRONG_OPERANDS[case]
     with pytest.raises(cytoplex.ExpressionError) as raised:
-        build(cell_column("n_genes"))
+        build(cell_column("n_features"))
     assert raised.value.code == "CP-E205"
     assert raised.value.fields["operation"] == operation
     assert raised.value.fields["got"] == got
@@ -166,13 +168,13 @@ _TRUTH_USES: dict[str, Callable[[Any], object]] = {
 @pytest.mark.parametrize("case", list(_TRUTH_USES))
 def test_truth_value_is_ky_e206(case: str) -> None:
     with pytest.raises(cytoplex.ExpressionError) as raised:
-        _TRUTH_USES[case](cell_column("n_genes"))
+        _TRUTH_USES[case](cell_column("n_features"))
     assert raised.value.code == "CP-E206"
     assert "&, | and ~" in str(raised.value)
 
 
 def test_expressions_are_immutable_and_unhashable() -> None:
-    column = cell_column("n_genes")
+    column = cell_column("n_features")
     before = repr(column)
     _ = (column + 1) > 2
     assert repr(column) == before

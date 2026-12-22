@@ -100,7 +100,7 @@ pub(crate) fn source_rows(merged: &[String], ids: &[String]) -> Vec<Option<u64>>
         .collect()
 }
 
-/// The combined gene table: `gene_id` as merged, then every column all sources have
+/// The combined gene table: `feature_id` as merged, then every column all sources have
 /// (first source's order) whose values over the merged genes are equal in all of them,
 /// nulls in the same places (anndata `merge="same"`). A kept column has the first
 /// source's dtype; `Enum` values compare as text. Returns the table and the kept

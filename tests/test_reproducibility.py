@@ -154,7 +154,7 @@ def test_cytoplex_store_is_byte_identical_on_any_thread_count(
         "graphs/distances",
         "graphs/connectivities",
     } <= members
-    assert {"cells.parquet", "genes.parquet", "provenance.json"} <= first.keys()
+    assert {"cells.parquet", "features.parquet", "provenance.json"} <= first.keys()
 
 
 def test_h5ad_is_byte_identical_on_any_thread_count(

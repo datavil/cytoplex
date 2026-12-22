@@ -12,20 +12,20 @@ fn schema() -> AtlasSchema {
     serde_json::from_str(
         r#"{
   "n_cells": 4,
-  "n_genes": 3,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 3,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [
     {"name": "cell_id", "dtype": "String"},
     {"name": "louvain", "dtype": "Enum", "n_categories": 3, "ordered": false}
   ]},
-  "genes": {"columns": [{"name": "gene_id", "dtype": "String"}]},
+  "features": {"columns": [{"name": "feature_id", "dtype": "String"}]},
   "layers": [
     {"name": "counts", "dtype": "uint32", "nnz": 5},
     {"name": "log1p", "dtype": "float32", "nnz": 5}
   ],
   "embeddings": [
     {"name": "X_pca", "axis": "cells", "width": 3, "dtype": "float64"},
-    {"name": "loadings", "axis": "genes", "width": 2, "dtype": "float32"}
+    {"name": "loadings", "axis": "features", "width": 2, "dtype": "float32"}
   ],
   "graphs": [{"name": "connectivities", "axis": "cells", "dtype": "float32", "nnz": 7}]
 }"#,
@@ -59,7 +59,7 @@ fn tables() {
     );
     let genes = Table::new(&plan, Axis::Genes);
     assert_eq!(genes.axis(), Axis::Genes);
-    assert_eq!(genes.names(), ["gene_id"]);
+    assert_eq!(genes.names(), ["feature_id"]);
     assert_eq!(genes.estimate().n_rows, Some(3));
 }
 
@@ -157,7 +157,7 @@ fn handles_share_the_plan_and_leave_it_unchanged() {
 fn dense_bytes_never_overflow() {
     let mut schema = schema();
     schema.n_cells = u64::MAX;
-    schema.n_genes = u64::MAX;
+    schema.n_features = u64::MAX;
     let plan = Plan::scan("huge.cpx", schema, GeneIds::default());
     // u64::MAX squared fits a u128; times 4 bytes it does not, and saturates.
     let expected = u128::MAX;

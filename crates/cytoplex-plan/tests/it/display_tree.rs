@@ -19,7 +19,7 @@ fn line<'a>(text: &'a str, entry: &str) -> &'a str {
 #[test]
 fn a_scan_has_exact_sizes_and_nothing_planned() {
     let text = scan().display_text();
-    assert!(text.starts_with("Atlas  24 cells × 6 genes\n├─ cells\n│  ├─ cell_id "));
+    assert!(text.starts_with("Atlas  24 cells × 6 features\n├─ cells\n│  ├─ cell_id "));
     assert!(text.ends_with("\n└─ plan  scan"), "{text}");
     assert!(!text.contains("planned") && !text.contains("default"));
     assert!(text.lines().all(|line| line.trim_end() == line));
@@ -38,7 +38,10 @@ fn a_filter_gives_a_bound_and_a_step_plans_its_members() {
         .with_default_layer("norm")
         .unwrap();
     let text = plan.display_text();
-    assert!(text.starts_with("Atlas  ≤ 24 cells × 6 genes\n"), "{text}");
+    assert!(
+        text.starts_with("Atlas  ≤ 24 cells × 6 features\n"),
+        "{text}"
+    );
     assert!(line(&text, "norm").ends_with("default, planned"), "{text}");
     assert!(!line(&text, "counts").contains("planned"));
     assert!(text.ends_with("plan  scan → filter_cells → normalize_total → with_default_layer"));
@@ -90,7 +93,7 @@ fn a_long_list_keeps_its_ends_and_large_sizes_are_grouped() {
         .collect();
     let plan = Plan::scan("wide.cpx", schema, GeneIds::new(support::gene_id_list()));
     let text = plan.display_text();
-    assert!(text.starts_with("Atlas  1,234,567 cells × 6 genes\n"));
+    assert!(text.starts_with("Atlas  1,234,567 cells × 6 features\n"));
     let names: Vec<&str> = text
         .lines()
         .skip(2)
@@ -146,7 +149,7 @@ fn names_cannot_break_the_lines_or_the_html() {
 #[test]
 fn the_html_is_the_text_with_the_ids_in_bold() {
     let html = scan().log1p(Some("counts"), "new").unwrap().display_html();
-    for id in ["cell_id", "gene_id"] {
+    for id in ["cell_id", "feature_id"] {
         assert!(html.contains(&format!("font-weight:bold;color:#1f8a5b\">{id}</span>")));
     }
     let mut text = String::new();

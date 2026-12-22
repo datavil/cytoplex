@@ -10,11 +10,11 @@ use polars::prelude::{Column, DataFrame, IntoColumn, NamedFrom, ParquetWriter, S
 
 const TILING: Tiling = Tiling {
     cell_block_size: 2,
-    gene_block_size: 2,
+    feature_block_size: 2,
 };
 
 fn genes(symbols: Column) -> DataFrame {
-    let ids = Series::new("gene_id".into(), &["G1", "G2", "G3", "G4"]).into_column();
+    let ids = Series::new("feature_id".into(), &["G1", "G2", "G3", "G4"]).into_column();
     DataFrame::new_infer_height(vec![ids, symbols]).unwrap()
 }
 
@@ -74,7 +74,7 @@ fn a_bad_symbol_column_is_ky_e113_or_e110() {
 #[test]
 fn duplicate_gene_ids_are_ky_e113() {
     let store = tempfile::tempdir().unwrap();
-    let ids = Series::new("gene_id".into(), &["G1", "G2", "G1"]).into_column();
+    let ids = Series::new("feature_id".into(), &["G1", "G2", "G1"]).into_column();
     write_foreign(
         store.path(),
         DataFrame::new_infer_height(vec![ids]).unwrap(),
@@ -84,7 +84,7 @@ fn duplicate_gene_ids_are_ky_e113() {
     assert!(
         error
             .to_string()
-            .contains("the ID column 'gene_id' holds 'G1' more than once"),
+            .contains("the ID column 'feature_id' holds 'G1' more than once"),
         "{error}"
     );
 }

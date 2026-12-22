@@ -1,7 +1,7 @@
 //! Task 5.9: sinks in the executor.
 //!
 //! On a small store (64 genes, 2 048 cells in blocks of 64; a `counts` layer; a stored
-//! cell column `n_genes` and gene column `n_cells` with lineage, an ordered `Enum` cell
+//! cell column `n_features` and gene column `n_cells` with lineage, an ordered `Enum` cell
 //! column `group`): `sink_zarr` writes the stream's layers, the kept cells' stored
 //! columns plus the computed ones and the genes present, bit-identical to the stream;
 //! `sink_h5ad` round-trips through 2.6's importer to the same store contents; lineage
@@ -56,7 +56,7 @@ fn write_store(target: &Path) {
     let genes = DataFrame::new(
         N_GENES,
         vec![
-            Series::new("gene_id".into(), gene_ids).into_column(),
+            Series::new("feature_id".into(), gene_ids).into_column(),
             Series::new("n_cells".into(), n_cells_column).into_column(),
         ],
     )
@@ -73,7 +73,7 @@ fn write_store(target: &Path) {
         N_CELLS as usize,
         vec![
             Series::new("cell_id".into(), cell_ids).into_column(),
-            Series::new("n_genes".into(), n_genes_column).into_column(),
+            Series::new("n_features".into(), n_genes_column).into_column(),
             group.into_column(),
         ],
     )
@@ -85,7 +85,7 @@ fn write_store(target: &Path) {
     }];
     let mut writer = StoreWriter::create(target, &genes, &specs, Tiling::default(), false).unwrap();
     writer.mark_ordered(TableAxis::Cells, "group");
-    writer.set_lineage(TableAxis::Cells, "n_genes", lineage("n3"));
+    writer.set_lineage(TableAxis::Cells, "n_features", lineage("n3"));
     writer.set_lineage(TableAxis::Genes, "n_cells", lineage("n4"));
     let mut indptr = vec![0_u64];
     let (mut indices, mut data) = (Vec::new(), Vec::new());
@@ -105,7 +105,7 @@ fn write_store(target: &Path) {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -162,9 +162,9 @@ struct Contents {
 
 fn contents(store: &Path) -> Contents {
     let schema = open_atlas_schema(store).unwrap();
-    let (n_cells, n_genes, tiling) = (schema.n_cells, schema.n_genes, schema.tiling);
-    let counts = read_layer::<u32>(store, "counts", n_cells, n_genes, tiling).unwrap();
-    let log1p = read_layer::<f32>(store, "log1p", n_cells, n_genes, tiling).unwrap();
+    let (n_cells, n_features, tiling) = (schema.n_cells, schema.n_features, schema.tiling);
+    let counts = read_layer::<u32>(store, "counts", n_cells, n_features, tiling).unwrap();
+    let log1p = read_layer::<f32>(store, "log1p", n_cells, n_features, tiling).unwrap();
     Contents {
         cells: read_table(store, TableAxis::Cells).unwrap(),
         genes: read_table(store, TableAxis::Genes).unwrap(),
@@ -188,14 +188,14 @@ fn streamed(
     let mut totals = Vec::new();
     let mut counts = CsrMatrix {
         n_cells: 0,
-        n_genes: N_GENES as u64,
+        n_features: N_GENES as u64,
         indptr: vec![0],
         indices: Vec::new(),
         data: Vec::new(),
     };
     let mut log1p = CsrMatrix {
         n_cells: 0,
-        n_genes: N_GENES as u64,
+        n_features: N_GENES as u64,
         indptr: vec![0],
         indices: Vec::new(),
         data: Vec::<f32>::new(),
@@ -269,7 +269,7 @@ fn sink_zarr_writes_the_stream() {
     let kept = source
         .take(&polars::prelude::IdxCa::new("cells".into(), positions))
         .unwrap();
-    for name in ["cell_id", "n_genes", "group"] {
+    for name in ["cell_id", "n_features", "group"] {
         assert_eq!(
             out.cells.column(name).unwrap(),
             kept.column(name).unwrap(),
@@ -292,13 +292,13 @@ fn sink_zarr_writes_the_stream() {
         out.genes,
         read_table(&store, TableAxis::Genes)
             .unwrap()
-            .select(["gene_id"])
+            .select(["feature_id"])
             .unwrap()
     );
-    // Lineage: n_genes (cells) is still valid (no gene changed); n_cells (genes) is
+    // Lineage: n_features (cells) is still valid (no gene changed); n_cells (genes) is
     // stale after the cell filter and dropped. `group` stays ordered.
     let names: Vec<&str> = out.cell_columns.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["cell_id", "n_genes", "group", "total"]);
+    assert_eq!(names, ["cell_id", "n_features", "group", "total"]);
     assert_eq!(out.cell_columns[1].lineage, Some(lineage("n3")));
     assert!(matches!(
         out.cell_columns[2].dtype,
@@ -308,7 +308,7 @@ fn sink_zarr_writes_the_stream() {
     // rewrites counts: it records that lineage (task 5.11).
     assert_eq!(out.cell_columns[3].lineage, Some(lineage("1")));
     let gene_names: Vec<&str> = out.gene_columns.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(gene_names, ["gene_id"]);
+    assert_eq!(gene_names, ["feature_id"]);
     // The same bytes at other thread counts (R11): the store's contents are equal.
     let again = work.path().join("again.cpx");
     Pipeline::new(
@@ -360,10 +360,10 @@ fn a_gene_step_drops_stale_cell_columns_and_writes_the_genes_present() {
     let schema = open_atlas_schema(&target).unwrap();
     assert_eq!(schema.n_cells, N_CELLS);
     assert_eq!(
-        read_ids(&target, TableAxis::Genes, schema.n_genes).unwrap(),
+        read_ids(&target, TableAxis::Genes, schema.n_features).unwrap(),
         ["G7", "G2", "G40", "G3"]
     );
-    // n_genes (cells) was computed over every gene: stale, dropped. n_cells (genes) is
+    // n_features (cells) was computed over every gene: stale, dropped. n_cells (genes) is
     // still valid (no cell changed) and keeps its lineage.
     let cell_names: Vec<&str> = schema
         .cells
@@ -401,8 +401,8 @@ fn a_gene_step_drops_stale_cell_columns_and_writes_the_genes_present() {
     )
     .unwrap();
     let schema = open_atlas_schema(&target).unwrap();
-    assert_eq!(schema.n_genes, 10);
-    assert!(schema.cells.columns.iter().all(|c| c.name != "n_genes"));
+    assert_eq!(schema.n_features, 10);
+    assert!(schema.cells.columns.iter().all(|c| c.name != "n_features"));
 }
 
 #[test]
@@ -715,11 +715,11 @@ fn a_recomputed_column_without_a_recipe_is_refused_before_reading() {
     let work = tempfile::tempdir().unwrap();
     let store = work.path().join("atlas.cpx");
     write_store(&store);
-    let recomputed = CellExpr::column("n_genes").recompute().unwrap();
+    let recomputed = CellExpr::column("n_features").recompute().unwrap();
     let plan = scan(&store)
         .select_genes(["G1".to_owned()])
         .unwrap()
-        .with_cells([("n_genes".to_owned(), recomputed)])
+        .with_cells([("n_features".to_owned(), recomputed)])
         .unwrap();
     let target = Sink::Zarr {
         path: work.path().join("out.cpx").display().to_string(),
@@ -742,7 +742,8 @@ fn a_sink_of_one_column_drops_lineage_naming_a_layer_it_leaves_out() {
             path: target.display().to_string(),
         })
         .unwrap();
-    let output = Output::members(&sink_plan, [Member::CellColumn("n_genes".to_owned())]).unwrap();
+    let output =
+        Output::members(&sink_plan, [Member::CellColumn("n_features".to_owned())]).unwrap();
     let physical_options = PhysicalOptions {
         max_block_cells: NonZeroU64::new(BLOCK_CELLS),
         ..PhysicalOptions::default()
@@ -762,7 +763,7 @@ fn a_sink_of_one_column_drops_lineage_naming_a_layer_it_leaves_out() {
         .iter()
         .map(|c| c.name.as_str())
         .collect();
-    assert_eq!(names, ["cell_id", "n_genes"]);
+    assert_eq!(names, ["cell_id", "n_features"]);
     // The whole sink keeps it (`sink_zarr_writes_the_stream`); here `counts` is not written.
     assert_eq!(schema.cells.columns[1].lineage, None);
 }

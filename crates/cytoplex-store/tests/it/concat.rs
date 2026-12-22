@@ -17,7 +17,7 @@ use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 
 const TILING: Tiling = Tiling {
     cell_block_size: 2,
-    gene_block_size: 2,
+    feature_block_size: 2,
 };
 
 /// One layer of a test store: name, dtype and dense rows.
@@ -31,7 +31,7 @@ struct Layer<'a> {
 fn write_store(path: &Path, cells: &[&str], genes: &[&str], layers: &[Layer<'_>]) {
     let gene_table = DataFrame::new(
         genes.len(),
-        vec![Series::new("gene_id".into(), genes).into_column()],
+        vec![Series::new("feature_id".into(), genes).into_column()],
     )
     .unwrap();
     let specs: Vec<LayerSpec> = layers
@@ -54,14 +54,14 @@ fn write_store(path: &Path, cells: &[&str], genes: &[&str], layers: &[Layer<'_>]
                     .map(|(gene, value)| (gene as u32, *value))
                     .unzip();
                 let indptr = vec![0, indices.len() as u64];
-                let n_genes = genes.len() as u64;
+                let n_features = genes.len() as u64;
                 match layer.dtype {
-                    ValueDtype::F32 => CellBlock::from_f32(indptr, indices, values, n_genes),
+                    ValueDtype::F32 => CellBlock::from_f32(indptr, indices, values, n_features),
                     ValueDtype::U32 => CellBlock::from_u32(
                         indptr,
                         indices,
                         values.iter().map(|value| *value as u32).collect(),
-                        n_genes,
+                        n_features,
                     ),
                 }
                 .unwrap()
@@ -85,11 +85,11 @@ fn dense(store: &Path, name: &str) -> (ValueDtype, Vec<Vec<f32>>) {
         .iter()
         .find(|layer| layer.name == name)
         .unwrap();
-    let (n_cells, n_genes, tiling) = (schema.n_cells, schema.n_genes, schema.tiling);
+    let (n_cells, n_features, tiling) = (schema.n_cells, schema.n_features, schema.tiling);
     let to_rows = |matrix: CsrMatrix<f32>| -> Vec<Vec<f32>> {
         (0..n_cells as usize)
             .map(|row| {
-                let mut values = vec![0.0; n_genes as usize];
+                let mut values = vec![0.0; n_features as usize];
                 let (start, end) = (matrix.indptr[row] as usize, matrix.indptr[row + 1] as usize);
                 for entry in start..end {
                     values[matrix.indices[entry] as usize] = matrix.data[entry];
@@ -99,17 +99,17 @@ fn dense(store: &Path, name: &str) -> (ValueDtype, Vec<Vec<f32>>) {
             .collect()
     };
     if layer.dtype == ValueDtype::U32.into() {
-        let matrix = read_layer::<u32>(store, name, n_cells, n_genes, tiling).unwrap();
+        let matrix = read_layer::<u32>(store, name, n_cells, n_features, tiling).unwrap();
         let floats = CsrMatrix {
             n_cells,
-            n_genes,
+            n_features,
             indptr: matrix.indptr,
             indices: matrix.indices,
             data: matrix.data.iter().map(|value| *value as f32).collect(),
         };
         (ValueDtype::U32, to_rows(floats))
     } else {
-        let matrix = read_layer::<f32>(store, name, n_cells, n_genes, tiling).unwrap();
+        let matrix = read_layer::<f32>(store, name, n_cells, n_features, tiling).unwrap();
         (ValueDtype::F32, to_rows(matrix))
     }
 }
@@ -188,7 +188,7 @@ fn outer_join_remaps_genes_and_layers() {
     concat(&[a, b], &target, &options(Join::Outer)).unwrap();
 
     let genes = read_table(&target, TableAxis::Genes).unwrap();
-    assert_eq!(strings(&genes, "gene_id"), ["g1", "g2", "g3", "g4"]);
+    assert_eq!(strings(&genes, "feature_id"), ["g1", "g2", "g3", "g4"]);
     let cells = read_table(&target, TableAxis::Cells).unwrap();
     assert_eq!(
         strings(&cells, "cell_id"),
@@ -231,7 +231,7 @@ fn inner_join_keeps_first_order_and_common_layers() {
     concat(&[b, a], &target, &options).unwrap();
 
     let genes = read_table(&target, TableAxis::Genes).unwrap();
-    assert_eq!(strings(&genes, "gene_id"), ["g2"]);
+    assert_eq!(strings(&genes, "feature_id"), ["g2"]);
     let schema = read_atlas_schema(&target).unwrap();
     let layers: Vec<&str> = schema
         .layers

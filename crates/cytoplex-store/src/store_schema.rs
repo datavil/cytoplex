@@ -17,6 +17,7 @@ use zarrs::filesystem::FilesystemStore;
 
 use crate::layer_open::ValueDtype;
 use crate::modalities::modality_path;
+use crate::old_names::StoreNames;
 use crate::store_version::check_format_version;
 use crate::table_axis::TableAxis;
 use crate::tiling::TileGrid;
@@ -33,7 +34,7 @@ pub(crate) struct SchemaLayer {
 /// What [`read_schema`] reads from `schema.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StoreSchema {
-    /// The tile grid: `n_cells`, `n_genes` and `tiling`.
+    /// The tile grid: `n_cells`, `n_features` and `tiling`.
     pub grid: TileGrid,
     /// The layers, in `schema.json` order (sorted by name, §8).
     pub layers: Vec<SchemaLayer>,
@@ -45,7 +46,8 @@ pub(crate) struct StoreSchema {
 
 /// Read `schema.json` of the local store at `store`.
 ///
-/// The result equals the schema the store's writer wrote, and serializing it with
+/// A store of format 0.1 or 0.2 is given today's names (format.md §11.2). Otherwise the
+/// result equals the schema the store's writer wrote, and serializing it with
 /// `serde_json::to_vec_pretty` gives the file's bytes back (without the final newline).
 ///
 /// # Errors
@@ -65,7 +67,13 @@ pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
             path: store_text.clone(),
             detail: error.to_string(),
         })?;
-    let schema: AtlasSchema = serde_json::from_slice(&bytes).map_err(|error| {
+    let names = StoreNames::of_store(store);
+    let parsed = match names {
+        StoreNames::Features => serde_json::from_slice(&bytes),
+        StoreNames::Genes => serde_json::from_slice(&bytes)
+            .and_then(|schema| serde_json::from_value(names.current_schema(schema))),
+    };
+    let schema: AtlasSchema = parsed.map_err(|error| {
         let problem = if error.is_syntax() || error.is_eof() {
             format!("it is not valid JSON ({error})")
         } else {
@@ -83,14 +91,14 @@ pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
             "its cell column '{name}' has from_cells, which only gene columns can have"
         )));
     }
-    TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling)?;
+    TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
     Ok(schema)
 }
 
 /// What makes the modality list of `schema` one no store has (format.md §2.2). The names
 /// become paths, so they are checked before any is opened.
 fn modalities_problem(schema: &AtlasSchema) -> Option<String> {
-    if schema.n_genes != 0 || !schema.layers.is_empty() {
+    if schema.n_features != 0 || !schema.layers.is_empty() {
         return Some("it lists modalities, so it cannot have genes or layers itself".to_owned());
     }
     for (position, entry) in schema.modalities.iter().enumerate() {
@@ -148,7 +156,7 @@ pub fn open_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
 pub(crate) fn read_schema(store: &Path) -> Result<StoreSchema, CytoplexError> {
     let schema = read_atlas_schema(store)?;
     check_one_modality(store, &schema)?;
-    let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling)?;
+    let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
     let layers = schema
         .layers
         .into_iter()
@@ -195,11 +203,11 @@ mod tests {
         (dir, result)
     }
 
-    const VALID: &str = r#"{"n_cells": 3, "n_genes": 2,
-        "tiling": {"cell_block_size": 4, "gene_block_size": 2},
+    const VALID: &str = r#"{"n_cells": 3, "n_features": 2,
+        "tiling": {"cell_block_size": 4, "feature_block_size": 2},
         "cells": {"columns": [{"name": "cell_id", "dtype": "String"},
             {"name": "stage", "dtype": "Enum", "n_categories": 2, "ordered": true}]},
-        "genes": {"columns": [{"name": "gene_id", "dtype": "String"},
+        "features": {"columns": [{"name": "feature_id", "dtype": "String"},
             {"name": "symbol", "dtype": "Enum", "n_categories": 2, "ordered": false}]},
         "layers": [{"name": "counts", "dtype": "uint32", "nnz": 4}],
         "embeddings": [], "graphs": []}"#;
@@ -209,7 +217,7 @@ mod tests {
         let (_dir, schema) = write_schema(VALID);
         let schema = schema.unwrap();
         assert_eq!(schema.grid.n_cells(), 3);
-        assert_eq!(schema.grid.n_genes(), 2);
+        assert_eq!(schema.grid.n_features(), 2);
         assert_eq!(
             schema.layers,
             vec![SchemaLayer {
@@ -226,8 +234,8 @@ mod tests {
         for (text, needle) in [
             ("not json", "not valid JSON"),
             (
-                &VALID.replace("\"n_genes\": 2,", ""),
-                "missing field `n_genes`",
+                &VALID.replace("\"n_features\": 2,", ""),
+                "missing field `n_features`",
             ),
             (
                 &VALID.replace("\"uint32\"", "\"int64\""),
@@ -246,7 +254,7 @@ mod tests {
                 "missing field `cell_block_size`",
             ),
             (
-                &VALID.replace("\"n_genes\": 2,", "\"n_genes\": 2, \"extra\": 0,"),
+                &VALID.replace("\"n_features\": 2,", "\"n_features\": 2, \"extra\": 0,"),
                 "unknown field `extra`",
             ),
             (

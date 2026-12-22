@@ -281,10 +281,10 @@ mod tests {
 
     #[test]
     fn writes_enum_keys_only_for_enums() {
-        let plain = ColumnSchema::new("n_genes", ColumnDtype::UInt32);
+        let plain = ColumnSchema::new("n_features", ColumnDtype::UInt32);
         assert_eq!(
             serde_json::to_string(&plain).unwrap(),
-            r#"{"name":"n_genes","dtype":"UInt32"}"#
+            r#"{"name":"n_features","dtype":"UInt32"}"#
         );
         let mut categorical = ColumnSchema::new(
             "louvain",

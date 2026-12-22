@@ -87,7 +87,7 @@ pub(crate) struct Import<'a> {
     pub kind: &'static str,
     /// Cell table, `cell_id` first, one row per matrix row.
     pub cells: DataFrame,
-    /// Gene table, `gene_id` first, one row per matrix column.
+    /// Gene table, `feature_id` first, one row per matrix column.
     pub genes: DataFrame,
     /// Enum columns whose categories are ordered.
     pub ordered: Vec<(TableAxis, String)>,

@@ -229,34 +229,58 @@ def test_a_format_0_1_store_gives_what_its_source_gives_today(tmp_path: Path) ->
 FORMAT_0_2 = ROOT / "tests" / "fixtures" / "stores" / "format_0_2" / "store.cpx"
 
 
-def test_a_format_0_2_store_gives_what_its_plan_gives_today(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_format_0_2_store_gives_what_its_steps_give_today(tmp_path: Path) -> None:
     """A store of the last 0.2 writer (cytoplex 0.3.0) still reads, every kind of member.
 
-    A pipeline over the 0.1 fixture wrote it, one of its layers copied from there. Its
-    recorded plan, run today, gives a 0.3 store with the same values; only the gene columns
-    computed from the cells are marked there.
+    A pipeline over the 0.1 fixture wrote it, one of its layers copied from there. The
+    same steps, run today, give a 0.3 store with the same values; only the gene columns
+    computed from the cells are marked there. Its recorded plan is plan JSON version 1,
+    which is refused (issue 74) without keeping the store from opening.
     """
-    monkeypatch.chdir(ROOT)  # the recorded plan scans the 0.1 fixture by relative path
     before = {p: p.read_bytes() for p in FORMAT_0_2.rglob("*") if p.is_file()}
     new = tmp_path / "new.cpx"
     old_atlas = cp.scan(FORMAT_0_2)
-    old_atlas.provenance().sink_zarr(new)
+    with pytest.raises(cp.LineageError, match=r"CP-E304.*version 1") as refused:
+        old_atlas.provenance()
+    assert "reads only version 2" in str(refused.value)
+    means = cp.qc.gene_mean_counts
+    (
+        cp.scan(FORMAT_0_2.parents[1] / "format_0_1" / "store.cpx")
+        .with_default_layer("counts")
+        .with_cells(total=cp.qc.total_counts())
+        .with_genes(n_detected=cp.qc.cells_detected())
+        .normalize_total(1e4, into="normalized")
+        .log1p(layer="normalized", into="log1p")
+        .with_genes(two_layers=means(layer="counts") + means(layer="log1p"))
+        .highly_variable_genes(layer="log1p", n_top_genes=10)
+        .pca(
+            layer="log1p",
+            into="X_pca",
+            n_components=5,
+            seed=0,
+            genes=cp.gene_column("highly_variable"),
+        )
+        .neighbors("X_pca", n_neighbors=5, search="exact", seed=1)
+        .leiden(graph="connectivities", seed=2, into="leiden")
+        .sink_zarr(new)
+    )
     new_atlas = cp.scan(new)
 
     def root(store: Path) -> str:
         metadata = json.loads((store / "zarr.json").read_text(encoding="utf-8"))
         return str(metadata["attributes"]["cytoplex"]["format_version"])
 
-    def marks(store: Path) -> list[str]:
+    def marks(store: Path, axis: str) -> list[str]:
         schema = json.loads((store / "schema.json").read_text(encoding="utf-8"))
-        columns = schema["genes"]["columns"]
+        columns = schema[axis]["columns"]
         return [column["name"] for column in columns if "from_cells" in column]
 
     assert (root(FORMAT_0_2), root(new)) == ("0.2", "0.3")
     hvg = ["highly_variable", "means", "dispersions", "dispersions_norm"]
-    assert (marks(FORMAT_0_2), marks(new)) == ([], ["two_layers", *hvg])
+    assert (marks(FORMAT_0_2, "genes"), marks(new, "features")) == (
+        [],
+        ["two_layers", *hvg],
+    )
     assert_frame_equal(old_atlas.cells.to_polars(), new_atlas.cells.to_polars())
     assert_frame_equal(old_atlas.genes.to_polars(), new_atlas.genes.to_polars())
     for layer in ("counts", "umi", "normalized", "log1p"):
@@ -271,9 +295,9 @@ def test_a_format_0_2_store_gives_what_its_plan_gives_today(
         assert abs(old_graph - new_atlas.graph(name).to_scipy()).max() < 1e-3
     # Nothing marks the unmarked columns of an old store; those with lineage are left out.
     kept = old_atlas.aggregate("group", layer="counts").genes.names()
-    assert kept == ["gene_id", "symbol", "two_layers", *hvg]
+    assert kept == ["feature_id", "symbol", "two_layers", *hvg]
     kept = new_atlas.aggregate("group", layer="counts").genes.names()
-    assert kept == ["gene_id", "symbol"]
+    assert kept == ["feature_id", "symbol"]
     assert before == {p: p.read_bytes() for p in FORMAT_0_2.rglob("*") if p.is_file()}
 
 

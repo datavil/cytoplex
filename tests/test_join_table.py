@@ -76,7 +76,7 @@ def test_a_join_is_polars_left_join(store: Path) -> None:
 
 def test_genes_join_by_id(store: Path) -> None:
     atlas = scan(store)
-    genes = atlas.genes.to_polars()["gene_id"].to_list()
+    genes = atlas.genes.to_polars()["feature_id"].to_list()
     frame = pl.DataFrame(
         {"gene": [genes[2], genes[0], "none"], "weight": [2.5, 0.5, 9.0]}
     )
@@ -84,7 +84,7 @@ def test_genes_join_by_id(store: Path) -> None:
     weights = joined.genes.to_polars()["weight"].to_list()
     assert weights == [0.5, None, 2.5] + [None] * (len(genes) - 3)
     kept = joined.filter(gene_column("weight") > 1).genes.to_polars()
-    assert kept["gene_id"].to_list() == [genes[2]]
+    assert kept["feature_id"].to_list() == [genes[2]]
     # Every gene of the frame was removed before the join: nulls, not an error.
     others = atlas.select_genes([genes[3], genes[1]]).join_genes(frame, on="gene")
     assert others.genes.to_polars()["weight"].to_list() == [None, None]

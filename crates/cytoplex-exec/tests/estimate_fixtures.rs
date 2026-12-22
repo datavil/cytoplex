@@ -137,12 +137,12 @@ fn estimated_peak_memory_is_within_25_percent_of_measured() {
             Tiling::default(),
             Tiling {
                 cell_block_size: 1024,
-                gene_block_size: 4096,
+                feature_block_size: 4096,
             },
         ] {
             let store = work.path().join(format!(
                 "{name}-{}x{}",
-                tiling.cell_block_size, tiling.gene_block_size
+                tiling.cell_block_size, tiling.feature_block_size
             ));
             let options = ConvertOptions {
                 tiling,
@@ -161,7 +161,7 @@ fn estimated_peak_memory_is_within_25_percent_of_measured() {
             }
             let schema = open_atlas_schema(&store).unwrap();
             let gene_ids =
-                GeneIds::new(read_ids(&store, TableAxis::Genes, schema.n_genes).unwrap());
+                GeneIds::new(read_ids(&store, TableAxis::Genes, schema.n_features).unwrap());
             let layer = schema.layers[0].name.clone();
             let scan = Plan::scan(store.display().to_string(), schema, gene_ids);
             let mapped = scan
@@ -173,13 +173,13 @@ fn estimated_peak_memory_is_within_25_percent_of_measured() {
             // the gene table, then the maps (4.6 Open (1): new rows measured).
             let filtered = scan
                 .with_cells([(
-                    "n_genes".to_owned(),
+                    "n_features".to_owned(),
                     CellExpr::qc(Some(layer.clone()), QcMetric::GenesDetected).unwrap(),
                 )])
                 .unwrap()
                 .filter_cells(
                     &Expr::binary(
-                        CellExpr::column("n_genes"),
+                        CellExpr::column("n_features"),
                         BinaryOp::GtEq,
                         Literal::Int(30),
                     )
@@ -231,7 +231,7 @@ fn estimated_peak_memory_is_within_25_percent_of_measured() {
                 report.push(format!(
                     "{name} {kind} C={} G={} in_flight={blocks_in_flight} block_cells={}: estimated {estimated} B, measured {measured} B ({:+.1}%)",
                     tiling.cell_block_size,
-                    tiling.gene_block_size,
+                    tiling.feature_block_size,
                     match (block_cells, shared) {
                         (Some(cells), _) => cells.to_string(),
                         (None, Some(_)) => "C/2 cut".to_owned(),

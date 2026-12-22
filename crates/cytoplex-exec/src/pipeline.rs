@@ -407,7 +407,7 @@ impl Pipeline {
         if let Some(sink) = &mut sink {
             sink.set_members(&members);
         }
-        let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling)?;
+        let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
         // A scan streams in blocks of at most C cells (physical_plan.rs).
         let store_cells = NonZeroU64::new(grid.cell_block_size()).unwrap_or(NonZeroU64::MIN);
         let block_cells = block_cells.map_or(store_cells, |cells| cells.min(store_cells));
@@ -633,7 +633,7 @@ impl Pipeline {
             &self.store,
             &self.source,
             self.grid.n_cells(),
-            self.grid.n_genes(),
+            self.grid.n_features(),
         );
         // Every `join_cells` finds its cells first: a frame whose IDs match none is refused
         // before any pass over the matrix (issue #21).
@@ -743,7 +743,7 @@ impl Pipeline {
                                 ))
                             })
                             .collect::<Result<Vec<_>, CytoplexError>>()?;
-                        let n_genes = tables.genes()?.len();
+                        let n_features = tables.genes()?.len();
                         let found = collect_inputs(
                             &source(
                                 Arc::clone(&readers),
@@ -754,7 +754,7 @@ impl Pipeline {
                             &thread_pool,
                             &wanted,
                             &qc_layers,
-                            n_genes,
+                            n_features,
                         )?;
                         counts.extend(qc_layers.into_iter().zip(found.counts));
                         for (profile, found) in profiles.into_iter().zip(found.profiles) {
@@ -969,7 +969,7 @@ impl Pipeline {
                 }
                 Stage::CrossCell(cross_cell) => cross_cell,
             };
-            let n_genes = usize::try_from(tables.n_genes()).unwrap_or(usize::MAX);
+            let n_features = usize::try_from(tables.n_features()).unwrap_or(usize::MAX);
             let cells = match cross_cell.batch_key() {
                 Some(batch_key) => Some(tables.cells(&["cell_id", batch_key])?),
                 None => None,
@@ -980,12 +980,12 @@ impl Pipeline {
                 Some(genes) => Some(GeneSet::evaluate(
                     tables.genes()?.table(),
                     genes,
-                    &format!("{}/genes.parquet", self.store),
+                    &format!("{}/features.parquet", self.store),
                 )?),
                 None => None,
             };
             let mut accumulator = cross_cell.accumulator(
-                n_genes,
+                n_features,
                 cells,
                 &self.store,
                 gene_set.as_ref().map(GeneSet::mask),
@@ -1562,29 +1562,29 @@ struct RunTables {
     store: String,
     source: AtlasSource,
     n_cells: u64,
-    n_genes: u64,
+    n_features: u64,
     /// The cell columns read so far; steps lowered earlier keep the frame they got.
     cells: Option<Arc<DataFrame>>,
     genes: Option<Genes>,
 }
 
 impl RunTables {
-    fn new(store: &str, source: &AtlasSource, n_cells: u64, n_genes: u64) -> Self {
+    fn new(store: &str, source: &AtlasSource, n_cells: u64, n_features: u64) -> Self {
         Self {
             store: store.to_owned(),
             source: source.clone(),
             n_cells,
-            n_genes,
+            n_features,
             cells: None,
             genes: None,
         }
     }
 
     /// The number of genes present.
-    fn n_genes(&self) -> u64 {
+    fn n_features(&self) -> u64 {
         self.genes
             .as_ref()
-            .map_or(self.n_genes, |genes| genes.len() as u64)
+            .map_or(self.n_features, |genes| genes.len() as u64)
     }
 
     /// The cell table with at least its columns `names`, reading those not read yet
@@ -1638,7 +1638,7 @@ impl RunTables {
     fn gene_positions(&self) -> Vec<u64> {
         match &self.genes {
             Some(genes) => genes.positions().to_vec(),
-            None => (0..self.n_genes).collect(),
+            None => (0..self.n_features).collect(),
         }
     }
 
@@ -1795,13 +1795,13 @@ impl RunTables {
             .map(|leaf| match leaf {
                 Source::Expression {
                     layer: Some(layer),
-                    gene_id,
+                    feature_id,
                 } => {
-                    let position = self.genes()?.position(gene_id).ok_or_else(|| {
+                    let position = self.genes()?.position(feature_id).ok_or_else(|| {
                         CytoplexError::UnknownName {
                             kind: "gene".to_owned(),
-                            name: gene_id.clone(),
-                            expression: format!("expression({gene_id:?}, layer={layer:?})"),
+                            name: feature_id.clone(),
+                            expression: format!("expression({feature_id:?}, layer={layer:?})"),
                             problem: "an earlier step (a gene filter or selection) removed it"
                                 .to_owned(),
                             suggestions: Box::default(),
@@ -1821,7 +1821,7 @@ impl RunTables {
                         Some(genes) => Some(GeneSet::evaluate(
                             self.genes()?.table(),
                             genes,
-                            &format!("{store}/genes.parquet"),
+                            &format!("{store}/features.parquet"),
                         )?),
                         None => None,
                     };

@@ -237,7 +237,7 @@ class AxisError(CytoplexError, TypeError):
 
     Examples
     --------
-    >>> error = AxisError("CP-E202", operation="&", cell_expression="cell_column('n_genes') > 200", gene_expression="gene_column('highly_variable')")
+    >>> error = AxisError("CP-E202", operation="&", cell_expression="cell_column('n_features') > 200", gene_expression="gene_column('highly_variable')")
     >>> error.code
     'CP-E202'
     >>> isinstance(error, TypeError)
@@ -275,7 +275,7 @@ class StaleColumnError(CytoplexError, ValueError):
 
     Examples
     --------
-    >>> error = StaleColumnError("CP-E301", column="n_genes", changed_by="filter_genes")
+    >>> error = StaleColumnError("CP-E301", column="n_features", changed_by="filter_genes")
     >>> error.code
     'CP-E301'
     >>> isinstance(error, ValueError)
@@ -296,7 +296,7 @@ class LineageError(CytoplexError, ValueError):
 
     Examples
     --------
-    >>> error = LineageError("CP-E302", expression="cell_column('n_genes').recompute()", kind="cell column", column="n_genes")
+    >>> error = LineageError("CP-E302", expression="cell_column('n_features').recompute()", kind="cell column", column="n_features")
     >>> error.code
     'CP-E302'
     >>> isinstance(error, ValueError)
@@ -496,7 +496,7 @@ class ExpressionError(CytoplexError, TypeError):
 
     Examples
     --------
-    >>> error = ExpressionError("CP-E205", operation="str.starts_with", accepted="a string expression", got="a numeric expression", operand="cell_column('n_genes') + 1")
+    >>> error = ExpressionError("CP-E205", operation="str.starts_with", accepted="a string expression", got="a numeric expression", operand="cell_column('n_features') + 1")
     >>> error.code
     'CP-E205'
     >>> isinstance(error, TypeError)
@@ -648,7 +648,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E106": _Entry(
         class_name="StoreInputError",
         message="invalid sparse matrix for layer '{layer}': {problem}",
-        hint="pass CSR with indptr of length n_cells + 1 starting at 0 and non-decreasing, and sorted, unique gene indices below n_genes in each row (format.md section 4.3)",
+        hint="pass CSR with indptr of length n_cells + 1 starting at 0 and non-decreasing, and sorted, unique gene indices below n_features in each row (format.md section 4.3)",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e106",
         fields=(
             _Field("layer", "str"),
@@ -768,7 +768,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E117": _Entry(
         class_name="StoreInputError",
         message="invalid CellBlock ({context}): {problem}",
-        hint="build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique gene positions below n_genes in each row; a store writer also needs one block per layer, in layer order, over all genes of the store, with the layer's dtype and the same rows in every layer",
+        hint="build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique gene positions below n_features in each row; a store writer also needs one block per layer, in layer order, over all genes of the store, with the layer's dtype and the same rows in every layer",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e117",
         fields=(
             _Field("context", "str"),

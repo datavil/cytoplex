@@ -52,7 +52,7 @@ enum Origin {
 
 impl Scan {
     /// A scan of the store at `source` whose `schema.json` is `schema` and whose
-    /// `genes.parquet` holds `gene_ids`.
+    /// `features.parquet` holds `gene_ids`.
     pub fn new(source: impl Into<String>, schema: AtlasSchema, gene_ids: GeneIds) -> Self {
         Self {
             source: Arc::from(source.into()),
@@ -223,7 +223,7 @@ impl LogicalNode for Scan {
         write!(
             formatter,
             "({} cells x {} genes)",
-            self.schema.n_cells, self.schema.n_genes
+            self.schema.n_cells, self.schema.n_features
         )
     }
 }

@@ -130,7 +130,7 @@ fn bad_frames_are_refused_when_the_plan_is_built() {
     assert!(join(cells, &[], vec![empty]).contains("no row"));
     for (axis, name) in [
         (cells, "cell_id"),
-        (Axis::Genes, "gene_id"),
+        (Axis::Genes, "feature_id"),
         (Axis::Genes, "symbol"),
     ] {
         let reserved = JoinedColumn {

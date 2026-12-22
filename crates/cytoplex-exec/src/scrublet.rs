@@ -186,7 +186,7 @@ struct Csr {
     indptr: Vec<u64>,
     indices: Vec<u32>,
     values: Vec<f32>,
-    n_genes: usize,
+    n_features: usize,
 }
 
 impl Csr {
@@ -199,7 +199,7 @@ impl Csr {
             indptr: block.indptr().to_vec(),
             indices: block.indices().to_vec(),
             values,
-            n_genes: usize::try_from(block.n_genes()).unwrap_or(usize::MAX),
+            n_features: usize::try_from(block.n_features()).unwrap_or(usize::MAX),
         }
     }
 
@@ -216,7 +216,7 @@ impl Csr {
     fn rows(&self, rows: &[usize]) -> Self {
         let mut out = Self {
             indptr: vec![0],
-            n_genes: self.n_genes,
+            n_features: self.n_features,
             ..Self::default()
         };
         for &row in rows {
@@ -235,11 +235,11 @@ impl Csr {
     }
 
     /// The rows `rows` restricted to the genes `remap` maps (old gene -> new gene),
-    /// over `n_genes` new genes.
-    fn select(&self, rows: &[usize], remap: &[Option<u32>], n_genes: usize) -> Self {
+    /// over `n_features` new genes.
+    fn select(&self, rows: &[usize], remap: &[Option<u32>], n_features: usize) -> Self {
         let mut out = Self {
             indptr: vec![0],
-            n_genes,
+            n_features,
             ..Self::default()
         };
         for &row in rows {
@@ -286,7 +286,7 @@ impl Csr {
 
     /// Per column, the rows with a positive value.
     fn positives_per_gene(&self) -> Vec<u64> {
-        let mut counts = vec![0; self.n_genes];
+        let mut counts = vec![0; self.n_features];
         for (&gene, &value) in self.indices.iter().zip(&self.values) {
             if value > 0.0 {
                 counts[gene as usize] += 1;
@@ -321,7 +321,7 @@ fn score_batch(
         .iter()
         .map(|&count| count >= MIN_CELLS_PER_GENE)
         .collect();
-    let mut remap = vec![None; batch.n_genes];
+    let mut remap = vec![None; batch.n_features];
     let mut kept_genes = Vec::new();
     for (gene, _) in gene_kept.iter().enumerate().filter(|(_, kept)| **kept) {
         remap[gene] = Some(kept_genes.len() as u32);
@@ -382,7 +382,7 @@ fn score_batch(
     };
     let mut simulated = Csr {
         indptr: vec![0],
-        n_genes: n_hvg,
+        n_features: n_hvg,
         ..Csr::default()
     };
     for [first, second] in &parents {
@@ -468,7 +468,7 @@ fn score_batch(
 /// `log1p` values `logged` over `n_cells` cells: task 6.3's moments of `expm1` in
 /// `float32` and its flags.
 fn seurat_genes(logged: &Csr, n_cells: usize) -> Result<Vec<bool>, CytoplexError> {
-    let mut moments = GeneMoments::new(logged.n_genes, false);
+    let mut moments = GeneMoments::new(logged.n_features, false);
     moments.n_cells = n_cells as u64;
     for (&gene, &value) in logged.indices.iter().zip(&logged.values) {
         let gene = gene as usize;
@@ -619,8 +619,8 @@ fn check_count(n_obs: usize, n_sim: usize) -> Result<(), CytoplexError> {
 /// squares in row order, `var = (squares / n - mean^2) * (n / (n - 1))`.
 fn zscore_statistics(matrix: &Csr) -> (Vec<f64>, Vec<f64>) {
     let n_rows = matrix.n_rows();
-    let mut sums = vec![0.0_f64; matrix.n_genes];
-    let mut squares = vec![0.0_f64; matrix.n_genes];
+    let mut sums = vec![0.0_f64; matrix.n_features];
+    let mut squares = vec![0.0_f64; matrix.n_features];
     for (&gene, &value) in matrix.indices.iter().zip(&matrix.values) {
         let value = f64::from(value);
         sums[gene as usize] += value;
@@ -644,7 +644,7 @@ fn zscore_statistics(matrix: &Csr) -> (Vec<f64>, Vec<f64>) {
 
 /// The rows as a dense row-major `f64` matrix of z-scores `(x - mean) * inverse_std`.
 fn dense_zscore(matrix: &Csr, means: &[f64], inverse_stds: &[f64]) -> Mat<f64> {
-    let mut dense = Mat::from_fn(matrix.n_rows(), matrix.n_genes, |_, gene| {
+    let mut dense = Mat::from_fn(matrix.n_rows(), matrix.n_features, |_, gene| {
         (0.0 - means[gene]) * inverse_stds[gene]
     });
     for row in 0..matrix.n_rows() {
@@ -665,7 +665,7 @@ fn embed(
     simulated: &Mat<f64>,
     n_components: usize,
 ) -> Result<Vec<f64>, CytoplexError> {
-    let (n_obs, n_genes) = (observed.nrows(), observed.ncols());
+    let (n_obs, n_features) = (observed.nrows(), observed.ncols());
     if let Some(value) = observed
         .col_iter()
         .chain(simulated.col_iter())
@@ -680,7 +680,7 @@ fn embed(
             "finite counts",
         ));
     }
-    let mut means = vec![0.0; n_genes];
+    let mut means = vec![0.0; n_features];
     for row in 0..n_obs {
         for (gene, mean) in means.iter_mut().enumerate() {
             *mean += observed[(row, gene)];
@@ -689,7 +689,7 @@ fn embed(
     for mean in &mut means {
         *mean /= n_obs as f64;
     }
-    let centred = Mat::from_fn(n_obs, n_genes, |row, gene| {
+    let centred = Mat::from_fn(n_obs, n_features, |row, gene| {
         observed[(row, gene)] - means[gene]
     });
     let gram = centred.transpose() * &centred;
@@ -703,27 +703,27 @@ fn embed(
     })?;
     // faer sorts eigenvalues increasing: the largest are last.
     let vectors = eigen.U();
-    let mut axes = Mat::from_fn(n_genes, n_components, |gene, component| {
-        vectors[(gene, n_genes - 1 - component)]
+    let mut axes = Mat::from_fn(n_features, n_components, |gene, component| {
+        vectors[(gene, n_features - 1 - component)]
     });
     for component in 0..n_components {
         // svd_flip(u_based_decision=False): the largest absolute loading positive (the
         // first on ties).
         let mut largest = 0;
-        for gene in 1..n_genes {
+        for gene in 1..n_features {
             if axes[(gene, component)].abs() > axes[(largest, component)].abs() {
                 largest = gene;
             }
         }
         if axes[(largest, component)] < 0.0 {
-            for gene in 0..n_genes {
+            for gene in 0..n_features {
                 axes[(gene, component)] = -axes[(gene, component)];
             }
         }
     }
     let offsets: Vec<f64> = (0..n_components)
         .map(|component| {
-            (0..n_genes)
+            (0..n_features)
                 .map(|gene| means[gene] * axes[(gene, component)])
                 .sum()
         })

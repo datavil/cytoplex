@@ -62,7 +62,7 @@ COUNT_MATRICES: tuple[MatrixName, ...] = MATRIX_NAMES[:-1]
 def _counts(
     seed: int,
     n_cells: int,
-    n_genes: int,
+    n_features: int,
     mean: float,
     *,
     batch_sizes: tuple[float, ...] = (0.6, 0.4),
@@ -75,11 +75,11 @@ def _counts(
     group = rng.choice(5, n_cells, p=[0.4, 0.28, 0.2, 0.1, 0.02])
     group[:3] = 4  # the smallest group always has cells
     batch = rng.choice(len(batch_sizes), n_cells, p=batch_sizes)
-    level = rng.gamma(0.6, mean / 0.6, n_genes) + mean / 50
-    marker = np.ones((5, n_genes))
+    level = rng.gamma(0.6, mean / 0.6, n_features) + mean / 50
+    marker = np.ones((5, n_features))
     for row in marker:
-        row[rng.choice(n_genes, max(n_genes // 12, 2), replace=False)] = 6.0
-    shift = 2.0 ** (batch_effect * rng.standard_normal((len(batch_sizes), n_genes)))
+        row[rng.choice(n_features, max(n_features // 12, 2), replace=False)] = 6.0
+    shift = 2.0 ** (batch_effect * rng.standard_normal((len(batch_sizes), n_features)))
     size = rng.lognormal(0.0, 0.45, n_cells)
     rate = level * marker[group] * shift[batch] * size[:, None]
     counts = rng.poisson(rate * rng.gamma(4.0, 0.25, rate.shape))

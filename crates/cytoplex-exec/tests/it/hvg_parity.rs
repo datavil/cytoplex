@@ -153,7 +153,7 @@ fn untie_ranks(cytoplex: &[f64], scanpy: &[f64], variances_norm: &[f64]) -> Vec<
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -288,7 +288,7 @@ fn highly_variable_genes_match_scanpy_on_fixtures() {
         let options = ConvertOptions {
             tiling: Tiling {
                 cell_block_size: 256,
-                gene_block_size: 4096,
+                feature_block_size: 4096,
             },
             ..ConvertOptions::default()
         };
@@ -322,7 +322,7 @@ fn highly_variable_genes_match_scanpy_on_fixtures() {
                     .map(|column| column.name)
                     .collect();
                 let genes = run(&plan, &columns, 1, None);
-                let ids = genes.column("gene_id").unwrap().str().unwrap().clone();
+                let ids = genes.column("feature_id").unwrap().str().unwrap().clone();
                 assert!(
                     ids.iter()
                         .map(Option::unwrap)

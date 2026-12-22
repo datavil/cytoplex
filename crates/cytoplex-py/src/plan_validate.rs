@@ -36,10 +36,10 @@ use pyo3_stub_gen::derive::*;
 ///
 /// Examples
 /// --------
-/// >>> diagnostics = validate_plan('{"format": "cytoplex-plan", "version": 1, "nodes": []}')
+/// >>> diagnostics = validate_plan('{"format": "cytoplex-plan", "version": 2, "nodes": []}')
 /// >>> [(diagnostic["code"], diagnostic["path"]) for diagnostic in diagnostics]
 /// [('CP-E217', '/nodes')]
-/// >>> validate_plan('{"format": "cytoplex-plan", "version": 2, "nodes": []}')[0]["code"]
+/// >>> validate_plan('{"format": "cytoplex-plan", "version": 1, "nodes": []}')[0]["code"]
 /// 'CP-E218'
 /// >>> validate_plan("not json")[0]["message"]
 /// 'the plan JSON is invalid at line 1 column 2: expected ident'

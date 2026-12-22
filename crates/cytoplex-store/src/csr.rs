@@ -7,12 +7,12 @@
 
 use cytoplex_error::CytoplexError;
 
-/// A sparse `n_cells x n_genes` matrix in CSR form, with global gene indices.
+/// A sparse `n_cells x n_features` matrix in CSR form, with global gene indices.
 ///
 /// Row `i` holds entries `indptr[i]..indptr[i + 1]` of `indices` and `data`. A valid
 /// matrix has `indptr.len() == n_cells + 1`, `indptr[0] == 0`, a non-decreasing
 /// `indptr` ending at `indices.len() == data.len()`, and in each row strictly
-/// increasing gene indices below `n_genes`.
+/// increasing gene indices below `n_features`.
 ///
 /// Matrices returned by [`crate::read_layer`] are always valid and canonical: no
 /// stored zeros (format.md §4.6). A matrix given to [`crate::write_layer`] may hold
@@ -22,7 +22,7 @@ pub struct CsrMatrix<T> {
     /// Number of rows (cells).
     pub n_cells: u64,
     /// Number of columns (genes).
-    pub n_genes: u64,
+    pub n_features: u64,
     /// Row pointers, length `n_cells + 1`.
     pub indptr: Vec<u64>,
     /// Gene index of each entry.
@@ -85,10 +85,10 @@ impl<T> CsrMatrix<T> {
             let row_indices = &self.indices[start as usize..end as usize];
             let mut previous: Option<u32> = None;
             for &gene in row_indices {
-                if u64::from(gene) >= self.n_genes {
+                if u64::from(gene) >= self.n_features {
                     return Err(invalid(format!(
-                        "row {row}: gene index {gene} is not below n_genes = {}",
-                        self.n_genes
+                        "row {row}: gene index {gene} is not below n_features = {}",
+                        self.n_features
                     )));
                 }
                 if let Some(before) = previous
@@ -109,10 +109,10 @@ impl<T> CsrMatrix<T> {
 mod tests {
     use super::CsrMatrix;
 
-    fn matrix(n_cells: u64, n_genes: u64, indptr: &[u64], indices: &[u32]) -> CsrMatrix<u32> {
+    fn matrix(n_cells: u64, n_features: u64, indptr: &[u64], indices: &[u32]) -> CsrMatrix<u32> {
         CsrMatrix {
             n_cells,
-            n_genes,
+            n_features,
             indptr: indptr.to_vec(),
             indices: indices.to_vec(),
             data: vec![1; indices.len()],
@@ -142,7 +142,7 @@ mod tests {
         assert!(problem(&matrix(2, 3, &[0, 2, 1], &[0])).contains("decreases at row 1"));
         assert!(problem(&matrix(2, 3, &[0, 2, 1, 2], &[0, 1])).contains("n_cells + 1"));
         assert!(problem(&matrix(3, 3, &[0, 2, 1, 2], &[0, 1])).contains("decreases at row 1"));
-        assert!(problem(&matrix(1, 3, &[0, 1], &[3])).contains("not below n_genes = 3"));
+        assert!(problem(&matrix(1, 3, &[0, 1], &[3])).contains("not below n_features = 3"));
         assert!(problem(&matrix(1, 3, &[0, 2], &[2, 1])).contains("follows 2"));
         assert!(problem(&matrix(1, 3, &[0, 2], &[1, 1])).contains("follows 1"));
         let mut lengths = matrix(1, 3, &[0, 1], &[0]);

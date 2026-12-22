@@ -75,7 +75,7 @@ enum Candidate {
     /// A column of the cell table.
     Column { name: String, dtype: ExprDtype },
     /// A gene of a layer.
-    Gene { layer: String, gene_id: String },
+    Gene { layer: String, feature_id: String },
     /// A component of a cell embedding.
     Embedding { name: String, component: u64 },
 }
@@ -85,7 +85,7 @@ impl Candidate {
     fn full_name(&self) -> String {
         match self {
             Self::Column { name, .. } => format!("{META_PREFIX}:{name}"),
-            Self::Gene { layer, gene_id } => format!("{layer}:{gene_id}"),
+            Self::Gene { layer, feature_id } => format!("{layer}:{feature_id}"),
             Self::Embedding { name, component } => format!("{name}:{component}"),
         }
     }
@@ -103,10 +103,10 @@ impl Candidate {
     fn into_source(self) -> (Source, ExprDtype) {
         match self {
             Self::Column { name, dtype } => (Source::Column { name }, dtype),
-            Self::Gene { layer, gene_id } => (
+            Self::Gene { layer, feature_id } => (
                 Source::Expression {
                     layer: Some(layer),
-                    gene_id,
+                    feature_id,
                 },
                 ExprDtype::Numeric,
             ),
@@ -254,14 +254,14 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// `CP-E203` if `gene_id` was removed earlier in the plan.
-    fn check_not_removed(&self, gene_id: &str) -> Result<(), CytoplexError> {
+    /// `CP-E203` if `feature_id` was removed earlier in the plan.
+    fn check_not_removed(&self, feature_id: &str) -> Result<(), CytoplexError> {
         match self
             .removed_genes
-            .and_then(|removed| removed.removed_by(gene_id))
+            .and_then(|removed| removed.removed_by(feature_id))
         {
             Some(removed_by) => Err(CytoplexError::RemovedGene {
-                gene: gene_id.to_owned(),
+                gene: feature_id.to_owned(),
                 removed_by: removed_by.to_owned(),
             }),
             None => Ok(()),
@@ -354,7 +354,7 @@ impl<'a> Resolver<'a> {
         };
         let id_column = match A::AXIS {
             Axis::Cells => "cell_id",
-            Axis::Genes => "gene_id",
+            Axis::Genes => "feature_id",
         };
         match self.column(A::AXIS, name)?.dtype {
             ColumnDtype::Enum { ordered: false, .. } => Some("an unordered categorical column"),
@@ -412,9 +412,9 @@ impl<'a> Resolver<'a> {
         let kept: Vec<&str> = carriers
             .iter()
             .copied()
-            .filter(|gene_id| {
+            .filter(|feature_id| {
                 self.removed_genes
-                    .is_none_or(|removed| removed.removed_by(gene_id).is_none())
+                    .is_none_or(|removed| removed.removed_by(feature_id).is_none())
             })
             .collect();
         match (kept.as_slice(), carriers.first()) {
@@ -425,7 +425,7 @@ impl<'a> Resolver<'a> {
                 self.symbol_suggestions(symbol),
             )),
             ([], Some(removed)) => Ok((*removed).to_owned()),
-            ([gene_id], _) => Ok((*gene_id).to_owned()),
+            ([feature_id], _) => Ok((*feature_id).to_owned()),
             (gene_ids, _) => Err(CytoplexError::AmbiguousSymbol {
                 symbol: symbol.to_owned(),
                 gene_ids: gene_ids.iter().map(|&id| id.to_owned()).collect(),
@@ -531,33 +531,33 @@ impl<'a> Resolver<'a> {
                 }
                 (source.clone(), ExprDtype::of_column(column.dtype))
             }
-            Source::Expression { layer, gene_id } => {
-                if !self.gene_ids.contains(gene_id) {
+            Source::Expression { layer, feature_id } => {
+                if !self.gene_ids.contains(feature_id) {
                     return Err(unknown(
                         "gene".to_owned(),
-                        gene_id,
-                        "no gene of the store has this gene_id".to_owned(),
-                        self.gene_suggestions(gene_id),
+                        feature_id,
+                        "no gene of the store has this feature_id".to_owned(),
+                        self.gene_suggestions(feature_id),
                     ));
                 }
-                self.check_not_removed(gene_id)?;
+                self.check_not_removed(feature_id)?;
                 let layer = self.layer_or(layer.as_deref(), self.gene_layer(), &code())?;
                 (
                     Source::Expression {
                         layer: Some(layer),
-                        gene_id: gene_id.clone(),
+                        feature_id: feature_id.clone(),
                     },
                     ExprDtype::Numeric,
                 )
             }
             Source::GeneSymbol { layer, symbol } => {
-                let gene_id = self.gene_by_symbol(symbol, &unknown)?;
-                self.check_not_removed(&gene_id)?;
+                let feature_id = self.gene_by_symbol(symbol, &unknown)?;
+                self.check_not_removed(&feature_id)?;
                 let layer = self.layer_or(layer.as_deref(), self.gene_layer(), &code())?;
                 (
                     Source::Expression {
                         layer: Some(layer),
-                        gene_id,
+                        feature_id,
                     },
                     ExprDtype::Numeric,
                 )
@@ -718,25 +718,25 @@ impl<'a> Resolver<'a> {
             FeatureName::Short { name } => {
                 self.push_column(&mut candidates, name);
                 // A gene ID, else, when nothing else has the name, a gene symbol.
-                let gene_id = if self.gene_ids.contains(name) {
+                let feature_id = if self.gene_ids.contains(name) {
                     Some(name.clone())
                 } else if candidates.is_empty() {
                     self.gene_of_symbol(name)?
                 } else {
                     None
                 };
-                if let Some(gene_id) = gene_id {
+                if let Some(feature_id) = feature_id {
                     match self.gene_layer() {
                         Some(layer) => candidates.push(Candidate::Gene {
                             layer: layer.to_owned(),
-                            gene_id,
+                            feature_id,
                         }),
                         None => {
                             needs_default_layer = true;
                             candidates.extend(self.schema.layers.iter().map(|layer| {
                                 Candidate::Gene {
                                     layer: layer.name.clone(),
-                                    gene_id: gene_id.clone(),
+                                    feature_id: feature_id.clone(),
                                 }
                             }));
                         }
@@ -750,7 +750,7 @@ impl<'a> Resolver<'a> {
                 if self.has_layer(prefix) && self.gene_ids.contains(name) {
                     candidates.push(Candidate::Gene {
                         layer: prefix.clone(),
-                        gene_id: name.clone(),
+                        feature_id: name.clone(),
                     });
                 }
                 if let Some(embedding) = self.cell_embedding(prefix)
@@ -781,7 +781,7 @@ impl<'a> Resolver<'a> {
             1 => {
                 let candidate = candidates.remove(0);
                 match &candidate {
-                    Candidate::Gene { gene_id, .. } => self.check_not_removed(gene_id)?,
+                    Candidate::Gene { feature_id, .. } => self.check_not_removed(feature_id)?,
                     Candidate::Column { name, .. } => {
                         if let Some(column) = self.column(Axis::Cells, name) {
                             self.check_not_stale(Axis::Cells, column)?;
@@ -805,14 +805,14 @@ impl<'a> Resolver<'a> {
             return Ok(None);
         }
         let kept: Vec<&str> = (self.gene_ids.with_symbol(symbol).into_iter())
-            .filter(|gene_id| {
+            .filter(|feature_id| {
                 self.removed_genes
-                    .is_none_or(|removed| removed.removed_by(gene_id).is_none())
+                    .is_none_or(|removed| removed.removed_by(feature_id).is_none())
             })
             .collect();
         match kept.as_slice() {
             [] => Ok(None),
-            [gene_id] => Ok(Some((*gene_id).to_owned())),
+            [feature_id] => Ok(Some((*feature_id).to_owned())),
             gene_ids => Err(CytoplexError::AmbiguousSymbol {
                 symbol: symbol.to_owned(),
                 gene_ids: gene_ids.iter().map(|&id| id.to_owned()).collect(),
@@ -859,12 +859,12 @@ impl<'a> Resolver<'a> {
             .ordered()
             .iter()
             .enumerate()
-            .map(move |(index, gene_id)| {
+            .map(move |(index, feature_id)| {
                 let symbol = symbols.as_ref().and_then(|symbols| symbols[index]);
-                (gene_id.as_str(), symbol)
+                (feature_id.as_str(), symbol)
             })
-            .filter(move |(gene_id, _)| {
-                removed.is_none_or(|removed| removed.removed_by(gene_id).is_none())
+            .filter(move |(feature_id, _)| {
+                removed.is_none_or(|removed| removed.removed_by(feature_id).is_none())
             })
     }
 
@@ -882,15 +882,15 @@ impl<'a> Resolver<'a> {
     /// Close matches for an unknown gene ID (task 8.2): the IDs of the genes not
     /// removed upstream, then their symbols (`CD3E (gene symbol)`) where a symbol is
     /// not also an ID; up to three, best first.
-    pub fn gene_suggestions(&self, gene_id: &str) -> Vec<String> {
-        closest(gene_id, self.gene_candidates(""))
+    pub fn gene_suggestions(&self, feature_id: &str) -> Vec<String> {
+        closest(feature_id, self.gene_candidates(""))
     }
 
     /// The candidates of [`Self::gene_suggestions`], each label after `prefix`.
     fn gene_candidates(&self, prefix: &str) -> Vec<(&'a str, String)> {
         let ids = self
             .kept_genes()
-            .map(|(gene_id, _)| (gene_id, format!("{prefix}{gene_id}")));
+            .map(|(feature_id, _)| (feature_id, format!("{prefix}{feature_id}")));
         let symbols = self.kept_genes().filter_map(|(_, symbol)| {
             symbol
                 .filter(|symbol| !self.gene_ids.contains(symbol))
@@ -932,7 +932,7 @@ impl<'a> Resolver<'a> {
                 if self.has_layer(prefix) {
                     candidates.extend(
                         self.kept_genes()
-                            .map(|(gene_id, _)| (gene_id, format!("{prefix}:{gene_id}"))),
+                            .map(|(feature_id, _)| (feature_id, format!("{prefix}:{feature_id}"))),
                     );
                 }
                 if !candidates.is_empty() || self.cell_embedding(prefix).is_some() {

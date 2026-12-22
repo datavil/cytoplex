@@ -21,17 +21,17 @@ use cytoplex_plan::{
 
 const SCHEMA: &str = r#"{
   "n_cells": 4,
-  "n_genes": 3,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 3,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [
     {"name": "cell_id", "dtype": "String"},
-    {"name": "n_genes", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "n3"}},
+    {"name": "n_features", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "n3"}},
     {"name": "total", "dtype": "Float32", "lineage": {"layer": "log1p", "node": "n4"}},
     {"name": "batch", "dtype": "Enum", "n_categories": 2, "ordered": false},
     {"name": "score", "dtype": "Int32"}
   ]},
-  "genes": {"columns": [
-    {"name": "gene_id", "dtype": "String"},
+  "features": {"columns": [
+    {"name": "feature_id", "dtype": "String"},
     {"name": "symbol", "dtype": "Enum", "n_categories": 2, "ordered": false},
     {"name": "highly_variable", "dtype": "Boolean"},
     {"name": "n_cells", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "n5"}}
@@ -42,11 +42,11 @@ const SCHEMA: &str = r#"{
   ],
   "embeddings": [
     {"name": "X_pca", "axis": "cells", "width": 3, "dtype": "float32"},
-    {"name": "PCs", "axis": "genes", "width": 3, "dtype": "float32"}
+    {"name": "PCs", "axis": "features", "width": 3, "dtype": "float32"}
   ],
   "graphs": [
     {"name": "connectivities", "axis": "cells", "dtype": "float32", "nnz": 6},
-    {"name": "coexpression", "axis": "genes", "dtype": "float32", "nnz": 2}
+    {"name": "coexpression", "axis": "features", "dtype": "float32", "nnz": 2}
   ]
 }"#;
 
@@ -87,7 +87,7 @@ fn scan_outputs_the_store_schema_with_exact_sizes() {
     let plan = scan();
     let schema = plan.output_schema();
     assert_eq!(*schema.atlas(), serde_json::from_str(SCHEMA).unwrap());
-    assert_eq!((schema.n_cells(), schema.n_genes()), (Some(4), Some(3)));
+    assert_eq!((schema.n_cells(), schema.n_features()), (Some(4), Some(3)));
     assert_eq!(layer_nnz(schema, "counts"), Some(7));
     assert_eq!(graph_nnz(schema, "connectivities"), Some(6));
     assert_eq!(plan.changes_axis(), None);
@@ -124,7 +124,7 @@ fn filter_cells_bounds_the_cell_axis() {
     let schema = plan.output_schema();
     assert_eq!(schema.n_cells(), None);
     assert_eq!(schema.atlas().n_cells, 4, "the bound stays the input's");
-    assert_eq!(schema.n_genes(), Some(3));
+    assert_eq!(schema.n_features(), Some(3));
     assert_eq!(layer_nnz(schema, "counts"), None);
     assert_eq!(schema.atlas().layers[0].nnz, 7, "the bound stays");
     assert_eq!(
@@ -157,7 +157,7 @@ fn filter_cells_bounds_the_cell_axis() {
 fn filter_genes_bounds_the_gene_axis_and_reads_data_across_cells() {
     let plan = scan().filter_genes(&hvg()).unwrap();
     let schema = plan.output_schema();
-    assert_eq!((schema.n_cells(), schema.n_genes()), (Some(4), None));
+    assert_eq!((schema.n_cells(), schema.n_features()), (Some(4), None));
     assert_eq!(graph_nnz(schema, "connectivities"), Some(6));
     assert_eq!(graph_nnz(schema, "coexpression"), None);
     assert_eq!(plan.changes_axis(), Some(Axis::Genes));
@@ -186,8 +186,8 @@ fn select_genes_sets_the_genes_exactly_and_removes_the_others() {
         .select_genes(["G3", "G1"].map(str::to_owned))
         .unwrap();
     let schema = plan.output_schema();
-    assert_eq!(schema.n_genes(), Some(2));
-    assert_eq!(schema.atlas().n_genes, 2);
+    assert_eq!(schema.n_features(), Some(2));
+    assert_eq!(schema.atlas().n_features, 2);
     assert_eq!(layer_nnz(schema, "counts"), None);
     assert_eq!(plan.genes(), ["G3", "G1"], "in the order given");
     assert_eq!(plan.removed_genes().removed_by("G2"), Some("select_genes"));
@@ -233,7 +233,7 @@ fn select_genes_refuses_unknown_and_repeated_ids() {
          more than once"
     );
     let many = scan().select_genes(Vec::<String>::new()).unwrap();
-    assert_eq!(many.output_schema().n_genes(), Some(0));
+    assert_eq!(many.output_schema().n_features(), Some(0));
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn explain_lists_at_most_five_ids() {
 fn take_cells_sets_the_cells_exactly() {
     let plan = scan().take_cells(["c2", "c1"].map(str::to_owned)).unwrap();
     let schema = plan.output_schema();
-    assert_eq!((schema.n_cells(), schema.n_genes()), (Some(2), Some(3)));
+    assert_eq!((schema.n_cells(), schema.n_features()), (Some(2), Some(3)));
     assert_eq!(schema.atlas().n_cells, 2);
     assert_eq!(graph_nnz(schema, "connectivities"), None);
     assert_eq!(graph_nnz(schema, "coexpression"), Some(2));
@@ -425,7 +425,7 @@ fn highly_variable_genes_adds_the_flavours_columns() {
     assert_eq!(
         names,
         [
-            "gene_id",
+            "feature_id",
             "symbol",
             "highly_variable",
             "n_cells",
@@ -445,7 +445,7 @@ fn highly_variable_genes_adds_the_flavours_columns() {
     );
     assert_eq!(plan.cell_scope(), CellScope::CrossCell);
     assert_eq!(plan.changes_axis(), None);
-    assert_eq!(plan.output_schema().n_genes(), Some(3));
+    assert_eq!(plan.output_schema().n_features(), Some(3));
     assert_eq!(
         first_line(&plan),
         "HIGHLY_VARIABLE_GENES \"log1p\" flavor=seurat n_top_genes=2"
@@ -758,7 +758,7 @@ fn with_columns_refuses_bad_names_and_reads_its_input_only() {
     assert_eq!(sibling.code(), "CP-E210");
     assert_eq!(
         scan()
-            .with_genes([("gene_id".to_owned(), hvg())])
+            .with_genes([("feature_id".to_owned(), hvg())])
             .unwrap_err()
             .code(),
         "CP-E215"
@@ -827,7 +827,8 @@ fn column_dtype_follows_the_declared_rules() {
     );
     let total_half = CellExpr::binary(column("total"), BinaryOp::Div, column("total")).unwrap();
     assert_eq!(cell(total_half), ColumnDtype::Float32);
-    let mixed_ints = CellExpr::binary(column("score"), BinaryOp::Add, column("n_genes")).unwrap();
+    let mixed_ints =
+        CellExpr::binary(column("score"), BinaryOp::Add, column("n_features")).unwrap();
     assert_eq!(cell(mixed_ints), ColumnDtype::Int64);
     let mixed = CellExpr::binary(column("score"), BinaryOp::Sub, column("total")).unwrap();
     assert_eq!(cell(mixed), ColumnDtype::Float64);
@@ -1159,7 +1160,7 @@ fn a_cell_filter_makes_stored_gene_columns_stale() {
     );
     // Gene columns without lineage, and cell columns, are read as stored.
     assert!(filtered.resolve(&hvg()).is_ok());
-    assert!(filtered.resolve(&CellExpr::column("n_genes")).is_ok());
+    assert!(filtered.resolve(&CellExpr::column("n_features")).is_ok());
 }
 
 #[test]
@@ -1167,8 +1168,10 @@ fn rewriting_a_layer_makes_columns_computed_from_it_stale() {
     let rewritten = scan().log1p(Some("counts"), "counts").unwrap();
     for (error, column) in [
         (
-            rewritten.resolve(&CellExpr::column("n_genes")).unwrap_err(),
-            "n_genes",
+            rewritten
+                .resolve(&CellExpr::column("n_features"))
+                .unwrap_err(),
+            "n_features",
         ),
         (
             rewritten.resolve(&GeneExpr::column("n_cells")).unwrap_err(),
@@ -1184,12 +1187,12 @@ fn rewriting_a_layer_makes_columns_computed_from_it_stale() {
     // `total` comes from log1p, which is not rewritten; a new layer stales nothing.
     assert!(rewritten.resolve(&CellExpr::column("total")).is_ok());
     let new_layer = scan().log1p(Some("counts"), "fresh").unwrap();
-    assert!(new_layer.resolve(&CellExpr::column("n_genes")).is_ok());
+    assert!(new_layer.resolve(&CellExpr::column("n_features")).is_ok());
     // Scale rewrites too, and the first rewriter is named.
     let scaled = rewritten.scale(Some("log1p"), "log1p", true, None).unwrap();
     let error = scaled.resolve(&CellExpr::column("total")).unwrap_err();
     assert!(error.to_string().contains("before 'scale'"));
-    let error = scaled.resolve(&CellExpr::column("n_genes")).unwrap_err();
+    let error = scaled.resolve(&CellExpr::column("n_features")).unwrap_err();
     assert!(error.to_string().contains("before 'log1p'"));
 }
 

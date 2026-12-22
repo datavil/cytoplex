@@ -146,7 +146,7 @@ def test_labels_compare_the_same_before_and_after_collect(
 
 
 def test_a_copied_gene_id_has_no_order(scanned: Atlas) -> None:
-    lazy = scanned.with_genes(copy=gene_column("gene_id"))
+    lazy = scanned.with_genes(copy=gene_column("feature_id"))
     for atlas in (lazy, lazy.collect()):
         _refused(lambda atlas=atlas: atlas.filter(gene_column("copy") < "g1"))
         assert atlas.filter(gene_column("copy") == "g1").count_genes() == 1
@@ -157,7 +157,7 @@ def test_ids_and_ordered_categoricals_keep_their_order(scanned: Atlas) -> None:
     for atlas in (lazy, lazy.collect()):
         assert atlas.filter(cell_column("cell_id") < "c10").count_cells() == 10
         assert atlas.filter(cell_column("copy") < "hi").count_cells() == N // 2
-        assert atlas.filter(gene_column("gene_id") >= "g1").count_genes() == 2
+        assert atlas.filter(gene_column("feature_id") >= "g1").count_genes() == 2
         _refused(lambda atlas=atlas: atlas.filter(cell_column("batch") < "y"))
 
 

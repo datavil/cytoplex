@@ -39,13 +39,13 @@ pub(crate) fn fold_moments(
     moments: &mut GeneMoments,
     layer: &CellBlock,
 ) -> Result<(), CytoplexError> {
-    if layer.n_genes() as usize != moments.sums.len() {
+    if layer.n_features() as usize != moments.sums.len() {
         return Err(CytoplexError::InvalidCellBlock {
             context: "scale statistics pass".to_owned(),
             problem: format!(
                 "a statistics pass over {} genes got a block of {} genes",
                 moments.sums.len(),
-                layer.n_genes()
+                layer.n_features()
             ),
         });
     }
@@ -181,13 +181,13 @@ impl ScaleMap {
                 store: store.to_owned(),
                 suggestions: Box::default(),
             })?;
-        let n_genes = self.statistics.means.len();
-        if input.n_genes() as usize != n_genes {
+        let n_features = self.statistics.means.len();
+        if input.n_features() as usize != n_features {
             return Err(CytoplexError::InvalidCellBlock {
                 context: "scale apply pass".to_owned(),
                 problem: format!(
-                    "statistics of {n_genes} genes, a block of {} genes",
-                    input.n_genes()
+                    "statistics of {n_features} genes, a block of {} genes",
+                    input.n_features()
                 ),
             });
         }
@@ -217,17 +217,17 @@ impl ScaleMap {
         };
         parts.indptr.push(0);
         if self.zero_center {
-            let n_genes = means.len();
+            let n_features = means.len();
             let rows = indptr.len().saturating_sub(1);
-            parts.indices.reserve(rows * n_genes);
-            data.reserve(rows * n_genes);
+            parts.indices.reserve(rows * n_features);
+            data.reserve(rows * n_features);
             for row in 0..rows {
                 let entries = indptr[row] as usize..indptr[row + 1] as usize;
                 let mut stored = indices[entries.clone()]
                     .iter()
                     .zip(&values[entries])
                     .peekable();
-                for gene in 0..n_genes {
+                for gene in 0..n_features {
                     let x = match stored.peek() {
                         Some((index, value)) if **index as usize == gene => {
                             let x = value.to_f64();
@@ -254,7 +254,7 @@ impl ScaleMap {
                 data.push(scaled as f32);
             }
         }
-        CellBlock::from_parts(parts, input.n_genes())
+        CellBlock::from_parts(parts, input.n_features())
     }
 }
 
@@ -283,7 +283,7 @@ mod tests {
     }
 
     fn statistics(block: &CellBlock) -> ScaleStatistics {
-        let mut moments = GeneMoments::new(block.n_genes() as usize, false);
+        let mut moments = GeneMoments::new(block.n_features() as usize, false);
         fold_moments(&mut moments, block).unwrap();
         ScaleStatistics::from_moments(&moments)
     }
@@ -315,7 +315,7 @@ mod tests {
         let indptr = block.indptr();
         (0..indptr.len() - 1)
             .map(|row| {
-                let mut dense = vec![0.0; block.n_genes() as usize];
+                let mut dense = vec![0.0; block.n_features() as usize];
                 for entry in indptr[row] as usize..indptr[row + 1] as usize {
                     dense[block.indices()[entry] as usize] = values[entry];
                 }

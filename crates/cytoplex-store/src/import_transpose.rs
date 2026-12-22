@@ -50,7 +50,7 @@ struct Range {
 pub(crate) struct TransposedRows<S> {
     scan: S,
     dtype: ValueDtype,
-    n_genes: u64,
+    n_features: u64,
     source: String,
     counts: Vec<u64>,
     budget_entries: u64,
@@ -69,7 +69,7 @@ impl<S: EntryScan> TransposedRows<S> {
         mut scan: S,
         dtype: ValueDtype,
         n_cells: u64,
-        n_genes: u64,
+        n_features: u64,
         source: String,
         budget_bytes: u64,
         block_rows: u64,
@@ -84,7 +84,7 @@ impl<S: EntryScan> TransposedRows<S> {
         Ok(Self {
             scan,
             dtype,
-            n_genes,
+            n_features,
             source,
             counts,
             budget_entries: (budget_bytes / ENTRY_BYTES).max(1),
@@ -167,7 +167,7 @@ impl<S: EntryScan> RowSource for TransposedRows<S> {
         if !covered {
             self.fill(start, end)?;
         }
-        let mut builder = BlockBuilder::new(self.dtype, self.n_genes, start, &self.source)
+        let mut builder = BlockBuilder::new(self.dtype, self.n_features, start, &self.source)
             .with_f32_sums(self.f32_sums)
             .with_booleans(self.booleans);
         if let Some(range) = self.range.as_mut() {

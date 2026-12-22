@@ -353,7 +353,7 @@ impl<A: ExprAxis> Operand<A> {
 }
 
 /// The Python code that builds a leaf reading `source` on axis `A`, such as
-/// `cell_column('n_genes')`.
+/// `cell_column('n_features')`.
 pub(crate) fn source_code<A: ExprAxis>(source: &Source) -> String {
     Code::<A>::new(&ExprNode::Source(source.clone())).to_string()
 }
@@ -569,7 +569,7 @@ impl<A: ExprAxis> Expr<A> {
     }
 
     /// This column read marked to be computed again from its lineage instead of read as
-    /// stored (task 3.8): `cell_column('n_genes').recompute()`. A new expression; its
+    /// stored (task 3.8): `cell_column('n_features').recompute()`. A new expression; its
     /// dtype stays as it was (the plan resolves it from the schema). Calling it on a
     /// recomputed column gives that column back. The resolver checks that the store
     /// records lineage for the column (`CP-E302`); the executor (5.x) computes it.
@@ -591,7 +591,7 @@ impl<A: ExprAxis> Expr<A> {
                     "{}('{}').recompute()",
                     A::COLUMN,
                     match A::AXIS {
-                        Axis::Cells => "n_genes",
+                        Axis::Cells => "n_features",
                         Axis::Genes => "n_cells",
                     }
                 ),
@@ -609,13 +609,13 @@ impl<A: ExprAxis> Expr<A> {
 }
 
 impl CellExpr {
-    /// The values of gene `gene_id` across cells, from `layer` (`None`: the plan's
+    /// The values of gene `feature_id` across cells, from `layer` (`None`: the plan's
     /// default layer). Numeric.
-    pub fn expression(layer: Option<String>, gene_id: impl Into<String>) -> Self {
+    pub fn expression(layer: Option<String>, feature_id: impl Into<String>) -> Self {
         Self::from_node(
             ExprNode::Source(Source::Expression {
                 layer,
-                gene_id: gene_id.into(),
+                feature_id: feature_id.into(),
             }),
             ExprDtype::Numeric,
         )
@@ -792,10 +792,10 @@ impl<A: ExprAxis> fmt::Display for Code<'_, A> {
             ExprNode::Source(Source::Column { name }) => {
                 write!(formatter, "{}({})", A::COLUMN, python_string(name))
             }
-            ExprNode::Source(Source::Expression { layer, gene_id }) => write!(
+            ExprNode::Source(Source::Expression { layer, feature_id }) => write!(
                 formatter,
                 "gene_expression({}{})",
-                python_string(gene_id),
+                python_string(feature_id),
                 layer_argument(layer.as_ref())
             ),
             ExprNode::Source(Source::GeneSymbol { layer, symbol }) => write!(
@@ -925,7 +925,7 @@ impl<A: ExprAxis> fmt::Display for Code<'_, A> {
 
 impl<A: ExprAxis> fmt::Display for Expr<A> {
     /// The Python code that builds this expression, such as
-    /// `cell_column('n_genes') > 200`.
+    /// `cell_column('n_features') > 200`.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}", Code::<A>::new(&self.node))
     }

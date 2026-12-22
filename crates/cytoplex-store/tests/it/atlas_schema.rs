@@ -18,7 +18,7 @@ use polars::prelude::{
 
 const TILING: Tiling = Tiling {
     cell_block_size: 2,
-    gene_block_size: 2,
+    feature_block_size: 2,
 };
 
 fn enum_column(name: &str, categories: &[&str], values: &[Option<&str>]) -> Column {
@@ -34,7 +34,7 @@ fn schema_read_from_a_store_equals_the_schema_written() {
     let genes = DataFrame::new(
         3,
         vec![
-            Series::new("gene_id".into(), ["g0", "g1", "g2"]).into_column(),
+            Series::new("feature_id".into(), ["g0", "g1", "g2"]).into_column(),
             enum_column("symbol", &["B", "A"], &[Some("A"), None, Some("B")]),
         ],
     )
@@ -86,7 +86,7 @@ fn schema_read_from_a_store_equals_the_schema_written() {
     };
     let written = AtlasSchema {
         n_cells: 3,
-        n_genes: 3,
+        n_features: 3,
         tiling: TILING,
         cells: TableSchema {
             columns: vec![
@@ -99,7 +99,7 @@ fn schema_read_from_a_store_equals_the_schema_written() {
         },
         genes: TableSchema {
             columns: vec![
-                ColumnSchema::new("gene_id", ColumnDtype::String),
+                ColumnSchema::new("feature_id", ColumnDtype::String),
                 ColumnSchema::new("symbol", enumeration(2, false)),
             ],
         },
@@ -134,9 +134,9 @@ fn schema_read_from_a_store_equals_the_schema_written() {
 fn bad_tiling_and_missing_store_are_coded() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(read_atlas_schema(dir.path()).unwrap_err().code(), "CP-E110");
-    let text = r#"{"n_cells": 1, "n_genes": 1,
-        "tiling": {"cell_block_size": 0, "gene_block_size": 1},
-        "cells": {"columns": []}, "genes": {"columns": []},
+    let text = r#"{"n_cells": 1, "n_features": 1,
+        "tiling": {"cell_block_size": 0, "feature_block_size": 1},
+        "cells": {"columns": []}, "features": {"columns": []},
         "layers": [], "embeddings": [], "graphs": []}"#;
     std::fs::write(dir.path().join("schema.json"), text).unwrap();
     assert_eq!(read_atlas_schema(dir.path()).unwrap_err().code(), "CP-E104");

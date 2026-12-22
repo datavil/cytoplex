@@ -20,6 +20,7 @@ use zarrs::filesystem::FilesystemStore;
 
 use crate::empty_chunks::{find_lost, mark_all};
 use crate::layer_open::read_all;
+use crate::old_names::StoreNames;
 use crate::store_schema::read_atlas_schema;
 use crate::zarr_arrays::{StoreArray, store_chunk, store_io, store_metadata};
 
@@ -191,15 +192,15 @@ pub fn read_embedding(store: &Path, name: &str) -> Result<Embedding, CytoplexErr
     let axis = attributes
         .and_then(|cytoplex| cytoplex.get("axis"))
         .and_then(|axis| axis.as_str());
-    if axis != Some(axis_name(entry.axis)) {
+    let expected = StoreNames::of_store(store).axis_attribute(entry.axis);
+    if axis != Some(expected) {
         return Err(corrupt(format!(
-            "attributes.cytoplex.axis is {axis:?}, but schema.json gives \"{}\"",
-            axis_name(entry.axis)
+            "attributes.cytoplex.axis is {axis:?}, but schema.json gives \"{expected}\""
         )));
     }
     let rows = match entry.axis {
         Axis::Cells => schema.n_cells,
-        Axis::Genes => schema.n_genes,
+        Axis::Genes => schema.n_features,
     };
     if array.shape() != [rows, entry.width] {
         return Err(corrupt(format!(
@@ -274,7 +275,7 @@ pub(crate) fn write_embedding(
     attributes.insert("cytoplex".to_owned(), described);
     let row_name = match embedding.axis {
         Axis::Cells => "cell",
-        Axis::Genes => "gene",
+        Axis::Genes => "feature",
     };
     let mut array: StoreArray =
         ArrayBuilder::new(vec![rows, width], vec![block_rows, width], data_type, fill)
@@ -324,7 +325,7 @@ fn store_rows<T: zarrs::array::Element + Copy>(
 pub(crate) fn axis_name(axis: Axis) -> &'static str {
     match axis {
         Axis::Cells => "cells",
-        Axis::Genes => "genes",
+        Axis::Genes => "features",
     }
 }
 

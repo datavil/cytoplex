@@ -16,7 +16,7 @@ use proptest::prelude::*;
 
 const TILING: Tiling = Tiling {
     cell_block_size: 2,
-    gene_block_size: 3,
+    feature_block_size: 3,
 };
 
 fn enum_column(name: &str, categories: &[&str], values: &[Option<&str>]) -> Column {
@@ -222,7 +222,7 @@ fn empty_tables_round_trip() {
     for axis in [TableAxis::Cells, TableAxis::Genes] {
         let renamed = if axis == TableAxis::Genes {
             let mut frame = empty.clone();
-            frame.rename("cell_id", "gene_id".into()).unwrap();
+            frame.rename("cell_id", "feature_id".into()).unwrap();
             frame
         } else {
             empty.clone()
@@ -236,7 +236,7 @@ fn empty_tables_round_trip() {
     }
     // Only the ID column.
     let ids_only = DataFrame::new_infer_height(vec![
-        Series::new("gene_id".into(), &[] as &[&str]).into_column(),
+        Series::new("feature_id".into(), &[] as &[&str]).into_column(),
     ])
     .unwrap();
     round_trip(TableAxis::Genes, &ids_only);
@@ -328,7 +328,7 @@ proptest! {
         let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
         let values: Vec<Option<&str>> = values.iter().map(Option::as_deref).collect();
         let frame = DataFrame::new_infer_height(vec![
-            Series::new("gene_id".into(), &ids).into_column(),
+            Series::new("feature_id".into(), &ids).into_column(),
             Series::new("symbol".into(), &values).into_column(),
         ])
         .unwrap();

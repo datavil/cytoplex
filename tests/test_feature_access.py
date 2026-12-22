@@ -227,7 +227,7 @@ def test_values_names_and_dtypes(store: Path) -> None:
     assert frame.rows() == [("AAAC-1", 1, 0), ("AAAG-1", 0, 7)]
     assert atlas.cell_ids().name == "cell_id"
     assert atlas.pull("cell_id").to_list() == ["AAAC-1", "AAAG-1"]
-    assert atlas.gene_ids().name == "gene_id"
+    assert atlas.gene_ids().name == "feature_id"
 
 
 def test_select_orders_positional_then_named(store: Path) -> None:

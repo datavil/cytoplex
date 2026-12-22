@@ -10,7 +10,7 @@
 //! - against scanpy run live on cytoplex's input (scanpy's steps with a correctly rounded
 //!   `log1p`) for every variant the helper lists: both tests, against the rest and a
 //!   reference, a `groups` subset (its rest holds the other groups), `tie_correct`,
-//!   Bonferroni, `n_genes` and `rankby_abs`; on pbmc3k a `group` column of total-count
+//!   Bonferroni, `n_features` and `rankby_abs`; on pbmc3k a `group` column of total-count
 //!   quartiles (categories in reverse order) with some cells null (in no group, but in
 //!   every rest), and Wilcoxon over several passes (`max_rank_values` below the
 //!   layer's values).
@@ -49,7 +49,7 @@ use crate::tolerances::tolerance;
 /// (`<variant>.tsv`: group, gene, score, logfoldchanges, pvals, pvals_adj; synthetic
 /// also `reference.<method>.tsv` from the stored reference); prints
 /// `min_cells_per_gene target_sum` then one line per variant:
-/// `name method groupby groups reference tie_correct corr_method n_genes rankby_abs
+/// `name method groupby groups reference tie_correct corr_method n_features rankby_abs
 /// max_rank_values` (`-` for none). Exits 77 without anndata.
 const WRITE_FIXTURE: &str = "\
 import sys
@@ -126,17 +126,17 @@ else:
         ('wilcoxon.reference', 'wilcoxon', 'q3,q1', 'q0', False, 'benjamini-hochberg', '-', False, '-'),
     ]
 print(min_cells, target)
-for variant, method, groups, reference, tie, corr, n_genes, rankby_abs, passes in variants:
+for variant, method, groups, reference, tie, corr, n_features, rankby_abs, passes in variants:
     data = exact.copy()
     sc.tl.rank_genes_groups(
         data, groupby=groupby, method=method,
         groups='all' if groups == '-' else groups.split(','),
         reference='rest' if reference == '-' else reference,
         tie_correct=tie, corr_method=corr,
-        n_genes=data.n_vars if n_genes == '-' else int(n_genes), rankby_abs=rankby_abs,
+        n_genes=data.n_vars if n_features == '-' else int(n_features), rankby_abs=rankby_abs,
     )
     write(sc.get.rank_genes_groups_df(data, group=None), f'{out}/{variant}.tsv')
-    print(variant, method, groupby, groups, reference, tie, corr, n_genes, rankby_abs, passes)
+    print(variant, method, groupby, groups, reference, tie, corr, n_features, rankby_abs, passes)
 ";
 
 /// One scanpy run the helper wrote, and the parameters for cytoplex's.
@@ -180,7 +180,7 @@ fn write_fixture(name: &str, h5ad: &Path, out: &Path) -> Option<(u64, f64, Vec<V
                 reference,
                 tie,
                 correction,
-                n_genes,
+                n_features,
                 rankby_abs,
                 passes,
             ] = words[..]
@@ -203,7 +203,7 @@ fn write_fixture(name: &str, h5ad: &Path, out: &Path) -> Option<(u64, f64, Vec<V
                 "bonferroni" => PValueCorrection::Bonferroni,
                 other => panic!("correction {other}"),
             };
-            parameters.n_genes = (n_genes != "-").then(|| n_genes.parse().unwrap());
+            parameters.n_features = (n_features != "-").then(|| n_features.parse().unwrap());
             parameters.rankby_abs = rankby_abs == "True";
             if passes != "-" {
                 parameters.max_rank_values = passes.parse().unwrap();
@@ -268,7 +268,7 @@ fn read_cytoplex(frame: &DataFrame) -> Vec<Row> {
             .collect()
     };
     let groups = text("group");
-    let genes = text("gene_id");
+    let genes = text("feature_id");
     let columns: [Vec<f64>; 4] = std::array::from_fn(|index| float(RANK_GENES_COLUMNS[2 + index]));
     (0..frame.height())
         .map(|row| Row {
@@ -325,7 +325,7 @@ fn compare(label: &str, cytoplex: &[Row], scanpy: &[Row]) -> [f64; 4] {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -364,7 +364,7 @@ fn rank_genes_groups_matches_scanpy_on_fixtures() {
         let options = ConvertOptions {
             tiling: Tiling {
                 cell_block_size: 256,
-                gene_block_size: 4096,
+                feature_block_size: 4096,
             },
             ..ConvertOptions::default()
         };

@@ -44,7 +44,7 @@ fn write_store(target: &Path) {
     let cell_ids: Vec<String> = (0..N_CELLS).map(|cell| format!("c{cell}")).collect();
     let genes = DataFrame::new(
         N_GENES,
-        vec![Series::new("gene_id".into(), gene_ids).into_column()],
+        vec![Series::new("feature_id".into(), gene_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -84,7 +84,7 @@ fn physical(store: &Path) -> PhysicalPlan {
 /// 12.10; 0 never).
 fn physical_holding(store: &Path, hold_store_bytes: u64) -> PhysicalPlan {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     let plan = Plan::scan(store.display().to_string(), schema, gene_ids)
         .normalize_total(None, Some("counts"), "norm")
         .unwrap()

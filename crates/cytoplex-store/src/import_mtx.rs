@@ -8,7 +8,7 @@
 //! `float32`.
 //! Does not: read `array`, `complex` or symmetric Matrix Market files, or filter
 //! features (cytoplex keeps every feature, unlike scanpy's `gex_only=True`; the feature ID
-//! is `gene_id`, deviations.md).
+//! is `feature_id`, deviations.md).
 //!
 //! [`TransposedRows`]: crate::import_transpose::TransposedRows
 
@@ -351,7 +351,7 @@ pub(crate) fn read_mtx(
         ));
     }
     let n_cells = header.n_cols;
-    let n_genes = header.n_rows;
+    let n_features = header.n_rows;
     let cell_ids: Vec<String> = barcodes
         .into_iter()
         .map(|mut fields| fields.swap_remove(0))
@@ -362,7 +362,7 @@ pub(crate) fn read_mtx(
     )
     .map_err(|error| read_failed(&files.barcodes, error))?;
     let width = features.iter().map(Vec::len).max().unwrap_or(1);
-    let names = ["gene_id", "symbol", "feature_type"];
+    let names = ["feature_id", "symbol", "feature_type"];
     let mut columns = Vec::new();
     for (index, name) in names.iter().enumerate().take(width.min(3)) {
         let values: Vec<Option<&str>> = features
@@ -383,7 +383,7 @@ pub(crate) fn read_mtx(
         entries,
         dtype,
         n_cells,
-        n_genes,
+        n_features,
         files.matrix.display().to_string(),
         budget_bytes,
         block_rows,

@@ -13,14 +13,14 @@ use polars::prelude::{DataFrame, DataType, IntoColumn, NamedFrom, ParquetWriter,
 
 const TILING: Tiling = Tiling {
     cell_block_size: 2,
-    gene_block_size: 2,
+    feature_block_size: 2,
 };
 
 fn cells() -> DataFrame {
     DataFrame::new_infer_height(vec![
         Series::new("cell_id".into(), &["C1", "C2", "C3"]).into_column(),
         Series::new("leiden".into(), &[Some("1"), None, Some("0")]).into_column(),
-        Series::new("n_genes".into(), &[5_u32, 7, 9]).into_column(),
+        Series::new("n_features".into(), &[5_u32, 7, 9]).into_column(),
     ])
     .unwrap()
 }
@@ -40,8 +40,8 @@ fn one_column_is_read_as_stored() {
     let text: Vec<Option<&str>> = text.str().unwrap().iter().collect();
     assert_eq!(text, [Some("1"), None, Some("0")]);
 
-    let n_genes = read_table_column(store.path(), TableAxis::Cells, "n_genes", 3).unwrap();
-    assert_eq!(n_genes.dtype(), &DataType::UInt32);
+    let n_features = read_table_column(store.path(), TableAxis::Cells, "n_features", 3).unwrap();
+    assert_eq!(n_features.dtype(), &DataType::UInt32);
     let ids = read_table_column(store.path(), TableAxis::Cells, "cell_id", 3).unwrap();
     assert_eq!(ids.str().unwrap().get(2), Some("C3"));
 }
@@ -75,10 +75,10 @@ fn some_columns_are_read_in_table_order() {
     let read = |names: &[&str]| read_table_columns(store.path(), TableAxis::Cells, names, 3);
 
     // A name the table does not have is left out, and a repeated one read once.
-    let frame = read(&["n_genes", "missing", "cell_id", "n_genes"]).unwrap();
-    assert_eq!(frame.get_column_names(), ["cell_id", "n_genes"]);
+    let frame = read(&["n_features", "missing", "cell_id", "n_features"]).unwrap();
+    assert_eq!(frame.get_column_names(), ["cell_id", "n_features"]);
     let whole = read_table(store.path(), TableAxis::Cells).unwrap();
-    assert!(frame.equals(&whole.select(["cell_id", "n_genes"]).unwrap()));
+    assert!(frame.equals(&whole.select(["cell_id", "n_features"]).unwrap()));
     assert_eq!(read(&["missing"]).unwrap().shape(), (3, 0));
 }
 
@@ -89,7 +89,7 @@ fn only_the_columns_read_are_checked() {
     };
     let store = tempfile::tempdir().unwrap();
     assert_eq!(
-        read(store.path(), &["n_genes"], 3).unwrap_err().code(),
+        read(store.path(), &["n_features"], 3).unwrap_err().code(),
         "CP-E110"
     );
 
@@ -99,11 +99,11 @@ fn only_the_columns_read_are_checked() {
         .with_column(Series::new("cell_id".into(), &["C1", "C2", "C1"]).into_column())
         .unwrap();
     write_foreign(store.path(), frame);
-    assert_eq!(read(store.path(), &["n_genes"], 3).unwrap().width(), 1);
+    assert_eq!(read(store.path(), &["n_features"], 3).unwrap().width(), 1);
     for (names, n_rows, problem) in [
         (["leiden"], 3, "only the ID column may"),
         (["cell_id"], 3, "C1"),
-        (["n_genes"], 4, "it has 3 rows, but schema.json says 4"),
+        (["n_features"], 4, "it has 3 rows, but schema.json says 4"),
     ] {
         let error = read(store.path(), &names, n_rows).unwrap_err();
         assert_eq!(error.code(), "CP-E113", "{names:?}");

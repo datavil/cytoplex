@@ -26,7 +26,7 @@ from cytoplex import (
 from cytoplex.dtypes import Numeric, Unknown
 
 _CELL: list[tuple[Callable[[], Any], str, type]] = [
-    (lambda: cell_column("n_genes"), "cell_column('n_genes')", Unknown),
+    (lambda: cell_column("n_features"), "cell_column('n_features')", Unknown),
     (lambda: gene_expression("CD3E"), "gene_expression('CD3E')", Numeric),
     (
         lambda: gene_expression("CD3E", layer="log1p"),
@@ -96,7 +96,7 @@ def test_layer_is_keyword_only_and_names_positional_only() -> None:
     with pytest.raises(TypeError):
         call("CD3E", "log1p")
     with pytest.raises(TypeError):
-        call(gene_id="CD3E")
+        call(feature_id="CD3E")
     call = cell_profile
     with pytest.raises(TypeError):
         call("AAAC-1", "counts")

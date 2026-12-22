@@ -55,6 +55,7 @@ mod layer_open;
 mod layer_stream;
 mod modalities;
 mod names;
+mod old_names;
 mod remote_store;
 mod selection;
 mod store_json;
@@ -99,7 +100,7 @@ pub use selection::AxisSelection;
 pub use store_json::ImportSource;
 pub use store_schema::{open_atlas_schema, read_atlas_schema};
 pub use store_version::{
-    FORMAT_VERSION, FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, MAX_U16_GENE_BLOCK_SIZE,
+    FORMAT_VERSION, FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, MAX_U16_FEATURE_BLOCK_SIZE,
     SUPPORTED_FORMAT_VERSIONS, check_format_version,
 };
 pub use store_writer::{LayerSpec, StoreWriter};
@@ -112,7 +113,7 @@ pub use table_io::{
 pub use tile_reader::{
     BlockBuffers, CellBlocks, FilesystemLayerReader, LayerReader, SelectedBlock,
 };
-pub use tiling::{DEFAULT_CELL_BLOCK_SIZE, DEFAULT_GENE_BLOCK_SIZE, TileGrid, Tiling};
+pub use tiling::{DEFAULT_CELL_BLOCK_SIZE, DEFAULT_FEATURE_BLOCK_SIZE, TileGrid, Tiling};
 pub use value::LayerValue;
 pub use write_options::{
     DEFAULT_NNZ_CHUNK_SIZE, DEFAULT_NNZ_SHARD_SIZE, DEFAULT_ZSTD_LEVEL, LayerWriteOptions,

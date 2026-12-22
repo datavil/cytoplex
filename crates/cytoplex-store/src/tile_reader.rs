@@ -88,7 +88,7 @@ pub struct SelectedBlock {
 /// The tiles of a run of adjacent gene blocks of one cell block, read together
 /// (task 12.10): their `indptr` rows and the entries of the rows read, one read per
 /// array (format.md §4.3). A run's tiles are adjacent in `indices` and `data`
-/// (tile `b * n_gene_blocks + g`), so reading them at once decodes each inner chunk once
+/// (tile `b * n_feature_blocks + g`), so reading them at once decodes each inner chunk once
 /// and opens each shard once, where reading tile by tile decoded the chunk at every
 /// tile boundary twice.
 struct TileRun<T> {
@@ -116,7 +116,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
     ///
     /// Checks the store's `format_version` (format.md §3, §11), opens the layer's arrays
     /// against `grid`, and reads and checks `tile_offsets` (§4.7 step 1, §1.2). `grid`
-    /// holds the store's `n_cells`, `n_genes` and tiling from `schema.json` (§8). `store`
+    /// holds the store's `n_cells`, `n_features` and tiling from `schema.json` (§8). `store`
     /// names the store in error messages.
     ///
     /// # Errors
@@ -152,7 +152,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         let blocks = 0..self.grid.n_cell_blocks();
         match &self.layer {
             Backing::Tiles(layer) => {
-                let per_block = self.grid.n_gene_blocks() as usize;
+                let per_block = self.grid.n_feature_blocks() as usize;
                 Some(
                     blocks
                         .map(|block| {
@@ -261,17 +261,22 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
             parts.into_iter().map(move |part| (part, split))
         })
         .collect();
-        let gene_block_size = match &self.layer {
-            Backing::Tiles(_) => grid.gene_block_size(),
-            Backing::H5ad(_) => grid.n_genes().max(1),
+        let feature_block_size = match &self.layer {
+            Backing::Tiles(_) => grid.feature_block_size(),
+            Backing::H5ad(_) => grid.n_features().max(1),
         };
-        let gene_picks = block_picks(genes, TableAxis::Genes, grid.n_genes(), gene_block_size)?;
-        let n_genes = gene_picks.iter().map(BlockPick::len).sum();
+        let gene_picks = block_picks(
+            genes,
+            TableAxis::Genes,
+            grid.n_features(),
+            feature_block_size,
+        )?;
+        let n_features = gene_picks.iter().map(BlockPick::len).sum();
         Ok(CellBlocks {
             reader: self,
             cell_picks,
             gene_picks,
-            n_genes,
+            n_features,
             part_rows: usize::try_from(part_rows.get()).unwrap_or(usize::MAX),
             next: 0,
             blocks_in_flight: blocks_in_flight.get(),
@@ -287,7 +292,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         &self,
         (cell_pick, split): &(BlockPick, bool),
         gene_picks: &[BlockPick],
-        n_genes: u64,
+        n_features: u64,
         part_rows: usize,
         buffers: Option<&dyn BlockBuffers>,
     ) -> Vec<Result<SelectedBlock, CytoplexError>> {
@@ -303,7 +308,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
                         .into_iter()
                         .map(|(rows, (indptr, indices, data))| {
                             let data = CellData::F32(data);
-                            (rows, CellBlock::new(indptr, indices, data, n_genes))
+                            (rows, CellBlock::new(indptr, indices, data, n_features))
                         })
                         .collect::<Vec<_>>()
                 }),
@@ -314,7 +319,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
                         .into_iter()
                         .map(|(rows, (indptr, indices, data))| {
                             let data = CellData::U32(data);
-                            (rows, CellBlock::new(indptr, indices, data, n_genes))
+                            (rows, CellBlock::new(indptr, indices, data, n_features))
                         })
                         .collect::<Vec<_>>()
                 }),
@@ -439,10 +444,10 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         runs
     }
 
-    /// Tile `(block, gene_block)`'s entries in `indices` and `data`, from
+    /// Tile `(block, feature_block)`'s entries in `indices` and `data`, from
     /// `tile_offsets` (checked on open).
-    fn tile_entries(&self, layer: &OpenedLayer<S>, block: u64, gene_block: u64) -> (u64, u64) {
-        let tile = (block * self.grid.n_gene_blocks() + gene_block) as usize;
+    fn tile_entries(&self, layer: &OpenedLayer<S>, block: u64, feature_block: u64) -> (u64, u64) {
+        let tile = (block * self.grid.n_feature_blocks() + feature_block) as usize;
         (layer.tile_offsets[tile], layer.tile_offsets[tile + 1])
     }
 
@@ -695,7 +700,7 @@ fn join_rows<T: LayerValue>(
             }
             for (&local, &value) in row_indices.iter().zip(row_data) {
                 if let Some(position) = gene_pick.position(local) {
-                    // position < selection length <= n_genes <= 2^32 - 1.
+                    // position < selection length <= n_features <= 2^32 - 1.
                     indices.push(position as u32);
                     data.push(value);
                 }
@@ -798,7 +803,7 @@ pub struct CellBlocks<'a, S: ?Sized> {
     /// Each cell pick, and whether it is a part split from its cell block.
     cell_picks: Vec<(BlockPick, bool)>,
     gene_picks: Vec<BlockPick>,
-    n_genes: u64,
+    n_features: u64,
     /// Rows per part a read is cut into (task 5.14).
     part_rows: usize,
     next: usize,
@@ -816,7 +821,7 @@ impl<'a, S: ?Sized> CellBlocks<'a, S> {
     pub fn only_gene_blocks_of(mut self, genes: &BTreeSet<u32>) -> Self {
         let grid = self.reader.grid;
         if let Backing::Tiles(_) = &self.reader.layer {
-            let width = grid.gene_block_size();
+            let width = grid.feature_block_size();
             let blocks: BTreeSet<u64> = genes.iter().map(|&gene| u64::from(gene) / width).collect();
             self.gene_picks.retain(|pick| blocks.contains(&pick.block));
         }
@@ -838,13 +843,13 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> Iterator for CellBlocks<'_, S>
     fn next(&mut self) -> Option<Self::Item> {
         if self.ready.is_empty() && self.next < self.cell_picks.len() {
             let end = (self.next + self.blocks_in_flight).min(self.cell_picks.len());
-            let (reader, gene_picks, n_genes) = (self.reader, &self.gene_picks, self.n_genes);
+            let (reader, gene_picks, n_features) = (self.reader, &self.gene_picks, self.n_features);
             let (part_rows, buffers) = (self.part_rows, self.buffers);
             // An indexed parallel collect keeps cell order on any thread count (R11).
             let window: Vec<_> = self.cell_picks[self.next..end]
                 .par_iter()
                 .map(|cell_pick| {
-                    reader.read_parts(cell_pick, gene_picks, n_genes, part_rows, buffers)
+                    reader.read_parts(cell_pick, gene_picks, n_features, part_rows, buffers)
                 })
                 .collect::<Vec<_>>()
                 .into_iter()

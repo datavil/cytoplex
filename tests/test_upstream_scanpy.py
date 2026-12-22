@@ -47,13 +47,13 @@ def _atlas(
     import pandas as pd
     from anndata import AnnData
 
-    n_cells, n_genes = matrix.shape
+    n_cells, n_features = matrix.shape
     adata = AnnData(
         matrix,
         obs=pd.DataFrame(
             dict(cells or {}), index=[str(cell) for cell in range(n_cells)]
         ),
-        var=pd.DataFrame(index=genes or [str(gene) for gene in range(n_genes)]),
+        var=pd.DataFrame(index=genes or [str(gene) for gene in range(n_features)]),
     )
     adata.write_h5ad(folder / "in.h5ad")
     cytoplex.convert(folder / "in.h5ad", folder / "in.cpx")
@@ -111,7 +111,7 @@ def test_compare_to_upstream(
         "dispersions_norm",
         "highly_variable",
     ]
-    assert genes["gene_id"].to_list() == stored.to_series(0).to_list()
+    assert genes["feature_id"].to_list() == stored.to_series(0).to_list()
     # Seurat's file says TRUE, Cell Ranger's True.
     selected = stored["highly_variable"].cast(pl.String).str.to_lowercase() == "true"
     assert genes["highly_variable"].to_list() == selected.to_list()
@@ -300,7 +300,7 @@ def test_results(tmp_path: Path, method: Literal["t-test", "wilcoxon"]) -> None:
     and scores (the first 7 for Wilcoxon, as there)."""
     frame = (
         _atlas(tmp_path, _marker_counts(), {"group": ["0"] * 10 + ["1"] * 90})
-        .rank_genes_groups("group", method=method, n_genes=20)
+        .rank_genes_groups("group", method=method, n_features=20)
         .collect()
     )
     n = 7 if method == "wilcoxon" else 20
@@ -309,7 +309,7 @@ def test_results(tmp_path: Path, method: Literal["t-test", "wilcoxon"]) -> None:
     assert scores.shape == (2, 20)
     for group in range(2):
         result = frame.filter(pl.col("group") == str(group))[:n]
-        assert result["gene_id"].to_list() == names[group, :n].astype(str).tolist()
+        assert result["feature_id"].to_list() == names[group, :n].astype(str).tolist()
         np.testing.assert_allclose(
             result["statistic"].to_numpy(),
             scores[group, :n],
@@ -338,7 +338,7 @@ def test_wilcoxon_tie_correction(tmp_path: Path, reference: str | None) -> None:
             tie_correct=True,
         )
         .collect()
-        .sort(pl.col("gene_id").cast(pl.Int64))
+        .sort(pl.col("feature_id").cast(pl.Int64))
     )
     label = np.array(labels)
     rest = label != group if reference is None else label == reference
@@ -416,7 +416,8 @@ def _tenx_folder(folder: Path, features: list[tuple[str, str]], gzipped: bool) -
         "matrix.mtx": banner + size + "\n".join(entries) + "\n",
         "barcodes.tsv": "".join(f"AAAC{cell:012d}-1\n" for cell in range(5)),
         "features.tsv": "".join(
-            f"{gene_id}\t{symbol}\tGene Expression\n" for gene_id, symbol in features
+            f"{feature_id}\t{symbol}\tGene Expression\n"
+            for feature_id, symbol in features
         ),
     }
     folder.mkdir()
@@ -436,7 +437,7 @@ def _assert_reads_as_scanpy(source: Path, store: Path, compressed: bool) -> Atla
     atlas = cytoplex.scan(store)
     expected: Any = sc.read_10x_mtx(source, var_names="gene_ids", compressed=compressed)
     genes = atlas.genes.to_polars()
-    assert genes["gene_id"].to_list() == expected.var_names.tolist()
+    assert genes["feature_id"].to_list() == expected.var_names.tolist()
     assert genes["symbol"].to_list() == expected.var["gene_symbols"].tolist()
     assert genes["feature_type"].to_list() == expected.var["feature_types"].tolist()
     assert atlas.cell_ids().to_list() == expected.obs_names.tolist()
@@ -453,8 +454,8 @@ def test_read_10x_mtx_int(tmp_path: Path) -> None:
     source = _tenx_folder(tmp_path / "in", features, gzipped=False)
     atlas = _assert_reads_as_scanpy(source, tmp_path / "a.cpx", compressed=False)
     genes = atlas.genes.to_polars()
-    assert genes.select("gene_id", "symbol").rows() == features
-    assert genes["gene_id"].dtype == pl.String
+    assert genes.select("feature_id", "symbol").rows() == features
+    assert genes["feature_id"].dtype == pl.String
 
 
 def test_read_10x_mtx_gene_symbol_nan(tmp_path: Path) -> None:
@@ -527,7 +528,7 @@ def test_10x_probe_barcode_read(tmp_path: Path) -> None:
     """scanpy 1.12.5, ``tests/test_read_10x.py::test_10x_probe_barcode_read``.
 
     The file is a small one of the same layout. ``probe_gene_id`` is scanpy's
-    ``gene_ids`` and ``gene_id`` its ``probe_ids`` (deviations.md).
+    ``gene_ids`` and ``feature_id`` its ``probe_ids`` (deviations.md).
     """
     import scanpy as sc
 
@@ -537,7 +538,7 @@ def test_10x_probe_barcode_read(tmp_path: Path) -> None:
     genes = atlas.genes.to_polars()
     expected: Any = sc.read_10x_h5(source)
     columns = {
-        "gene_id": "probe_ids",
+        "feature_id": "probe_ids",
         "probe_gene_id": "gene_ids",
         "feature_type": "feature_types",
         "filtered_probes": "filtered_probes",

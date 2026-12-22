@@ -17,7 +17,7 @@ use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 const N_GENES: u64 = 8;
 const TILING: Tiling = Tiling {
     cell_block_size: 4,
-    gene_block_size: 3,
+    feature_block_size: 3,
 };
 
 fn ids(name: &str, prefix: &str, n: usize) -> DataFrame {
@@ -32,7 +32,7 @@ fn write(target: &Path, per_cell: &[u32]) {
         dtype: ValueDtype::U32,
         options: LayerWriteOptions::default(),
     }];
-    let genes = ids("gene_id", "G", N_GENES as usize);
+    let genes = ids("feature_id", "G", N_GENES as usize);
     let mut writer = StoreWriter::create(target, &genes, &specs, TILING, false).unwrap();
     let mut indptr = vec![0_u64];
     let mut indices = Vec::new();
@@ -56,7 +56,7 @@ fn densest(per_cell: &[u32]) -> (u64, u64) {
     let file = directory.path().join("file.h5ad");
     sink_h5ad(&store, &file, &options(Some("counts"))).unwrap();
     let schema = open_atlas_schema(&store).unwrap();
-    let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling).unwrap();
+    let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling).unwrap();
     // No entry is read: a store without them says the same.
     for array in ["indices", "data", "indptr"] {
         let chunks = store.join("layers/counts").join(array).join("c");

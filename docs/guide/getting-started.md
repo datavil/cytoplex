@@ -53,7 +53,7 @@ hvg.sink_zarr("pbmc3k_hvg.cpx", memory_limit="4GB")  # runs the plan
 result = cp.scan("pbmc3k_hvg.cpx").with_default_layer("log1p")
 markers = (
     result.with_cells(high_counts=cell_column("total_counts") > 2500)
-    .rank_genes_groups("high_counts", method="wilcoxon", n_genes=5)
+    .rank_genes_groups("high_counts", method="wilcoxon", n_features=5)
     .collect()  # a polars.DataFrame
 )
 print(markers)

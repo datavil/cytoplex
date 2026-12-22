@@ -83,12 +83,12 @@ impl Genes {
     /// The gene IDs of the genes present, in the stream's gene order.
     ///
     /// # Errors
-    /// `CP-E113` if the table has no string `gene_id` column.
+    /// `CP-E113` if the table has no string `feature_id` column.
     pub(crate) fn ids(&self, store: &str) -> Result<Vec<String>, CytoplexError> {
-        let path = format!("{store}/genes.parquet");
+        let path = format!("{store}/features.parquet");
         let ids = self
             .table
-            .column("gene_id")
+            .column("feature_id")
             .and_then(|column| column.str().cloned())
             .map_err(|error| corrupt(&path, error.to_string()))?;
         Ok(ids
@@ -106,7 +106,7 @@ impl Genes {
         columns: &[(String, HvgValues)],
         store: &str,
     ) -> Result<(), CytoplexError> {
-        let path = format!("{store}/genes.parquet");
+        let path = format!("{store}/features.parquet");
         for (name, values) in columns {
             let series = match values {
                 HvgValues::Boolean(values) => Series::new(name.into(), values),
@@ -120,11 +120,11 @@ impl Genes {
         Ok(())
     }
 
-    /// The position among the genes present of the gene `gene_id`, if present.
-    pub(crate) fn position(&self, gene_id: &str) -> Option<u32> {
-        let ids = self.table.column("gene_id").ok()?.str().ok()?;
+    /// The position among the genes present of the gene `feature_id`, if present.
+    pub(crate) fn position(&self, feature_id: &str) -> Option<u32> {
+        let ids = self.table.column("feature_id").ok()?.str().ok()?;
         ids.iter()
-            .position(|id| id == Some(gene_id))
+            .position(|id| id == Some(feature_id))
             .and_then(|position| u32::try_from(position).ok())
     }
 
@@ -143,7 +143,7 @@ impl Genes {
     fn joined(&self, join: &JoinTable, path: &str) -> Result<Vec<Series>, CytoplexError> {
         let ids = self
             .table
-            .column("gene_id")
+            .column("feature_id")
             .and_then(|column| column.str().cloned())
             .map_err(|error| corrupt(path, error.to_string()))?;
         let positions: Vec<u64> = (0..self.table.height() as u64).collect();
@@ -267,7 +267,7 @@ impl GeneStepKind {
         embeddings: &[(String, Arc<Rows>)],
         store: &str,
     ) -> Result<Option<GeneSelection>, CytoplexError> {
-        let path = format!("{store}/genes.parquet");
+        let path = format!("{store}/features.parquet");
         let evaluate = |prepared: &Prepared, genes: &Genes| {
             let leaves = prepared
                 .leaves
@@ -383,10 +383,10 @@ pub(crate) struct GeneInputs {
 }
 
 impl GeneInputs {
-    fn empty(profiles: usize, layers: usize, n_genes: usize) -> Self {
+    fn empty(profiles: usize, layers: usize, n_features: usize) -> Self {
         Self {
             profiles: vec![None; profiles],
-            counts: vec![GeneCounts::empty(n_genes); layers],
+            counts: vec![GeneCounts::empty(n_features); layers],
         }
     }
 
@@ -411,23 +411,23 @@ impl GeneInputs {
 
 /// One pass over `source`'s stream for a gene step: the profile of each cell of
 /// `wanted` ((layer, store position)) and the per-gene QC counts of each layer of
-/// `qc_layers` over the `n_genes` genes present, as a deterministic reduction (5.6:
+/// `qc_layers` over the `n_features` genes present, as a deterministic reduction (5.6:
 /// the same bits on any thread count and block size).
 ///
 /// # Errors
 /// Any error of the stream; `CP-E109` if a block lacks a layer asked for and
-/// `CP-E117` if its genes are not the `n_genes` present (cytoplex bugs, reported).
+/// `CP-E117` if its genes are not the `n_features` present (cytoplex bugs, reported).
 pub(crate) fn collect_inputs<S>(
     source: &StreamSource<S>,
     thread_pool: &rayon::ThreadPool,
     wanted: &[(String, u64)],
     qc_layers: &[String],
-    n_genes: usize,
+    n_features: usize,
 ) -> Result<GeneInputs, CytoplexError>
 where
     S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
 {
-    let empty = || GeneInputs::empty(wanted.len(), qc_layers.len(), n_genes);
+    let empty = || GeneInputs::empty(wanted.len(), qc_layers.len(), n_features);
     let found = thread_pool.install(|| {
         reduce_blocks(
             source,
@@ -471,10 +471,10 @@ fn layer_of<'a>(
 fn dense_row(block: &CellBlock, row: usize) -> Series {
     let range = block.indptr()[row] as usize..block.indptr()[row + 1] as usize;
     let indices = &block.indices()[range.clone()];
-    let n_genes = block.n_genes() as usize;
+    let n_features = block.n_features() as usize;
     match block.data() {
         CellValues::F32(values) => {
-            let mut dense = vec![0.0_f32; n_genes];
+            let mut dense = vec![0.0_f32; n_features];
             for (index, value) in indices.iter().zip(&values[range]) {
                 dense[*index as usize] = *value;
             }
@@ -483,7 +483,7 @@ fn dense_row(block: &CellBlock, row: usize) -> Series {
         // `uint32` profiles are `Float64` for arithmetic (exact; see
         // `cell_steps::widen`).
         CellValues::U32(values) => {
-            let mut dense = vec![0.0_f64; n_genes];
+            let mut dense = vec![0.0_f64; n_features];
             for (index, value) in indices.iter().zip(&values[range]) {
                 dense[*index as usize] = f64::from(*value);
             }
@@ -497,7 +497,7 @@ fn dense_row(block: &CellBlock, row: usize) -> Series {
 pub(crate) struct GeneSelection {
     /// The new position of each old gene; `u32::MAX` for a gene dropped.
     new_of_old: Arc<[u32]>,
-    n_genes: u64,
+    n_features: u64,
     /// Whether the kept genes keep their relative order (no sort needed).
     in_order: bool,
 }
@@ -512,7 +512,7 @@ impl GeneSelection {
         }
         Self {
             new_of_old: new_of_old.into(),
-            n_genes: selected.len() as u64,
+            n_features: selected.len() as u64,
             in_order: selected.windows(2).all(|pair| pair[0] < pair[1]),
         }
     }
@@ -545,12 +545,12 @@ impl GeneSelection {
     }
 
     fn remap(&self, layer: &CellBlock, pool: &CellBlockPool) -> Result<CellBlock, CytoplexError> {
-        if layer.n_genes() != self.new_of_old.len() as u64 {
+        if layer.n_features() != self.new_of_old.len() as u64 {
             return Err(CytoplexError::InvalidCellBlock {
                 context: "select genes".to_owned(),
                 problem: format!(
                     "a block of {} genes reaches a selection over {}",
-                    layer.n_genes(),
+                    layer.n_features(),
                     self.new_of_old.len()
                 ),
             });
@@ -588,7 +588,7 @@ impl GeneSelection {
             }
             parts.indptr.push(parts.indices.len() as u64);
         }
-        CellBlock::from_parts(parts, self.n_genes)
+        CellBlock::from_parts(parts, self.n_features)
     }
 }
 

@@ -198,14 +198,16 @@ def test_rows_out_of_order_are_put_in_order(tmp_path: Path, dtype: str) -> None:
     """Unsorted and repeated indices, stored zeros and values that narrow to zero:
     sorted, summed and dropped as ``convert`` does."""
     generator = np.random.default_rng(0)
-    n_cells, n_genes, per_cell = 9000, 50, 12
-    indices = generator.integers(0, n_genes, (n_cells, per_cell)).ravel()
+    n_cells, n_features, per_cell = 9000, 50, 12
+    indices = generator.integers(0, n_features, (n_cells, per_cell)).ravel()
     values = generator.integers(0, 4, n_cells * per_cell).astype(dtype)
     if dtype == "float64":
         values[::7] = 1e-300
         values[1::7] = 0.1
     matrix = sparse.csr_matrix(
-        sparse.random(n_cells, n_genes, 0.1, format="csr", dtype=dtype, random_state=0)
+        sparse.random(
+            n_cells, n_features, 0.1, format="csr", dtype=dtype, random_state=0
+        )
     )
     source = tmp_path / "source.h5ad"
     anndata.AnnData(matrix).write_h5ad(source)

@@ -137,12 +137,12 @@ def test_var_names_by_symbol_are_unique_and_keep_gene_ids(tmp_path: Path) -> Non
     adata = cytoplex.scan(store).to_anndata(var_names="symbol")
     assert list(adata.var_names) == ["CD3E", "CD3E-1", "MS4A1"]
     assert adata.var.index.name is None
-    assert list(adata.var.columns[:2]) == ["gene_id", "symbol"]
-    assert list(adata.var["gene_id"]) == ["ENSG01", "ENSG02", "ENSG03"]
+    assert list(adata.var.columns[:2]) == ["feature_id", "symbol"]
+    assert list(adata.var["feature_id"]) == ["ENSG01", "ENSG02", "ENSG03"]
     # The ID column itself changes nothing.
-    by_id = cytoplex.scan(store).to_anndata(var_names="gene_id")
+    by_id = cytoplex.scan(store).to_anndata(var_names="feature_id")
     assert list(by_id.var_names) == ["ENSG01", "ENSG02", "ENSG03"]
-    assert "gene_id" not in by_id.var.columns
+    assert "feature_id" not in by_id.var.columns
 
 
 def test_suffixes_skip_names_genes_already_have(tmp_path: Path) -> None:
@@ -158,7 +158,7 @@ def test_suffixes_skip_names_genes_already_have(tmp_path: Path) -> None:
 def test_a_gene_without_a_symbol_keeps_its_id(tmp_path: Path) -> None:
     var = pd.DataFrame(
         {"symbol": pd.Categorical(["CD3E", None, "CD4"])},
-        index=pd.Index(["ENSG01", "ENSG02", "ENSG03"], name="gene_id"),
+        index=pd.Index(["ENSG01", "ENSG02", "ENSG03"], name="feature_id"),
     )
     source = anndata.AnnData(
         np.ones((2, 3), np.float32),
@@ -188,7 +188,7 @@ def test_var_names_not_a_text_gene_column_is_ky_e215(
         atlas.to_anndata(var_names=column)
     assert raised.value.code == "CP-E215"
     assert problem in str(raised.value)
-    assert "'gene_id', 'symbol'" in str(raised.value)
+    assert "'feature_id', 'symbol'" in str(raised.value)
 
 
 def test_errors_leave_no_temporary_file(store: Path) -> None:
@@ -285,6 +285,6 @@ def test_documented_plots_build_from_a_cytoplex_result(
         assert colour in frame.columns, name
     # The dotplot: one row per marker gene and cluster.
     markers = namespace["marker_genes"]
-    n_genes = sum(len(genes) for genes in markers.values())
+    n_features = sum(len(genes) for genes in markers.values())
     n_clusters = len(adata.obs["leiden"].cat.categories)
-    assert namespace["markers_dotplot"].data.height == n_genes * n_clusters
+    assert namespace["markers_dotplot"].data.height == n_features * n_clusters

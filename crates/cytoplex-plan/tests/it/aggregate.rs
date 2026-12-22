@@ -21,8 +21,8 @@ use cytoplex_plan::{
 
 const SCHEMA: &str = r#"{
   "n_cells": 6,
-  "n_genes": 3,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 3,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [
     {"name": "cell_id", "dtype": "String"},
     {"name": "sample", "dtype": "Enum", "n_categories": 2, "ordered": false},
@@ -30,8 +30,8 @@ const SCHEMA: &str = r#"{
     {"name": "score", "dtype": "Float64"},
     {"name": "n_cells", "dtype": "Int64"}
   ]},
-  "genes": {"columns": [
-    {"name": "gene_id", "dtype": "String"},
+  "features": {"columns": [
+    {"name": "feature_id", "dtype": "String"},
     {"name": "symbol", "dtype": "Enum", "n_categories": 3, "ordered": false}
   ]},
   "layers": [
@@ -87,7 +87,7 @@ fn the_aggregated_schema_has_the_groups_as_cells() {
     assert_eq!(schema.n_cells(), None, "the groups are known when it runs");
     assert_eq!(schema.atlas().n_cells, 2, "at most the sample's categories");
     assert_eq!(plan.known_groups(), Some(2));
-    assert_eq!(schema.n_genes(), Some(3));
+    assert_eq!(schema.n_features(), Some(3));
     let layers = &schema.atlas().layers;
     assert_eq!(layers.len(), 1);
     assert_eq!(layers[0].name, "counts");
@@ -330,15 +330,15 @@ fn plan_json_round_trips_across_aggregates() {
 fn written_store() -> Arc<Plan> {
     let written: cytoplex_core::AtlasSchema = serde_json::from_str(
         r#"{
-  "n_cells": 2, "n_genes": 3,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_cells": 2, "n_features": 3,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [
     {"name": "cell_id", "dtype": "String"},
     {"name": "sample", "dtype": "Enum", "n_categories": 2, "ordered": false},
     {"name": "n_cells", "dtype": "Int64"}
   ]},
-  "genes": {"columns": [
-    {"name": "gene_id", "dtype": "String"},
+  "features": {"columns": [
+    {"name": "feature_id", "dtype": "String"},
     {"name": "symbol", "dtype": "Enum", "n_categories": 3, "ordered": false}
   ]},
   "layers": [{"name": "counts", "dtype": "uint32", "nnz": 4}],
@@ -440,7 +440,7 @@ fn a_limit_holds_the_aggregation() {
     let origin = plan.root().aggregated().unwrap();
     let mut input = scan().schema().clone();
     input.n_cells = 40_960;
-    input.n_genes = 2_000;
+    input.n_features = 2_000;
     input.layers[0].nnz = 10_000_000;
     let needed = |groups, blocks| {
         origin
@@ -488,7 +488,7 @@ fn stored_derived_gene_columns_are_dropped() {
         .iter()
         .map(|column| column.name.as_str())
         .collect();
-    assert_eq!(names, ["gene_id", "symbol"]);
+    assert_eq!(names, ["feature_id", "symbol"]);
     // The aggregation does not read it from its input either.
     let reads = plan.root().aggregated().unwrap().reads();
     assert!(!reads.contains(&Member::GeneColumn("n_detected".to_owned())));
@@ -516,7 +516,7 @@ fn highly_variable_genes_columns_are_dropped() {
         let plan = input
             .aggregate("sample", Some("counts"), AggregateHow::Sum)
             .unwrap();
-        assert_eq!(gene_columns(&plan), ["gene_id", "symbol"]);
+        assert_eq!(gene_columns(&plan), ["feature_id", "symbol"]);
         // So `pca(genes="auto")` on the groups uses every gene (issue #73).
         assert_eq!(plan.pca_auto_genes(), None);
         let reads = plan.root().aggregated().unwrap().reads();
@@ -530,14 +530,14 @@ fn highly_variable_genes_columns_are_dropped() {
     let plan = old
         .aggregate("sample", Some("counts"), AggregateHow::Sum)
         .unwrap();
-    assert_eq!(gene_columns(&plan), ["gene_id", "symbol"]);
+    assert_eq!(gene_columns(&plan), ["feature_id", "symbol"]);
     // A column a later step wrote again is that step's and stays; the others go.
     let rewritten = hvg
         .with_genes([("means".to_owned(), GeneExpr::column("symbol"))])
         .unwrap()
         .aggregate("sample", Some("counts"), AggregateHow::Sum)
         .unwrap();
-    assert_eq!(gene_columns(&rewritten), ["gene_id", "symbol", "means"]);
+    assert_eq!(gene_columns(&rewritten), ["feature_id", "symbol", "means"]);
     // Run again on the groups, they describe the groups and are kept by a second step.
     let again = Plan::scan(
         "cells.cpx",

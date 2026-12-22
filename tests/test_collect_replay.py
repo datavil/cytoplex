@@ -237,7 +237,7 @@ def test_columns_from_both_sides_are_recomputed(
     schema = json.loads((first / "schema.json").read_text())
     lineage = {
         column["name"]: column["lineage"]["node"]
-        for axis in ("cells", "genes")
+        for axis in ("cells", "features")
         for column in schema[axis]["columns"]
         if "lineage" in column
     }

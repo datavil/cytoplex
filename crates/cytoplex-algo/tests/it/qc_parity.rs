@@ -73,7 +73,7 @@ fn read_f64(path: &Path) -> Vec<f64> {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -193,7 +193,7 @@ fn qc_metrics_match_scanpy_on_fixtures() {
         let options = ConvertOptions {
             tiling: Tiling {
                 cell_block_size: 256,
-                gene_block_size: 4096,
+                feature_block_size: 4096,
             },
             ..ConvertOptions::default()
         };
@@ -347,7 +347,7 @@ fn gene_sets_from_literals_and_nulls() {
     let table = DataFrame::new(
         3,
         vec![
-            Column::new("gene_id".into(), ["G1", "G2", "G3"]),
+            Column::new("feature_id".into(), ["G1", "G2", "G3"]),
             Column::new("flag".into(), [Some(true), None, Some(false)]),
         ],
     )
@@ -359,7 +359,7 @@ fn gene_sets_from_literals_and_nulls() {
             .to_expr("test")
             .unwrap()
     };
-    let set = |genes: &GeneExpr| GeneSet::evaluate(&table, genes, "genes.parquet").unwrap();
+    let set = |genes: &GeneExpr| GeneSet::evaluate(&table, genes, "features.parquet").unwrap();
     assert_eq!(set(&literal(true)).mask(), [true, true, true]);
     assert_eq!(set(&literal(false)).mask(), [false, false, false]);
     assert_eq!(set(&GeneExpr::column("flag")).mask(), [true, false, false]);

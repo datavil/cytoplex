@@ -141,15 +141,15 @@ pub fn to_scipy<'py, T: Element>(
 ) -> PyResult<Bound<'py, PyAny>> {
     let CsrMatrix {
         n_cells,
-        n_genes,
+        n_features,
         indptr,
         indices,
         data,
     } = matrix;
-    let (indptr, indices) = index_arrays(py, indptr, indices, n_genes);
+    let (indptr, indices) = index_arrays(py, indptr, indices, n_features);
     let data = PyArray1::from_vec(py, data).into_any();
     let keywords = PyDict::new(py);
-    keywords.set_item("shape", (n_cells, n_genes))?;
+    keywords.set_item("shape", (n_cells, n_features))?;
     // The arrays are new and of SciPy's dtypes: nothing to copy again.
     keywords.set_item("copy", false)?;
     py.import("scipy.sparse")?
@@ -180,7 +180,7 @@ pub fn dense_bytes<T>(rows: u64, columns: u64) -> u128 {
     (u128::from(rows) * u128::from(columns)).saturating_mul(std::mem::size_of::<T>() as u128)
 }
 
-/// `matrix` densified to a new row-major `n_cells x n_genes` NumPy array, absent
+/// `matrix` densified to a new row-major `n_cells x n_features` NumPy array, absent
 /// entries 0 (R9), for the terminal `method`.
 ///
 /// # Errors
@@ -192,7 +192,7 @@ pub fn to_dense<'py, T: Element + Copy + Default>(
     matrix: &CsrMatrix<T>,
     max_bytes: u64,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let (n_rows, n_columns) = (matrix.n_cells, matrix.n_genes);
+    let (n_rows, n_columns) = (matrix.n_cells, matrix.n_features);
     let bytes = dense_bytes::<T>(n_rows, n_columns);
     if bytes > u128::from(max_bytes) {
         let error = dense_too_large(

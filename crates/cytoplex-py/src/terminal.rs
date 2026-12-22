@@ -102,7 +102,7 @@ pub fn densest_block_percent(plan: &OptimizedPlan) -> Result<u64, CytoplexError>
         let scan = plan.root();
         let schema = scan.schema();
         let source = scan_source(scan);
-        let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling)?;
+        let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
         for layer in &schema.layers {
             if layer.nnz > 0 && reads.contains(&Member::Layer(layer.name.clone())) {
                 densest = densest.max(source.densest_block_percent(&layer.name, grid)?);

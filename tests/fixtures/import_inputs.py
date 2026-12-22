@@ -5,7 +5,7 @@ What it does: writes every fixture in every input format ``cytoplex.convert`` re
 directories v2 and v3), reads each back with anndata or scanpy, and writes what cytoplex
 must store: per layer the canonical CSR (``<layer>.indptr`` u64, ``.indices`` u32,
 ``.data`` f32 or u32, little-endian), the tables (``cells.parquet``,
-``genes.parquet``, Enum columns as strings) and the ``schema.json`` column entries
+``features.parquet``, Enum columns as strings) and the ``schema.json`` column entries
 (plus each Enum's category list).
 A ``manifest.json`` lists the cases. The Rust test
 ``crates/cytoplex-store/tests/it/import_parity.rs`` converts every case and compares.
@@ -144,7 +144,9 @@ def _expected(
     directory.mkdir(parents=True)
     schema = {
         "cells": _write_table(directory, "cells.parquet", "cell_id", cell_ids, cells),
-        "genes": _write_table(directory, "genes.parquet", "gene_id", gene_ids, genes),
+        "features": _write_table(
+            directory, "features.parquet", "feature_id", gene_ids, genes
+        ),
         "layers": [
             _write_layer(directory, name, matrix) for name, matrix in layers.items()
         ],
@@ -156,7 +158,7 @@ def _with_extra_columns(adata: Any) -> Any:
     """Add one obs and var column of every encoding anndata writes (synthetic only)."""
     import pandas as pd
 
-    n_cells, n_genes = adata.shape
+    n_cells, n_features = adata.shape
     rows = np.arange(n_cells)
     obs = adata.obs
     obs["int16"] = (rows % 7).astype(np.int16)
@@ -176,8 +178,8 @@ def _with_extra_columns(adata: Any) -> Any:
         ordered=True,
     )
     obs["cluster"] = pd.Categorical(rows % 3 * 10)
-    adata.var["highly_variable"] = np.arange(n_genes) % 3 == 0
-    adata.var["dispersion"] = np.arange(n_genes, dtype=np.float32) / 2
+    adata.var["highly_variable"] = np.arange(n_features) % 3 == 0
+    adata.var["dispersion"] = np.arange(n_features, dtype=np.float32) / 2
     return adata
 
 
@@ -229,7 +231,7 @@ def _tenx_cases(dataset: Dataset, out: Path) -> list[dict[str, Any]]:
     import scanpy as sc
 
     cases: list[dict[str, Any]] = []
-    n_cells, n_genes = dataset.n_cells, dataset.n_genes
+    n_cells, n_features = dataset.n_cells, dataset.n_genes
     counts = dataset.data.astype(np.int32)
     barcodes = _fixed_strings(dataset.cells["cell_id"])
     gene_ids = _fixed_strings(dataset.genes["gene_id"])
@@ -243,16 +245,18 @@ def _tenx_cases(dataset: Dataset, out: Path) -> list[dict[str, Any]]:
             group.create_dataset("data", data=counts, **gzip_options)
             group.create_dataset("indices", data=dataset.indices.astype(np.int64))
             group.create_dataset("indptr", data=dataset.indptr.astype(np.int64))
-            group.create_dataset("shape", data=np.array([n_genes, n_cells], np.int32))
+            group.create_dataset(
+                "shape", data=np.array([n_features, n_cells], np.int32)
+            )
             if version == "v3":
                 features = group.create_group("features")
                 features.create_dataset("id", data=gene_ids, **gzip_options)
                 features.create_dataset("name", data=symbols, **gzip_options)
-                kinds = np.full(n_genes, b"Gene Expression", dtype="S16")
+                kinds = np.full(n_features, b"Gene Expression", dtype="S16")
                 kinds[-2:] = b"Antibody Capture"
                 features.create_dataset("feature_type", data=kinds)
                 features.create_dataset(
-                    "genome", data=np.full(n_genes, b"GRCh38", dtype="S6")
+                    "genome", data=np.full(n_features, b"GRCh38", dtype="S6")
                 )
                 features.create_dataset(
                     "_all_tag_keys", data=np.array([b"genome"], dtype="S6")
@@ -295,8 +299,8 @@ def _mtx_cases(dataset: Dataset, out: Path) -> list[dict[str, Any]]:
         suffix = ".gz" if version == "v3" else ""
         mmwrite(directory / "matrix.mtx", matrix.T.tocoo(), field="integer")
         rows = [
-            f"{gene_id}\t{symbol}" + ("\tGene Expression" if version == "v3" else "")
-            for gene_id, symbol in zip(
+            f"{feature_id}\t{symbol}" + ("\tGene Expression" if version == "v3" else "")
+            for feature_id, symbol in zip(
                 dataset.genes["gene_id"], dataset.genes["symbol"], strict=True
             )
         ]

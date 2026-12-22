@@ -103,7 +103,7 @@ struct Source<'a> {
 /// Each source is a cytoplex store (a directory with a root `zarr.json`) or an input
 /// [`crate::convert`] reads. Cells come in source order; the cell table holds the
 /// sources' columns (see `concat_tables`) and `label`, an `Enum` of `keys`. Genes are
-/// matched by `gene_id`.
+/// matched by `feature_id`.
 ///
 /// # Errors
 /// - `CP-E104` for no sources, sources with layers but none in common under
@@ -574,7 +574,7 @@ fn checked_block(
     indptr: AlignedBuffer<u64>,
     indices: AlignedBuffer<u32>,
     data: CellData,
-    n_genes: u64,
+    n_features: u64,
 ) -> Result<CellBlock, CytoplexError> {
     CellBlock::from_parts(
         CellBlockParts {
@@ -582,14 +582,19 @@ fn checked_block(
             indices,
             data,
         },
-        n_genes,
+        n_features,
     )
 }
 
 /// A block of `n_rows` rows without entries.
-fn empty_block(n_rows: u64, n_genes: u64, dtype: ValueDtype) -> CellBlock {
+fn empty_block(n_rows: u64, n_features: u64, dtype: ValueDtype) -> CellBlock {
     let indptr = AlignedBuffer::from(&vec![0_u64; n_rows as usize + 1][..]);
-    CellBlock::new(indptr, AlignedBuffer::new(), CellData::new(dtype), n_genes)
+    CellBlock::new(
+        indptr,
+        AlignedBuffer::new(),
+        CellData::new(dtype),
+        n_features,
+    )
 }
 
 /// One layer of a cytoplex store, read by rows.
@@ -616,7 +621,7 @@ impl RowSource for StoreRows {
         {
             return Ok(block);
         }
-        let n_genes = self.reader.grid().n_genes();
+        let n_features = self.reader.grid().n_features();
         let mut indptr = AlignedBuffer::from(&[0_u64][..]);
         let mut indices = AlignedBuffer::new();
         let mut data = CellData::new(self.dtype);
@@ -632,6 +637,6 @@ impl RowSource for StoreRows {
                 _ => {}
             }
         }
-        checked_block(indptr, indices, data, n_genes)
+        checked_block(indptr, indices, data, n_features)
     }
 }

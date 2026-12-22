@@ -169,7 +169,7 @@ def test_gene_metrics_and_log1p_columns_match_scanpy(tmp_path: Path) -> None:
         )
     )
     genes = columns.genes.to_polars()
-    assert genes["gene_id"].to_list() == list(adata.var_names)
+    assert genes["feature_id"].to_list() == list(adata.var_names)
     assert genes.schema["n_cells_by_counts"] == pl.UInt32
     assert (
         genes["n_cells_by_counts"].to_list() == adata.var["n_cells_by_counts"].tolist()

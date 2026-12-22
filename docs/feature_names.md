@@ -6,8 +6,8 @@ The resolver is `cytoplex_core::Resolver`; Python reaches it through `Atlas.reso
 ## 1. When names resolve
 
 A plan resolves every name once, when the expression is given to it, against what the
-plan saw when it was built: the store's `schema.json`, the `gene_id` column of
-`genes.parquet` (both read by the scan) and the plan's default layer
+plan saw when it was built: the store's `schema.json`, the `feature_id` column of
+`features.parquet` (both read by the scan) and the plan's default layer
 (`with_default_layer`). The resolved expression names everything in full and is what
 the plan stores. Adding a column, a layer or a gene to the store, or setting another
 default layer downstream, never changes an expression that is already resolved.
@@ -20,7 +20,7 @@ at the **first** `:` (so a gene ID may contain `:`). There are three forms:
 | Form | Means | Built by |
 | --- | --- | --- |
 | `meta:<column>` | a column of the cell table | `cell_column(column)` |
-| `<layer>:<gene_id>` | gene `gene_id` read from layer `layer` | `gene_expression(gene_id, layer=layer)` |
+| `<layer>:<feature_id>` | gene `feature_id` read from layer `layer` | `gene_expression(feature_id, layer=layer)` |
 | `<embedding>:<component>` | component `component` (0-based) of a cell embedding | `cell_embedding(embedding, component)` |
 
 - `<component>` is written in decimal, without a sign or leading zeros (`0`, `12`).
@@ -33,7 +33,7 @@ name (format.md §2.1). The resolver tries every form against the schema and kee
 those that exist:
 
 - `meta:<column>` matches if the cell table has that column.
-- `<layer>:<gene_id>` matches if `layer` is a layer and `gene_id` is a gene ID.
+- `<layer>:<feature_id>` matches if `layer` is a layer and `feature_id` is a gene ID.
 - `<embedding>:<component>` matches if `embedding` is a cell embedding and
   `component` is below its width.
 
@@ -52,17 +52,17 @@ The gene layer is the plan's default layer, or without one the layer the latest
 is `CP-E211`.
 
 A short name never names an embedding (it needs a component). Full names hold gene IDs,
-never symbols: the resolved expression is `<layer>:<gene_id>`, which `explain()` shows.
+never symbols: the resolved expression is `<layer>:<feature_id>`, which `explain()` shows.
 
 ## 3.1 Gene symbols
 
 `gene_expression(symbol, by="symbol")` names a gene by its symbol, the `symbol` column
-of `genes.parquet` (format.md §5.2), matched exactly (case included; nulls match
+of `features.parquet` (format.md §5.2), matched exactly (case included; nulls match
 nothing). A file that keeps symbols in another column, as CELLxGENE files do, names it when
 it is read: `convert(..., symbol="feature_name")`, and the same for `scan` of an `.h5ad`
 file, `from_anndata` and `concat`. The resolver turns it into the gene's ID once, when the plan is built (R6):
-the stored expression is `gene_expression(<gene_id>, layer=...)`, so its full name is
-`<layer>:<gene_id>`. Symbols need not be unique, so:
+the stored expression is `gene_expression(<feature_id>, layer=...)`, so its full name is
+`<layer>:<feature_id>`. Symbols need not be unique, so:
 
 | Genes with this symbol | Result |
 | --- | --- |

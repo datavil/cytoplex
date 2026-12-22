@@ -44,8 +44,8 @@ cell_column(name: str, /) -> CellExpr[Unknown]
 A column of the cell table, as a ``CellExpr``.
 
 ```python
->>> cell_column("n_genes") > 200
-cell_column('n_genes') > 200
+>>> cell_column("n_features") > 200
+cell_column('n_features') > 200
 ```
 
 ### cell_col
@@ -57,8 +57,8 @@ cell_col(name: str, /) -> CellExpr[Unknown]
 Alias of ``cell_column``: a column of the cell table, as a ``CellExpr``.
 
 ```python
->>> cell_col("n_genes") > 200
-cell_column('n_genes') > 200
+>>> cell_col("n_features") > 200
+cell_column('n_features') > 200
 ```
 
 ### cell_embedding
@@ -104,16 +104,16 @@ Combine several samples into a new cytoplex store, as ``anndata.concat``.
 >>> for name, genes in [("a", "ENSG01\tCD3E\nENSG02\tCD4\n"), ("b", "ENSG02\tCD4\n")]:
 ...     sample = folder / name
 ...     sample.mkdir()
-...     n_genes = genes.count("\n")
+...     n_features = genes.count("\n")
 ...     _ = (sample / "matrix.mtx").write_text(
 ...         "%%MatrixMarket matrix coordinate integer general\n"
-...         f"{n_genes} 1 1\n{n_genes} 1 7\n"
+...         f"{n_features} 1 1\n{n_features} 1 7\n"
 ...     )
 ...     _ = (sample / "barcodes.tsv").write_text(f"{name}-AAAC-1\n")
 ...     _ = (sample / "genes.tsv").write_text(genes)
 >>> cp.concat([folder / "a", folder / "b"], folder / "both.cpx", join="outer")
 >>> schema = json.loads((folder / "both.cpx" / "schema.json").read_text())
->>> schema["n_cells"], schema["n_genes"]
+>>> schema["n_cells"], schema["n_features"]
 (2, 2)
 >>> pl.read_parquet(folder / "both.cpx" / "cells.parquet")["sample"].to_list()
 ['a', 'b']
@@ -143,7 +143,7 @@ Import a single-cell matrix file into a new cytoplex store.
 ... )
 >>> cp.convert(folder, folder / "pbmc.cpx")
 >>> schema = json.loads((folder / "pbmc.cpx" / "schema.json").read_text())
->>> schema["n_cells"], schema["n_genes"], schema["layers"]
+>>> schema["n_cells"], schema["n_features"], schema["layers"]
 (2, 3, [{'name': 'counts', 'dtype': 'uint32', 'nnz': 3}])
 ```
 
@@ -200,20 +200,20 @@ Read a plan from the JSON text that ``Atlas.to_json`` wrote.
 
 ```python
 >>> text = (
-...     '{"format":"cytoplex-plan","version":1,"nodes":[{"id":0,"input":null,"step":'
-...     '{"method":"scan","source":"pbmc.cpx","schema":{"n_cells":2,"n_genes":1,'
-...     '"tiling":{"cell_block_size":4096,"gene_block_size":1024},'
+...     '{"format":"cytoplex-plan","version":2,"nodes":[{"id":0,"input":null,"step":'
+...     '{"method":"scan","source":"pbmc.cpx","schema":{"n_cells":2,"n_features":1,'
+...     '"tiling":{"cell_block_size":4096,"feature_block_size":1024},'
 ...     '"cells":{"columns":[{"name":"cell_id","dtype":"String"}]},'
-...     '"genes":{"columns":[{"name":"gene_id","dtype":"String"}]},'
+...     '"features":{"columns":[{"name":"feature_id","dtype":"String"}]},'
 ...     '"layers":[{"name":"counts","dtype":"uint32","nnz":2}],'
 ...     '"embeddings":[],"graphs":[]},"gene_ids":["CD3E"],"symbols":null}}]}'
 ... )
 >>> print(from_json(text))
 SCAN "pbmc.cpx" (2 cells x 1 genes)
->>> from_json('{"format":"cytoplex-plan","version":2,"nodes":[]}')
+>>> from_json('{"format":"cytoplex-plan","version":1,"nodes":[]}')
 Traceback (most recent call last):
     ...
-cytoplex.errors.PlanError: CP-E218: the plan JSON has version 2, but this cytoplex reads only version 1...
+cytoplex.errors.PlanError: CP-E218: the plan JSON has version 1, but this cytoplex reads only version 2...
 ```
 
 ### gene_column
@@ -258,7 +258,7 @@ gene_embedding('loadings', 1) > 0
 ### gene_expression
 
 ```python
-gene_expression(gene_id: str, /, *, layer: str | None = None, by: Literal['id', 'symbol'] = 'id') -> CellExpr[Numeric]
+gene_expression(feature_id: str, /, *, layer: str | None = None, by: Literal['id', 'symbol'] = 'id') -> CellExpr[Numeric]
 ```
 
 The values of one gene across cells, as a ``CellExpr``.
@@ -332,10 +332,10 @@ validate_plan(text: str, /) -> list[PlanDiagnostic]
 Check a plan JSON and list what is wrong with it, without raising.
 
 ```python
->>> diagnostics = validate_plan('{"format": "cytoplex-plan", "version": 1, "nodes": []}')
+>>> diagnostics = validate_plan('{"format": "cytoplex-plan", "version": 2, "nodes": []}')
 >>> [(diagnostic["code"], diagnostic["path"]) for diagnostic in diagnostics]
 [('CP-E217', '/nodes')]
->>> validate_plan('{"format": "cytoplex-plan", "version": 2, "nodes": []}')[0]["code"]
+>>> validate_plan('{"format": "cytoplex-plan", "version": 1, "nodes": []}')[0]["code"]
 'CP-E218'
 >>> validate_plan("not json")[0]["message"]
 'the plan JSON is invalid at line 1 column 2: expected ident'
@@ -357,11 +357,11 @@ A lazy, immutable plan over a cytoplex store.
 >>> print(atlas)
 SCAN "..." (2 cells x 3 genes)
 >>> atlas
-Atlas  2 cells × 3 genes
+Atlas  2 cells × 3 features
 ├─ cells
 │  └─ cell_id       String
-├─ genes
-│  ├─ gene_id       String
+├─ features
+│  ├─ feature_id    String
 │  ├─ symbol        Enum
 │  └─ feature_type  Enum
 ├─ layers
@@ -432,7 +432,7 @@ The names of the plan's cell graphs, in stored order, then those its steps add.
 Atlas.shape: tuple[int, int]
 ```
 
-The number of cells and genes, ``(n_cells, n_genes)``, as the plan knows them without reading data.
+The number of cells and genes, ``(n_cells, n_features)``, as the plan knows them without reading data.
 
 ```python
 >>> scan(store).shape
@@ -462,7 +462,7 @@ The gene table: a read-only, lazy handle (nothing is read).
 
 ```python
 >>> scan(store).genes.names()
-['gene_id', 'symbol', 'feature_type']
+['feature_id', 'symbol', 'feature_type']
 ```
 
 ### Atlas.with_default_layer
@@ -893,7 +893,7 @@ SCRUBLET "counts" -> ["doublet_score", "predicted_doublet"] sim_doublet_ratio=2 
 ### Atlas.rank_genes_groups
 
 ```python
-Atlas.rank_genes_groups(groupby: str, /, *, method: Literal['t-test', 'wilcoxon'] = 't-test', layer: str | None = None, groups: Sequence[str] | None = None, reference: str | None = None, n_genes: int | None = None, rankby_abs: bool = False, tie_correct: bool = False, correction: Literal['benjamini-hochberg', 'bonferroni'] = 'benjamini-hochberg', threads: int | None = None) -> polars.LazyFrame
+Atlas.rank_genes_groups(groupby: str, /, *, method: Literal['t-test', 'wilcoxon'] = 't-test', layer: str | None = None, groups: Sequence[str] | None = None, reference: str | None = None, n_features: int | None = None, rankby_abs: bool = False, tie_correct: bool = False, correction: Literal['benjamini-hochberg', 'bonferroni'] = 'benjamini-hochberg', threads: int | None = None) -> polars.LazyFrame
 ```
 
 Rank the genes of each group by a differential expression test (scanpy's ``rank_genes_groups`` then ``rank_genes_groups_df``).
@@ -901,7 +901,7 @@ Rank the genes of each group by a differential expression test (scanpy's ``rank_
 ```python
 >>> frame = scan(store).rank_genes_groups("cell_id", layer="counts")
 >>> frame.collect_schema().names()
-['group', 'gene_id', 'statistic', 'log_fold_change', 'p_value', 'adjusted_p_value']
+['group', 'feature_id', 'statistic', 'log_fold_change', 'p_value', 'adjusted_p_value']
 ```
 
 ### Atlas.differential_expression
@@ -916,7 +916,7 @@ Test a condition across pseudobulk samples: DESeq2's negative-binomial Wald test
 >>> samples = scan(store).aggregate("cell_id", layer="counts")
 >>> frame = samples.differential_expression("cell_id", test="c2", reference="c1")
 >>> frame.collect_schema().names()
-['gene_id', 'base_mean', 'log2_fold_change', 'log2_fold_change_se', 'statistic', 'p_value', 'adjusted_p_value']
+['feature_id', 'base_mean', 'log2_fold_change', 'log2_fold_change_se', 'statistic', 'p_value', 'adjusted_p_value']
 ```
 
 ### Atlas.on
@@ -999,7 +999,7 @@ Run the plan and return its output as an ``anndata.AnnData``, for scanpy and for
 >>> adata = atlas.to_anndata(var_names="symbol")
 >>> adata.shape
 (2, 3)
->>> list(adata.var_names), list(adata.var["gene_id"])
+>>> list(adata.var_names), list(adata.var["feature_id"])
 (['CD3E', 'CD4', 'MS4A1'], ['ENSG01', 'ENSG02', 'ENSG03'])
 >>> pca = atlas.pca(into="pca", n_components=1, seed=0)
 >>> list(pca.to_anndata().obsm)
@@ -1156,12 +1156,12 @@ The schema of the plan's output, as a ``dict``; reads no data.
 
 ```python
 >>> schema = scan(store).schema()
->>> schema["n_cells"], schema["n_genes"]
+>>> schema["n_cells"], schema["n_features"]
 (2, 3)
 >>> schema["layers"]
 [{'name': 'counts', 'dtype': 'uint32', 'nnz': 3}]
->>> [column["name"] for column in schema["genes"]["columns"]]
-['gene_id', 'symbol', 'feature_type']
+>>> [column["name"] for column in schema["features"]["columns"]]
+['feature_id', 'symbol', 'feature_type']
 >>> kept = scan(store).filter(cell_column("cell_id") != "AAAC-1")
 >>> kept.schema()["n_cells"] is None
 True
@@ -1293,7 +1293,7 @@ Write the plan as JSON text, to store it or send it elsewhere.
 >>> atlas = scan(store).filter(genes)
 >>> text = atlas.to_json()
 >>> text[:43]
-'{"format":"cytoplex-plan","version":1,"node'
+'{"format":"cytoplex-plan","version":2,"node'
 >>> print(from_json(text))
 FILTER_GENES gene_column('feature_type') == 'Gene Expression'
 SCAN "..." (2 cells x 3 genes)
@@ -1699,7 +1699,7 @@ The column names, ID column first, as Polars' ``DataFrame.columns`` gives them: 
 
 ```python
 >>> scan(store).genes.columns
-['gene_id', 'symbol', 'feature_type']
+['feature_id', 'symbol', 'feature_type']
 ```
 
 ### Table.names
@@ -1712,7 +1712,7 @@ The column names, ID column first, in stored order.
 
 ```python
 >>> scan(store).genes.names()
-['gene_id', 'symbol', 'feature_type']
+['feature_id', 'symbol', 'feature_type']
 ```
 
 ### Table.schema
@@ -1750,7 +1750,7 @@ Table.to_polars(*, memory_limit: str | int | None = None, threads: int | None = 
 Run the plan and return the table as a Polars ``DataFrame``.
 
 ```python
->>> scan(store).genes.to_polars()["gene_id"].to_list()
+>>> scan(store).genes.to_polars()["feature_id"].to_list()
 ['ENSG01', 'ENSG02', 'ENSG03']
 ```
 
@@ -1776,8 +1776,8 @@ class CellExpr(Generic[_D_co])
 An expression with one value per cell.
 
 ```python
->>> cell_column("n_genes") > 200
-cell_column('n_genes') > 200
+>>> cell_column("n_features") > 200
+cell_column('n_features') > 200
 ```
 
 ### CellExpr.dtype
@@ -1843,8 +1843,8 @@ CellExpr.recompute() -> CellExpr[_D_co]
 This column, computed again from its lineage instead of read as stored.
 
 ```python
->>> cell_column("n_genes").recompute()
-cell_column('n_genes').recompute()
+>>> cell_column("n_features").recompute()
+cell_column('n_features').recompute()
 ```
 
 ### CellExpr.str
@@ -1975,8 +1975,8 @@ GeneExpr.recompute() -> GeneExpr[_D_co]
 This column, computed again from its lineage instead of read as stored.
 
 ```python
->>> cell_column("n_genes").recompute()
-cell_column('n_genes').recompute()
+>>> cell_column("n_features").recompute()
+cell_column('n_features').recompute()
 ```
 
 ### GeneExpr.str
@@ -2180,7 +2180,7 @@ class dtypes.Boolean(ExprDtype)
 ```python
 >>> from cytoplex import cell_column
 >>> from cytoplex.dtypes import Boolean
->>> (cell_column("n_genes") > 200).dtype is Boolean
+>>> (cell_column("n_features") > 200).dtype is Boolean
 True
 ```
 
@@ -2238,7 +2238,7 @@ Not known until the plan is built: a column not yet resolved (task 3.5).
 ```python
 >>> from cytoplex import cell_column
 >>> from cytoplex.dtypes import Unknown
->>> cell_column("n_genes").dtype is Unknown
+>>> cell_column("n_features").dtype is Unknown
 True
 ```
 
@@ -2253,7 +2253,7 @@ class AxisError(CytoplexError, TypeError)
 An expression mixes the cells and genes axes (R5).
 
 ```python
->>> error = AxisError("CP-E202", operation="&", cell_expression="cell_column('n_genes') > 200", gene_expression="gene_column('highly_variable')")
+>>> error = AxisError("CP-E202", operation="&", cell_expression="cell_column('n_features') > 200", gene_expression="gene_column('highly_variable')")
 >>> error.code
 'CP-E202'
 >>> isinstance(error, TypeError)
@@ -2333,7 +2333,7 @@ class ExpressionError(CytoplexError, TypeError)
 An expression is given an operand, or used in a context, that it does not support.
 
 ```python
->>> error = ExpressionError("CP-E205", operation="str.starts_with", accepted="a string expression", got="a numeric expression", operand="cell_column('n_genes') + 1")
+>>> error = ExpressionError("CP-E205", operation="str.starts_with", accepted="a string expression", got="a numeric expression", operand="cell_column('n_features') + 1")
 >>> error.code
 'CP-E205'
 >>> isinstance(error, TypeError)
@@ -2397,7 +2397,7 @@ class LineageError(CytoplexError, ValueError)
 A column is asked to be recomputed but records no lineage to recompute it from.
 
 ```python
->>> error = LineageError("CP-E302", expression="cell_column('n_genes').recompute()", kind="cell column", column="n_genes")
+>>> error = LineageError("CP-E302", expression="cell_column('n_features').recompute()", kind="cell column", column="n_features")
 >>> error.code
 'CP-E302'
 >>> isinstance(error, ValueError)
@@ -2525,7 +2525,7 @@ class StaleColumnError(CytoplexError, ValueError)
 A derived column is read after its inputs changed upstream.
 
 ```python
->>> error = StaleColumnError("CP-E301", column="n_genes", changed_by="filter_genes")
+>>> error = StaleColumnError("CP-E301", column="n_features", changed_by="filter_genes")
 >>> error.code
 'CP-E301'
 >>> isinstance(error, ValueError)

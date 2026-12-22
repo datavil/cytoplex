@@ -34,7 +34,7 @@ const N_GENES: usize = 12;
 /// Small tiles, so the store has several cell blocks.
 const TILING: Tiling = Tiling {
     cell_block_size: 16,
-    gene_block_size: 8,
+    feature_block_size: 8,
 };
 
 /// The I/O counter: every key read through the storage.
@@ -97,7 +97,7 @@ fn write_store(target: &Path) {
     let cell_ids: Vec<String> = (0..N_CELLS).map(|cell| format!("c{cell}")).collect();
     let genes = DataFrame::new(
         N_GENES,
-        vec![Series::new("gene_id".into(), gene_ids).into_column()],
+        vec![Series::new("feature_id".into(), gene_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -133,7 +133,7 @@ fn write_store(target: &Path) {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 

@@ -105,15 +105,15 @@ fn schema() -> impl Strategy<Value = AtlasSchema> {
     )
         .prop_map(
             |(
-                (n_cells, n_genes, cell_block_size, gene_block_size),
+                (n_cells, n_features, cell_block_size, feature_block_size),
                 (cells, genes, layers),
                 (embeddings, graphs, modalities),
             )| AtlasSchema {
                 n_cells,
-                n_genes,
+                n_features,
                 tiling: Tiling {
                     cell_block_size,
-                    gene_block_size,
+                    feature_block_size,
                 },
                 cells,
                 genes,
@@ -149,10 +149,10 @@ proptest! {
 /// The example of format.md §8, pretty-printed as cytoplex-store writes it.
 const SPEC_EXAMPLE: &str = r#"{
   "n_cells": 2700,
-  "n_genes": 32738,
+  "n_features": 32738,
   "tiling": {
     "cell_block_size": 4096,
-    "gene_block_size": 1024
+    "feature_block_size": 1024
   },
   "cells": {
     "columns": [
@@ -167,7 +167,7 @@ const SPEC_EXAMPLE: &str = r#"{
         "ordered": false
       },
       {
-        "name": "n_genes",
+        "name": "n_features",
         "dtype": "UInt32",
         "lineage": {
           "layer": "counts",
@@ -176,10 +176,10 @@ const SPEC_EXAMPLE: &str = r#"{
       }
     ]
   },
-  "genes": {
+  "features": {
     "columns": [
       {
-        "name": "gene_id",
+        "name": "feature_id",
         "dtype": "String"
       },
       {
@@ -236,11 +236,11 @@ fn spec_example_round_trips_byte_for_byte() {
 fn rejects_unknown_keys_wrong_types_and_missing_keys() {
     for (from, to, needle) in [
         (
-            "\"n_genes\": 32738,",
-            "\"n_genes\": 32738, \"extra\": 1,",
+            "\"n_features\": 32738,",
+            "\"n_features\": 32738, \"extra\": 1,",
             "unknown field `extra`",
         ),
-        ("\"n_genes\": 32738,", "", "missing field `n_genes`"),
+        ("\"n_features\": 32738,", "", "missing field `n_features`"),
         ("\"uint32\"", "\"int64\"", "unknown variant `int64`"),
         (
             "\"axis\": \"cells\",\n      \"width\"",
@@ -250,8 +250,8 @@ fn rejects_unknown_keys_wrong_types_and_missing_keys() {
         ("\"width\": 50", "\"width\": -1", "invalid value"),
         ("\"nnz\": 37134", "\"nnz\": 1.5", "invalid type"),
         (
-            "\"gene_block_size\": 1024",
-            "\"gene_block_size\": 1024, \"x\": 0",
+            "\"feature_block_size\": 1024",
+            "\"feature_block_size\": 1024, \"x\": 0",
             "unknown field `x`",
         ),
     ] {

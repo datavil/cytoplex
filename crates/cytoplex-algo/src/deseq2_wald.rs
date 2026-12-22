@@ -223,10 +223,10 @@ fn least_squares_2x2(a: [f64; 4], b: [f64; 2]) -> (f64, f64) {
 
 /// DESeq2's independent filtering (PyDESeq2's `_independent_filtering`).
 fn independent_filtering(p_values: &[f64], base_means: &[f64], alpha: f64) -> Vec<f64> {
-    let n_genes = p_values.len();
+    let n_features = p_values.len();
     let mut sorted: Vec<f64> = base_means.iter().copied().filter(|m| !m.is_nan()).collect();
     if sorted.is_empty() {
-        return vec![f64::NAN; n_genes];
+        return vec![f64::NAN; n_features];
     }
     sorted.sort_by(f64::total_cmp);
     let lower = sorted.iter().filter(|m| **m == 0.0).count() as f64 / sorted.len() as f64;
@@ -236,10 +236,10 @@ fn independent_filtering(p_values: &[f64], base_means: &[f64], alpha: f64) -> Ve
     let mut rejections = Vec::with_capacity(theta.len());
     for &q in &theta {
         let cutoff = quantile(&sorted, q);
-        let used: Vec<usize> = (0..n_genes)
+        let used: Vec<usize> = (0..n_features)
             .filter(|&gene| base_means[gene] >= cutoff && !p_values[gene].is_nan())
             .collect();
-        let mut column = vec![f64::NAN; n_genes];
+        let mut column = vec![f64::NAN; n_features];
         let adjusted =
             benjamini_hochberg(&used.iter().map(|&gene| p_values[gene]).collect::<Vec<_>>());
         for (&gene, value) in used.iter().zip(adjusted) {
@@ -398,7 +398,7 @@ mod tests {
         let tests = wald(&fitted, &design, &[0.0, 1.0], options.min_mu, 0.05);
 
         // Exactly the genes given an outlier are refitted.
-        let refitted: Vec<usize> = (0..counts.n_genes())
+        let refitted: Vec<usize> = (0..counts.n_features())
             .filter(|&gene| fitted.coefficients[gene] != first.coefficients[gene])
             .collect();
         let mut injected: Vec<usize> = OUTLIERS.iter().map(|(gene, _)| *gene).collect();

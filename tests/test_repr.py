@@ -52,11 +52,11 @@ def _pipeline(atlas: Atlas) -> Atlas:
 
 
 SCANNED = """\
-Atlas  2 cells × 3 genes
+Atlas  2 cells × 3 features
 ├─ cells
 │  └─ cell_id       String
-├─ genes
-│  ├─ gene_id       String
+├─ features
+│  ├─ feature_id    String
 │  ├─ symbol        Enum
 │  └─ feature_type  Enum
 ├─ layers
@@ -64,20 +64,20 @@ Atlas  2 cells × 3 genes
 └─ plan  scan"""
 
 PLANNED = """\
-Atlas  ≤ 2 cells × ≤ 3 genes
+Atlas  ≤ 2 cells × ≤ 3 features
 ├─ cells
 │  └─ cell_id         String
-├─ genes
-│  ├─ gene_id         String
+├─ features
+│  ├─ feature_id      String
 │  ├─ symbol          Enum
 │  └─ feature_type    Enum
 ├─ layers
 │  ├─ counts          uint32
-│  ├─ norm            float32           planned
-│  └─ log1p           float32           planned
+│  ├─ norm            float32              planned
+│  └─ log1p           float32              planned
 ├─ embeddings
-│  ├─ X_pca           1 column          planned
-│  └─ X_pca_loadings  1 column (genes)  planned
+│  ├─ X_pca           1 column             planned
+│  └─ X_pca_loadings  1 column (features)  planned
 └─ plan  scan → filter_genes → normalize_total → log1p → filter_cells → pca"""
 
 
@@ -107,7 +107,7 @@ def test_a_collected_atlas_has_nothing_planned(store: Path) -> None:
         .collect()
     )
     text = repr(collected)
-    assert text.startswith("Atlas  1 cell × 3 genes\n")
+    assert text.startswith("Atlas  1 cell × 3 features\n")
     assert "planned" not in text
     assert text.endswith("└─ plan  collect")
     assert repr(collected.log1p(layer="counts", into="again")).endswith(
@@ -120,7 +120,7 @@ def test_jupyter_gets_the_same_tree_with_colors(store: Path) -> None:
     assert html.startswith("<pre ") and html.endswith("</pre>")
     plain = re.sub(r"<[^>]*>", "", html)
     assert "\n".join(line.rstrip() for line in plain.splitlines()) == PLANNED
-    for name in ("cell_id", "gene_id"):
+    for name in ("cell_id", "feature_id"):
         assert re.search(rf'<span style="font-weight:bold;[^"]*">{name}</span>', html)
 
 

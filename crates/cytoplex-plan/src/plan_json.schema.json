@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": {"const": "cytoplex-plan"},
-    "version": {"const": 1, "description": "The plan JSON version. Another version is CP-E218."},
+    "version": {"const": 2, "description": "The plan JSON version. Another version is CP-E218."},
     "nodes": {
       "description": "The nodes from the scan up: node i has id i and input i - 1 (null for the scan).",
       "type": "array",
@@ -103,7 +103,7 @@
         "method": true,
         "source": {"type": "string", "description": "The location of the store or .h5ad file."},
         "schema": {"$ref": "#/$defs/atlas_schema"},
-        "gene_ids": {"$ref": "#/$defs/strings", "description": "Every gene ID, in store order, unique; as many as schema.n_genes."},
+        "gene_ids": {"$ref": "#/$defs/strings", "description": "Every gene ID, in store order, unique; as many as schema.n_features."},
         "symbols": {
           "description": "One symbol per gene (null for none), or null when the store has no symbols.",
           "type": ["array", "null"],
@@ -352,7 +352,7 @@
       "properties": {
         "method": true,
         "schema": {"$ref": "#/$defs/atlas_schema"},
-        "gene_ids": {"$ref": "#/$defs/strings", "description": "Every gene ID of the collected store, in its order, unique; as many as schema.n_genes."},
+        "gene_ids": {"$ref": "#/$defs/strings", "description": "Every gene ID of the collected store, in its order, unique; as many as schema.n_features."},
         "symbols": {
           "description": "One symbol per gene (null for none), or null when the store has no symbols.",
           "type": ["array", "null"],
@@ -439,9 +439,9 @@
     },
     "entry_gene_expression": {
       "description": "A gene's values in a layer (cell expressions only).",
-      "required": ["gene_id"],
+      "required": ["feature_id"],
       "additionalProperties": false,
-      "properties": {"op": true, "layer": {"$ref": "#/$defs/string_or_null"}, "gene_id": {"type": "string"}}
+      "properties": {"op": true, "layer": {"$ref": "#/$defs/string_or_null"}, "feature_id": {"type": "string"}}
     },
     "entry_gene_symbol": {
       "required": ["symbol"],
@@ -550,19 +550,19 @@
     "atlas_schema": {
       "description": "The store's schema.json (format.md section 8).",
       "type": "object",
-      "required": ["n_cells", "n_genes", "tiling", "cells", "genes", "layers", "embeddings", "graphs"],
+      "required": ["n_cells", "n_features", "tiling", "cells", "features", "layers", "embeddings", "graphs"],
       "additionalProperties": false,
       "properties": {
         "n_cells": {"$ref": "#/$defs/uint"},
-        "n_genes": {"$ref": "#/$defs/uint"},
+        "n_features": {"$ref": "#/$defs/uint"},
         "tiling": {
           "type": "object",
-          "required": ["cell_block_size", "gene_block_size"],
+          "required": ["cell_block_size", "feature_block_size"],
           "additionalProperties": false,
-          "properties": {"cell_block_size": {"$ref": "#/$defs/positive"}, "gene_block_size": {"$ref": "#/$defs/positive"}}
+          "properties": {"cell_block_size": {"$ref": "#/$defs/positive"}, "feature_block_size": {"$ref": "#/$defs/positive"}}
         },
         "cells": {"$ref": "#/$defs/table"},
-        "genes": {"$ref": "#/$defs/table"},
+        "features": {"$ref": "#/$defs/table"},
         "layers": {
           "type": "array",
           "items": {
@@ -580,7 +580,7 @@
             "additionalProperties": false,
             "properties": {
               "name": {"type": "string"},
-              "axis": {"enum": ["cells", "genes"]},
+              "axis": {"enum": ["cells", "features"]},
               "width": {"$ref": "#/$defs/uint"},
               "dtype": {"enum": ["float32", "float64"]}
             }
@@ -594,7 +594,7 @@
             "additionalProperties": false,
             "properties": {
               "name": {"type": "string"},
-              "axis": {"enum": ["cells", "genes"]},
+              "axis": {"enum": ["cells", "features"]},
               "dtype": {"enum": ["float32", "float64"]},
               "nnz": {"$ref": "#/$defs/uint"}
             }

@@ -48,11 +48,11 @@ pub(crate) struct Welford {
 }
 
 impl Welford {
-    fn new(n_genes: usize) -> Self {
+    fn new(n_features: usize) -> Self {
         Self {
-            counts: vec![0; n_genes],
-            means: vec![0.0; n_genes],
-            squared_deviations: vec![0.0; n_genes],
+            counts: vec![0; n_features],
+            means: vec![0.0; n_features],
+            squared_deviations: vec![0.0; n_features],
         }
     }
 
@@ -92,15 +92,15 @@ impl Welford {
 }
 
 impl GeneMoments {
-    /// Zero moments of `n_genes` genes over no cells, with Welford's moments if
+    /// Zero moments of `n_features` genes over no cells, with Welford's moments if
     /// `welford`.
-    pub(crate) fn new(n_genes: usize, welford: bool) -> Self {
+    pub(crate) fn new(n_features: usize, welford: bool) -> Self {
         Self {
             n_cells: 0,
-            sums: vec![0.0; n_genes],
-            sums_of_squares: vec![0.0; n_genes],
-            positives: vec![0; n_genes],
-            welford: welford.then(|| Welford::new(n_genes)),
+            sums: vec![0.0; n_features],
+            sums_of_squares: vec![0.0; n_features],
+            positives: vec![0; n_features],
+            welford: welford.then(|| Welford::new(n_features)),
         }
     }
 

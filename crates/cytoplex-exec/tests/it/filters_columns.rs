@@ -89,15 +89,15 @@ fn block(rows: &[Vec<f64>], dtype: ValueDtype) -> CellBlock {
         }
         indptr.push(indices.len() as u64);
     }
-    let n_genes = rows.first().map_or(0, Vec::len) as u64;
+    let n_features = rows.first().map_or(0, Vec::len) as u64;
     match dtype {
         ValueDtype::U32 => {
             let values = values.iter().map(|value| *value as u32).collect();
-            CellBlock::from_u32(indptr, indices, values, n_genes).unwrap()
+            CellBlock::from_u32(indptr, indices, values, n_features).unwrap()
         }
         ValueDtype::F32 => {
             let values = values.iter().map(|value| *value as f32).collect();
-            CellBlock::from_f32(indptr, indices, values, n_genes).unwrap()
+            CellBlock::from_f32(indptr, indices, values, n_features).unwrap()
         }
     }
 }
@@ -110,7 +110,7 @@ fn write_store(data: &Data, path: &Path) {
     };
     let tiling = Tiling {
         cell_block_size: 8,
-        gene_block_size: 4,
+        feature_block_size: 4,
     };
     let mut writer = StoreWriter::create(
         path,
@@ -134,8 +134,8 @@ fn write_store(data: &Data, path: &Path) {
 
 fn scan(path: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(path).unwrap();
-    let ids = read_ids(path, TableAxis::Genes, schema.n_genes).unwrap();
-    let symbols = read_symbols(path, schema.n_genes).unwrap();
+    let ids = read_ids(path, TableAxis::Genes, schema.n_features).unwrap();
+    let symbols = read_symbols(path, schema.n_features).unwrap();
     Plan::scan(
         path.display().to_string(),
         schema,
@@ -260,11 +260,11 @@ fn frame_text(frame: &DataFrame) -> String {
 }
 
 fn dense(layer: &CellBlock) -> Vec<Vec<f64>> {
-    let n_genes = layer.n_genes() as usize;
+    let n_features = layer.n_features() as usize;
     (0..layer.n_rows())
         .map(|row| {
             let range = layer.indptr()[row] as usize..layer.indptr()[row + 1] as usize;
-            let mut values = vec![0.0; n_genes];
+            let mut values = vec![0.0; n_features];
             for entry in range {
                 let gene = layer.indices()[entry] as usize;
                 values[gene] = match layer.data() {
@@ -381,8 +381,8 @@ fn compare(run: &Run, reference: &Data) -> Result<(), String> {
             "cells: executor {executor_ids:?}, reference {reference_ids:?}"
         ));
     }
-    let executor_genes = support::ids(&run.gene_table, "gene_id");
-    let reference_genes = support::ids(&reference.genes, "gene_id");
+    let executor_genes = support::ids(&run.gene_table, "feature_id");
+    let reference_genes = support::ids(&reference.genes, "feature_id");
     if executor_genes != reference_genes {
         return Err(format!(
             "genes: executor {executor_genes:?}, reference {reference_genes:?}"
@@ -492,7 +492,10 @@ fn cell_expr() -> impl Strategy<Value = CellExpr> {
                 Some("b")
             ])
         )
-            .prop_map(|(gene_id, layer)| CellExpr::expression(layer.map(str::to_owned), gene_id)),
+            .prop_map(|(feature_id, layer)| CellExpr::expression(
+                layer.map(str::to_owned),
+                feature_id
+            )),
     ];
     leaf.prop_recursive(3, 12, 2, |inner| {
         prop_oneof![
@@ -704,7 +707,7 @@ fn a_standard_chain_matches_the_reference() {
         run.cells
     );
     assert_eq!(
-        support::ids(&run.gene_table, "gene_id"),
+        support::ids(&run.gene_table, "feature_id"),
         ["G5", "G0", "G2"],
         "select_genes keeps its order"
     );
@@ -802,7 +805,7 @@ fn gene_qc_filters_match_the_reference() {
         }
     }
     let run = execute(&detected, all_rules()).unwrap();
-    let kept = support::ids(&run.gene_table, "gene_id");
+    let kept = support::ids(&run.gene_table, "feature_id");
     assert!(!kept.is_empty() && kept.len() < 6, "{kept:?}");
     let run = execute(&taken, all_rules()).unwrap();
     assert_eq!(
@@ -841,7 +844,7 @@ fn uint32_arithmetic_does_not_wrap() {
                 .unwrap(),
             ),
             (
-                "n_genes".to_owned(),
+                "n_features".to_owned(),
                 CellExpr::qc(Some("counts".to_owned()), QcMetric::GenesDetected).unwrap(),
             ),
         ])
@@ -851,7 +854,7 @@ fn uint32_arithmetic_does_not_wrap() {
     assert_eq!(column("below").dtype(), &DataType::Float64);
     assert_eq!(column("read").dtype(), &DataType::UInt32);
     assert_eq!(column("detected").dtype(), &DataType::Float64);
-    assert_eq!(column("n_genes").dtype(), &DataType::UInt32);
+    assert_eq!(column("n_features").dtype(), &DataType::UInt32);
     let values = |name: &str| -> Vec<f64> {
         column(name)
             .cast(&DataType::Float64)
@@ -876,7 +879,7 @@ fn uint32_arithmetic_does_not_wrap() {
     let detected = counts
         .iter()
         .map(|row| row.iter().filter(|value| **value != 0.0).count() as f64);
-    assert_eq!(values("n_genes"), detected.clone().collect::<Vec<_>>());
+    assert_eq!(values("n_features"), detected.clone().collect::<Vec<_>>());
     assert_eq!(
         values("detected"),
         detected.map(|count| count - 100.0).collect::<Vec<_>>()
@@ -1036,7 +1039,7 @@ fn columns_hvg_writes_are_read_downstream() {
         .map(|value| value.unwrap_or(f64::NAN))
         .collect();
     let ids: Vec<String> = all_genes
-        .column("gene_id")
+        .column("feature_id")
         .unwrap()
         .str()
         .unwrap()
@@ -1055,7 +1058,7 @@ fn columns_hvg_writes_are_read_downstream() {
             .unwrap()
             .gene_table;
         let kept: Vec<String> = kept
-            .column("gene_id")
+            .column("feature_id")
             .unwrap()
             .str()
             .unwrap()

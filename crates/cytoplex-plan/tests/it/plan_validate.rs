@@ -19,14 +19,14 @@ use serde_json::{Value, json};
 
 const SCHEMA: &str = r#"{
   "n_cells": 4,
-  "n_genes": 3,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 3,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [
     {"name": "cell_id", "dtype": "String"},
     {"name": "total", "dtype": "Float32"},
     {"name": "batch", "dtype": "Enum", "n_categories": 2, "ordered": false}
   ]},
-  "genes": {"columns": [{"name": "gene_id", "dtype": "String"}]},
+  "features": {"columns": [{"name": "feature_id", "dtype": "String"}]},
   "layers": [{"name": "counts", "dtype": "uint32", "nnz": 7}],
   "embeddings": [],
   "graphs": []
@@ -170,7 +170,7 @@ fn the_schema_is_a_draft_2020_12_schema_naming_every_method_and_op() {
 fn deliberately_broken_plans_each_return_the_expected_diagnostic() {
     // 1. Not JSON: one diagnostic for the whole text, naming the line and column.
     let diagnostic = assert_only(
-        r#"{"format": "cytoplex-plan", "version": 1, "#,
+        r#"{"format": "cytoplex-plan", "version": 2, "#,
         "CP-E217",
         "",
     );
@@ -182,7 +182,7 @@ fn deliberately_broken_plans_each_return_the_expected_diagnostic() {
     // 2. Another version: only that, whatever the rest holds.
     assert_only(
         &edited(|json| {
-            json["version"] = json!(2);
+            json["version"] = json!(1);
             json["nodes"] = json!("anything");
         }),
         "CP-E218",
@@ -430,7 +430,7 @@ fn expression_errors_point_at_their_entry() {
         serde_json::from_str(SCHEMA).unwrap(),
         GeneIds::new(["G1", "G2", "G3"].map(str::to_owned)),
     );
-    let genes = cytoplex_core::GeneExpr::column("gene_id")
+    let genes = cytoplex_core::GeneExpr::column("feature_id")
         .str(cytoplex_core::StrFunction::StartsWith("MT-".to_owned()))
         .unwrap();
     let metric = CellExpr::qc(

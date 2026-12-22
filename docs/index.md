@@ -38,8 +38,8 @@ from cytoplex import cell_col, qc
 atlas = (
     cp.scan("pbmc3k.cpx")
     .with_default_layer("counts")
-    .with_cells(n_genes=qc.genes_detected())
-    .filter(cell_col("n_genes") >= 200)
+    .with_cells(n_features=qc.genes_detected())
+    .filter(cell_col("n_features") >= 200)
     .normalize_total(1e4)
     .log1p()
     .hvg(n_top_genes=2000)

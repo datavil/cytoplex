@@ -44,7 +44,7 @@ pub const DEFAULT_MAX_RANK_VALUES: NonZeroUsize = NonZeroUsize::new(1 << 25).unw
 /// The columns of [`rank_genes_groups`]' frame, in order.
 pub const RANK_GENES_COLUMNS: [&str; 6] = [
     "group",
-    "gene_id",
+    "feature_id",
     "statistic",
     "log_fold_change",
     "p_value",
@@ -95,7 +95,7 @@ pub struct RankGenesGroups {
     /// The group every other is compared with; `None` compares with the rest.
     pub reference: Option<String>,
     /// Keep the first this many genes of each group; `None` keeps every gene.
-    pub n_genes: Option<NonZeroUsize>,
+    pub n_features: Option<NonZeroUsize>,
     /// Order genes by the absolute statistic.
     pub rankby_abs: bool,
     /// Wilcoxon only: correct the variance for ties.
@@ -117,7 +117,7 @@ impl RankGenesGroups {
             layer: None,
             groups: None,
             reference: None,
-            n_genes: None,
+            n_features: None,
             rankby_abs: false,
             tie_correct: false,
             correction: PValueCorrection::BenjaminiHochberg,
@@ -195,7 +195,7 @@ pub fn rank_genes_groups(
     };
     let mut first = run.first_pass(parameters)?;
     let groups = run.groups(&first, parameters)?;
-    let n_genes = first.gene_ids.len();
+    let n_features = first.gene_ids.len();
     let n_cells = first.n_cells;
     let compared: Vec<usize> = (0..groups.order.len())
         .filter(|group| Some(*group) != groups.reference)
@@ -230,7 +230,7 @@ pub fn rank_genes_groups(
             .collect();
         let adjusted = match parameters.correction {
             PValueCorrection::BenjaminiHochberg => benjamini_hochberg(&p_values),
-            PValueCorrection::Bonferroni => bonferroni(&p_values, n_genes),
+            PValueCorrection::Bonferroni => bonferroni(&p_values, n_features),
         };
         let key = |gene: usize| {
             if parameters.rankby_abs {
@@ -239,13 +239,15 @@ pub fn rank_genes_groups(
                 statistic[gene]
             }
         };
-        let mut genes: Vec<usize> = (0..n_genes).collect();
+        let mut genes: Vec<usize> = (0..n_features).collect();
         genes.sort_by(|left, right| key(*right).total_cmp(&key(*left)));
-        let kept = parameters.n_genes.map_or(n_genes, |n| n.get().min(n_genes));
+        let kept = parameters
+            .n_features
+            .map_or(n_features, |n| n.get().min(n_features));
         let label = &groups.labels[*group];
         for gene in genes.into_iter().take(kept) {
             frame.group.push(label.clone());
-            frame.gene_id.push(first.gene_ids[gene].clone());
+            frame.feature_id.push(first.gene_ids[gene].clone());
             frame.statistic.push(statistic[gene]);
             frame.log_fold_change.push(fold_changes[gene]);
             frame.p_value.push(p_values[gene]);
@@ -509,14 +511,14 @@ impl Run<'_> {
         let gene_ids: Vec<String> = match stream.genes() {
             Some(genes) => genes
                 .table()
-                .column("gene_id")
+                .column("feature_id")
                 .and_then(|column| column.str().cloned())
                 .map(|ids| {
                     ids.iter()
                         .map(|id| id.unwrap_or_default().to_owned())
                         .collect()
                 })
-                .map_err(|error| self.corrupt(format!("genes.parquet: {error}")))?,
+                .map_err(|error| self.corrupt(format!("features.parquet: {error}")))?,
             // No gene steps: the plan's genes are exactly the stream's.
             None => self.plan_gene_ids.clone(),
         };
@@ -541,11 +543,11 @@ impl Run<'_> {
         let Some(layer) = block.layers.get(&self.layer) else {
             return Err(self.corrupt(format!("the stream does not carry layer '{}'", self.layer)));
         };
-        if layer.n_genes() != gene_ids.len() as u64 {
+        if layer.n_features() != gene_ids.len() as u64 {
             return Err(self.corrupt(format!(
                 "a block of layer '{}' has {} genes, the stream's gene table {}",
                 self.layer,
-                layer.n_genes(),
+                layer.n_features(),
                 gene_ids.len()
             )));
         }
@@ -583,16 +585,16 @@ impl Run<'_> {
         let mut entries: Option<RankEntries> = None;
         let mut order: Vec<u32> = Vec::new();
         let (gene_ids, n_cells) = self.pass(|gene_ids, thread_pool, rows| {
-            let n_genes = gene_ids.len();
+            let n_features = gene_ids.len();
             let remainder = remainder.get_or_insert_with(|| {
                 if wilcoxon {
-                    entries = Some(RankEntries::new(0, n_genes, capacity));
+                    entries = Some(RankEntries::new(0, n_features, capacity));
                 }
-                GroupMoments::new(kind, n_genes)
+                GroupMoments::new(kind, n_features)
             });
             if let Some(largest) = rows.slots.iter().filter(|slot| **slot != REMAINDER).max() {
                 while slots.len() <= *largest as usize {
-                    slots.push(GroupMoments::new(kind, n_genes));
+                    slots.push(GroupMoments::new(kind, n_features));
                 }
             }
             if !wilcoxon && thread_pool.current_num_threads() > 1 {
@@ -613,19 +615,19 @@ impl Run<'_> {
                 }
             }
         })?;
-        let n_genes = gene_ids.len();
+        let n_features = gene_ids.len();
         let listed = self.selection.listed.as_ref().map_or(0, Vec::len);
         while slots.len() < listed {
-            slots.push(GroupMoments::new(kind, n_genes));
+            slots.push(GroupMoments::new(kind, n_features));
         }
         if wilcoxon && entries.is_none() {
-            entries = Some(RankEntries::new(0, n_genes, capacity));
+            entries = Some(RankEntries::new(0, n_features, capacity));
         }
         Ok(FirstPass {
             gene_ids,
             n_cells,
             slots,
-            remainder: remainder.unwrap_or_else(|| GroupMoments::new(kind, n_genes)),
+            remainder: remainder.unwrap_or_else(|| GroupMoments::new(kind, n_features)),
             entries: entries.filter(|entries| !entries.overflowed()),
         })
     }
@@ -749,13 +751,13 @@ impl Run<'_> {
         groups: &Groups,
         parameters: &RankGenesGroups,
     ) -> Result<RankSumTable, CytoplexError> {
-        let n_genes = first.gene_ids.len();
+        let n_features = first.gene_ids.len();
         let compared: Vec<usize> = (0..groups.order.len())
             .filter(|group| Some(*group) != groups.reference)
             .collect();
         let mut table = RankSumTable {
-            sums: vec![vec![0.0; n_genes]; compared.len()],
-            ties: vec![vec![1.0; n_genes]; compared.len()],
+            sums: vec![vec![0.0; n_features]; compared.len()],
+            ties: vec![vec![1.0; n_features]; compared.len()],
         };
         let counts: Vec<u64> = groups
             .order
@@ -823,10 +825,10 @@ impl Run<'_> {
         let capacity = parameters.max_rank_values.get();
         let nonzero = first.nonzero();
         let mut start = 0;
-        while start < n_genes {
+        while start < n_features {
             let mut end = start;
             let mut held = 0_u64;
-            while end < n_genes && (end == start || held + nonzero[end] <= capacity as u64) {
+            while end < n_features && (end == start || held + nonzero[end] <= capacity as u64) {
                 held += nonzero[end];
                 end += 1;
             }
@@ -941,7 +943,7 @@ fn wilcoxon(
 #[derive(Debug, Default)]
 struct FrameColumns {
     group: Vec<String>,
-    gene_id: Vec<String>,
+    feature_id: Vec<String>,
     statistic: Vec<f64>,
     log_fold_change: Vec<f64>,
     p_value: Vec<f64>,
@@ -953,7 +955,7 @@ impl FrameColumns {
         let height = self.group.len();
         let [
             group,
-            gene_id,
+            feature_id,
             statistic,
             log_fold_change,
             p_value,
@@ -963,7 +965,7 @@ impl FrameColumns {
             height,
             vec![
                 Series::new(group.into(), self.group).into_column(),
-                Series::new(gene_id.into(), self.gene_id).into_column(),
+                Series::new(feature_id.into(), self.feature_id).into_column(),
                 Series::new(statistic.into(), self.statistic).into_column(),
                 Series::new(log_fold_change.into(), self.log_fold_change).into_column(),
                 Series::new(p_value.into(), self.p_value).into_column(),

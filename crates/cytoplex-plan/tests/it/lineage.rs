@@ -1,4 +1,4 @@
-//! Task 3.8 Done when: `n_genes` read after `filter_genes` raises `CP-E301`.
+//! Task 3.8 Done when: `n_features` read after `filter_genes` raises `CP-E301`.
 //!
 //! A stored derived cell column (its `schema.json` entry records `lineage`) was computed
 //! over every gene; after a node that changes the gene axis it is stale. The check runs
@@ -15,16 +15,16 @@ fn plan() -> Arc<Plan> {
     let schema = serde_json::from_str(
         r#"{
   "n_cells": 2,
-  "n_genes": 3,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 3,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [
     {"name": "cell_id", "dtype": "String"},
-    {"name": "n_genes", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "n3"}},
+    {"name": "n_features", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "n3"}},
     {"name": "louvain", "dtype": "Enum", "n_categories": 2, "ordered": false, "lineage": {"layer": "log1p", "node": "n9"}},
     {"name": "batch", "dtype": "String"}
   ]},
-  "genes": {"columns": [
-    {"name": "gene_id", "dtype": "String"},
+  "features": {"columns": [
+    {"name": "feature_id", "dtype": "String"},
     {"name": "highly_variable", "dtype": "Boolean"},
     {"name": "n_cells", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "n4"}}
   ]},
@@ -48,8 +48,8 @@ fn highly_variable() -> GeneExpr {
     GeneExpr::column("highly_variable")
 }
 
-fn n_genes() -> CellExpr {
-    CellExpr::column("n_genes")
+fn n_features() -> CellExpr {
+    CellExpr::column("n_features")
 }
 
 #[test]
@@ -57,45 +57,51 @@ fn n_genes_read_after_filter_genes_is_ky_e301() {
     let scan = plan();
     // Before the filter the stored column is current.
     assert_eq!(
-        scan.resolve(&n_genes()).unwrap().dtype(),
+        scan.resolve(&n_features()).unwrap().dtype(),
         ExprDtype::Numeric
     );
 
     let filtered = scan.filter_genes(&highly_variable()).unwrap();
-    let error = filtered.resolve(&n_genes()).unwrap_err();
+    let error = filtered.resolve(&n_features()).unwrap_err();
     assert_eq!(error.code(), "CP-E301");
     assert_eq!(
         error.to_string(),
-        "CP-E301: column 'n_genes' was computed before 'filter_genes' changed its inputs"
+        "CP-E301: column 'n_features' was computed before 'filter_genes' changed its inputs"
     );
     // Inside a larger expression, and through `feature(...)`, too.
-    let larger = CellExpr::binary(n_genes(), BinaryOp::Gt, Literal::Int(200)).unwrap();
+    let larger = CellExpr::binary(n_features(), BinaryOp::Gt, Literal::Int(200)).unwrap();
     assert_eq!(filtered.resolve(&larger).unwrap_err().code(), "CP-E301");
-    for name in ["n_genes", "meta:n_genes"] {
+    for name in ["n_features", "meta:n_features"] {
         let feature = CellExpr::feature(name).unwrap();
         assert_eq!(filtered.resolve(&feature).unwrap_err().code(), "CP-E301");
     }
     // Also further downstream, past other nodes.
     let downstream = filtered.with_default_layer("counts").unwrap();
     assert_eq!(
-        downstream.resolve(&n_genes()).unwrap_err().code(),
+        downstream.resolve(&n_features()).unwrap_err().code(),
         "CP-E301"
     );
     // The plan below the filter is unchanged (R2).
-    assert!(scan.resolve(&n_genes()).is_ok());
+    assert!(scan.resolve(&n_features()).is_ok());
 }
 
 #[test]
 fn recompute_lets_the_read_through() {
     let filtered = plan().filter_genes(&highly_variable()).unwrap();
-    let recomputed = n_genes().recompute().unwrap();
-    assert_eq!(recomputed.to_string(), "cell_column('n_genes').recompute()");
+    let recomputed = n_features().recompute().unwrap();
+    assert_eq!(
+        recomputed.to_string(),
+        "cell_column('n_features').recompute()"
+    );
     let resolved = filtered.resolve(&recomputed).unwrap();
-    assert_eq!(resolved.to_string(), "cell_column('n_genes').recompute()");
+    assert_eq!(
+        resolved.to_string(),
+        "cell_column('n_features').recompute()"
+    );
     assert_eq!(resolved.dtype(), ExprDtype::Numeric);
     assert!(matches!(
         resolved.node().as_ref(),
-        cytoplex_core::ExprNode::Source(Source::Recompute { name }) if name == "n_genes"
+        cytoplex_core::ExprNode::Source(Source::Recompute { name }) if name == "n_features"
     ));
     // It reads the matrix, so it never lowers to a Polars column read of the stale value.
     assert!(!resolved.is_metadata_only());
@@ -140,13 +146,13 @@ fn recompute_needs_lineage_and_a_plain_column() {
         .unwrap_err();
     assert_eq!(missing.code(), "CP-E210");
 
-    let sum = CellExpr::binary(n_genes(), BinaryOp::Add, Literal::Int(1)).unwrap();
+    let sum = CellExpr::binary(n_features(), BinaryOp::Add, Literal::Int(1)).unwrap();
     let error = sum.recompute().unwrap_err();
     assert_eq!(error.code(), "CP-E213");
     assert_eq!(
         error.to_string(),
         "CP-E213: '.recompute()' needs a plain column read such as \
-         cell_column('n_genes').recompute(), got cell_column('n_genes') + 1"
+         cell_column('n_features').recompute(), got cell_column('n_features') + 1"
     );
     let profile = GeneExpr::profile(None, "AAAC-1").recompute().unwrap_err();
     assert_eq!(profile.code(), "CP-E213");
@@ -182,8 +188,8 @@ fn filter_genes_resolves_its_predicate_and_needs_a_boolean() {
     // Members and columns are kept, the gene count becomes a bound (task 4.1); no
     // gene is known to be removed.
     assert_eq!(filtered.schema().genes, scan.schema().genes);
-    assert_eq!(filtered.schema().n_genes, scan.schema().n_genes);
-    assert_eq!(filtered.output_schema().n_genes(), None);
+    assert_eq!(filtered.schema().n_features, scan.schema().n_features);
+    assert_eq!(filtered.output_schema().n_features(), None);
     assert!(filtered.removed_genes().is_empty());
     assert_eq!(filtered.root().source(), "pbmc.cpx");
 

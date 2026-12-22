@@ -149,12 +149,12 @@ impl CrossCellStage {
         }
     }
 
-    /// An empty accumulator for a stream of `n_genes` genes; `cells` is the store's
+    /// An empty accumulator for a stream of `n_features` genes; `cells` is the store's
     /// cell table (`store` its path), which a `batch_key` is read from; `gene_set`
     /// flags the genes of [`CrossCellStage::gene_set`] among the stream's.
     pub(crate) fn accumulator(
         &self,
-        n_genes: usize,
+        n_features: usize,
         cells: Option<Arc<DataFrame>>,
         store: &str,
         gene_set: Option<&[bool]>,
@@ -162,7 +162,7 @@ impl CrossCellStage {
         match &self.kind {
             CrossCellKind::MedianNormalize { .. } => Accumulator::Totals(Vec::new()),
             CrossCellKind::Scale { .. } => {
-                Accumulator::Moments(Box::new(GeneMoments::new(n_genes, false)))
+                Accumulator::Moments(Box::new(GeneMoments::new(n_features, false)))
             }
             CrossCellKind::Pca {
                 layer,
@@ -174,7 +174,7 @@ impl CrossCellStage {
                 layer,
                 *n_components,
                 *seed,
-                n_genes,
+                n_features,
                 gene_set,
                 gpu.clone(),
             ))),
@@ -193,7 +193,7 @@ impl CrossCellStage {
                         store: store.to_owned(),
                     });
                 Accumulator::Genes(Box::new(HvgAccumulator::new(
-                    layer, *flavor, n_genes, batch,
+                    layer, *flavor, n_features, batch,
                 )))
             }
             CrossCellKind::Scrublet { params, .. } => {
@@ -206,7 +206,9 @@ impl CrossCellStage {
                         table,
                         store: store.to_owned(),
                     });
-                Accumulator::Rows(Box::new(ScrubletAccumulator::new(params, n_genes, batch)))
+                Accumulator::Rows(Box::new(ScrubletAccumulator::new(
+                    params, n_features, batch,
+                )))
             }
         }
     }
@@ -507,8 +509,8 @@ mod tests {
     }
 
     /// Run every pass of `stage` over `block`, one leaf a pass.
-    fn run_passes(stage: &CrossCellStage, n_genes: usize, block: &CellBlock) -> Accumulator {
-        let mut accumulator = stage.accumulator(n_genes, None, "store", None);
+    fn run_passes(stage: &CrossCellStage, n_features: usize, block: &CellBlock) -> Accumulator {
+        let mut accumulator = stage.accumulator(n_features, None, "store", None);
         let rows = pipeline_block(block);
         for pass in 0..stage.passes {
             let mut leaf = accumulator.leaf(0);
@@ -570,10 +572,10 @@ mod tests {
         // 8 cells, 25 genes: gene 0 is 1 in every cell (variance 0, so reg_std 1 and
         // clip 1 + sqrt(8)); genes 1..25 vary, enough points for
         // the loess (skmisc refuses fewer).
-        let (n_cells, n_genes) = (8_u32, 25_u32);
+        let (n_cells, n_features) = (8_u32, 25_u32);
         let (mut indptr, mut indices, mut values) = (vec![0], Vec::new(), Vec::new());
         for cell in 0..n_cells {
-            for gene in 0..n_genes {
+            for gene in 0..n_features {
                 let value = if gene == 0 {
                     1
                 } else {
@@ -586,9 +588,9 @@ mod tests {
             }
             indptr.push(indices.len() as u64);
         }
-        let block = CellBlock::from_u32(indptr, indices, values, u64::from(n_genes)).unwrap();
+        let block = CellBlock::from_u32(indptr, indices, values, u64::from(n_features)).unwrap();
         let stage = CrossCellStage::new(0, 2, hvg(HvgFlavor::SeuratV3));
-        let accumulator = run_passes(&stage, n_genes as usize, &block);
+        let accumulator = run_passes(&stage, n_features as usize, &block);
         let (NodeStatistics::HighlyVariableGenes(statistics), None) = stage.finish(accumulator)
         else {
             panic!("expected HVG statistics")

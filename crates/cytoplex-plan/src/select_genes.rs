@@ -62,10 +62,10 @@ impl LogicalNode for SelectGenes {
 
 impl Transform for SelectGenes {
     fn output_schema(&self, input: &PlanSchema) -> PlanSchema {
-        let n_genes = self.gene_ids.len() as u64;
+        let n_features = self.gene_ids.len() as u64;
         input
             .clone()
-            .with_axis_changed(Axis::Genes, Some(n_genes), n_genes)
+            .with_axis_changed(Axis::Genes, Some(n_features), n_features)
     }
 
     fn selects_genes(&self) -> Option<&Arc<[String]>> {
@@ -129,19 +129,19 @@ impl Plan {
         let gene_ids: Arc<[String]> = gene_ids.into_iter().collect();
         check_unique("select_genes", "gene_ids", &gene_ids)?;
         let state = self.state();
-        for gene_id in gene_ids.iter() {
-            if !state.gene_ids.contains(gene_id) {
+        for feature_id in gene_ids.iter() {
+            if !state.gene_ids.contains(feature_id) {
                 return Err(CytoplexError::UnknownName {
                     kind: "gene".to_owned(),
-                    name: gene_id.clone(),
-                    expression: format!("select_genes([..., {}, ...])", quoted(gene_id)),
-                    problem: "no gene of the store has this gene_id".to_owned(),
-                    suggestions: self.resolver().gene_suggestions(gene_id).into(),
+                    name: feature_id.clone(),
+                    expression: format!("select_genes([..., {}, ...])", quoted(feature_id)),
+                    problem: "no gene of the store has this feature_id".to_owned(),
+                    suggestions: self.resolver().gene_suggestions(feature_id).into(),
                 });
             }
-            if let Some(removed_by) = state.removed_genes.removed_by(gene_id) {
+            if let Some(removed_by) = state.removed_genes.removed_by(feature_id) {
                 return Err(CytoplexError::RemovedGene {
-                    gene: gene_id.clone(),
+                    gene: feature_id.clone(),
                     removed_by: removed_by.to_owned(),
                 });
             }

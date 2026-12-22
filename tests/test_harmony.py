@@ -58,8 +58,8 @@ def samples(tmp_path_factory: pytest.TempPathFactory) -> _cytoplex.Atlas:
         _cytoplex.scan(store)
         .filter(gene_column("feature_type") == "Gene Expression")
         .with_default_layer("counts")
-        .with_cells(n_genes=qc.genes_detected())
-        .filter(cell_column("n_genes") >= 100)
+        .with_cells(n_features=qc.genes_detected())
+        .filter(cell_column("n_features") >= 100)
         .filter(qc.cells_detected() >= 3)
         .normalize_total()
         .log1p()
@@ -165,7 +165,7 @@ def test_identical_on_one_four_and_all_threads(samples: _cytoplex.Atlas) -> None
 def test_after_a_cell_filter_only_the_kept_cells_are_corrected(
     samples: _cytoplex.Atlas,
 ) -> None:
-    kept = samples.filter(cell_column("n_genes") >= 1000)
+    kept = samples.filter(cell_column("n_features") >= 1000)
     ours = kept.harmony_integrate("sample", seed=0).embedding("X_pca_harmony")
     values = ours.to_numpy()
     n_kept = kept.count_cells()

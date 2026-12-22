@@ -33,7 +33,7 @@ const UINT32_ADVICE: &str = "integer matrices become uint32 layers (docs/format.
 /// Builds one canonical CellBlock, row by row.
 pub(crate) struct BlockBuilder<'a> {
     dtype: ValueDtype,
-    n_genes: u64,
+    n_features: u64,
     next_row: u64,
     source: &'a str,
     indptr: AlignedBuffer<u64>,
@@ -47,10 +47,10 @@ pub(crate) struct BlockBuilder<'a> {
 impl<'a> BlockBuilder<'a> {
     /// A builder whose first row is matrix row `first_row`; `source` names the input
     /// in errors.
-    pub(crate) fn new(dtype: ValueDtype, n_genes: u64, first_row: u64, source: &'a str) -> Self {
+    pub(crate) fn new(dtype: ValueDtype, n_features: u64, first_row: u64, source: &'a str) -> Self {
         Self {
             dtype,
-            n_genes,
+            n_features,
             next_row: first_row,
             source,
             indptr: AlignedBuffer::from(&[0][..]),
@@ -78,7 +78,7 @@ impl<'a> BlockBuilder<'a> {
 
     /// Add the next row from `(gene, value)` entries in any order; `entries` is
     /// sorted in place (stable, so repeats are summed in input order). Genes must be
-    /// below `n_genes` (the input modules check them).
+    /// below `n_features` (the input modules check them).
     ///
     /// # Errors
     /// `CP-E121` if a value does not fit the layer dtype.
@@ -162,7 +162,7 @@ impl<'a> BlockBuilder<'a> {
             indices: self.indices,
             data,
         };
-        CellBlock::from_parts(parts, self.n_genes)
+        CellBlock::from_parts(parts, self.n_features)
     }
 }
 

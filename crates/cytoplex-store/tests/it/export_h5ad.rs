@@ -28,7 +28,7 @@ pub(crate) const N_CELLS: u64 = 23;
 pub(crate) const N_GENES: u64 = 7;
 pub(crate) const TILING: Tiling = Tiling {
     cell_block_size: 4,
-    gene_block_size: 3,
+    feature_block_size: 3,
 };
 
 pub(crate) fn enum_column(name: &str, categories: &[&str], values: &[Option<&str>]) -> Column {
@@ -119,7 +119,7 @@ pub(crate) fn gene_table() -> DataFrame {
     DataFrame::new(
         N_GENES as usize,
         vec![
-            Series::new("gene_id".into(), ids).into_column(),
+            Series::new("feature_id".into(), ids).into_column(),
             enum_column(
                 "symbol",
                 &["CD3E", "CD4", "GNLY", "LYZ", "MS4A1", "NKG7"],
@@ -186,11 +186,11 @@ fn layer_back(store: &Path, layer: &str) -> (Vec<u64>, Vec<u32>, Vec<u8>) {
         serde_json::from_str(&std::fs::read_to_string(store.join("schema.json")).unwrap()).unwrap();
     let tiling = Tiling {
         cell_block_size: schema["tiling"]["cell_block_size"].as_u64().unwrap(),
-        gene_block_size: schema["tiling"]["gene_block_size"].as_u64().unwrap(),
+        feature_block_size: schema["tiling"]["feature_block_size"].as_u64().unwrap(),
     };
     let grid = TileGrid::new(
         schema["n_cells"].as_u64().unwrap(),
-        schema["n_genes"].as_u64().unwrap(),
+        schema["n_features"].as_u64().unwrap(),
         tiling,
     )
     .unwrap();
@@ -300,7 +300,7 @@ fn store_round_trips_through_h5ad_and_the_importer() {
             &read_table(&back, axis).unwrap(),
         );
     }
-    for key in ["cells", "genes", "layers"] {
+    for key in ["cells", "features", "layers"] {
         assert_eq!(
             schema_columns(&store, key),
             schema_columns(&back, key),
@@ -472,7 +472,7 @@ fn empty_store_exports() {
     let store = dir.path().join("in.cpx");
     let genes = DataFrame::new(
         0,
-        vec![Series::new("gene_id".into(), Vec::<String>::new()).into_column()],
+        vec![Series::new("feature_id".into(), Vec::<String>::new()).into_column()],
     )
     .unwrap();
     let specs = [LayerSpec {

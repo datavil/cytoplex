@@ -5,7 +5,7 @@
 //! Does: with `X` the stream's cells x genes at the node (values as `f64`), `mu` the
 //! gene means, `n` the cells and `C = (X - 1 mu^T)^T (X - 1 mu^T)` (never formed):
 //! - pass 0: the gene sums and the sketch `X^T Omega`, where `Omega` has
-//!   `l = min(n_components + `[`PCA_OVERSAMPLES`]`, n_genes)` columns of uniform values
+//!   `l = min(n_components + `[`PCA_OVERSAMPLES`]`, n_features)` columns of uniform values
 //!   in `[-1, 1)` drawn per cell from the seed and the cell's table position (so
 //!   independent of threads and blocks, R11, and of libm, no Gaussian draw); then the
 //!   centred sketch `X^T Omega - mu (1^T Omega)` is orthonormalised into the first
@@ -390,7 +390,7 @@ pub(crate) struct PcaAccumulator {
     asked: bool,
     seed: u64,
     /// The genes the components are computed over (those of the gene set).
-    n_genes: usize,
+    n_features: usize,
     /// The genes of the stream's blocks.
     stream_genes: usize,
     /// With a gene set: the position among its genes of each gene of the stream,
@@ -460,23 +460,23 @@ impl PcaAccumulator {
                 .map(|(gene, _)| gene)
                 .collect::<Vec<u32>>()
         });
-        let n_genes = match gene_set {
+        let n_features = match gene_set {
             Some(flags) => flags.iter().filter(|&&flag| flag).count(),
             None => stream_genes,
         };
         let asked = n_components.is_some();
         let n_components =
-            usize::try_from(pca_components(n_components, n_genes as u64)).unwrap_or(usize::MAX);
+            usize::try_from(pca_components(n_components, n_features as u64)).unwrap_or(usize::MAX);
         let width = n_components
             .saturating_add(PCA_OVERSAMPLES as usize)
-            .min(n_genes);
+            .min(n_features);
         Self {
             layer: layer.to_owned(),
             gpu,
             n_components,
             asked,
             seed,
-            n_genes,
+            n_features,
             stream_genes,
             subset,
             set_genes,
@@ -486,7 +486,7 @@ impl PcaAccumulator {
             means: Vec::new(),
             krylov: Krylov::new(),
             products: 0,
-            block: Dense::zeros(n_genes, 0),
+            block: Dense::zeros(n_features, 0),
             block_means: Vec::new(),
             residual: f64::NAN,
             eigenvalues: Vec::new(),
@@ -524,7 +524,7 @@ impl PcaAccumulator {
     pub(crate) fn leaf(&self, pass: u32) -> PcaPartial {
         if self.gpu.is_some() && pass < PCA_PASSES - 1 {
             return if pass == 0 {
-                gpu::sketch_leaf(self.n_genes, self.width)
+                gpu::sketch_leaf(self.n_features, self.width)
             } else {
                 gpu::product_leaf(&self.block)
             };
@@ -532,21 +532,21 @@ impl PcaAccumulator {
         if pass == 0 {
             PcaPartial::Sketch {
                 n_cells: 0,
-                sums: vec![0.0; self.n_genes],
+                sums: vec![0.0; self.n_features],
                 omega_sums: vec![0.0; self.width],
-                sketch: vec![0.0; self.n_genes * self.width],
+                sketch: vec![0.0; self.n_features * self.width],
             }
         } else if pass < PCA_PASSES - 1 {
             PcaPartial::Product {
-                product: vec![0.0; self.n_genes * self.block.columns],
+                product: vec![0.0; self.n_features * self.block.columns],
                 sums: vec![0.0; self.block.columns],
             }
         } else {
             PcaPartial::Rows {
                 cells: Vec::new(),
                 rows: Vec::new(),
-                squares: vec![0.0; self.n_genes],
-                stored: vec![0; self.n_genes],
+                squares: vec![0.0; self.n_features],
+                stored: vec![0; self.n_features],
             }
         }
     }
@@ -571,13 +571,13 @@ impl PcaAccumulator {
     ) -> Result<(), CytoplexError> {
         let flags = self.subset.as_ref().map_or(self.stream_genes, Vec::len);
         for (layer, _) in group {
-            if layer.n_genes() as usize != self.stream_genes || flags != self.stream_genes {
+            if layer.n_features() as usize != self.stream_genes || flags != self.stream_genes {
                 return Err(CytoplexError::InvalidCellBlock {
                     context: "pca statistics pass".to_owned(),
                     problem: format!(
                         "a statistics pass over {} genes (a gene set over {flags}) got a block of {} genes",
                         self.stream_genes,
-                        layer.n_genes()
+                        layer.n_features()
                     ),
                 });
             }
@@ -860,10 +860,10 @@ impl PcaAccumulator {
             };
             u32::try_from(stream).unwrap_or(u32::MAX)
         };
-        (0..self.n_genes.div_ceil(size))
+        (0..self.n_features.div_ceil(size))
             .map(|part| {
                 let start = part * size;
-                let end = (start + size).min(self.n_genes);
+                let end = (start + size).min(self.n_features);
                 GenePart {
                     start,
                     end,
@@ -909,7 +909,7 @@ impl PcaAccumulator {
                     }
                 }
                 let sketch = Dense {
-                    rows: self.n_genes,
+                    rows: self.n_features,
                     columns: self.width,
                     values: sketch,
                 };
@@ -926,7 +926,7 @@ impl PcaAccumulator {
             Some(PcaPartial::Product { product, sums }) => {
                 let width = self.block.columns;
                 let mut product = Dense {
-                    rows: self.n_genes,
+                    rows: self.n_features,
                     columns: width,
                     values: product,
                 };
@@ -938,7 +938,7 @@ impl PcaAccumulator {
                         *target -= mean * sum;
                     }
                 }
-                let block = std::mem::replace(&mut self.block, Dense::zeros(self.n_genes, 0));
+                let block = std::mem::replace(&mut self.block, Dense::zeros(self.n_features, 0));
                 let growth = self.krylov.grow(block, product)?;
                 self.products = pass;
                 let last = pass == PCA_PASSES - 2 || growth.next.columns == 0;
@@ -1047,7 +1047,9 @@ impl PcaAccumulator {
     /// End the products with the pairs `ritz` of the basis, whose largest residual is
     /// `residual`: eigenvalues, loadings, `mu^T V`. The basis is freed.
     fn finish_basis(&mut self, ritz: &Ritz, residual: f64) {
-        let (eigenvalues, loadings) = self.krylov.loadings(ritz, self.n_genes, self.n_components);
+        let (eigenvalues, loadings) =
+            self.krylov
+                .loadings(ritz, self.n_features, self.n_components);
         let mut mean_projection = vec![0.0; self.n_components];
         for (gene, mean) in self.means.iter().enumerate() {
             for (target, loading) in mean_projection.iter_mut().zip(loadings.row(gene)) {
@@ -1059,7 +1061,7 @@ impl PcaAccumulator {
         self.loadings = Some(loadings);
         self.mean_projection = mean_projection;
         self.krylov = Krylov::new();
-        self.set_block(Dense::zeros(self.n_genes, 0));
+        self.set_block(Dense::zeros(self.n_features, 0));
     }
 
     /// Make `block` the one the next product pass multiplies.
@@ -1086,7 +1088,7 @@ impl PcaAccumulator {
                 "a plan keeping at least 2 cells before pca",
             ));
         }
-        if self.subset.is_some() && self.n_genes == 0 {
+        if self.subset.is_some() && self.n_features == 0 {
             // An empty gene set (bug-hunter: the range "1 to 0" said nothing).
             return Err(CytoplexError::InvalidArgument {
                 function: "pca".to_owned(),
@@ -1103,7 +1105,7 @@ impl PcaAccumulator {
                 },
             });
         }
-        let limit = (n_cells as usize).min(self.n_genes);
+        let limit = (n_cells as usize).min(self.n_features);
         if limit == 0 || (self.asked && self.n_components > limit) {
             return Err(CytoplexError::InvalidArgument {
                 function: "pca".to_owned(),
@@ -1115,7 +1117,7 @@ impl PcaAccumulator {
                 },
                 problem: format!(
                     "{n_cells} cells and {} genes{} reach pca, so it has at most {limit} components",
-                    self.n_genes,
+                    self.n_features,
                     if self.subset.is_some() {
                         " (those of its gene set, `genes`)"
                     } else {
@@ -1131,7 +1133,7 @@ impl PcaAccumulator {
     /// The default's number of components, now that the cells are counted (issue #66).
     fn settle_components(&mut self, n_cells: u64) {
         if !self.asked {
-            let limit = n_cells.min(self.n_genes as u64);
+            let limit = n_cells.min(self.n_features as u64);
             self.n_components = usize::try_from(pca_components(None, limit)).unwrap_or(usize::MAX);
         }
     }

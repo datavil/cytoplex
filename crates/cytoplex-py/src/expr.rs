@@ -359,7 +359,7 @@ macro_rules! expr_class {
             /// This column, computed again from its lineage instead of read as stored.
             ///
             /// A derived column the store computed (one whose ``schema.json`` entry
-            /// records ``lineage``, such as ``n_genes``) goes stale once a step such as
+            /// records ``lineage``, such as ``n_features``) goes stale once a step such as
             /// a gene ``filter`` changes its inputs: reading it then raises ``CP-E301``.
             /// A recomputed read is valid there. Nothing is computed now: the executor
             /// (task 5.x) computes it when the plan runs.
@@ -375,8 +375,8 @@ macro_rules! expr_class {
             ///
             /// Examples
             /// --------
-            /// >>> cell_column("n_genes").recompute()
-            /// cell_column('n_genes').recompute()
+            /// >>> cell_column("n_features").recompute()
+            /// cell_column('n_features').recompute()
             fn recompute(&self, py: Python<'_>) -> PyResult<Self> {
                 self.expr.recompute().map(|expr| Self { expr }).map_err(|error| to_py_err(py, &error))
             }
@@ -505,8 +505,8 @@ expr_class! {
     ///
     /// Examples
     /// --------
-    /// >>> cell_column("n_genes") > 200
-    /// cell_column('n_genes') > 200
+    /// >>> cell_column("n_features") > 200
+    /// cell_column('n_features') > 200
     class PyCellExpr ("CellExpr", cytoplex_core::CellAxis, CellExpr);
     column "cell_column";
     /// String functions of a ``CellExpr`` (``CellExpr.str``).
@@ -596,8 +596,8 @@ impl MixCheck<cytoplex_core::GeneAxis> for PyGeneExpr {
 ///
 /// Examples
 /// --------
-/// >>> cell_column("n_genes") > 200
-/// cell_column('n_genes') > 200
+/// >>> cell_column("n_features") > 200
+/// cell_column('n_features') > 200
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[pyo3(signature = (name, /))]
@@ -650,8 +650,8 @@ pub fn gene_column(name: &str) -> PyGeneExpr {
 ///
 /// Examples
 /// --------
-/// >>> cell_col("n_genes") > 200
-/// cell_column('n_genes') > 200
+/// >>> cell_col("n_features") > 200
+/// cell_column('n_features') > 200
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[pyo3(signature = (name, /))]
@@ -727,14 +727,14 @@ fn component(
 ///
 /// Parameters
 /// ----------
-/// gene_id : str
+/// feature_id : str
 ///     The gene ID, or its symbol with ``by='symbol'``. It is checked against the
 ///     schema when the plan is built (task 3.5).
 /// layer : str or None, default=None
 ///     The layer to read. ``None`` reads the plan's default layer
 ///     (``Atlas.with_default_layer``).
 /// by : {'id', 'symbol'}, default='id'
-///     How ``gene_id`` names the gene. ``'id'``: it is the gene ID (the ``gene_id``
+///     How ``feature_id`` names the gene. ``'id'``: it is the gene ID (the ``feature_id``
 ///     column). ``'symbol'``: it is a gene symbol (the ``symbol`` column of the gene
 ///     table), resolved once to the ID of the one gene that carries it when the plan
 ///     is built (R6). A symbol several genes carry raises ``ResolutionError``
@@ -761,19 +761,19 @@ fn component(
 /// gene_expression('CD3E', by='symbol')
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (gene_id, /, *, layer = None, by = "id"))]
+#[pyo3(signature = (feature_id, /, *, layer = None, by = "id"))]
 #[gen_stub(override_return_type(type_repr = "CellExpr[Numeric]", imports = ()))]
 pub fn gene_expression(
     py: Python<'_>,
-    gene_id: &str,
+    feature_id: &str,
     layer: Option<&str>,
     #[gen_stub(override_type(type_repr = "typing.Literal[\"id\", \"symbol\"]", imports = ("typing",)))]
     by: &str,
 ) -> PyResult<PyCellExpr> {
     let layer = layer.map(str::to_owned);
     let expr = match by {
-        "id" => CellExpr::expression(layer, gene_id),
-        "symbol" => CellExpr::expression_by_symbol(layer, gene_id),
+        "id" => CellExpr::expression(layer, feature_id),
+        "symbol" => CellExpr::expression_by_symbol(layer, feature_id),
         _ => {
             let error = CytoplexError::InvalidChoice {
                 function: "gene_expression".to_owned(),

@@ -24,7 +24,7 @@ const CELLS_PER_BLOCK: u64 = 256;
 const N_GENES: u64 = 2000;
 const TILING: Tiling = Tiling {
     cell_block_size: CELLS_PER_BLOCK,
-    gene_block_size: 1024,
+    feature_block_size: 1024,
 };
 /// Small shards, so the writer's own buffer (fewer than `S` entries) stays small.
 const LAYER_OPTIONS: LayerWriteOptions = LayerWriteOptions {
@@ -43,7 +43,7 @@ fn write_store(path: &Path, prefix: &str, n_blocks: u64) {
     let genes: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene:05}")).collect();
     let gene_table = DataFrame::new(
         genes.len(),
-        vec![Series::new("gene_id".into(), genes).into_column()],
+        vec![Series::new("feature_id".into(), genes).into_column()],
     )
     .unwrap();
     let spec = LayerSpec {

@@ -374,7 +374,7 @@ def test_a_recomputed_column_inside_the_flag_is_substituted(folder: Path) -> Non
         .with_cells(total=total_counts())
         .collect()
     )
-    genes = atlas.genes.to_polars()["gene_id"].to_list()[:100]
+    genes = atlas.genes.to_polars()["feature_id"].to_list()[:100]
     subset = atlas.select_genes(genes)
     recomputed = is_outlier(cell_column("total").recompute(), 1, by="batch")
     direct = is_outlier(total_counts(), 1, by="batch")

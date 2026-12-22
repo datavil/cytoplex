@@ -19,7 +19,7 @@
 //! `read_table`, columns in parallel) takes for a moment half again its largest
 //! column, or of all its `Enum` columns if more (they decode at once, each building
 //! its categories again; bug-hunter: 16 columns of 32 738 categories peaked at 2.2x
-//! what they hold), on top of what it then holds. Measured on pbmc3k's gene table (32 738 genes, `gene_id`,
+//! what they hold), on top of what it then holds. Measured on pbmc3k's gene table (32 738 genes, `feature_id`,
 //! `symbol` with 32 738 categories): 6.2 MB held, 13.4 MB at most while read.
 //! Does not: count a sink's second read of the tables (the sink holds the run's
 //! frames and the kept positions; an upper bound is to count the tables once more, not
@@ -80,7 +80,7 @@ impl TableReads {
         let mut reads = Self::default();
         for (read, table, rows) in [
             (cells, &store.cells, store.n_cells),
-            (genes, &store.genes, store.n_genes),
+            (genes, &store.genes, store.n_features),
         ] {
             if !read {
                 continue;

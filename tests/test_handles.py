@@ -124,9 +124,9 @@ def test_tables(store: Path) -> None:
     atlas = _cytoplex.scan(store)
     stored = _schema_json(store)
     assert atlas.cells.names() == ["cell_id"]
-    assert atlas.genes.names() == ["gene_id", "symbol", "feature_type"]
+    assert atlas.genes.names() == ["feature_id", "symbol", "feature_type"]
     assert atlas.cells.schema() == stored["cells"]
-    assert atlas.genes.schema() == stored["genes"]
+    assert atlas.genes.schema() == stored["features"]
     assert atlas.cells.estimate() == {
         "n_rows": 2,
         "n_columns": 1,
@@ -134,7 +134,7 @@ def test_tables(store: Path) -> None:
         "dense_bytes": None,
     }
     assert atlas.genes.estimate()["n_rows"] == 3
-    assert repr(atlas.genes) == "<Table genes: 3 rows x 3 columns>"
+    assert repr(atlas.genes) == "<Table features: 3 rows x 3 columns>"
 
 
 def test_matrix(store: Path) -> None:

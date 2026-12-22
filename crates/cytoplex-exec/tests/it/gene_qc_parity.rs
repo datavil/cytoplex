@@ -116,7 +116,7 @@ fn read_lines(path: &Path) -> Vec<String> {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -236,7 +236,7 @@ fn run(plan: &Arc<Plan>, store: &Path, threads: usize, max_block_cells: Option<u
         }
     }
     let genes = stream.genes().expect("gene columns were computed");
-    let ids = genes.table().column("gene_id").unwrap().str().unwrap();
+    let ids = genes.table().column("feature_id").unwrap().str().unwrap();
     Result {
         cells,
         genes: ids.iter().map(|id| id.unwrap().to_owned()).collect(),
@@ -286,7 +286,7 @@ fn gene_qc_and_log1p_columns_match_scanpy_on_fixtures() {
         let options = ConvertOptions {
             tiling: Tiling {
                 cell_block_size: 256,
-                gene_block_size: 4096,
+                feature_block_size: 4096,
             },
             ..ConvertOptions::default()
         };

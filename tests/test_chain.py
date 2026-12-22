@@ -86,7 +86,7 @@ def test_chain_methods_read_nothing_and_leave_the_input_unchanged(store: Path) -
     assert frame.collect_schema() == pl.Schema(
         {
             "group": pl.String,
-            "gene_id": pl.String,
+            "feature_id": pl.String,
             "statistic": pl.Float64,
             "log_fold_change": pl.Float64,
             "p_value": pl.Float64,
@@ -205,7 +205,7 @@ def test_algorithm_arguments_are_coded(store: Path) -> None:
         (
             cytoplex.PlanError,
             "CP-E215",
-            lambda: counts.rank_genes_groups("cell_id", n_genes=0),
+            lambda: counts.rank_genes_groups("cell_id", n_features=0),
         ),
         (
             cytoplex.PlanError,
@@ -427,7 +427,7 @@ def test_python_values_of_the_wrong_kind_are_coded(store: Path) -> None:
         lambda: atlas.scale(into="s", max_value="1"),  # pyright: ignore[reportArgumentType]
         lambda: atlas.rank_genes_groups("cell_id", groups="AAAC-1"),
         lambda: atlas.rank_genes_groups("cell_id", groups=[1]),  # pyright: ignore[reportArgumentType]
-        lambda: atlas.rank_genes_groups("cell_id", n_genes=2**70),
+        lambda: atlas.rank_genes_groups("cell_id", n_features=2**70),
         lambda: atlas.rank_genes_groups("cell_id", threads=True),
         lambda: atlas.collect(threads=2**70),
         lambda: atlas.collect(threads=1.0),  # pyright: ignore[reportArgumentType]

@@ -133,7 +133,7 @@ def test_notebook_runs_and_draws_every_plot(cytoplex_run: Path) -> None:
     assert int(result.var["highly_variable"].sum()) == 2000
     assert {"X_pca", "X_umap"} <= set(result.obsm)
     ranked = pl.read_parquet(cytoplex_run / "ranked.parquet")
-    assert ranked["gene_id"].n_unique() == result.n_vars
+    assert ranked["feature_id"].n_unique() == result.n_vars
 
 
 def test_matches_scanpys_run(

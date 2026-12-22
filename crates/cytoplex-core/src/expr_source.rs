@@ -31,7 +31,7 @@ pub enum Source {
         /// The layer to read; `None` means the plan's default layer.
         layer: Option<String>,
         /// The gene ID, as written.
-        gene_id: String,
+        feature_id: String,
     },
     /// The values of the one gene whose symbol is `symbol` across cells, not resolved
     /// yet: what `gene_expression('CD3E', by='symbol')` builds. The feature resolver
@@ -91,7 +91,7 @@ pub enum Source {
     Outlier(Box<Outlier>),
     /// A derived column of this axis's table computed again from the lineage the store
     /// records for it (task 3.8, format.md §8), not read as stored: what
-    /// `cell_column('n_genes').recompute()` builds. Valid after a step that changed
+    /// `cell_column('n_features').recompute()` builds. Valid after a step that changed
     /// the column's inputs (`CP-E301` otherwise). The executor computes it (5.x); it
     /// reads the matrix, so it is not metadata.
     Recompute {

@@ -41,12 +41,12 @@ impl Baseline {
         computed: impl Fn(usize) -> bool,
     ) -> Option<Self> {
         let mut rows: Vec<(&[u32], &[f32])> = Vec::new();
-        let mut n_genes = 0;
+        let mut n_features = 0;
         for block in blocks {
             let CellValues::F32(values) = block.data() else {
                 return None;
             };
-            n_genes = usize::try_from(block.n_genes()).ok()?;
+            n_features = usize::try_from(block.n_features()).ok()?;
             for row in block.indptr().windows(2) {
                 if rows.len() == SAMPLE_CELLS {
                     break;
@@ -60,11 +60,11 @@ impl Baseline {
             .flat_map(|(genes, _)| *genes)
             .filter(|&&gene| computed(gene as usize))
             .count();
-        if stored * 2 <= rows.len() * (0..n_genes).filter(|&gene| computed(gene)).count() {
+        if stored * 2 <= rows.len() * (0..n_features).filter(|&gene| computed(gene)).count() {
             return None;
         }
         // Gene by gene, its value in every sampled row.
-        let mut sample = vec![0.0_f32; rows.len() * n_genes];
+        let mut sample = vec![0.0_f32; rows.len() * n_features];
         for (row, (genes, values)) in rows.iter().enumerate() {
             for (&gene, &value) in genes.iter().zip(*values) {
                 sample[gene as usize * rows.len() + row] = value;
@@ -100,16 +100,17 @@ impl Baseline {
         block: &CellBlock,
         rows: Range<usize>,
     ) -> Result<CellBlock, CytoplexError> {
-        let (CellValues::F32(values), true) =
-            (block.data(), block.n_genes() as usize == self.values.len())
-        else {
+        let (CellValues::F32(values), true) = (
+            block.data(),
+            block.n_features() as usize == self.values.len(),
+        ) else {
             return Err(CytoplexError::InvalidCellBlock {
                 context: "pca statistics pass".to_owned(),
                 problem: format!(
                     "a float32 baseline of {} genes, a {:?} block of {} genes",
                     self.values.len(),
                     block.dtype(),
-                    block.n_genes()
+                    block.n_features()
                 ),
             });
         };
@@ -136,7 +137,7 @@ impl Baseline {
             }
             parts.indptr.push(parts.indices.len() as u64);
         }
-        CellBlock::from_parts(parts, block.n_genes())
+        CellBlock::from_parts(parts, block.n_features())
     }
 }
 

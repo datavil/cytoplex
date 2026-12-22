@@ -55,8 +55,8 @@ def _plans(store: Path) -> list[_cytoplex.Atlas]:
     layered = atlas.with_default_layer("counts")
     gene_expressions = (
         gene_column("feature_type") == "Gene Expression",
-        gene_column("gene_id").str.starts_with("ENSG0"),
-        gene_column("gene_id").str.ends_with("1"),
+        gene_column("feature_id").str.starts_with("ENSG0"),
+        gene_column("feature_id").str.ends_with("1"),
         ~gene_column("symbol").is_null(),
         gene_column("symbol").is_not_null() & (gene_column("symbol") != "CD4"),
         cell_profile("AAAC-1", layer="counts") > 0,
@@ -95,7 +95,7 @@ def test_the_text_is_versioned_with_stable_ids(store: Path) -> None:
     )
     document: dict[str, Any] = json.loads(atlas.to_json())
     assert document["format"] == "cytoplex-plan"
-    assert document["version"] == 1
+    assert document["version"] == 2
     nodes: list[dict[str, Any]] = document["nodes"]
     assert [node["id"] for node in nodes] == [0, 1, 2]
     assert [node["input"] for node in nodes] == [None, 0, 1]
@@ -133,7 +133,7 @@ def test_broken_text_is_ky_e217(store: Path) -> None:
     for broken, expected in (
         ("", "line 1 column 0"),
         ("[]", "line 1 column"),
-        ('{"format":"cytoplex-plan","version":1,"nodes":[]}', "at least one node"),
+        ('{"format":"cytoplex-plan","version":2,"nodes":[]}', "at least one node"),
         (json.dumps(document), "unknown variant `explode`"),
     ):
         with pytest.raises(cytoplex.PlanError) as raised:
@@ -168,7 +168,7 @@ def test_expressions_of_the_other_axis_are_refused(store: Path) -> None:
     document["nodes"][1]["step"]["predicate"][0] = {
         "op": "gene_expression",
         "layer": "counts",
-        "gene_id": "ENSG01",
+        "feature_id": "ENSG01",
     }
     with pytest.raises(cytoplex.PlanError) as raised:
         from_json(json.dumps(document))

@@ -6,9 +6,9 @@ stable: new sections are appended, removed ones stay as "withdrawn". Inside this
 document `§4.3` means a section here, and a bare number such as `5.1` or `plan 5.1`
 means a task in [Implementation Plan.md](../Implementation%20Plan.md).
 
-Design goal (plan section 2): reading a few genes costs about the same as reading a
-few cells. The matrix is cut into tiles of cell block x gene block, so a gene
-selection reads one gene block per cell block and a cell selection reads only the
+Design goal (plan section 2): reading a few features costs about the same as reading a
+few cells. The matrix is cut into tiles of cell block x feature block, so a feature
+selection reads one feature block per cell block and a cell selection reads only the
 cell blocks it touches.
 
 ## 1. Conventions
@@ -18,13 +18,13 @@ cell blocks it touches.
 | Term | Meaning |
 | --- | --- |
 | store | A directory (or object-store prefix) laid out as in §2. It is a Zarr v3 hierarchy plus a few non-Zarr files. |
-| cell, gene | The two named axes (R4). Cells are rows of every layer, genes are columns. |
-| `n_cells`, `n_genes` | Axis lengths, recorded in `schema.json` (§8). |
-| `C`, `G` | `cell_block_size` and `gene_block_size` (§4.1). Same for every layer of a store. |
-| modality | One kind of measurement (RNA, surface proteins, open chromatin) with its own genes and layers, in a store that holds several (§2.2). |
-| cell block `b`, gene block `g` | Consecutive runs of `C` cells and `G` genes (§4.1). |
-| tile `(b, g)` | The submatrix of one layer at cell block `b` and gene block `g`. |
-| tile number `t` | `t = b * n_gene_blocks + g` (cell-block major). |
+| cell, feature | The two named axes (R4). Cells are rows of every layer, features are columns. |
+| `n_cells`, `n_features` | Axis lengths, recorded in `schema.json` (§8). |
+| `C`, `G` | `cell_block_size` and `feature_block_size` (§4.1). Same for every layer of a store. |
+| modality | One kind of measurement (RNA, surface proteins, open chromatin) with its own features and layers, in a store that holds several (§2.2). |
+| cell block `b`, feature block `g` | Consecutive runs of `C` cells and `G` features (§4.1). |
+| tile `(b, g)` | The submatrix of one layer at cell block `b` and feature block `g`. |
+| tile number `t` | `t = b * n_feature_blocks + g` (cell-block major). |
 | nnz | Number of stored entries. |
 | CellBlock | The executor's in-memory batch of CSR rows (plan 5.1). Not a storage unit. |
 
@@ -56,12 +56,12 @@ are registered by the task that implements the check, not by this spec.
   schema.json                axis lengths, tiling, tables, members (§8)        required
   provenance.json            how the store was made (§9)                       required
   cells.parquet              cell table, one row per cell (§5)                 required
-  genes.parquet              gene table, one row per gene (§5)                 required
+  features.parquet           feature table, one row per feature (§5)           required
   layers/                    Zarr group                                        required
     zarr.json
     <layer>/                 Zarr group, one tiled sparse matrix (§4)          zero or more
       zarr.json
-      indptr/                uint32 [n_cell_blocks, n_gene_blocks, C + 1]
+      indptr/                uint32 [n_cell_blocks, n_feature_blocks, C + 1]
       tile_offsets/          uint64 [n_tiles + 1]
       indices/               uint16 or uint32 [nnz] (§4.2)
       data/                  float32 or uint32 [nnz]
@@ -84,7 +84,7 @@ are registered by the task that implements the check, not by this spec.
   the Zarr v3 spec defines. They are not repeated above.
 - The three groups `layers`, `embeddings` and `graphs` MUST exist, even when empty.
   Zarr v3 has no implicit groups, so each has a `zarr.json`.
-- `cells.parquet`, `genes.parquet`, `schema.json` and `provenance.json` are plain
+- `cells.parquet`, `features.parquet`, `schema.json` and `provenance.json` are plain
   files. Zarr readers ignore them; they are not Zarr nodes.
 - `modalities/` exists exactly when `schema.json` lists modalities (§8). Before 0.3 the name
   was reserved, and those writers do not create it.
@@ -116,16 +116,16 @@ the root for what belongs to the cells as a whole. No modality is special.
 
 | Part | Where it lives |
 | --- | --- |
-| Layers and the gene table | Only in a modality. Gene IDs are unique within a modality, not across them |
+| Layers and the feature table | Only in a modality. Feature IDs are unique within a modality, not across them |
 | Embeddings and graphs of one modality | In that modality, over its own cells |
 | Joint embeddings and graphs | At the root, over the root's cells |
-| Cell columns of one modality (such as `n_genes`) | In that modality's `cells.parquet` |
+| Cell columns of one modality (such as `n_features`) | In that modality's `cells.parquet` |
 | Shared cell columns (such as `donor`) | In the root's `cells.parquet` |
 
 1. A modality `modalities/<modality>/` follows every rule of a store, so any reader of a store
    can open its folder. Its `format_version` MUST be the root's.
 2. A modality MUST NOT have modalities.
-3. A root with modalities has no genes and no layers: `n_genes` is 0, `genes.parquet` has 0
+3. A root with modalities has no features and no layers: `n_features` is 0, `features.parquet` has 0
    rows and `layers/` is empty.
 4. Modality names follow §2.1.
 5. Modalities may hold different cells. `cell_id` links them: every cell of a modality MUST be
@@ -167,22 +167,22 @@ The root `zarr.json` is a Zarr v3 group whose attributes carry the version under
 
 ## 4. Tiled sparse layers
 
-A layer is one `n_cells x n_genes` sparse matrix. Every layer of a store has the same
+A layer is one `n_cells x n_features` sparse matrix. Every layer of a store has the same
 shape and the same tiling, so tiles of two layers line up.
 
 ### 4.1 Tiling
 
-- `C = cell_block_size` and `G = gene_block_size` are positive integers recorded once
+- `C = cell_block_size` and `G = feature_block_size` are positive integers recorded once
   per store in `schema.json` `tiling` (§8). They are writer parameters (plan 2.2).
-- `n_cell_blocks = ceil(n_cells / C)`, `n_gene_blocks = ceil(n_genes / G)`,
-  `n_tiles = n_cell_blocks * n_gene_blocks`.
+- `n_cell_blocks = ceil(n_cells / C)`, `n_feature_blocks = ceil(n_features / G)`,
+  `n_tiles = n_cell_blocks * n_feature_blocks`.
 - The modalities of a store share its `C`; each has its own `G` (§2.2).
 - Cell block `b` holds cells `[b*C, min((b+1)*C, n_cells))`; its row count
   `rows(b)` is `C` except possibly for the last block.
-- Gene block `g` holds genes `[g*G, min((g+1)*G, n_genes))`; its width `width(g)` is
+- Feature block `g` holds features `[g*G, min((g+1)*G, n_features))`; its width `width(g)` is
   `G` except possibly for the last block.
-- **Genes are tiled in table order** (decided by the user, Nov 7, 2026): matrix column
-  `j` is row `j` of `genes.parquet`, and gene `j` lives in gene block `floor(j / G)`.
+- **Features are tiled in table order** (decided by the user, Nov 7, 2026): matrix column
+  `j` is row `j` of `features.parquet`, and feature `j` lives in feature block `floor(j / G)`.
   There is no permutation. Likewise matrix row `i` is row `i` of `cells.parquet`.
 - Every cell block except the last has exactly `C` rows, in every layer. A writer whose
   input arrives in other batch sizes re-blocks it (§10.2).
@@ -191,12 +191,12 @@ shape and the same tiling, so tiles of two layers line up.
 readable. cytoplex's writers use `C = 4096` and `G = 1024`, with `K = 65,536`,
 `S = 1,048,576` and zstd level 3 (§4.4), chosen by task 10.4 (Dec 1, 2026).
 
-The study converted the same data into each candidate store. 50k cells x 20,000 genes,
+The study converted the same data into each candidate store. 50k cells x 20,000 features,
 7% nonzero, Apple M4, 10 cores. Arms were timed interleaved, 5 rounds each. Ratios are
 to the chosen default; below 1 is faster. Full tables, 200k cells and method:
 `performance.md`, "Tile size study".
 
-| `C` x `G`, `K`, level | One store pass, 1 / 10 threads | QC to PCA, 1 / 10 | `rank_genes_groups`, 1 / 10 | 1 gene / 20 genes read, 1 thread | Store size |
+| `C` x `G`, `K`, level | One store pass, 1 / 10 threads | QC to PCA, 1 / 10 | `rank_genes_groups`, 1 / 10 | 1 feature / 20 features read, 1 thread | Store size |
 | --- | --- | --- | --- | --- | --- |
 | **4096 x 1024, 64 Ki, 3** | 0.721 / 0.205 s | 3.48 / 1.12 s | 0.093 / 0.038 s | 0.035 / 0.590 s | 117 MB |
 | 1024 x 1024 | 1.03 / 1.06 | 1.00 / 0.98 | 1.13 / 1.34 | 1.51 / 1.06 | 117 MB |
@@ -214,8 +214,8 @@ to the chosen default; below 1 is faster. Full tables, 200k cells and method:
 
 - Peak memory follows `C`. On 1 thread a store pass peaks at 155, 212, 354, 731 and
   1,020 MB for `C` = 1,024 to 16,384. `G`, `K` and the level barely move it.
-- Smaller `G` pays only when a gene selection limits the read; the lookups above
-  push it into the tile reader. The executor reads only the gene blocks a run on a stored
+- Smaller `G` pays only when a feature selection limits the read; the lookups above
+  push it into the tile reader. The executor reads only the feature blocks a run on a stored
   layer uses (issue 35); plan task 12.14 will revisit `G`.
 - Higher zstd levels read faster but write much slower: writing a workflow's output on
   1 thread takes 1.9x as long at level 6 and 3.8x at level 9.
@@ -229,9 +229,9 @@ Layer `<layer>` is a Zarr group `layers/<layer>/` with attributes
 
 | Array | Shape | Dtype | `dimension_names` | Meaning |
 | --- | --- | --- | --- | --- |
-| `indptr` | `[n_cell_blocks, n_gene_blocks, C + 1]` | `uint32` | `["cell_block", "gene_block", "row"]` | Per-tile row pointers, local to the tile (§4.3) |
+| `indptr` | `[n_cell_blocks, n_feature_blocks, C + 1]` | `uint32` | `["cell_block", "feature_block", "row"]` | Per-tile row pointers, local to the tile (§4.3) |
 | `tile_offsets` | `[n_tiles + 1]` | `uint64` | `["tile"]` | Start of tile `t` in `indices` and `data` |
-| `indices` | `[nnz]` | `uint16` if `G <= 65536`, else `uint32` (0.1: always `uint32`) | `["entry"]` | Gene index local to the gene block |
+| `indices` | `[nnz]` | `uint16` if `G <= 65536`, else `uint32` (0.1: always `uint32`) | `["entry"]` | Feature index local to the feature block |
 | `data` | `[nnz]` | `float32` or `uint32` | `["entry"]` | Stored values |
 
 - The value dtype of a layer is the dtype of its `data` array: `float32` or `uint32`,
@@ -259,7 +259,7 @@ Tile `t = (b, g)` is a CSR matrix of `rows(b)` rows and `width(g)` columns:
   indptr[b, g, rows(b)]`. Hence `indptr[b, g, C]` is always the tile's nnz and MUST
   equal `tile_offsets[t+1] - tile_offsets[t]`.
 - Within a row, `indices` are **strictly increasing** (sorted, no duplicates) and each
-  is `< width(g)`. The global gene index is `g*G + indices[k]`; the global cell index
+  is `< width(g)`. The global feature index is `g*G + indices[k]`; the global cell index
   is `b*C + r`.
 - An empty tile has all-zero `indptr` and `tile_offsets[t] == tile_offsets[t+1]`.
 
@@ -274,7 +274,7 @@ Zarr v3 `sharding_indexed` codec; `tile_offsets` does not.
 
 | Array | Chunk (shard) shape | Inner chunk shape |
 | --- | --- | --- |
-| `indptr` | `[1, max(1, n_gene_blocks), C + 1]`: one shard per cell block | `[1, 1, C + 1]`: one tile |
+| `indptr` | `[1, max(1, n_feature_blocks), C + 1]`: one shard per cell block | `[1, 1, C + 1]`: one tile |
 | `indices`, `data` | `[S]` | `[K]` |
 | `tile_offsets` | `[65536]`, not sharded | none |
 
@@ -340,15 +340,15 @@ them.
 | Quantity | Limit | Why |
 | --- | --- | --- |
 | `C * G` | `<= 2^32 - 1` | tile nnz `<= rows(b) * width(g) <= C * G` fits `indptr` (`u32`) |
-| `n_genes` | `<= 2^32 - 1` | global gene index (`u32` in CellBlock `indices`, 5.1) |
+| `n_features` | `<= 2^32 - 1` | global feature index (`u32` in CellBlock `indices`, 5.1) |
 | `n_cells` | `<= 2^32 - 1` | graph `indices` (`u32`, §7) and Polars' default row index (`u32`) |
 | layer or graph `nnz` | `<= 2^63 - 1` | `tile_offsets` and graph `indptr` are `u64`; the `i64` bound keeps NumPy, Arrow and SciPy interop safe |
-| local gene index | `< width(g) <= G` | fits `u32` because `G <= 2^32 - 1`, and `u16` when `G <= 2^16` (§4.2) |
-| one `indptr` shard | `max(1, n_gene_blocks) * (C + 1) * 4 <= 2^31` bytes | the writer buffers one shard per cell block; also caps tiny `G` with large `C` |
+| local feature index | `< width(g) <= G` | fits `u32` because `G <= 2^32 - 1`, and `u16` when `G <= 2^16` (§4.2) |
+| one `indptr` shard | `max(1, n_feature_blocks) * (C + 1) * 4 <= 2^31` bytes | the writer buffers one shard per cell block; also caps tiny `G` with large `C` |
 | `K`, `S` (entries) | `K * 4 <= 2^31` and `S * 4 <= 2^31` bytes | one inner chunk and one shard are buffered whole |
-| embedding chunk | `C * width * itemsize <= 2^31` bytes (cells; `G` for genes) | one chunk is buffered whole |
+| embedding chunk | `C * width * itemsize <= 2^31` bytes (cells; `G` for features) | one chunk is buffered whole |
 
-The CellBlock's `indptr` is `u64` (5.1) because one CellBlock spans all selected gene
+The CellBlock's `indptr` is `u64` (5.1) because one CellBlock spans all selected feature
 blocks, so its nnz can exceed `u32`. A tile's cannot, by the first row.
 
 ### 4.6 Zeros, absence and special values (R9)
@@ -367,22 +367,22 @@ blocks, so its nnz can exceed `u32`. A tile's cannot, by the first row.
 To read tile `(b, g)` of a layer (the unit task 2.4 counts):
 
 1. Read `tile_offsets` once when the store is opened (it is small: 8 bytes per tile).
-2. Let `t = b * n_gene_blocks + g`, `start = tile_offsets[t]`, `end = tile_offsets[t+1]`.
+2. Let `t = b * n_feature_blocks + g`, `start = tile_offsets[t]`, `end = tile_offsets[t+1]`.
    If `start == end` the tile is empty: stop.
 3. Read inner chunk `(b, g)` of `indptr` (one shard index lookup plus one chunk).
 4. Read `indices[start..end]` and `data[start..end]`.
 
-A gene selection maps to the set of gene blocks `{floor(j / G)}` of its genes; a cell
+A feature selection maps to the set of feature blocks `{floor(j / G)}` of its features; a cell
 selection maps to the set of cell blocks `{floor(i / C)}`. A reader reads exactly the
-tiles in the product of the two sets and never touches others. Entries of genes or
+tiles in the product of the two sets and never touches others. Entries of features or
 cells outside the selection inside a read tile are filtered in memory.
 
 ### 4.8 From tiles to a CellBlock
 
-A CellBlock (5.1) holds rows of one or more cells over the selected genes. To build it
+A CellBlock (5.1) holds rows of one or more cells over the selected features. To build it
 for cell block `b`, take the read tiles `(b, g)` in increasing `g`, and for each row
-concatenate that row's entries from each tile, converting local gene indices to global
-ones (`g*G + local`). CellBlock `indices` are positions in the gene selection, and the
+concatenate that row's entries from each tile, converting local feature indices to global
+ones (`g*G + local`). CellBlock `indices` are positions in the feature selection, and the
 selection is always held as sorted, unique table positions, so increasing `g` keeps
 indices sorted. A user selection in another order or with repeats is canonicalised
 by the plan; any reordering for output happens at the terminal, not in the CellBlock. A CellBlock MAY cover only part of a cell block (5.5 shrinks blocks to
@@ -393,17 +393,17 @@ fit a memory limit); tiles stay the storage unit.
 ### 5.1 Files and row order
 
 - `cells.parquet` has exactly `n_cells` rows; row `i` describes matrix row `i`.
-- `genes.parquet` has exactly `n_genes` rows; row `j` describes matrix column `j`.
+- `features.parquet` has exactly `n_features` rows; row `j` describes matrix column `j`.
 - Each is a single Parquet file written with Polars (plan 2.3).
 
 ### 5.2 ID columns
 
-- The first column of `cells.parquet` is `cell_id`; of `genes.parquet`, `gene_id`.
+- The first column of `cells.parquet` is `cell_id`; of `features.parquet`, `feature_id`.
 - Its dtype is `String`. Values are non-null, non-empty and **unique** (exact byte
   comparison, no normalisation). Writers check this and raise `CP-E101` on duplicates
   (plan 2.3).
-- `cell_id` and `gene_id` are reserved: no other column of either table may use them.
-- `symbol` is reserved in `genes.parquet` for gene symbols (plan 3.9). It is optional;
+- `cell_id` and `feature_id` are reserved: no other column of either table may use them.
+- `symbol` is reserved in `features.parquet` for gene symbols (plan 3.9). It is optional;
   when present it follows §5.3 like any string column. Symbols need not be unique.
 
 ### 5.3 Column dtypes
@@ -458,7 +458,7 @@ Column names are unique within a table, non-empty, valid UTF-8, and MUST NOT con
 
 - Compression `zstd`. Column statistics on (they drive predicate pushdown, 2.4).
 - `cells.parquet` SHOULD use one row group per cell block (`C` rows), so row-group
-  statistics map to cell blocks. `genes.parquet` SHOULD use row groups of `G` rows.
+  statistics map to cell blocks. `features.parquet` SHOULD use row groups of `G` rows.
   Readers MUST NOT rely on row-group boundaries.
 
 ## 6. Embeddings
@@ -467,11 +467,11 @@ Embedding `<embedding>` is a Zarr array `embeddings/<embedding>`:
 
 | Field | Value |
 | --- | --- |
-| attributes | `{"cytoplex": {"axis": "cells"}}` or `{"cytoplex": {"axis": "genes"}}`; optional `pca` (below) and `empty_chunks` (§4.4) beside `axis` |
-| shape | `[n_cells, width]` or `[n_genes, width]`, `width >= 1` |
+| attributes | `{"cytoplex": {"axis": "cells"}}` or `{"cytoplex": {"axis": "features"}}`; optional `pca` (below) and `empty_chunks` (§4.4) beside `axis` |
+| shape | `[n_cells, width]` or `[n_features, width]`, `width >= 1` |
 | dtype | `float32` or `float64` |
-| `dimension_names` | `["cell", "component"]` or `["gene", "component"]` |
-| chunk shape | `[C, width]` (cells) or `[G, width]` (genes), aligned to blocks; not sharded |
+| `dimension_names` | `["cell", "component"]` or `["feature", "component"]` |
+| chunk shape | `[C, width]` (cells) or `[G, width]` (features), aligned to blocks; not sharded |
 | codecs | `[bytes(little), zstd(L)]` |
 | `fill_value` | `0` |
 
@@ -485,7 +485,7 @@ Embedding `<embedding>` is a Zarr array `embeddings/<embedding>`:
 - Readers MUST ignore attributes this section does not name, on an embedding and on a graph
   (§7), inside `cytoplex` and beside it. A method can so store its own values with its result
   without a new version.
-- Row `i` of a cells embedding is cell `i`; row `j` of a genes embedding is gene `j`
+- Row `i` of a cells embedding is cell `i`; row `j` of a features embedding is feature `j`
   (for example PCA loadings, anndata `varm`).
 
 ## 7. Graphs
@@ -517,18 +517,18 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
 ```json
 {
   "n_cells": 2700,
-  "n_genes": 32738,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 32738,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {
     "columns": [
       {"name": "cell_id", "dtype": "String"},
       {"name": "louvain", "dtype": "Enum", "n_categories": 3, "ordered": false},
-      {"name": "n_genes", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "3"}}
+      {"name": "n_features", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "3"}}
     ]
   },
-  "genes": {
+  "features": {
     "columns": [
-      {"name": "gene_id", "dtype": "String"},
+      {"name": "feature_id", "dtype": "String"},
       {"name": "symbol", "dtype": "Enum", "n_categories": 32738, "ordered": false},
       {"name": "highly_variable", "dtype": "Boolean", "from_cells": true}
     ]
@@ -547,7 +547,7 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
   `n<ID>` form (`"n3"`) is only for the keys of `seeds`, `devices.nodes` and
   `run.timings` in `provenance.json` (§9). Node IDs are the stable, deterministic IDs of
   the plan JSON (4.3), so lineage does not break 8.7. Its use (3.8): a cell column with
-  `lineage` was computed over every gene of the store, so a plan that changes the gene
+  `lineage` was computed over every feature of the store, so a plan that changes the feature
   axis (`filter_genes`) refuses to read it as stored (`CP-E301`) and reads it
   recomputed on request (`cell_column(name).recompute()`, which needs `lineage`:
   `CP-E302`). A cytoplex sink writes `lineage` for a column a `with_cells`/`with_genes`
@@ -556,16 +556,16 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
   recompute, the executor (5.11) reads the plan back from `provenance.json` (§9) and
   takes the expression of node `node` for the column (`CP-E303` when the plan is
   missing or that node does not compute it). Importers write no `lineage`.
-- `from_cells` (optional, from 0.3, issue 16) is `true` on a gene column whose values were
+- `from_cells` (optional, from 0.3, issue 16) is `true` on a feature column whose values were
   computed from the cells of the store, and left out otherwise; `false`, or the key on a
   cell column, is not valid. A column with `lineage` was computed from them too and does not
   need the key. Only `aggregate()` reads it: its groups replace the cells, so it leaves out
-  every gene column with `from_cells` or `lineage`. Cell filters, `CP-E301` and
-  `.recompute()` do not look at it. A cytoplex sink writes it, on a gene column without
+  every feature column with `from_cells` or `lineage`. Cell filters, `CP-E301` and
+  `.recompute()` do not look at it. A cytoplex sink writes it, on a feature column without
   `lineage`, for:
   - the columns of `highly_variable_genes()`;
-  - a `with_genes()` column whose expression reads a layer, a gene embedding (only `pca()`
-    computes one), or a gene column with `from_cells` or `lineage`;
+  - a `with_genes()` column whose expression reads a layer, a feature embedding (only `pca()`
+    computes one), or a feature column with `from_cells` or `lineage`;
   - a column carried over from a store that marks it, or whose `lineage` this store cannot
     keep (the layer it names is not written). `concat` marks a column that has `from_cells`
     or `lineage` in any source.
@@ -714,14 +714,14 @@ marker (§3).
 
 ### 10.2 Write order (streaming)
 
-- **Before the first CellBlock** the writer MUST know the final gene axis (`n_genes` and
-  gene order), because it fixes `n_gene_blocks` and every tile. A plan whose gene set is
+- **Before the first CellBlock** the writer MUST know the final feature axis (`n_features` and
+  feature order), because it fixes `n_feature_blocks` and every tile. A plan whose feature set is
   known only after a pass over the data (for example `filter_genes(min_cells=3)`) runs
   that pass first (5.4); the planner guarantees this, the writer checks it.
 - Matrix rows arrive as CellBlocks of any size, each carrying the same rows for every
   layer being written. The writer re-blocks them into cell blocks of exactly `C` rows
   (the last may be shorter) and, per cell block and per layer, writes the `indptr` shard
-  and appends that block's tiles (gene blocks in increasing order) to `indices` and
+  and appends that block's tiles (feature blocks in increasing order) to `indices` and
   `data`, flushing whole shards of `S` entries as they fill. The last shard is flushed
   at the end, full shape (§4.4).
 - `cells.parquet` is written in row groups as cell blocks complete when its schema,
@@ -731,7 +731,7 @@ marker (§3).
 - Shapes (`n_cells`, `nnz`) are known only at the end. In this order, at the end: each
   array's `zarr.json`, `tile_offsets`, the embeddings and graphs, the `zarr.json` of
   every layer and graph group and of `layers/`, `embeddings/` and `graphs/`,
-  `genes.parquet` (and `cells.parquet` if buffered), `provenance.json`, then
+  `features.parquet` (and `cells.parquet` if buffered), `provenance.json`, then
   `schema.json` with final counts.
 - The root `zarr.json` is written **last**.
 - With modalities (§2.2), each modality is written whole in this order, its own `zarr.json`
@@ -759,7 +759,7 @@ every `provenance.json`, the root's and each modality's (§2.2), is hashed after
 deleting `run` and `source.path` (when `source` is not `null`), and dumping it again (key order
 kept). Nothing else is left
 out: every data member (layer, embedding and graph chunks and `zarr.json` files,
-`cells.parquet`, `genes.parquet`, `schema.json`, the root `zarr.json`) is compared
+`cells.parquet`, `features.parquet`, `schema.json`, the root `zarr.json`) is compared
 byte for byte, and the two stores must hold the same set of paths. An `.h5ad` written
 by a cytoplex sink is compared as one file, every byte: the HDF5 writer records no object
 creation or modification times (no `obj_track_times` on the file, its groups or its
@@ -771,7 +771,8 @@ thread and at one thread per core, in both sinks (full check and CI).
 
 - Writers write the `format_version` they implement (§3).
 - A **minor** bump (`0.1` to `0.2`) adds only optional members, optional JSON keys or new
-  allowed values (two exceptions: `pca` in §6 and `empty_chunks` in §4.4). A **major** bump changes the meaning of an existing member or adds a
+  allowed values (two exceptions without a bump: `pca` in §6 and `empty_chunks` in §4.4; one
+  larger change within a minor bump: the names of the second axis in 0.3, §11.2). A **major** bump changes the meaning of an existing member or adds a
   required one.
 - **While MAJOR is 0, there is no compatibility promise.** A reader accepts exactly the
   `0.x` versions it implements and rejects every other version with a coded storage
@@ -788,13 +789,39 @@ thread and at one thread per core, in both sinks (full check and CI).
 | --- | --- | --- | --- |
 | 0.1 | First version (task 2.1) | cytoplex before task 10.4 | every cytoplex 0.1.x |
 | 0.2 | A layer's `indices` are `uint16` when `G <= 65536` (§4.2), a new allowed dtype, so a minor bump. Everything else as 0.1. | cytoplex from task 10.4 (Dec 1, 2026) to 0.3.x | cytoplex from task 10.4 |
-| 0.3 | The optional `from_cells` on gene columns (§8), stores with several modalities (§2.2), the optional `source.member` (§9), and the rule that extra attributes of embeddings and graphs are ignored (§6, which readers already followed). Everything else as 0.2. | cytoplex after 0.3.x | cytoplex after 0.3.x |
+| 0.3 | The optional `from_cells` on feature columns (§8), stores with several modalities (§2.2), the optional `source.member` (§9), and the rule that extra attributes of embeddings and graphs are ignored (§6, which readers already followed). The second axis is named `features` instead of `genes` (§11.2). Everything else as 0.2. | cytoplex after 0.3.x | cytoplex after 0.3.x |
 
 cytoplex reads 0.1, 0.2 and 0.3 and writes 0.3, for every new store. An older store is read
 as it is and never rewritten. `tests/fixtures/stores/format_0_1` holds a store written by the
 0.1 writer, and tests check that it reads as its source converted today does.
 `tests/fixtures/stores/format_0_2` holds one that cytoplex 0.3.0, the last 0.2 writer, wrote
 from that store with a pipeline; tests check that it reads as the same pipeline run today.
+
+### 11.2 The names of the second axis
+
+Formats 0.1 and 0.2 call the second axis `genes`. From 0.3 it is `features`, because a store
+can hold proteins or open chromatin as well as genes (issue 74, decided by the user, Dec 22,
+2026):
+
+| Where | 0.1 and 0.2 | From 0.3 |
+| --- | --- | --- |
+| the table (§5) | `genes.parquet` | `features.parquet` |
+| its ID column (§5.2) | `gene_id` | `feature_id` |
+| `schema.json` (§8) | `n_genes`, `genes`, `gene_block_size` | `n_features`, `features`, `feature_block_size` |
+| `axis` of an embedding (§6, §8) | `"genes"` | `"features"` |
+| `dimension_names` (§4.2, §6; not read) | `"gene_block"`, `"gene"` | `"feature_block"`, `"feature"` |
+
+- **This renames required members, which a minor bump may not do.** It is an exception to §11:
+  no release had written 0.3 when it was made, and while MAJOR is 0 there is no compatibility
+  promise. A store that a development version wrote as 0.3 with the old names is not valid and
+  has to be written again.
+- A reader of a 0.1 or 0.2 store gives everything under today's names. Such a store may have a
+  gene column of its own named `feature_id`, which was not reserved then: readers give that
+  column as `gene_id`, which is free now.
+- The plan in `provenance.json` (§9) is plan JSON version 1 in stores written before 0.3, and
+  version 2 from 0.3 on. cytoplex reads version 2 only, so of an older store `provenance()`
+  raises `CP-E304` and `.recompute()` `CP-E303`. Everything else about the store reads as
+  before.
 
 ## 12. Differences from anndata's on-disk Zarr format
 
@@ -808,7 +835,7 @@ integers and booleans carry a mask. cytoplex maps them as follows.
 | --- | --- | --- |
 | `X` | a named layer | No unnamed matrix (R4). `convert` (2.6) names it by its `layer` argument, default `counts`. |
 | `layers/*` | `layers/<name>` | Tiled canonical CSR only (§4); dense, CSC, unsorted and duplicate-index inputs are converted on import (duplicates summed, as scipy does; repeated booleans stay 1). |
-| `obs`, `var` (dataframe groups, `_index`) | `cells.parquet`, `genes.parquet` with `cell_id`, `gene_id` | IDs must be unique (§5.2); anndata only warns. |
+| `obs`, `var` (dataframe groups, `_index`) | `cells.parquet`, `features.parquet` with `cell_id`, `feature_id` | IDs must be unique (§5.2); anndata only warns. |
 | categoricals (`codes` + `categories`, `ordered`) | Polars `Enum` + `ordered` in `schema.json` | Category order and unused categories kept; code `-1` becomes null (§5.4). Plain string columns also become `Enum`. |
 | nullable masks in `obs`, `var` | Polars nulls | Masked entries become null (§5.5). |
 | `NaN` in `obs`, `var` float columns | Polars nulls | anndata's missing float (no nullable float encoding); `NaN` in `X` and `layers` stays a value (§5.5). |
@@ -827,7 +854,7 @@ Semantic differences are rows in [deviations.md](../deviations.md).
 | Question | Options considered | Decision |
 | --- | --- | --- |
 | Tile layout | flat CSR arrays + `tile_offsets` with regular chunks; same with the rectilinear chunk grid (one chunk per tile, a Zarr extension); one variable-length blob per tile | flat CSR arrays + `tile_offsets` (§4.2): any Zarr v3 reader can open it |
-| Gene order | fixed table order; writer-chosen permutation | fixed table order (§4.1) |
+| Feature order | fixed table order; writer-chosen permutation | fixed table order (§4.1) |
 | String columns | Polars `Enum`; `Categorical`; dictionary-encoded `String` | `Enum` (§5.4) |
 | Explicit zeros in layers | forbidden (canonical); allowed | forbidden (§4.6) |
 

@@ -693,7 +693,7 @@ impl OutputWriter {
         destination: Destination,
         max_cells: u64,
     ) -> Result<Self, CytoplexError> {
-        let n_genes = genes.height() as u64;
+        let n_features = genes.height() as u64;
         match destination {
             Destination::Store => Ok(Self::Store(StoreWriter::create(
                 target,
@@ -702,7 +702,7 @@ impl OutputWriter {
                 spec.tiling,
                 overwrite,
             )?)),
-            Destination::H5ad if H5adWriter::fits(max_cells, n_genes) => {
+            Destination::H5ad if H5adWriter::fits(max_cells, n_features) => {
                 Ok(Self::H5ad(H5adWriter::create(
                     target,
                     genes,

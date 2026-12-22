@@ -154,7 +154,7 @@ pub(super) fn fold(
 ) -> Result<(), CytoplexError> {
     let rows = group_rows(pca, gpu, group)?;
     let n_rows = rows.n_rows();
-    let sparse = rows.sparse(pca.n_genes);
+    let sparse = rows.sparse(pca.n_features);
     match leaf {
         PcaPartial::GpuSketch {
             n_cells,
@@ -218,13 +218,13 @@ pub(super) fn fold(
     }
 }
 
-/// An empty GPU leaf of the sketch pass: `n_genes x (width + 1)` pairs (the sketch and
+/// An empty GPU leaf of the sketch pass: `n_features x (width + 1)` pairs (the sketch and
 /// the gene sums).
-pub(super) fn sketch_leaf(n_genes: usize, width: usize) -> PcaPartial {
+pub(super) fn sketch_leaf(n_features: usize, width: usize) -> PcaPartial {
     PcaPartial::GpuSketch {
         n_cells: 0,
         omega_sums: vec![0.0; width],
-        sketch: PairSums::zeros(n_genes * (width + 1)),
+        sketch: PairSums::zeros(n_features * (width + 1)),
     }
 }
 
@@ -247,9 +247,9 @@ pub(super) fn settle(partial: PcaPartial) -> PcaPartial {
         } => {
             let width = omega_sums.len();
             let values = sketch.to_f64();
-            let n_genes = values.len() / (width + 1);
-            let mut sums = Vec::with_capacity(n_genes);
-            let mut plain = Vec::with_capacity(n_genes * width);
+            let n_features = values.len() / (width + 1);
+            let mut sums = Vec::with_capacity(n_features);
+            let mut plain = Vec::with_capacity(n_features * width);
             for row in values.chunks_exact(width + 1) {
                 plain.extend_from_slice(&row[..width]);
                 sums.push(row[width]);

@@ -14,7 +14,7 @@ use crate::table_axis::TableAxis;
 
 /// The cells or genes the tile reader reads, as table positions (format.md §4.8).
 ///
-/// Positions are rows of `cells.parquet` or `genes.parquet`, which are the matrix rows
+/// Positions are rows of `cells.parquet` or `features.parquet`, which are the matrix rows
 /// and columns (format.md §4.1). A selection is canonical: [`AxisSelection::Indices`]
 /// must be strictly increasing, so it has no repeats. Output follows table order; a
 /// user selection in another order or with repeats is canonicalised by the plan, and
@@ -84,7 +84,7 @@ impl BlockPick {
         };
         let low = row.partition_point(|&local| local < start);
         let high = low + row[low..].partition_point(|&local| local < end);
-        // position = first_position + local - start < n_genes <= 2^32 - 1.
+        // position = first_position + local - start < n_features <= 2^32 - 1.
         let shift = (self.first_position as u32).wrapping_sub(start);
         Some((low, high, shift))
     }
@@ -381,8 +381,9 @@ mod tests {
     #[test]
     fn bad_selections_are_rejected() {
         assert!(
-            problem(AxisSelection::Indices(vec![1, 9]), 9)
-                .contains("invalid genes selection: position 1 is 9, not below the axis length 9")
+            problem(AxisSelection::Indices(vec![1, 9]), 9).contains(
+                "invalid features selection: position 1 is 9, not below the axis length 9"
+            )
         );
         assert!(problem(AxisSelection::Indices(vec![1, 1]), 9).contains("position 1 repeats 1"));
         assert!(

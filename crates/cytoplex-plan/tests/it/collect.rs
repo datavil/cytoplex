@@ -14,14 +14,14 @@ use serde_json::{Value, json};
 
 fn store(name: &str, n_cells: u64) -> Arc<Plan> {
     let schema = json!({
-        "n_cells": n_cells, "n_genes": 3,
-        "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+        "n_cells": n_cells, "n_features": 3,
+        "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
         "cells": {"columns": [
             {"name": "cell_id", "dtype": "String"},
             {"name": "sample", "dtype": "Enum", "n_categories": 2, "ordered": false},
             {"name": "score", "dtype": "Float64"}
         ]},
-        "genes": {"columns": [{"name": "gene_id", "dtype": "String"}]},
+        "features": {"columns": [{"name": "feature_id", "dtype": "String"}]},
         "layers": [{"name": "counts", "dtype": "uint32", "nnz": 10}],
         "embeddings": [], "graphs": []
     });
@@ -200,8 +200,8 @@ fn a_broken_collect_step_is_refused() {
             "1 symbols for 3 genes",
         ),
         (
-            edited(|step| step["schema"]["tiling"]["gene_block_size"] = json!(0)),
-            "gene_block_size = 0",
+            edited(|step| step["schema"]["tiling"]["feature_block_size"] = json!(0)),
+            "feature_block_size = 0",
         ),
         (edited(|step| step["source"] = json!("x")), "unknown field"),
     ];

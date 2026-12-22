@@ -32,7 +32,7 @@ use crate::group_labels::GroupColumn;
 /// The columns of [`deseq2`]'s frame, in order (PyDESeq2's `baseMean`,
 /// `log2FoldChange`, `lfcSE`, `stat`, `pvalue`, `padj`).
 pub const DESEQ2_COLUMNS: [&str; 7] = [
-    "gene_id",
+    "feature_id",
     "base_mean",
     "log2_fold_change",
     "log2_fold_change_se",
@@ -210,14 +210,14 @@ fn collect(
     let gene_ids: Vec<String> = match stream.genes() {
         Some(genes) => genes
             .table()
-            .column("gene_id")
+            .column("feature_id")
             .and_then(|column| column.str().cloned())
             .map(|ids| {
                 ids.iter()
                     .map(|id| id.unwrap_or_default().to_owned())
                     .collect()
             })
-            .map_err(|error| corrupt(format!("genes.parquet: {error}")))?,
+            .map_err(|error| corrupt(format!("features.parquet: {error}")))?,
         None => plan.genes().to_vec(),
     };
     let thread_pool = Arc::clone(stream.thread_pool());
@@ -238,10 +238,10 @@ fn collect(
                 "the stream does not carry layer '{layer}'"
             )));
         };
-        if values.n_genes() != gene_ids.len() as u64 {
+        if values.n_features() != gene_ids.len() as u64 {
             return Err(corrupt(format!(
                 "a block of layer '{layer}' has {} genes, the stream's gene table {}",
-                values.n_genes(),
+                values.n_features(),
                 gene_ids.len()
             )));
         }
@@ -288,7 +288,7 @@ fn collect(
 
 /// The pseudobulk test of `test` against `reference` (task 6.20): one row per gene
 /// kept by `filter_by_expression` (every gene without it), in gene order, with the columns
-/// [`DESEQ2_COLUMNS`] (`gene_id` a string, the rest `Float64`, null where PyDESeq2
+/// [`DESEQ2_COLUMNS`] (`feature_id` a string, the rest `Float64`, null where PyDESeq2
 /// gives `NaN`: no count at all, a Cook's outlier's p-value, a gene independent
 /// filtering drops).
 ///
@@ -375,8 +375,8 @@ pub fn deseq2(
         contrast[position + 1] = 1.0;
     }
     // The counts, gene-major, checked whole and non-negative.
-    let n_genes = samples.gene_ids.len();
-    let mut dense = vec![0.0; n_genes * n_samples];
+    let n_features = samples.gene_ids.len();
+    let mut dense = vec![0.0; n_features * n_samples];
     for (sample, row) in samples.rows.iter().enumerate() {
         for &(gene, value) in row {
             if !(value >= 0.0 && value.fract() == 0.0 && value.is_finite()) {
@@ -409,11 +409,11 @@ pub fn deseq2(
                 .filter_map(|(gene, keep)| keep.then_some(gene))
                 .collect()
         }
-        None => (0..n_genes).collect(),
+        None => (0..n_features).collect(),
     };
     if kept.is_empty() {
         return Err(parameters.data_error(
-            format!("filter_by_expression keeps none of the {n_genes} genes"),
+            format!("filter_by_expression keeps none of the {n_features} genes"),
             "aggregate more cells per sample, or lower min_count and min_total_count",
         ));
     }
@@ -460,7 +460,7 @@ pub fn deseq2(
         parameters.alpha,
     );
     let optional = |value: f64| (!value.is_nan()).then_some(value);
-    let gene_id: Vec<String> = kept
+    let feature_id: Vec<String> = kept
         .iter()
         .map(|&gene| samples.gene_ids[gene].clone())
         .collect();
@@ -470,7 +470,7 @@ pub fn deseq2(
     DataFrame::new(
         kept.len(),
         vec![
-            Series::new(gene_column.into(), gene_id).into_column(),
+            Series::new(gene_column.into(), feature_id).into_column(),
             column(base, tests.iter().map(|t| optional(t.base_mean)).collect()),
             column(
                 fold,

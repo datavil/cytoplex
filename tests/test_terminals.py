@@ -111,8 +111,8 @@ def test_table_terminals_return_polars(store: Path) -> None:
         assert type(lazy) is pl.LazyFrame
         assert lazy.collect().equals(frame)
     genes = atlas.genes.to_polars()
-    assert genes["gene_id"].to_list() == ["ENSG01", "ENSG02", "ENSG03"]
-    assert genes.schema["gene_id"] == pl.String
+    assert genes["feature_id"].to_list() == ["ENSG01", "ENSG02", "ENSG03"]
+    assert genes.schema["feature_id"] == pl.String
     assert isinstance(genes.schema["symbol"], pl.Enum)
     assert genes["symbol"].to_list() == ["CD3E", "CD4", "MS4A1"]
     assert atlas.cells.to_polars()["cell_id"].to_list() == ["AAAC-1", "AAAG-1"]
@@ -186,7 +186,7 @@ def test_plan_with_steps(store: Path) -> None:
     assert cells.columns == ["cell_id", "total"]
     assert cells["cell_id"].to_list() == ["AAAG-1"]
     assert cells["total"].to_list() == [7.0]
-    assert atlas.genes.to_polars()["gene_id"].to_list() == [
+    assert atlas.genes.to_polars()["feature_id"].to_list() == [
         "ENSG01",
         "ENSG02",
         "ENSG03",
@@ -208,7 +208,7 @@ def test_selected_genes(store: Path) -> None:
     """Genes come back in the order ``select_genes`` gave them, in the table and the
     matrix alike."""
     atlas = cytoplex.scan(store).select_genes(["ENSG03", "ENSG01"])
-    assert atlas.genes.to_polars()["gene_id"].to_list() == ["ENSG03", "ENSG01"]
+    assert atlas.genes.to_polars()["feature_id"].to_list() == ["ENSG03", "ENSG01"]
     expected = COUNTS[:, [2, 0]]
     np.testing.assert_array_equal(
         atlas.layer("counts").to_dense(max_bytes=16), expected
@@ -400,7 +400,7 @@ def test_rank_genes_groups_dtypes_after_the_handoff(tmp_path: Path) -> None:
     assert frame.schema == pl.Schema(
         {
             "group": pl.String,
-            "gene_id": pl.String,
+            "feature_id": pl.String,
             "statistic": pl.Float64,
             "log_fold_change": pl.Float64,
             "p_value": pl.Float64,

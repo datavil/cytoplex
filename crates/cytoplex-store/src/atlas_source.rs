@@ -275,16 +275,16 @@ impl AtlasSource {
         &self,
         name: &str,
         n_cells: u64,
-        n_genes: u64,
+        n_features: u64,
         tiling: Tiling,
     ) -> Result<CsrMatrix<T>, CytoplexError> {
         if self.h5ad.is_none() {
-            return read_layer(&self.path, name, n_cells, n_genes, tiling);
+            return read_layer(&self.path, name, n_cells, n_features, tiling);
         }
-        let reader = self.layer_reader(name, TileGrid::new(n_cells, n_genes, tiling)?)?;
+        let reader = self.layer_reader(name, TileGrid::new(n_cells, n_features, tiling)?)?;
         let mut out = CsrMatrix {
             n_cells,
-            n_genes,
+            n_features,
             indptr: Vec::with_capacity(n_cells as usize + 1),
             indices: Vec::new(),
             data: Vec::new(),

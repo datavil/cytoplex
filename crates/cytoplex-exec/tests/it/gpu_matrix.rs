@@ -289,7 +289,7 @@ fn pbmc3k(work: &Path) -> Option<(std::path::PathBuf, std::path::PathBuf, (u64, 
     let options = ConvertOptions {
         tiling: Tiling {
             cell_block_size: 256,
-            gene_block_size: 4096,
+            feature_block_size: 4096,
         },
         ..ConvertOptions::default()
     };

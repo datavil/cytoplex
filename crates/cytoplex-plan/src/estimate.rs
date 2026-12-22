@@ -70,7 +70,7 @@
 //! | Node | Bytes per block in flight |
 //! | --- | --- |
 //! | scan, per layer read (reading) | the larger of reading its tiles (`tiles` + `gene blocks x 2 x K x 4`: zarrs decodes whole inner chunks of `K` entries, [`ASSUMED_NNZ_CHUNK_SIZE`], of `indices` and `data`, every tile of a block at once at most) and joining them (`tiles` + `rows x 12 + 8` + the joined `indices` and `data`, which grow by doubling to `capacity(e)`, the last one twice while it moves: `capacity(e) x (4 + 1.5 x value bytes)`), with `tiles = gene blocks x (C + 1) x 4 + e x (4 + value bytes)` |
-//! | a node writing layers in its pass (`normalize_total`, `log1p`, a fused pass, `scale`) | per layer written: `e x 8 + (rows + 1) x 8` (`float32` values; `scale` with centring is dense: `e = rows x n_genes`) |
+//! | a node writing layers in its pass (`normalize_total`, `log1p`, a fused pass, `scale`) | per layer written: `e x 8 + (rows + 1) x 8` (`float32` values; `scale` with centring is dense: `e = rows x n_features`) |
 //! | sink `zarr` | per layer, once (issue #2): the rows of a store cell block it gathers (a tile holds all `C` rows, however small the stream's blocks), `nnz x min(C, n_cells) / n_cells x (4 + value bytes) + (C + 1) x 8`; the shard it fills, `S x (4 + value bytes)` ([`ASSUMED_NNZ_SHARD_SIZE`]); writing that shard, `min(S, nnz) x (6 + value bytes)` (its `uint16` indices, and its compressed chunks one by one and joined, at half their size); one `indptr` shard and its compressed copy, `2 x gene blocks x (C + 1) x 4`; and 8 bytes per tile |
 //! | sink `h5ad` | per layer: `e x 8`, and once the chunk each of its three arrays fills ([`H5AD_CHUNK_BYTES`] each); once per file [`HDF5_LIBRARY_BYTES`] and its copy of both tables' values; a `zarr` sink's too when the layer's positions may not fit `int32` (it then goes through a temporary store) |
 //!
@@ -88,17 +88,17 @@
 //! Polars string views, computed labels 16), embedding (`rows x width x dtype`) and graph (`nnz x (4 +
 //! dtype) + (n_cells + 1) x 8`) a node writes; and the state of cross-cell nodes:
 //! median `normalize_total` `n_cells x 8`, `scale` and `highly_variable_genes`
-//! `n_genes x 16`, and while their statistics pass runs `n_genes x 16` more per block
-//! in flight and per subtree of its reduction tree (`log2(blocks) + 1`, task 5.6), a `filter_genes` reading the matrix `n_genes x 8`, `pca` (task 6.5) its Krylov
-//! basis at the widest it could grow (the run compresses it at each check, issue #29), `n_genes x K x 8` with `K = min(l x `
-//! [`PCA_MAX_POWER_ITERATIONS`]`, n_genes)` and `l = min(n_components + `
-//! [`PCA_OVERSAMPLES`]`, n_genes)`, the four blocks its dense steps work in (`4 x n_genes x
+//! `n_features x 16`, and while their statistics pass runs `n_features x 16` more per block
+//! in flight and per subtree of its reduction tree (`log2(blocks) + 1`, task 5.6), a `filter_genes` reading the matrix `n_features x 8`, `pca` (task 6.5) its Krylov
+//! basis at the widest it could grow (the run compresses it at each check, issue #29), `n_features x K x 8` with `K = min(l x `
+//! [`PCA_MAX_POWER_ITERATIONS`]`, n_features)` and `l = min(n_components + `
+//! [`PCA_OVERSAMPLES`]`, n_features)`, the four blocks its dense steps work in (`4 x n_features x
 //! l x 8`) and the `K x K` covariance on the basis with its eigendecomposition
 //! (`6 x K x K x 8`: an upper limit, as the passes are, since the run stops once the
-//! components have settled, issue #1), its means `n_genes x 8` and the embedding's rows
+//! components have settled, issue #1), its means `n_features x 8` and the embedding's rows
 //! while its last pass builds them (`n_cells x (n_components + 1) x 8`, with each
 //! row's cell) and their `float32` copy (`n_cells x n_components x 4`), and per leaf of its
-//! passes' reductions `n_genes x (l x 8 + 16)` (the sketch or a product), and
+//! passes' reductions `n_features x (l x 8 + 16)` (the sketch or a product), and
 //! `scrublet` (task 6.12) the layer's gathered rows and its dense working matrices
 //! (`scrublet_bytes`, with [`SCRUBLET_ASSUMED_GENES`]). A node holding its input
 //! (task 5.12) keeps its input layer's rows ([`CostEstimate::held_memory`]): the layer's
@@ -217,7 +217,7 @@ pub const SCRUBLET_ASSUMED_GENES: u64 = 4000;
 /// matrix and its eigenvectors.
 fn scrublet_bytes(layer: &str, params: &crate::scrublet::Scrublet, input: &PlanSchema) -> u128 {
     let n_cells = u128::from(input.atlas().n_cells);
-    let genes = u128::from(input.atlas().n_genes.min(SCRUBLET_ASSUMED_GENES));
+    let genes = u128::from(input.atlas().n_features.min(SCRUBLET_ASSUMED_GENES));
     let nnz = u128::from(input.layer(layer).map_or(0, |layer| layer.nnz));
     // The rows and doublets: n_cells x (1 + ratio), rounded up. Saturating: an absurd
     // ratio (refused when the plan runs) must not wrap into a small estimate.
@@ -238,14 +238,14 @@ fn scrublet_bytes(layer: &str, params: &crate::scrublet::Scrublet, input: &PlanS
 }
 
 /// The components a PCA sizes its blocks for: without a number asked for, the most that
-/// `n_genes` genes allow, as the run does before it has counted the cells.
-fn run_components(n_components: Option<u64>, n_genes: u128) -> u64 {
-    pca_components(n_components, u64::try_from(n_genes).unwrap_or(u64::MAX))
+/// `n_features` genes allow, as the run does before it has counted the cells.
+fn run_components(n_components: Option<u64>, n_features: u128) -> u64 {
+    pca_components(n_components, u64::try_from(n_features).unwrap_or(u64::MAX))
 }
 
-/// Columns of each block of a PCA of `n_components` over `n_genes` genes.
-fn pca_block_columns(n_components: u64, n_genes: u128) -> u128 {
-    (u128::from(n_components) + u128::from(PCA_OVERSAMPLES)).min(n_genes)
+/// Columns of each block of a PCA of `n_components` over `n_features` genes.
+fn pca_block_columns(n_components: u64, n_features: u128) -> u128 {
+    (u128::from(n_components) + u128::from(PCA_OVERSAMPLES)).min(n_features)
 }
 
 /// What a plan would read and hold, from its schema alone.
@@ -950,7 +950,7 @@ pub(crate) struct BlockSizes {
     /// The store's cell block size `C`.
     cell_block_size: u128,
     /// The store's gene blocks.
-    n_gene_blocks: u128,
+    n_feature_blocks: u128,
     /// The store's cell blocks.
     n_cell_blocks: u128,
     /// Blocks of the stream: each cell block split into blocks of `block_cells` (an
@@ -975,13 +975,13 @@ impl BlockSizes {
         let n_cells = u128::from(sizes.n_cells);
         let cell_block_size = u128::from(sizes.tiling.cell_block_size.max(1));
         let block_cells = u128::from(block_cells.max(1)).min(cell_block_size);
-        let gene_block_size = u128::from(sizes.tiling.gene_block_size.max(1));
-        let n_genes = u128::from(sizes.n_genes);
+        let feature_block_size = u128::from(sizes.tiling.feature_block_size.max(1));
+        let n_features = u128::from(sizes.n_features);
         let n_cell_blocks = n_cells.div_ceil(cell_block_size);
         Self {
             n_cells,
             cell_block_size,
-            n_gene_blocks: n_genes.div_ceil(gene_block_size),
+            n_feature_blocks: n_features.div_ceil(feature_block_size),
             n_cell_blocks,
             n_blocks: n_cell_blocks * cell_block_size.min(n_cells).div_ceil(block_cells),
             rows: block_cells.min(n_cells),
@@ -1043,7 +1043,7 @@ pub(crate) struct ScanLayer {
     nnz: u128,
     value_bytes: u128,
     rows: u128,
-    n_gene_blocks: u128,
+    n_feature_blocks: u128,
     n_tiles: u128,
     /// Blocks of the stream: each reads every tile's `indptr` of its cell block.
     n_blocks: u128,
@@ -1057,8 +1057,8 @@ impl ScanLayer {
             nnz: u128::from(layer.nnz),
             value_bytes: layer_value_bytes(layer.dtype),
             rows: sizes.rows,
-            n_gene_blocks: sizes.n_gene_blocks,
-            n_tiles: sizes.n_cell_blocks * sizes.n_gene_blocks,
+            n_feature_blocks: sizes.n_feature_blocks,
+            n_tiles: sizes.n_cell_blocks * sizes.n_feature_blocks,
             n_blocks: sizes.n_blocks,
             tile_indptr_bytes: sizes.tile_indptr_bytes(),
         }
@@ -1070,10 +1070,10 @@ impl ScanLayer {
             return 0;
         }
         let tiles =
-            self.n_gene_blocks * self.tile_indptr_bytes + self.entries * (4 + self.value_bytes);
+            self.n_feature_blocks * self.tile_indptr_bytes + self.entries * (4 + self.value_bytes);
         // Every tile of the block may be decoding at once (one per thread), each holding
         // one decoded inner chunk of `indices` and one of `data`.
-        let reading = tiles + self.n_gene_blocks * 2 * u128::from(ASSUMED_NNZ_CHUNK_SIZE) * 4;
+        let reading = tiles + self.n_feature_blocks * 2 * u128::from(ASSUMED_NNZ_CHUNK_SIZE) * 4;
         let capacity = vec_capacity(self.entries);
         // Row positions (`u32`), the joined `indptr` (`u64`), then `indices` at full
         // capacity and `data` moving from half to full capacity.
@@ -1094,8 +1094,8 @@ impl ScanLayer {
             return 0;
         }
         let tiles =
-            self.n_gene_blocks * self.tile_indptr_bytes + self.entries * (4 + self.value_bytes);
-        let reading = tiles + self.n_gene_blocks * 2 * u128::from(ASSUMED_NNZ_CHUNK_SIZE) * 4;
+            self.n_feature_blocks * self.tile_indptr_bytes + self.entries * (4 + self.value_bytes);
+        let reading = tiles + self.n_feature_blocks * 2 * u128::from(ASSUMED_NNZ_CHUNK_SIZE) * 4;
         let joining = tiles
             + self.rows * 4
             + (self.rows + 1) * 8
@@ -1109,7 +1109,7 @@ impl ScanLayer {
         let indptr = if self.nnz == 0 {
             0
         } else {
-            self.n_blocks * self.n_gene_blocks * self.tile_indptr_bytes
+            self.n_blocks * self.n_feature_blocks * self.tile_indptr_bytes
         };
         entries + indptr + self.tile_offsets_bytes()
     }
@@ -1160,7 +1160,7 @@ fn written_block_bytes(
         if matches!(sink.params(), Sink::H5ad { .. }) {
             writer += u128::from(HDF5_LIBRARY_BYTES)
                 + table_bytes(&schema.atlas().cells, schema.atlas().n_cells).0
-                + table_bytes(&schema.atlas().genes, schema.atlas().n_genes).0;
+                + table_bytes(&schema.atlas().genes, schema.atlas().n_features).0;
         }
         for layer in layers {
             match sink.params() {
@@ -1214,7 +1214,7 @@ pub(crate) fn graph_bytes(atlas: &AtlasSchema, graph: &GraphSchema) -> u128 {
 fn axis_rows(atlas: &AtlasSchema, axis: Axis) -> u128 {
     u128::from(match axis {
         Axis::Cells => atlas.n_cells,
-        Axis::Genes => atlas.n_genes,
+        Axis::Genes => atlas.n_features,
     })
 }
 
@@ -1229,8 +1229,8 @@ pub(crate) fn zarr_writer_bytes(layer: &LayerSchema, sizes: &BlockSizes) -> u128
         + (sizes.cell_block_size + 1) * 8
         + shard * (4 + value_bytes)
         + shard.min(nnz) * (6 + value_bytes)
-        + 2 * sizes.n_gene_blocks.max(1) * sizes.tile_indptr_bytes()
-        + (sizes.n_cell_blocks * sizes.n_gene_blocks + 1) * 8
+        + 2 * sizes.n_feature_blocks.max(1) * sizes.tile_indptr_bytes()
+        + (sizes.n_cell_blocks * sizes.n_feature_blocks + 1) * 8
 }
 
 /// Bytes a node holds whatever the block size: the non-layer members it writes and
@@ -1243,7 +1243,7 @@ fn node_resident(node: &OptimizedNode, schema: &PlanSchema, input: Option<&PlanS
     }
     let atlas = schema.atlas();
     let n_cells = u128::from(atlas.n_cells);
-    let n_genes = u128::from(atlas.n_genes);
+    let n_features = u128::from(atlas.n_features);
     let mut bytes = 0;
     for member in node.writes() {
         bytes += match member {
@@ -1253,7 +1253,7 @@ fn node_resident(node: &OptimizedNode, schema: &PlanSchema, input: Option<&PlanS
                 .map_or(0, |column| n_cells * column_value_bytes(&column.dtype)),
             Member::GeneColumn(name) => schema
                 .column(Axis::Genes, &name)
-                .map_or(0, |column| n_genes * column_value_bytes(&column.dtype)),
+                .map_or(0, |column| n_features * column_value_bytes(&column.dtype)),
             Member::Embedding(name) => schema
                 .embedding(&name)
                 .map_or(0, |embedding| embedding_bytes(atlas, embedding)),
@@ -1323,21 +1323,23 @@ fn outlier_leaves(plan: &Plan) -> u128 {
 /// subtrees (at most `log2(n_blocks) + 1`), each a sum and a sum of squares per gene
 /// (a gene step's QC metrics: detected cells and a sum per gene and layer).
 fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blocks: u128) -> u128 {
-    let n_genes = u128::from(input.atlas().n_genes);
+    let n_features = u128::from(input.atlas().n_features);
     let per_leaf = match node.operation() {
         Operation::Node(plan) => match plan.as_ref() {
             Plan::CrossCell(cross_cell) => match cross_cell.params().op() {
-                CrossCellOp::Scale { .. } | CrossCellOp::HighlyVariableGenes { .. } => n_genes * 16,
+                CrossCellOp::Scale { .. } | CrossCellOp::HighlyVariableGenes { .. } => {
+                    n_features * 16
+                }
                 CrossCellOp::Pca { n_components, .. } => {
-                    let n_components = run_components(*n_components, n_genes);
-                    n_genes * (pca_block_columns(n_components, n_genes) * 8 + 16)
+                    let n_components = run_components(*n_components, n_features);
+                    n_features * (pca_block_columns(n_components, n_features) * 8 + 16)
                 }
                 // Its leaves hold the gathered rows, counted in `statistics_bytes`.
                 CrossCellOp::Scrublet { .. } => 0,
             },
             // A gene step's per-gene QC metrics (task 6.13): detected cells and a sum
             // per gene, for each layer read.
-            _ => n_genes * 16 * gene_qc_layers(plan),
+            _ => n_features * 16 * gene_qc_layers(plan),
         },
         _ => 0,
     };
@@ -1349,7 +1351,7 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
 /// row of each cell or gene (`u32`) and a lookup from ID to row, the columns as Polars
 /// series, and the copies a sink makes to record the plan (as steps, as JSON text and as
 /// parsed JSON, whose vectors grow by doubling; measured on a million IDs).
-fn join_bytes(join: &JoinTable, n_cells: u128, n_genes: u128) -> u128 {
+fn join_bytes(join: &JoinTable, n_cells: u128, n_features: u128) -> u128 {
     const LOOKUP: u128 = 64;
     const RECORDED_ID: u128 = 260;
     const RECORDED_VALUE: u128 = 270;
@@ -1357,7 +1359,7 @@ fn join_bytes(join: &JoinTable, n_cells: u128, n_genes: u128) -> u128 {
     let rows = join.ids().len() as u128;
     let axis = match join.axis() {
         Axis::Cells => n_cells,
-        Axis::Genes => n_genes,
+        Axis::Genes => n_features,
     };
     let columns: u128 = join
         .columns()
@@ -1379,7 +1381,7 @@ fn join_bytes(join: &JoinTable, n_cells: u128, n_genes: u128) -> u128 {
 /// The state a cross-cell node keeps from its statistics passes, over its input.
 fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
     let n_cells = u128::from(input.atlas().n_cells);
-    let n_genes = u128::from(input.atlas().n_genes);
+    let n_features = u128::from(input.atlas().n_features);
     match node.operation() {
         Operation::Scan { .. } => 0,
         Operation::Fused { maps, .. } => match maps.first() {
@@ -1397,25 +1399,27 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
             },
             Plan::Filter(filter) => match filter.params().predicate() {
                 Predicate::Genes(_) if plan.cell_scope() == CellScope::CrossCell => {
-                    n_genes * (8 + 16 * gene_qc_layers(plan))
+                    n_features * (8 + 16 * gene_qc_layers(plan))
                 }
                 Predicate::Cells(_) => n_cells * OUTLIER_CELL_BYTES * outlier_leaves(plan),
                 Predicate::Genes(_) => 0,
             },
-            Plan::JoinTable(join) => join_bytes(join.params(), n_cells, n_genes),
+            Plan::JoinTable(join) => join_bytes(join.params(), n_cells, n_features),
             Plan::WithColumns(_) => {
-                n_genes * 16 * gene_qc_layers(plan)
+                n_features * 16 * gene_qc_layers(plan)
                     + n_cells * OUTLIER_CELL_BYTES * outlier_leaves(plan)
             }
             Plan::CrossCell(cross_cell) => match cross_cell.params().op() {
-                CrossCellOp::Scale { .. } | CrossCellOp::HighlyVariableGenes { .. } => n_genes * 16,
+                CrossCellOp::Scale { .. } | CrossCellOp::HighlyVariableGenes { .. } => {
+                    n_features * 16
+                }
                 CrossCellOp::Pca { n_components, .. } => {
-                    let n_components = run_components(*n_components, n_genes);
-                    let columns = pca_block_columns(n_components, n_genes);
-                    let basis = (columns * u128::from(PCA_MAX_POWER_ITERATIONS)).min(n_genes);
+                    let n_components = run_components(*n_components, n_features);
+                    let columns = pca_block_columns(n_components, n_features);
+                    let basis = (columns * u128::from(PCA_MAX_POWER_ITERATIONS)).min(n_features);
                     // The basis, the dense steps' blocks and the means; the covariance
                     // on the basis, its eigenvectors and their decomposition's scratch.
-                    (n_genes * (basis + 4 * columns + 1) + 6 * basis * basis) * 8
+                    (n_features * (basis + 4 * columns + 1) + 6 * basis * basis) * 8
                         + n_cells * (u128::from(n_components) + 1) * 8
                         + n_cells * u128::from(n_components) * 4
                 }

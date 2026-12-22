@@ -85,14 +85,14 @@ fn cpu_use_scales_with_threads_on_pbmc3k() {
     let options = ConvertOptions {
         tiling: Tiling {
             cell_block_size: 128,
-            gene_block_size: 4096,
+            feature_block_size: 4096,
         },
         ..ConvertOptions::default()
     };
     convert(&h5ad, &store, &options).unwrap();
     let schema = open_atlas_schema(&store).unwrap();
     let layer = schema.layers[0].name.clone();
-    let gene_ids = GeneIds::new(read_ids(&store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(&store, TableAxis::Genes, schema.n_features).unwrap());
     let plan = Plan::scan(store.display().to_string(), schema, gene_ids)
         .normalize_total(Some(1e4), Some(&layer), "norm")
         .unwrap()

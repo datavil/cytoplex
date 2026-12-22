@@ -10,7 +10,7 @@
 //! `filtered_barcodes` becomes a Boolean cell column (issue 67).
 //! Does not: filter features. `scanpy.read_10x_h5` keeps only "Gene Expression"
 //! features by default (`gex_only=True`) and indexes genes by symbol; cytoplex keeps every
-//! feature, with the feature ID as `gene_id` and the symbol in `symbol`
+//! feature, with the feature ID as `feature_id` and the symbol in `symbol`
 //! (deviations.md). v2 files with several genomes are refused (pick one with
 //! scanpy or h5py first).
 
@@ -39,7 +39,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
     let accepted = "pass a 10x .h5 file from Cell Ranger (v2: one group per genome; v3: a group 'matrix' with 'features')";
     let (group, gene_columns) = if file.exists("matrix/features") {
         let mut columns = vec![
-            ("gene_id".to_owned(), "matrix/features/id".to_owned()),
+            ("feature_id".to_owned(), "matrix/features/id".to_owned()),
             ("symbol".to_owned(), "matrix/features/name".to_owned()),
         ];
         let features = file.group("matrix/features", accepted)?;
@@ -52,7 +52,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
             }
             let member = format!("matrix/features/{name}");
             if file.file.dataset(&member).is_ok() {
-                // `id` is our `gene_id`: in a probe matrix it is the probe, the unique
+                // `id` is our `feature_id`: in a probe matrix it is the probe, the unique
                 // key, and the file's `gene_id` is the gene several probes share.
                 let name = match name.as_str() {
                     "gene_id" => PROBE_GENE_ID.to_owned(),
@@ -84,7 +84,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
             }
         };
         let columns = vec![
-            ("gene_id".to_owned(), format!("{genome}/genes")),
+            ("feature_id".to_owned(), format!("{genome}/genes")),
             ("symbol".to_owned(), format!("{genome}/gene_names")),
         ];
         (genome, columns)
@@ -93,7 +93,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
     let shape_member = format!("{group}/shape");
     let shape_dataset = file.dataset(&shape_member, accepted)?;
     let shape = read_all::<u64>(file, &shape_member, &shape_dataset)?;
-    let [n_genes, n_cells] = shape[..] else {
+    let [n_features, n_cells] = shape[..] else {
         return Err(file.unsupported(
             &shape_member,
             &format!("shape has {} entries, not 2", shape.len()),
@@ -131,7 +131,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
     for (name, member) in gene_columns {
         let dataset = file.dataset(&member, accepted)?;
         let length = length_1d(file, &member, &dataset)?;
-        check_length(file, &member, length, n_genes, "features")?;
+        check_length(file, &member, length, n_features, "features")?;
         // Only extra columns may hold numbers or booleans; IDs and symbols are strings.
         let text = columns.len() < 2
             || matches!(
@@ -148,13 +148,13 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
         };
         columns.push(series.into_column());
     }
-    let genes = DataFrame::new(n_genes as usize, columns)
+    let genes = DataFrame::new(n_features as usize, columns)
         .map_err(|error| file.read_error(&group, error))?;
 
     let data_member = format!("{group}/data");
     let data = file.dataset(&data_member, accepted)?;
     let dtype = matrix_dtype(file, &data_member, &data)?;
-    let parts = SparseParts::open(file, &group, n_cells, n_genes)?;
+    let parts = SparseParts::open(file, &group, n_cells, n_features)?;
     Ok(Import {
         kind: "10x_h5",
         cells,

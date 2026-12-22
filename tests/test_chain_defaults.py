@@ -90,7 +90,7 @@ def test_a_written_layer_needs_no_default_layer(store: Path) -> None:
     )
     # rank_genes_groups follows the chain too: it is checked against "log1p" now.
     frame = atlas.with_cells(group=cell_column("cell_id")).rank_genes_groups("group")
-    assert frame.collect_schema().names()[:2] == ["group", "gene_id"]
+    assert frame.collect_schema().names()[:2] == ["group", "feature_id"]
 
 
 @pytest.mark.parametrize(

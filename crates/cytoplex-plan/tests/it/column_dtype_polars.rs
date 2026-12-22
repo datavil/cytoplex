@@ -43,10 +43,10 @@ fn plan() -> std::sync::Arc<Plan> {
         .collect();
     let schema = format!(
         r#"{{
-  "n_cells": 2, "n_genes": 1,
-  "tiling": {{"cell_block_size": 4096, "gene_block_size": 1024}},
+  "n_cells": 2, "n_features": 1,
+  "tiling": {{"cell_block_size": 4096, "feature_block_size": 1024}},
   "cells": {{"columns": [{{"name": "cell_id", "dtype": "String"}}, {}]}},
-  "genes": {{"columns": [{{"name": "gene_id", "dtype": "String"}}]}},
+  "features": {{"columns": [{{"name": "feature_id", "dtype": "String"}}]}},
   "layers": [], "embeddings": [], "graphs": []
 }}"#,
         columns.join(", ")

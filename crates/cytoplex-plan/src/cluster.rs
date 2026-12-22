@@ -100,7 +100,7 @@ impl Plan {
     /// # Errors
     /// `CP-E109` if the plan has no cell graph of that name; `CP-E215` for a
     /// resolution that is not positive and finite, or an `into` that breaks
-    /// format.md §5.6 (empty, or with `:`) or is reserved (`cell_id`, `gene_id`);
+    /// format.md §5.6 (empty, or with `:`) or is reserved (`cell_id`, `feature_id`);
     /// `CP-E216` if this plan ends in a sink.
     pub fn cluster(self: &Arc<Self>, params: Cluster) -> Result<Arc<Self>, CytoplexError> {
         let method = params.method.name();

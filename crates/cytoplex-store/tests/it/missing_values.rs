@@ -20,14 +20,14 @@ use zarrs::filesystem::FilesystemStore;
 const LAYER: &str = "x";
 const TILING: Tiling = Tiling {
     cell_block_size: 2,
-    gene_block_size: 3,
+    feature_block_size: 3,
 };
 
 /// The dense matrix as CSR, dropping zeros as a store does (format.md §4.6).
 fn csr<T: LayerValue + PartialEq>(rows: &[Vec<T>], zero: T) -> CsrMatrix<T> {
     let mut matrix = CsrMatrix {
         n_cells: rows.len() as u64,
-        n_genes: rows.first().map_or(0, Vec::len) as u64,
+        n_features: rows.first().map_or(0, Vec::len) as u64,
         indptr: vec![0],
         indices: Vec::new(),
         data: Vec::new(),
@@ -55,7 +55,7 @@ fn reader<T: LayerValue>(dir: &Path, matrix: &CsrMatrix<T>) -> LayerReader<Files
         ),
     )
     .unwrap();
-    let grid = TileGrid::new(matrix.n_cells, matrix.n_genes, TILING).unwrap();
+    let grid = TileGrid::new(matrix.n_cells, matrix.n_features, TILING).unwrap();
     let storage = Arc::new(FilesystemStore::new(dir).unwrap());
     LayerReader::open(storage, "test.cpx", LAYER, grid).unwrap()
 }
@@ -186,7 +186,7 @@ fn bad_requests_are_coded_errors() {
     let error = block.gene_values(3).unwrap_err();
     assert_eq!(error.code(), "CP-E117");
     assert!(
-        error.to_string().contains("not below n_genes = 3"),
+        error.to_string().contains("not below n_features = 3"),
         "{error}"
     );
     // More values than the platform addresses: refused, not a panic or abort.
@@ -196,8 +196,8 @@ fn bad_requests_are_coded_errors() {
     assert!(error.to_string().contains("CellBlock::to_dense"), "{error}");
     // The value count fits in usize but the bytes do not, or the bytes pass isize::MAX:
     // both refused before allocating (2^62 and 2^61 floats).
-    for n_genes in [1_u64 << 62, 1 << 61] {
-        let block = CellBlock::from_f32(vec![0, 1], vec![5], vec![f32::NAN], n_genes).unwrap();
+    for n_features in [1_u64 << 62, 1 << 61] {
+        let block = CellBlock::from_f32(vec![0, 1], vec![5], vec![f32::NAN], n_features).unwrap();
         let error = block.to_dense().unwrap_err();
         assert_eq!(error.code(), "CP-E117");
         assert!(error.to_string().contains("can address"), "{error}");
@@ -214,7 +214,7 @@ proptest! {
         rows in prop::collection::vec(
             prop::collection::btree_map(0_u32..9, 1_u32..100, 0..9), 0..6),
     ) {
-        let n_genes = 9_u64;
+        let n_features = 9_u64;
         let mut indptr = vec![0_u64];
         let (mut indices, mut data) = (Vec::new(), Vec::new());
         for row in &rows {
@@ -222,7 +222,7 @@ proptest! {
             data.extend(row.values().copied());
             indptr.push(indices.len() as u64);
         }
-        let block = CellBlock::from_u32(indptr, indices, data, n_genes).unwrap();
+        let block = CellBlock::from_u32(indptr, indices, data, n_features).unwrap();
         let DenseValues::U32(dense) = block.to_dense().unwrap() else {
             panic!("uint32 block");
         };

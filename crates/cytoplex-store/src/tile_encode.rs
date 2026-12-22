@@ -46,7 +46,7 @@ pub(crate) struct RowSlice<'a, T> {
 /// Encode the cell block whose rows are those of `parts`, in order: append one value per
 /// tile to `tile_offsets` (which holds at least the first 0), give each entry's local gene
 /// index and value to `entry` in stored order, and return the block's `indptr` shard,
-/// `n_gene_blocks * (C + 1)` values (tile `g` at `g * (C + 1)`).
+/// `n_feature_blocks * (C + 1)` values (tile `g` at `g * (C + 1)`).
 ///
 /// The rows must be valid CSR over the grid's genes, at most `C` of them.
 ///
@@ -59,7 +59,7 @@ pub(crate) fn encode_cell_block<T: LayerValue>(
     mut entry: impl FnMut(u32, T) -> Result<(), CytoplexError>,
 ) -> Result<Vec<u32>, CytoplexError> {
     let row_len = grid.indptr_len() as usize;
-    let mut indptr = vec![0_u32; grid.n_gene_blocks() as usize * row_len];
+    let mut indptr = vec![0_u32; grid.n_feature_blocks() as usize * row_len];
     // Next unread entry of each row; rows are sorted, so gene blocks are consumed in order.
     let mut cursors: Vec<Vec<usize>> = parts
         .iter()
@@ -68,9 +68,9 @@ pub(crate) fn encode_cell_block<T: LayerValue>(
             starts.iter().map(|&start| start as usize).collect()
         })
         .collect();
-    for (gene_block, tile_indptr) in indptr.chunks_exact_mut(row_len).enumerate() {
-        let gene_start = gene_block as u64 * grid.gene_block_size();
-        let gene_end = gene_start + grid.width(gene_block as u64);
+    for (feature_block, tile_indptr) in indptr.chunks_exact_mut(row_len).enumerate() {
+        let gene_start = feature_block as u64 * grid.feature_block_size();
+        let gene_end = gene_start + grid.width(feature_block as u64);
         // tile nnz <= rows * width <= C * G <= 2^32 - 1 (TileGrid::new), so u32 holds it.
         let mut tile_nnz: u32 = 0;
         let mut rows = 0;
@@ -115,7 +115,7 @@ mod tests {
         };
         let tiling = Tiling {
             cell_block_size: 2,
-            gene_block_size: 2,
+            feature_block_size: 2,
         };
         let grid = TileGrid::new(3, 5, tiling).unwrap();
         let mut entries = TiledEntries::new();

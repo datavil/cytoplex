@@ -100,7 +100,7 @@ fn read_f32(path: &Path) -> Vec<f32> {
 
 pub(crate) fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -125,8 +125,8 @@ impl Csr {
             .collect()
     }
 
-    fn gene_sums(&self, n_genes: usize) -> Vec<f64> {
-        let mut sums = vec![0.0; n_genes];
+    fn gene_sums(&self, n_features: usize) -> Vec<f64> {
+        let mut sums = vec![0.0; n_features];
         for (&gene, &value) in self.indices.iter().zip(&self.values) {
             sums[gene as usize] += f64::from(value);
         }
@@ -230,14 +230,14 @@ fn normalize_and_log1p_match_scanpy_on_fixtures() {
         let options = ConvertOptions {
             tiling: Tiling {
                 cell_block_size: 256,
-                gene_block_size: 4096,
+                feature_block_size: 4096,
             },
             ..ConvertOptions::default()
         };
         assert_eq!(options.layer, "counts");
         convert(&h5ad, &store, &options).unwrap();
         let plan = scan(&store);
-        let n_genes = usize::try_from(plan.output_schema().n_genes().unwrap()).unwrap();
+        let n_features = usize::try_from(plan.output_schema().n_features().unwrap()).unwrap();
         let target = read_f64(&reference.join("target_sum"))[0];
         for (label, target_sum) in [("target", Some(target)), ("median", None)] {
             let cytoplex = run(&plan, target_sum, 1, None);
@@ -253,7 +253,7 @@ fn normalize_and_log1p_match_scanpy_on_fixtures() {
                 );
                 let genes = assert_close(
                     &format!("{what} gene sums"),
-                    &csr.gene_sums(n_genes),
+                    &csr.gene_sums(n_features),
                     &read_f64(&file("gene_sum")),
                 );
                 let mut report = format!(

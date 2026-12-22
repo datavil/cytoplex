@@ -491,7 +491,7 @@ fn rows_of(
         nnz += range.len() as u64;
         parts.indptr.push(nnz);
     }
-    CellBlock::from_parts(parts, layer.n_genes())
+    CellBlock::from_parts(parts, layer.n_features())
 }
 
 /// `uint32` leaf values as `f64` (exact), the dtype arithmetic on them uses.

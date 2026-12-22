@@ -192,11 +192,11 @@ pub(crate) fn matrix<'a>(
     block_rows: u64,
 ) -> Result<Box<dyn RowSource + 'a>, CytoplexError> {
     let accepted = "store the matrix as a dense array, csr_matrix or csc_matrix";
-    let (n_cells, n_genes) = shape;
+    let (n_cells, n_features) = shape;
     let shape_error = |found: &[u64]| CytoplexError::InvalidInput {
         path: file.label(member),
         location: "the whole matrix".to_owned(),
-        problem: format!("its shape is {found:?}, but obs and var give [{n_cells}, {n_genes}]"),
+        problem: format!("its shape is {found:?}, but obs and var give [{n_cells}, {n_features}]"),
         advice: "save the file again with anndata, which keeps X, obs and var aligned".to_owned(),
     };
     if let Ok(dataset) = file.file.dataset(member) {
@@ -207,7 +207,7 @@ pub(crate) fn matrix<'a>(
             .iter()
             .map(|&length| length as u64)
             .collect();
-        if found != [n_cells, n_genes] {
+        if found != [n_cells, n_features] {
             return Err(shape_error(&found));
         }
         let dtype = matrix_dtype(file, member, &dataset)?;
@@ -216,7 +216,7 @@ pub(crate) fn matrix<'a>(
             member,
             dataset,
             dtype,
-            n_genes,
+            n_features,
             budget_bytes,
         )));
     }
@@ -225,7 +225,7 @@ pub(crate) fn matrix<'a>(
     expect_kind(file, member, &kind, &["csr_matrix", "csc_matrix"], accepted)?;
     let found = attr_u64s(&group, "shape")
         .ok_or_else(|| file.unsupported(member, "it has no shape attribute", accepted))?;
-    if found != [n_cells, n_genes] {
+    if found != [n_cells, n_features] {
         return Err(shape_error(&found));
     }
     let data = file.dataset(&format!("{member}/data"), accepted)?;
@@ -233,12 +233,12 @@ pub(crate) fn matrix<'a>(
     // scipy sums repeated float32 entries in float32, float64 ones in float64.
     let f32_sums = !is_float64(file, &format!("{member}/data"), &data)?;
     if kind == "csr_matrix" {
-        let parts = SparseParts::open(file, member, n_cells, n_genes)?;
+        let parts = SparseParts::open(file, member, n_cells, n_features)?;
         Ok(Box::new(
             CsrRows::new(file, parts, dtype).with_f32_sums(f32_sums),
         ))
     } else {
-        let parts = SparseParts::open(file, member, n_genes, n_cells)?;
+        let parts = SparseParts::open(file, member, n_features, n_cells)?;
         let booleans = parts.boolean;
         let entries = CscEntries::new(file, parts)?;
         Ok(Box::new(
@@ -246,7 +246,7 @@ pub(crate) fn matrix<'a>(
                 entries,
                 dtype,
                 n_cells,
-                n_genes,
+                n_features,
                 file.label(member),
                 budget_bytes,
                 block_rows,

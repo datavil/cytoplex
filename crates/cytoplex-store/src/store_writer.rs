@@ -160,7 +160,7 @@ impl StoreWriter {
         tiling: Tiling,
     ) -> Result<Self, CytoplexError> {
         let started_at = SystemTime::now();
-        let n_genes = genes.height() as u64;
+        let n_features = genes.height() as u64;
         let storage = FilesystemStore::new(&path)
             .map(Arc::new)
             .map_err(|error| store_io("open store", &path.display().to_string(), error))?;
@@ -172,14 +172,14 @@ impl StoreWriter {
                     ValueDtype::F32 => LayerState::F32(LayerStream::new(
                         storage,
                         &layer.name,
-                        n_genes,
+                        n_features,
                         tiling,
                         layer.options,
                     )?),
                     ValueDtype::U32 => LayerState::U32(LayerStream::new(
                         storage,
                         &layer.name,
-                        n_genes,
+                        n_features,
                         tiling,
                         layer.options,
                     )?),
@@ -221,7 +221,7 @@ impl StoreWriter {
     /// This writer is then the store's joint level: it has no genes and no layers, and the
     /// cell table given to its `finish` holds every cell of every modality (see
     /// [`StoreWriter::joint_cell_ids`]). The modality uses this store's cell block size and
-    /// its own `gene_block_size`. `schema.json` lists the modalities in the order started.
+    /// its own `feature_block_size`. `schema.json` lists the modalities in the order started.
     ///
     /// # Errors
     /// - `CP-E104` if this writer has genes or layers, or writes a modality itself; `CP-E102`
@@ -232,7 +232,7 @@ impl StoreWriter {
         name: &str,
         genes: &DataFrame,
         layers: &[LayerSpec],
-        gene_block_size: u64,
+        feature_block_size: u64,
     ) -> Result<Self, CytoplexError> {
         self.check_usable()?;
         if self.is_modality || self.genes.height() != 0 || !self.names.is_empty() {
@@ -266,7 +266,7 @@ impl StoreWriter {
         }
         let tiling = Tiling {
             cell_block_size: self.tiling.cell_block_size,
-            gene_block_size,
+            feature_block_size,
         };
         check_inputs(genes, layers, tiling)?;
         let path = modality_path(&self.path, name);
@@ -521,9 +521,9 @@ impl StoreWriter {
                 n_axis: n_cells,
             });
         }
-        let n_genes = self.genes.height() as u64;
-        TileGrid::new(n_cells, n_genes, self.tiling)?;
-        check_members(&self.embeddings, &self.graphs, n_cells, n_genes)?;
+        let n_features = self.genes.height() as u64;
+        TileGrid::new(n_cells, n_features, self.tiling)?;
+        check_members(&self.embeddings, &self.graphs, n_cells, n_features)?;
         let modalities = self.modality_entries(cells)?;
 
         // Format.md §10.2, at the end: arrays' zarr.json and tile_offsets, ...
@@ -553,7 +553,7 @@ impl StoreWriter {
         for embedding in &self.embeddings {
             let block_rows = match embedding.axis {
                 Axis::Cells => self.tiling.cell_block_size,
-                Axis::Genes => self.tiling.gene_block_size,
+                Axis::Genes => self.tiling.feature_block_size,
             };
             write_embedding(storage, embedding, block_rows, options.zstd_level)?;
         }
@@ -606,7 +606,7 @@ impl StoreWriter {
         write_json(&store.join("provenance.json"), &provenance)?;
         let schema = atlas_schema(
             n_cells,
-            n_genes,
+            n_features,
             self.tiling,
             cell_columns,
             gene_columns,
@@ -687,13 +687,13 @@ fn string_ids(cells: &DataFrame) -> Result<Vec<String>, CytoplexError> {
     Ok(ids.iter().flatten().map(str::to_owned).collect())
 }
 
-/// Check `embeddings` and `graphs` against the output's `n_cells` and `n_genes`
+/// Check `embeddings` and `graphs` against the output's `n_cells` and `n_features`
 /// (shared with the `.h5ad` writer, task 12.8).
 pub(crate) fn check_members(
     embeddings: &[Embedding],
     graphs: &[Graph],
     n_cells: u64,
-    n_genes: u64,
+    n_features: u64,
 ) -> Result<(), CytoplexError> {
     let invalid = |parameter: String, value: String, accepted: String| {
         Err(CytoplexError::InvalidParameter {
@@ -724,7 +724,7 @@ pub(crate) fn check_members(
     for embedding in embeddings {
         let (rows, axis) = match embedding.axis {
             Axis::Cells => (n_cells, "cell"),
-            Axis::Genes => (n_genes, "gene"),
+            Axis::Genes => (n_features, "gene"),
         };
         let values = embedding.values.len() as u64;
         if embedding.width == 0 || values != rows * embedding.width {
@@ -748,13 +748,13 @@ pub(crate) fn check_members(
 }
 
 /// Check one push of `context` (`StoreWriter::push`, ...) against the layers `names`
-/// of `dtypes` over `n_genes` genes; its row count (0 without layers).
+/// of `dtypes` over `n_features` genes; its row count (0 without layers).
 pub(crate) fn check_blocks(
     context: &str,
     blocks: &[CellBlock],
     names: &[String],
     dtypes: &[ValueDtype],
-    n_genes: u64,
+    n_features: u64,
 ) -> Result<u64, CytoplexError> {
     let invalid = |context: String, problem: String| {
         Err(CytoplexError::InvalidCellBlock { context, problem })
@@ -771,12 +771,12 @@ pub(crate) fn check_blocks(
     }
     let n_rows = blocks.first().map_or(0, CellBlock::n_rows);
     for ((block, name), dtype) in blocks.iter().zip(names).zip(dtypes) {
-        if block.n_genes() != n_genes {
+        if block.n_features() != n_features {
             return invalid(
                 format!("{context}, layer '{name}'"),
                 format!(
-                    "the block has {} genes but the store has {n_genes}",
-                    block.n_genes()
+                    "the block has {} genes but the store has {n_features}",
+                    block.n_features()
                 ),
             );
         }

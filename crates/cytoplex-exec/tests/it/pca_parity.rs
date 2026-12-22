@@ -114,7 +114,7 @@ pub(crate) fn read_lines(path: &Path) -> Vec<String> {
 
 pub(crate) fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -221,7 +221,7 @@ fn pca_matches_scanpy_on_fixtures() {
         let options = ConvertOptions {
             tiling: Tiling {
                 cell_block_size: 256,
-                gene_block_size: 4096,
+                feature_block_size: 4096,
             },
             ..ConvertOptions::default()
         };
@@ -243,7 +243,7 @@ fn pca_matches_scanpy_on_fixtures() {
         let plan = log1p.pca(Some("log1p"), "X_pca", n_comps, 0, None).unwrap();
         let (pca, streamed) = run(&plan, 1, None);
         let k = n_comps as usize;
-        let n_genes = read_lines(&reference.join("hvg")).len();
+        let n_features = read_lines(&reference.join("hvg")).len();
         assert_eq!(
             streamed, n_cells,
             "{name}: the output stream carries every cell"
@@ -252,7 +252,7 @@ fn pca_matches_scanpy_on_fixtures() {
         assert_eq!(pca.cells().len(), n_cells);
         assert!(pca.cells().windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(pca.embedding().len(), n_cells * k);
-        assert_eq!(pca.loadings().len(), n_genes * k);
+        assert_eq!(pca.loadings().len(), n_features * k);
 
         let variance = relative(pca.variance(), &read_f64(&reference.join("variance")));
         let ratio = relative(

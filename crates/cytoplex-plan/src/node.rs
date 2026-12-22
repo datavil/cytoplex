@@ -300,7 +300,7 @@ impl NodeState {
             let removed = input
                 .genes()
                 .iter()
-                .filter(|gene_id| !keep.contains(gene_id.as_str()))
+                .filter(|feature_id| !keep.contains(feature_id.as_str()))
                 .cloned();
             Arc::make_mut(&mut state.removed_genes).insert(removed, method);
             state.kept_genes = Some(Arc::clone(selected));

@@ -192,7 +192,9 @@ def test_user_subclass_keeps_its_codes() -> None:
 
 
 def test_fields_are_read_only() -> None:
-    error = cytoplex.StaleColumnError("CP-E301", column="n_genes", changed_by="filter")
+    error = cytoplex.StaleColumnError(
+        "CP-E301", column="n_features", changed_by="filter"
+    )
     with pytest.raises(TypeError):
         error.fields["column"] = "x"  # type: ignore[index]
 

@@ -81,7 +81,7 @@ print(adata.n_vars, ' '.join(f\"{run}:{','.join(sorted(labels))}\" for run, labe
 struct Fixture {
     dir: PathBuf,
     h5ad: PathBuf,
-    n_genes: u64,
+    n_features: u64,
     /// Per run (`all`, `by_batch`), its batch labels.
     runs: Vec<(String, Vec<String>)>,
 }
@@ -107,7 +107,7 @@ fn write_fixture(name: &str, work: &Path) -> Option<Fixture> {
     );
     let text = String::from_utf8(output.stdout).unwrap();
     let mut words = text.split_whitespace();
-    let n_genes = words.next().unwrap().parse().unwrap();
+    let n_features = words.next().unwrap().parse().unwrap();
     let runs = words
         .map(|word| {
             let (run, labels) = word.split_once(':').unwrap();
@@ -120,7 +120,7 @@ fn write_fixture(name: &str, work: &Path) -> Option<Fixture> {
     Some(Fixture {
         dir,
         h5ad,
-        n_genes,
+        n_features,
         runs,
     })
 }
@@ -168,7 +168,7 @@ fn counts(fixture: &Fixture) -> CellBlock {
         read_u64(&fixture.dir.join("indptr")),
         indices,
         data,
-        fixture.n_genes,
+        fixture.n_features,
     )
     .unwrap()
 }
@@ -293,7 +293,7 @@ fn scores_match_scanpy_given_its_doublets() {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -348,7 +348,7 @@ fn seeded_calls_agree_with_scanpy_and_repeat() {
         let options = ConvertOptions {
             tiling: Tiling {
                 cell_block_size: 256,
-                gene_block_size: 4096,
+                feature_block_size: 4096,
             },
             ..ConvertOptions::default()
         };

@@ -30,7 +30,7 @@ def convert(
     ``scanpy.read_10x_mtx(var_names="gene_ids", gex_only=False)`` read, with the
     differences listed in ``deviations.md``: every feature is kept, genes are keyed by
     their ID (symbols go to the ``symbol`` column; in a 10x probe matrix the ID is the
-    probe's, the file's ``gene_id`` goes to ``probe_gene_id``, and its
+    probe's, the file's ``feature_id`` goes to ``probe_gene_id``, and its
     ``filtered_barcodes`` becomes a boolean cell column), string columns become
     categoricals, integer and boolean (0 and 1) matrices become ``uint32`` layers and
     float matrices ``float32``. Missing ``obs``/``var`` values become null: categorical
@@ -114,7 +114,7 @@ def convert(
     ... )
     >>> cp.convert(folder, folder / "pbmc.cpx")
     >>> schema = json.loads((folder / "pbmc.cpx" / "schema.json").read_text())
-    >>> schema["n_cells"], schema["n_genes"], schema["layers"]
+    >>> schema["n_cells"], schema["n_features"], schema["layers"]
     (2, 3, [{'name': 'counts', 'dtype': 'uint32', 'nnz': 3}])
     """
     _cytoplex.convert(

@@ -66,7 +66,7 @@ impl MatrixBatches {
             store.source.check_schema(scanned)?;
         }
         let schema = store.source.schema()?;
-        let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling)?;
+        let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
         let reader = store.source.layer_reader(layer, grid);
         store.source.check_stamp(stamp)?;
         let reading = Reading {
@@ -126,7 +126,7 @@ impl Reading {
         let end = first.saturating_add(self.batch_cells).min(n_cells);
         let mut batch = CsrMatrix {
             n_cells: end - first,
-            n_genes: self.reader.grid().n_genes(),
+            n_features: self.reader.grid().n_features(),
             indptr: Vec::with_capacity((end - first) as usize + 1),
             indices: Vec::new(),
             data: Vec::new(),

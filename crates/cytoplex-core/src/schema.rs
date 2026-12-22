@@ -14,8 +14,8 @@ use crate::schema_column::ColumnSchema;
 
 /// Default `cell_block_size` (`C`), chosen by task 10.4's benchmark (format.md §4.1).
 pub const DEFAULT_CELL_BLOCK_SIZE: u64 = 4096;
-/// Default `gene_block_size` (`G`), chosen by task 10.4's benchmark (format.md §4.1).
-pub const DEFAULT_GENE_BLOCK_SIZE: u64 = 1024;
+/// Default `feature_block_size` (`G`), chosen by task 10.4's benchmark (format.md §4.1).
+pub const DEFAULT_FEATURE_BLOCK_SIZE: u64 = 1024;
 
 /// The tile sizes of a store: `C` cells by `G` genes per tile (format.md §4.1).
 ///
@@ -27,14 +27,14 @@ pub struct Tiling {
     /// `C`: cells per cell block.
     pub cell_block_size: u64,
     /// `G`: genes per gene block.
-    pub gene_block_size: u64,
+    pub feature_block_size: u64,
 }
 
 impl Default for Tiling {
     fn default() -> Self {
         Self {
             cell_block_size: DEFAULT_CELL_BLOCK_SIZE,
-            gene_block_size: DEFAULT_GENE_BLOCK_SIZE,
+            feature_block_size: DEFAULT_FEATURE_BLOCK_SIZE,
         }
     }
 }
@@ -46,6 +46,7 @@ pub enum Axis {
     /// One entry per cell.
     Cells,
     /// One entry per gene.
+    #[serde(rename = "features")]
     Genes,
 }
 
@@ -161,17 +162,17 @@ pub struct ModalitySchema {
 ///
 /// let schema = AtlasSchema {
 ///     n_cells: 2,
-///     n_genes: 3,
+///     n_features: 3,
 ///     tiling: Tiling::default(),
 ///     cells: TableSchema { columns: vec![ColumnSchema::new("cell_id", ColumnDtype::String)] },
-///     genes: TableSchema { columns: vec![ColumnSchema::new("gene_id", ColumnDtype::String)] },
+///     genes: TableSchema { columns: vec![ColumnSchema::new("feature_id", ColumnDtype::String)] },
 ///     layers: vec![],
 ///     embeddings: vec![],
 ///     graphs: vec![],
 ///     modalities: vec![],
 /// };
 /// let text = serde_json::to_string(&schema).unwrap();
-/// assert!(text.starts_with(r#"{"n_cells":2,"n_genes":3,"tiling":"#));
+/// assert!(text.starts_with(r#"{"n_cells":2,"n_features":3,"tiling":"#));
 /// assert_eq!(serde_json::from_str::<AtlasSchema>(&text).unwrap(), schema);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -180,12 +181,13 @@ pub struct AtlasSchema {
     /// Number of cells (matrix rows).
     pub n_cells: u64,
     /// Number of genes (matrix columns).
-    pub n_genes: u64,
+    pub n_features: u64,
     /// Tile sizes, the same for every layer.
     pub tiling: Tiling,
     /// The cell table, one row per cell.
     pub cells: TableSchema,
     /// The gene table, one row per gene.
+    #[serde(rename = "features")]
     pub genes: TableSchema,
     /// The tiled sparse layers.
     pub layers: Vec<LayerSchema>,

@@ -68,7 +68,7 @@ impl GroupPartial {
 pub(crate) struct HvgAccumulator {
     layer: String,
     flavor: HvgFlavor,
-    n_genes: usize,
+    n_features: usize,
     batch: Option<BatchColumn>,
     /// The first pass's moments per group.
     first: BTreeMap<String, GeneMoments>,
@@ -82,13 +82,13 @@ impl HvgAccumulator {
     pub(crate) fn new(
         layer: &str,
         flavor: HvgFlavor,
-        n_genes: usize,
+        n_features: usize,
         batch: Option<BatchColumn>,
     ) -> Self {
         Self {
             layer: layer.to_owned(),
             flavor,
-            n_genes,
+            n_features,
             batch,
             first: BTreeMap::new(),
             fits: BTreeMap::new(),
@@ -113,7 +113,7 @@ impl HvgAccumulator {
     }
 
     fn empty_moments(&self, pass: u32) -> GeneMoments {
-        GeneMoments::new(self.n_genes, self.sequential(pass))
+        GeneMoments::new(self.n_features, self.sequential(pass))
     }
 
     /// Add the rows of `layer` (the input layer of `block`) to `leaf`, a leaf of pass
@@ -129,13 +129,13 @@ impl HvgAccumulator {
         layer: &CellBlock,
         block: &PipelineBlock,
     ) -> Result<(), CytoplexError> {
-        if layer.n_genes() as usize != self.n_genes {
+        if layer.n_features() as usize != self.n_features {
             return Err(CytoplexError::InvalidCellBlock {
                 context: "highly_variable_genes statistics pass".to_owned(),
                 problem: format!(
                     "a statistics pass over {} genes got a block of {} genes",
-                    self.n_genes,
-                    layer.n_genes()
+                    self.n_features,
+                    layer.n_features()
                 ),
             });
         }
@@ -284,7 +284,7 @@ impl HvgAccumulator {
             let moments = self
                 .second
                 .remove(label)
-                .unwrap_or_else(|| GeneMoments::new(self.n_genes, false));
+                .unwrap_or_else(|| GeneMoments::new(self.n_features, false));
             Some(ClippedMoments {
                 clip: fit.clip,
                 regularized_std: fit.regularized_std,
@@ -297,7 +297,7 @@ impl HvgAccumulator {
             let moments = self
                 .first
                 .remove(ALL_CELLS)
-                .unwrap_or_else(|| GeneMoments::new(self.n_genes, false));
+                .unwrap_or_else(|| GeneMoments::new(self.n_features, false));
             let clipped = clipped_of(ALL_CELLS, &mut fits);
             return HighlyVariableGeneStatistics {
                 flavor: self.flavor,
@@ -307,7 +307,7 @@ impl HvgAccumulator {
                 columns: Vec::new(),
             };
         }
-        let mut overall = GeneMoments::new(self.n_genes, false);
+        let mut overall = GeneMoments::new(self.n_features, false);
         let first = std::mem::take(&mut self.first);
         let batches = first
             .into_iter()

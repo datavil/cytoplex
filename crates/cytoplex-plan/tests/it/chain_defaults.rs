@@ -12,10 +12,10 @@ use cytoplex_plan::{
 
 const SCHEMA: &str = r#"{
   "n_cells": 20,
-  "n_genes": 10,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 10,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [{"name": "cell_id", "dtype": "String"}]},
-  "genes": {"columns": [{"name": "gene_id", "dtype": "String"}]},
+  "features": {"columns": [{"name": "feature_id", "dtype": "String"}]},
   "layers": [
     {"name": "counts", "dtype": "uint32", "nnz": 10},
     {"name": "Log1p", "dtype": "float32", "nnz": 10}

@@ -13,9 +13,9 @@ Examples
 --------
 >>> from cytoplex import cell_column
 >>> from cytoplex.dtypes import Boolean, Unknown
->>> cell_column("n_genes").dtype is Unknown
+>>> cell_column("n_features").dtype is Unknown
 True
->>> (cell_column("n_genes") > 200).dtype is Boolean
+>>> (cell_column("n_features") > 200).dtype is Boolean
 True
 """
 
@@ -43,7 +43,7 @@ class Boolean(ExprDtype):
     --------
     >>> from cytoplex import cell_column
     >>> from cytoplex.dtypes import Boolean
-    >>> (cell_column("n_genes") > 200).dtype is Boolean
+    >>> (cell_column("n_features") > 200).dtype is Boolean
     True
     """
 
@@ -81,6 +81,6 @@ class Unknown(ExprDtype):
     --------
     >>> from cytoplex import cell_column
     >>> from cytoplex.dtypes import Unknown
-    >>> cell_column("n_genes").dtype is Unknown
+    >>> cell_column("n_features").dtype is Unknown
     True
     """

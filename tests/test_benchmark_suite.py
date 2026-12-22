@@ -39,7 +39,7 @@ def _result() -> dict[str, Any]:
         "settings": {"repeats": 3},
         "workflow": {
             "pbmc3k": {
-                "shape": {"n_cells": 2700, "n_genes": 32738, "nnz": 2286884},
+                "shape": {"n_cells": 2700, "n_features": 32738, "nnz": 2286884},
                 "threads": {
                     "1": {"cytoplex": _run(1.0, 300.0), "scanpy": _run(2.0, 900.0)},
                     "4": {"cytoplex": _run(0.5, 400.0), "scanpy": None},

@@ -64,12 +64,12 @@ pub enum ExprEntry {
         /// The column name.
         name: String,
     },
-    /// `gene_expression(gene_id, layer=layer)` (cell axis only).
+    /// `gene_expression(feature_id, layer=layer)` (cell axis only).
     GeneExpression {
         /// The layer; `null` is the plan's default layer (resolved plans name it).
         layer: Option<String>,
         /// The gene ID.
-        gene_id: String,
+        feature_id: String,
     },
     /// `gene_expression(symbol, by='symbol', layer=layer)`, unresolved (cell axis only).
     GeneSymbol {
@@ -410,9 +410,9 @@ fn entry_of(node: &ExprNode, position: impl Fn(&Arc<ExprNode>) -> usize) -> Expr
         ExprNode::Source(source) => match source {
             Source::Column { name } => ExprEntry::Column { name: name.clone() },
             Source::Recompute { name } => ExprEntry::Recompute { name: name.clone() },
-            Source::Expression { layer, gene_id } => ExprEntry::GeneExpression {
+            Source::Expression { layer, feature_id } => ExprEntry::GeneExpression {
                 layer: layer.clone(),
-                gene_id: gene_id.clone(),
+                feature_id: feature_id.clone(),
             },
             Source::GeneSymbol { layer, symbol } => ExprEntry::GeneSymbol {
                 layer: layer.clone(),
@@ -537,12 +537,12 @@ fn build_entry<A: ExprAxis>(
     match entry {
         ExprEntry::Column { name } => Ok(Expr::column(name.clone())),
         ExprEntry::Recompute { name } => Expr::column(name.clone()).recompute(),
-        ExprEntry::GeneExpression { layer, gene_id } => {
+        ExprEntry::GeneExpression { layer, feature_id } => {
             only_on(Axis::Cells, "gene_expression")?;
             source(
                 Source::Expression {
                     layer: layer.clone(),
-                    gene_id: gene_id.clone(),
+                    feature_id: feature_id.clone(),
                 },
                 ExprDtype::Numeric,
             )

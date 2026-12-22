@@ -40,27 +40,27 @@ impl Lcg {
     }
 }
 
-/// A random `n_cells x n_genes` pair of layers (float32 and uint32, same pattern) with
+/// A random `n_cells x n_features` pair of layers (float32 and uint32, same pattern) with
 /// stored zeros (and `-0.0`) that the writer must drop.
-fn matrices(n_cells: u64, n_genes: u64, seed: u64) -> (CsrMatrix<f32>, CsrMatrix<u32>) {
+fn matrices(n_cells: u64, n_features: u64, seed: u64) -> (CsrMatrix<f32>, CsrMatrix<u32>) {
     let mut rng = Lcg(seed);
     let density = rng.below(101);
     let mut floats = CsrMatrix {
         n_cells,
-        n_genes,
+        n_features,
         indptr: vec![0],
         indices: Vec::new(),
         data: Vec::new(),
     };
     let mut counts: CsrMatrix<u32> = CsrMatrix {
         n_cells,
-        n_genes,
+        n_features,
         indptr: Vec::new(),
         indices: Vec::new(),
         data: Vec::new(),
     };
     for _ in 0..n_cells {
-        for gene in 0..n_genes {
+        for gene in 0..n_features {
             if rng.below(100) < density {
                 let value = rng.below(6);
                 floats.indices.push(gene as u32);
@@ -83,7 +83,7 @@ fn matrices(n_cells: u64, n_genes: u64, seed: u64) -> (CsrMatrix<f32>, CsrMatrix
 fn canonical<T: Copy>(matrix: &CsrMatrix<T>, is_zero: impl Fn(T) -> bool) -> CsrMatrix<T> {
     let mut out = CsrMatrix {
         n_cells: matrix.n_cells,
-        n_genes: matrix.n_genes,
+        n_features: matrix.n_features,
         indptr: vec![0],
         indices: Vec::new(),
         data: Vec::new(),
@@ -156,16 +156,16 @@ fn write_store(
     splits: &[u64],
 ) {
     let n_cells = floats.n_cells;
-    let genes = table("gene_id", "g", floats.n_genes);
+    let genes = table("feature_id", "g", floats.n_features);
     let mut writer = StoreWriter::create(target, &genes, &layers(options), tiling, false).unwrap();
     let mut start = 0;
     let mut split = splits.iter().cycle();
     while start < n_cells {
         let end = (start + split.next().unwrap()).min(n_cells);
         let (indptr, indices, data) = rows(floats, start, end);
-        let norm = CellBlock::from_f32(indptr, indices, data, floats.n_genes).unwrap();
+        let norm = CellBlock::from_f32(indptr, indices, data, floats.n_features).unwrap();
         let (indptr, indices, data) = rows(counts, start, end);
-        let count = CellBlock::from_u32(indptr, indices, data, counts.n_genes).unwrap();
+        let count = CellBlock::from_u32(indptr, indices, data, counts.n_features).unwrap();
         writer.push(&[norm, count]).unwrap();
         start = end;
     }
@@ -260,16 +260,16 @@ proptest! {
     #[test]
     fn round_trip_through_the_tile_reader_is_exact(
         n_cells in 0_u64..30,
-        n_genes in 0_u64..10,
+        n_features in 0_u64..10,
         cell_block_size in 1_u64..6,
-        gene_block_size in 1_u64..5,
+        feature_block_size in 1_u64..5,
         nnz_chunk_size in 1_u64..4,
         chunks_per_shard in 1_u64..4,
         splits in prop::collection::vec(1_u64..12, 1..5),
         seed in any::<u64>(),
     ) {
-        let (floats, counts) = matrices(n_cells, n_genes, seed);
-        let tiling = Tiling { cell_block_size, gene_block_size };
+        let (floats, counts) = matrices(n_cells, n_features, seed);
+        let tiling = Tiling { cell_block_size, feature_block_size };
         let options = LayerWriteOptions {
             nnz_chunk_size,
             nnz_shard_size: nnz_chunk_size * chunks_per_shard,
@@ -280,7 +280,7 @@ proptest! {
         write_store(&target, &floats, &counts, tiling, options, &splits);
         prop_assert_eq!(entries(parent.path()), vec!["x.cpx".to_owned()]);
 
-        let grid = TileGrid::new(n_cells, n_genes, tiling).unwrap();
+        let grid = TileGrid::new(n_cells, n_features, tiling).unwrap();
         let expected_floats = canonical(&floats, |value| value == 0.0);
         let expected_counts = canonical(&counts, |value| value == 0);
         let (indptr, indices, data) = read_back(&target, "norm", grid);
@@ -299,7 +299,7 @@ proptest! {
         let cells = read_table(&target, TableAxis::Cells).unwrap();
         prop_assert_eq!(cells.height() as u64, n_cells);
         let genes = read_table(&target, TableAxis::Genes).unwrap();
-        prop_assert_eq!(genes.height() as u64, n_genes);
+        prop_assert_eq!(genes.height() as u64, n_features);
         let schema = read_json(&target.join("schema.json"));
         prop_assert_eq!(&schema["n_cells"], &Value::from(n_cells));
         prop_assert_eq!(&schema["layers"][0]["nnz"], &Value::from(expected_counts.nnz()));
@@ -311,15 +311,15 @@ proptest! {
     #[test]
     fn bytes_do_not_depend_on_batching_or_threads(
         n_cells in 0_u64..25,
-        n_genes in 0_u64..9,
+        n_features in 0_u64..9,
         cell_block_size in 1_u64..5,
-        gene_block_size in 1_u64..4,
+        feature_block_size in 1_u64..4,
         splits_a in prop::collection::vec(1_u64..10, 1..4),
         splits_b in prop::collection::vec(1_u64..10, 1..4),
         seed in any::<u64>(),
     ) {
-        let (floats, counts) = matrices(n_cells, n_genes, seed);
-        let tiling = Tiling { cell_block_size, gene_block_size };
+        let (floats, counts) = matrices(n_cells, n_features, seed);
+        let tiling = Tiling { cell_block_size, feature_block_size };
         let options = LayerWriteOptions { nnz_chunk_size: 2, nnz_shard_size: 6, zstd_level: 3 };
         let parent = tempfile::tempdir().unwrap();
         let one = parent.path().join("one.cpx");
@@ -352,7 +352,7 @@ fn small_writer(
     target: &Path,
     overwrite: bool,
 ) -> Result<StoreWriter, cytoplex_error::CytoplexError> {
-    let genes = table("gene_id", "g", 3);
+    let genes = table("feature_id", "g", 3);
     let options = LayerWriteOptions::default();
     let mut writer = StoreWriter::create(
         target,
@@ -388,7 +388,7 @@ fn schema_and_provenance_follow_the_spec() {
         [
             "cells.parquet",
             "embeddings",
-            "genes.parquet",
+            "features.parquet",
             "graphs",
             "layers",
             "provenance.json",
@@ -419,10 +419,10 @@ fn schema_and_provenance_follow_the_spec() {
         keys,
         [
             "n_cells",
-            "n_genes",
+            "n_features",
             "tiling",
             "cells",
-            "genes",
+            "features",
             "layers",
             "embeddings",
             "graphs"
@@ -430,12 +430,12 @@ fn schema_and_provenance_follow_the_spec() {
     );
     assert_eq!(
         schema["tiling"],
-        serde_json::json!({"cell_block_size": 4096, "gene_block_size": 1024})
+        serde_json::json!({"cell_block_size": 4096, "feature_block_size": 1024})
     );
     assert_eq!(
-        schema["genes"]["columns"],
+        schema["features"]["columns"],
         serde_json::json!([
-            {"name": "gene_id", "dtype": "String"},
+            {"name": "feature_id", "dtype": "String"},
             {"name": "group", "dtype": "Enum", "n_categories": 2, "ordered": false}
         ])
     );
@@ -520,7 +520,7 @@ fn an_existing_target_is_kept_unless_overwriting_a_store() {
 fn a_failed_or_dropped_write_leaves_nothing() {
     let parent = tempfile::tempdir().unwrap();
     let target = parent.path().join("x.cpx");
-    let genes = table("gene_id", "g", 3);
+    let genes = table("feature_id", "g", 3);
     let specs = layers(LayerWriteOptions::default());
 
     let writer = StoreWriter::create(&target, &genes, &specs, Tiling::default(), false).unwrap();
@@ -566,7 +566,12 @@ fn the_commit_check_runs_last_and_stops_the_rename() {
             .iter()
             .find(|name| name.starts_with(".x.cpx.cpx-tmp-") && !name.ends_with(".lock"))
             .unwrap();
-        for member in ["zarr.json", "schema.json", "cells.parquet", "genes.parquet"] {
+        for member in [
+            "zarr.json",
+            "schema.json",
+            "cells.parquet",
+            "features.parquet",
+        ] {
             assert!(
                 parent.path().join(temporary).join(member).exists(),
                 "{member}"
@@ -613,16 +618,16 @@ fn the_commit_check_runs_last_and_stops_the_rename() {
 fn bad_blocks_and_layers_get_coded_errors() {
     let parent = tempfile::tempdir().unwrap();
     let target = parent.path().join("x.cpx");
-    let genes = table("gene_id", "g", 3);
+    let genes = table("feature_id", "g", 3);
     let specs = layers(LayerWriteOptions::default());
     let mut writer =
         StoreWriter::create(&target, &genes, &specs, Tiling::default(), false).unwrap();
-    let norm = |n_rows: u64, n_genes: u64| {
+    let norm = |n_rows: u64, n_features: u64| {
         CellBlock::from_f32(
             (0..=n_rows).map(|_| 0).collect(),
             Vec::new(),
             Vec::new(),
-            n_genes,
+            n_features,
         )
         .unwrap()
     };
@@ -671,8 +676,8 @@ fn bad_blocks_and_layers_get_coded_errors() {
         .err()
         .unwrap();
     assert_eq!(error.code(), "CP-E102");
-    let duplicate_genes = table("gene_id", "g", 3)
-        .vstack(&table("gene_id", "g", 1))
+    let duplicate_genes = table("feature_id", "g", 3)
+        .vstack(&table("feature_id", "g", 1))
         .unwrap();
     let error = StoreWriter::create(&other, &duplicate_genes, &specs, Tiling::default(), false)
         .err()
@@ -680,7 +685,7 @@ fn bad_blocks_and_layers_get_coded_errors() {
     assert_eq!(error.code(), "CP-E101");
     let tiling = Tiling {
         cell_block_size: 0,
-        gene_block_size: 1,
+        feature_block_size: 1,
     };
     let error = StoreWriter::create(&other, &genes, &specs, tiling, false)
         .err()
@@ -696,7 +701,7 @@ fn a_store_without_layers_takes_n_cells_from_the_cell_table() {
     let target = parent.path().join("x.cpx");
     let mut writer = StoreWriter::create(
         &target,
-        &table("gene_id", "g", 2),
+        &table("feature_id", "g", 2),
         &[],
         Tiling::default(),
         false,
@@ -736,7 +741,7 @@ fn the_next_write_deletes_stale_temporaries_of_its_target() {
     let old_store = make(".x.cpx.cpx-old-0123456789abcdef");
 
     // A live writer of the same target holds its lock; its directory must survive.
-    let genes = table("gene_id", "g", 3);
+    let genes = table("feature_id", "g", 3);
     let specs = layers(LayerWriteOptions::default());
     let live = StoreWriter::create(&target, &genes, &specs, Tiling::default(), false).unwrap();
     let live_names: Vec<String> = entries(parent.path())

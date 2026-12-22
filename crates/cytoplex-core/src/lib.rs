@@ -53,7 +53,7 @@ pub use qc_metric::QcMetric;
 pub use removed_genes::RemovedGenes;
 pub use resolve::{META_PREFIX, Resolver, SYMBOL_COLUMN};
 pub use schema::{
-    AtlasSchema, Axis, DEFAULT_CELL_BLOCK_SIZE, DEFAULT_GENE_BLOCK_SIZE, EmbeddingSchema,
+    AtlasSchema, Axis, DEFAULT_CELL_BLOCK_SIZE, DEFAULT_FEATURE_BLOCK_SIZE, EmbeddingSchema,
     FloatDtype, GraphSchema, LayerDtype, LayerSchema, ModalityEntry, ModalitySchema, TableSchema,
     Tiling,
 };

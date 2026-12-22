@@ -366,14 +366,14 @@ def test_gene_columns_computed_over_the_cells_are_dropped(small: Path) -> None:
     atlas = (
         _cytoplex.scan(small)
         .with_default_layer("counts")
-        .with_genes(n_detected=qc.cells_detected(), kept=gene_column("gene_id"))
+        .with_genes(n_detected=qc.cells_detected(), kept=gene_column("feature_id"))
         .collect()
         .with_default_layer("counts")
     )
     for before in (atlas, atlas.filter(qc.total_counts() > 1)):
         groups = before.aggregate("sample")
-        expected = ["gene_id", "kept"]
-        columns = groups.schema()["genes"]["columns"]
+        expected = ["feature_id", "kept"]
+        columns = groups.schema()["features"]["columns"]
         assert [column["name"] for column in columns] == expected
         assert groups.genes.to_polars().columns == expected
         assert groups.collect().genes.to_polars().columns == expected
@@ -393,11 +393,11 @@ def test_gene_columns_the_plan_computes_from_the_cells_are_dropped(small: Path) 
         .with_default_layer("counts")
         .with_genes(n_detected=qc.cells_detected())
         .with_genes(
-            twice=gene_column("n_detected") * 2, named=gene_column("gene_id") != "G1"
+            twice=gene_column("n_detected") * 2, named=gene_column("feature_id") != "G1"
         )
         .aggregate("sample")
     )
-    assert groups.genes.names() == ["gene_id", "named"]
+    assert groups.genes.names() == ["feature_id", "named"]
     assert groups.collect().genes.to_polars()["named"].to_list() == [False, True, True]
     again = groups.with_genes(n_detected=qc.cells_detected())
     assert again.genes.to_polars()["n_detected"].max() == 2
@@ -429,8 +429,8 @@ def test_highly_variable_genes_columns_are_dropped(tmp_path: Path) -> None:
     )
     for atlas in (lazy, lazy.collect()):
         groups = atlas.aggregate("s", layer="counts")
-        assert groups.genes.to_polars().columns == ["gene_id"]
-        assert groups.collect().genes.to_polars().columns == ["gene_id"]
+        assert groups.genes.to_polars().columns == ["feature_id"]
+        assert groups.collect().genes.to_polars().columns == ["feature_id"]
     # Computed again on the groups, they stay through a second aggregate's input.
     again = lazy.aggregate("s", layer="counts").highly_variable_genes(n_top_genes=50)
     assert "highly_variable" in again.genes.to_polars().columns
@@ -455,7 +455,7 @@ def analysed(tmp_path: Path) -> Path:
     var = pd.DataFrame({"length": np.arange(200)}, index=[f"g{i}" for i in range(200)])
     ad.AnnData(sp.csr_matrix(counts), obs=obs, var=var).write_h5ad(tmp_path / "h.h5ad")
     cytoplex.convert(tmp_path / "h.h5ad", tmp_path / "h.cpx")
-    joined = pl.DataFrame({"gene_id": ["g0", "g1"], "score": [1.0, 2.0]})
+    joined = pl.DataFrame({"feature_id": ["g0", "g1"], "score": [1.0, 2.0]})
     (
         cytoplex.scan(tmp_path / "h.cpx")
         .with_default_layer("counts")
@@ -471,13 +471,13 @@ def analysed(tmp_path: Path) -> Path:
         .with_genes(dispersed=gene_column("dispersions") > 0)
         .pca(layer="log1p", n_components=3, seed=0)
         .with_genes(loading=gene_embedding("X_pca_loadings", 0))
-        .join_genes(joined, on="gene_id")
+        .join_genes(joined, on="feature_id")
         .sink_zarr(tmp_path / "saved.cpx")
     )
     return tmp_path / "saved.cpx"
 
 
-KEPT = ["gene_id", "length", "long", "score"]
+KEPT = ["feature_id", "length", "long", "score"]
 MARKED = [
     "two_layers",
     "highly_variable",
@@ -492,7 +492,7 @@ MARKED = [
 def _gene_entries(store: Path) -> dict[str, dict[str, Any]]:
     """The gene columns of ``schema.json`` by name."""
     schema = json.loads((store / "schema.json").read_text())
-    return {column["name"]: column for column in schema["genes"]["columns"]}
+    return {column["name"]: column for column in schema["features"]["columns"]}
 
 
 def test_a_saved_store_marks_the_columns_computed_from_the_cells(

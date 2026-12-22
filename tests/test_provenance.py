@@ -202,7 +202,7 @@ def test_a_column_computed_after_an_aggregate_is_recomputed(tmp_path: Path) -> N
     schema = json.loads((target / "schema.json").read_text())
     lineage = {
         column["name"]: column["lineage"]
-        for axis in ("cells", "genes")
+        for axis in ("cells", "features")
         for column in schema[axis]["columns"]
         if "lineage" in column
     }

@@ -23,17 +23,17 @@ use cytoplex_plan::{
 const N_CELLS: u64 = 10_000;
 const N_GENES: u64 = 2_048;
 
-fn schema_json(n_cells: u64, n_genes: u64, nnz: u64) -> String {
+fn schema_json(n_cells: u64, n_features: u64, nnz: u64) -> String {
     format!(
         r#"{{
   "n_cells": {n_cells},
-  "n_genes": {n_genes},
-  "tiling": {{"cell_block_size": 4096, "gene_block_size": 1024}},
+  "n_features": {n_features},
+  "tiling": {{"cell_block_size": 4096, "feature_block_size": 1024}},
   "cells": {{"columns": [
     {{"name": "cell_id", "dtype": "String"}},
     {{"name": "score", "dtype": "Int32"}}
   ]}},
-  "genes": {{"columns": [{{"name": "gene_id", "dtype": "String"}}]}},
+  "features": {{"columns": [{{"name": "feature_id", "dtype": "String"}}]}},
   "layers": [{{"name": "counts", "dtype": "uint32", "nnz": {nnz}}}],
   "embeddings": [],
   "graphs": []
@@ -41,9 +41,9 @@ fn schema_json(n_cells: u64, n_genes: u64, nnz: u64) -> String {
     )
 }
 
-fn scan_of(n_cells: u64, n_genes: u64, nnz: u64) -> Arc<Plan> {
-    let schema: AtlasSchema = serde_json::from_str(&schema_json(n_cells, n_genes, nnz)).unwrap();
-    let genes: Vec<String> = (0..n_genes).map(|gene| format!("G{gene}")).collect();
+fn scan_of(n_cells: u64, n_features: u64, nnz: u64) -> Arc<Plan> {
+    let schema: AtlasSchema = serde_json::from_str(&schema_json(n_cells, n_features, nnz)).unwrap();
+    let genes: Vec<String> = (0..n_features).map(|gene| format!("G{gene}")).collect();
     Plan::scan("estimate.cpx", schema, GeneIds::new(genes))
 }
 
@@ -121,7 +121,7 @@ const fn zarr_writer(entries: u64) -> u64 {
 /// value, `score` 4 bytes a value.
 const CELL_TABLE: u64 = N_CELLS * 40 + N_CELLS * 4;
 
-/// The gene table in memory: `gene_id` at 40 bytes a value.
+/// The gene table in memory: `feature_id` at 40 bytes a value.
 const GENE_TABLE: u64 = N_GENES * 40;
 
 /// What an `.h5ad` sink of `counts` holds (issue #2): a chunk of each array of the layer,
@@ -585,7 +585,7 @@ fn a_layer_no_later_step_reads_is_not_carried() {
         .log1p(Some("counts"), "log1p")
         .unwrap()
         .filter_genes(
-            &GeneExpr::column("gene_id")
+            &GeneExpr::column("feature_id")
                 .str(cytoplex_core::StrFunction::StartsWith("G1".to_owned()))
                 .unwrap(),
         )
@@ -937,7 +937,7 @@ fn steps_read_the_tables_they_need() {
     assert_eq!(resident(&cells), CELL_TABLE);
     let genes = scan()
         .filter_genes(
-            &GeneExpr::column("gene_id")
+            &GeneExpr::column("feature_id")
                 .str(cytoplex_core::StrFunction::StartsWith("MT-".to_owned()))
                 .unwrap(),
         )
@@ -973,8 +973,8 @@ fn steps_read_the_tables_they_need() {
 #[test]
 fn an_enum_column_holds_its_categories() {
     let json = schema_json(N_CELLS, N_GENES, 2_000_000).replace(
-        r#"{"name": "gene_id", "dtype": "String"}"#,
-        r#"{"name": "gene_id", "dtype": "String"},
+        r#"{"name": "feature_id", "dtype": "String"}"#,
+        r#"{"name": "feature_id", "dtype": "String"},
     {"name": "symbol", "dtype": "Enum", "n_categories": 30000, "ordered": false}"#,
     );
     let schema: AtlasSchema = serde_json::from_str(&json).unwrap();
@@ -1042,7 +1042,7 @@ fn a_filter_copies_the_blocks_it_rewrites() {
     assert!(2 * per_block > per_block + 2 * HELD_BLOCK);
     assert_eq!(estimate_all(&plan).block_memory(), 2 * per_block);
     // A second filter copies into the buffers the first gave back: no more memory.
-    let gene_filter = GeneExpr::column("gene_id")
+    let gene_filter = GeneExpr::column("feature_id")
         .str(cytoplex_core::StrFunction::StartsWith("MT-".to_owned()))
         .unwrap();
     let twice = scan()

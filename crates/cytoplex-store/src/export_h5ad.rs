@@ -67,7 +67,7 @@ impl Default for SinkH5adOptions {
 /// Export the store at `store` as an `.h5ad` file at `target`.
 ///
 /// `anndata.read_h5ad(target)` gives one `obs` row per cell (index `cell_id`), one
-/// `var` row per gene (index `gene_id`), the layer `options.x_layer` as `X` and the
+/// `var` row per gene (index `feature_id`), the layer `options.x_layer` as `X` and the
 /// other layers in `layers`, all as scipy CSR with the layer's dtype (`float32` or
 /// `uint32`). `Enum` columns become categoricals (category order and `ordered` kept),
 /// integer and boolean columns with nulls nullable arrays. Nothing exists at `target`
@@ -297,7 +297,7 @@ struct CsrOut<'a> {
     data: Dataset,
     indices: Dataset,
     indptr: Dataset,
-    /// int32 indices (`n_genes` and `nnz` fit), as scipy uses when it can.
+    /// int32 indices (`n_features` and `nnz` fit), as scipy uses when it can.
     narrow_indices: bool,
     /// int32 indptr (same rule).
     narrow_indptr: bool,
@@ -345,10 +345,15 @@ fn write_layer(
     options: &SinkH5adOptions,
 ) -> Result<(), CytoplexError> {
     let grid = schema.grid;
-    let (n_cells, n_genes) = (grid.n_cells(), grid.n_genes());
+    let (n_cells, n_features) = (grid.n_cells(), grid.n_features());
     let reader = LayerReader::open(Arc::clone(storage), store, &layer.name, grid)?;
     let group = out.group(member, ("csr_matrix", "0.1.0"))?;
-    out.attr_array(member, &group, "shape", &[n_cells as i64, n_genes as i64])?;
+    out.attr_array(
+        member,
+        &group,
+        "shape",
+        &[n_cells as i64, n_features as i64],
+    )?;
     let fits = |value: u64| value <= i32::MAX as u64;
     let data_member = format!("{member}/data");
     let data = match layer.dtype {
@@ -356,7 +361,7 @@ fn write_layer(
         ValueDtype::U32 => out.empty_dataset::<u32>(&data_member, layer.nnz)?,
     };
     // One width for both, as scipy keeps them: int32 when every index fits.
-    let narrow_indices = fits(n_genes) && fits(layer.nnz);
+    let narrow_indices = fits(n_features) && fits(layer.nnz);
     let narrow_indptr = narrow_indices;
     let indices_member = format!("{member}/indices");
     let indptr_member = format!("{member}/indptr");

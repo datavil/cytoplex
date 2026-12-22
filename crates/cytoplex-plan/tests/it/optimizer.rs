@@ -748,7 +748,10 @@ fn cell_expr() -> impl Strategy<Value = CellExpr> {
             prop::sample::select(vec!["G0", "G1", "G2", "G5"]),
             prop::sample::select(vec![None, Some("counts"), Some("a"), Some("b")])
         )
-            .prop_map(|(gene_id, layer)| CellExpr::expression(layer.map(str::to_owned), gene_id)),
+            .prop_map(|(feature_id, layer)| CellExpr::expression(
+                layer.map(str::to_owned),
+                feature_id
+            )),
         (0..3_u64).prop_map(|component| CellExpr::embedding("X_pca", component)),
     ];
     leaf.prop_recursive(3, 12, 2, |inner| {

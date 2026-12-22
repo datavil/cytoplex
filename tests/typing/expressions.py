@@ -29,7 +29,7 @@ def accepted(
     numeric: CellExpr[Numeric], text: GeneExpr[String], flag: CellExpr[Boolean]
 ) -> list[CellExpr[ExprDtype] | GeneExpr[ExprDtype]]:
     """Valid expressions: none of these may error."""
-    column: CellExpr[Unknown] = cell_column("n_genes")
+    column: CellExpr[Unknown] = cell_column("n_features")
     symbol: GeneExpr[Unknown] = gene_column("symbol")
     keep: CellExpr[Boolean] = (column > 200) & ~flag | (numeric / 2 <= 1.5)
     mito: GeneExpr[Boolean] = symbol.str.starts_with("MT-") | text.str.ends_with("-1")
@@ -47,7 +47,7 @@ def rejected(
     """Invalid expressions: each line must be a pyright error."""
     # Done-when of 3.3: `.str` on a numeric expression fails in pyright.
     _ = numeric.str  # pyright: ignore[reportAttributeAccessIssue]
-    _ = (cell_column("n_genes") + 1).str  # pyright: ignore[reportAttributeAccessIssue]
+    _ = (cell_column("n_features") + 1).str  # pyright: ignore[reportAttributeAccessIssue]
     _ = boolean.str  # pyright: ignore[reportAttributeAccessIssue]
     # R5: cell and gene expressions never mix (CP-E202 at run time as well).
     _ = cell_column("a") & gene_column("b")  # pyright: ignore[reportOperatorIssue]

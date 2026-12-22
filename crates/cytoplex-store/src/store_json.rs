@@ -43,7 +43,7 @@ pub(crate) struct StoreMembers {
 /// each sorted by name in byte order.
 pub(crate) fn atlas_schema(
     n_cells: u64,
-    n_genes: u64,
+    n_features: u64,
     tiling: Tiling,
     cell_columns: Vec<ColumnSchema>,
     gene_columns: Vec<ColumnSchema>,
@@ -60,7 +60,7 @@ pub(crate) fn atlas_schema(
     graphs.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
     AtlasSchema {
         n_cells,
-        n_genes,
+        n_features,
         tiling,
         cells: TableSchema {
             columns: cell_columns,

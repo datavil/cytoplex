@@ -48,7 +48,7 @@ def _store(path: Path) -> Path:
     obs = pd.DataFrame(
         {
             "cell_type": pd.Categorical(["B", None, "T", "T"]),
-            "n_genes": pd.array([2, None, 1, 1], dtype="Int32"),
+            "n_features": pd.array([2, None, 1, 1], dtype="Int32"),
             "is_doublet": pd.array([False, None, True, False], dtype="boolean"),
             "score": np.array([0.5, np.nan, -0.0, np.inf]),
             "score32": np.array([np.nan, np.nan, 1.0, 2.0], dtype=np.float32),
@@ -67,7 +67,7 @@ def _store(path: Path) -> Path:
 def test_missing_metadata_is_null(tmp_path: Path) -> None:
     store = _store(tmp_path / "pbmc.cpx")
     frame = pl.read_parquet(store / "cells.parquet")
-    for name in ["cell_type", "n_genes", "is_doublet", "score"]:
+    for name in ["cell_type", "n_features", "is_doublet", "score"]:
         # Categorical code -1, masked nullable entries and float NaN: null, where
         # pandas says isna.
         assert frame[name].is_null().to_list() == [False, True, False, False], name
@@ -107,7 +107,7 @@ def test_null_tests_are_boolean_expressions(
 
 def test_null_tests_resolve_against_the_schema(tmp_path: Path) -> None:
     atlas = _cytoplex.scan(_store(tmp_path / "pbmc.cpx")).with_default_layer("counts")
-    keep = cell_column("n_genes").is_not_null() & (cell_column("n_genes") > 1)
+    keep = cell_column("n_features").is_not_null() & (cell_column("n_features") > 1)
     resolved = atlas.resolve(keep)
     assert repr(resolved) == repr(keep)
     assert resolved.dtype is dtypes.Boolean
@@ -153,15 +153,15 @@ def test_comparing_with_none_names_the_null_test(
 
 def test_comparing_an_operation_with_none_keeps_its_parentheses() -> None:
     with pytest.raises(cytoplex.ExpressionError) as raised:
-        _ = (cell_column("n_genes") > 1) == None
+        _ = (cell_column("n_features") > 1) == None
     message, hint = str(raised.value).splitlines()[:2]
-    assert message.endswith(": (cell_column('n_genes') > 1) == None")
-    assert "write (cell_column('n_genes') > 1).is_null() instead" in hint
+    assert message.endswith(": (cell_column('n_features') > 1) == None")
+    assert "write (cell_column('n_features') > 1).is_null() instead" in hint
 
 
 def test_other_operators_with_none_are_ky_e205() -> None:
     with pytest.raises(cytoplex.ExpressionError) as raised:
-        _ = cell_column("n_genes") + None  # pyright: ignore[reportOperatorIssue]
+        _ = cell_column("n_features") + None  # pyright: ignore[reportOperatorIssue]
     assert raised.value.code == "CP-E205"
     assert "got a NoneType: None" in str(raised.value)
 

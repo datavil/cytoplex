@@ -50,7 +50,7 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
     let members = h5ad_layers(&file, options)?;
     // The importer's reading and checks. No matrix is read: no budget, one row.
     let import = read_h5ad(&file, &options.layer, options.raw_layer.as_deref(), 1, 1)?;
-    let (n_cells, n_genes) = (import.cells.height() as u64, import.genes.height() as u64);
+    let (n_cells, n_features) = (import.cells.height() as u64, import.genes.height() as u64);
     let describe = |axis: TableAxis, frame: DataFrame| {
         let mut columns = table_columns(axis, &prepared(axis, frame, options)?)?;
         for column in &mut columns {
@@ -66,7 +66,7 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
     let cells = describe(TableAxis::Cells, import.cells)?;
     let genes = describe(TableAxis::Genes, import.genes)?;
     let tiling = Tiling::default();
-    TileGrid::new(n_cells, n_genes, tiling)?;
+    TileGrid::new(n_cells, n_features, tiling)?;
     let mut layers: Vec<LayerSchema> = Vec::new();
     for (layer, (_, member)) in import.layers.iter().zip(&members) {
         validate_member_name("layer", &layer.name)?;
@@ -81,7 +81,7 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
             });
         }
         let nnz = match file.file.dataset(member) {
-            Ok(_) => n_cells.saturating_mul(n_genes),
+            Ok(_) => n_cells.saturating_mul(n_features),
             Err(_) => file
                 .dataset(&format!("{member}/data"), "store the matrix as csr_matrix")?
                 .size() as u64,
@@ -98,7 +98,7 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
     }
     Ok(atlas_schema(
         n_cells,
-        n_genes,
+        n_features,
         tiling,
         cells,
         genes,

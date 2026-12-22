@@ -206,7 +206,7 @@ impl CsrLayer {
     }
 
     /// Write the buffers and the group's attributes; `n_cells` rows were pushed.
-    fn finish(mut self, out: &H5Out, n_cells: u64, n_genes: u64) -> Result<(), CytoplexError> {
+    fn finish(mut self, out: &H5Out, n_cells: u64, n_features: u64) -> Result<(), CytoplexError> {
         if let Some(data) = &mut self.data_f32 {
             data.write_pending(out)?;
         }
@@ -223,7 +223,7 @@ impl CsrLayer {
             &self.member,
             &group,
             "shape",
-            &[n_cells as i64, n_genes as i64],
+            &[n_cells as i64, n_features as i64],
         )?;
         Ok(())
     }
@@ -286,12 +286,12 @@ pub struct H5adWriter {
 
 impl H5adWriter {
     /// True when every CSR position of an output of at most `max_cells` cells and
-    /// `n_genes` genes fits int32 (as 2.7's export decides from the final nnz): the
-    /// nnz cannot pass `max_cells * n_genes`. Only then can this writer be used.
-    pub fn fits(max_cells: u64, n_genes: u64) -> bool {
-        n_genes <= INT32_MAX
+    /// `n_features` genes fits int32 (as 2.7's export decides from the final nnz): the
+    /// nnz cannot pass `max_cells * n_features`. Only then can this writer be used.
+    pub fn fits(max_cells: u64, n_features: u64) -> bool {
+        n_features <= INT32_MAX
             && max_cells
-                .checked_mul(n_genes)
+                .checked_mul(n_features)
                 .is_some_and(|entries| entries <= INT32_MAX)
     }
 
@@ -347,7 +347,7 @@ impl H5adWriter {
     ) -> Result<Self, CytoplexError> {
         let chunk_entries = chunk_entries.max(1);
         check_table(TableAxis::Genes, genes, PlainStrings::Allowed)?;
-        let n_genes = genes.height() as u64;
+        let n_features = genes.height() as u64;
         for (position, layer) in layers.iter().enumerate() {
             validate_member_name("layer", &layer.name)?;
             if let Some(earlier) = layers[..position]
@@ -375,10 +375,10 @@ impl H5adWriter {
                 .into(),
             });
         }
-        if !Self::fits(max_cells, n_genes) {
+        if !Self::fits(max_cells, n_features) {
             return Err(CytoplexError::LimitExceeded {
                 quantity: "cells x genes of an .h5ad written from a stream".to_owned(),
-                value: max_cells.saturating_mul(n_genes),
+                value: max_cells.saturating_mul(n_features),
                 limit: INT32_MAX,
                 advice: "write it through a store and cytoplex_store::sink_h5ad".to_owned(),
             });
@@ -387,7 +387,7 @@ impl H5adWriter {
         let out = H5Out::create(file.path(), target)?;
         out.encode("", &out.file, ("anndata", "0.1.0"))?;
         // Chunks no larger than the whole array can be, so small files stay small.
-        let entry_chunk = (max_cells * n_genes).clamp(1, chunk_entries) as usize;
+        let entry_chunk = (max_cells * n_features).clamp(1, chunk_entries) as usize;
         let row_chunk = (max_cells + 1).clamp(1, chunk_entries) as usize;
         let mut csr_layers = Vec::with_capacity(layers.len());
         for layer in layers
@@ -530,8 +530,8 @@ impl H5adWriter {
                 n_axis: n_cells,
             });
         }
-        let n_genes = self.genes.height() as u64;
-        check_members(&self.embeddings, &self.graphs, n_cells, n_genes)?;
+        let n_features = self.genes.height() as u64;
+        check_members(&self.embeddings, &self.graphs, n_cells, n_features)?;
         for (axis, name) in &self.ordered {
             let frame = match axis {
                 TableAxis::Cells => cells,
@@ -562,7 +562,7 @@ impl H5adWriter {
             &ordered(TableAxis::Genes),
         )?;
         for layer in std::mem::take(&mut self.layers) {
-            layer.finish(out, n_cells, n_genes)?;
+            layer.finish(out, n_cells, n_features)?;
         }
         write_embeddings_and_graphs(out, &self.embeddings, &self.graphs)?;
         for member in ["varp", "uns"] {

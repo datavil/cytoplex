@@ -41,7 +41,7 @@ const LIBRARY_BUDGET_BYTES: u64 = 64 << 20;
 /// An opened matrix of an `.h5ad` file.
 pub(crate) struct H5adLayer {
     pub dtype: ValueDtype,
-    n_genes: u64,
+    n_features: u64,
     /// `path:/member`, for messages.
     label: String,
     source: Source,
@@ -102,7 +102,7 @@ impl H5adLayer {
         let stamp = raw.stamp();
         let file = H5File::open(path)?;
         let member = h5ad_member(&file, layer, options)?;
-        let shape = (grid.n_cells(), grid.n_genes());
+        let shape = (grid.n_cells(), grid.n_features());
         refuse_csc(&file, &member)?;
         // The importer's checks of the encoding, shape and dtype.
         let dtype = matrix(&file, &member, shape, LIBRARY_BUDGET_BYTES, 1)?.dtype();
@@ -119,7 +119,7 @@ impl H5adLayer {
         };
         Ok(Self {
             dtype,
-            n_genes: shape.1,
+            n_features: shape.1,
             label,
             source,
         })
@@ -130,13 +130,13 @@ impl H5adLayer {
         file: &H5File,
         raw: RawFile,
         member: &str,
-        (n_cells, n_genes): (u64, u64),
+        (n_cells, n_features): (u64, u64),
     ) -> Result<Option<Source>, CytoplexError> {
         // Chunk addresses count from the end of a user block: leave that to the library.
         if file.file.dataset(member).is_ok() || file.file.userblock() != 0 {
             return Ok(None);
         }
-        let parts = SparseParts::open(file, member, n_cells, n_genes)?;
+        let parts = SparseParts::open(file, member, n_cells, n_features)?;
         let layout =
             |name: &str, dataset| ArrayLayout::of(dataset, file.label(&format!("{member}/{name}")));
         let (Some(indices), Some(data)) = (
@@ -199,7 +199,7 @@ impl H5adLayer {
                     .map(|start| u32::try_from(start - first).ok())
                     .collect::<Option<Vec<u32>>>();
                 if let (Some(local), Some(values)) = (local, values)
-                    && is_canonical(&local, &positions, &values, self.n_genes)
+                    && is_canonical(&local, &positions, &values, self.n_features)
                 {
                     return Ok(Rows {
                         indptr: local,
@@ -212,14 +212,14 @@ impl H5adLayer {
                 file.check_unchanged()?;
                 let values = values?;
                 let mut builder =
-                    BlockBuilder::new(self.dtype, self.n_genes, cells.start, &self.label)
+                    BlockBuilder::new(self.dtype, self.n_features, cells.start, &self.label)
                         .with_f32_sums(*f32_sums)
                         .with_booleans(*booleans);
                 let mut entries = Vec::new();
                 for (row, pair) in row_starts.windows(2).enumerate() {
                     entries.clear();
                     for at in (pair[0] - first) as usize..(pair[1] - first) as usize {
-                        if u64::from(positions[at]) >= self.n_genes {
+                        if u64::from(positions[at]) >= self.n_features {
                             let at_index = first + at as u64;
                             let index = indices.read_i64(file, at_index..at_index + 1)?[0];
                             return Err(CytoplexError::InvalidInput {
@@ -229,7 +229,7 @@ impl H5adLayer {
                                     cells.start + row as u64,
                                     first + at as u64
                                 ),
-                                problem: format!("index {index} is outside 0..{}", self.n_genes),
+                                problem: format!("index {index} is outside 0..{}", self.n_features),
                                 advice: SPARSE_ADVICE.to_owned(),
                             });
                         }
@@ -291,13 +291,20 @@ impl H5adLayer {
 }
 
 /// Whether the rows are as a stored layer holds them: indices strictly increasing and
-/// below `n_genes` in each row, and no zero.
-fn is_canonical<T: LayerValue>(indptr: &[u32], indices: &[u32], data: &[T], n_genes: u64) -> bool {
+/// below `n_features` in each row, and no zero.
+fn is_canonical<T: LayerValue>(
+    indptr: &[u32],
+    indices: &[u32],
+    data: &[T],
+    n_features: u64,
+) -> bool {
     indptr.par_windows(2).with_min_len(64).all(|pair| {
         let row = pair[0] as usize..pair[1] as usize;
         let genes = &indices[row.clone()];
         genes.windows(2).all(|pair| pair[0] < pair[1])
-            && genes.last().is_none_or(|&last| u64::from(last) < n_genes)
+            && genes
+                .last()
+                .is_none_or(|&last| u64::from(last) < n_features)
             && !data[row].iter().any(|value| value.is_zero())
     })
 }

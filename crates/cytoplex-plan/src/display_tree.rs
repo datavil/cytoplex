@@ -31,7 +31,7 @@ enum Role {
     Quiet,
     /// `cells`, `layers`, ...
     Group,
-    /// `cell_id` and `gene_id`, which identify the rows of their table.
+    /// `cell_id` and `feature_id`, which identify the rows of their table.
     Key,
 }
 
@@ -111,7 +111,11 @@ impl Plan {
                 format!(
                     "  {} × {}",
                     size(schema.n_cells(), schema.axis_len_bound(Axis::Cells), "cell"),
-                    size(schema.n_genes(), schema.axis_len_bound(Axis::Genes), "gene"),
+                    size(
+                        schema.n_features(),
+                        schema.axis_len_bound(Axis::Genes),
+                        "feature"
+                    ),
                 ),
             ),
         ]];
@@ -189,14 +193,14 @@ impl Plan {
         let embeddings = schema.embeddings.iter().map(|embedding| {
             let width = embedding.width;
             let columns = if width == 1 { "column" } else { "columns" };
-            let of_genes = match embedding.axis {
+            let of_features = match embedding.axis {
                 Axis::Cells => "",
-                Axis::Genes => " (genes)",
+                Axis::Genes => " (features)",
             };
             entry(
                 Member::Embedding(embedding.name.clone()),
                 &embedding.name,
-                format!("{width} {columns}{of_genes}"),
+                format!("{width} {columns}{of_features}"),
             )
         });
         let graphs = schema.graphs.iter().map(|graph| {
@@ -209,8 +213,8 @@ impl Plan {
                 entries: table(Axis::Cells, "cell_id"),
             },
             Group {
-                title: "genes",
-                entries: table(Axis::Genes, "gene_id"),
+                title: "features",
+                entries: table(Axis::Genes, "feature_id"),
             },
             Group {
                 title: "layers",

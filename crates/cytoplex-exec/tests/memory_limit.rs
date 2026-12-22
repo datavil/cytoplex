@@ -81,7 +81,7 @@ fn write_store(target: &Path, n_cells: usize, n_dense: usize) -> u64 {
     let cell_ids: Vec<String> = (0..n_cells).map(|cell| format!("c{cell}")).collect();
     let genes = DataFrame::new(
         N_GENES,
-        vec![Series::new("gene_id".into(), gene_ids).into_column()],
+        vec![Series::new("feature_id".into(), gene_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -121,7 +121,7 @@ fn write_store(target: &Path, n_cells: usize, n_dense: usize) -> u64 {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -178,7 +178,7 @@ fn limit(bytes: u64) -> MemoryLimit {
 /// methods give it.
 fn limited_options(store: &Path) -> PhysicalOptions {
     let schema = open_atlas_schema(store).unwrap();
-    let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling).unwrap();
+    let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling).unwrap();
     let source = AtlasSource::new(store, None);
     PhysicalOptions {
         densest_block_percent: source.densest_block_percent("counts", grid).unwrap(),

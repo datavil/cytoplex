@@ -219,11 +219,11 @@ def test_lazy_genes_read_the_columns_of_the_query(tmp_path: Path) -> None:
     store, broken = tmp_path / "intact.cpx", tmp_path / "broken.cpx"
     _write_store(store, ["a", "b"], [1.0, 2.0])
     shutil.copytree(store, broken)
-    _break_columns(broken / "genes.parquet", ("note",))
+    _break_columns(broken / "features.parquet", ("note",))
     lazy = cytoplex.scan(broken).genes.lazy()
     assert_frame_equal(
-        lazy.select("gene_id").collect(),
-        cytoplex.scan(store).genes.to_polars().select("gene_id"),
+        lazy.select("feature_id").collect(),
+        cytoplex.scan(store).genes.to_polars().select("feature_id"),
     )
 
 

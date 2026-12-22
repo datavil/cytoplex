@@ -64,16 +64,16 @@ impl GatheredRows {
 #[derive(Debug, Clone)]
 pub(crate) struct ScrubletAccumulator {
     params: Scrublet,
-    n_genes: usize,
+    n_features: usize,
     batch: Option<BatchColumn>,
     gathered: GatheredRows,
 }
 
 impl ScrubletAccumulator {
-    pub(crate) fn new(params: &Scrublet, n_genes: usize, batch: Option<BatchColumn>) -> Self {
+    pub(crate) fn new(params: &Scrublet, n_features: usize, batch: Option<BatchColumn>) -> Self {
         Self {
             params: params.clone(),
-            n_genes,
+            n_features,
             batch,
             gathered: GatheredRows::default(),
         }
@@ -94,13 +94,13 @@ impl ScrubletAccumulator {
         layer: &CellBlock,
         block: &PipelineBlock,
     ) -> Result<(), CytoplexError> {
-        if layer.n_genes() as usize != self.n_genes {
+        if layer.n_features() as usize != self.n_features {
             return Err(CytoplexError::InvalidCellBlock {
                 context: "scrublet statistics pass".to_owned(),
                 problem: format!(
                     "a statistics pass over {} genes got a block of {} genes",
-                    self.n_genes,
-                    layer.n_genes()
+                    self.n_features,
+                    layer.n_features()
                 ),
             });
         }
@@ -143,7 +143,7 @@ impl ScrubletAccumulator {
             indices,
             values,
         } = self.gathered;
-        let counts = CellBlock::from_f32(indptr, indices, values, self.n_genes as u64)?;
+        let counts = CellBlock::from_f32(indptr, indices, values, self.n_features as u64)?;
         let labels = self.batch.is_some().then_some(labels.as_slice());
         let result = scrublet::run(&counts, labels, &self.params, &Doublets::Seeded, control)?;
         let columns = DoubletColumns::new(&self.params, &cells, &result);

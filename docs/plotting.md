@@ -7,7 +7,7 @@ cytoplex draws no plots (decided by the user, Nov 13, 2026). Results go to
 - cell embeddings in `obsm` as `X_<name>` (`pca` becomes `X_pca`, `umap` becomes
   `X_umap`), where scanpy and cellestial look for them;
 - `var_names="symbol"` names the genes by symbol, as scanpy's `read_10x_h5` does
-  (repeated symbols made unique, gene IDs kept in the `gene_id` column), so genes are
+  (repeated symbols made unique, gene IDs kept in the `feature_id` column), so genes are
   plotted by symbol;
 - `Enum` columns (`leiden` labels, `concat`'s `sample`) are categoricals in their
   category order (`"0"`, `"1"`, ..., `"10"` for clusters);

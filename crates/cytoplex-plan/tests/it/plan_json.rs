@@ -29,19 +29,19 @@ use serde_json::Value;
 
 const SCHEMA: &str = r#"{
   "n_cells": 4,
-  "n_genes": 3,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 3,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [
     {"name": "cell_id", "dtype": "String"},
-    {"name": "n_genes", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "n3"}},
+    {"name": "n_features", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "n3"}},
     {"name": "total", "dtype": "Float32", "lineage": {"layer": "log1p", "node": "n4"}},
     {"name": "batch", "dtype": "Enum", "n_categories": 2, "ordered": false},
     {"name": "stage", "dtype": "Enum", "n_categories": 3, "ordered": true},
     {"name": "score", "dtype": "Int32"},
     {"name": "flag", "dtype": "Boolean"}
   ]},
-  "genes": {"columns": [
-    {"name": "gene_id", "dtype": "String"},
+  "features": {"columns": [
+    {"name": "feature_id", "dtype": "String"},
     {"name": "symbol", "dtype": "Enum", "n_categories": 2, "ordered": false},
     {"name": "highly_variable", "dtype": "Boolean"},
     {"name": "n_cells", "dtype": "UInt32", "lineage": {"layer": "counts", "node": "n5"}},
@@ -53,11 +53,11 @@ const SCHEMA: &str = r#"{
   ],
   "embeddings": [
     {"name": "X_pca", "axis": "cells", "width": 3, "dtype": "float32"},
-    {"name": "PCs", "axis": "genes", "width": 3, "dtype": "float32"}
+    {"name": "PCs", "axis": "features", "width": 3, "dtype": "float32"}
   ],
   "graphs": [
     {"name": "connectivities", "axis": "cells", "dtype": "float32", "nnz": 6},
-    {"name": "coexpression", "axis": "genes", "dtype": "float32", "nnz": 2}
+    {"name": "coexpression", "axis": "features", "dtype": "float32", "nnz": 2}
   ]
 }"#;
 
@@ -291,7 +291,7 @@ fn gene_predicates() -> Vec<GeneExpr> {
             BinaryOp::Eq,
             Literal::String("CD3E".to_owned()),
         ),
-        gene("gene_id")
+        gene("feature_id")
             .str(StrFunction::StartsWith("MT-".to_owned()))
             .unwrap()
             .not()
@@ -353,7 +353,7 @@ fn corpus() -> Vec<Arc<Plan>> {
     plans.push(
         filtered
             .filter_cells(&bin(
-                cell("n_genes").recompute().unwrap(),
+                cell("n_features").recompute().unwrap(),
                 BinaryOp::Gt,
                 Literal::Int(1),
             ))
@@ -661,7 +661,7 @@ fn the_text_has_a_version_stable_ids_and_the_methods() {
     let json: Value = serde_json::from_str(&plan.to_json()).unwrap();
     assert_eq!(json["format"], "cytoplex-plan");
     assert_eq!(json["version"], PLAN_JSON_VERSION);
-    assert_eq!(PLAN_JSON_VERSION, 1);
+    assert_eq!(PLAN_JSON_VERSION, 2);
     let nodes = json["nodes"].as_array().unwrap();
     let mut chain: Vec<&Plan> = plan.nodes().collect();
     chain.reverse();
@@ -690,7 +690,7 @@ fn the_text_has_a_version_stable_ids_and_the_methods() {
     let step = &nodes[0]["step"];
     assert_eq!(step["gene_ids"], serde_json::json!(["G1", "G2", "G3"]));
     assert_eq!(step["symbols"], serde_json::json!(["TBCE", "TBCE", "CD3E"]));
-    assert_eq!(step["schema"]["n_genes"], 3);
+    assert_eq!(step["schema"]["n_features"], 3);
 }
 
 #[test]
@@ -718,7 +718,7 @@ fn reading_needs_no_store_and_names_stay_resolved() {
         .unwrap();
     let json = assert_round_trip(&plan);
     assert!(
-        json.contains(r#"{"op":"gene_expression","layer":"log1p","gene_id":"G3"}"#),
+        json.contains(r#"{"op":"gene_expression","layer":"log1p","feature_id":"G3"}"#),
         "{json}"
     );
 }
@@ -747,13 +747,13 @@ fn refused(text: &str) -> CytoplexError {
 fn another_version_is_ky_e218_before_anything_else() {
     let plan = layered();
     let text = edited(&plan, |json| {
-        json["version"] = Value::from(2);
-        json["nodes"] = Value::from("whatever version 2 holds");
+        json["version"] = Value::from(1);
+        json["nodes"] = Value::from("whatever version 1 holds");
     });
     let error = refused(&text);
     assert_eq!(error.code(), "CP-E218");
-    assert!(error.to_string().contains("version 2"), "{error}");
-    assert!(error.to_string().contains("only version 1"), "{error}");
+    assert!(error.to_string().contains("version 1"), "{error}");
+    assert!(error.to_string().contains("only version 2"), "{error}");
 }
 
 #[test]
@@ -765,11 +765,11 @@ fn broken_text_is_ky_e217_with_where_and_what() {
         ("not json".to_owned(), "line 1 column"),
         ("{}".to_owned(), "key 'version': it is missing"),
         (
-            r#"{"format":"other","version":1,"nodes":[]}"#.to_owned(),
+            r#"{"format":"other","version":2,"nodes":[]}"#.to_owned(),
             r#"it is "other""#,
         ),
         (
-            r#"{"format":"cytoplex-plan","version":1,"nodes":[]}"#.to_owned(),
+            r#"{"format":"cytoplex-plan","version":2,"nodes":[]}"#.to_owned(),
             "at least one node",
         ),
         (
@@ -913,7 +913,7 @@ fn the_version_is_checked_first_and_must_be_an_integer() {
             "CP-E217",
             "key 'version'",
         ),
-        (r#"{"version":1,"nodes":[]}"#, "CP-E217", "key 'format'"),
+        (r#"{"version":2,"nodes":[]}"#, "CP-E217", "key 'format'"),
     ] {
         let error = refused(text);
         assert_eq!(error.code(), code, "{text}: {error}");
@@ -949,14 +949,14 @@ fn a_scan_schema_no_store_has_is_refused() {
                 let first = columns[1].clone();
                 columns.push(first);
             }),
-            "the cell column 'n_genes' twice",
+            "the cell column 'n_features' twice",
         ),
         (
             edited(&plan, |json| {
                 let schema = &mut json["nodes"][0]["step"]["schema"];
                 schema["cells"]["columns"][1]["from_cells"] = true.into();
             }),
-            "its cell column 'n_genes' has from_cells",
+            "its cell column 'n_features' has from_cells",
         ),
         (
             edited(&plan, |json| {
@@ -1062,7 +1062,7 @@ fn cell_expr() -> impl Strategy<Value = CellExpr> {
         prop::sample::select(vec!["score", "flag", "batch", "stage", "total", "cell_id"])
             .prop_map(cell),
         prop::sample::select(vec!["G1", "G2", "G3"])
-            .prop_map(|gene_id| CellExpr::expression(None, gene_id)),
+            .prop_map(|feature_id| CellExpr::expression(None, feature_id)),
         (0..4_u64).prop_map(|component| CellExpr::embedding("X_pca", component)),
     ];
     leaf.prop_recursive(4, 24, 2, |inner| {

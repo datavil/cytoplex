@@ -3,7 +3,7 @@
 //!
 //! Does: wrap an `Arc<cytoplex_plan::Plan>` in a frozen pyclass whose every method returns a
 //! new `Atlas` (R2); resolve an expression's names against the plan (task 3.5); build
-//! the root plan from a store's `schema.json` and the `gene_id` column of its gene table;
+//! the root plan from a store's `schema.json` and the `feature_id` column of its gene table;
 //! hand out the read-only handles (task 3.6; the accessors are 7.3's, taken early);
 //! the chain methods (task 7.2: filters, selections, columns, the algorithms of 6.x, and
 //! the terminals `collect` and `sink_zarr`, and `sink_h5ad`, task 7.3); write the
@@ -52,11 +52,11 @@ use crate::{chain, deseq2, handoff, join_frame, rank_genes, terminal};
 /// >>> print(atlas)
 /// SCAN "..." (2 cells x 3 genes)
 /// >>> atlas
-/// Atlas  2 cells × 3 genes
+/// Atlas  2 cells × 3 features
 /// ├─ cells
 /// │  └─ cell_id       String
-/// ├─ genes
-/// │  ├─ gene_id       String
+/// ├─ features
+/// │  ├─ feature_id    String
 /// │  ├─ symbol        Enum
 /// │  └─ feature_type  Enum
 /// ├─ layers
@@ -221,7 +221,7 @@ impl Atlas {
             .collect()
     }
 
-    /// The number of cells and genes, ``(n_cells, n_genes)``, as the plan knows them
+    /// The number of cells and genes, ``(n_cells, n_features)``, as the plan knows them
     /// without reading data.
     ///
     /// Returns
@@ -268,7 +268,7 @@ impl Atlas {
     /// its dtype from the schema, and the operations on it are checked again. The
     /// result names everything in full, so it keeps its meaning whatever is added to
     /// the store or the plan later. Full names are ``meta:<column>``,
-    /// ``<layer>:<gene_id>`` and ``<embedding>:<component>``; a name that matches more
+    /// ``<layer>:<feature_id>`` and ``<embedding>:<component>``; a name that matches more
     /// than one feature is an error, never a guess.
     ///
     /// Parameters
@@ -345,7 +345,7 @@ impl Atlas {
     /// resolved against this plan now (R6): its names are checked and stored in full.
     /// Which cells or genes it keeps is known only when the plan runs. After a gene
     /// filter, a derived cell column that the store computed over all genes (one whose
-    /// ``schema.json`` entry records ``lineage``, such as a stored ``n_genes``) is stale:
+    /// ``schema.json`` entry records ``lineage``, such as a stored ``n_features``) is stale:
     /// reading it raises ``CP-E301``; read ``cell_column(name).recompute()`` instead.
     ///
     /// Parameters
@@ -406,7 +406,7 @@ impl Atlas {
     /// Parameters
     /// ----------
     /// gene_ids : list of str
-    ///     Gene IDs (the store's ``gene_id`` column, not symbols), each once.
+    ///     Gene IDs (the store's ``feature_id`` column, not symbols), each once.
     ///
     /// Returns
     /// -------
@@ -614,7 +614,7 @@ impl Atlas {
     /// PlanError
     ///     ``CP-E215``: ``frame`` has no column ``on``, or that column is not text, holds a
     ///     null or repeats an ID; ``frame`` has no other column, one whose name is reserved
-    ///     (``cell_id``, ``gene_id``), empty or has a ``:``, or one of a dtype a store does
+    ///     (``cell_id``, ``feature_id``), empty or has a ``:``, or one of a dtype a store does
     ///     not hold (dates, lists, ...).
     ///     ``CP-E215``: no ID of ``frame`` is a cell of the scanned store, usually because
     ///     the IDs are written differently. Checked when the plan runs, against every cell
@@ -675,7 +675,7 @@ impl Atlas {
     /// PlanError
     ///     ``CP-E215``: ``frame`` has no column ``on``, or that column is not text, holds a
     ///     null or repeats an ID; ``frame`` has no other column, one whose name is reserved
-    ///     (``gene_id``, ``cell_id``, ``symbol``), empty or has a ``:``, or one of a dtype a store does
+    ///     (``feature_id``, ``cell_id``, ``symbol``), empty or has a ``:``, or one of a dtype a store does
     ///     not hold (dates, lists, ...).
     ///     ``CP-E215``: no ID of ``frame`` is a gene of the scanned store, usually because
     ///     the IDs are written differently. Checked when the plan is built.
@@ -2099,7 +2099,7 @@ impl Atlas {
     ///     still every other cell.
     /// reference : str or None, default=None
     ///     The group every other is compared with; ``None`` compares with the rest.
-    /// n_genes : int or None, default=None
+    /// n_features : int or None, default=None
     ///     Keep the first this many genes of each group; ``None`` keeps every gene.
     /// rankby_abs : bool, default=False
     ///     Order genes by the absolute statistic.
@@ -2115,7 +2115,7 @@ impl Atlas {
     /// Returns
     /// -------
     /// polars.LazyFrame
-    ///     Columns ``group``, ``gene_id`` (``String``), ``statistic``,
+    ///     Columns ``group``, ``feature_id`` (``String``), ``statistic``,
     ///     ``log_fold_change``, ``p_value``, ``adjusted_p_value`` (``Float64``).
     ///     Collecting it runs the plan and returns a new frame the caller owns
     ///     (R2), handed to Polars without a copy (the Arrow C stream interface).
@@ -2123,7 +2123,7 @@ impl Atlas {
     /// Raises
     /// ------
     /// PlanError
-    ///     ``CP-E215``: an unknown ``method`` or ``correction``, ``n_genes`` below 1,
+    ///     ``CP-E215``: an unknown ``method`` or ``correction``, ``n_features`` below 1,
     ///     ``threads`` below 1; when collected, an empty or repeated ``groups``, no
     ///     labelled cell, or a tested group of one cell.
     /// ResolutionError
@@ -2139,7 +2139,7 @@ impl Atlas {
     /// --------
     /// >>> frame = scan(store).rank_genes_groups("cell_id", layer="counts")
     /// >>> frame.collect_schema().names()
-    /// ['group', 'gene_id', 'statistic', 'log_fold_change', 'p_value', 'adjusted_p_value']
+    /// ['group', 'feature_id', 'statistic', 'log_fold_change', 'p_value', 'adjusted_p_value']
     #[pyo3(signature = (
         groupby,
         /,
@@ -2148,7 +2148,7 @@ impl Atlas {
         layer = None,
         groups = None,
         reference = None,
-        n_genes = None,
+        n_features = None,
         rankby_abs = false,
         tie_correct = false,
         correction = "benjamini-hochberg",
@@ -2166,9 +2166,8 @@ impl Atlas {
         #[gen_stub(override_type(type_repr = "collections.abc.Sequence[builtins.str] | None", imports = ("collections.abc",)))]
         groups: Option<&Bound<'_, PyAny>>,
         reference: Option<String>,
-        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))] n_genes: Option<
-            &Bound<'_, PyAny>,
-        >,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_features: Option<&Bound<'_, PyAny>>,
         rankby_abs: bool,
         tie_correct: bool,
         #[gen_stub(override_type(type_repr = "typing.Literal[\"benjamini-hochberg\", \"bonferroni\"]", imports = ("typing",)))]
@@ -2179,15 +2178,16 @@ impl Atlas {
             .filter(|groups| !groups.is_none())
             .map(|groups| chain::strings(py, "rank_genes_groups", "groups", groups))
             .transpose()?;
-        let n_genes = chain::optional_integer(py, "rank_genes_groups", "n_genes", n_genes, 1)?
-            .map(|value| usize::try_from(value).unwrap_or(usize::MAX))
-            .and_then(NonZeroUsize::new);
+        let n_features =
+            chain::optional_integer(py, "rank_genes_groups", "n_features", n_features, 1)?
+                .map(|value| usize::try_from(value).unwrap_or(usize::MAX))
+                .and_then(NonZeroUsize::new);
         let parameters = (|| {
             let mut parameters = RankGenesGroups::new(groupby, chain::differential_test(method)?);
             parameters.layer = layer;
             parameters.groups = groups;
             parameters.reference = reference;
-            parameters.n_genes = n_genes;
+            parameters.n_features = n_features;
             parameters.rankby_abs = rankby_abs;
             parameters.tie_correct = tie_correct;
             parameters.correction = chain::correction(correction)?;
@@ -2263,7 +2263,7 @@ impl Atlas {
     /// Returns
     /// -------
     /// polars.LazyFrame
-    ///     One row per gene tested, in gene order: ``gene_id`` (``String``),
+    ///     One row per gene tested, in gene order: ``feature_id`` (``String``),
     ///     ``base_mean``, ``log2_fold_change``, ``log2_fold_change_se``,
     ///     ``statistic``, ``p_value``, ``adjusted_p_value`` (``Float64``; null where
     ///     PyDESeq2 gives ``NaN``: a gene with no count, a Cook's outlier's p-value, a
@@ -2291,7 +2291,7 @@ impl Atlas {
     /// >>> samples = scan(store).aggregate("cell_id", layer="counts")
     /// >>> frame = samples.differential_expression("cell_id", test="c2", reference="c1")
     /// >>> frame.collect_schema().names()
-    /// ['gene_id', 'base_mean', 'log2_fold_change', 'log2_fold_change_se', 'statistic', 'p_value', 'adjusted_p_value']
+    /// ['feature_id', 'base_mean', 'log2_fold_change', 'log2_fold_change_se', 'statistic', 'p_value', 'adjusted_p_value']
     #[pyo3(signature = (
         condition,
         /,
@@ -2745,7 +2745,7 @@ impl Atlas {
     ///     ``read_10x_h5`` does. Repeated values are made unique as
     ///     ``AnnData.var_names_make_unique`` does (a numbered suffix such as ``-1``
     ///     on later occurrences, skipping one a gene already has) and a gene with no value keeps its gene ID; the gene IDs move
-    ///     to the ``var`` column ``gene_id``. ``None`` keeps the gene IDs.
+    ///     to the ``var`` column ``feature_id``. ``None`` keeps the gene IDs.
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, such as ``"4GB"``,
     ///     ``"512MiB"`` or a number of bytes: the process's peak resident memory while the
@@ -2796,7 +2796,7 @@ impl Atlas {
     /// >>> adata = atlas.to_anndata(var_names="symbol")
     /// >>> adata.shape
     /// (2, 3)
-    /// >>> list(adata.var_names), list(adata.var["gene_id"])
+    /// >>> list(adata.var_names), list(adata.var["feature_id"])
     /// (['CD3E', 'CD4', 'MS4A1'], ['ENSG01', 'ENSG02', 'ENSG03'])
     /// >>> pca = atlas.pca(into="pca", n_components=1, seed=0)
     /// >>> list(pca.to_anndata().obsm)
@@ -2899,7 +2899,7 @@ impl Atlas {
     /// Examples
     /// --------
     /// >>> scan(store).genes.names()
-    /// ['gene_id', 'symbol', 'feature_type']
+    /// ['feature_id', 'symbol', 'feature_type']
     #[getter]
     fn genes(&self) -> PyTable {
         PyTable::new(
@@ -3328,7 +3328,7 @@ impl Atlas {
     /// The feature names this plan resolves, as a Polars ``DataFrame``; reads no data.
     ///
     /// One row per cell column (``meta:<column>``), per gene of each layer
-    /// (``<layer>:<gene_id>``, with the gene's symbol) and per component of each cell
+    /// (``<layer>:<feature_id>``, with the gene's symbol) and per component of each cell
     /// embedding (``<embedding>:<component>``): the full names ``feature``, ``pull`` and
     /// ``select`` take (docs/feature_names.md). Genes removed by ``select_genes`` are
     /// left out; after a filter on data (``filter`` with a ``GeneExpr``) the genes are
@@ -3372,9 +3372,9 @@ impl Atlas {
     /// Returns
     /// -------
     /// AtlasSchema
-    ///     A new dict the caller owns: ``n_cells`` and ``n_genes`` (``None`` when only
+    ///     A new dict the caller owns: ``n_cells`` and ``n_features`` (``None`` when only
     ///     running the plan can tell, after a filter on that axis), ``tiling``
-    ///     (``cell_block_size``, ``gene_block_size``), ``default_layer`` (as the
+    ///     (``cell_block_size``, ``feature_block_size``), ``default_layer`` (as the
     ///     property; not in ``schema.json``), ``cells`` and ``genes`` (as
     ///     ``Table.schema()``), and the lists ``layers``, ``embeddings``, ``graphs``
     ///     and ``modalities`` (as the handles' ``schema()``), stored members first,
@@ -3388,12 +3388,12 @@ impl Atlas {
     /// Examples
     /// --------
     /// >>> schema = scan(store).schema()
-    /// >>> schema["n_cells"], schema["n_genes"]
+    /// >>> schema["n_cells"], schema["n_features"]
     /// (2, 3)
     /// >>> schema["layers"]
     /// [{'name': 'counts', 'dtype': 'uint32', 'nnz': 3}]
-    /// >>> [column["name"] for column in schema["genes"]["columns"]]
-    /// ['gene_id', 'symbol', 'feature_type']
+    /// >>> [column["name"] for column in schema["features"]["columns"]]
+    /// ['feature_id', 'symbol', 'feature_type']
     /// >>> kept = scan(store).filter(cell_column("cell_id") != "AAAC-1")
     /// >>> kept.schema()["n_cells"] is None
     /// True
@@ -3532,7 +3532,7 @@ impl Atlas {
     /// Returns
     /// -------
     /// polars.Series
-    ///     A new ``String`` series named ``gene_id`` the caller owns (R2): the gene order
+    ///     A new ``String`` series named ``feature_id`` the caller owns (R2): the gene order
     ///     of every gene result (``genes.to_polars()``, a layer's columns).
     ///
     /// Raises
@@ -3564,7 +3564,7 @@ impl Atlas {
             progress,
         };
         let ids = feature_access::gene_ids(py, "Atlas.gene_ids", &self.plan, args)?;
-        string_series(py, "gene_id", ids)
+        string_series(py, "feature_id", ids)
     }
 
     /// The number of cells of the plan's output.
@@ -3759,7 +3759,7 @@ impl Atlas {
 
     /// Write the plan as JSON text, to store it or send it elsewhere.
     ///
-    /// The text is versioned (``"version": 1``) and lists the plan's nodes from the
+    /// The text is versioned (``"version": 2``) and lists the plan's nodes from the
     /// scan up, each with its stable ID (its position from the scan, 0), the ID of its
     /// input, and its step: the plan method that built it and its arguments with every
     /// name resolved in full (R6). The scan holds the store's location, its schema and
@@ -3779,7 +3779,7 @@ impl Atlas {
     /// >>> atlas = scan(store).filter(genes)
     /// >>> text = atlas.to_json()
     /// >>> text[:43]
-    /// '{"format":"cytoplex-plan","version":1,"node'
+    /// '{"format":"cytoplex-plan","version":2,"node'
     /// >>> print(from_json(text))
     /// FILTER_GENES gene_column('feature_type') == 'Gene Expression'
     /// SCAN "..." (2 cells x 3 genes)
@@ -4178,20 +4178,20 @@ pub(crate) fn wrong_type(
 /// Examples
 /// --------
 /// >>> text = (
-/// ...     '{"format":"cytoplex-plan","version":1,"nodes":[{"id":0,"input":null,"step":'
-/// ...     '{"method":"scan","source":"pbmc.cpx","schema":{"n_cells":2,"n_genes":1,'
-/// ...     '"tiling":{"cell_block_size":4096,"gene_block_size":1024},'
+/// ...     '{"format":"cytoplex-plan","version":2,"nodes":[{"id":0,"input":null,"step":'
+/// ...     '{"method":"scan","source":"pbmc.cpx","schema":{"n_cells":2,"n_features":1,'
+/// ...     '"tiling":{"cell_block_size":4096,"feature_block_size":1024},'
 /// ...     '"cells":{"columns":[{"name":"cell_id","dtype":"String"}]},'
-/// ...     '"genes":{"columns":[{"name":"gene_id","dtype":"String"}]},'
+/// ...     '"features":{"columns":[{"name":"feature_id","dtype":"String"}]},'
 /// ...     '"layers":[{"name":"counts","dtype":"uint32","nnz":2}],'
 /// ...     '"embeddings":[],"graphs":[]},"gene_ids":["CD3E"],"symbols":null}}]}'
 /// ... )
 /// >>> print(from_json(text))
 /// SCAN "pbmc.cpx" (2 cells x 1 genes)
-/// >>> from_json('{"format":"cytoplex-plan","version":2,"nodes":[]}')
+/// >>> from_json('{"format":"cytoplex-plan","version":1,"nodes":[]}')
 /// Traceback (most recent call last):
 ///     ...
-/// cytoplex.errors.PlanError: CP-E218: the plan JSON has version 2, but this cytoplex reads only version 1...
+/// cytoplex.errors.PlanError: CP-E218: the plan JSON has version 1, but this cytoplex reads only version 2...
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[pyo3(signature = (text, /))]
@@ -4389,7 +4389,7 @@ fn open_source(py: Python<'_>, source: &AtlasSource) -> PyResult<Arc<Plan>> {
     let (schema, gene_ids) = py
         .detach(|| {
             let schema = source.schema()?;
-            let gene_ids = source.ids(cytoplex_store::TableAxis::Genes, schema.n_genes)?;
+            let gene_ids = source.ids(cytoplex_store::TableAxis::Genes, schema.n_features)?;
             let mut gene_ids = GeneIds::new(gene_ids);
             // Symbols for `by='symbol'` (task 3.9): read only when the gene table has a
             // string `symbol` column; otherwise the resolver says why there are none.
@@ -4398,7 +4398,7 @@ fn open_source(py: Python<'_>, source: &AtlasSource) -> PyResult<Arc<Plan>> {
                     && matches!(column.dtype, cytoplex_core::ColumnDtype::Enum { .. })
             });
             if has_symbols {
-                gene_ids = gene_ids.with_symbols(source.symbols(schema.n_genes)?);
+                gene_ids = gene_ids.with_symbols(source.symbols(schema.n_features)?);
             }
             Ok::<_, cytoplex_error::CytoplexError>((schema, gene_ids))
         })

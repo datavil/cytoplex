@@ -52,7 +52,7 @@ def concat(
         source names: the file or directory name without ``.h5ad``, ``.h5``,
         ``.mtx``, ``.mtx.gz``, ``.cpx`` or ``.zarr``.
     join : {"inner", "outer"}, default="inner"
-        Genes are matched by ``gene_id``. ``"inner"`` keeps the genes of every source,
+        Genes are matched by ``feature_id``. ``"inner"`` keeps the genes of every source,
         in the first source's order; ``"outer"`` the genes of any source, sorted by ID
         unless all sources have the same genes in the same order (as pandas). A gene
         a source lacks has no values in its cells (zeros, R9). Layers and cell columns
@@ -116,16 +116,16 @@ def concat(
     >>> for name, genes in [("a", "ENSG01\\tCD3E\\nENSG02\\tCD4\\n"), ("b", "ENSG02\\tCD4\\n")]:
     ...     sample = folder / name
     ...     sample.mkdir()
-    ...     n_genes = genes.count("\\n")
+    ...     n_features = genes.count("\\n")
     ...     _ = (sample / "matrix.mtx").write_text(
     ...         "%%MatrixMarket matrix coordinate integer general\\n"
-    ...         f"{n_genes} 1 1\\n{n_genes} 1 7\\n"
+    ...         f"{n_features} 1 1\\n{n_features} 1 7\\n"
     ...     )
     ...     _ = (sample / "barcodes.tsv").write_text(f"{name}-AAAC-1\\n")
     ...     _ = (sample / "genes.tsv").write_text(genes)
     >>> cp.concat([folder / "a", folder / "b"], folder / "both.cpx", join="outer")
     >>> schema = json.loads((folder / "both.cpx" / "schema.json").read_text())
-    >>> schema["n_cells"], schema["n_genes"]
+    >>> schema["n_cells"], schema["n_features"]
     (2, 2)
     >>> pl.read_parquet(folder / "both.cpx" / "cells.parquet")["sample"].to_list()
     ['a', 'b']

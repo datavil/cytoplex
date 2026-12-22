@@ -31,12 +31,12 @@ _SCAN: dict[str, Any] = {
         "source": "pbmc.cpx",
         "schema": {
             "n_cells": 2,
-            "n_genes": 3,
-            "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+            "n_features": 3,
+            "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
             "cells": {"columns": [{"name": "cell_id", "dtype": "String"}]},
-            "genes": {
+            "features": {
                 "columns": [
-                    {"name": "gene_id", "dtype": "String"},
+                    {"name": "feature_id", "dtype": "String"},
                     {"name": "highly_variable", "dtype": "Boolean"},
                 ]
             },
@@ -53,10 +53,11 @@ _SCAN: dict[str, Any] = {
 def _document() -> dict[str, Any]:
     """Nodes: 0 scan, 1 with_default_layer, 2 filter_genes."""
     scan = from_json(
-        json.dumps({"format": "cytoplex-plan", "version": 1, "nodes": [_SCAN]})
+        json.dumps({"format": "cytoplex-plan", "version": 2, "nodes": [_SCAN]})
     )
     plan = scan.with_default_layer("counts").filter(
-        gene_column("highly_variable") & gene_column("gene_id").str.starts_with("ENSG")
+        gene_column("highly_variable")
+        & gene_column("feature_id").str.starts_with("ENSG")
     )
     document: dict[str, Any] = json.loads(plan.to_json())
     return document
@@ -82,7 +83,7 @@ def test_a_valid_plan_has_no_diagnostics() -> None:
 
 
 def test_diagnostics_are_fresh_dicts_of_four_strings() -> None:
-    text = '{"format": "cytoplex-plan", "version": 1, "nodes": []}'
+    text = '{"format": "cytoplex-plan", "version": 2, "nodes": []}'
     first = validate_plan(text)
     second = validate_plan(text)
     assert first == second
@@ -117,7 +118,7 @@ _SCHEMA = ["nodes", 0, "step", "schema"]
 
 # (name, edit, code, path): the diagnostic each broken plan must return.
 _BROKEN: list[tuple[str, Callable[[dict[str, Any]], None], str, str]] = [
-    ("version 2", _set(["version"], 2), "CP-E218", "/version"),
+    ("version 1", _set(["version"], 1), "CP-E218", "/version"),
     ("version text", _set(["version"], "1"), "CP-E217", "/version"),
     ("format", _set(["format"], "cytoplex"), "CP-E217", "/format"),
     ("unknown key", _set(["comment"], "mine"), "CP-E217", ""),
@@ -126,7 +127,7 @@ _BROKEN: list[tuple[str, Callable[[dict[str, Any]], None], str, str]] = [
     ("missing layer key", _delete(["nodes", 1, "step", "layer"]), "CP-E217", "/nodes/1/step"),
     ("layer type", _set(["nodes", 1, "step", "layer"], 3), "CP-E217", "/nodes/1/step/layer"),
     ("op", _set([*_STEP_2, "predicate", 0, "op"], "col"), "CP-E217", "/nodes/2/step/predicate/0/op"),
-    ("block size", _set([*_SCHEMA, "tiling", "gene_block_size"], 0), "CP-E217", "/nodes/0/step/schema/tiling/gene_block_size"),
+    ("block size", _set([*_SCHEMA, "tiling", "feature_block_size"], 0), "CP-E217", "/nodes/0/step/schema/tiling/feature_block_size"),
     ("id", _set(["nodes", 2, "id"], 7), "CP-E217", "/nodes/2/id"),
     ("input", _set(["nodes", 2, "input"], 0), "CP-E217", "/nodes/2/input"),
     ("gene count", _set(["nodes", 0, "step", "gene_ids"], ["ENSG01"]), "CP-E217", "/nodes/0/step/gene_ids"),
@@ -182,7 +183,7 @@ def test_the_schema_is_published_as_json_text() -> None:
     schema = json.loads(text)
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
     assert schema["properties"]["version"] == {
-        "const": 1,
+        "const": 2,
         "description": "The plan JSON version. Another version is CP-E218.",
     }
     methods = schema["$defs"]["later_node"]["allOf"][1]["properties"]["step"][

@@ -185,7 +185,7 @@ def test_matches_pydeseq2(
         .collect()
     )
     # The genes filterByExpr keeps, in gene order.
-    assert frame["gene_id"].to_list() == reference.index.tolist()
+    assert frame["feature_id"].to_list() == reference.index.tolist()
     _assert_close(
         frame["base_mean"],
         reference["baseMean"],
@@ -250,7 +250,7 @@ def test_genes_follow_filter_by_expr(tmp_path: Path) -> None:
             large_n=large_n,
             min_proportion=min_proportion,
         ).collect()
-        assert frame["gene_id"].to_list() == list(keep), min_count
+        assert frame["feature_id"].to_list() == list(keep), min_count
     every = samples.differential_expression(
         "condition", test="stim", reference="ctrl", filter_by_expression=False
     ).collect()
@@ -431,17 +431,17 @@ def test_low_counts_without_the_filter_match_pydeseq2(tmp_path: Path) -> None:
     from pydeseq2.ds import DeseqStats
 
     rng = np.random.default_rng(6)
-    n_genes = 300
+    n_features = 300
     n_ctrl, n_stim = int(rng.integers(3, 9)), int(rng.integers(3, 9))
     condition = np.array(["ctrl"] * n_ctrl + ["stim"] * n_stim)
-    base = np.exp(rng.normal(0.0, 1.6, n_genes))
+    base = np.exp(rng.normal(0.0, 1.6, n_features))
     depth = np.exp(rng.normal(0.0, 0.4, condition.size))
     mean = base[None] * depth[:, None]
     mean[condition == "stim", :30] *= 3
     counts = rng.negative_binomial(2, 2 / (2 + mean)).astype(np.float32)
     assert (n_ctrl, n_stim) == (5, 6)
     names = [f"s{index}" for index in range(condition.size)]
-    genes = [f"g{index}" for index in range(n_genes)]
+    genes = [f"g{index}" for index in range(n_features)]
     obs = pd.DataFrame({"condition": pd.Categorical(condition)}, index=names)
     anndata.AnnData(counts, obs=obs, var=pd.DataFrame(index=genes)).write_h5ad(
         tmp_path / "bulk.h5ad"
@@ -467,7 +467,7 @@ def test_low_counts_without_the_filter_match_pydeseq2(tmp_path: Path) -> None:
         stats.summary()
     assert dds.uns["disp_function_type"] == "mean"
     assert bool((dds.var["genewise_dispersions"] > 10).any())
-    reference = stats.results_df.loc[frame["gene_id"].to_list()]
+    reference = stats.results_df.loc[frame["feature_id"].to_list()]
     _assert_close(
         frame["log2_fold_change"],
         reference["log2FoldChange"],

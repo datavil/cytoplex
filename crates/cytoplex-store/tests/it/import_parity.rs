@@ -108,7 +108,7 @@ fn check_case(case: &Value, expected_root: &Path, work: &Path) {
     let options = ConvertOptions {
         tiling: Tiling {
             cell_block_size: if synthetic { 64 } else { 512 },
-            gene_block_size: if synthetic { 48 } else { 4096 },
+            feature_block_size: if synthetic { 48 } else { 4096 },
         },
         memory_budget_bytes: if synthetic {
             1 << 10
@@ -133,7 +133,7 @@ fn check_case(case: &Value, expected_root: &Path, work: &Path) {
     let want = read_json(&expected.join("schema.json"));
     for (axis, key, file) in [
         (TableAxis::Cells, "cells", "cells.parquet"),
-        (TableAxis::Genes, "genes", "genes.parquet"),
+        (TableAxis::Genes, "features", "features.parquet"),
     ] {
         let stored = read_table(&target, axis).unwrap();
         let mut want_columns = want[key].as_array().unwrap().clone();
@@ -164,8 +164,8 @@ fn check_case(case: &Value, expected_root: &Path, work: &Path) {
     }
 
     let n_cells = schema["n_cells"].as_u64().unwrap();
-    let n_genes = schema["n_genes"].as_u64().unwrap();
-    let grid = TileGrid::new(n_cells, n_genes, options.tiling).unwrap();
+    let n_features = schema["n_features"].as_u64().unwrap();
+    let grid = TileGrid::new(n_cells, n_features, options.tiling).unwrap();
     let mut stored_layers: Vec<(String, String)> = schema["layers"]
         .as_array()
         .unwrap()

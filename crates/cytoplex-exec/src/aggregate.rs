@@ -22,7 +22,7 @@
 //! tiling, every write atomic (the target appears only when complete).
 //! Does not: run a plan (the caller writes the source store from the aggregate's input
 //! plan first, and rebases the steps above onto the target), hold anything dense
-//! beyond one scratch row of `n_genes` values (the sums stay sparse, R8), or carry the
+//! beyond one scratch row of `n_features` values (the sums stay sparse, R8), or carry the
 //! source's lineage (the target is new data).
 
 use std::collections::HashMap;
@@ -264,7 +264,7 @@ pub fn aggregate_store(
             path: store.clone(),
             detail: error.to_string(),
         })?;
-    let grid = TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling)?;
+    let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
     let reader = LayerReader::open(storage, &store, aggregate.layer(), grid)?;
     let in_flight = match limit {
         None => AGGREGATE_BLOCKS_IN_FLIGHT,
@@ -283,10 +283,10 @@ pub fn aggregate_store(
         .iter()
         .find(|layer| layer.name == aggregate.layer())
         .map_or(LayerDtype::Float32, |layer| layer.dtype);
-    let n_genes = usize::try_from(schema.n_genes).unwrap_or(usize::MAX);
+    let n_features = usize::try_from(schema.n_features).unwrap_or(usize::MAX);
     let control = &options.control;
     let sums = pool.install(|| {
-        let mut sums = GroupSums::new(groups.len(), n_genes);
+        let mut sums = GroupSums::new(groups.len(), n_features);
         let blocks = reader.cell_blocks(&AxisSelection::All, &AxisSelection::All, in_flight)?;
         for block in blocks {
             control.check()?;
@@ -334,7 +334,7 @@ pub fn aggregate_store(
             &mut rows[start..end],
             start,
             value_dtype,
-            schema.n_genes,
+            schema.n_features,
         )?;
         writer.push(&[block])?;
     }
@@ -360,12 +360,12 @@ struct GroupSums {
 }
 
 impl GroupSums {
-    fn new(n_groups: usize, n_genes: usize) -> Self {
+    fn new(n_groups: usize, n_features: usize) -> Self {
         Self {
             rows: vec![Vec::new(); n_groups],
-            scratch: vec![0.0; n_genes],
+            scratch: vec![0.0; n_features],
             touched: Vec::new(),
-            is_touched: vec![false; n_genes],
+            is_touched: vec![false; n_features],
         }
     }
 
@@ -465,7 +465,7 @@ fn rows_block(
     rows: &mut [Vec<(u32, f64)>],
     first: usize,
     dtype: ValueDtype,
-    n_genes: u64,
+    n_features: u64,
 ) -> Result<CellBlock, CytoplexError> {
     let mut indptr = Vec::with_capacity(rows.len() + 1);
     indptr.push(0_u64);
@@ -510,8 +510,8 @@ fn rows_block(
         indptr.push(indices.len() as u64);
     }
     match dtype {
-        ValueDtype::F32 => CellBlock::from_f32(indptr, indices, floats, n_genes),
-        ValueDtype::U32 => CellBlock::from_u32(indptr, indices, integers, n_genes),
+        ValueDtype::F32 => CellBlock::from_f32(indptr, indices, floats, n_features),
+        ValueDtype::U32 => CellBlock::from_u32(indptr, indices, integers, n_features),
     }
 }
 

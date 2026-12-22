@@ -1,7 +1,7 @@
 //! The output schema of a plan node: what the plan holds after that node (task 4.1).
 //!
 //! Does: hold the members and columns a node outputs as an `AtlasSchema`, whose sizes
-//! (`n_cells`, `n_genes`, every `nnz`) are upper bounds, next to the sizes known
+//! (`n_cells`, `n_features`, every `nnz`) are upper bounds, next to the sizes known
 //! exactly; give the small edits nodes make (add or replace a column, layer,
 //! embedding or graph; mark an axis as changed).
 //! Does not: check names (the plan builders do, task 4.2 adds the rest) or know how
@@ -31,13 +31,13 @@ pub enum SparseMember {
 /// What a plan holds after one node: members, columns and sizes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanSchema {
-    /// Members and columns, exact; `n_cells`, `n_genes` and each `nnz` are upper
+    /// Members and columns, exact; `n_cells`, `n_features` and each `nnz` are upper
     /// bounds (exact unless listed below), the sizes to plan memory with.
     atlas: AtlasSchema,
     /// The number of cells, when known without running the plan.
     n_cells: Option<u64>,
     /// The number of genes, when known without running the plan.
-    n_genes: Option<u64>,
+    n_features: Option<u64>,
     /// The sparse members whose `nnz` in `atlas` is only an upper bound.
     bounded_nnz: BTreeSet<SparseMember>,
 }
@@ -47,7 +47,7 @@ impl PlanSchema {
     pub fn of_store(atlas: AtlasSchema) -> Self {
         Self {
             n_cells: Some(atlas.n_cells),
-            n_genes: Some(atlas.n_genes),
+            n_features: Some(atlas.n_features),
             atlas,
             bounded_nnz: BTreeSet::new(),
         }
@@ -64,17 +64,17 @@ impl PlanSchema {
         self.n_cells
     }
 
-    /// The number of genes, or `None` when only the bound `atlas().n_genes` is known
+    /// The number of genes, or `None` when only the bound `atlas().n_features` is known
     /// (after a filter on genes).
-    pub fn n_genes(&self) -> Option<u64> {
-        self.n_genes
+    pub fn n_features(&self) -> Option<u64> {
+        self.n_features
     }
 
     /// The exact length of `axis`, if known.
     pub fn axis_len(&self, axis: Axis) -> Option<u64> {
         match axis {
             Axis::Cells => self.n_cells,
-            Axis::Genes => self.n_genes,
+            Axis::Genes => self.n_features,
         }
     }
 
@@ -82,7 +82,7 @@ impl PlanSchema {
     pub fn axis_len_bound(&self, axis: Axis) -> u64 {
         match axis {
             Axis::Cells => self.atlas.n_cells,
-            Axis::Genes => self.atlas.n_genes,
+            Axis::Genes => self.atlas.n_features,
         }
     }
 
@@ -146,8 +146,8 @@ impl PlanSchema {
                 self.atlas.n_cells = bound;
             }
             Axis::Genes => {
-                self.n_genes = exact;
-                self.atlas.n_genes = bound;
+                self.n_features = exact;
+                self.atlas.n_features = bound;
             }
         }
         for layer in &self.atlas.layers {

@@ -38,7 +38,7 @@ fn main() {
 }
 
 /// `lookup STORE LAYER N_GENES THREADS`: every cell's values of `N_GENES` genes spread
-/// over the table (gene 517, then every `n_genes / N_GENES`), read through the tile
+/// over the table (gene 517, then every `n_features / N_GENES`), read through the tile
 /// reader with the gene selection pushed into the read; prints the seconds of the
 /// open plus the read, and the entries read.
 fn lookup_command(arguments: &[String]) {
@@ -52,14 +52,14 @@ fn lookup_command(arguments: &[String]) {
     let count = number(count);
     let start = Instant::now();
     let schema = cytoplex_store::open_atlas_schema(Path::new(store)).expect("schema");
-    let grid =
-        cytoplex_store::TileGrid::new(schema.n_cells, schema.n_genes, schema.tiling).expect("grid");
+    let grid = cytoplex_store::TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)
+        .expect("grid");
     let storage = Arc::new(FilesystemStore::new(store).expect("store"));
     let reader = cytoplex_store::LayerReader::open(storage, store, layer, grid).expect("open");
-    let step = (schema.n_genes / count).max(1);
+    let step = (schema.n_features / count).max(1);
     let genes: Vec<u64> = (0..count)
         .map(|i| 517 + i * step)
-        .filter(|g| *g < schema.n_genes)
+        .filter(|g| *g < schema.n_features)
         .collect();
     let in_flight = std::num::NonZeroUsize::new(usize::try_from(number(threads)).expect("threads"))
         .expect("threads");
@@ -97,7 +97,7 @@ fn convert_command(arguments: &[String]) {
         overwrite: true,
         tiling: Tiling {
             cell_block_size: number(c),
-            gene_block_size: number(g),
+            feature_block_size: number(g),
         },
         layer_options: LayerWriteOptions {
             nnz_chunk_size: number(k),

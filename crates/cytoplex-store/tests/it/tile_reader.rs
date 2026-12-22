@@ -94,20 +94,20 @@ fn write_store<T: LayerValue>(
     std::fs::write(dir.join("zarr.json"), root_json(FORMAT_VERSION)).unwrap();
 }
 
-/// A dense `n_cells x n_genes` matrix with value `1 + i * n_genes + j` (no zeros), so
+/// A dense `n_cells x n_features` matrix with value `1 + i * n_features + j` (no zeros), so
 /// every tile is non-empty.
-fn dense(n_cells: u64, n_genes: u64) -> CsrMatrix<f32> {
+fn dense(n_cells: u64, n_features: u64) -> CsrMatrix<f32> {
     let mut matrix = CsrMatrix {
         n_cells,
-        n_genes,
+        n_features,
         indptr: vec![0],
         indices: Vec::new(),
         data: Vec::new(),
     };
     for cell in 0..n_cells {
-        for gene in 0..n_genes {
+        for gene in 0..n_features {
             matrix.indices.push(gene as u32);
-            matrix.data.push((1 + cell * n_genes + gene) as f32);
+            matrix.data.push((1 + cell * n_features + gene) as f32);
         }
         matrix.indptr.push(matrix.indices.len() as u64);
     }
@@ -138,10 +138,10 @@ impl BlockBuffers for DirtyBuffers {
 fn open<S: ?Sized + ReadableStorageTraits + 'static>(
     storage: Arc<S>,
     n_cells: u64,
-    n_genes: u64,
+    n_features: u64,
     tiling: Tiling,
 ) -> LayerReader<S> {
-    let grid = TileGrid::new(n_cells, n_genes, tiling).unwrap();
+    let grid = TileGrid::new(n_cells, n_features, tiling).unwrap();
     LayerReader::open(storage, "test.cpx", LAYER, grid).unwrap()
 }
 
@@ -183,7 +183,7 @@ fn reference<T: Copy>(
 }
 
 /// Join a stream into one (cells, indptr, indices, data), checking each block's shape.
-fn join(blocks: &[SelectedBlock], n_genes: u64) -> (Vec<u64>, Vec<u64>, Vec<u32>, Vec<f32>) {
+fn join(blocks: &[SelectedBlock], n_features: u64) -> (Vec<u64>, Vec<u64>, Vec<u32>, Vec<f32>) {
     let mut cells = Vec::new();
     let mut indptr = vec![0];
     let mut indices = Vec::new();
@@ -198,7 +198,7 @@ fn join(blocks: &[SelectedBlock], n_genes: u64) -> (Vec<u64>, Vec<u64>, Vec<u32>
         // Blocks split from one cell block (task 5.5) share its number.
         assert!(last_block <= Some(*cell_block), "blocks out of cell order");
         last_block = Some(*cell_block);
-        assert_eq!(block.n_genes(), n_genes);
+        assert_eq!(block.n_features(), n_features);
         assert_eq!(block.n_rows(), block_cells.len());
         assert!(!block_cells.is_empty(), "a block without selected cells");
         assert_eq!(block.indptr()[0], 0);
@@ -263,7 +263,7 @@ type Parts = BTreeMap<String, BTreeMap<(String, ShardPart), usize>>;
 fn classify(
     dir: &Path,
     reads: &[(String, ByteRange)],
-    n_gene_blocks: usize,
+    n_feature_blocks: usize,
     inner_per_shard: usize,
 ) -> Parts {
     let mut parts = Parts::new();
@@ -275,7 +275,7 @@ fn classify(
             .split_once("/c/")
             .unwrap_or_else(|| panic!("not a chunk read: {key}"));
         let n_inner = match array {
-            "indptr" => n_gene_blocks,
+            "indptr" => n_feature_blocks,
             "indices" | "data" => inner_per_shard,
             other => panic!("array {other} read while streaming"),
         };
@@ -311,7 +311,7 @@ const N_CELLS: u64 = 10;
 const N_GENES: u64 = 10;
 const TILING: Tiling = Tiling {
     cell_block_size: 4,
-    gene_block_size: 3,
+    feature_block_size: 3,
 };
 const OPTIONS: LayerWriteOptions = LayerWriteOptions {
     nnz_chunk_size: 2,
@@ -320,13 +320,13 @@ const OPTIONS: LayerWriteOptions = LayerWriteOptions {
 };
 
 /// Entry range `[start, end)` of tile `(b, g)` of the dense matrix.
-fn dense_tile_range(block: u64, gene_block: u64) -> (u64, u64) {
+fn dense_tile_range(block: u64, feature_block: u64) -> (u64, u64) {
     let grid = TileGrid::new(N_CELLS, N_GENES, TILING).unwrap();
     let mut start = 0;
     for b in 0..grid.n_cell_blocks() {
-        for g in 0..grid.n_gene_blocks() {
+        for g in 0..grid.n_feature_blocks() {
             let nnz = grid.rows(b) * grid.width(g);
-            if (b, g) == (block, gene_block) {
+            if (b, g) == (block, feature_block) {
                 return (start, start + nnz);
             }
             start += nnz;
@@ -351,29 +351,29 @@ fn counted_store(backend: Backend) -> (tempfile::TempDir, Arc<Counted>, LayerRea
     (dir, storage, reader)
 }
 
-/// Check that streaming read exactly the tiles `cell_blocks x gene_blocks` of the
+/// Check that streaming read exactly the tiles `cell_blocks x feature_blocks` of the
 /// dense store: each inner chunk of their `indptr` once, with one shard index lookup
 /// per run of adjacent gene blocks read together (task 12.10; none when a run is the
 /// whole shard, read in one piece), and for `indices` and `data` exactly the inner
 /// chunks overlapping those tiles' entries, with shard index lookups only on shards
 /// read for entries.
-fn assert_read_tiles(parts: &Parts, cell_blocks: &[u64], gene_blocks: &[u64]) {
-    let n_gene_blocks = TileGrid::new(N_CELLS, N_GENES, TILING)
+fn assert_read_tiles(parts: &Parts, cell_blocks: &[u64], feature_blocks: &[u64]) {
+    let n_feature_blocks = TileGrid::new(N_CELLS, N_GENES, TILING)
         .unwrap()
-        .n_gene_blocks();
+        .n_feature_blocks();
     let mut indptr = BTreeMap::new();
     let mut ranges = Vec::new();
     for &b in cell_blocks {
         let shard = format!("{b}/0/0");
-        let runs = gene_blocks
+        let runs = feature_blocks
             .iter()
             .enumerate()
-            .filter(|&(at, &g)| at == 0 || gene_blocks[at - 1] + 1 != g)
+            .filter(|&(at, &g)| at == 0 || feature_blocks[at - 1] + 1 != g)
             .count();
-        if !gene_blocks.is_empty() && gene_blocks.len() as u64 != n_gene_blocks {
+        if !feature_blocks.is_empty() && feature_blocks.len() as u64 != n_feature_blocks {
             *indptr.entry((shard.clone(), ShardPart::Index)).or_default() += runs;
         }
-        for &g in gene_blocks {
+        for &g in feature_blocks {
             *indptr
                 .entry((shard.clone(), ShardPart::Inner(g as usize)))
                 .or_default() += 1;
@@ -505,7 +505,7 @@ fn empty_selections_read_no_tiles() {
         assert_eq!(blocks[0].cells, vec![2, 3]);
         assert_eq!(blocks[1].cells, vec![4, 5]);
         assert_eq!(blocks[0].block.indptr(), &[0, 0, 0]);
-        assert_eq!(blocks[0].block.n_genes(), 0);
+        assert_eq!(blocks[0].block.n_features(), 0);
         assert!(blocks[1].block.data().is_empty());
         assert!(storage.take().is_empty(), "an empty selection read storage");
     }
@@ -517,7 +517,7 @@ fn stream_is_identical_on_any_thread_count() {
     let matrix = random_matrix(37, 23, 0.3, 7);
     let tiling = Tiling {
         cell_block_size: 5,
-        gene_block_size: 4,
+        feature_block_size: 4,
     };
     write_store(dir.path(), &matrix, tiling, &OPTIONS);
     for backend in backends() {
@@ -545,20 +545,20 @@ fn stream_is_identical_on_any_thread_count() {
 
 #[test]
 fn zero_cell_and_zero_gene_stores() {
-    for (n_cells, n_genes) in [(0, 5), (6, 0), (0, 0)] {
+    for (n_cells, n_features) in [(0, 5), (6, 0), (0, 0)] {
         let dir = tempfile::tempdir().unwrap();
-        write_store(dir.path(), &dense(n_cells, n_genes), TILING, &OPTIONS);
+        write_store(dir.path(), &dense(n_cells, n_features), TILING, &OPTIONS);
         for backend in backends() {
-            let reader = open(storage(backend, dir.path()), n_cells, n_genes, TILING);
+            let reader = open(storage(backend, dir.path()), n_cells, n_features, TILING);
             let blocks = collect(&reader, &AxisSelection::All, &AxisSelection::All, 2);
             assert_eq!(
                 blocks.len() as u64,
                 n_cells.div_ceil(4),
-                "{backend:?}: {n_cells} x {n_genes}"
+                "{backend:?}: {n_cells} x {n_features}"
             );
             for block in &blocks {
                 assert_eq!(block.block.nnz(), 0);
-                assert_eq!(block.block.n_genes(), 0);
+                assert_eq!(block.block.n_features(), 0);
             }
         }
     }
@@ -569,7 +569,7 @@ fn uint32_layers_stream_uint32_values() {
     let dir = tempfile::tempdir().unwrap();
     let matrix = CsrMatrix::<u32> {
         n_cells: 3,
-        n_genes: 4,
+        n_features: 4,
         indptr: vec![0, 2, 2, 3],
         indices: vec![0, 3, 2],
         data: vec![5, 6, 7],
@@ -601,7 +601,7 @@ fn bad_selections_fail_before_reading() {
             (
                 AxisSelection::All,
                 AxisSelection::Indices(vec![2, 10]),
-                "invalid genes selection: position 1 is 10, not below the axis length 10",
+                "invalid features selection: position 1 is 10, not below the axis length 10",
             ),
             (
                 AxisSelection::All,
@@ -802,7 +802,7 @@ fn a_missing_data_shard_is_refused() {
 }
 
 /// A random matrix of the given density, from its own seeded generator (memory/test_seed_isolation.md).
-fn random_matrix(n_cells: u64, n_genes: u64, density: f64, seed: u64) -> CsrMatrix<f32> {
+fn random_matrix(n_cells: u64, n_features: u64, density: f64, seed: u64) -> CsrMatrix<f32> {
     let mut state = seed
         .wrapping_mul(6364136223846793005)
         .wrapping_add(1442695040888963407);
@@ -814,13 +814,13 @@ fn random_matrix(n_cells: u64, n_genes: u64, density: f64, seed: u64) -> CsrMatr
     };
     let mut matrix = CsrMatrix {
         n_cells,
-        n_genes,
+        n_features,
         indptr: vec![0],
         indices: Vec::new(),
         data: Vec::new(),
     };
     for _ in 0..n_cells {
-        for gene in 0..n_genes {
+        for gene in 0..n_features {
             if next() < density {
                 matrix.indices.push(gene as u32);
                 matrix.data.push((next() * 100.0) as f32 + 1.0);
@@ -844,9 +844,9 @@ proptest! {
     #[test]
     fn selections_match_the_whole_layer(
         n_cells in 0_u64..30,
-        n_genes in 0_u64..20,
+        n_features in 0_u64..20,
         cell_block_size in 1_u64..8,
-        gene_block_size in 1_u64..7,
+        feature_block_size in 1_u64..7,
         density in 0.0_f64..0.8,
         seed in any::<u64>(),
         cell_mask in proptest::collection::vec(any::<bool>(), 1..9),
@@ -857,12 +857,12 @@ proptest! {
         part_rows in 1_u64..9,
     ) {
         let dir = tempfile::tempdir().unwrap();
-        let tiling = Tiling { cell_block_size, gene_block_size };
-        let matrix = random_matrix(n_cells, n_genes, density, seed);
+        let tiling = Tiling { cell_block_size, feature_block_size };
+        let matrix = random_matrix(n_cells, n_features, density, seed);
         write_store(dir.path(), &matrix, tiling, &OPTIONS);
-        let whole: CsrMatrix<f32> = read_layer(dir.path(), LAYER, n_cells, n_genes, tiling).unwrap();
+        let whole: CsrMatrix<f32> = read_layer(dir.path(), LAYER, n_cells, n_features, tiling).unwrap();
         let cells = subset(n_cells, &cell_mask);
-        let genes = subset(n_genes, &gene_mask);
+        let genes = subset(n_features, &gene_mask);
         let (cell_selection, cell_list) = if as_range {
             let end = n_cells.min(cell_mask.len() as u64 * 3);
             let start = end / 3;
@@ -872,7 +872,7 @@ proptest! {
         };
         let expected = reference(&whole, &cell_list, &genes);
         for backend in backends() {
-            let reader = open(storage(backend, dir.path()), n_cells, n_genes, tiling);
+            let reader = open(storage(backend, dir.path()), n_cells, n_features, tiling);
             let gene_selection = AxisSelection::Indices(genes.clone());
             let blocks = collect(&reader, &cell_selection, &gene_selection, in_flight);
             prop_assert_eq!(join(&blocks, genes.len() as u64), expected.clone(), "{:?}", backend);
@@ -962,7 +962,7 @@ fn first_corrupt_tile_is_reported_on_any_thread_count() {
     let dir = tempfile::tempdir().unwrap();
     let tiling = Tiling {
         cell_block_size: 1,
-        gene_block_size: 1,
+        feature_block_size: 1,
     };
     write_store(dir.path(), &dense(1, 64), tiling, &OPTIONS);
     // Tiles 5 and 40 claim 2 entries, tiles 6 and 41 none: still monotonic, ends at nnz.

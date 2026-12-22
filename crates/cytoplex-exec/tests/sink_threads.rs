@@ -51,7 +51,7 @@ fn write_store(target: &Path) {
     let cell_ids: Vec<String> = (0..N_CELLS).map(|cell| format!("c{cell}")).collect();
     let genes = DataFrame::new(
         N_GENES,
-        vec![Series::new("gene_id".into(), gene_ids).into_column()],
+        vec![Series::new("feature_id".into(), gene_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -66,7 +66,7 @@ fn write_store(target: &Path) {
     }];
     let tiling = Tiling {
         cell_block_size: 1024,
-        gene_block_size: 128,
+        feature_block_size: 128,
     };
     let mut writer = StoreWriter::create(target, &genes, &specs, tiling, false).unwrap();
     let mut indptr = vec![0_u64];
@@ -89,7 +89,7 @@ fn write_store(target: &Path) {
 /// its PCA (`X_pca`, 4 components).
 fn plan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     let scan = Plan::scan(store.display().to_string(), schema, gene_ids);
     let gene = |id: &str| CellExpr::expression(Some("counts".to_owned()), id);
     let total = Expr::binary(gene("G0"), BinaryOp::Add, gene("G5")).unwrap();

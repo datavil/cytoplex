@@ -94,11 +94,11 @@ class Atlas:
     >>> print(atlas)
     SCAN "..." (2 cells x 3 genes)
     >>> atlas
-    Atlas  2 cells × 3 genes
+    Atlas  2 cells × 3 features
     ├─ cells
     │  └─ cell_id       String
-    ├─ genes
-    │  ├─ gene_id       String
+    ├─ features
+    │  ├─ feature_id    String
     │  ├─ symbol        Enum
     │  └─ feature_type  Enum
     ├─ layers
@@ -179,7 +179,7 @@ class Atlas:
     @property
     def shape(self) -> tuple[builtins.int, builtins.int]:
         r"""
-        The number of cells and genes, ``(n_cells, n_genes)``, as the plan knows them
+        The number of cells and genes, ``(n_cells, n_features)``, as the plan knows them
         without reading data.
 
         Returns
@@ -227,7 +227,7 @@ class Atlas:
         Examples
         --------
         >>> scan(store).genes.names()
-        ['gene_id', 'symbol', 'feature_type']
+        ['feature_id', 'symbol', 'feature_type']
         """
     def with_default_layer(self, layer: builtins.str) -> Atlas:
         r"""
@@ -267,7 +267,7 @@ class Atlas:
         its dtype from the schema, and the operations on it are checked again. The
         result names everything in full, so it keeps its meaning whatever is added to
         the store or the plan later. Full names are ``meta:<column>``,
-        ``<layer>:<gene_id>`` and ``<embedding>:<component>``; a name that matches more
+        ``<layer>:<feature_id>`` and ``<embedding>:<component>``; a name that matches more
         than one feature is an error, never a guess.
 
         Parameters
@@ -320,7 +320,7 @@ class Atlas:
         resolved against this plan now (R6): its names are checked and stored in full.
         Which cells or genes it keeps is known only when the plan runs. After a gene
         filter, a derived cell column that the store computed over all genes (one whose
-        ``schema.json`` entry records ``lineage``, such as a stored ``n_genes``) is stale:
+        ``schema.json`` entry records ``lineage``, such as a stored ``n_features``) is stale:
         reading it raises ``CP-E301``; read ``cell_column(name).recompute()`` instead.
 
         Parameters
@@ -365,7 +365,7 @@ class Atlas:
         Parameters
         ----------
         gene_ids : list of str
-            Gene IDs (the store's ``gene_id`` column, not symbols), each once.
+            Gene IDs (the store's ``feature_id`` column, not symbols), each once.
 
         Returns
         -------
@@ -519,7 +519,7 @@ class Atlas:
         PlanError
             ``CP-E215``: ``frame`` has no column ``on``, or that column is not text, holds a
             null or repeats an ID; ``frame`` has no other column, one whose name is reserved
-            (``cell_id``, ``gene_id``), empty or has a ``:``, or one of a dtype a store does
+            (``cell_id``, ``feature_id``), empty or has a ``:``, or one of a dtype a store does
             not hold (dates, lists, ...).
             ``CP-E215``: no ID of ``frame`` is a cell of the scanned store, usually because
             the IDs are written differently. Checked when the plan runs, against every cell
@@ -571,7 +571,7 @@ class Atlas:
         PlanError
             ``CP-E215``: ``frame`` has no column ``on``, or that column is not text, holds a
             null or repeats an ID; ``frame`` has no other column, one whose name is reserved
-            (``gene_id``, ``cell_id``, ``symbol``), empty or has a ``:``, or one of a dtype a store does
+            (``feature_id``, ``cell_id``, ``symbol``), empty or has a ``:``, or one of a dtype a store does
             not hold (dates, lists, ...).
             ``CP-E215``: no ID of ``frame`` is a gene of the scanned store, usually because
             the IDs are written differently. Checked when the plan is built.
@@ -1631,7 +1631,7 @@ class Atlas:
         layer: builtins.str | None = None,
         groups: collections.abc.Sequence[builtins.str] | None = None,
         reference: builtins.str | None = None,
-        n_genes: builtins.int | None = None,
+        n_features: builtins.int | None = None,
         rankby_abs: builtins.bool = False,
         tie_correct: builtins.bool = False,
         correction: typing.Literal[
@@ -1665,7 +1665,7 @@ class Atlas:
             still every other cell.
         reference : str or None, default=None
             The group every other is compared with; ``None`` compares with the rest.
-        n_genes : int or None, default=None
+        n_features : int or None, default=None
             Keep the first this many genes of each group; ``None`` keeps every gene.
         rankby_abs : bool, default=False
             Order genes by the absolute statistic.
@@ -1681,7 +1681,7 @@ class Atlas:
         Returns
         -------
         polars.LazyFrame
-            Columns ``group``, ``gene_id`` (``String``), ``statistic``,
+            Columns ``group``, ``feature_id`` (``String``), ``statistic``,
             ``log_fold_change``, ``p_value``, ``adjusted_p_value`` (``Float64``).
             Collecting it runs the plan and returns a new frame the caller owns
             (R2), handed to Polars without a copy (the Arrow C stream interface).
@@ -1689,7 +1689,7 @@ class Atlas:
         Raises
         ------
         PlanError
-            ``CP-E215``: an unknown ``method`` or ``correction``, ``n_genes`` below 1,
+            ``CP-E215``: an unknown ``method`` or ``correction``, ``n_features`` below 1,
             ``threads`` below 1; when collected, an empty or repeated ``groups``, no
             labelled cell, or a tested group of one cell.
         ResolutionError
@@ -1705,7 +1705,7 @@ class Atlas:
         --------
         >>> frame = scan(store).rank_genes_groups("cell_id", layer="counts")
         >>> frame.collect_schema().names()
-        ['group', 'gene_id', 'statistic', 'log_fold_change', 'p_value', 'adjusted_p_value']
+        ['group', 'feature_id', 'statistic', 'log_fold_change', 'p_value', 'adjusted_p_value']
         """
     def differential_expression(
         self,
@@ -1784,7 +1784,7 @@ class Atlas:
         Returns
         -------
         polars.LazyFrame
-            One row per gene tested, in gene order: ``gene_id`` (``String``),
+            One row per gene tested, in gene order: ``feature_id`` (``String``),
             ``base_mean``, ``log2_fold_change``, ``log2_fold_change_se``,
             ``statistic``, ``p_value``, ``adjusted_p_value`` (``Float64``; null where
             PyDESeq2 gives ``NaN``: a gene with no count, a Cook's outlier's p-value, a
@@ -1812,7 +1812,7 @@ class Atlas:
         >>> samples = scan(store).aggregate("cell_id", layer="counts")
         >>> frame = samples.differential_expression("cell_id", test="c2", reference="c1")
         >>> frame.collect_schema().names()
-        ['gene_id', 'base_mean', 'log2_fold_change', 'log2_fold_change_se', 'statistic', 'p_value', 'adjusted_p_value']
+        ['feature_id', 'base_mean', 'log2_fold_change', 'log2_fold_change_se', 'statistic', 'p_value', 'adjusted_p_value']
         """
     def on(
         self, *, device: typing.Literal["cpu", "auto", "cuda", "wgpu", "metal"]
@@ -2163,7 +2163,7 @@ class Atlas:
             ``read_10x_h5`` does. Repeated values are made unique as
             ``AnnData.var_names_make_unique`` does (a numbered suffix such as ``-1``
             on later occurrences, skipping one a gene already has) and a gene with no value keeps its gene ID; the gene IDs move
-            to the ``var`` column ``gene_id``. ``None`` keeps the gene IDs.
+            to the ``var`` column ``feature_id``. ``None`` keeps the gene IDs.
         memory_limit : str or int or None, default=None
             The most memory this call may add to the process, such as ``"4GB"``,
             ``"512MiB"`` or a number of bytes: the process's peak resident memory while the
@@ -2214,7 +2214,7 @@ class Atlas:
         >>> adata = atlas.to_anndata(var_names="symbol")
         >>> adata.shape
         (2, 3)
-        >>> list(adata.var_names), list(adata.var["gene_id"])
+        >>> list(adata.var_names), list(adata.var["feature_id"])
         (['CD3E', 'CD4', 'MS4A1'], ['ENSG01', 'ENSG02', 'ENSG03'])
         >>> pca = atlas.pca(into="pca", n_components=1, seed=0)
         >>> list(pca.to_anndata().obsm)
@@ -2592,7 +2592,7 @@ class Atlas:
         The feature names this plan resolves, as a Polars ``DataFrame``; reads no data.
 
         One row per cell column (``meta:<column>``), per gene of each layer
-        (``<layer>:<gene_id>``, with the gene's symbol) and per component of each cell
+        (``<layer>:<feature_id>``, with the gene's symbol) and per component of each cell
         embedding (``<embedding>:<component>``): the full names ``feature``, ``pull`` and
         ``select`` take (docs/feature_names.md). Genes removed by ``select_genes`` are
         left out; after a filter on data (``filter`` with a ``GeneExpr``) the genes are
@@ -2627,9 +2627,9 @@ class Atlas:
         Returns
         -------
         AtlasSchema
-            A new dict the caller owns: ``n_cells`` and ``n_genes`` (``None`` when only
+            A new dict the caller owns: ``n_cells`` and ``n_features`` (``None`` when only
             running the plan can tell, after a filter on that axis), ``tiling``
-            (``cell_block_size``, ``gene_block_size``), ``default_layer`` (as the
+            (``cell_block_size``, ``feature_block_size``), ``default_layer`` (as the
             property; not in ``schema.json``), ``cells`` and ``genes`` (as
             ``Table.schema()``), and the lists ``layers``, ``embeddings``, ``graphs``
             and ``modalities`` (as the handles' ``schema()``), stored members first,
@@ -2643,12 +2643,12 @@ class Atlas:
         Examples
         --------
         >>> schema = scan(store).schema()
-        >>> schema["n_cells"], schema["n_genes"]
+        >>> schema["n_cells"], schema["n_features"]
         (2, 3)
         >>> schema["layers"]
         [{'name': 'counts', 'dtype': 'uint32', 'nnz': 3}]
-        >>> [column["name"] for column in schema["genes"]["columns"]]
-        ['gene_id', 'symbol', 'feature_type']
+        >>> [column["name"] for column in schema["features"]["columns"]]
+        ['feature_id', 'symbol', 'feature_type']
         >>> kept = scan(store).filter(cell_column("cell_id") != "AAAC-1")
         >>> kept.schema()["n_cells"] is None
         True
@@ -2778,7 +2778,7 @@ class Atlas:
         Returns
         -------
         polars.Series
-            A new ``String`` series named ``gene_id`` the caller owns (R2): the gene order
+            A new ``String`` series named ``feature_id`` the caller owns (R2): the gene order
             of every gene result (``genes.to_polars()``, a layer's columns).
 
         Raises
@@ -2961,7 +2961,7 @@ class Atlas:
         r"""
         Write the plan as JSON text, to store it or send it elsewhere.
 
-        The text is versioned (``"version": 1``) and lists the plan's nodes from the
+        The text is versioned (``"version": 2``) and lists the plan's nodes from the
         scan up, each with its stable ID (its position from the scan, 0), the ID of its
         input, and its step: the plan method that built it and its arguments with every
         name resolved in full (R6). The scan holds the store's location, its schema and
@@ -2981,7 +2981,7 @@ class Atlas:
         >>> atlas = scan(store).filter(genes)
         >>> text = atlas.to_json()
         >>> text[:43]
-        '{"format":"cytoplex-plan","version":1,"node'
+        '{"format":"cytoplex-plan","version":2,"node'
         >>> print(from_json(text))
         FILTER_GENES gene_column('feature_type') == 'Gene Expression'
         SCAN "..." (2 cells x 3 genes)
@@ -4062,7 +4062,7 @@ class Table:
         Examples
         --------
         >>> scan(store).genes.columns
-        ['gene_id', 'symbol', 'feature_type']
+        ['feature_id', 'symbol', 'feature_type']
         """
     def names(self) -> builtins.list[builtins.str]:
         r"""
@@ -4076,7 +4076,7 @@ class Table:
         Examples
         --------
         >>> scan(store).genes.names()
-        ['gene_id', 'symbol', 'feature_type']
+        ['feature_id', 'symbol', 'feature_type']
         """
     def schema(self) -> TableSchema:
         r"""
@@ -4165,7 +4165,7 @@ class Table:
 
         Examples
         --------
-        >>> scan(store).genes.to_polars()["gene_id"].to_list()
+        >>> scan(store).genes.to_polars()["feature_id"].to_list()
         ['ENSG01', 'ENSG02', 'ENSG03']
         """
     def lazy(
@@ -4246,8 +4246,8 @@ def cell_col(name: builtins.str, /) -> CellExpr[Unknown]:
 
     Examples
     --------
-    >>> cell_col("n_genes") > 200
-    cell_column('n_genes') > 200
+    >>> cell_col("n_features") > 200
+    cell_column('n_features') > 200
     """
 
 def cell_column(name: builtins.str, /) -> CellExpr[Unknown]:
@@ -4267,8 +4267,8 @@ def cell_column(name: builtins.str, /) -> CellExpr[Unknown]:
 
     Examples
     --------
-    >>> cell_column("n_genes") > 200
-    cell_column('n_genes') > 200
+    >>> cell_column("n_features") > 200
+    cell_column('n_features') > 200
     """
 
 def cell_embedding(name: builtins.str, component: builtins.int, /) -> CellExpr[Numeric]:
@@ -4559,20 +4559,20 @@ def from_json(text: builtins.str, /) -> Atlas:
     Examples
     --------
     >>> text = (
-    ...     '{"format":"cytoplex-plan","version":1,"nodes":[{"id":0,"input":null,"step":'
-    ...     '{"method":"scan","source":"pbmc.cpx","schema":{"n_cells":2,"n_genes":1,'
-    ...     '"tiling":{"cell_block_size":4096,"gene_block_size":1024},'
+    ...     '{"format":"cytoplex-plan","version":2,"nodes":[{"id":0,"input":null,"step":'
+    ...     '{"method":"scan","source":"pbmc.cpx","schema":{"n_cells":2,"n_features":1,'
+    ...     '"tiling":{"cell_block_size":4096,"feature_block_size":1024},'
     ...     '"cells":{"columns":[{"name":"cell_id","dtype":"String"}]},'
-    ...     '"genes":{"columns":[{"name":"gene_id","dtype":"String"}]},'
+    ...     '"features":{"columns":[{"name":"feature_id","dtype":"String"}]},'
     ...     '"layers":[{"name":"counts","dtype":"uint32","nnz":2}],'
     ...     '"embeddings":[],"graphs":[]},"gene_ids":["CD3E"],"symbols":null}}]}'
     ... )
     >>> print(from_json(text))
     SCAN "pbmc.cpx" (2 cells x 1 genes)
-    >>> from_json('{"format":"cytoplex-plan","version":2,"nodes":[]}')
+    >>> from_json('{"format":"cytoplex-plan","version":1,"nodes":[]}')
     Traceback (most recent call last):
         ...
-    cytoplex.errors.PlanError: CP-E218: the plan JSON has version 2, but this cytoplex reads only version 1...
+    cytoplex.errors.PlanError: CP-E218: the plan JSON has version 1, but this cytoplex reads only version 2...
     """
 
 def gene_col(name: builtins.str, /) -> GeneExpr[Unknown]:
@@ -4648,7 +4648,7 @@ def gene_embedding(name: builtins.str, component: builtins.int, /) -> GeneExpr[N
     """
 
 def gene_expression(
-    gene_id: builtins.str,
+    feature_id: builtins.str,
     /,
     *,
     layer: builtins.str | None = None,
@@ -4659,14 +4659,14 @@ def gene_expression(
 
     Parameters
     ----------
-    gene_id : str
+    feature_id : str
         The gene ID, or its symbol with ``by='symbol'``. It is checked against the
         schema when the plan is built (task 3.5).
     layer : str or None, default=None
         The layer to read. ``None`` reads the plan's default layer
         (``Atlas.with_default_layer``).
     by : {'id', 'symbol'}, default='id'
-        How ``gene_id`` names the gene. ``'id'``: it is the gene ID (the ``gene_id``
+        How ``feature_id`` names the gene. ``'id'``: it is the gene ID (the ``feature_id``
         column). ``'symbol'``: it is a gene symbol (the ``symbol`` column of the gene
         table), resolved once to the ID of the one gene that carries it when the plan
         is built (R6). A symbol several genes carry raises ``ResolutionError``
@@ -5210,10 +5210,10 @@ def validate_plan(text: builtins.str, /) -> list[PlanDiagnostic]:
 
     Examples
     --------
-    >>> diagnostics = validate_plan('{"format": "cytoplex-plan", "version": 1, "nodes": []}')
+    >>> diagnostics = validate_plan('{"format": "cytoplex-plan", "version": 2, "nodes": []}')
     >>> [(diagnostic["code"], diagnostic["path"]) for diagnostic in diagnostics]
     [('CP-E217', '/nodes')]
-    >>> validate_plan('{"format": "cytoplex-plan", "version": 2, "nodes": []}')[0]["code"]
+    >>> validate_plan('{"format": "cytoplex-plan", "version": 1, "nodes": []}')[0]["code"]
     'CP-E218'
     >>> validate_plan("not json")[0]["message"]
     'the plan JSON is invalid at line 1 column 2: expected ident'
@@ -5251,7 +5251,7 @@ class ColumnSchema(TypedDict):
     lineage: NotRequired[ColumnLineage]
 
 class TableSchema(TypedDict):
-    """The ``cells`` or ``genes`` entry of ``schema.json``."""
+    """The ``cells`` or ``features`` entry of ``schema.json``."""
 
     columns: list[ColumnSchema]
 
@@ -5266,7 +5266,7 @@ class EmbeddingSchema(TypedDict):
     """One ``embeddings`` entry of ``schema.json``."""
 
     name: str
-    axis: Literal["cells", "genes"]
+    axis: Literal["cells", "features"]
     width: int
     dtype: Literal["float32", "float64"]
 
@@ -5274,7 +5274,7 @@ class GraphSchema(TypedDict):
     """One ``graphs`` entry of ``schema.json``."""
 
     name: str
-    axis: Literal["cells", "genes"]
+    axis: Literal["cells", "features"]
     dtype: Literal["float32", "float64"]
     nnz: int
 
@@ -5290,18 +5290,18 @@ class TilingSchema(TypedDict):
     """The ``tiling`` entry of ``schema.json``: the tile sizes of every layer."""
 
     cell_block_size: int
-    gene_block_size: int
+    feature_block_size: int
 
 class AtlasSchema(TypedDict):
     """What ``Atlas.schema()`` returns: a plan's output schema, shaped like
     ``schema.json``; a size is ``None`` if not known without running the plan."""
 
     n_cells: int | None
-    n_genes: int | None
+    n_features: int | None
     tiling: TilingSchema
     default_layer: str | None
     cells: TableSchema
-    genes: TableSchema
+    features: TableSchema
     layers: list[LayerSchema]
     embeddings: list[EmbeddingSchema]
     graphs: list[GraphSchema]
@@ -5415,8 +5415,8 @@ class CellExpr(Generic[_D_co]):
 
     Examples
     --------
-    >>> cell_column("n_genes") > 200
-    cell_column('n_genes') > 200
+    >>> cell_column("n_features") > 200
+    cell_column('n_features') > 200
     """
 
     __hash__: ClassVar[None]  # type: ignore[assignment]
@@ -5621,7 +5621,7 @@ class CellExpr(Generic[_D_co]):
         """This column, computed again from its lineage instead of read as stored.
 
         A derived column the store computed (one whose ``schema.json`` entry
-        records ``lineage``, such as ``n_genes``) goes stale once a step such as
+        records ``lineage``, such as ``n_features``) goes stale once a step such as
         a gene ``filter`` changes its inputs: reading it then raises ``CP-E301``.
         A recomputed read is valid there. Nothing is computed now: the executor
         (task 5.x) computes it when the plan runs.
@@ -5637,8 +5637,8 @@ class CellExpr(Generic[_D_co]):
 
         Examples
         --------
-        >>> cell_column("n_genes").recompute()
-        cell_column('n_genes').recompute()
+        >>> cell_column("n_features").recompute()
+        cell_column('n_features').recompute()
         """
 
     def __bool__(self) -> NoReturn:
@@ -5935,7 +5935,7 @@ class GeneExpr(Generic[_D_co]):
         """This column, computed again from its lineage instead of read as stored.
 
         A derived column the store computed (one whose ``schema.json`` entry
-        records ``lineage``, such as ``n_genes``) goes stale once a step such as
+        records ``lineage``, such as ``n_features``) goes stale once a step such as
         a gene ``filter`` changes its inputs: reading it then raises ``CP-E301``.
         A recomputed read is valid there. Nothing is computed now: the executor
         (task 5.x) computes it when the plan runs.
@@ -5951,8 +5951,8 @@ class GeneExpr(Generic[_D_co]):
 
         Examples
         --------
-        >>> cell_column("n_genes").recompute()
-        cell_column('n_genes').recompute()
+        >>> cell_column("n_features").recompute()
+        cell_column('n_features').recompute()
         """
 
     def __bool__(self) -> NoReturn:

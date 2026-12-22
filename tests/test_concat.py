@@ -53,9 +53,9 @@ def _samples(name: FixtureName, folder: Path) -> tuple[Path, Path]:
     """Write samples ``a.h5ad`` and ``b.h5ad`` of the fixture: halves of the cells,
     genes without every 5th (a) or every 7th (b, in reverse order)."""
     base = _base(name)
-    n_cells, n_genes = base.shape
+    n_cells, n_features = base.shape
     half = n_cells // 2
-    genes = np.arange(n_genes)
+    genes = np.arange(n_features)
     a = base[:half, genes[genes % 5 != 0]].copy()
     b = base[half:, genes[genes % 7 != 0][::-1]].copy()
     if name == "synthetic":

@@ -48,7 +48,7 @@ def read(
     >>> from pathlib import Path
     >>> var = pd.DataFrame(
     ...     {"symbol": ["A", "A", None]},
-    ...     index=pd.Index(["G1", "G2", "G3"], name="gene_id"),
+    ...     index=pd.Index(["G1", "G2", "G3"], name="feature_id"),
     ... )
     >>> source = anndata.AnnData(np.zeros((1, 3), np.float32), var=var)
     >>> source.obsm["pca"] = np.zeros((1, 2), np.float32)
@@ -67,10 +67,10 @@ def read(
         gene_ids = adata.var.index.astype(str)
         values = adata.var[var_names]
         labels = [
-            gene_id if pd.isna(value) else str(value)
-            for gene_id, value in zip(gene_ids, values, strict=True)
+            feature_id if pd.isna(value) else str(value)
+            for feature_id, value in zip(gene_ids, values, strict=True)
         ]
-        adata.var.insert(0, str(adata.var.index.name or "gene_id"), list(gene_ids))
+        adata.var.insert(0, str(adata.var.index.name or "feature_id"), list(gene_ids))
         # anndata warns on repeated names until they are made unique, just below,
         with warnings.catch_warnings():
             warnings.filterwarnings(

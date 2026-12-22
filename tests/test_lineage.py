@@ -1,8 +1,8 @@
 """Task 3.8: derived-column lineage, from Python.
 
-Done when: ``n_genes`` read after ``filter_genes`` raises ``CP-E301``. The store is an
+Done when: ``n_features`` read after ``filter_genes`` raises ``CP-E301``. The store is an
 ``.h5ad`` converted with ``cytoplex.convert`` (it needs anndata and skips without it); no
-cytoplex writer computes derived columns yet (6.1), so the test marks ``n_genes`` as
+cytoplex writer computes derived columns yet (6.1), so the test marks ``n_features`` as
 derived by adding ``lineage`` to its ``schema.json`` entry, as format.md section 8
 defines it. Every case is also covered by ``crates/cytoplex-plan/tests/it/lineage.rs``.
 """
@@ -23,7 +23,7 @@ from cytoplex import _cytoplex, cell_column, dtypes, gene_column
 
 
 def _store(path: Path) -> Path:
-    """A 3-cell, 3-gene store whose cell column ``n_genes`` records lineage."""
+    """A 3-cell, 3-gene store whose cell column ``n_features`` records lineage."""
     anndata = pytest.importorskip("anndata")
     import pandas as pd
     from scipy.sparse import csr_matrix
@@ -33,7 +33,7 @@ def _store(path: Path) -> Path:
         counts,
         obs=pd.DataFrame(
             {
-                "n_genes": np.array([2, 1, 1], dtype=np.int32),
+                "n_features": np.array([2, 1, 1], dtype=np.int32),
                 "batch": pd.Categorical(["a", "b", "a"]),
             },
             index=["AAAC-1", "AAAG-1", "AACT-1"],
@@ -48,7 +48,7 @@ def _store(path: Path) -> Path:
     schema_path = path / "schema.json"
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     for column in schema["cells"]["columns"]:
-        if column["name"] == "n_genes":
+        if column["name"] == "n_features":
             column["lineage"] = {"layer": "counts", "node": "n3"}
     schema_path.write_text(json.dumps(schema), encoding="utf-8")
     return path
@@ -62,30 +62,31 @@ def store(tmp_path: Path) -> Path:
 def test_n_genes_read_after_filter_genes_is_ky_e301(store: Path) -> None:
     atlas = _cytoplex.scan(store)
     assert (
-        repr(atlas.resolve(cell_column("n_genes") > 1)) == "cell_column('n_genes') > 1"
+        repr(atlas.resolve(cell_column("n_features") > 1))
+        == "cell_column('n_features') > 1"
     )
 
     filtered = atlas.filter(gene_column("highly_variable"))
     with pytest.raises(cytoplex.StaleColumnError) as raised:
-        filtered.resolve(cell_column("n_genes") > 1)
+        filtered.resolve(cell_column("n_features") > 1)
     error = raised.value
     assert error.code == "CP-E301"
     assert isinstance(error, ValueError)
     assert str(error).splitlines()[0] == (
-        "CP-E301: column 'n_genes' was computed before 'filter_genes' changed its inputs"
+        "CP-E301: column 'n_features' was computed before 'filter_genes' changed its inputs"
     )
     assert ".recompute()" in str(error)
     with pytest.raises(cytoplex.StaleColumnError):
-        filtered.resolve(cytoplex.feature("n_genes"))
+        filtered.resolve(cytoplex.feature("n_features"))
     # The plan it was built from is unchanged (R2).
     assert str(atlas) == f'SCAN "{store}" (3 cells x 3 genes)'
-    assert repr(atlas.resolve(cell_column("n_genes"))) == "cell_column('n_genes')"
+    assert repr(atlas.resolve(cell_column("n_features"))) == "cell_column('n_features')"
 
 
 def test_recompute_is_accepted_after_the_filter(store: Path) -> None:
     filtered = _cytoplex.scan(store).filter(gene_column("highly_variable"))
-    resolved = filtered.resolve(cell_column("n_genes").recompute() > 1)
-    assert repr(resolved) == "cell_column('n_genes').recompute() > 1"
+    resolved = filtered.resolve(cell_column("n_features").recompute() > 1)
+    assert repr(resolved) == "cell_column('n_features').recompute() > 1"
     assert resolved.dtype is dtypes.Boolean
     # Columns without lineage are read as stored.
     assert repr(filtered.resolve(cell_column("batch"))) == "cell_column('batch')"
@@ -97,12 +98,12 @@ def test_recompute_is_accepted_after_the_filter(store: Path) -> None:
 
 def test_recompute_needs_a_plain_column() -> None:
     with pytest.raises(cytoplex.ExpressionError) as raised:
-        (cell_column("n_genes") + 1).recompute()
+        (cell_column("n_features") + 1).recompute()
     assert raised.value.code == "CP-E213"
     assert isinstance(raised.value, TypeError)
     assert str(raised.value).splitlines()[0] == (
         "CP-E213: '.recompute()' needs a plain column read such as "
-        "cell_column('n_genes').recompute(), got cell_column('n_genes') + 1"
+        "cell_column('n_features').recompute(), got cell_column('n_features') + 1"
     )
     assert (
         repr(gene_column("n_cells").recompute()) == "gene_column('n_cells').recompute()"
@@ -122,7 +123,7 @@ def test_gene_filter_checks_its_predicate(store: Path) -> None:
         raised.value
     )
     with pytest.raises(cytoplex.ExpressionError) as raised:
-        atlas.filter(gene_column("gene_id"))
+        atlas.filter(gene_column("feature_id"))
     assert raised.value.code == "CP-E205"
     with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.filter(gene_column("hvg"))

@@ -112,7 +112,7 @@ fn read_lines(path: &Path) -> Vec<String> {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_genes).unwrap());
+    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
     Plan::scan(store.display().to_string(), schema, gene_ids)
 }
 
@@ -232,7 +232,7 @@ fn run(plan: &Arc<Plan>, store: &Path, threads: usize, max_block_cells: Option<u
         .expect("a gene filter leaves the genes present");
     let ids = genes
         .table()
-        .column("gene_id")
+        .column("feature_id")
         .unwrap()
         .str()
         .unwrap()
@@ -292,13 +292,13 @@ fn sunk(plan: &Arc<Plan>, sink: Sink, work: &Path) -> Result {
         &store,
         "log1p",
         schema.n_cells,
-        schema.n_genes,
+        schema.n_features,
         schema.tiling,
     )
     .unwrap();
     Result {
         cells: read_ids(&store, TableAxis::Cells, schema.n_cells).unwrap(),
-        genes: read_ids(&store, TableAxis::Genes, schema.n_genes).unwrap(),
+        genes: read_ids(&store, TableAxis::Genes, schema.n_features).unwrap(),
         qc,
         indptr: log1p.indptr,
         indices: log1p.indices,
@@ -334,7 +334,7 @@ fn filter_qc_normalize_log1p_match_scanpy_on_fixtures() {
         let options = ConvertOptions {
             tiling: Tiling {
                 cell_block_size: 256,
-                gene_block_size: 4096,
+                feature_block_size: 4096,
             },
             ..ConvertOptions::default()
         };

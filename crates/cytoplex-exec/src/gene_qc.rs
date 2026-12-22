@@ -28,12 +28,12 @@ pub(crate) struct GeneCounts {
 }
 
 impl GeneCounts {
-    /// No cells yet, over `n_genes` genes.
-    pub(crate) fn empty(n_genes: usize) -> Self {
+    /// No cells yet, over `n_features` genes.
+    pub(crate) fn empty(n_features: usize) -> Self {
         Self {
             cells: 0,
-            detected: vec![0; n_genes],
-            totals: vec![0.0; n_genes],
+            detected: vec![0; n_features],
+            totals: vec![0.0; n_features],
         }
     }
 
@@ -43,12 +43,12 @@ impl GeneCounts {
     /// # Errors
     /// `CP-E117` if `block` is not over this many genes (a cytoplex bug).
     pub(crate) fn fold(&mut self, block: &CellBlock) -> Result<(), CytoplexError> {
-        if block.n_genes() != self.totals.len() as u64 {
+        if block.n_features() != self.totals.len() as u64 {
             return Err(CytoplexError::InvalidCellBlock {
                 context: "per-gene QC metrics".to_owned(),
                 problem: format!(
                     "a block of {} genes reaches counts over {}",
-                    block.n_genes(),
+                    block.n_features(),
                     self.totals.len()
                 ),
             });

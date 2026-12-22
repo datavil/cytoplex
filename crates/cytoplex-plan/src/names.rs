@@ -41,8 +41,8 @@ impl MemberGroup {
 /// the symbols the scan read for `by='symbol'` (task 3.9).
 pub(crate) fn reserved_columns(axis: Axis) -> &'static [&'static str] {
     match axis {
-        Axis::Cells => &["cell_id", "gene_id"],
-        Axis::Genes => &["cell_id", "gene_id", "symbol"],
+        Axis::Cells => &["cell_id", "feature_id"],
+        Axis::Genes => &["cell_id", "feature_id", "symbol"],
     }
 }
 

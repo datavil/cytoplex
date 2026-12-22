@@ -13,11 +13,11 @@ fn schema() -> AtlasSchema {
     serde_json::from_str(
         r#"{
   "n_cells": 4,
-  "n_genes": 3,
-  "tiling": {"cell_block_size": 4096, "gene_block_size": 1024},
+  "n_features": 3,
+  "tiling": {"cell_block_size": 4096, "feature_block_size": 1024},
   "cells": {"columns": [{"name": "cell_id", "dtype": "String"}]},
-  "genes": {"columns": [
-    {"name": "gene_id", "dtype": "String"},
+  "features": {"columns": [
+    {"name": "feature_id", "dtype": "String"},
     {"name": "symbol", "dtype": "Enum", "n_categories": 3, "ordered": false},
     {"name": "n_cells", "dtype": "Int64"}
   ]},
