@@ -762,6 +762,19 @@ fields = [
 ]
 
 [[errors]]
+code = "CP-E221"
+variant = "SizeNeedsRun"
+class = "PlanError"
+summary = "Atlas.shape is read after a filter, when only an upper bound of a size is known."
+message = "shape reads no data, but this plan filters its {axis}, so only an upper bound of {bound} {axis} is known before it runs"
+hint = "count them with {counter}(), which runs the plan, or read shape before the filter"
+fields = [
+    { name = "axis", type = "str", doc = "The axis whose size is not known: cells or genes.", example = "cells" },
+    { name = "bound", type = "int", doc = "The upper bound the plan knows.", example = 2700 },
+    { name = "counter", type = "str", doc = "The method that counts them.", example = "count_cells" },
+]
+
+[[errors]]
 code = "CP-E301"
 variant = "StaleColumn"
 class = "StaleColumnError"

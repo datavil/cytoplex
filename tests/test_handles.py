@@ -17,6 +17,7 @@ handles, which never open a member.
 import ast
 import doctest
 import gzip
+import inspect
 import json
 import shutil
 from collections.abc import Callable
@@ -40,7 +41,7 @@ HANDLES: dict[str, type] = {
 # read-only (see ALLOWED_PUBLIC).
 INSPECTION = {"names", "schema", "estimate"}
 TERMINALS = {
-    "Table": {"to_polars", "lazy"},
+    "Table": {"to_polars", "lazy", "columns"},
     "Matrix": {"to_scipy", "to_batches", "to_dense", "to_torch"},
     "Embedding": {"to_numpy", "to_torch", "variance_ratio"},
     "Graph": {"to_scipy", "to_edges"},
@@ -55,11 +56,16 @@ DLPACK = {"__dlpack__", "__dlpack_device__"}
 STUB_DUNDERS = {name: DLPACK if name == "Embedding" else set[str]() for name in HANDLES}
 
 
+# Read-only properties: a getter with no setter, so nothing on a handle can be set.
+# ``Table.columns`` is ``names()`` as Polars spells it.
+READ_ONLY_PROPERTIES = {"columns"}
+
+
 def _allowed_public(name: str) -> bool:
     """A public member is an inspection method, ``lazy``, a ``to_*`` terminal or a PCA's
     ``variance_ratio`` (issue 47), which reads only.
     """
-    named = INSPECTION | {"lazy", "variance_ratio"}
+    named = INSPECTION | READ_ONLY_PROPERTIES | {"lazy", "variance_ratio"}
     return name in named or name.startswith("to_")
 
 
@@ -262,7 +268,8 @@ def test_stub_handles_expose_no_mutation() -> None:
             assert isinstance(statement, ast.FunctionDef), (
                 f"{name}: {ast.unparse(statement)[:60]!r} is not a plain method"
             )
-            assert _decorator_names(statement) == [], (
+            allowed = [["property"]] if statement.name in READ_ONLY_PROPERTIES else []
+            assert _decorator_names(statement) in [[], *allowed], (
                 f"{name}.{statement.name} is decorated: {_decorator_names(statement)}"
             )
             members.add(statement.name)
@@ -289,8 +296,12 @@ def test_runtime_handles_match_stub() -> None:
         # ruff's stub rules drop __repr__ from .pyi files, so it is runtime-only.
         assert runtime - stub_members <= ALLOWED_DUNDERS, name
         assert stub_members <= runtime, name
-        # Every member is a method (no data descriptor that could be set).
+        # Every member is a method, or a read-only property (no attribute can be set).
         for member in runtime:
+            if member in READ_ONLY_PROPERTIES:
+                descriptor = vars(cls)[member]
+                assert inspect.isgetsetdescriptor(descriptor), f"{name}.{member}"
+                continue
             assert callable(getattr(cls, member)), f"{name}.{member}"
         with pytest.raises(TypeError, match="cannot create"):
             cls()

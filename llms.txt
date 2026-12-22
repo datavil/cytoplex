@@ -385,6 +385,60 @@ True
 'counts'
 ```
 
+### Atlas.layers
+
+```python
+Atlas.layers: list[str]
+```
+
+The names of the plan's layers, in stored order, then those its steps add.
+
+```python
+>>> scan(store).layers
+['counts']
+>>> scan(store).normalize_total(1e4, layer="counts").log1p().layers
+['counts', 'normalized', 'log1p']
+```
+
+### Atlas.embeddings
+
+```python
+Atlas.embeddings: list[str]
+```
+
+The names of the plan's embeddings, cell and gene ones alike (each one's axis is in :meth:`schema`), in stored order, then those its steps add.
+
+```python
+>>> scan(store).normalize_total(1e4, layer="counts").log1p().pca(seed=0).embeddings
+['X_pca', 'X_pca_loadings']
+```
+
+### Atlas.graphs
+
+```python
+Atlas.graphs: list[str]
+```
+
+The names of the plan's cell graphs, in stored order, then those its steps add.
+
+```python
+>>> scan(store).graphs
+[]
+```
+
+### Atlas.shape
+
+```python
+Atlas.shape: tuple[int, int]
+```
+
+The number of cells and genes, ``(n_cells, n_genes)``, as the plan knows them without reading data.
+
+```python
+>>> scan(store).shape
+(2, 3)
+```
+
 ### Atlas.cells
 
 ```python
@@ -1633,6 +1687,19 @@ The cell or gene table of a plan: read-only and lazy.
 >>> atlas = scan(store)
 >>> atlas.cells
 <Table cells: 2 rows x 1 columns>
+```
+
+### Table.columns
+
+```python
+Table.columns: list[str]
+```
+
+The column names, ID column first, as Polars' ``DataFrame.columns`` gives them: the same list as :meth:`names`.
+
+```python
+>>> scan(store).genes.columns
+['gene_id', 'symbol', 'feature_type']
 ```
 
 ### Table.names

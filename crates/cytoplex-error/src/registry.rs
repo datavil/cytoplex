@@ -503,6 +503,16 @@ pub enum CytoplexError {
         /// The plan's member of that name (compared ignoring case).
         existing: String,
     },
+    /// CP-E221: Atlas.shape is read after a filter, when only an upper bound of a size is known.
+    #[error("CP-E221: shape reads no data, but this plan filters its {axis}, so only an upper bound of {bound} {axis} is known before it runs")]
+    SizeNeedsRun {
+        /// The axis whose size is not known: cells or genes.
+        axis: String,
+        /// The upper bound the plan knows.
+        bound: u64,
+        /// The method that counts them.
+        counter: String,
+    },
     /// CP-E301: A derived column is read after an upstream step changed its inputs.
     #[error("CP-E301: column '{column}' was computed before '{changed_by}' changed its inputs")]
     StaleColumn {
@@ -619,7 +629,7 @@ pub enum CytoplexError {
 
 impl CytoplexError {
     /// Every registered code, in `errors.toml` order.
-    pub const CODES: [&'static str; 63] = [
+    pub const CODES: [&'static str; 64] = [
         "CP-E101",
         "CP-E102",
         "CP-E103",
@@ -671,6 +681,7 @@ impl CytoplexError {
         "CP-E218",
         "CP-E219",
         "CP-E220",
+        "CP-E221",
         "CP-E301",
         "CP-E302",
         "CP-E303",
@@ -739,6 +750,7 @@ impl CytoplexError {
             Self::PlanJsonVersion { .. } => "CP-E218",
             Self::PeekNeedsData { .. } => "CP-E219",
             Self::DefaultNameTaken { .. } => "CP-E220",
+            Self::SizeNeedsRun { .. } => "CP-E221",
             Self::StaleColumn { .. } => "CP-E301",
             Self::NoLineage { .. } => "CP-E302",
             Self::NoRecipe { .. } => "CP-E303",
@@ -808,6 +820,7 @@ impl CytoplexError {
             Self::PlanJsonVersion { .. } => "PlanError",
             Self::PeekNeedsData { .. } => "PlanError",
             Self::DefaultNameTaken { .. } => "PlanError",
+            Self::SizeNeedsRun { .. } => "PlanError",
             Self::StaleColumn { .. } => "StaleColumnError",
             Self::NoLineage { .. } => "LineageError",
             Self::NoRecipe { .. } => "LineageError",
@@ -978,6 +991,9 @@ impl CytoplexError {
             }
             Self::DefaultNameTaken { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e220"
+            }
+            Self::SizeNeedsRun { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e221"
             }
             Self::StaleColumn { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e301"
@@ -1173,6 +1189,9 @@ impl CytoplexError {
             }
             Self::DefaultNameTaken { name, existing, .. } => {
                 format!("pass into= with a new name (such as into='{name}_2'), or into='{existing}' to replace it")
+            }
+            Self::SizeNeedsRun { counter, .. } => {
+                format!("count them with {counter}(), which runs the plan, or read shape before the filter")
             }
             Self::StaleColumn { column, changed_by } => {
                 format!("call .recompute() on '{column}' after '{changed_by}', or read it before that step")
@@ -1463,6 +1482,11 @@ impl CytoplexError {
                 ("kind", FieldValue::Str(kind.clone())),
                 ("name", FieldValue::Str(name.clone())),
                 ("existing", FieldValue::Str(existing.clone())),
+            ],
+            Self::SizeNeedsRun { axis, bound, counter } => vec![
+                ("axis", FieldValue::Str(axis.clone())),
+                ("bound", FieldValue::Int(*bound)),
+                ("counter", FieldValue::Str(counter.clone())),
             ],
             Self::StaleColumn { column, changed_by } => vec![
                 ("column", FieldValue::Str(column.clone())),
@@ -1774,6 +1798,11 @@ impl CytoplexError {
                 kind: "layer".to_owned(),
                 name: "log1p".to_owned(),
                 existing: "log1p".to_owned(),
+            },
+            Self::SizeNeedsRun {
+                axis: "cells".to_owned(),
+                bound: 2700,
+                counter: "count_cells".to_owned(),
             },
             Self::StaleColumn {
                 column: "n_genes".to_owned(),

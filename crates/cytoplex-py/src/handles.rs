@@ -308,6 +308,23 @@ impl PyTable {
         self.handle.names()
     }
 
+    /// The column names, ID column first, as Polars' ``DataFrame.columns`` gives them:
+    /// the same list as :meth:`names`.
+    ///
+    /// Returns
+    /// -------
+    /// list of str
+    ///     A new list; reads no data.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).genes.columns
+    /// ['gene_id', 'symbol', 'feature_type']
+    #[getter]
+    fn columns(&self) -> Vec<String> {
+        self.handle.names()
+    }
+
     /// The table's entry in ``schema.json`` (format.md section 8).
     ///
     /// Returns

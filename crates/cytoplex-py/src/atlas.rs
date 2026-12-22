@@ -164,6 +164,101 @@ impl Atlas {
         self.plan.default_layer()
     }
 
+    /// The names of the plan's layers, in stored order, then those its steps add.
+    ///
+    /// Returns
+    /// -------
+    /// list of str
+    ///     A new list. Nothing is read from the store and nothing is run.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).layers
+    /// ['counts']
+    /// >>> scan(store).normalize_total(1e4, layer="counts").log1p().layers
+    /// ['counts', 'normalized', 'log1p']
+    #[getter]
+    fn layers(&self) -> Vec<String> {
+        (self.plan.schema().layers.iter())
+            .map(|layer| layer.name.clone())
+            .collect()
+    }
+
+    /// The names of the plan's embeddings, cell and gene ones alike (each one's axis is
+    /// in :meth:`schema`), in stored order, then those its steps add.
+    ///
+    /// Returns
+    /// -------
+    /// list of str
+    ///     A new list. Nothing is read from the store and nothing is run.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).normalize_total(1e4, layer="counts").log1p().pca(seed=0).embeddings
+    /// ['X_pca', 'X_pca_loadings']
+    #[getter]
+    fn embeddings(&self) -> Vec<String> {
+        (self.plan.schema().embeddings.iter())
+            .map(|embedding| embedding.name.clone())
+            .collect()
+    }
+
+    /// The names of the plan's cell graphs, in stored order, then those its steps add.
+    ///
+    /// Returns
+    /// -------
+    /// list of str
+    ///     A new list. Nothing is read from the store and nothing is run.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).graphs
+    /// []
+    #[getter]
+    fn graphs(&self) -> Vec<String> {
+        (self.plan.schema().graphs.iter())
+            .map(|graph| graph.name.clone())
+            .collect()
+    }
+
+    /// The number of cells and genes, ``(n_cells, n_genes)``, as the plan knows them
+    /// without reading data.
+    ///
+    /// Returns
+    /// -------
+    /// tuple of (int, int)
+    ///     A new tuple. Nothing is read from the store and nothing is run.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E221``: the plan filters cells or genes, so only an upper bound of
+    ///     their number is known before it runs; ``count_cells()`` and
+    ///     ``count_genes()`` run it and count.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).shape
+    /// (2, 3)
+    #[getter]
+    fn shape(&self, py: Python<'_>) -> PyResult<(u64, u64)> {
+        let schema = self.plan.output_schema();
+        let size = |axis: cytoplex_core::Axis, word: &str, counter: &str| {
+            schema.axis_len(axis).ok_or_else(|| {
+                let error = CytoplexError::SizeNeedsRun {
+                    axis: word.to_owned(),
+                    bound: schema.axis_len_bound(axis),
+                    counter: counter.to_owned(),
+                };
+                to_py_err(py, &error)
+            })
+        };
+        Ok((
+            size(cytoplex_core::Axis::Cells, "cells", "count_cells")?,
+            size(cytoplex_core::Axis::Genes, "genes", "count_genes")?,
+        ))
+    }
+
     /// Resolve the names in an expression against this plan (R6).
     ///
     /// Every ``feature(...)`` name becomes the one column, gene or embedding component

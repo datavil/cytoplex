@@ -536,6 +536,7 @@ class PlanError(CytoplexError, ValueError):
     - ``CP-E218``: A plan JSON has a version this cytoplex does not read.
     - ``CP-E219``: peek() is called on a plan whose cell table cannot be read from metadata alone.
     - ``CP-E220``: A step called without into= would write its default name, which the plan already has.
+    - ``CP-E221``: Atlas.shape is read after a filter, when only an upper bound of a size is known.
 
     See `CytoplexError` for the parameters and attributes.
 
@@ -1138,6 +1139,17 @@ _REGISTRY: Final[dict[str, _Entry]] = {
             _Field("kind", "str"),
             _Field("name", "str"),
             _Field("existing", "str"),
+        ),
+    ),
+    "CP-E221": _Entry(
+        class_name="PlanError",
+        message="shape reads no data, but this plan filters its {axis}, so only an upper bound of {bound} {axis} is known before it runs",
+        hint="count them with {counter}(), which runs the plan, or read shape before the filter",
+        docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e221",
+        fields=(
+            _Field("axis", "str"),
+            _Field("bound", "int"),
+            _Field("counter", "str"),
         ),
     ),
     "CP-E301": _Entry(

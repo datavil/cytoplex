@@ -17,6 +17,11 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Added
 
+- Shortcut properties that read only the plan, like anndata's: `atlas.cells.columns` and
+  `atlas.genes.columns` (as Polars' `DataFrame.columns`), `atlas.layers`,
+  `atlas.embeddings`, `atlas.graphs` and `atlas.shape`. After a filter, `shape` is
+  `CP-E221`, since only an upper bound is known before the plan runs; `count_cells()` and
+  `count_genes()` count.
 - `repr(atlas)` is an indented tree of what the atlas holds: its sizes, the columns of both
   tables, layers, embeddings, graphs and the steps, with `planned` on what a step has yet to
   compute. Jupyter shows it with the groups and the ID columns in color. It replaces the

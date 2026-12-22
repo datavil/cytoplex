@@ -129,6 +129,77 @@ class Atlas:
         'counts'
         """
     @property
+    def layers(self) -> builtins.list[builtins.str]:
+        r"""
+        The names of the plan's layers, in stored order, then those its steps add.
+
+        Returns
+        -------
+        list of str
+            A new list. Nothing is read from the store and nothing is run.
+
+        Examples
+        --------
+        >>> scan(store).layers
+        ['counts']
+        >>> scan(store).normalize_total(1e4, layer="counts").log1p().layers
+        ['counts', 'normalized', 'log1p']
+        """
+    @property
+    def embeddings(self) -> builtins.list[builtins.str]:
+        r"""
+        The names of the plan's embeddings, cell and gene ones alike (each one's axis is
+        in :meth:`schema`), in stored order, then those its steps add.
+
+        Returns
+        -------
+        list of str
+            A new list. Nothing is read from the store and nothing is run.
+
+        Examples
+        --------
+        >>> scan(store).normalize_total(1e4, layer="counts").log1p().pca(seed=0).embeddings
+        ['X_pca', 'X_pca_loadings']
+        """
+    @property
+    def graphs(self) -> builtins.list[builtins.str]:
+        r"""
+        The names of the plan's cell graphs, in stored order, then those its steps add.
+
+        Returns
+        -------
+        list of str
+            A new list. Nothing is read from the store and nothing is run.
+
+        Examples
+        --------
+        >>> scan(store).graphs
+        []
+        """
+    @property
+    def shape(self) -> tuple[builtins.int, builtins.int]:
+        r"""
+        The number of cells and genes, ``(n_cells, n_genes)``, as the plan knows them
+        without reading data.
+
+        Returns
+        -------
+        tuple of (int, int)
+            A new tuple. Nothing is read from the store and nothing is run.
+
+        Raises
+        ------
+        PlanError
+            ``CP-E221``: the plan filters cells or genes, so only an upper bound of
+            their number is known before it runs; ``count_cells()`` and
+            ``count_genes()`` run it and count.
+
+        Examples
+        --------
+        >>> scan(store).shape
+        (2, 3)
+        """
+    @property
     def cells(self) -> Table:
         r"""
         The cell table: a read-only, lazy handle (nothing is read).
@@ -3977,6 +4048,22 @@ class Table:
     >>> atlas.cells
     <Table cells: 2 rows x 1 columns>
     """
+    @property
+    def columns(self) -> builtins.list[builtins.str]:
+        r"""
+        The column names, ID column first, as Polars' ``DataFrame.columns`` gives them:
+        the same list as :meth:`names`.
+
+        Returns
+        -------
+        list of str
+            A new list; reads no data.
+
+        Examples
+        --------
+        >>> scan(store).genes.columns
+        ['gene_id', 'symbol', 'feature_type']
+        """
     def names(self) -> builtins.list[builtins.str]:
         r"""
         The column names, ID column first, in stored order.

@@ -46,7 +46,7 @@ Ranges:
 | `LayerDtypeError` | `TypeError` | A layer is read with a value dtype other than the one it stores. | [CP-E108](#cp-e108) |
 | `ExpressionError` | `TypeError` | An expression is given an operand, or used in a context, that it does not support. | [CP-E205](#cp-e205), [CP-E206](#cp-e206), [CP-E207](#cp-e207), [CP-E209](#cp-e209), [CP-E212](#cp-e212), [CP-E213](#cp-e213) |
 | `InputFileError` | `ValueError` | An input file given to convert has a format, encoding or value cytoplex cannot import. | [CP-E120](#cp-e120), [CP-E121](#cp-e121) |
-| `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [CP-E129](#cp-e129), [CP-E215](#cp-e215), [CP-E216](#cp-e216), [CP-E217](#cp-e217), [CP-E218](#cp-e218), [CP-E219](#cp-e219), [CP-E220](#cp-e220) |
+| `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [CP-E129](#cp-e129), [CP-E215](#cp-e215), [CP-E216](#cp-e216), [CP-E217](#cp-e217), [CP-E218](#cp-e218), [CP-E219](#cp-e219), [CP-E220](#cp-e220), [CP-E221](#cp-e221) |
 | `RunCancelledError` | `RuntimeError` | A run was cancelled before it finished (Ctrl-C, or its progress callback raised). | [CP-E503](#cp-e503) |
 | `NotImplementedYetError` | `NotImplementedError` | A documented method is not implemented yet in this cytoplex version; its task in the implementation plan adds it. | [CP-E601](#cp-e601) |
 
@@ -654,6 +654,18 @@ A step called without into= would write its default name, which the plan already
     - `kind` (str): What the step writes: layer, embedding or cell column. Example: `layer`.
     - `name` (str): The default name the step would write. Example: `log1p`.
     - `existing` (str): The plan's member of that name (compared ignoring case). Example: `log1p`.
+
+## CP-E221
+
+Atlas.shape is read after a filter, when only an upper bound of a size is known.
+
+- Class: `PlanError`
+- Message: `shape reads no data, but this plan filters its {axis}, so only an upper bound of {bound} {axis} is known before it runs`
+- Hint: `count them with {counter}(), which runs the plan, or read shape before the filter`
+- Fields:
+    - `axis` (str): The axis whose size is not known: cells or genes. Example: `cells`.
+    - `bound` (int): The upper bound the plan knows. Example: `2700`.
+    - `counter` (str): The method that counts them. Example: `count_cells`.
 
 ## CP-E301
 
