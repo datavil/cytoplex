@@ -427,14 +427,24 @@ uv run cargo test -p cytoplex-gpu --features wgpu -- --ignored   # 9.1: the prob
 uv run cargo test -p cytoplex-exec --features wgpu --test it -- gpu_kernels:: --nocapture   # 9.2: each GPU kernel and normalize_total + log1p on pbmc3k vs the CPU, 1e-6 relative, with a timing (prints SKIPPED without a GPU; `--features cuda` for CUDA)
 uv run cargo test -p cytoplex-exec --features wgpu --test it -- gpu_matrix:: --nocapture   # 9.8: pca on the GPU vs the CPU (6.5 tolerances) and exact neighbours equal to the CPU, on pbmc3k, with timings (prints SKIPPED without a GPU; `--features cuda` for CUDA)
 CYTOPLEX_PROPERTY_SCALE=20 CYTOPLEX_PROPERTY_SEED=7 uv run cargo test --workspace   # 10.1 long proptest run: 20x the cases, other seed
-CYTOPLEX_PROPERTY_SCALE=20 CYTOPLEX_PROPERTY_SEED=7 uv run pytest tests/test_properties.py   # 10.1 long hypothesis run
+CYTOPLEX_PROPERTY_SCALE=20 CYTOPLEX_PROPERTY_SEED=7 uv run pytest tests/test_properties.py tests/test_stress_*.py   # 10.1 and issue 77: long hypothesis run (about 20 min with TMPDIR and --basetemp on a RAM disk, hours on a disk: every store is synced)
+CYTOPLEX_LARGE_CELLS=1500000 uv run pytest tests/test_stress_pressure.py -k large_run -rP   # issue 77: memory_limit of 1, 2 and 4 GB on 300 million entries (a few GB of disk, removed at the end; about 6 min)
+CYTOPLEX_SMALL_DISK=/path/on/a/small/volume uv run pytest tests/test_stress_pressure.py -k full_disk   # issue 77: writes to a disk that is really full (an empty volume of at most 1 GB, such as a RAM disk)
 ```
 
 - **Property tests (10.1):** every proptest takes its configuration from
   `tests/property_cases.rs` (`crate::property_cases::config(cases)`: fixed seed, no
   failure file) and the hypothesis suite is `tests/test_properties.py`; both read
   `CYTOPLEX_PROPERTY_SCALE` (multiplies the cases) and `CYTOPLEX_PROPERTY_SEED` (draws other
-  cases). A new proptest uses `config`, never `ProptestConfig` directly.
+  cases). A new proptest uses `config`, never `ProptestConfig` directly; a new hypothesis
+  test uses `property_cases` of `tests/property_settings.py`, never `settings`.
+- **Stress tests (issue 77):** `tests/test_stress_*.py` run on generated matrices
+  (`tests/parity/generated.py`): `scanpy` (every step compared with scanpy), `inputs`
+  (awkward shapes, values, names and dtypes), `round_trips` (import, export, `concat`),
+  `equivalences` (the same answer by another way) and `pressure` (cancelled, killed and
+  failing writes, damaged and replaced stores, several processes, memory limits). A failure
+  becomes a small fixed regression test. An `xfail(strict=True)` there is a known fault that
+  waits for a decision: take it off with the fix.
 
 - **Bench:** the suite (10.3, `benchmarks/suite/README.md`) runs 10.8's per-step scripts
   against scanpy (and rapids-singlecell where CUDA exists) plus 5.3's criterion kernel

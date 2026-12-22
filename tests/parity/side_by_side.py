@@ -415,11 +415,16 @@ class SideBySide:
             if name.endswith("_norm") and not check_normalized:
                 continue
             keep = steady[name]
+            # The dispersions of `seurat` are logarithms: near 0 their relative error says
+            # nothing, and the absolute one is the relative one of the dispersion itself.
+            around_zero = name.endswith("_norm") or (
+                generated and flavor == "seurat" and name == "dispersions"
+            )
             assert_close(
                 column(features, name)[keep],
                 reference[name].to_numpy()[keep],
                 relative=statistics,
-                absolute=statistics if name.endswith("_norm") else 0.0,
+                absolute=statistics if around_zero else 0.0,
             )
         return check_flags
 

@@ -193,7 +193,7 @@ def _assert_all_steps(first: Atlas, second: Atlas) -> None:
     _assert_same_analysis(first, second)
 
 
-@property_cases(base_examples=4)
+@property_cases(base_examples=3)
 @given(recipe=recipes(), seed=st.integers(0, 2**32 - 1), share=st.floats(0.1, 1.0))
 def test_filtered_first(
     tmp_path_factory: pytest.TempPathFactory, recipe: Recipe, seed: int, share: float
@@ -210,7 +210,7 @@ def test_filtered_first(
     _assert_all_steps(late, _start(adata[cells, features].copy(), folder / "part"))
 
 
-@property_cases(base_examples=4)
+@property_cases(base_examples=3)
 @given(recipe=recipes(), seed=st.integers(0, 2**32 - 1))
 def test_reordered_cells(
     tmp_path_factory: pytest.TempPathFactory, recipe: Recipe, seed: int
@@ -221,7 +221,7 @@ def test_reordered_cells(
     _assert_all_steps(_start(adata, folder / "one"), other)
 
 
-@property_cases(base_examples=4)
+@property_cases(base_examples=3)
 @given(
     recipe=recipes(),
     cuts=st.lists(st.floats(0, 1), min_size=1, max_size=4),

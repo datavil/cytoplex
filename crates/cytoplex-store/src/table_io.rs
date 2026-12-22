@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::io::Cursor;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -153,6 +154,44 @@ fn table_reader(file: &MappedFile) -> ParquetReader<Cursor<MappedFile>> {
     ParquetReader::new(file.reader()).read_parallel(ParallelStrategy::Columns)
 }
 
+/// `read`, with a panic as an error: Polars' Parquet reader panics on some damaged files
+/// (`thrift bool field` for a changed byte of the footer, issue 77).
+fn no_panic<T>(read: impl FnOnce() -> PolarsResult<T>) -> PolarsResult<T> {
+    // Nothing `read` touched is used after a panic: every reader is its own.
+    catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|panic| {
+        let problem = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("the Parquet reader panicked");
+        Err(PolarsError::ComputeError(
+            format!("the file is damaged: {problem}").into(),
+        ))
+    })
+}
+
+/// The frame `read` decodes, checked to have as many values in each column as rows: from a
+/// footer with a changed row count Polars builds a frame it panics on later.
+fn decode(read: impl FnOnce() -> PolarsResult<DataFrame>) -> PolarsResult<DataFrame> {
+    let frame = no_panic(read)?;
+    match frame
+        .columns()
+        .iter()
+        .find(|column| column.len() != frame.height())
+    {
+        None => Ok(frame),
+        Some(column) => Err(PolarsError::ShapeMismatch(
+            format!(
+                "the file is damaged: the column '{}' has {} values, but the table {} rows",
+                column.name(),
+                column.len(),
+                frame.height()
+            )
+            .into(),
+        )),
+    }
+}
+
 /// The columns `names` (all for `None`) of the table `file`, in table order, as stored.
 ///
 /// For an `Enum`, Polars builds a lookup of all categories for every row group, which a
@@ -247,8 +286,8 @@ fn read_checked(
         .map(names.table_file(axis))
         .map_err(|error| store_io("open table", &path_text, error))?;
     let frame = match slice {
-        Some(_) => table_reader(&file).with_slice(slice).finish(),
-        None => read_frame(&file, None),
+        Some(_) => decode(|| table_reader(&file).with_slice(slice).finish()),
+        None => decode(|| read_frame(&file, None)),
     }
     .and_then(|frame| current_columns(frame, names, axis))
     .map_err(|error| store_io("read table", &path_text, error))?;
@@ -292,13 +331,14 @@ pub(crate) fn read_ids_of(
     let file = storage
         .map(names.table_file(axis))
         .map_err(|error| store_io("open table", &path_text, error))?;
-    let frame = table_reader(&file)
-        .with_columns(Some(vec![
-            names.swap_column(axis, axis.id_column()).to_owned(),
-        ]))
-        .finish()
-        .and_then(|frame| current_columns(frame, names, axis))
-        .map_err(|error| store_io("read table", &path_text, error))?;
+    let id_column = names.swap_column(axis, axis.id_column()).to_owned();
+    let frame = decode(|| {
+        table_reader(&file)
+            .with_columns(Some(vec![id_column]))
+            .finish()
+    })
+    .and_then(|frame| current_columns(frame, names, axis))
+    .map_err(|error| store_io("read table", &path_text, error))?;
     let column = frame
         .column(axis.id_column())
         .map_err(|error| store_io("read table", &path_text, error))?;
@@ -361,7 +401,7 @@ pub fn read_table_column(
         .map(names.table_file(axis))
         .map_err(|error| store_io("open table", &path_text, error))?;
     let stored = names.swap_column(axis, name).to_owned();
-    let mut frame = read_frame(&file, Some(vec![stored]))
+    let mut frame = decode(|| read_frame(&file, Some(vec![stored])))
         .and_then(|frame| current_columns(frame, names, axis))
         .map_err(|error| store_io("read table", &path_text, error))?;
     let column = frame
@@ -420,14 +460,13 @@ pub fn read_table_columns(
         .map(store_names.table_file(axis))
         .map_err(|error| store_io("open table", &path_text, error))?;
     let mut reader = table_reader(&file);
-    let stored_rows = reader.num_rows().map_err(read_error)?;
+    let stored_rows = no_panic(|| reader.num_rows()).map_err(read_error)?;
     if u64::try_from(stored_rows).ok() != Some(n_rows) {
         return Err(corrupt(format!(
             "it has {stored_rows} rows, but schema.json says {n_rows}"
         )));
     }
-    let columns: Vec<String> = reader
-        .schema()
+    let columns: Vec<String> = no_panic(|| reader.schema())
         .map_err(read_error)?
         .iter_names()
         .filter(|name| names.contains(&store_names.swap_column(axis, name)))
@@ -436,7 +475,7 @@ pub fn read_table_columns(
     if columns.is_empty() {
         return Ok(DataFrame::empty_with_height(stored_rows));
     }
-    let frame = read_frame(&file, Some(columns))
+    let frame = decode(|| read_frame(&file, Some(columns)))
         .and_then(|frame| current_columns(frame, store_names, axis))
         .map_err(read_error)?;
     for column in frame.columns() {
@@ -496,7 +535,7 @@ pub fn read_symbols(store: &Path, n_rows: u64) -> Result<Vec<Option<String>>, Cy
     let file = storage
         .map(names.table_file(TableAxis::Features))
         .map_err(|error| store_io("open table", &path_text, error))?;
-    let frame = read_frame(&file, Some(vec![SYMBOL.to_owned()]))
+    let frame = decode(|| read_frame(&file, Some(vec![SYMBOL.to_owned()])))
         .map_err(|error| store_io("read table", &path_text, error))?;
     let column = frame
         .column(SYMBOL)
