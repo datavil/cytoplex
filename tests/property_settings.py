@@ -13,7 +13,13 @@ from typing import TypeVar
 
 import cytoplex
 import pytest
-from hypothesis import HealthCheck, event, seed, settings
+from hypothesis import (
+    HealthCheck,
+    currently_in_test_context,
+    event,
+    seed,
+    settings,
+)
 
 _T = TypeVar("_T")
 _F = TypeVar("_F", bound=Callable[..., None])
@@ -71,5 +77,6 @@ def attempt(action: Callable[[], _T]) -> _T | None:
         assert _CODE.fullmatch(error.code), error.code
         assert error.code in str(error), str(error)
         assert error.hint, f"{error.code} has no hint"
-        event(f"coded error {error.code}")
+        if currently_in_test_context():
+            event(f"coded error {error.code}")
         return None

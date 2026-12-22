@@ -286,6 +286,11 @@ class SideBySide:
         self.adata = self.adata[self.adata.obs[name] == value].copy()
         self.atlas = self.atlas.filter(cell_column(name) == value)
 
+    def keep_named(self) -> None:
+        """Drop the cells whose ``group`` is the empty text."""
+        self.adata = self.adata[self.adata.obs["group"] != ""].copy()
+        self.atlas = self.atlas.filter(cell_column("group") != "")
+
     def keep_highly_variable(self) -> None:
         """Keep the features flagged by the last :meth:`highly_variable_genes`."""
         self.adata = self.adata[:, self.adata.var["highly_variable"]].copy()
@@ -310,6 +315,18 @@ class SideBySide:
         into = self._new_layer("log1p")
         self._move_to(self.atlas.log1p(layer=self.layer, into=into), into)
         self.check_matrix(relative=tolerance("normalize_log1p.values"))
+
+    def log1p_of_values_not_finite(self) -> None:
+        """numpy's ``log1p`` where the matrix holds NaN or infinities, which ``sc.pp.log1p``
+        refuses; both sides stay where they are."""
+        with np.errstate(invalid="ignore", divide="ignore"):
+            expected = np.log1p(self.matrix())
+        found = self.atlas.log1p(layer=self.layer, into="log1p_checked")
+        assert_close(
+            to_dense(found.layer("log1p_checked").to_scipy()),
+            expected,
+            relative=tolerance("normalize_log1p.values"),
+        )
 
     def scale(self, *, zero_center: bool = True, max_value: float | None = 10) -> None:
         """``sc.pp.scale``."""
