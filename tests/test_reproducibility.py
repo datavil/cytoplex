@@ -36,7 +36,7 @@ def pbmc3k(tmp_path_factory: pytest.TempPathFactory) -> Path:
             assert member is not None
             (matrix / name).write_bytes(member.read())
     store = directory / "pbmc3k.cpx"
-    cytoplex.convert(matrix, store)
+    cytoplex.convert(matrix, store, layout="folder")
     return store
 
 
@@ -137,8 +137,8 @@ def test_cytoplex_store_is_byte_identical_on_any_thread_count(
 ) -> None:
     pipeline = _pipeline(pbmc3k)
     one, every = tmp_path / "one.cpx", tmp_path / "every.cpx"
-    pipeline.sink_zarr(one, threads=1)
-    pipeline.sink_zarr(every, threads=ALL_THREADS)
+    pipeline.sink_zarr(one, threads=1, layout="folder")
+    pipeline.sink_zarr(every, threads=ALL_THREADS, layout="folder")
 
     first, second = _cytoplex_checksums(one), _cytoplex_checksums(every)
     assert first.keys() == second.keys()
@@ -181,8 +181,8 @@ def test_bare_pipeline_is_the_explicit_one(pbmc3k: Path, tmp_path: Path) -> None
     assert bare.to_json() == explicit.to_json()
     assert str(bare.explain()) == str(explicit.explain())
     first, second = tmp_path / "explicit.cpx", tmp_path / "bare.cpx"
-    explicit.sink_zarr(first, threads=ALL_THREADS)
-    bare.sink_zarr(second, threads=ALL_THREADS)
+    explicit.sink_zarr(first, threads=ALL_THREADS, layout="folder")
+    bare.sink_zarr(second, threads=ALL_THREADS, layout="folder")
     assert _cytoplex_checksums(first) == _cytoplex_checksums(second)
 
 
@@ -225,7 +225,7 @@ def test_h5ad_streamed_equals_the_export_of_its_store(
     pipeline = _pipeline(pbmc3k)
     store, exported = tmp_path / "out.cpx", tmp_path / "exported.h5ad"
     streamed = tmp_path / "streamed.h5ad"
-    pipeline.sink_zarr(store, threads=ALL_THREADS)
+    pipeline.sink_zarr(store, threads=ALL_THREADS, layout="folder")
     _cytoplex.sink_h5ad(store, exported, x_layer="counts", overwrite=False)
     pipeline.sink_h5ad(streamed, threads=ALL_THREADS)
     expected, actual = _h5_content(exported), _h5_content(streamed)

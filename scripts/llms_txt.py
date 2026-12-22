@@ -53,7 +53,8 @@ terminal (`collect`, `sink_*`, `pull`, `select`, `to_*`) runs it.
 How to use it:
 
 - Start from a store: `cytoplex.convert(...)` imports 10x, `.h5ad` and Matrix Market
-  data, `cytoplex.scan(path)` opens it as a lazy `Atlas`.
+  data, `cytoplex.scan(path)` opens it as a lazy `Atlas`. A store is one `.cpx` file, or a
+  folder with `layout="folder"`; `cytoplex.pack` and `cytoplex.unpack` turn one into the other.
 - Chain methods (`filter`, `normalize_total`, `log1p`, `highly_variable_genes`,
   `pca`, `neighbors`, `leiden`, `umap`, ...). Each returns a new plan (no mutation).
 - Inspect a plan without reading data: `schema()`, `peek()`, `explain()`,

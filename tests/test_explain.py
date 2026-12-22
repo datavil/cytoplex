@@ -34,7 +34,7 @@ def store(tmp_path: Path) -> Path:
     )
     (source / "features.tsv.gz").write_bytes(gzip.compress(features))
     target = tmp_path / "pbmc.cpx"
-    cytoplex.convert(source, target, layer="counts")
+    cytoplex.convert(source, target, layer="counts", layout="folder")
     return target
 
 

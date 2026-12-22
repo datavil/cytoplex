@@ -49,7 +49,7 @@ def _store(path: Path, *, cd3e_column: bool = False) -> Path:
     )
     source = path.with_suffix(".h5ad")
     adata.write_h5ad(source)
-    cytoplex.convert(source, path, overwrite=True)
+    cytoplex.convert(source, path, overwrite=True, layout="folder")
     return path
 
 
@@ -220,7 +220,7 @@ def test_select_takes_symbols_and_reads_the_latest_layer(tmp_path: Path) -> None
         "ENSG03\tTBCE\tGene Expression\n"
     )
     store = tmp_path / "pbmc.cpx"
-    cytoplex.convert(source, store, layer="counts")
+    cytoplex.convert(source, store, layer="counts", layout="folder")
     atlas = cytoplex.scan(store).normalize_total(10.0, layer="counts").log1p()
     frame = atlas.select("CST3")
     assert frame.columns == ["cell_id", "CST3"]

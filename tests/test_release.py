@@ -145,7 +145,7 @@ def written_store(tmp_path_factory: pytest.TempPathFactory) -> Path:
     directory = tmp_path_factory.mktemp("release_store")
     wheel_smoke._write_synthetic(directory / "matrix")
     store = directory / "current.cpx"
-    cp.convert(directory / "matrix", store)
+    cp.convert(directory / "matrix", store, layout="folder")
     return store
 
 
@@ -200,7 +200,7 @@ def test_a_format_0_1_store_gives_what_its_source_gives_today(tmp_path: Path) ->
     """
     old = FORMAT_0_1 / "store.cpx"
     new = tmp_path / "new.cpx"
-    cp.convert(FORMAT_0_1 / "source.h5ad", new)
+    cp.convert(FORMAT_0_1 / "source.h5ad", new, layout="folder")
 
     def version(store: Path) -> str:
         root = json.loads((store / "zarr.json").read_text(encoding="utf-8"))
@@ -262,7 +262,7 @@ def test_a_format_0_2_store_gives_what_its_steps_give_today(tmp_path: Path) -> N
         )
         .neighbors("X_pca", n_neighbors=5, search="exact", seed=1)
         .leiden(graph="connectivities", seed=2, into="leiden")
-        .sink_zarr(new)
+        .sink_zarr(new, layout="folder")
     )
     new_atlas = cp.scan(new)
 

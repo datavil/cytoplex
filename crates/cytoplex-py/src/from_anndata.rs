@@ -57,9 +57,10 @@ const RECORDED_PATH: &str = "<AnnData>";
 ///     The feature column (``var``) that holds the gene symbols, such as ``"feature_name"``
 ///     in CELLxGENE files. A copy of it becomes the ``symbol`` column, which
 ///     ``by="symbol"`` reads. Default: the object's own ``symbol`` column, if any.
-/// layout : {"file", "folder"}, default="folder"
-///     ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
-///     content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
+/// layout : {"file", "folder"}, default="file"
+///     ``"file"`` writes one ``.cpx`` file, which can be copied, sent and uploaded like
+///     any file; ``"folder"`` a ``.cpx`` folder with the same content. ``scan`` reads both;
+///     ``pack`` and ``unpack`` turn one into the other.
 /// overwrite : bool, default=False
 ///     Replace an existing cytoplex store at ``target``, in either layout, once the new one is
 ///     complete.
@@ -125,7 +126,7 @@ const RECORDED_PATH: &str = "<AnnData>";
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (adata, target, *, layer="counts", raw_layer=None, on_duplicate_ids="error", symbol=None, layout="folder", overwrite=false))]
+#[pyo3(signature = (adata, target, *, layer="counts", raw_layer=None, on_duplicate_ids="error", symbol=None, layout="file", overwrite=false))]
 pub fn from_anndata(
     py: Python<'_>,
     #[gen_stub(override_type(type_repr = "anndata.AnnData", imports = ("anndata",)))] adata: &Bound<

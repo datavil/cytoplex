@@ -59,7 +59,7 @@ def pbmc3k_store(directory: Path) -> Path:
             assert member is not None
             (matrix / name).write_bytes(member.read())
     store = directory / "pbmc3k.cpx"
-    cytoplex.convert(matrix, store)
+    cytoplex.convert(matrix, store, layout="folder")
     return store
 
 
@@ -123,7 +123,7 @@ def snapshot(store: Path, output: Path) -> dict[str, Any]:
     """The plan's explain text and estimate (the store path as ``<store>``) and its
     sunk store's checksums."""
     plan = pipeline(store)
-    plan.sink_zarr(output, threads=THREADS)
+    plan.sink_zarr(output, threads=THREADS, layout="folder")
     estimate = json.loads(json.dumps(plan.estimate(threads=THREADS)))
     # Both texts print the path quoted, its backslashes (Windows) escaped.
     path = json.dumps(str(store))[1:-1]

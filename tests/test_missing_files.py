@@ -22,7 +22,7 @@ def broken(tmp_path: Path) -> Path:
     counts = np.random.default_rng(0).integers(0, 4, (40, 8)).astype(np.uint32)
     ad.AnnData(counts).write_h5ad(tmp_path / "in.h5ad")
     store = tmp_path / "broken.cpx"
-    cytoplex.convert(tmp_path / "in.h5ad", store)
+    cytoplex.convert(tmp_path / "in.h5ad", store, layout="folder")
     total = cytoplex.scan(store).layer("counts").to_scipy().sum()
     assert total == counts.sum()
     (store / "layers/counts/data/c/0").unlink()
@@ -32,7 +32,7 @@ def broken(tmp_path: Path) -> Path:
 PATHS: dict[str, Callable[[Atlas, Path], Any]] = {
     "to_scipy": lambda atlas, _: atlas.layer("counts").to_scipy(),
     "to_anndata": lambda atlas, _: atlas.to_anndata(),
-    "sink_zarr": lambda atlas, path: atlas.sink_zarr(path / "out.cpx"),
+    "sink_zarr": lambda atlas, path: atlas.sink_zarr(path / "out.cpx", layout="folder"),
     "sink_h5ad": lambda atlas, path: atlas.sink_h5ad(path / "out.h5ad"),
     "qc": lambda atlas, _: atlas.with_cells(n=qc.total_counts()).cells.to_polars(),
     "feature": lambda atlas, _: atlas.with_cells(g=col("counts:1")).cells.to_polars(),
@@ -67,10 +67,14 @@ def analysed(tmp_path: Path) -> Path:
     adata = ad.AnnData(rng.standard_normal((60, 12)).astype(np.float32))
     adata.layers["single"] = np.eye(12, dtype=np.float32)[rng.integers(1, 12, 60)]
     adata.write_h5ad(tmp_path / "in.h5ad")
-    cytoplex.convert(tmp_path / "in.h5ad", tmp_path / "in.cpx", layer="x")
+    cytoplex.convert(
+        tmp_path / "in.h5ad", tmp_path / "in.cpx", layer="x", layout="folder"
+    )
     store = tmp_path / "analysed.cpx"
     atlas = cytoplex.scan(tmp_path / "in.cpx").with_default_layer("x")
-    atlas.pca(n_components=3, seed=0).neighbors(n_neighbors=5).sink_zarr(store)
+    atlas.pca(n_components=3, seed=0).neighbors(n_neighbors=5).sink_zarr(
+        store, layout="folder"
+    )
     return store
 
 
@@ -133,7 +137,7 @@ def test_a_lost_embedding_is_refused_by_every_step(
     (analysed / "embeddings/X_pca/c/0/0").unlink()
     atlas = cytoplex.scan(analysed)
     for run in (
-        lambda: atlas.sink_zarr(tmp_path / "out.cpx"),
+        lambda: atlas.sink_zarr(tmp_path / "out.cpx", layout="folder"),
         lambda: atlas.sink_h5ad(tmp_path / "out.h5ad"),
         lambda: (
             atlas.neighbors("X_pca", into="again").graph("again_distances").to_scipy()
@@ -156,14 +160,16 @@ def test_zeros_left_out_on_purpose_still_read(tmp_path: Path) -> None:
     first[:, 0] = 1
     adata.layers["first"] = first
     adata.write_h5ad(tmp_path / "in.h5ad")
-    cytoplex.convert(tmp_path / "in.h5ad", tmp_path / "in.cpx", layer="x")
+    cytoplex.convert(
+        tmp_path / "in.h5ad", tmp_path / "in.cpx", layer="x", layout="folder"
+    )
     store = tmp_path / "out.cpx"
     plan = cytoplex.scan(tmp_path / "in.cpx")
     plan = plan.pca(
         layer="x", n_components=3, seed=0, features=feature_column("chosen")
     )
     plan = plan.with_embedding("X_zeros", np.zeros((30, 2), np.float32))
-    plan.sink_zarr(store)
+    plan.sink_zarr(store, layout="folder")
     stored = cytoplex.scan(store)
     assert _mark(store, "embeddings/X_pca_loadings") == [1, 2]
     loadings = stored.embedding("X_pca_loadings").to_numpy()

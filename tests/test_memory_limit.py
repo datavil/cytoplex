@@ -119,7 +119,7 @@ def _call(
     plan = _plan(store)
 
     def sink_zarr() -> Callable[[], str]:
-        plan.sink_zarr(target, **run)
+        plan.sink_zarr(target, **run, layout="folder")
         return lambda: _files_digest(target)
 
     def sink_h5ad() -> Callable[[], str]:
@@ -185,7 +185,7 @@ def _call(
         return lambda: _digest(matrix.indptr, matrix.indices, matrix.data)
 
     def copy_zarr() -> Callable[[], str]:
-        cytoplex.scan(str(store)).sink_zarr(target, **run)
+        cytoplex.scan(str(store)).sink_zarr(target, **run, layout="folder")
         return lambda: _files_digest(target)
 
     def copy_h5ad() -> Callable[[], str]:
@@ -252,7 +252,7 @@ def _write(target: Path, n_cells: int, n_full: int) -> None:
         scipy_sparse.vstack(blocks, format="csr"), obs=cells, var=features
     )
     adata.write_h5ad(source)
-    cytoplex.convert(source, target, layer="counts")
+    cytoplex.convert(source, target, layer="counts", layout="folder")
     source.unlink()
 
 
@@ -269,7 +269,7 @@ def full_store(store: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     target = tmp_path_factory.mktemp("memory_limit") / "members.cpx"
     atlas = cytoplex.scan(str(store)).with_default_layer("counts")
     atlas = atlas.pca(layer="counts", into="X_pca", n_components=50, seed=0)
-    atlas.neighbors("X_pca", n_neighbors=15).sink_zarr(target)
+    atlas.neighbors("X_pca", n_neighbors=15).sink_zarr(target, layout="folder")
     schema = json.loads((target / "schema.json").read_text())
     assert (len(schema["embeddings"]), len(schema["graphs"])) == (2, 2)
     return target

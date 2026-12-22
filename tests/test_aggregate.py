@@ -203,7 +203,7 @@ def _small(path: Path) -> Path:
     store = path / "small.cpx"
     import cytoplex
 
-    cytoplex.convert(source, store)
+    cytoplex.convert(source, store, layout="folder")
     return store
 
 
@@ -262,7 +262,7 @@ def test_cells_after_a_filter_and_a_sink(small: Path, tmp_path: Path) -> None:
         .filter(cell_column("score") >= 1)
         .aggregate("sample")
         .filter(cell_column("n_cells") >= 2)
-        .sink_zarr(target)
+        .sink_zarr(target, layout="folder")
     )
     written = _cytoplex.scan(target)
     assert written.schema()["n_cells"] == 1
@@ -429,7 +429,7 @@ def test_highly_variable_genes_columns_are_dropped(tmp_path: Path) -> None:
     )
     var = pd.DataFrame(index=[f"g{i}" for i in range(200)])
     ad.AnnData(sp.csr_matrix(counts), obs=obs, var=var).write_h5ad(tmp_path / "h.h5ad")
-    cytoplex.convert(tmp_path / "h.h5ad", tmp_path / "h.cpx")
+    cytoplex.convert(tmp_path / "h.h5ad", tmp_path / "h.cpx", layout="folder")
     lazy = (
         cytoplex.scan(tmp_path / "h.cpx")
         .with_default_layer("counts")
@@ -465,7 +465,7 @@ def analysed(tmp_path: Path) -> Path:
     )
     var = pd.DataFrame({"length": np.arange(200)}, index=[f"g{i}" for i in range(200)])
     ad.AnnData(sp.csr_matrix(counts), obs=obs, var=var).write_h5ad(tmp_path / "h.h5ad")
-    cytoplex.convert(tmp_path / "h.h5ad", tmp_path / "h.cpx")
+    cytoplex.convert(tmp_path / "h.h5ad", tmp_path / "h.cpx", layout="folder")
     joined = pl.DataFrame({"feature_id": ["g0", "g1"], "score": [1.0, 2.0]})
     (
         cytoplex.scan(tmp_path / "h.cpx")
@@ -483,7 +483,7 @@ def analysed(tmp_path: Path) -> Path:
         .pca(layer="log1p", n_components=3, seed=0)
         .with_features(loading=feature_embedding("X_pca_loadings", 0))
         .join_features(joined, on="feature_id")
-        .sink_zarr(tmp_path / "saved.cpx")
+        .sink_zarr(tmp_path / "saved.cpx", layout="folder")
     )
     return tmp_path / "saved.cpx"
 
@@ -512,8 +512,8 @@ def test_a_saved_store_marks_the_columns_computed_from_the_cells(
     # Issue #16 through save and rescan, over any number of stores.
     import cytoplex
 
-    cytoplex.scan(analysed).sink_zarr(tmp_path / "copy.cpx")
-    cytoplex.concat([analysed], tmp_path / "joined.cpx")
+    cytoplex.scan(analysed).sink_zarr(tmp_path / "copy.cpx", layout="folder")
+    cytoplex.concat([analysed], tmp_path / "joined.cpx", layout="folder")
     for store in (analysed, tmp_path / "copy.cpx", tmp_path / "joined.cpx"):
         entries = _feature_entries(store)
         marked = [name for name, entry in entries.items() if "from_cells" in entry]
@@ -526,7 +526,7 @@ def test_a_saved_store_marks_the_columns_computed_from_the_cells(
         groups = cytoplex.scan(store).aggregate("s", layer="counts")
         assert groups.features.names() == KEPT
         assert groups.features.to_polars().columns == KEPT
-        groups.sink_zarr(tmp_path / "groups.cpx", overwrite=True)
+        groups.sink_zarr(tmp_path / "groups.cpx", overwrite=True, layout="folder")
         written = _feature_entries(tmp_path / "groups.cpx")
         assert list(written) == KEPT
         assert not any("from_cells" in entry for entry in written.values())
@@ -555,7 +555,7 @@ def test_lineage_a_store_cannot_keep_becomes_the_mark(
     (
         atlas.with_features(total=qc.feature_total_counts(layer="counts"))
         .normalize_total(into="counts")
-        .sink_zarr(tmp_path / "rewritten.cpx")
+        .sink_zarr(tmp_path / "rewritten.cpx", layout="folder")
     )
     entry = _feature_entries(tmp_path / "rewritten.cpx")["total"]
     assert entry == {"name": "total", "dtype": "Float64", "from_cells": True}

@@ -885,6 +885,9 @@ file is a zip that is **not compressed**: its chunks and tables already are. It 
 a folder would have, `<name>.cpx`, and it is no new `format_version`: it came with 0.3, and a
 store of any version may be put in one file.
 
+cytoplex writes this form unless told otherwise (`layout="folder"`). `cytoplex.pack` and
+`cytoplex.unpack` turn one form into the other.
+
 - **Entries.** One for each file of §2, named by its path from the store's root with `/`
   between the parts (`zarr.json`, `layers/counts/data/c/0`), with the same bytes as in a
   folder. The root `zarr.json` is at the top of the zip, not in a folder. A modality (§2.2)

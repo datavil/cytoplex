@@ -17,6 +17,13 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Added
 
+- `cytoplex.pack(folder, file)` and `cytoplex.unpack(file, folder)` turn a store folder into one
+  `.cpx` file and back, every file inside with the same bytes. (#75)
+- `sink_zarr()`, `convert()`, `concat()` and `from_anndata()` take `layout`: `"file"` or
+  `"folder"`. (#75)
+- `scan()` and `concat()` read a store that is one file, over the network too. A zip that is
+  compressed, cut off or holds the store in one more folder is refused (`CP-E116`) with what to
+  do. (#75)
 - Shortcut properties that read only the plan, like anndata's: `atlas.cells.columns` and
   `atlas.features.columns` (as Polars' `DataFrame.columns`), `atlas.layers`,
   `atlas.embeddings`, `atlas.graphs` and `atlas.shape`. After a filter, `shape` is
@@ -50,6 +57,14 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Changed
 
+- **A new store is one `.cpx` file, not a folder.** The file is an uncompressed zip of what the
+  folder held, so it can be copied, sent and uploaded like any file, and it is read in place:
+  nothing is unpacked. Existing folders are read as before. Code that only passes the path to
+  cytoplex needs no change. For a script that looks inside the folder
+  (`store / "cells.parquet"`), or deletes it with `shutil.rmtree`, either write with
+  `layout="folder"`, or read through `scan()` (`atlas.cells.to_polars()`), or `unpack()` the file
+  first. Programs of another make that read the Zarr folder need `layout="folder"` too. See
+  [docs/format.md, section 14](docs/format.md#14-a-store-in-one-file). (#75)
 - **The second axis is named `features`, not `genes`**, since a store may hold proteins or
   peaks. The old names are gone, with no aliases; results are the same. (#74)
 

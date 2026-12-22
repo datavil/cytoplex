@@ -860,8 +860,8 @@ Polars frame write `pl.col`; on an atlas write `cp.col`.
     sample = sample.with_default_layer("counts")
     ```
 
-    Give `convert` the Cell Ranger folder or the `.h5` file. It writes a `.cpx` once; from
-    then on, start with `scan`.
+    Give `convert` the Cell Ranger folder or the `.h5` file. It writes one `.cpx` file; from
+    then on, start with `scan`. `layout="folder"` writes a folder instead.
 
 -   ### Go on in scanpy
 

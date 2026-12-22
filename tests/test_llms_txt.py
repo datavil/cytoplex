@@ -113,7 +113,7 @@ def _store(folder: Path) -> Path:
         )
     )
     store = folder / "pbmc.cpx"
-    cytoplex.convert(source, store, layer="counts")
+    cytoplex.convert(source, store, layer="counts", layout="folder")
     shutil.rmtree(source)
     return store
 

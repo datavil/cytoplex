@@ -3,8 +3,10 @@
 Status: accepted in part, Dec 22, 2026. Issue
 [#75](https://github.com/datavil/cytoplex/issues/75) is the plan and wins where the two differ:
 an uncompressed zip, the same `.cpx` name, written directly and by default from 0.4.0 (not 0.3.0,
-as proposed below), with `layout="folder"` on request, `cp.pack` and `cp.unpack`. Nothing is built
-yet. The text below is the proposal as written on Dec 20, 2026.
+as proposed below), with `layout="folder"` on request, `cp.pack` and `cp.unpack`. It is built:
+[format.md §14](../docs/format.md#14-a-store-in-one-file) is the specification. It has its own zip code
+(`zip_index.rs`, `zip_writer.rs`) instead of an existing crate, to write shards in parallel and to
+say what is wrong with a damaged file. The text below is the proposal as written on Dec 20, 2026.
 
 **In short**
 

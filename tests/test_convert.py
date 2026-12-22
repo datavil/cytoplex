@@ -81,7 +81,7 @@ def test_mtx_values_tables_and_layer_name(tmp_path: Path) -> None:
         gzipped=True,
     )
     store = tmp_path / "out.cpx"
-    cytoplex.convert(source / "matrix.mtx.gz", store, layer="raw")
+    cytoplex.convert(source / "matrix.mtx.gz", store, layer="raw", layout="folder")
     schema = _schema(store)
     # The repeated (1, 1) entry is summed and the explicit 0 dropped, as scipy does.
     assert schema["layers"] == [{"name": "raw", "dtype": "uint32", "nnz": 2}]
@@ -96,7 +96,7 @@ def test_duplicate_ids_error_before_writing(tmp_path: Path) -> None:
     source = _mtx_dir(tmp_path / "in", [(1, 1, "1")], ["a", "a", "b"], ["g1"])
     store = tmp_path / "out.cpx"
     with pytest.raises(cytoplex.DuplicateIdError) as raised:
-        cytoplex.convert(source, store)
+        cytoplex.convert(source, store, layout="folder")
     message = _error(raised, "CP-E101")
     assert "cells" in message and "'a'" in message
     assert not store.exists()
@@ -106,7 +106,7 @@ def test_duplicate_ids_suffix_matches_anndata(tmp_path: Path) -> None:
     barcodes = ["a", "a", "b", "a-1", "a"]
     source = _mtx_dir(tmp_path / "in", [(1, 1, "1")], barcodes, ["g", "g"])
     store = tmp_path / "out.cpx"
-    cytoplex.convert(source, store, on_duplicate_ids="suffix")
+    cytoplex.convert(source, store, on_duplicate_ids="suffix", layout="folder")
     cell_ids = pl.read_parquet(store / "cells.parquet")["cell_id"].to_list()
     feature_ids = pl.read_parquet(store / "features.parquet")["feature_id"].to_list()
     # anndata.utils.make_index_unique gives exactly these (checked below if installed).
@@ -125,7 +125,7 @@ def test_empty_mtx_inputs(tmp_path: Path, n_cells: int, n_features: int) -> None
     feature_ids = [f"g{position}" for position in range(n_features)]
     source = _mtx_dir(tmp_path / "in", [], barcodes, feature_ids)
     store = tmp_path / "out.cpx"
-    cytoplex.convert(source, store)
+    cytoplex.convert(source, store, layout="folder")
     schema = _schema(store)
     assert (schema["n_cells"], schema["n_features"]) == (n_cells, n_features)
     assert schema["layers"] == [{"name": "counts", "dtype": "uint32", "nnz": 0}]
@@ -145,7 +145,7 @@ def test_empty_h5ad_inputs(tmp_path: Path, n_cells: int, n_features: int) -> Non
     )
     adata.write_h5ad(path)
     store = tmp_path / "out.cpx"
-    cytoplex.convert(path, store)
+    cytoplex.convert(path, store, layout="folder")
     schema = _schema(store)
     assert (schema["n_cells"], schema["n_features"]) == (n_cells, n_features)
     assert schema["layers"] == [{"name": "counts", "dtype": "float32", "nnz": 0}]
@@ -154,11 +154,11 @@ def test_empty_h5ad_inputs(tmp_path: Path, n_cells: int, n_features: int) -> Non
 def test_overwrite_and_existing_target(tmp_path: Path) -> None:
     source = _mtx_dir(tmp_path / "in", [(1, 1, "1")], ["c"], ["g"])
     store = tmp_path / "out.cpx"
-    cytoplex.convert(source, store)
+    cytoplex.convert(source, store, layout="folder")
     with pytest.raises(cytoplex.StoreInputError) as raised:
-        cytoplex.convert(source, store)
+        cytoplex.convert(source, store, layout="folder")
     _error(raised, "CP-E118")
-    cytoplex.convert(source, store, overwrite=True)
+    cytoplex.convert(source, store, overwrite=True, layout="folder")
     assert _schema(store)["n_cells"] == 1
 
 
@@ -177,7 +177,7 @@ def test_invalid_mtx_values(
     source = _mtx_dir(tmp_path / "in", entries, ["c"], ["g1", "g2", "g3"], field)
     store = tmp_path / "out.cpx"
     with pytest.raises(cytoplex.InputFileError) as raised:
-        cytoplex.convert(source, store)
+        cytoplex.convert(source, store, layout="folder")
     assert isinstance(raised.value, ValueError)
     assert location in _error(raised, "CP-E121")
     assert not store.exists()
@@ -187,31 +187,37 @@ def test_unsupported_inputs(tmp_path: Path) -> None:
     other = tmp_path / "counts.csv"
     other.write_text("a,b\n")
     with pytest.raises(cytoplex.InputFileError) as raised:
-        cytoplex.convert(other, tmp_path / "out.cpx")
+        cytoplex.convert(other, tmp_path / "out.cpx", layout="folder")
     assert ".h5ad" in _error(raised, "CP-E120")
     symmetric = _mtx_dir(tmp_path / "symmetric", [], ["c"], ["g"])
     text = (symmetric / "matrix.mtx").read_text().replace("general", "symmetric")
     (symmetric / "matrix.mtx").write_text(text)
     with pytest.raises(cytoplex.InputFileError) as raised:
-        cytoplex.convert(symmetric, tmp_path / "out.cpx")
+        cytoplex.convert(symmetric, tmp_path / "out.cpx", layout="folder")
     _error(raised, "CP-E120")
     not_hdf5 = tmp_path / "broken.h5ad"
     not_hdf5.write_text("not hdf5")
     with pytest.raises(cytoplex.InputFileError) as raised:
-        cytoplex.convert(not_hdf5, tmp_path / "out.cpx")
+        cytoplex.convert(not_hdf5, tmp_path / "out.cpx", layout="folder")
     _error(raised, "CP-E120")
 
 
 def test_missing_source_and_bad_arguments(tmp_path: Path) -> None:
     with pytest.raises(cytoplex.StoreIOError) as raised:
-        cytoplex.convert(tmp_path / "missing.h5ad", tmp_path / "out.cpx")
+        cytoplex.convert(
+            tmp_path / "missing.h5ad", tmp_path / "out.cpx", layout="folder"
+        )
     _error(raised, "CP-E110")
     source = _mtx_dir(tmp_path / "in", [], ["c"], ["g"])
     with pytest.raises(cytoplex.StoreInputError) as raised:
-        cytoplex.convert(source, tmp_path / "out.cpx", on_duplicate_ids="rename")  # pyright: ignore[reportArgumentType]
+        cytoplex.convert(
+            source,
+            tmp_path / "out.cpx",
+            on_duplicate_ids="rename",  # pyright: ignore[reportArgumentType]
+        )
     _error(raised, "CP-E104")
     with pytest.raises(cytoplex.StoreInputError) as raised:
-        cytoplex.convert(source, tmp_path / "out.cpx", layer="a/b")
+        cytoplex.convert(source, tmp_path / "out.cpx", layer="a/b", layout="folder")
     _error(raised, "CP-E102")
 
 
@@ -255,7 +261,7 @@ def test_unsupported_h5ad_encodings(tmp_path: Path) -> None:
     for position, write_x in enumerate([awkward, future_version, no_encoding, strings]):
         path = _h5ad_with_x(tmp_path / f"bad{position}.h5ad", write_x)
         with pytest.raises(cytoplex.InputFileError) as raised:
-            cytoplex.convert(path, tmp_path / "out.cpx")
+            cytoplex.convert(path, tmp_path / "out.cpx", layout="folder")
         assert f"{path}:/X" in _error(raised, "CP-E120")
     assert not (tmp_path / "out.cpx").exists()
 
@@ -296,7 +302,7 @@ def test_invalid_h5ad_values(tmp_path: Path) -> None:
     for position, (write_x, needle) in enumerate(cases):
         path = _h5ad_with_x(tmp_path / f"bad{position}.h5ad", write_x)
         with pytest.raises(cytoplex.InputFileError) as raised:
-            cytoplex.convert(path, tmp_path / "out.cpx")
+            cytoplex.convert(path, tmp_path / "out.cpx", layout="folder")
         assert needle in _error(raised, "CP-E121")
     assert not (tmp_path / "out.cpx").exists()
 
@@ -313,9 +319,11 @@ def test_h5ad_duplicate_feature_ids(tmp_path: Path) -> None:
     )
     adata.write_h5ad(path)
     with pytest.raises(cytoplex.DuplicateIdError) as raised:
-        cytoplex.convert(path, tmp_path / "out.cpx")
+        cytoplex.convert(path, tmp_path / "out.cpx", layout="folder")
     assert "features" in _error(raised, "CP-E101")
-    cytoplex.convert(path, tmp_path / "out.cpx", on_duplicate_ids="suffix")
+    cytoplex.convert(
+        path, tmp_path / "out.cpx", on_duplicate_ids="suffix", layout="folder"
+    )
     feature_ids = pl.read_parquet(tmp_path / "out.cpx" / "features.parquet")[
         "feature_id"
     ]
@@ -341,7 +349,7 @@ def test_invalid_utf8_ids(tmp_path: Path) -> None:
         dataset.attrs["encoding-version"] = "0.2.0"
         file["obs"].attrs["_index"] = "_index"
     with pytest.raises(cytoplex.InputFileError) as raised:
-        cytoplex.convert(path, tmp_path / "out.cpx")
+        cytoplex.convert(path, tmp_path / "out.cpx", layout="folder")
     assert "element 1" in _error(raised, "CP-E121")
     assert not (tmp_path / "out.cpx").exists()
 
@@ -358,7 +366,7 @@ def test_boolean_matrices_become_uint32(tmp_path: Path, form: str) -> None:
     )
     adata = anndata.AnnData(matrix, layers={"mask": matrix})
     adata.write_h5ad(tmp_path / "in.h5ad")
-    cytoplex.convert(tmp_path / "in.h5ad", tmp_path / "out.cpx")
+    cytoplex.convert(tmp_path / "in.h5ad", tmp_path / "out.cpx", layout="folder")
     atlas = cytoplex.scan(tmp_path / "out.cpx")
     for layer in ("counts", "mask"):
         stored = atlas.layer(layer).to_scipy()
@@ -379,7 +387,7 @@ def test_repeated_boolean_entries_stay_true(tmp_path: Path, form: str) -> None:
         group["data"] = np.array([True, True, False])
 
     path = _h5ad_with_x(tmp_path / "in.h5ad", repeated)
-    cytoplex.convert(path, tmp_path / "out.cpx")
+    cytoplex.convert(path, tmp_path / "out.cpx", layout="folder")
     stored = cytoplex.scan(tmp_path / "out.cpx").layer("counts").to_scipy().toarray()
     expected = np.zeros((2, 3), np.uint32)
     expected[(0, 1) if form == "csr" else (1, 0)] = 1
@@ -421,7 +429,7 @@ def test_10x_feature_columns_keep_their_type(
 ) -> None:
     # Issue #15: any extra feature column that is not text was CP-E120.
     source = _tenx_h5(tmp_path / "in.h5", extra=values)
-    cytoplex.convert(source, tmp_path / "out.cpx")
+    cytoplex.convert(source, tmp_path / "out.cpx", layout="folder")
     features = cytoplex.scan(tmp_path / "out.cpx").features.to_polars()
     assert features["extra"].dtype == dtype
     assert features["extra"].to_list() == values.tolist()
@@ -430,13 +438,13 @@ def test_10x_feature_columns_keep_their_type(
 def test_10x_gene_id_column_becomes_probe_gene_id(tmp_path: Path) -> None:
     # Issue #15: the file's own gene_id column was CP-E110, "could not read input".
     source = _tenx_h5(tmp_path / "in.h5", gene_id=np.array([b"ENSG1", b"ENSG1"]))
-    cytoplex.convert(source, tmp_path / "out.cpx")
+    cytoplex.convert(source, tmp_path / "out.cpx", layout="folder")
     features = cytoplex.scan(tmp_path / "out.cpx").features.to_polars()
     assert features["feature_id"].to_list() == ["ENSG1|CD3E|a", "ENSG1|CD3E|b"]
     assert features["probe_gene_id"].to_list() == ["ENSG1", "ENSG1"]
     # Without a gene_id of its own, a file may use the name probe_gene_id.
     source = _tenx_h5(tmp_path / "own.h5", probe_gene_id=np.array([b"P1", b"P2"]))
-    cytoplex.convert(source, tmp_path / "own.cpx")
+    cytoplex.convert(source, tmp_path / "own.cpx", layout="folder")
     features = cytoplex.scan(tmp_path / "own.cpx").features.to_polars()
     assert features["probe_gene_id"].to_list() == ["P1", "P2"]
 
@@ -452,7 +460,7 @@ def test_10x_feature_column_name_clashes(
     extra = {name: np.array([b"a", b"b"]) for name in columns}
     source = _tenx_h5(tmp_path / "in.h5", **extra)
     with pytest.raises(cytoplex.InputFileError) as raised:
-        cytoplex.convert(source, tmp_path / "out.cpx")
+        cytoplex.convert(source, tmp_path / "out.cpx", layout="folder")
     message = _error(raised, "CP-E120")
     assert f"in.h5:/matrix/features/{clash}" in message
     assert "rename" in message
@@ -468,7 +476,7 @@ def test_10x_filtered_barcodes_become_a_boolean_cell_column(
     source = _tenx_h5(tmp_path / "in.h5")
     with h5py.File(source, "a") as file:
         file["matrix/filtered_barcodes"] = np.array([1, 0, 1], dtype)
-    cytoplex.convert(source, tmp_path / "out.cpx")
+    cytoplex.convert(source, tmp_path / "out.cpx", layout="folder")
     cells = cytoplex.scan(tmp_path / "out.cpx").cells.to_polars()
     assert cells["filtered_barcodes"].dtype == pl.Boolean
     assert cells["filtered_barcodes"].to_list() == [True, False, True]
@@ -480,7 +488,7 @@ def test_10x_filtered_barcodes_of_another_length_are_refused(tmp_path: Path) -> 
     with h5py.File(source, "a") as file:
         file["matrix/filtered_barcodes"] = np.array([True, False])
     with pytest.raises(cytoplex.InputFileError) as raised:
-        cytoplex.convert(source, tmp_path / "out.cpx")
+        cytoplex.convert(source, tmp_path / "out.cpx", layout="folder")
     assert "filtered_barcodes" in _error(raised, "CP-E121")
     assert not (tmp_path / "out.cpx").exists()
 
@@ -488,7 +496,7 @@ def test_10x_filtered_barcodes_of_another_length_are_refused(tmp_path: Path) -> 
 def test_10x_boolean_matrix_becomes_uint32(tmp_path: Path) -> None:
     # Issue #11 fixed .h5ad matrices; a 10x .h5 takes the same path.
     source = _tenx_h5(tmp_path / "in.h5", data=np.array([True, False, True]))
-    cytoplex.convert(source, tmp_path / "out.cpx")
+    cytoplex.convert(source, tmp_path / "out.cpx", layout="folder")
     stored = cytoplex.scan(tmp_path / "out.cpx").layer("counts").to_scipy()
     assert stored.dtype == np.uint32
     np.testing.assert_array_equal(stored.toarray(), [[1, 0], [0, 0], [1, 0]])

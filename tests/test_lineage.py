@@ -44,7 +44,7 @@ def _store(path: Path) -> Path:
     )
     source = path.with_suffix(".h5ad")
     adata.write_h5ad(source)
-    cytoplex.convert(source, path, layer="counts")
+    cytoplex.convert(source, path, layer="counts", layout="folder")
     schema_path = path / "schema.json"
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     for column in schema["cells"]["columns"]:

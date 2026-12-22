@@ -157,6 +157,7 @@ def prepare(size: str, data_dir: Path) -> dict[str, Any]:
     if not shape_file.exists():
         h5ad.unlink(missing_ok=True)
         shutil.rmtree(store, ignore_errors=True)
+        store.unlink(missing_ok=True)
         n_cells = SIZES[size]
         if n_cells is None:
             _write_pbmc3k(h5ad)
@@ -172,6 +173,7 @@ def prepare(size: str, data_dir: Path) -> dict[str, Any]:
         # leaves a half-written store that later runs would take as cached.
         partial = folder / "store.cpx.partial"
         shutil.rmtree(partial, ignore_errors=True)
+        partial.unlink(missing_ok=True)
         start = time.perf_counter()
         cp.convert(str(h5ad), str(partial), layer="counts")
         convert_seconds = round(time.perf_counter() - start, 3)

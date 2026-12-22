@@ -170,7 +170,7 @@ def test_identical_on_one_four_and_all_threads(pbmc3k: Path, tmp_path: Path) -> 
     found: list[dict[str, str]] = []
     for threads in sorted({1, 4, ALL_THREADS}):
         output = tmp_path / f"{threads}.cpx"
-        plan.sink_zarr(output, threads=threads)
+        plan.sink_zarr(output, threads=threads, layout="folder")
         found.append(checksums(output))
     assert all(sums == found[0] for sums in found)
     assert any(name.startswith("embeddings/metacells_centroids") for name in found[0])

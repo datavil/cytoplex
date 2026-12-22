@@ -46,7 +46,9 @@ def _write(target: Path, seed: int, *, overwrite: bool = False) -> Path:
     )
     source = target.with_suffix(".source.h5ad")
     adata.write_h5ad(source)
-    cytoplex.convert(source, target, layer="counts", overwrite=overwrite)
+    cytoplex.convert(
+        source, target, layer="counts", overwrite=overwrite, layout="folder"
+    )
     return target
 
 
@@ -320,7 +322,7 @@ def test_a_store_changed_since_the_scan_is_refused(
     store = _write(tmp_path / "atlas.cpx", seed=1)
     matrix = cytoplex.scan(store).layer("counts")
     few = cytoplex.scan(shared).filter(total_counts(layer="counts") > 300)
-    few.sink_zarr(store, overwrite=True)
+    few.sink_zarr(store, overwrite=True, layout="folder")
     with pytest.raises(cytoplex.CorruptStoreError) as raised:
         matrix.to_batches(n_cells=10, memory_limit=memory_limit)
     assert raised.value.code == "CP-E127"

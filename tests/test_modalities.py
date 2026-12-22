@@ -43,7 +43,7 @@ def cite(tmp_path: Path) -> Path:
         "G1\tX\tGene Expression\nG2\tY\tGene Expression\nG3\tZ\tGene Expression\n"
     )
     plain = tmp_path / "plain.cpx"
-    cytoplex.convert(source, plain, layer="counts")
+    cytoplex.convert(source, plain, layer="counts", layout="folder")
     root = tmp_path / "cite.cpx"
     shutil.copytree(plain, root)
     shutil.rmtree(root / "layers" / "counts")
@@ -76,7 +76,9 @@ def test_the_store_itself_is_refused(cite: Path, tmp_path: Path) -> None:
     target = tmp_path / "out.cpx"
     calls: list[Callable[[], object]] = [
         lambda: cytoplex.scan(cite),
-        lambda: cytoplex.concat([cite, tmp_path / "plain.cpx"], target),
+        lambda: cytoplex.concat(
+            [cite, tmp_path / "plain.cpx"], target, layout="folder"
+        ),
     ]
     for call in calls:
         with pytest.raises(cytoplex.StoreInputError) as raised:
@@ -124,11 +126,14 @@ def test_no_sink_replaces_a_modality_or_its_store(cite: Path, tmp_path: Path) ->
     ]
     for atlas, target in cases:
         with pytest.raises(cytoplex.StoreInputError) as raised:
-            atlas.sink_zarr(target, overwrite=True)
+            atlas.sink_zarr(target, overwrite=True, layout="folder")
         assert raised.value.code == "CP-E118", target
     with pytest.raises(cytoplex.StoreInputError) as raised:
         cytoplex.concat(
-            [cite / "modalities" / "rna", tmp_path / "plain.cpx"], cite, overwrite=True
+            [cite / "modalities" / "rna", tmp_path / "plain.cpx"],
+            cite,
+            overwrite=True,
+            layout="folder",
         )
     assert raised.value.code == "CP-E118"
     with pytest.raises(cytoplex.StoreInputError) as raised:
@@ -136,6 +141,6 @@ def test_no_sink_replaces_a_modality_or_its_store(cite: Path, tmp_path: Path) ->
     assert raised.value.code == "CP-E123"
     assert _files(cite) == before
     # A plan on another store may still replace it when asked.
-    plain.sink_zarr(cite, overwrite=True)
+    plain.sink_zarr(cite, overwrite=True, layout="folder")
     assert "modalities" not in json.loads((cite / "schema.json").read_text())
     assert not (cite / "modalities").exists()

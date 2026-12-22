@@ -2055,7 +2055,7 @@ class Atlas:
         path: builtins.str | os.PathLike[builtins.str],
         /,
         *,
-        layout: typing.Literal["file", "folder"] = "folder",
+        layout: typing.Literal["file", "folder"] = "file",
         overwrite: builtins.bool = False,
         memory_limit: builtins.str | builtins.int | None = None,
         threads: builtins.int | None = None,
@@ -2077,10 +2077,11 @@ class Atlas:
         Parameters
         ----------
         path : str or os.PathLike[str]
-            The new store, a ``.cpx`` folder or file.
-        layout : {"file", "folder"}, default="folder"
-            ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
-            content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
+            The new store, such as ``"normalized.cpx"``.
+        layout : {"file", "folder"}, default="file"
+            ``"file"`` writes one ``.cpx`` file, which can be copied, sent and uploaded like
+            any file; ``"folder"`` a ``.cpx`` folder with the same content. ``scan`` reads both;
+            ``pack`` and ``unpack`` turn one into the other.
         overwrite : bool, default=False
             Replace a cytoplex store already at ``path``, in either layout, once the new one is
             complete.
@@ -4749,7 +4750,7 @@ def from_anndata(
     raw_layer: builtins.str | None = None,
     on_duplicate_ids: typing.Literal["error", "suffix"] = "error",
     symbol: builtins.str | None = None,
-    layout: typing.Literal["file", "folder"] = "folder",
+    layout: typing.Literal["file", "folder"] = "file",
     overwrite: builtins.bool = False,
 ) -> Atlas:
     r"""
@@ -4787,9 +4788,10 @@ def from_anndata(
         The feature column (``var``) that holds the gene symbols, such as ``"feature_name"``
         in CELLxGENE files. A copy of it becomes the ``symbol`` column, which
         ``by="symbol"`` reads. Default: the object's own ``symbol`` column, if any.
-    layout : {"file", "folder"}, default="folder"
-        ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
-        content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
+    layout : {"file", "folder"}, default="file"
+        ``"file"`` writes one ``.cpx`` file, which can be copied, sent and uploaded like
+        any file; ``"folder"`` a ``.cpx`` folder with the same content. ``scan`` reads both;
+        ``pack`` and ``unpack`` turn one into the other.
     overwrite : bool, default=False
         Replace an existing cytoplex store at ``target``, in either layout, once the new one is
         complete.

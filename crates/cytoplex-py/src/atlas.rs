@@ -2604,10 +2604,11 @@ impl Atlas {
     /// Parameters
     /// ----------
     /// path : str or os.PathLike[str]
-    ///     The new store, a ``.cpx`` folder or file.
-    /// layout : {"file", "folder"}, default="folder"
-    ///     ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
-    ///     content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
+    ///     The new store, such as ``"normalized.cpx"``.
+    /// layout : {"file", "folder"}, default="file"
+    ///     ``"file"`` writes one ``.cpx`` file, which can be copied, sent and uploaded like
+    ///     any file; ``"folder"`` a ``.cpx`` folder with the same content. ``scan`` reads both;
+    ///     ``pack`` and ``unpack`` turn one into the other.
     /// overwrite : bool, default=False
     ///     Replace a cytoplex store already at ``path``, in either layout, once the new one is
     ///     complete.
@@ -2665,7 +2666,7 @@ impl Atlas {
     /// 'float32'
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (
-        path, /, *, layout = "folder", overwrite = false, memory_limit = None, threads = None, progress = None
+        path, /, *, layout = "file", overwrite = false, memory_limit = None, threads = None, progress = None
     ))]
     fn sink_zarr(
         &self,

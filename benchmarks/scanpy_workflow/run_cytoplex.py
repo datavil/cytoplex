@@ -50,6 +50,7 @@ def run(
     """
     for path in (store_path, output_path):
         shutil.rmtree(path, ignore_errors=True)
+        Path(path).unlink(missing_ok=True)
     timings: dict[str, float] = {}
     start = time.perf_counter()
     cp.convert(input_path, store_path, layer="counts")
@@ -81,9 +82,7 @@ def run(
     result = cp.scan(output_path)
     timings["n_cells_kept"] = result.count_cells()
     timings["n_clusters"] = result.cells.to_polars()["leiden"].n_unique()
-    timings["store_mb"] = (
-        sum(f.stat().st_size for f in Path(store_path).rglob("*") if f.is_file()) / 1e6
-    )
+    timings["store_mb"] = Path(store_path).stat().st_size / 1e6
     return timings
 
 

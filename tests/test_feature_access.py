@@ -74,7 +74,7 @@ def _store(folder: Path) -> Path:
         )
     )
     store = folder / "pbmc.cpx"
-    cytoplex.convert(source, store, layer="counts")
+    cytoplex.convert(source, store, layer="counts", layout="folder")
     return store
 
 
@@ -90,7 +90,7 @@ def two_layers(tmp_path: Path) -> Path:
     target = tmp_path / "two.cpx"
     cytoplex.scan(source).normalize_total(
         14.0, layer="counts", into="doubled"
-    ).sink_zarr(target)
+    ).sink_zarr(target, layout="folder")
     return target
 
 
@@ -130,7 +130,7 @@ def migration(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     folder = tmp_path_factory.mktemp("migration")
     h5ad = folder / "pbmc3k.h5ad"
     to_anndata(load_fixture("pbmc3k")).write_h5ad(h5ad)
-    cytoplex.convert(h5ad, folder / "pbmc3k.cpx", layer="counts")
+    cytoplex.convert(h5ad, folder / "pbmc3k.cpx", layer="counts", layout="folder")
     setup = (
         _setup_block()
         .replace('"pbmc3k.h5ad"', repr(str(h5ad)))
@@ -387,7 +387,7 @@ def test_store_replaced_after_scan_is_refused(store: Path, tmp_path: Path) -> No
     replacement = _store(other)
     cytoplex.scan(replacement).normalize_total(
         10.0, layer="counts", into="normalized"
-    ).sink_zarr(store, overwrite=True)
+    ).sink_zarr(store, overwrite=True, layout="folder")
     with pytest.raises(CorruptStoreError, match="CP-E127"):
         atlas.cell_ids()
     with pytest.raises(CorruptStoreError, match="CP-E127"):

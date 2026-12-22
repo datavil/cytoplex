@@ -53,7 +53,7 @@ def _store(fixture: str, folder: Path) -> Path:
     source = folder / f"{fixture}.h5ad"
     to_anndata(load_fixture(name)).write_h5ad(source)
     store = folder / f"{fixture}.cpx"
-    cytoplex.convert(source, store, layer="counts")
+    cytoplex.convert(source, store, layer="counts", layout="folder")
     return store
 
 

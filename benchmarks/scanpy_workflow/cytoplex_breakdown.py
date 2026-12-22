@@ -6,6 +6,7 @@ import json
 import shutil
 import sys
 import time
+from pathlib import Path
 from typing import Literal
 
 import cytoplex as cp
@@ -68,6 +69,7 @@ if __name__ == "__main__":
     cumulative: dict[str, float] = {}
     for step_name, plan in build_prefixes(store_path).items():
         shutil.rmtree(output_path, ignore_errors=True)
+        Path(output_path).unlink(missing_ok=True)
         start = time.perf_counter()
         plan.sink_zarr(output_path)
         cumulative[step_name] = round(time.perf_counter() - start, 2)

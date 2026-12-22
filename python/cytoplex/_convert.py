@@ -20,7 +20,7 @@ def convert(
     raw_layer: str | None = None,
     on_duplicate_ids: Literal["error", "suffix"] = "error",
     symbol: str | None = None,
-    layout: Literal["file", "folder"] = "folder",
+    layout: Literal["file", "folder"] = "file",
     overwrite: bool = False,
 ) -> None:
     """Import a single-cell matrix file into a new cytoplex store.
@@ -69,9 +69,10 @@ def convert(
         ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
         column, which ``by="symbol"`` reads. ``None``: the input's own ``symbol`` column, if
         any (10x inputs have one).
-    layout : {"file", "folder"}, default="folder"
-        ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
-        content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
+    layout : {"file", "folder"}, default="file"
+        ``"file"`` writes one ``.cpx`` file, which can be copied, sent and uploaded like any
+        file; ``"folder"`` a ``.cpx`` folder with the same content. ``scan`` reads both;
+        ``pack`` and ``unpack`` turn one into the other.
     overwrite : bool, default=False
         Replace an existing cytoplex store at ``target``, in either layout, once the new one
         is complete.
@@ -108,7 +109,7 @@ def convert(
 
     Examples
     --------
-    >>> import json, tempfile
+    >>> import tempfile
     >>> from pathlib import Path
     >>> import cytoplex as cp
     >>> folder = Path(tempfile.mkdtemp())
@@ -122,9 +123,9 @@ def convert(
     ...     "ENSG03\\tMS4A1\\tGene Expression\\n"
     ... )
     >>> cp.convert(folder, folder / "pbmc.cpx")
-    >>> schema = json.loads((folder / "pbmc.cpx" / "schema.json").read_text())
-    >>> schema["n_cells"], schema["n_features"], schema["layers"]
-    (2, 3, [{'name': 'counts', 'dtype': 'uint32', 'nnz': 3}])
+    >>> atlas = cp.scan(folder / "pbmc.cpx")
+    >>> atlas.shape, atlas.layers
+    ((2, 3), ['counts'])
     """
     _cytoplex.convert(
         os.fspath(source),

@@ -41,7 +41,7 @@ def store(tmp_path: Path) -> Path:
     features = b"ENSG01\tCD3E\tGene Expression\nENSG02\tCD4\tGene Expression\nENSG03\tMS4A1\tGene Expression\n"
     (source / "features.tsv.gz").write_bytes(gzip.compress(features))
     target = tmp_path / "pbmc.cpx"
-    cytoplex.convert(source, target, layer="counts")
+    cytoplex.convert(source, target, layer="counts", layout="folder")
     return target
 
 
@@ -160,7 +160,7 @@ def test_provenance_records_the_device_the_run_used(
 ) -> None:
     plan = _plan(store, device)
     target = tmp_path / f"{device}.cpx"
-    plan.sink_zarr(target, threads=1)
+    plan.sink_zarr(target, threads=1, layout="folder")
     provenance = json.loads((target / "provenance.json").read_text())
     # The resolved device, not the request: every step ran where explain() said.
     explained = plan.explain(format="json")
@@ -195,10 +195,10 @@ def test_the_last_on_holds_across_an_aggregate(
     target = tmp_path / "out.cpx"
     if device == "metal" and "metal" not in explained["found"]:
         with pytest.raises(cytoplex.DeviceError) as raised:
-            plan.sink_zarr(target)
+            plan.sink_zarr(target, layout="folder")
         assert raised.value.code == "CP-E504"
         return
-    plan.sink_zarr(target)
+    plan.sink_zarr(target, layout="folder")
     provenance = json.loads((target / "provenance.json").read_text())
     assert provenance["devices"]["requested"] == device
 
@@ -240,7 +240,7 @@ def test_provenance_records_each_steps_device(store: Path, tmp_path: Path) -> No
     written: list[Path] = []
     for threads in (1, 4):
         target = tmp_path / f"auto-{threads}.cpx"
-        plan.sink_zarr(target, threads=threads)
+        plan.sink_zarr(target, threads=threads, layout="folder")
         written.append(target)
     provenance = json.loads((written[0] / "provenance.json").read_text())
     devices = provenance["devices"]

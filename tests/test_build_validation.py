@@ -65,7 +65,7 @@ def _store(path: Path) -> Path:
     )
     source = path.with_suffix(".h5ad")
     adata.write_h5ad(source)
-    cytoplex.convert(source, path, layer="counts")
+    cytoplex.convert(source, path, layer="counts", layout="folder")
     return path
 
 

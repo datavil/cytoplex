@@ -24,7 +24,7 @@ def concat(
     layer: str = "counts",
     on_duplicate_ids: Literal["error", "suffix"] = "error",
     symbol: str | None = None,
-    layout: Literal["file", "folder"] = "folder",
+    layout: Literal["file", "folder"] = "file",
     overwrite: bool = False,
 ) -> None:
     """Combine several samples into a new cytoplex store, as ``anndata.concat``.
@@ -72,9 +72,10 @@ def concat(
         ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
         column, which ``by="symbol"`` reads. ``None``: each input's own ``symbol`` column, if
         any. Stores keep their ``symbol`` column.
-    layout : {"file", "folder"}, default="folder"
-        ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
-        content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
+    layout : {"file", "folder"}, default="file"
+        ``"file"`` writes one ``.cpx`` file, which can be copied, sent and uploaded like any
+        file; ``"folder"`` a ``.cpx`` folder with the same content. ``scan`` reads both;
+        ``pack`` and ``unpack`` turn one into the other.
     overwrite : bool, default=False
         Replace an existing cytoplex store at ``target``, in either layout, once the new one
         is complete.
@@ -113,9 +114,8 @@ def concat(
 
     Examples
     --------
-    >>> import json, tempfile
+    >>> import tempfile
     >>> from pathlib import Path
-    >>> import polars as pl
     >>> import cytoplex as cp
     >>> folder = Path(tempfile.mkdtemp())
     >>> for name, features in [("a", "ENSG01\\tCD3E\\nENSG02\\tCD4\\n"), ("b", "ENSG02\\tCD4\\n")]:
@@ -129,10 +129,10 @@ def concat(
     ...     _ = (sample / "barcodes.tsv").write_text(f"{name}-AAAC-1\\n")
     ...     _ = (sample / "genes.tsv").write_text(features)
     >>> cp.concat([folder / "a", folder / "b"], folder / "both.cpx", join="outer")
-    >>> schema = json.loads((folder / "both.cpx" / "schema.json").read_text())
-    >>> schema["n_cells"], schema["n_features"]
+    >>> both = cp.scan(folder / "both.cpx")
+    >>> both.shape
     (2, 2)
-    >>> pl.read_parquet(folder / "both.cpx" / "cells.parquet")["sample"].to_list()
+    >>> both.cells.to_polars()["sample"].to_list()
     ['a', 'b']
     """
     if isinstance(sources, (str, os.PathLike)):

@@ -52,7 +52,7 @@ def scanned(tmp_path_factory: pytest.TempPathFactory) -> Atlas:
     features = pd.DataFrame(index=[f"g{i}" for i in range(3)])
     values = csr_matrix(np.ones((N, 3), dtype="float32"))
     anndata.AnnData(values, obs=cells, var=features).write_h5ad(directory / "a.h5ad")
-    cytoplex.convert(directory / "a.h5ad", directory / "a.cpx")
+    cytoplex.convert(directory / "a.h5ad", directory / "a.cpx", layout="folder")
     rows = np.stack([10.0 * group, np.arange(N) / N], axis=1).astype("float32")
     return (
         cytoplex.scan(directory / "a.cpx")
@@ -191,7 +191,7 @@ def test_the_schema_says_enum_from_the_start(scanned: Atlas, step: Step) -> None
 def test_a_written_store_records_the_number_of_categories(
     scanned: Atlas, tmp_path: Path
 ) -> None:
-    _leiden(scanned).sink_zarr(tmp_path / "out.cpx")
+    _leiden(scanned).sink_zarr(tmp_path / "out.cpx", layout="folder")
     schema = json.loads((tmp_path / "out.cpx" / "schema.json").read_text())
     column = next(c for c in schema["cells"]["columns"] if c["name"] == "label")
     assert (column["n_categories"], column["ordered"]) == (4, False)

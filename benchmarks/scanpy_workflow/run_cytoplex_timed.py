@@ -63,6 +63,7 @@ def main() -> None:
     arguments = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).parent))
     sys.argv = [sys.argv[0], "--with-umap"]
+    import cytoplex as cp
     from cytoplex_breakdown import build_prefixes
 
     load_average = [round(value, 1) for value in os.getloadavg()]
@@ -70,13 +71,12 @@ def main() -> None:
     if arguments.device != "cpu":
         plan = plan.on(device=arguments.device)
     shutil.rmtree(arguments.output_path, ignore_errors=True)
+    Path(arguments.output_path).unlink(missing_ok=True)
     start = time.perf_counter()
     plan.sink_zarr(arguments.output_path, threads=arguments.threads)
     seconds = time.perf_counter() - start
     peak_mb = peak_rss_mb()
-    provenance = json.loads(
-        (Path(arguments.output_path) / "provenance.json").read_text()
-    )
+    provenance = cp.scan(arguments.output_path).metadata()
     run = provenance.get("run", {})
     print(
         json.dumps(

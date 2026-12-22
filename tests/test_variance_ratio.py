@@ -38,7 +38,7 @@ def plan(tmp_path: Path, values: np.ndarray) -> _cytoplex.Atlas:
         obs=pd.DataFrame(index=[f"c{number}" for number in range(N_CELLS)]),
         var=pd.DataFrame(index=[f"g{number}" for number in range(N_FEATURES)]),
     )
-    atlas = cytoplex.from_anndata(adata, tmp_path / "a.cpx")
+    atlas = cytoplex.from_anndata(adata, tmp_path / "a.cpx", layout="folder")
     return atlas.pca(layer="counts", n_components=WIDTH, seed=0)
 
 
@@ -60,10 +60,10 @@ def test_saving_filtering_and_threads_keep_the_bits(
     plan: _cytoplex.Atlas, tmp_path: Path
 ) -> None:
     expected = plan.embedding("X_pca").variance_ratio(threads=1)
-    plan.sink_zarr(tmp_path / "first.cpx")
+    plan.sink_zarr(tmp_path / "first.cpx", layout="folder")
     stored = cytoplex.scan(tmp_path / "first.cpx")
     some = stored.filter(cytoplex.cell_column("cell_id") != "c3")
-    some.sink_zarr(tmp_path / "second.cpx")
+    some.sink_zarr(tmp_path / "second.cpx", layout="folder")
     for atlas in (
         plan,
         plan.collect(),
@@ -87,7 +87,7 @@ def test_an_embedding_without_variances_is_refused(
             given.embedding(name).variance_ratio()
         assert raised.value.code == "CP-E215"
     # Saved by cytoplex 0.2.0: no variances, and the values read as before.
-    plan.sink_zarr(tmp_path / "old.cpx")
+    plan.sink_zarr(tmp_path / "old.cpx", layout="folder")
     path = tmp_path / "old.cpx" / "embeddings" / "X_pca" / "zarr.json"
     array = json.loads(path.read_text())
     variances = array["attributes"]["cytoplex"].pop("pca")
@@ -109,9 +109,9 @@ def test_constant_values_have_no_ratio(tmp_path: Path) -> None:
     adata = anndata.AnnData(csr_matrix(np.ones((20, 5), np.float32)))
     adata.obs_names = [f"c{number}" for number in range(20)]
     adata.var_names = [f"g{number}" for number in range(5)]
-    atlas = cytoplex.from_anndata(adata, tmp_path / "a.cpx")
+    atlas = cytoplex.from_anndata(adata, tmp_path / "a.cpx", layout="folder")
     plan = atlas.pca(layer="counts", n_components=2, seed=0)
-    plan.sink_zarr(tmp_path / "b.cpx")
+    plan.sink_zarr(tmp_path / "b.cpx", layout="folder")
     for source in (plan, cytoplex.scan(tmp_path / "b.cpx")):
         frame = source.embedding("X_pca").variance_ratio()
         assert frame["variance"].to_list() == [0.0, 0.0]

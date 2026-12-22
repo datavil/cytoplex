@@ -38,7 +38,7 @@ def store(tmp_path: Path) -> Path:
     folder = tmp_path / "stores"
     folder.mkdir()
     target = folder / "pbmc.cpx"
-    cytoplex.convert(source, target, layer="counts")
+    cytoplex.convert(source, target, layer="counts", layout="folder")
     return target
 
 

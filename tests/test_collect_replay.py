@@ -44,7 +44,7 @@ def store(tmp_path: Path) -> Path:
     source = tmp_path / "source.h5ad"
     to_anndata(load_fixture("synthetic")).write_h5ad(source)
     target = tmp_path / "store.cpx"
-    cytoplex.convert(source, target)
+    cytoplex.convert(source, target, layout="folder")
     return target
 
 
@@ -75,7 +75,7 @@ def _assert_replays(build: Callable[[], Atlas], folder: Path, temporary: Path) -
     again from its record alone. Returns the first store."""
     first, second = folder / "first.cpx", folder / "second.cpx"
     atlas = build()
-    atlas.sink_zarr(first, threads=2)
+    atlas.sink_zarr(first, threads=2, layout="folder")
     del atlas
     gc.collect()
     assert list(temporary.iterdir()) == []
@@ -85,7 +85,7 @@ def _assert_replays(build: Callable[[], Atlas], folder: Path, temporary: Path) -
     rebuilt = scan(first).provenance()
     assert json.loads(rebuilt.to_json()) == _provenance(first)["plan"]
     assert from_json(rebuilt.to_json()).to_json() == rebuilt.to_json()
-    rebuilt.sink_zarr(second, threads=1)
+    rebuilt.sink_zarr(second, threads=1, layout="folder")
     assert _files(first) == _files(second)
     assert _provenance(first)["run"]["timings"].keys() == (
         _provenance(second)["run"]["timings"].keys()
@@ -135,7 +135,7 @@ def test_the_collect_step_keeps_the_numbers_of_the_run(
     )
     copies.obs["position"] = np.arange(copies.n_obs)
     copies.write_h5ad(tmp_path / "large.h5ad")
-    cytoplex.convert(tmp_path / "large.h5ad", tmp_path / "large.cpx")
+    cytoplex.convert(tmp_path / "large.h5ad", tmp_path / "large.cpx", layout="folder")
 
     position = cell_column("position")
     kept = scan(tmp_path / "large.cpx").filter((position > 999) & (position < 4_500))
@@ -146,7 +146,7 @@ def test_the_collect_step_keeps_the_numbers_of_the_run(
 
     first = _assert_replays(lambda: analysis(kept.collect()), tmp_path, temporary)
     # The case tells: the same steps without the collect give other numbers.
-    analysis(kept).sink_zarr(tmp_path / "other.cpx")
+    analysis(kept).sink_zarr(tmp_path / "other.cpx", layout="folder")
     other = _files(tmp_path / "other.cpx")
     embedding = {
         name: data for name, data in _files(first).items() if "X_pca/c/" in name
@@ -209,7 +209,7 @@ def test_collect_and_aggregate_combine(
 def test_a_rebuilt_plan_can_be_extended_and_collected(
     store: Path, tmp_path: Path, temporary: Path
 ) -> None:
-    _collect_twice(scan(store)).sink_zarr(tmp_path / "start.cpx")
+    _collect_twice(scan(store)).sink_zarr(tmp_path / "start.cpx", layout="folder")
     start = tmp_path / "start.cpx"
 
     first = _assert_replays(
@@ -277,7 +277,7 @@ def test_a_live_collected_atlas_is_not_written_again(
         stores.update(temporary.iterdir())
 
     plan = collected.log1p(layer="counts", into="log1p")
-    plan.sink_zarr(tmp_path / "out.cpx", progress=watch)
+    plan.sink_zarr(tmp_path / "out.cpx", progress=watch, layout="folder")
     plan.cells.to_polars()
     plan.pull(cell_column("batch"))
     stores.update(temporary.iterdir())
@@ -294,7 +294,7 @@ def test_a_live_collected_atlas_is_not_written_again(
 
 
 def _replayed(store: Path, tmp_path: Path) -> Atlas:
-    _collect_twice(scan(store)).sink_zarr(tmp_path / "start.cpx")
+    _collect_twice(scan(store)).sink_zarr(tmp_path / "start.cpx", layout="folder")
     gc.collect()
     return scan(tmp_path / "start.cpx").provenance()
 
@@ -346,13 +346,15 @@ def test_the_run_arguments_reach_a_replay(
         calls.append((done, total))
 
     with pytest.raises(cytoplex.PlanError, match="CP-E215"):
-        rebuilt.sink_zarr(target, threads=0)
+        rebuilt.sink_zarr(target, threads=0, layout="folder")
     with pytest.raises(cytoplex.PlanError, match="CP-E215"):
-        rebuilt.sink_zarr(target, memory_limit="much")
+        rebuilt.sink_zarr(target, memory_limit="much", layout="folder")
     with pytest.raises(cytoplex.MemoryLimitError, match="CP-E401"):
-        rebuilt.sink_zarr(target, memory_limit=1_000, progress=record)
+        rebuilt.sink_zarr(target, memory_limit=1_000, progress=record, layout="folder")
     assert calls == []
-    rebuilt.sink_zarr(target, memory_limit="2GB", threads=1, progress=record)
+    rebuilt.sink_zarr(
+        target, memory_limit="2GB", threads=1, progress=record, layout="folder"
+    )
     # Three runs, each to its end: the two collects and the sink.
     assert sum(done == total for done, total in calls) >= 3
     assert list(temporary.iterdir()) == []
@@ -386,13 +388,13 @@ def test_a_cancelled_or_failed_replay_leaves_nothing(
         return progress
 
     with pytest.raises(Stop):
-        rebuilt.sink_zarr(target, progress=stop(Stop()))
+        rebuilt.sink_zarr(target, progress=stop(Stop()), layout="folder")
     assert not target.exists()
     assert list(temporary.iterdir()) == []
     previous = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         with pytest.raises(KeyboardInterrupt):
-            rebuilt.sink_zarr(target, progress=stop(None))
+            rebuilt.sink_zarr(target, progress=stop(None), layout="folder")
     finally:
         signal.signal(signal.SIGINT, previous)
     assert not target.exists()
@@ -405,7 +407,7 @@ def test_a_source_that_is_gone_is_coded(
     rebuilt = _replayed(store, tmp_path)
     os.rename(store, tmp_path / "moved.cpx")
     with pytest.raises(cytoplex.CytoplexError, match="CP-E116"):
-        rebuilt.sink_zarr(tmp_path / "out.cpx")
+        rebuilt.sink_zarr(tmp_path / "out.cpx", layout="folder")
     assert list(temporary.iterdir()) == []
 
 
@@ -426,7 +428,9 @@ def test_the_steps_before_a_collect_keep_their_device(
     later = scan(first).provenance().on(device="cuda").log1p(layer="counts", into="l2")
     with pytest.raises(cytoplex.DeviceError, match="CP-E504"):
         later.sink_zarr(
-            tmp_path / "gpu.cpx", progress=lambda done, _: calls.append(done)
+            tmp_path / "gpu.cpx",
+            progress=lambda done, _: calls.append(done),
+            layout="folder",
         )
     assert calls == []
 
@@ -460,7 +464,7 @@ def test_a_sink_never_replaces_the_input_of_the_chain(
     before = _files(store), (store.parent / "source.h5ad").read_bytes()
     live = _CHAINS[chain](scan(origin))
     first = tmp_path / "first.cpx"
-    live.sink_zarr(first)
+    live.sink_zarr(first, layout="folder")
     calls: list[int] = []
 
     def progress(done: int, _total: int) -> None:
@@ -470,7 +474,9 @@ def test_a_sink_never_replaces_the_input_of_the_chain(
     for atlas in (live, scan(first).provenance()):
         for target in (origin, origin / "inner"):
             with pytest.raises(cytoplex.StoreInputError, match="plan reads") as raised:
-                atlas.sink_zarr(target, overwrite=True, progress=progress)
+                atlas.sink_zarr(
+                    target, overwrite=True, progress=progress, layout="folder"
+                )
             assert raised.value.code == "CP-E118"
             assert "not an input" in str(raised.value)
             with pytest.raises(cytoplex.StoreInputError, match="plan reads") as raised:
@@ -481,10 +487,10 @@ def test_a_sink_never_replaces_the_input_of_the_chain(
 
     # Any other store or file is still replaced, and only with overwrite.
     with pytest.raises(cytoplex.StoreInputError, match="CP-E118"):
-        live.sink_zarr(first, progress=progress)
+        live.sink_zarr(first, progress=progress, layout="folder")
     assert calls == []
-    cytoplex.convert(tmp_path / "source.h5ad", first, overwrite=True)
-    live.sink_zarr(first, overwrite=True)
+    cytoplex.convert(tmp_path / "source.h5ad", first, overwrite=True, layout="folder")
+    live.sink_zarr(first, overwrite=True, layout="folder")
     assert scan(first).cells.to_polars().equals(live.cells.to_polars())
     exported = tmp_path / "exported.h5ad"
     exported.write_bytes(b"old")

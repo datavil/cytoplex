@@ -37,7 +37,7 @@ def _store(folder: Path) -> Path:
         )
     )
     store = folder / "pbmc.cpx"
-    cytoplex.convert(source, store, layer="counts")
+    cytoplex.convert(source, store, layer="counts", layout="folder")
     return store
 
 
@@ -255,6 +255,7 @@ def test_sink_zarr_writes_the_plan_output(store: Path, tmp_path: Path) -> None:
         memory_limit="64MiB",
         threads=1,
         progress=lambda done, total: calls.append((done, total)),
+        layout="folder",
     )
     assert result is None
     assert calls[-1][0] == calls[-1][1] > 0
@@ -268,7 +269,7 @@ def test_sink_zarr_writes_the_plan_output(store: Path, tmp_path: Path) -> None:
     assert written.layer("normalized").schema()["dtype"] == "float32"
     # Never over an existing target without overwrite (7.3, tests/test_terminals.py).
     with pytest.raises(cytoplex.StoreInputError) as raised:
-        plan.sink_zarr(target)
+        plan.sink_zarr(target, layout="folder")
     assert raised.value.code == "CP-E118"
     # A sink cannot be chained, and the plan itself is unchanged.
     assert not str(plan).startswith("SINK")
@@ -278,11 +279,11 @@ def test_terminal_arguments_are_coded(store: Path, tmp_path: Path) -> None:
     atlas = _cytoplex.scan(store)
     target = tmp_path / "out.cpx"
     for call in (
-        lambda: atlas.sink_zarr(target, threads=0),
-        lambda: atlas.sink_zarr(target, progress=3),  # pyright: ignore[reportArgumentType]
-        lambda: atlas.sink_zarr(target, memory_limit="lots"),
-        lambda: atlas.sink_zarr(target, memory_limit=0),
-        lambda: atlas.sink_zarr(target, memory_limit=True),
+        lambda: atlas.sink_zarr(target, threads=0, layout="folder"),
+        lambda: atlas.sink_zarr(target, progress=3, layout="folder"),  # pyright: ignore[reportArgumentType]
+        lambda: atlas.sink_zarr(target, memory_limit="lots", layout="folder"),
+        lambda: atlas.sink_zarr(target, memory_limit=0, layout="folder"),
+        lambda: atlas.sink_zarr(target, memory_limit=True, layout="folder"),
         lambda: atlas.collect(memory_limit=-5),
         lambda: atlas.collect(memory_limit=1.5),  # pyright: ignore[reportArgumentType]
     ):
@@ -290,14 +291,14 @@ def test_terminal_arguments_are_coded(store: Path, tmp_path: Path) -> None:
             call()
         assert raised.value.code == "CP-E215"
     with pytest.raises(cytoplex.MemoryLimitError) as raised:
-        atlas.sink_zarr(target, memory_limit=16)
+        atlas.sink_zarr(target, memory_limit=16, layout="folder")
     assert raised.value.code == "CP-E401"
     assert not target.exists()
     assert not target.exists()
     # Embeddings reach the store since 5.11 (``tests/test_embeddings_graphs.py``).
     atlas.with_default_layer("counts").pca(
         into="pca", n_components=1, seed=0
-    ).sink_zarr(target)
+    ).sink_zarr(target, layout="folder")
     assert _cytoplex.scan(target).embedding("pca").schema()["width"] == 1
 
 

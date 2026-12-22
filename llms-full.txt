@@ -11,7 +11,8 @@ terminal (`collect`, `sink_*`, `pull`, `select`, `to_*`) runs it.
 How to use it:
 
 - Start from a store: `cytoplex.convert(...)` imports 10x, `.h5ad` and Matrix Market
-  data, `cytoplex.scan(path)` opens it as a lazy `Atlas`.
+  data, `cytoplex.scan(path)` opens it as a lazy `Atlas`. A store is one `.cpx` file, or a
+  folder with `layout="folder"`; `cytoplex.pack` and `cytoplex.unpack` turn one into the other.
 - Chain methods (`filter`, `normalize_total`, `log1p`, `highly_variable_genes`,
   `pca`, `neighbors`, `leiden`, `umap`, ...). Each returns a new plan (no mutation).
 - Inspect a plan without reading data: `schema()`, `peek()`, `explain()`,
@@ -189,7 +190,7 @@ cytoplex.errors.ResolutionError: CP-E208: invalid name 'log1p:' in col(...)...
 ### concat
 
 ```python
-concat(sources: Sequence[str | os.PathLike[str]], target: str | os.PathLike[str], *, label: str = 'sample', keys: Sequence[str] | None = None, join: Literal['inner', 'outer'] = 'inner', layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'folder', overwrite: bool = False) -> None
+concat(sources: Sequence[str | os.PathLike[str]], target: str | os.PathLike[str], *, label: str = 'sample', keys: Sequence[str] | None = None, join: Literal['inner', 'outer'] = 'inner', layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'file', overwrite: bool = False) -> None
 ```
 
 Combine several samples into a new cytoplex store, as ``anndata.concat``.
@@ -237,9 +238,10 @@ symbol : str or None, default=None
     ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
     column, which ``by="symbol"`` reads. ``None``: each input's own ``symbol`` column, if
     any. Stores keep their ``symbol`` column.
-layout : {"file", "folder"}, default="folder"
-    ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
-    content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
+layout : {"file", "folder"}, default="file"
+    ``"file"`` writes one ``.cpx`` file, which can be copied, sent and uploaded like any
+    file; ``"folder"`` a ``.cpx`` folder with the same content. ``scan`` reads both;
+    ``pack`` and ``unpack`` turn one into the other.
 overwrite : bool, default=False
     Replace an existing cytoplex store at ``target``, in either layout, once the new one
     is complete.
@@ -278,9 +280,8 @@ in ``cytoplex.convert``). ``uint32`` and ``float32`` layers of the same name giv
 
 Examples
 --------
->>> import json, tempfile
+>>> import tempfile
 >>> from pathlib import Path
->>> import polars as pl
 >>> import cytoplex as cp
 >>> folder = Path(tempfile.mkdtemp())
 >>> for name, features in [("a", "ENSG01\tCD3E\nENSG02\tCD4\n"), ("b", "ENSG02\tCD4\n")]:
@@ -294,16 +295,16 @@ Examples
 ...     _ = (sample / "barcodes.tsv").write_text(f"{name}-AAAC-1\n")
 ...     _ = (sample / "genes.tsv").write_text(features)
 >>> cp.concat([folder / "a", folder / "b"], folder / "both.cpx", join="outer")
->>> schema = json.loads((folder / "both.cpx" / "schema.json").read_text())
->>> schema["n_cells"], schema["n_features"]
+>>> both = cp.scan(folder / "both.cpx")
+>>> both.shape
 (2, 2)
->>> pl.read_parquet(folder / "both.cpx" / "cells.parquet")["sample"].to_list()
+>>> both.cells.to_polars()["sample"].to_list()
 ['a', 'b']
 
 ### convert
 
 ```python
-convert(source: str | os.PathLike[str], target: str | os.PathLike[str], *, layer: str = 'counts', raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'folder', overwrite: bool = False) -> None
+convert(source: str | os.PathLike[str], target: str | os.PathLike[str], *, layer: str = 'counts', raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'file', overwrite: bool = False) -> None
 ```
 
 Import a single-cell matrix file into a new cytoplex store.
@@ -352,9 +353,10 @@ symbol : str or None, default=None
     ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
     column, which ``by="symbol"`` reads. ``None``: the input's own ``symbol`` column, if
     any (10x inputs have one).
-layout : {"file", "folder"}, default="folder"
-    ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
-    content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
+layout : {"file", "folder"}, default="file"
+    ``"file"`` writes one ``.cpx`` file, which can be copied, sent and uploaded like any
+    file; ``"folder"`` a ``.cpx`` folder with the same content. ``scan`` reads both;
+    ``pack`` and ``unpack`` turn one into the other.
 overwrite : bool, default=False
     Replace an existing cytoplex store at ``target``, in either layout, once the new one
     is complete.
@@ -391,7 +393,7 @@ Dense ``X`` is read in slabs of at most 256 MiB.
 
 Examples
 --------
->>> import json, tempfile
+>>> import tempfile
 >>> from pathlib import Path
 >>> import cytoplex as cp
 >>> folder = Path(tempfile.mkdtemp())
@@ -405,9 +407,9 @@ Examples
 ...     "ENSG03\tMS4A1\tGene Expression\n"
 ... )
 >>> cp.convert(folder, folder / "pbmc.cpx")
->>> schema = json.loads((folder / "pbmc.cpx" / "schema.json").read_text())
->>> schema["n_cells"], schema["n_features"], schema["layers"]
-(2, 3, [{'name': 'counts', 'dtype': 'uint32', 'nnz': 3}])
+>>> atlas = cp.scan(folder / "pbmc.cpx")
+>>> atlas.shape, atlas.layers
+((2, 3), ['counts'])
 
 ### feature_column
 
@@ -493,7 +495,7 @@ feature_embedding('loadings', 1) > 0
 ### from_anndata
 
 ```python
-from_anndata(adata: anndata.AnnData, target: str | os.PathLike[str], *, layer: str = 'counts', raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'folder', overwrite: bool = False) -> Atlas
+from_anndata(adata: anndata.AnnData, target: str | os.PathLike[str], *, layer: str = 'counts', raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'file', overwrite: bool = False) -> Atlas
 ```
 
 Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
@@ -530,9 +532,10 @@ symbol : str, optional
     The feature column (``var``) that holds the gene symbols, such as ``"feature_name"``
     in CELLxGENE files. A copy of it becomes the ``symbol`` column, which
     ``by="symbol"`` reads. Default: the object's own ``symbol`` column, if any.
-layout : {"file", "folder"}, default="folder"
-    ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
-    content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
+layout : {"file", "folder"}, default="file"
+    ``"file"`` writes one ``.cpx`` file, which can be copied, sent and uploaded like
+    any file; ``"folder"`` a ``.cpx`` folder with the same content. ``scan`` reads both;
+    ``pack`` and ``unpack`` turn one into the other.
 overwrite : bool, default=False
     Replace an existing cytoplex store at ``target``, in either layout, once the new one is
     complete.
@@ -2837,7 +2840,7 @@ SCAN "...atlas.cpx" (1 cells x 3 features)
 ### Atlas.sink_zarr
 
 ```python
-Atlas.sink_zarr(path: str | os.PathLike[str], /, *, layout: Literal['file', 'folder'] = 'folder', overwrite: bool = False, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> None
+Atlas.sink_zarr(path: str | os.PathLike[str], /, *, layout: Literal['file', 'folder'] = 'file', overwrite: bool = False, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> None
 ```
 
 Run the plan and write its output as a new cytoplex store at ``path``.
@@ -2852,10 +2855,11 @@ cancels the run cleanly.
 Parameters
 ----------
 path : str or os.PathLike[str]
-    The new store, a ``.cpx`` folder or file.
-layout : {"file", "folder"}, default="folder"
-    ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
-    content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
+    The new store, such as ``"normalized.cpx"``.
+layout : {"file", "folder"}, default="file"
+    ``"file"`` writes one ``.cpx`` file, which can be copied, sent and uploaded like
+    any file; ``"folder"`` a ``.cpx`` folder with the same content. ``scan`` reads both;
+    ``pack`` and ``unpack`` turn one into the other.
 overwrite : bool, default=False
     Replace a cytoplex store already at ``path``, in either layout, once the new one is
     complete.

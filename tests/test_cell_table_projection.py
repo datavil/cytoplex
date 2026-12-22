@@ -80,7 +80,7 @@ def atlases(
     counts = csr_matrix(generator.poisson(1.0, (N_CELLS, 20)).astype(np.float32))
     features = pd.DataFrame(index=[f"g{i}" for i in range(20)])
     anndata.AnnData(counts, obs=cells, var=features).write_h5ad(directory / "a.h5ad")
-    cytoplex.convert(directory / "a.h5ad", directory / "intact.cpx")
+    cytoplex.convert(directory / "a.h5ad", directory / "intact.cpx", layout="folder")
     shutil.copytree(directory / "intact.cpx", directory / "broken.cpx")
     _break_columns(directory / "broken.cpx" / "cells.parquet", UNREAD)
     intact, broken = (
@@ -165,7 +165,7 @@ def test_outputs_of_every_column_still_read_them(
         lambda: broken.select("meta:joinid"),
         lambda: broken.cells.to_polars(),
         lambda: broken.filter(kept).cells.to_polars(),
-        lambda: broken.filter(kept).sink_zarr(tmp_path / "out.cpx"),
+        lambda: broken.filter(kept).sink_zarr(tmp_path / "out.cpx", layout="folder"),
     ):
         with pytest.raises(CytoplexError) as caught:
             read()
@@ -251,7 +251,7 @@ def _write_store(path: Path, groups: list[str], scores: list[float]) -> None:
     features = pd.DataFrame({"note": ["n0", "n1"]}, index=["g0", "g1"])
     h5ad = path.with_suffix(".h5ad")
     anndata.AnnData(counts, obs=cells, var=features).write_h5ad(h5ad)
-    cytoplex.convert(h5ad, path, overwrite=True)
+    cytoplex.convert(h5ad, path, overwrite=True, layout="folder")
 
 
 @pytest.mark.parametrize(
@@ -321,7 +321,7 @@ def test_a_text_column_with_a_value_per_cell(tmp_path: Path) -> None:
     counts = csr_matrix(np.ones((n_cells, 1), np.float32))
     features = pd.DataFrame(index=["g0"])
     anndata.AnnData(counts, obs=cells, var=features).write_h5ad(tmp_path / "a.h5ad")
-    cytoplex.convert(tmp_path / "a.h5ad", tmp_path / "a.cpx")
+    cytoplex.convert(tmp_path / "a.h5ad", tmp_path / "a.cpx", layout="folder")
     atlas = cytoplex.scan(tmp_path / "a.cpx")
     expected = pl.Series("joinid", names.tolist(), dtype=pl.Enum(sorted(names)))
 

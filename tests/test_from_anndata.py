@@ -137,7 +137,7 @@ def test_a_lazy_object_is_read(tmp_path: Path) -> None:
 
 
 def test_provenance_names_no_temporary_path(tmp_path: Path) -> None:
-    cytoplex.from_anndata(_adata(), tmp_path / "atlas.cpx")
+    cytoplex.from_anndata(_adata(), tmp_path / "atlas.cpx", layout="folder")
     provenance = json.loads((tmp_path / "atlas.cpx" / "provenance.json").read_text())
     assert provenance["source"]["kind"] == "h5ad"
     assert provenance["source"]["path"] == "<AnnData>"

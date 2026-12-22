@@ -31,7 +31,7 @@ def store(tmp_path: Path) -> Path:
     source = tmp_path / "source.h5ad"
     to_anndata(load_fixture("synthetic")).write_h5ad(source)
     target = tmp_path / "store.cpx"
-    cytoplex.convert(source, target)
+    cytoplex.convert(source, target, layout="folder")
     return target
 
 
@@ -222,10 +222,10 @@ def test_provenance_replays_and_threads_change_nothing(
     store: Path, tmp_path: Path, build: Callable[[Path], Atlas]
 ) -> None:
     first, second = tmp_path / "first.cpx", tmp_path / "second.cpx"
-    build(store).sink_zarr(first, threads=4)
+    build(store).sink_zarr(first, threads=4, layout="folder")
     replay = scan(first).provenance()
     assert from_json(replay.to_json()).to_json() == replay.to_json()
-    replay.sink_zarr(second, threads=1)
+    replay.sink_zarr(second, threads=1, layout="folder")
     assert _files(first) == _files(second)
 
 

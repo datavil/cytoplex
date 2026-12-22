@@ -27,7 +27,7 @@ def _store(tmp_path: Path) -> Path:
     source = tmp_path / "source.h5ad"
     to_anndata(load_fixture("synthetic")).write_h5ad(source)
     store = tmp_path / "store.cpx"
-    cytoplex.convert(source, store)
+    cytoplex.convert(source, store, layout="folder")
     return store
 
 
@@ -68,13 +68,13 @@ def test_provenance_rebuilds_a_plan_that_reproduces_the_store(tmp_path: Path) ->
     store = _store(tmp_path)
     analysis = _analysis(store)
     first = tmp_path / "first.cpx"
-    analysis.sink_zarr(first, threads=2)
+    analysis.sink_zarr(first, threads=2, layout="folder")
 
     rebuilt = _cytoplex.scan(first).provenance()
     # The same plan: every step, name and seed as built (R6, R7).
     assert rebuilt.to_json() == analysis.to_json()
     second = tmp_path / "second.cpx"
-    rebuilt.sink_zarr(second, threads=1)
+    rebuilt.sink_zarr(second, threads=1, layout="folder")
 
     files = _files(first)
     assert files.keys() == _files(second).keys()
@@ -88,7 +88,7 @@ def test_provenance_rebuilds_a_plan_that_reproduces_the_store(tmp_path: Path) ->
 def test_provenance_records_seeds_device_and_timings(tmp_path: Path) -> None:
     store = _store(tmp_path)
     target = tmp_path / "out.cpx"
-    _analysis(store).sink_zarr(target)
+    _analysis(store).sink_zarr(target, layout="folder")
     provenance = _provenance(target)
     assert list(provenance) == [
         "cytoplex_version",
@@ -128,7 +128,9 @@ def test_provenance_records_seeds_device_and_timings(tmp_path: Path) -> None:
 def test_provenance_of_a_plan_without_seeds(tmp_path: Path) -> None:
     store = _store(tmp_path)
     target = tmp_path / "logged.cpx"
-    _cytoplex.scan(store).log1p(layer="counts", into="log1p").sink_zarr(target)
+    _cytoplex.scan(store).log1p(layer="counts", into="log1p").sink_zarr(
+        target, layout="folder"
+    )
     provenance = _provenance(target)
     assert provenance["seeds"] == {}
     assert provenance["run"]["timings"].keys() == {"n2"}
@@ -145,14 +147,14 @@ def _assert_records(plan: _cytoplex.Atlas, folder: Path) -> Path:
     """Sink ``plan`` twice: both stores record it whole, with the same bytes, and the
     plan ``provenance()`` rebuilds writes the same store again. Returns the first."""
     first, second, third = (folder / f"{name}.cpx" for name in ("one", "two", "three"))
-    plan.sink_zarr(first, threads=2)
-    plan.sink_zarr(second, threads=1)
+    plan.sink_zarr(first, threads=2, layout="folder")
+    plan.sink_zarr(second, threads=1, layout="folder")
     assert _provenance(first)["plan"] == json.loads(plan.to_json())
     assert _files(first) == _files(second)
 
     rebuilt = _cytoplex.scan(first).provenance()
     assert rebuilt.to_json() == plan.to_json()
-    rebuilt.sink_zarr(third)
+    rebuilt.sink_zarr(third, layout="folder")
     assert _files(first) == _files(third)
     return first
 
@@ -228,7 +230,7 @@ def test_a_recorded_sink_step_is_dropped(tmp_path: Path) -> None:
     store = _store(tmp_path)
     target = tmp_path / "logged.cpx"
     plan = _cytoplex.scan(store).log1p(layer="counts", into="log1p")
-    plan.sink_zarr(target)
+    plan.sink_zarr(target, layout="folder")
     provenance = _provenance(target)
     provenance["plan"]["nodes"].append(
         {"id": 2, "input": 1, "step": {"method": "sink_zarr", "path": "old.cpx"}}

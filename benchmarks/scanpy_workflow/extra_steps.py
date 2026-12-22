@@ -96,6 +96,7 @@ def child(task: str, threads: int, paths: list[str]) -> dict[str, Any]:
         import cytoplex as cp
 
         shutil.rmtree(paths[1], ignore_errors=True)
+        Path(paths[1]).unlink(missing_ok=True)
         start = time.perf_counter()
         cp.convert(paths[0], paths[1], layer="counts")
         seconds = time.perf_counter() - start

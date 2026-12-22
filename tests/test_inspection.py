@@ -58,7 +58,7 @@ def store(tmp_path: Path) -> Path:
         )
     )
     raw = tmp_path / "raw.cpx"
-    cytoplex.convert(source, raw, layer="counts")
+    cytoplex.convert(source, raw, layer="counts", layout="folder")
     target = tmp_path / "analysed.cpx"
     (
         cytoplex.scan(raw)
@@ -68,7 +68,7 @@ def store(tmp_path: Path) -> Path:
         .log1p(layer="norm", into="log1p")
         .pca(layer="log1p", into="X_pca", n_components=2, seed=0)
         .neighbors("X_pca", n_neighbors=3)
-        .sink_zarr(target)
+        .sink_zarr(target, layout="folder")
     )
     return target
 
