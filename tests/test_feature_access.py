@@ -98,14 +98,16 @@ def two_layers(tmp_path: Path) -> Path:
 
 
 def _setup_block() -> str:
-    blocks = re.findall(r"```python\n(.*?)```", MIGRATION.read_text(), flags=re.DOTALL)
+    blocks = re.findall(
+        r"```python\n(.*?)```", MIGRATION.read_text(encoding="utf-8"), flags=re.DOTALL
+    )
     assert len(blocks) == 1
     return blocks[0]
 
 
 def _rows() -> list[tuple[str, str, str]]:
     rows: list[tuple[str, str, str]] = []
-    for line in MIGRATION.read_text().splitlines():
+    for line in MIGRATION.read_text(encoding="utf-8").splitlines():
         if not line.startswith("| `"):
             continue
         cells = [cell.strip() for cell in line.strip("|").split(" | ")]

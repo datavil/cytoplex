@@ -17,9 +17,12 @@ import polars as pl
 import pytest
 from cytoplex import Atlas, cell_column, feature_column, from_json, qc, scan
 from cytoplex.errors import ExpressionError, MemoryLimitError, PlanError
-from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
 from polars.testing import assert_frame_equal
+
+pytest.importorskip("anndata")
+
+from fixtures.interop import to_anndata
 
 
 @pytest.fixture

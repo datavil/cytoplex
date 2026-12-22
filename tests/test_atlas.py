@@ -8,6 +8,7 @@ with ``cytoplex.convert`` from a tiny Matrix Market directory and opened with
 
 import doctest
 import gzip
+import json
 from pathlib import Path
 from typing import get_type_hints
 
@@ -49,7 +50,7 @@ def test_original_unchanged_after_ten_chained_calls(store: Path) -> None:
     texts = [str(plan) for plan in plans]
 
     assert repr(original) == before
-    assert str(original) == f'SCAN "{store}" (2 cells x 3 features)'
+    assert str(original) == f"SCAN {json.dumps(str(store))} (2 cells x 3 features)"
     for depth, (plan, text) in enumerate(zip(plans, texts, strict=True)):
         assert plan is not plans[depth - 1] or depth == 0
         assert str(plan) == text
@@ -174,7 +175,7 @@ def test_unknown_layer_is_ky_e109(store: Path) -> None:
     assert "'Counts'" in str(raised.value)
     assert str(store) in str(raised.value)
     assert isinstance(raised.value, cytoplex.CytoplexError)
-    assert str(atlas) == f'SCAN "{store}" (2 cells x 3 features)'
+    assert str(atlas) == f"SCAN {json.dumps(str(store))} (2 cells x 3 features)"
 
 
 def test_scan_of_a_missing_store_is_coded(tmp_path: Path) -> None:

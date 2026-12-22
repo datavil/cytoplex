@@ -6,14 +6,17 @@
 
 from pathlib import Path
 
-import anndata
 import cytoplex
 import numpy as np
-import pandas as pd
 import polars as pl
 import pytest
 from cytoplex import _cytoplex, col
 from scipy.sparse import random as random_matrix
+
+pytest.importorskip("anndata")
+
+import anndata
+import pandas as pd
 
 N_CELLS, N_FEATURES = 5000, 3000
 """More than one block of cells, and of features (1,024 features each)."""

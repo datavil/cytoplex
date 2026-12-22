@@ -79,7 +79,7 @@ def test_n_features_read_after_filter_features_is_ky_e301(store: Path) -> None:
     with pytest.raises(cytoplex.StaleColumnError):
         filtered.resolve(cytoplex.col("n_features"))
     # The plan it was built from is unchanged (R2).
-    assert str(atlas) == f'SCAN "{store}" (3 cells x 3 features)'
+    assert str(atlas) == f"SCAN {json.dumps(str(store))} (3 cells x 3 features)"
     assert repr(atlas.resolve(cell_column("n_features"))) == "cell_column('n_features')"
 
 

@@ -14,13 +14,16 @@ import signal
 from pathlib import Path
 from typing import Any, cast
 
-import anndata
 import cytoplex
 import numpy as np
-import pandas as pd
 import pytest
 import scipy.sparse as sp
 from cytoplex import _anndata
+
+pytest.importorskip("anndata")
+
+import anndata
+import pandas as pd
 
 
 @pytest.fixture

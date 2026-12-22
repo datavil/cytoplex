@@ -157,7 +157,7 @@ def test_stub_declares_one_return_type_per_terminal() -> None:
     stub = Path(_cytoplex.__file__).with_name("_cytoplex.pyi")
     if not stub.exists():
         stub = Path(cytoplex.__file__).with_name("_cytoplex.pyi")
-    tree = ast.parse(stub.read_text())
+    tree = ast.parse(stub.read_text(encoding="utf-8"))
     found: dict[tuple[str, str], str] = {}
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name in {

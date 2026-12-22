@@ -10,6 +10,7 @@ text and JSON snapshots of 5 reference pipelines by ``crates/cytoplex-plan/tests
 """
 
 import gzip
+import json
 import shutil
 from pathlib import Path
 
@@ -99,7 +100,8 @@ def test_text_snapshot(store: Path) -> None:
         .with_default_layer("counts")
         .filter(col("AAAC-1", layer="counts") > 0, axis="features")
     )
-    text = atlas.explain().replace(str(store), "<store>")
+    # The path is printed quoted, its backslashes (Windows) escaped.
+    text = atlas.explain().replace(json.dumps(str(store)), '"<store>"')
     assert text == (
         "logical plan\n"
         "  node 2 FILTER_FEATURES col('AAAC-1', layer='counts') > 0 <- node 1\n"
@@ -120,7 +122,7 @@ def test_json_is_the_same_as_a_dict(store: Path) -> None:
         feature_column("feature_type") == "Gene Expression"
     )
     explained = atlas.explain(format="json")
-    path = str(store)
+    path = json.dumps(str(store))
     assert explained == {
         "logical": [
             {
@@ -133,7 +135,7 @@ def test_json_is_the_same_as_a_dict(store: Path) -> None:
             {
                 "id": 0,
                 "name": "SCAN",
-                "parameters": f'"{path}" (2 cells x 3 features)',
+                "parameters": f"{path} (2 cells x 3 features)",
                 "input": None,
                 "note": None,
             },
@@ -172,7 +174,7 @@ def test_json_is_the_same_as_a_dict(store: Path) -> None:
                 {
                     "index": 0,
                     "name": "SCAN",
-                    "parameters": f'"{path}" (2 cells x 3 features)',
+                    "parameters": f"{path} (2 cells x 3 features)",
                     "reads": [
                         "layer:counts",
                         "features:feature_type",

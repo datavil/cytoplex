@@ -75,7 +75,7 @@ def test_change_regressed_needs_both_limits(
 
 
 def test_thresholds_are_the_documented_ones() -> None:
-    readme = (SUITE / "README.md").read_text()
+    readme = (SUITE / "README.md").read_text(encoding="utf-8")
     for threshold, text in [
         (THRESHOLDS["seconds"], "1.25x and more than 0.1 s"),
         (THRESHOLDS["peak_mb"], "1.15x and more than 25 MB"),

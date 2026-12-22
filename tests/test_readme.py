@@ -30,7 +30,9 @@ README = Path(__file__).parents[1] / "README.md"
 
 def _pipeline() -> str:
     """The README's ``python`` block (there is exactly one)."""
-    blocks = re.findall(r"```python\n(.*?)```", README.read_text(), flags=re.DOTALL)
+    blocks = re.findall(
+        r"```python\n(.*?)```", README.read_text(encoding="utf-8"), flags=re.DOTALL
+    )
     assert len(blocks) == 1
     return blocks[0]
 

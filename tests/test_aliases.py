@@ -38,8 +38,9 @@ def store(tmp_path: Path) -> Path:
 
 def _sums(atlas: _cytoplex.Atlas) -> list[list[float]]:
     """The run's matrix as nested lists (a copy), to compare two runs exactly."""
-    anndata: Any = atlas.to_anndata()
-    return anndata.X.toarray().tolist()
+    pytest.importorskip("anndata")
+    adata: Any = atlas.to_anndata()
+    return adata.X.toarray().tolist()
 
 
 def _runtime(owner: str, name: str) -> Callable[..., object]:

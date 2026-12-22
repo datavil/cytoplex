@@ -71,6 +71,8 @@ def test_every_exported_function_is_covered() -> None:
 
 @pytest.mark.parametrize("name", _FUNCTIONS)
 def test_runtime_docstring_examples_run(name: str) -> None:
+    if "anndata" in name:
+        pytest.importorskip("anndata")
     docstring = inspect.getdoc(_EXPORTS[name])
     assert docstring is not None, f"{name} has no docstring"
     result = _run(docstring, name)
@@ -80,6 +82,8 @@ def test_runtime_docstring_examples_run(name: str) -> None:
 
 @pytest.mark.parametrize("name", _FUNCTIONS)
 def test_stub_docstring_examples_run(name: str) -> None:
+    if "anndata" in name:
+        pytest.importorskip("anndata")
     function = _EXPORTS[name]
     if not isinstance(function, BuiltinFunctionType):
         pytest.skip(f"{name} is Python; its source is its stub")

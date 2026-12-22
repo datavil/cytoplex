@@ -85,6 +85,10 @@ dev = [
     "decoupler>=2.0; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
     # Plotting examples of docs/plotting.md (task 7.8), run as tests.
     "cellestial>=1.0.1; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
+    # Polars converts pandas columns through it (cellestial's plots). Not the extra
+    # `polars[pyarrow]` in the override below, which would reach every platform: pyarrow
+    # has no Windows ARM64 wheels.
+    "pyarrow>=20; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
     # Property tests of the Python API (task 10.1): random chains must not crash.
     "hypothesis>=6.100",
     # Docs site (task 10.5): built with Zensical in the full check (zensical.toml); the API reference is
@@ -94,7 +98,8 @@ dev = [
     "mkdocstrings[python]>=0.29",
     # Harmony reference (task 6.21): cytoplex's native harmony_integrate is compared with
     # harmonypy (needs only NumPy, so it is a default dev dependency, unlike interop).
-    "harmonypy>=2.1; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
+    # Not on Windows at all: no wheels, and its C++ core does not compile with MSVC.
+    "harmonypy>=2.1; python_version >= '3.12' and sys_platform != 'win32' and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
 ]
 # Interop hooks (task 6.11): the tools whose outputs `Atlas.with_embedding` reads back,
 # run on cytoplex's exports in tests/test_interop.py and docs/interop.md. Heavy (scvi-tools
@@ -103,7 +108,7 @@ dev = [
 # without them. Same platforms as scanpy (they compare with it).
 interop = [
     "scvi-tools>=1.3; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
-    "harmonypy>=0.0.10; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
+    "harmonypy>=0.0.10; python_version >= '3.12' and sys_platform != 'win32' and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
 ]
 
 [tool.maturin]
@@ -119,7 +124,7 @@ strip = true
 # polars 2 and pandas 3, with which its plots build (task 7.8, checked on cellestial
 # 0.62.1 and 1.0.2). Lifts the caps for the dev env only: users of `cytoplex[plot]` get
 # cellestial's own pins.
-override-dependencies = ["polars[pyarrow]>=1.34", "pandas>=2.2.3"]
+override-dependencies = ["polars>=1.34", "pandas>=2.2.3"]
 # Rebuild the extension whenever Rust sources or manifests change (memory/build_single_path.md).
 cache-keys = [
     { file = "pyproject.toml" },
@@ -139,6 +144,10 @@ pythonpath = ["tests", "docs/tutorials", "benchmarks/suite"]
 [tool.ruff]
 target-version = "py310"
 line-length = 88
+
+[tool.ruff.format]
+# Its snippets are wrapped by hand to fit the page's narrow cards.
+exclude = ["docs/guide/how-to.md"]
 
 [tool.ruff.lint]
 # Defaults (E4, E7, E9, F) plus import sorting (I), pyupgrade (UP), bugbear (B).

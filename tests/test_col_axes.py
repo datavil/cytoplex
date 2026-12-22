@@ -12,10 +12,8 @@ import json
 from pathlib import Path
 from typing import Any, cast
 
-import anndata
 import cytoplex
 import numpy as np
-import pandas as pd
 import pytest
 from cytoplex import (
     Atlas,
@@ -26,6 +24,11 @@ from cytoplex import (
     feature_embedding,
     qc,
 )
+
+pytest.importorskip("anndata")
+
+import anndata
+import pandas as pd
 
 COUNTS = np.array(
     [[5, 0, 1, 2], [0, 7, 3, 0], [4, 4, 0, 0]],

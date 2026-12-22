@@ -24,6 +24,13 @@ Fix: the same Welford in the same order, as one sequential leaf of the statistic
 pass (`HvgAccumulator::sequential`, `reduction.rs` puts every block in leaf 0). Any
 change to how means are computed for loess input must be checked bit for bit.
 
+**The same trap across platforms:** the loess's x is `log10(mean)`, and glibc's `log10`
+differs from macOS's in the last bit. That alone moves batched `seurat_v3` on the synthetic
+fixture by up to 1.2e-2 in `variances_norm` and flips one `highly_variable_nbatches`:
+scanpy with glibc's formula gives the numbers cytoplex gives on Linux. So the parity test
+runs scanpy live for this case, with the C library's `log10` (which Rust calls too), not
+against the stored reference, which is from macOS.
+
 **Ties:** numpy's `argsort` is unstable and platform dependent for equal normalised
 variances (identical genes); cytoplex ranks in gene order. The parity test resolves them
 from scanpy's data (overall ties, and the widest per-batch tie a gene sits in).

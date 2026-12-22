@@ -28,10 +28,11 @@ import cytoplex
 import numpy as np
 import pytest
 from cytoplex import _cytoplex, cell_column
-from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
 
 anndata = pytest.importorskip("anndata")
+
+from fixtures.interop import to_anndata
 
 N_NEIGHBORS = 8
 

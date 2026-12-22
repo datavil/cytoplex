@@ -19,8 +19,11 @@ import cytoplex
 import polars as pl
 import pytest
 from cytoplex import Atlas, cell_column, feature_column, from_json, qc, scan
-from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
+
+pytest.importorskip("anndata")
+
+from fixtures.interop import to_anndata
 
 
 @pytest.fixture
@@ -28,7 +31,9 @@ def temporary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The folder temporary stores go to in this test, empty at the start."""
     folder = tmp_path / "temporary"
     folder.mkdir()
-    monkeypatch.setenv("TMPDIR", str(folder))
+    # Windows reads TMP, then TEMP; the other platforms TMPDIR.
+    for variable in ("TMPDIR", "TMP", "TEMP"):
+        monkeypatch.setenv(variable, str(folder))
     return folder
 
 
@@ -75,7 +80,8 @@ def _assert_replays(build: Callable[[], Atlas], folder: Path, temporary: Path) -
     gc.collect()
     assert list(temporary.iterdir()) == []
 
-    assert str(temporary) not in (first / "provenance.json").read_text()
+    written = (first / "provenance.json").read_text()
+    assert json.dumps(str(temporary))[1:-1] not in written
     rebuilt = scan(first).provenance()
     assert json.loads(rebuilt.to_json()) == _provenance(first)["plan"]
     assert from_json(rebuilt.to_json()).to_json() == rebuilt.to_json()
@@ -264,7 +270,7 @@ def test_a_live_collected_atlas_is_not_written_again(
     # The atlas is the scan of its store, as before.
     assert collected.explain().count("SCAN") == 2
     assert "COLLECT" not in collected.explain()
-    assert str(held) in collected.to_json()
+    assert json.dumps(str(held))[1:-1] in collected.to_json()
     stores: set[Path] = set()
 
     def watch(_done: int, _total: int) -> None:

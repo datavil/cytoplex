@@ -63,7 +63,7 @@ CLASSES: dict[str, type] = {
 def _cytoplex_cells() -> list[str]:
     """Every code span in the cytoplex column of the page's tables, in order."""
     snippets: list[str] = []
-    for line in MIGRATION.read_text().splitlines():
+    for line in MIGRATION.read_text(encoding="utf-8").splitlines():
         if not line.startswith("| ") or line.startswith(("| ---", "| AnnData")):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split(" | ")]
@@ -219,7 +219,9 @@ def _store(folder: Path) -> Path:
 def test_migration_workflow_builds_a_plan(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    blocks = re.findall(r"```python\n(.*?)```", MIGRATION.read_text(), flags=re.DOTALL)
+    blocks = re.findall(
+        r"```python\n(.*?)```", MIGRATION.read_text(encoding="utf-8"), flags=re.DOTALL
+    )
     assert len(blocks) == 1
     store = _store(tmp_path)
     code = blocks[0].replace('"pbmc3k.cpx"', repr(str(store)))
@@ -237,13 +239,15 @@ def test_migration_workflow_builds_a_plan(
 
 def test_design_rules_page_is_the_plans_list() -> None:
     hooks = _script("docs_hooks")
-    page = hooks.design_rules((ROOT / "Implementation Plan.md").read_text())
+    page = hooks.design_rules(
+        (ROOT / "Implementation Plan.md").read_text(encoding="utf-8")
+    )
     rules = [line for line in page.splitlines() if line.startswith("- **R")]
     assert [rule.split()[1] for rule in rules] == [
         f"**R{number}" for number in range(1, 13)
     ]
     # AGENTS.md copies the list from the plan; the two must not drift.
-    agents = (ROOT / "AGENTS.md").read_text().splitlines()
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8").splitlines()
     assert rules == [line for line in agents if re.match(r"- \*\*R\d+ ", line)]
 
 

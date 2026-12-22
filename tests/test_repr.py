@@ -10,6 +10,7 @@ which is given the plan alone.
 """
 
 import gzip
+import json
 import re
 import shutil
 from pathlib import Path
@@ -128,5 +129,5 @@ def test_str_is_still_the_plan_node_by_node(store: Path) -> None:
     atlas = cytoplex.scan(store).with_default_layer("counts")
     assert str(atlas).splitlines() == [
         'WITH_DEFAULT_LAYER "counts"',
-        f'SCAN "{store}" (2 cells x 3 features)',
+        f"SCAN {json.dumps(str(store))} (2 cells x 3 features)",
     ]

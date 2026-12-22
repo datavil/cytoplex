@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 import cytoplex
-import h5py  # pyright: ignore[reportMissingTypeStubs]
 import pytest
 from cytoplex import _cytoplex
 from fixtures.pbmc import _MEMBER_PREFIX, fetch_pbmc3k  # pyright: ignore[reportPrivateUsage]
@@ -117,15 +116,16 @@ class _ObjectInfo(Protocol):
 def _object_times(path: Path) -> dict[str, tuple[int, int, int, int]]:
     """Access, birth, change and modification time of every object of an HDF5 file
     (0 when the object records none), by object path."""
+    h5py: Any = pytest.importorskip("h5py")
     times: dict[str, tuple[int, int, int, int]] = {}
 
     def record(name: str, item: Any) -> None:
-        info = cast(_ObjectInfo, h5py.h5o.get_info(item.id))  # pyright: ignore[reportUnknownMemberType, reportAttributeAccessIssue]
+        info = cast(_ObjectInfo, h5py.h5o.get_info(item.id))
         times[name] = (info.atime, info.btime, info.ctime, info.mtime)
 
     with h5py.File(path, "r") as file:
         record("/", file)
-        file.visititems(lambda name, item: record("/" + name, item))  # pyright: ignore[reportUnknownMemberType, reportUnknownLambdaType, reportUnknownArgumentType]
+        file.visititems(lambda name, item: record("/" + name, item))  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
     return times
 
 
@@ -192,6 +192,7 @@ def _h5_content(path: Path) -> dict[str, tuple[str, Any]]:
     import numpy as np
     import numpy.typing as npt
 
+    h5py: Any = pytest.importorskip("h5py")
     content: dict[str, tuple[str, Any]] = {}
 
     def attributes(item: Any) -> dict[str, Any]:
@@ -199,7 +200,7 @@ def _h5_content(path: Path) -> dict[str, tuple[str, Any]]:
 
     def record(name: str, item: Any) -> None:
         if isinstance(item, h5py.Dataset):
-            values: npt.NDArray[Any] = np.asarray(cast(Any, item)[()])
+            values: npt.NDArray[Any] = np.asarray(item[()])
             data = values.tolist() if values.dtype.kind == "O" else values.tobytes()
             content[name] = (
                 "dataset",
@@ -210,7 +211,7 @@ def _h5_content(path: Path) -> dict[str, tuple[str, Any]]:
 
     with h5py.File(path, "r") as file:
         record("/", file)
-        file.visititems(record)  # pyright: ignore[reportUnknownMemberType]
+        file.visititems(record)
     return content
 
 

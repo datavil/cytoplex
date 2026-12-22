@@ -20,12 +20,9 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 
-import anndata
 import cytoplex
 import numpy as np
-import pandas as pd
 import polars as pl
-import pyarrow.parquet as pq
 import pytest
 from cytoplex import (
     _cytoplex,
@@ -38,6 +35,13 @@ from cytoplex import (
 from cytoplex.errors import CytoplexError
 from polars.testing import assert_frame_equal, assert_series_equal
 from scipy.sparse import csr_matrix
+
+pytest.importorskip("anndata")
+pytest.importorskip("pyarrow")
+
+import anndata
+import pandas as pd
+import pyarrow.parquet as pq
 
 N_CELLS = 60
 UNREAD = ("joinid", "weight")

@@ -7,15 +7,18 @@
 import json
 from pathlib import Path
 
-import anndata
 import cytoplex
 import numpy as np
-import pandas as pd
 import pytest
 from cytoplex import _cytoplex
 from cytoplex.errors import CytoplexError
 from polars.testing import assert_frame_equal
 from scipy.sparse import csr_matrix
+
+pytest.importorskip("anndata")
+
+import anndata
+import pandas as pd
 
 N_CELLS, N_FEATURES, WIDTH = 120, 30, 8
 

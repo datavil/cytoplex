@@ -53,7 +53,7 @@ def _parity_lines() -> dict[str, tuple[bool, str]]:
     found: dict[str, tuple[bool, str]] = {}
     for plan in PLANS:
         task: str | None = None
-        for line in plan.read_text().splitlines():
+        for line in plan.read_text(encoding="utf-8").splitlines():
             match = TASK.match(line)
             if match is not None:
                 done, task = match.group(1) == "x", str(match.group(2))
@@ -104,7 +104,7 @@ def test_rust_line_scan_reads_the_toml_values() -> None:
     with ``tomllib`` on every entry, and finds one value per section."""
     scanned: dict[str, float] = {}
     section: str | None = None
-    for line in TABLE.read_text().splitlines():
+    for line in TABLE.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1]
@@ -128,7 +128,7 @@ def test_every_call_names_an_entry_that_lists_its_file() -> None:
     used: dict[str, set[str]] = {}
     for path in _test_files():
         relative = path.relative_to(ROOT).as_posix()
-        for name in CALL.findall(path.read_text()):
+        for name in CALL.findall(path.read_text(encoding="utf-8")):
             assert name in entries(), (relative, name)
             used.setdefault(name, set()).add(relative)
     for name, entry in entries().items():
@@ -140,7 +140,7 @@ def test_no_tolerance_constants_in_parity_tests() -> None:
     """Rust parity tests take their tolerances from the table, not from a ``const``."""
     constant = re.compile(r"^const \w+: f(32|64) = ", re.MULTILINE)
     for path in sorted(ROOT.glob("crates/*/tests/it/*_parity.rs")):
-        assert constant.search(path.read_text()) is None, path
+        assert constant.search(path.read_text(encoding="utf-8")) is None, path
 
 
 def _task_number(task: str) -> int:

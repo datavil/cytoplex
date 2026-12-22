@@ -68,6 +68,7 @@ def _metacells(store: Path) -> _cytoplex.Atlas:
 @pytest.fixture(scope="module")
 def grouped(pbmc3k: Path) -> Any:
     """The metacell plan's output as AnnData (counts as ``X``, labels, centroids)."""
+    pytest.importorskip("anndata")
     return _metacells(pbmc3k).to_anndata()
 
 
@@ -416,7 +417,7 @@ def test_feature_columns_the_plan_computes_from_the_cells_are_dropped(
 def test_highly_variable_genes_columns_are_dropped(tmp_path: Path) -> None:
     # Issue #16: the columns of highly_variable_genes() describe the cells the groups
     # replace; they were carried over with the cells' values.
-    import anndata as ad
+    ad = pytest.importorskip("anndata")
     import cytoplex
     import pandas as pd
     import scipy.sparse as sp
@@ -450,7 +451,7 @@ def test_highly_variable_genes_columns_are_dropped(tmp_path: Path) -> None:
 def analysed(tmp_path: Path) -> Path:
     """Issue #16's data with columns of every origin, written and never collected: from
     ``highly_variable_genes``, one layer, two layers, loadings, metadata and a join."""
-    import anndata as ad
+    ad = pytest.importorskip("anndata")
     import cytoplex
     import pandas as pd
     import polars as pl

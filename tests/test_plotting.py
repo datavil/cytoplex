@@ -256,7 +256,9 @@ def test_documented_plots_build_from_a_cytoplex_result(
     namespace: dict[str, Any] = {}
     parser = doctest.DocTestParser()
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
-    test = parser.get_doctest(DOCS.read_text(), namespace, "plotting.md", str(DOCS), 0)
+    test = parser.get_doctest(
+        DOCS.read_text(encoding="utf-8"), namespace, "plotting.md", str(DOCS), 0
+    )
     runner.run(test, clear_globs=False)
     assert runner.failures == 0
     namespace = test.globs

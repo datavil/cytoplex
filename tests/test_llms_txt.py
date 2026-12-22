@@ -148,6 +148,8 @@ def stores(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_example_runs(
     name: str, stores: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    if "anndata" in name:
+        pytest.importorskip("anndata")
     source = example(_ENTRIES[name])
     assert source is not None, f"{name} has no example"
     shutil.copytree(stores, tmp_path, dirs_exist_ok=True)

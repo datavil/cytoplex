@@ -17,14 +17,17 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import anndata
 import cytoplex
 import numpy as np
-import pandas as pd
 import pytest
 from cytoplex import _cytoplex, cell_column, feature_column, qc
 from cytoplex.errors import ExpressionError
 from scipy.sparse import csr_matrix
+
+pytest.importorskip("anndata")
+
+import anndata
+import pandas as pd
 
 N = 5
 

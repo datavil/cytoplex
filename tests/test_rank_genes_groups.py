@@ -6,12 +6,15 @@ The results are checked against scanpy in Rust
 
 from typing import Literal
 
-import anndata
 import cytoplex
 import numpy as np
-import pandas as pd
 import pytest
 from cytoplex import _cytoplex, cell_column
+
+pytest.importorskip("anndata")
+
+import anndata
+import pandas as pd
 
 # anndata ships without complete type information.
 # pyright: reportUnknownMemberType=false, reportMissingTypeStubs=false

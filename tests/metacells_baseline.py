@@ -107,15 +107,29 @@ def checksums(store: Path, scanned: Path | None = None) -> dict[str, str]:
     return found
 
 
+def follows_the_platform(name: str) -> bool:
+    """Whether the last digits of the floats in the store file ``name`` depend on the
+    platform: the C library's ``exp`` and ``log`` (feature statistics, connectivities)
+    and the processor's vector width (PCA), and so the UMAP layout. The snapshot is from
+    macOS on arm64; the neighbours, the labels and the layers are the same everywhere."""
+    return (
+        name == "features.parquet"
+        or (name.startswith("embeddings/") and "/c/" in name)
+        or (name.startswith("graphs/") and "/data/c/" in name)
+    )
+
+
 def snapshot(store: Path, output: Path) -> dict[str, Any]:
     """The plan's explain text and estimate (the store path as ``<store>``) and its
     sunk store's checksums."""
     plan = pipeline(store)
     plan.sink_zarr(output, threads=THREADS)
     estimate = json.loads(json.dumps(plan.estimate(threads=THREADS)))
+    # Both texts print the path quoted, its backslashes (Windows) escaped.
+    path = json.dumps(str(store))[1:-1]
     return {
-        "explain": plan.explain(threads=THREADS).replace(str(store), STORE),
-        "estimate": json.loads(json.dumps(estimate).replace(str(store), STORE)),
+        "explain": plan.explain(threads=THREADS).replace(path, STORE),
+        "estimate": json.loads(json.dumps(estimate).replace(path, STORE)),
         "checksums": checksums(output, store),
     }
 

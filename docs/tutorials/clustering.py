@@ -24,7 +24,6 @@
 
 # %%
 import json
-import resource
 import shutil
 import sys
 import time
@@ -52,13 +51,18 @@ shutil.rmtree(output, ignore_errors=True)
 output.mkdir(parents=True)
 
 seconds: dict[str, float] = {}
-peak_rss_mb: dict[str, float] = {}
+peak_rss_mb: dict[str, float | None] = {}
 started = time.perf_counter()
 lap_start = started
 
 
-def _peak_rss_mb() -> float:
-    """The process's peak resident memory so far (``ru_maxrss``), in MiB."""
+def _peak_rss_mb() -> float | None:
+    """The process's peak resident memory so far (``ru_maxrss``), in MiB; ``None`` on
+    Windows, which has no ``resource`` module."""
+    if sys.platform == "win32":
+        return None
+    import resource
+
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     # ru_maxrss is bytes on macOS, kilobytes on Linux.
     return peak / (2**20 if sys.platform == "darwin" else 2**10)

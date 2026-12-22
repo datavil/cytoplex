@@ -12,6 +12,7 @@
 //! 1e-6 (relative; absolute for the normalised dispersions and variances, which are centred
 //! on 0), measured and printed. Also the same bits at 1 and all threads and at blocks of 37
 //! cells (R11).
+//! Batched `seurat_v3` is compared with scanpy run live, on this platform's `log10`.
 
 // A test crate: helpers outside `#[test]` fns may unwrap too (clippy.toml allows it in tests).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -42,13 +43,33 @@ try:
 except ImportError:
     sys.exit(77)
 import json
+import math
 import numpy as np
+from fixtures.make_reference import _filtered_counts, _frame_arrays
 from fixtures.reference import load_reference
 from fixtures.registry import load_fixture
 name, h5ad, out = sys.argv[1:4]
 to_anndata(load_fixture(name)).write_h5ad(h5ad)
 manifest = json.load(open('fixtures/reference/manifest.json'))['references']
-for key, array in load_reference(name, 'hvg').items():
+reference = load_reference(name, 'hvg')
+adata = _filtered_counts(name)
+if 'batch' in adata.obs.columns:
+    # The stored batched seurat_v3 columns hold only with the log10 of the platform they
+    # were made on, macOS: genes with tied means are one bit apart in log10, and the loess
+    # splits there (memory/scanpy_hvg_numerics.md). So scanpy runs live, with the C
+    # library's log10, which cytoplex calls too (numpy may have its own).
+    import scanpy as sc
+    # The first run compiles scanpy's numba code, which needs numpy's own log10.
+    for log10 in [np.log10, np.vectorize(math.log10, otypes=[np.float64])]:
+        np.log10 = log10
+        live = sc.pp.highly_variable_genes(
+            adata, flavor='seurat_v3', batch_key='batch', inplace=False,
+            n_top_genes=manifest[name + '/hvg']['parameters']['n_top_genes'])
+    for key, array in _frame_arrays(live, 'seurat_v3_by_batch').items():
+        if sys.platform == 'darwin':
+            np.testing.assert_array_equal(array, reference[key], err_msg=key)
+        reference[key] = array
+for key, array in reference.items():
     path = f\"{out}/{key.replace('/', '.')}\"
     kind = array.dtype.kind
     if kind == 'U':
@@ -61,12 +82,9 @@ for key, array in load_reference(name, 'hvg').items():
         np.asarray(array, dtype='<i8').tofile(path)
 parameters = manifest[name + '/hvg']['parameters']
 target = manifest[name + '/normalize_log1p']['parameters']['target_sum']
-from fixtures.make_reference import _filtered_counts
-adata = _filtered_counts(name)
 if 'batch' in adata.obs.columns:
     # Per feature, the widest tie of normalised variance inside one batch among the
     # ranks below n_top_genes: numpy orders those ties unstably.
-    import scanpy as sc
     span = np.zeros(adata.n_vars, dtype='<i8')
     labels = adata.obs['batch'].astype(str)
     for label in sorted(labels.unique()):

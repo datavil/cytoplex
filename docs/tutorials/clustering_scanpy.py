@@ -105,7 +105,6 @@ def run(samples: Mapping[str, Path]) -> tuple[ad.AnnData, dict[str, float]]:
 
 
 if __name__ == "__main__":
-    import resource
     import sys
 
     if len(sys.argv) not in (3, 4):
@@ -117,8 +116,13 @@ if __name__ == "__main__":
     for step, value in seconds.items():
         print(f"{step}: {value:.2f} s")
     print(f"total: {elapsed:.2f} s")
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    # ru_maxrss is bytes on macOS, kilobytes on Linux.
-    print(f"peak_rss_mb={peak / (2**20 if sys.platform == 'darwin' else 2**10):.0f}")
+    if sys.platform != "win32":  # Windows has no `resource` module.
+        import resource
+
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        # ru_maxrss is bytes on macOS, kilobytes on Linux.
+        print(
+            f"peak_rss_mb={peak / (2**20 if sys.platform == 'darwin' else 2**10):.0f}"
+        )
     if len(sys.argv) > 3:
         result.write_h5ad(sys.argv[3])

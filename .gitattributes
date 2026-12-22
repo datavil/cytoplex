@@ -1,0 +1,12 @@
+# Text files are checked out with LF on every platform: snapshots and stored digests are
+# compared byte for byte (Git for Windows would write CRLF by default).
+* text=auto eol=lf
+
+# Binary files git's own detection could take for text (a small shard or chunk may hold
+# no NUL byte).
+tests/fixtures/stores/**/c/** binary
+*.gz binary
+*.h5ad binary
+*.npz binary
+*.parquet binary
+*.png binary

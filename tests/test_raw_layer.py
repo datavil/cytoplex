@@ -9,14 +9,17 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
-import anndata
 import cytoplex
 import numpy as np
-import pandas as pd
 import pytest
 from cytoplex import _cytoplex
 from cytoplex.errors import CytoplexError
 from scipy.sparse import csc_matrix, csr_matrix
+
+pytest.importorskip("anndata")
+
+import anndata
+import pandas as pd
 
 COUNTS = np.random.default_rng(34).poisson(0.6, (50, 7)).astype(np.float32)
 FEATURES = [f"g{number}" for number in range(7)]

@@ -16,8 +16,11 @@ from typing import Any
 import cytoplex
 import pytest
 from cytoplex import _cytoplex, cell_column, feature_column
-from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
+
+pytest.importorskip("anndata")
+
+from fixtures.interop import to_anndata
 
 
 def _store(tmp_path: Path) -> Path:
@@ -78,7 +81,8 @@ def test_provenance_rebuilds_a_plan_that_reproduces_the_store(tmp_path: Path) ->
     differing = [name for name, data in _files(second).items() if files[name] != data]
     assert differing == []
     # Only `run` differs; the target path is not recorded.
-    assert str(first) not in (first / "provenance.json").read_text()
+    written = (first / "provenance.json").read_text()
+    assert json.dumps(str(first))[1:-1] not in written
 
 
 def test_provenance_records_seeds_device_and_timings(tmp_path: Path) -> None:

@@ -469,12 +469,12 @@ fn deep_trees_resolve_without_overflow() {
     for _ in 1..cytoplex_core::MAX_EXPR_DEPTH {
         expr = CellExpr::binary(expr, BinaryOp::Add, Literal::Int(1)).unwrap();
     }
+    // Both trees come back, to be dropped here: a drop recurses on the thread's own stack
+    // (`MAX_EXPR_DEPTH`), and a debug build on Windows x64 needs more than 256 KiB for it.
     let handle = std::thread::Builder::new()
         .stack_size(256 * 1024)
-        .spawn(move || resolve_cell(&expr, None).map(|resolved| resolved.depth()))
+        .spawn(move || (resolve_cell(&expr, None), expr))
         .unwrap();
-    assert_eq!(
-        handle.join().unwrap().unwrap(),
-        cytoplex_core::MAX_EXPR_DEPTH
-    );
+    let (resolved, _expr) = handle.join().unwrap();
+    assert_eq!(resolved.unwrap().depth(), cytoplex_core::MAX_EXPR_DEPTH);
 }

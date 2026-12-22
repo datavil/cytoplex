@@ -17,16 +17,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import anndata
 import cytoplex
 import numpy as np
-import pandas as pd
 import polars as pl
 import pytest
 from cytoplex import cell_column, feature_column, from_json
 from cytoplex._cytoplex import Atlas
 from cytoplex.errors import ExpressionError
 from scipy.sparse import csr_matrix
+
+pytest.importorskip("anndata")
+
+import anndata
+import pandas as pd
 
 N = 40
 ORDERINGS = [operator.lt, operator.le, operator.gt, operator.ge]

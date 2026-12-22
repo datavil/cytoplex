@@ -5,15 +5,18 @@
 from collections.abc import Callable
 from pathlib import Path
 
-import anndata
 import cytoplex
 import numpy as np
-import pandas
 import polars as pl
 import pytest
 from cytoplex import cell_column
 from cytoplex._cytoplex import Atlas
 from scipy import sparse
+
+pytest.importorskip("anndata")
+
+import anndata
+import pandas
 
 # anndata and scipy ship without complete type information.
 # pyright: reportUnknownMemberType=false, reportMissingTypeStubs=false

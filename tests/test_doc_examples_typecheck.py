@@ -18,6 +18,7 @@ from pathlib import Path
 
 import cytoplex
 import cytoplex.qc
+import pytest
 
 _PACKAGE = Path(cytoplex.__file__).parent
 
@@ -116,6 +117,8 @@ def _example_of(lines: list[str], index: int) -> str:
 
 
 def test_doc_examples_typecheck(tmp_path: Path) -> None:
+    # The types of the anndata examples; no wheels on Windows ARM64 and Intel macOS.
+    pytest.importorskip("anndata")
     source, count = examples_source()
     assert count > 100, "the collector found almost no examples"
     (tmp_path / "examples.py").write_text(source, encoding="utf-8")
