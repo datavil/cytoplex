@@ -25,7 +25,7 @@ work on it.
 | 4 | Does every new store become 0.3, plain RNA too (§6)? | **Yes** | Keeps the rule "one release writes one version". The cost: cytoplex 0.3.x and older cannot read any store the new release writes |
 | 5 | Does a 10x file with proteins split by itself on `convert` (§7.2)? | **No, only when asked** with `modalities=` | Existing scripts keep their result. The default can change later without a format change |
 | 6 | What does `Atlas.modality(name)` return (§7.1)? | **An `Atlas`**, not today's placeholder `Modality` handle | Every existing method then works on a modality. `modality()` always raises today, so no working code breaks, though the public `Modality` class goes away |
-| 7 | Do proteins and peaks keep the names `genes` and `gene_id`? | **Yes** | R4 names the two axes. A third name would touch the whole API for a word |
+| 7 | Do proteins and peaks keep the names `genes` and `gene_id`? | **No**: the axis is `features`, its key `feature_id` and its file `features.parquet` (#74) | `genes` was wrong for proteins and peaks, and renaming before 0.3 is released costs one format change instead of two. Stores of 0.1 and 0.2 keep their names and are still read |
 | 8 | What else goes into this change (§8)? | **Three small rules, nothing more** | Each is nearly free now and would cost a version later |
 
 Decisions 1 to 4 and 8 are accepted. Decisions 5 to 7 wait for the step that uses them.
@@ -64,18 +64,18 @@ Verified by reading the code at `30e236e`. Nothing was run.
   true.
 - `highly_variable_genes()` sets it on all its columns, in the plan as well as in the store. The
   issue also happens in a lazy plan, before anything is saved.
-- `with_genes()` sets it when the expression reads a layer, or a gene column that has
-  `from_cells` or `lineage`. `gene_column("chromosome") == "MT"` reads neither and is kept.
+- `with_features()` sets it when the expression reads a layer, or a gene column that has
+  `from_cells` or `lineage`. `feature_column("chromosome") == "MT"` reads neither and is kept.
 - A column with `lineage` does not need the key. The sink drops `lineage` in some cases (for
   example when the layer it names is not written), and must then write `from_cells` instead.
-- A later store that carries the column copies the key. An import or a `join_genes` never sets
+- A later store that carries the column copies the key. An import or a `join_features` never sets
   it.
 - Only `aggregate()` reads it. Cell filters, `CP-E301` and `.recompute()` stay as they are.
 
 Limits: stores already written have no mark, so they keep today's behaviour until
 `highly_variable_genes()` runs again. The mark is also lost through `.h5ad`.
 
-The second rule (`with_genes()`) goes a little beyond the issue. It closes the same gap: a column
+The second rule (`with_features()`) goes a little beyond the issue. It closes the same gap: a column
 computed from two layers has no `lineage` either (`single_layer` in `sink.rs`).
 
 ## 4. Several modalities in one store
@@ -101,10 +101,10 @@ special cases. C is what a CITE-seq import gives today, and is the problem #42 d
 ```
 cite.cpx/
   zarr.json              format_version "0.3"
-  schema.json            n_genes 0, no layers, "modalities": [...]
+  schema.json            n_features 0, no layers, "modalities": [...]
   provenance.json        how the joint level was made
   cells.parquet          every cell of any modality, with the shared columns
-  genes.parquet          0 rows
+  features.parquet       0 rows
   layers/                empty
   embeddings/            joint embeddings (totalVI, MOFA, a joint UMAP)
   graphs/                joint graphs (weighted nearest neighbours)
@@ -128,7 +128,7 @@ New in the root's `schema.json`, after `graphs`:
 | Layers, gene table | Only in a modality. Gene IDs are unique within a modality, not across them |
 | Embeddings and graphs of one modality | In that modality, over its own cells |
 | Joint embeddings and graphs | At the root, over the root's cells |
-| Cell columns of one modality (`n_genes`, QC) | In that modality's `cells.parquet` |
+| Cell columns of one modality (`n_features`, QC) | In that modality's `cells.parquet` |
 | Shared cell columns (`donor`, `cell_type`) | In the root's `cells.parquet` |
 | Provenance | Each modality records its own plan. The root records its own, or `null` for both `plan` and `source` when it was only assembled from modalities |
 
@@ -138,7 +138,7 @@ Rules:
    `format_version`, and the two must agree. This changes §3, which says the version lives only
    at the root.
 2. A modality cannot contain modalities.
-3. A root with modalities has no genes and no layers. A root without them is an ordinary store
+3. A root with modalities has no features and no layers. A root without them is an ordinary store
    and has no `modalities` key.
 4. Modality names follow §2.1. The list keeps the order it was given in, unlike the other member
    lists, because MuData records an order too.
@@ -362,7 +362,7 @@ writing into a `modalities/` folder are now `CP-E118`.
 ## 10. Assumptions to check while building
 
 - The steps that need only cells (`neighbors`, `leiden`, `umap`, the sinks) work on an atlas with
-  no genes and no layers. The tiling code allows zero genes, and the block stream has a path
+  no features and no layers. The tiling code allows zero features, and the block stream has a path
   without layers. I found no test of the whole chain.
 - Matching cells by ID is fast enough at 200,000 cells.
 - The `.h5ad` importer can be pointed at a group inside a file. Its functions take member names,

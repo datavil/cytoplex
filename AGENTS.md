@@ -27,13 +27,13 @@ These are copied from the plan. Reviews and commit messages cite them by number.
 
 - **R1 Lazy by default.** Only `collect`, `sink_*`, `pull`, `select` and `to_*` read the matrix.
 - **R2 Immutable, no views.** Every method returns a new plan; every `to_*` returns a copy the caller owns.
-- **R3 One return type per function.** No `Union` returns; one gene still comes back as a `pl.DataFrame`.
-- **R4 Named axes.** `cells` and `genes`; no `__getitem__`, no `.X`, no `obs`/`var`.
-- **R5 Typed expressions.** `CellExpr` and `GeneExpr` never mix; mixing them fails when the plan is built.
+- **R3 One return type per function.** No `Union` returns; one feature still comes back as a `pl.DataFrame`.
+- **R4 Named axes.** `cells` and `features`; no `__getitem__`, no `.X`, no `obs`/`var`.
+- **R5 Typed expressions.** `CellExpr` and `FeatureExpr` never mix; mixing them fails when the plan is built. `col(...)` takes the axis it is used on.
 - **R6 Names fixed at plan build.** A short name is resolved once and stored in full (`log1p:CD3E`).
 - **R7 No hidden state.** Layer, seed, device and memory limit are arguments; there are no global settings.
 - **R8 No implicit dense arrays.** Dense output only through `to_dense(max_bytes=...)`.
-- **R9 Zeros are not nulls.** An absent sparse value is 0, missing metadata is null, a removed gene raises an error.
+- **R9 Zeros are not nulls.** An absent sparse value is 0, missing metadata is null, a removed feature raises an error.
 - **R10 Coded errors.** Every error has a stable `CP-Exxx` code and a suggested fix.
 - **R11 Deterministic.** The same input, plan and seed give identical output on any number of threads.
 - **R12 Documented surface.** Every public item has a NumPy docstring, a `.pyi` stub and a runnable example.
@@ -194,8 +194,8 @@ error messages are held to the bar below, not the reference's).
   `qc`, `nnz`, `csr`). Polars frames are named `frame`.
 - **Aliases (decided by the user, Dec 2, 2026, task 7.11).** Full words stay the rule.
   A short list of approved aliases may exist as thin delegates: `Atlas.hvg`
-  (`highly_variable_genes`), `cytoplex.cell_col` and `cytoplex.gene_col` (`cell_column`,
-  `gene_column`) and `Atlas.agg` (`aggregate`). An alias calls its original with the
+  (`highly_variable_genes`), `cytoplex.cell_col` and `cytoplex.feature_col` (`cell_column`,
+  `feature_column`) and `Atlas.agg` (`aggregate`). An alias calls its original with the
   same signature and is never a second implementation; the full name is canonical
   everywhere the library prints a name (`explain()`, plan JSON, `repr`, errors,
   provenance, `llms.txt` order). Each alias has its own stub, an "Alias of ..."
@@ -228,8 +228,8 @@ Errors are part of the API, Rust style: typed, informative and solution-oriented
   Rust (`cytoplex_error`), and convert it in `cytoplex-py` with `errors::to_py_err`. CI fails
   on drift and on any error built outside the registry (`--check`).
 - Every error says **what** was wrong, **where** (which method, argument, column,
-  gene, layer or plan node), **what was accepted**, and **how to fix it** (a
-  suggestion, close matches for typos: `unknown gene 'CD3'; did you mean 'CD3E',
+  feature, layer or plan node), **what was accepted**, and **how to fix it** (a
+  suggestion, close matches for typos: `unknown name 'CD3'; did you mean 'CD3E',
   'CD3D', 'CD3G'?`).
 - Rust: one `thiserror` enum per crate boundary, variants with structured fields, no
   stringly-typed catch-alls. Never panic or `unwrap()` on user input.
@@ -287,7 +287,7 @@ requires editing many unrelated files, the foundation is wrong: stop and tell th
 - Every module starts with a short doc comment: what it does, what it does not.
 - Small files, one concept each. No hidden global state (R7).
 - An agent must be able to inspect a dataset and a plan without reading the matrix:
-  `schema()`, `peek()`, `features()`, `estimate()`, `explain()`.
+  `schema()`, `peek()`, `names()`, `estimate()`, `explain()`.
 - One command runs everything (lint, type check, cargo test, pytest), and `--only` runs
   the part a change needs. Keep it fast and green.
 - **One Rust integration-test binary per crate.** Integration tests live in

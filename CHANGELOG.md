@@ -18,10 +18,10 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 ### Added
 
 - Shortcut properties that read only the plan, like anndata's: `atlas.cells.columns` and
-  `atlas.genes.columns` (as Polars' `DataFrame.columns`), `atlas.layers`,
+  `atlas.features.columns` (as Polars' `DataFrame.columns`), `atlas.layers`,
   `atlas.embeddings`, `atlas.graphs` and `atlas.shape`. After a filter, `shape` is
   `CP-E221`, since only an upper bound is known before the plan runs; `count_cells()` and
-  `count_genes()` count.
+  `count_features()` count.
 - `repr(atlas)` is an indented tree of what the atlas holds: its sizes, the columns of both
   tables, layers, embeddings, graphs and the steps, with `planned` on what a step has yet to
   compute. Jupyter shows it with the groups and the ID columns in color. It replaces the
@@ -33,12 +33,51 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   modality's folder, `cytoplex.scan("cite.cpx/modalities/rna")`; the store itself is refused with
   the new `CP-E131`, by `concat` too, until `Atlas.modality()` can open it (#54). (#53)
 
+- `Atlas.filter(expression, axis=None)` and `Atlas.resolve(expression, axis=None)`. A
+  `cytoplex.col(...)` expression works on the axis its names are found on; `axis="cells"`
+  (or `0`) and `axis="features"` (or `1`) name it. A name found on both axes is refused with
+  the new `CP-E222`, which shows both matches; an `axis` that does not fit the expression is
+  the new `CP-E223`. (#74)
+
 ### Changed
 
-- A short `feature` name, as `select()` and `pull()` take it, also matches a gene symbol
-  when it is no cell column or gene ID and exactly one gene has the symbol, so
-  `atlas.select("leiden", "X_umap:0", "X_umap:1", "CST3")` works. A gene read without a
-  layer (`feature`, `gene_expression`) uses the default layer, or without one the layer the
+- **The second axis is named `features`, not `genes`**, since a store may hold proteins or
+  peaks. The old names are gone, with no aliases; results are the same. (#74)
+
+  | Before | Now |
+  | --- | --- |
+  | `atlas.genes` | `atlas.features` |
+  | `atlas.features()`, its column `feature` | `atlas.names()`, its column `name` |
+  | `atlas.gene_ids()`, `atlas.count_genes()` | `atlas.feature_ids()`, `atlas.count_features()` |
+  | `select_genes`, `with_genes`, `join_genes`, `pull_genes` | `select_features`, `with_features`, `join_features`, `pull_features` |
+  | `gene_column` (`gene_col`), `gene_embedding` | `feature_column` (`feature_col`), `feature_embedding` |
+  | `feature("log1p:CD3E")` | `col("log1p:CD3E")` |
+  | `gene_expression("CD3E", layer="log1p")` | `col("CD3E", layer="log1p")` |
+  | `gene_expression("CD3E", by="symbol")` | `col("CD3E", by="symbol")` |
+  | `cell_profile("AAAC-1", layer="counts")` | `col("AAAC-1", layer="counts")`, with `axis="features"` in `filter` |
+  | `qc.genes_detected()`, `qc.percent_counts_in_top_genes(n)` | `qc.features_detected()`, `qc.percent_counts_in_top_features(n)` |
+  | `qc.gene_mean_counts()`, `qc.gene_total_counts()` | `qc.feature_mean_counts()`, `qc.feature_total_counts()` |
+  | the parameters `genes=`, `n_genes=`, `gene_ids=` | `features=`, `n_features=`, `feature_ids=` |
+  | the column `gene_id`, in tables and results | `feature_id` |
+
+  Names of methods and of biology stay: `highly_variable_genes`, `hvg`, `n_top_genes`,
+  `rank_genes_groups`, gene symbols.
+- `cytoplex.col(name)` replaces `feature`, `gene_expression` and `cell_profile`. It means a
+  cell column, a feature or a component of a cell embedding where one value per cell is
+  needed, and a feature column, a cell or a component of a feature embedding where one per
+  feature is. `layer=` makes it a value of that layer always. A plan holds no cell IDs, so a
+  short name that is no feature column is looked up as a cell when the plan runs. See
+  [docs/col_names.md](docs/col_names.md). (#74)
+- Format 0.3 stores name the axis `features` too: `features.parquet`, `feature_id`,
+  `n_features`. Stores of 0.1 and 0.2 are read under the new names; an own column named
+  `feature_id` in one of them is read as `gene_id`. What `provenance()` returns and
+  `.recompute()` need from such a store is refused (`CP-E304`, `CP-E303`). (#74)
+- The plan JSON has version 2. A plan saved by an older cytoplex is refused with
+  `CP-E218`: build it again. (#74)
+- A short name, as `select()` and `pull()` take it, also matches a gene symbol
+  when it is no cell column or feature ID and exactly one feature has the symbol, so
+  `atlas.select("leiden", "X_umap:0", "X_umap:1", "CST3")` works. A feature read without a
+  layer uses the default layer, or without one the layer the
   latest `normalize_total`, `log1p` or `scale` wrote, as `pca()` does; until now it was
   `CP-E211`. Each is fixed when the plan is built and shown by `explain()`.
 - A sink refuses, with `CP-E118` (`CP-E123` for `.h5ad`), to replace a store that holds the store
@@ -47,15 +86,15 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   (#53)
 - Every new store has format 0.3. Stores of 0.1 and 0.2 are read as before and never
   rewritten. (#16)
-- `aggregate()` leaves out every gene column computed from the cells. New: a column that
-  `with_genes()` computes in the same plan from a layer, a gene embedding or another such
+- `aggregate()` leaves out every feature column computed from the cells. New: a column that
+  `with_features()` computes in the same plan from a layer, a feature embedding or another such
   column is left out too; until now it was kept, with the values of the cells. Compute it
   again after `aggregate()` for the groups' own. (#16)
 
 ### Fixed
 
 - `aggregate()` on a store that was written and scanned again no longer carries over the
-  columns of `highly_variable_genes()`, or those `with_genes()` computed from several layers,
+  columns of `highly_variable_genes()`, or those `with_features()` computed from several layers,
   with the values of the cells the groups replace. New stores mark them (`from_cells` in
   `schema.json`); in a store written by an older cytoplex they stay until the step runs again.
   (#16)

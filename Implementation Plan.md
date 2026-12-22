@@ -22,13 +22,13 @@ cytoplex is built in 10 workstreams of numbered tasks. An agent takes one unbloc
 
 - **R1 Lazy by default.** Only `collect`, `sink_*`, `pull`, `select` and `to_*` read the matrix.
 - **R2 Immutable, no views.** Every method returns a new plan; every `to_*` returns a copy the caller owns.
-- **R3 One return type per function.** No `Union` returns; one gene still comes back as a `pl.DataFrame`.
-- **R4 Named axes.** `cells` and `genes`; no `__getitem__`, no `.X`, no `obs`/`var`.
-- **R5 Typed expressions.** `CellExpr` and `GeneExpr` never mix; mixing them fails when the plan is built.
+- **R3 One return type per function.** No `Union` returns; one feature still comes back as a `pl.DataFrame`.
+- **R4 Named axes.** `cells` and `features`; no `__getitem__`, no `.X`, no `obs`/`var`.
+- **R5 Typed expressions.** `CellExpr` and `FeatureExpr` never mix; mixing them fails when the plan is built. `col(...)` takes the axis it is used on.
 - **R6 Names fixed at plan build.** A short name is resolved once and stored in full (`log1p:CD3E`).
 - **R7 No hidden state.** Layer, seed, device and memory limit are arguments; there are no global settings.
 - **R8 No implicit dense arrays.** Dense output only through `to_dense(max_bytes=...)`.
-- **R9 Zeros are not nulls.** An absent sparse value is 0, missing metadata is null, a removed gene raises an error.
+- **R9 Zeros are not nulls.** An absent sparse value is 0, missing metadata is null, a removed feature raises an error.
 - **R10 Coded errors.** Every error has a stable `CP-Exxx` code and a suggested fix.
 - **R11 Deterministic.** The same input, plan and seed give identical output on any number of threads.
 - **R12 Documented surface.** Every public item has a NumPy docstring, a `.pyi` stub and a runnable example.

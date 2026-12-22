@@ -112,13 +112,13 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | --- | --- | --- | --- | --- | --- |
 | [Read-level QC and alignment (FastQC, Cell Ranger, STARsolo, alevin-fry, kallisto-bustools)](https://www.sc-best-practices.org/introduction/raw-data-processing) | various | other | turn FASTQ files into a count matrix | missing (out of scope: cytoplex starts from the matrix; 10x `.h5` import present) | 2 |
 | [Empty droplet detection](https://www.sc-best-practices.org/introduction/raw-data-processing) | DropletUtils (emptyDrops) | R | tell cell barcodes from empty ones | missing | 4 |
-| [Per-cell QC metrics (`calculate_qc_metrics`)](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scanpy | Py | counts, genes, mito/ribo/hb percentages per cell | present (`cytoplex.qc.total_counts`, `genes_detected`, `percent_counts_in`, with `with_cells`) | 10 |
+| [Per-cell QC metrics (`calculate_qc_metrics`)](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scanpy | Py | counts, genes, mito/ribo/hb percentages per cell | present (`cytoplex.qc.total_counts`, `features_detected`, `percent_counts_in`, with `with_cells`) | 10 |
 | [Top-20 genes share (`percent_top`)](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scanpy | Py | share of counts in the most expressed genes, an outlier signal | missing (deviations.md "QC outputs not provided") | 5 |
 | [MAD outlier filtering](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scipy (book's own helper) | Py | drop cells several MADs from the median, per QC metric | partial (pull the columns, compute in Polars, `filter`) | 8 |
 | [Gene filter by detected cells](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scanpy (`filter_genes`) | Py | drop genes seen in too few cells | present (`filter(qc.cells_detected() >= n)`, 6.13) | 8 |
 | [Ambient RNA correction (SoupX)](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | SoupX | R | estimate the soup from empty droplets and subtract it | missing | 7 |
 | [Doublet detection (scDblFinder)](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scDblFinder | R | simulated doublets scored by neighbourhood; the book's choice | partial (`scrublet`, same idea, scanpy's method) | 6 |
-| [Doublets by co-expressed exclusive markers (ADT)](https://www.sc-best-practices.org/surface-protein/doublet-detection) | book's own rule | Py | flag cells positive for two lineages | present (a `filter` on `gene_expression` thresholds) | 3 |
+| [Doublets by co-expressed exclusive markers (ADT)](https://www.sc-best-practices.org/surface-protein/doublet-detection) | book's own rule | Py | flag cells positive for two lineages | present (a `filter` on `col(...)` thresholds) | 3 |
 
 ### 3.3 Normalization, feature selection, dimensionality reduction
 
@@ -129,7 +129,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | [Analytic Pearson residuals](https://www.sc-best-practices.org/preprocessing-visualization/normalization) | scanpy (`experimental.pp`) | Py | residuals of a negative-binomial null; good for HVG and rare types | missing | 7 |
 | [Deviance feature selection](https://www.sc-best-practices.org/preprocessing-visualization/feature-selection) | scry | R | rank genes by binomial deviance on counts; the book's default | missing | 7 |
 | [Dispersion HVG (`highly_variable_genes`)](https://www.sc-best-practices.org/preprocessing-visualization/feature-selection) | scanpy | Py | classic variable genes, also batch-aware | present (`highly_variable_genes`, `seurat`/`cell_ranger`/`seurat_v3`, `batch_key`) | 9 |
-| [PCA](https://www.sc-best-practices.org/preprocessing-visualization/dimensionality-reduction) | scanpy | Py | linear embedding on selected genes | present (`pca(genes=...)`) | 10 |
+| [PCA](https://www.sc-best-practices.org/preprocessing-visualization/dimensionality-reduction) | scanpy | Py | linear embedding on selected genes | present (`pca(features=...)`) | 10 |
 | [t-SNE](https://www.sc-best-practices.org/preprocessing-visualization/dimensionality-reduction) | scanpy (`tl.tsne`) | Py | 2D layout initialised from PCA | missing | 5 |
 | [UMAP](https://www.sc-best-practices.org/preprocessing-visualization/dimensionality-reduction) | scanpy, umap-learn | Py | 2D layout from the kNN graph | present (`umap`) | 10 |
 
@@ -208,7 +208,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [ADT and RNA in one object](https://www.sc-best-practices.org/surface-protein/quality-control) | muon, mudata | Py | keep protein and RNA side by side | partial (10x import keeps antibody features as genes; no modalities in format v0) | 6 |
-| [Protein QC (proteins detected, MAD per donor)](https://www.sc-best-practices.org/surface-protein/quality-control) | scanpy, muon | Py | drop cells with few proteins | partial (`qc.genes_detected` on a gene subset; MAD by hand) | 4 |
+| [Protein QC (proteins detected, MAD per donor)](https://www.sc-best-practices.org/surface-protein/quality-control) | scanpy, muon | Py | drop cells with few proteins | partial (`qc.features_detected` on a gene subset; MAD by hand) | 4 |
 | [dsb](https://www.sc-best-practices.org/surface-protein/normalization) | muon (`prot.pp.dsb`) | Py | denoise ADT with empty droplets and isotypes | missing | 4 |
 | [CLR](https://www.sc-best-practices.org/surface-protein/normalization) | muon (`prot.pp.clr`) | Py | per-cell centred log-ratio of ADT | missing | 5 |
 | [PCA, neighbours, UMAP on ADT](https://www.sc-best-practices.org/surface-protein/dimensionality-reduction) | scanpy | Py | embed protein data | present (same steps on a gene subset) | 5 |
