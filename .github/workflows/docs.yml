@@ -1,20 +1,35 @@
 # Docs site (cytoplex.datavil.org), built with Zensical as ggrust's site: stages docs/
-# and the generated pages (scripts/docs_hooks.py), runs `zensical build --strict` and
-# deploys to GitHub Pages on every push to `main`, or by hand (`gh workflow run
-# docs.yml`). The API reference is read statically from the `.pyi` stubs in `python/`,
+# and the generated pages (scripts/docs_hooks.py) and runs `zensical build --strict`.
+#
+# The site describes the version people can install, so it deploys only after a release
+# (decided by the user, Dec 22, 2026): when `release.yml` has published a `v*` tag, from
+# that tag's commit, or by hand from a tag (`gh workflow run docs.yml -f ref=v0.3.0`).
+# A push to `main` builds the docs and deploys nothing. The release does not deploy
+# itself: the github-pages environment accepts runs on `main` only, and a
+# `workflow_run` runs there.
+#
+# The API reference is read statically from the `.pyi` stubs in `python/`,
 # so no Rust is built. The custom domain is set in the repository's Pages settings.
 name: Docs
 
 on:
   push:
     branches: [main]
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "The release tag to publish the docs of, such as v0.3.0"
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: docs-${{ github.ref }}
+  group: docs-${{ github.event_name == 'push' && 'build' || 'deploy' }}
   cancel-in-progress: true
 
 env:
@@ -24,10 +39,17 @@ env:
 
 jobs:
   build:
+    # Of the release runs, only a published tag: not a dry run by hand, not a failure.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.event.workflow_run.head_sha || github.sha }}
       - uses: astral-sh/setup-uv@v10.3.3 # upstream publishes no floating major tag
         with:
           enable-cache: true
@@ -42,6 +64,7 @@ jobs:
 
   deploy:
     needs: build
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     permissions:
       pages: write
