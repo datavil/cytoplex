@@ -41,7 +41,7 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// adata : anndata.AnnData
 ///     The object to import. It is not changed.
 /// target : str or os.PathLike[str]
-///     Path of the new store (a directory). Required: an atlas always reads from a store
+///     Path of the new store. Required: an atlas always reads from a store
 ///     on disk.
 /// layer : str, default="counts"
 ///     Layer name of ``X``. The object's ``layers`` keep their own names.
@@ -57,8 +57,12 @@ const RECORDED_PATH: &str = "<AnnData>";
 ///     The feature column (``var``) that holds the gene symbols, such as ``"feature_name"``
 ///     in CELLxGENE files. A copy of it becomes the ``symbol`` column, which
 ///     ``by="symbol"`` reads. Default: the object's own ``symbol`` column, if any.
+/// layout : {"file", "folder"}, default="folder"
+///     ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
+///     content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
 /// overwrite : bool, default=False
-///     Replace an existing cytoplex store at ``target`` once the new one is complete.
+///     Replace an existing cytoplex store at ``target``, in either layout, once the new one is
+///     complete.
 ///     Anything other than a cytoplex store is never replaced.
 ///
 /// Returns
@@ -82,7 +86,7 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// StoreInputError
 ///     ``CP-E102``/``CP-E103`` for a bad layer name (an object that already has a
 ///     ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
-///     bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+///     bad ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
 ///     ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
 ///     ``CP-E118`` if ``target`` exists and may not be replaced (checked first).
 /// StoreIOError
@@ -121,7 +125,7 @@ const RECORDED_PATH: &str = "<AnnData>";
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (adata, target, *, layer="counts", raw_layer=None, on_duplicate_ids="error", symbol=None, overwrite=false))]
+#[pyo3(signature = (adata, target, *, layer="counts", raw_layer=None, on_duplicate_ids="error", symbol=None, layout="folder", overwrite=false))]
 pub fn from_anndata(
     py: Python<'_>,
     #[gen_stub(override_type(type_repr = "anndata.AnnData", imports = ("anndata",)))] adata: &Bound<
@@ -134,6 +138,8 @@ pub fn from_anndata(
     #[gen_stub(override_type(type_repr = "typing.Literal['error', 'suffix']", imports = ("typing",)))]
     on_duplicate_ids: &str,
     symbol: Option<String>,
+    #[gen_stub(override_type(type_repr = "typing.Literal['file', 'folder']", imports = ("typing",)))]
+    layout: &str,
     overwrite: bool,
 ) -> PyResult<Atlas> {
     if !adata.is_instance(&py.import("anndata")?.getattr("AnnData")?)? {
@@ -149,6 +155,7 @@ pub fn from_anndata(
             raw_layer,
             on_duplicate_ids,
             symbol,
+            layout,
             overwrite,
         )?
     };

@@ -20,21 +20,21 @@
 //! The bytes are those of [`crate::write_layer`] for the same matrix, however the rows
 //! were batched and on any thread count: chunk contents depend only on the tiles, and
 //! each shard's inner chunks are compressed in parallel on the current rayon pool but
-//! placed in inner chunk order (`store_shard`, memory/zarrs_shard_determinism.md).
+//! placed in inner chunk order (`encode_shard`, memory/zarrs_shard_determinism.md).
 
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
-use zarrs::filesystem::FilesystemStore;
 
 use crate::empty_chunks::{all_fill, mark, mark_all};
+use crate::store_storage::StoreStorage;
 use crate::tile_encode::{RowSlice, encode_cell_block};
 use crate::tiling::{TileGrid, Tiling};
 use crate::value::LayerValue;
 use crate::write_options::LayerWriteOptions;
 use crate::zarr_arrays::{
-    LayerArrays, StoreArray, TILE_OFFSETS_CHUNK, store_1d, store_index_shard, store_metadata,
-    store_shard,
+    LayerArrays, StoreArray, TILE_OFFSETS_CHUNK, encode_index_shard, encode_shard, store_1d,
+    store_io, store_metadata, store_shards,
 };
 
 /// Largest number of cells (format.md §4.5); sizes the arrays chunks are written through.
@@ -51,7 +51,7 @@ struct PendingRows<T> {
 
 /// One layer being written, cell block by cell block.
 pub(crate) struct LayerStream<T> {
-    storage: Arc<FilesystemStore>,
+    storage: Arc<StoreStorage>,
     group_path: String,
     tiling: Tiling,
     n_features: u64,
@@ -83,7 +83,7 @@ impl<T: LayerValue> LayerStream<T> {
     /// # Errors
     /// `CP-E104`, `CP-E105` or `CP-E110` if the arrays cannot be built.
     pub(crate) fn new(
-        storage: Arc<FilesystemStore>,
+        storage: Arc<StoreStorage>,
         name: &str,
         n_features: u64,
         tiling: Tiling,
@@ -122,7 +122,9 @@ impl<T: LayerValue> LayerStream<T> {
     }
 
     /// Append rows given as valid CSR over all features (`indptr` from 0 to
-    /// `indices.len()`), writing every cell block they complete.
+    /// `indices.len()`), writing every cell block they complete. The other layers of the
+    /// store may be pushed the same rows at the same time, after
+    /// [`StoreStorage::start_turns`].
     ///
     /// # Errors
     /// `CP-E110` if a chunk cannot be written.
@@ -195,17 +197,19 @@ impl<T: LayerValue> LayerStream<T> {
         })?;
         self.tile_offsets = tile_offsets;
         if grid.n_feature_blocks() > 0 {
-            store_shard(
-                &self.storage,
+            let encoded = encode_shard(
                 &self.indptr,
                 &[self.cell_blocks_written, 0, 0],
                 &shard,
                 grid.indptr_len() as usize,
                 self.options.zstd_level,
             )?;
+            store_shards(&self.storage, &self.group_path, [encoded])?;
         }
         self.cell_blocks_written += 1;
-        Ok(())
+        self.storage
+            .end_cell_block()
+            .map_err(|error| store_io("write chunk of", &self.group_path, error))
     }
 
     /// Append one entry to the shard being filled, and write the shard once it is full.
@@ -235,29 +239,10 @@ impl<T: LayerValue> LayerStream<T> {
         let level = self.options.zstd_level;
         // Both arrays at once; the first error in array order (R11).
         let (indices, data) = rayon::join(
-            || {
-                store_index_shard(
-                    &self.storage,
-                    &self.indices,
-                    &shard,
-                    &self.shard_indices,
-                    inner_len,
-                    level,
-                )
-            },
-            || {
-                store_shard(
-                    &self.storage,
-                    &self.data,
-                    &shard,
-                    &self.shard_data,
-                    inner_len,
-                    level,
-                )
-            },
+            || encode_index_shard(&self.indices, &shard, &self.shard_indices, inner_len, level),
+            || encode_shard(&self.data, &shard, &self.shard_data, inner_len, level),
         );
-        indices?;
-        data?;
+        store_shards(&self.storage, &self.group_path, [indices?, data?])?;
         self.shard_indices.clear();
         self.shard_data.clear();
         self.shards_written += 1;
@@ -314,16 +299,15 @@ impl<T: LayerValue> LayerStream<T> {
 mod tests {
     use std::sync::Arc;
 
-    use zarrs::filesystem::FilesystemStore;
-
     use super::LayerStream;
+    use crate::store_storage::StoreStorage;
     use crate::tiling::Tiling;
     use crate::write_options::LayerWriteOptions;
 
     #[test]
     fn buffers_stay_below_one_cell_block_and_one_shard() {
         let dir = tempfile::tempdir().unwrap();
-        let storage = Arc::new(FilesystemStore::new(dir.path()).unwrap());
+        let storage = Arc::new(StoreStorage::open(dir.path()).unwrap());
         let tiling = Tiling {
             cell_block_size: 4,
             feature_block_size: 3,

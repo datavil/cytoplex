@@ -15,13 +15,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use cytoplex_store::{CellBlock, LayerSpec, LayerWriteOptions, StoreWriter, Tiling, ValueDtype};
+use cytoplex_store::{
+    CellBlock, LayerSpec, LayerWriteOptions, StoreLayout, StoreWriter, Tiling, ValueDtype,
+};
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 
 /// Set in the child: the target path to write.
 const TARGET_VARIABLE: &str = "CYTOPLEX_KILL_TEST_TARGET";
 /// Set in the child to write a store with modalities (format.md §2.2): killed in the second.
 const MODALITIES_VARIABLE: &str = "CYTOPLEX_KILL_TEST_MODALITIES";
+/// Set in the child to write one file (format.md §14).
+const FILE_VARIABLE: &str = "CYTOPLEX_KILL_TEST_FILE";
 const N_FEATURES: u64 = 50;
 const TILING: Tiling = Tiling {
     cell_block_size: 8,
@@ -73,16 +77,20 @@ fn child_writes_until_killed() {
     };
     let target = PathBuf::from(target);
     let features = table("feature_id", "g", N_FEATURES);
+    let layout = match std::env::var_os(FILE_VARIABLE) {
+        Some(_) => StoreLayout::File,
+        None => StoreLayout::Folder,
+    };
     let mut root;
     let mut writer = if std::env::var_os(MODALITIES_VARIABLE).is_some() {
         let no_features = table("feature_id", "g", 0);
-        root = StoreWriter::create(&target, &no_features, &[], TILING, false).unwrap();
+        root = StoreWriter::create_as(layout, &target, &no_features, &[], TILING, false).unwrap();
         let mut first = root.modality("rna", &features, &spec(), 16).unwrap();
         first.push(&[block(0)]).unwrap();
         first.finish(&table("cell_id", "c", 10), None).unwrap();
         root.modality("protein", &features, &spec(), 16).unwrap()
     } else {
-        StoreWriter::create(&target, &features, &spec(), TILING, false).unwrap()
+        StoreWriter::create_as(layout, &target, &features, &spec(), TILING, false).unwrap()
     };
     let mut seed = 0_u32;
     loop {
@@ -118,16 +126,18 @@ fn count_files(dir: &Path) -> usize {
 
 #[test]
 fn killing_a_write_midway_leaves_the_target_absent() {
-    kill_midway(false);
+    kill_midway(false, StoreLayout::Folder);
+    kill_midway(false, StoreLayout::File);
 }
 
 #[test]
 fn killing_a_write_between_modalities_leaves_the_target_absent() {
-    kill_midway(true);
+    kill_midway(true, StoreLayout::Folder);
+    kill_midway(true, StoreLayout::File);
 }
 
 /// Kill the child midway, with a modality complete when `modalities`, and write again.
-fn kill_midway(modalities: bool) {
+fn kill_midway(modalities: bool, layout: StoreLayout) {
     use std::io::{BufRead, BufReader};
 
     let parent = tempfile::tempdir().unwrap();
@@ -135,6 +145,9 @@ fn kill_midway(modalities: bool) {
     let mut command = Command::new(std::env::current_exe().unwrap());
     if modalities {
         command.env(MODALITIES_VARIABLE, "1");
+    }
+    if layout == StoreLayout::File {
+        command.env(FILE_VARIABLE, "1");
     }
     let mut child = command
         .args([
@@ -170,10 +183,15 @@ fn kill_midway(modalities: bool) {
         .collect();
     assert_eq!(temporaries.len(), 1, "{temporaries:?}");
     assert!(temporaries[0].starts_with(".killed.cpx.cpx-tmp-"));
-    assert!(count_files(&parent.path().join(&temporaries[0])) > 10);
+    let temporary = parent.path().join(&temporaries[0]);
+    if layout == StoreLayout::File {
+        assert!(temporary.metadata().unwrap().len() > 5_000);
+    } else {
+        assert!(count_files(&temporary) > 10);
+        let first = temporary.join("modalities/rna/zarr.json");
+        assert_eq!(first.is_file(), modalities);
+    }
     assert!(!target.exists());
-    let first = parent.path().join(&temporaries[0]).join("modalities/rna");
-    assert_eq!(first.join("zarr.json").is_file(), modalities);
 
     child.kill().unwrap(); // SIGKILL / TerminateProcess
     let status = child.wait().unwrap();
@@ -186,7 +204,8 @@ fn kill_midway(modalities: bool) {
 
     // The next write to the same target deletes the stale temporary and succeeds.
     let features = table("feature_id", "g", N_FEATURES);
-    let mut writer = StoreWriter::create(&target, &features, &spec(), TILING, false).unwrap();
+    let mut writer =
+        StoreWriter::create_as(layout, &target, &features, &spec(), TILING, false).unwrap();
     writer.push(&[block(0)]).unwrap();
     writer.finish(&table("cell_id", "c", 10), None).unwrap();
     assert_eq!(names(parent.path()), ["killed.cpx"]);

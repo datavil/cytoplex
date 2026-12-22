@@ -18,10 +18,10 @@ use zarrs::array::codec::{
 use zarrs::array::{
     Array, ArrayBuilder, ArrayBytes, ArrayMetadataOptions, ChunkRepresentation, DataType, Element,
 };
-use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
-use zarrs::storage::WritableStorageTraits;
+use zarrs::storage::{Bytes, StoreKey};
 
+use crate::store_storage::StoreStorage;
 use crate::store_version::{FORMAT_VERSION, index_dtype};
 use crate::tiling::TileGrid;
 use crate::value::LayerValue;
@@ -30,8 +30,8 @@ use crate::write_options::LayerWriteOptions;
 /// Chunk length of `tile_offsets` (format.md §4.4).
 pub(crate) const TILE_OFFSETS_CHUNK: u64 = 65536;
 
-/// A Zarr array of a layer in a filesystem store.
-pub(crate) type StoreArray = Array<FilesystemStore>;
+/// A Zarr array of a local store, a folder or one file.
+pub(crate) type StoreArray = Array<StoreStorage>;
 
 /// Build the `CP-E110` error for a failed store operation.
 pub(crate) fn store_io(
@@ -76,8 +76,8 @@ pub(crate) fn sharding(
 
 /// The arrays of one layer to create, given its grid, entry count and options.
 pub(crate) struct LayerArrays<'a> {
-    /// The filesystem store holding the layer.
-    pub storage: &'a Arc<FilesystemStore>,
+    /// The store holding the layer.
+    pub storage: &'a Arc<StoreStorage>,
     /// Zarr path of the layer group, `/layers/<name>`.
     pub group_path: &'a str,
     /// The layer's tile grid.
@@ -134,7 +134,7 @@ impl LayerArrays<'_> {
 
     /// `indices`: `[nnz]`, chunked as [`LayerArrays::entries`], `uint16` when the feature
     /// blocks are at most 65,536 wide, else `uint32` (format.md §4.2, this cytoplex's
-    /// `FORMAT_VERSION`). Write it with [`store_index_1d`] or [`store_index_shard`].
+    /// `FORMAT_VERSION`). Write it with [`store_index_1d`] or [`encode_index_shard`].
     pub(crate) fn indices(&self) -> Result<StoreArray, CytoplexError> {
         let options = self.options;
         let data_type = index_dtype(FORMAT_VERSION, self.grid.feature_block_size());
@@ -175,7 +175,7 @@ impl LayerArrays<'_> {
 /// Write the `zarr.json` of the group at Zarr path `path`, with `{"cytoplex": cytoplex}` as its
 /// attributes, or none when `cytoplex` is `None`.
 pub(crate) fn store_group(
-    storage: &Arc<FilesystemStore>,
+    storage: &Arc<StoreStorage>,
     path: &str,
     cytoplex: Option<serde_json::Value>,
 ) -> Result<(), CytoplexError> {
@@ -251,33 +251,29 @@ pub(crate) fn store_index_1d(
     }
 }
 
-/// [`store_shard`] for a layer's `indices`, at the array's width.
-pub(crate) fn store_index_shard(
-    storage: &FilesystemStore,
+/// [`encode_shard`] for a layer's `indices`, at the array's width.
+pub(crate) fn encode_index_shard(
     array: &StoreArray,
     chunk_indices: &[u64],
     indices: &[u32],
     inner_len: usize,
     zstd_level: i32,
-) -> Result<(), CytoplexError> {
+) -> Result<Option<(StoreKey, Bytes)>, CytoplexError> {
     match narrowed(array, indices) {
-        Some(narrow) => store_shard(
-            storage,
-            array,
-            chunk_indices,
-            &narrow,
-            inner_len,
-            zstd_level,
-        ),
-        None => store_shard(
-            storage,
-            array,
-            chunk_indices,
-            indices,
-            inner_len,
-            zstd_level,
-        ),
+        Some(narrow) => encode_shard(array, chunk_indices, &narrow, inner_len, zstd_level),
+        None => encode_shard(array, chunk_indices, indices, inner_len, zstd_level),
     }
+}
+
+/// Write encoded shards of one layer, in a one-file store one after the other.
+pub(crate) fn store_shards(
+    storage: &StoreStorage,
+    group_path: &str,
+    shards: impl IntoIterator<Item = Option<(StoreKey, Bytes)>>,
+) -> Result<(), CytoplexError> {
+    storage
+        .set_all(shards.into_iter().flatten().collect())
+        .map_err(|error| store_io("write chunk of", group_path, error))
 }
 
 /// Write one chunk (or shard) of an array, encoding it on one thread.
@@ -296,27 +292,26 @@ pub(crate) fn store_chunk<T: Element>(
         .map_err(|error| store_io("write chunk of", array.path().as_str(), error))
 }
 
-/// Write one shard of a sharded array (format.md §4.4), compressing its inner chunks in
-/// parallel on the current rayon pool.
+/// Encode one shard of a sharded array (format.md §4.4), compressing its inner chunks in
+/// parallel on the current rayon pool: its key and bytes for [`store_shards`], or `None` for a
+/// shard that is all fill value, which is not stored.
 ///
 /// The bytes are those [`store_chunk`] writes (zarrs' sharding encoder on one thread):
 /// the encoded inner chunks that are not all fill value, in inner chunk order, then the
 /// index (offset and length of each inner chunk, `u64::MAX` twice for a skipped one) in
-/// `[bytes(little), crc32c]`. A shard that is all fill value is not stored. Each inner
-/// chunk is encoded on its own, with zstd on one thread, so nothing depends on the
+/// `[bytes(little), crc32c]`. Each inner chunk is encoded on its own, with zstd on one thread, so nothing depends on the
 /// thread count (R11, memory/zarrs_shard_determinism.md).
 ///
 /// The array's codec must be [`sharding`] with `zstd_level`, and its inner chunks must
 /// be runs of `inner_len` consecutive elements of the shard: true for every cytoplex layer
 /// array (1-D `indices` and `data`; `indptr`'s inner chunks span its last dimension).
-pub(crate) fn store_shard<T: Element>(
-    storage: &FilesystemStore,
+pub(crate) fn encode_shard<T: Element>(
     array: &StoreArray,
     chunk_indices: &[u64],
     elements: &[T],
     inner_len: usize,
     zstd_level: i32,
-) -> Result<(), CytoplexError> {
+) -> Result<Option<(StoreKey, Bytes)>, CytoplexError> {
     let path = array.path().as_str();
     let fail = |error: &dyn std::fmt::Display| store_io("write chunk of", path, error);
     let bytes = T::into_array_bytes(array.data_type(), elements)
@@ -324,9 +319,7 @@ pub(crate) fn store_shard<T: Element>(
         .map_err(|error| fail(&error))?;
     let fill = array.fill_value();
     if ArrayBytes::new_flen(&bytes[..]).is_fill_value(fill) {
-        return array
-            .erase_chunk(chunk_indices)
-            .map_err(|error| fail(&error));
+        return Ok(None);
     }
     let element_size = array.data_type().fixed_size().unwrap_or(1);
     let inner_shape = non_zero(&[inner_len as u64])?;
@@ -384,9 +377,7 @@ pub(crate) fn store_shard<T: Element>(
         )
         .map_err(|error| fail(&error))?;
     shard.extend_from_slice(&index_bytes);
-    storage
-        .set(&array.chunk_key(chunk_indices), shard.into())
-        .map_err(|error| fail(&error))
+    Ok(Some((array.chunk_key(chunk_indices), shard.into())))
 }
 
 #[cfg(test)]
@@ -394,13 +385,13 @@ mod tests {
     use std::sync::Arc;
 
     use zarrs::array::{ArrayBuilder, DataType, Element};
-    use zarrs::filesystem::FilesystemStore;
 
-    use super::{StoreArray, sharding, store_chunk, store_shard};
+    use super::{StoreArray, encode_shard, sharding, store_chunk, store_shards};
+    use crate::store_storage::StoreStorage;
 
     /// An array of `shard` shards with inner chunks `inner`, in a fresh store.
     fn array(
-        storage: &Arc<FilesystemStore>,
+        storage: &Arc<StoreStorage>,
         data_type: DataType,
         fill: impl Into<zarrs::array::FillValue>,
         shape: Vec<u64>,
@@ -448,7 +439,7 @@ mod tests {
         shape[0] *= shards.len() as u64;
         let write = |parallel: Option<usize>| {
             let dir = tempfile::tempdir().unwrap();
-            let storage = Arc::new(FilesystemStore::new(dir.path()).unwrap());
+            let storage = Arc::new(StoreStorage::open(dir.path()).unwrap());
             let target = array(
                 &storage,
                 data_type.clone(),
@@ -468,14 +459,9 @@ mod tests {
                         .build()
                         .unwrap()
                         .install(|| {
-                            store_shard(
-                                &storage,
-                                &target,
-                                &indices,
-                                elements,
-                                inner_len as usize,
-                                3,
-                            )
+                            let inner_len = inner_len as usize;
+                            let shard = encode_shard(&target, &indices, elements, inner_len, 3)?;
+                            store_shards(&storage, "/a", [shard])
                         })
                         .unwrap(),
                 }

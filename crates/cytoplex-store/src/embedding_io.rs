@@ -16,7 +16,6 @@ use cytoplex_core::{Axis, EmbeddingSchema, FloatDtype};
 use cytoplex_error::CytoplexError;
 use zarrs::array::codec::{BytesCodec, ZstdCodec};
 use zarrs::array::{Array, ArrayBuilder, DataType, FillValue};
-use zarrs::filesystem::FilesystemStore;
 
 use crate::empty_chunks::{find_lost, mark_all};
 use crate::layer_open::read_all;
@@ -254,7 +253,7 @@ pub fn read_embedding(store: &Path, name: &str) -> Result<Embedding, CytoplexErr
 /// (the store's `C` or `G`), compressed at `zstd_level` (format.md §6). The caller has
 /// checked its name and row count.
 pub(crate) fn write_embedding(
-    storage: &Arc<FilesystemStore>,
+    storage: &Arc<StoreStorage>,
     embedding: &Embedding,
     block_rows: u64,
     zstd_level: i32,

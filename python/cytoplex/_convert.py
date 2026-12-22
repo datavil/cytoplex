@@ -20,6 +20,7 @@ def convert(
     raw_layer: str | None = None,
     on_duplicate_ids: Literal["error", "suffix"] = "error",
     symbol: str | None = None,
+    layout: Literal["file", "folder"] = "folder",
     overwrite: bool = False,
 ) -> None:
     """Import a single-cell matrix file into a new cytoplex store.
@@ -50,7 +51,7 @@ def convert(
         ``barcodes.tsv`` and ``features.tsv`` or ``genes.tsv`` (each optionally
         gzipped), or the ``.mtx`` file in it.
     target : str or os.PathLike[str]
-        Path of the new store (a directory).
+        Path of the new store.
     layer : str, default="counts"
         Layer name of the main matrix (``X``, or the 10x counts). ``.h5ad`` layers keep
         their own names.
@@ -68,8 +69,12 @@ def convert(
         ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
         column, which ``by="symbol"`` reads. ``None``: the input's own ``symbol`` column, if
         any (10x inputs have one).
+    layout : {"file", "folder"}, default="folder"
+        ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
+        content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
     overwrite : bool, default=False
-        Replace an existing cytoplex store at ``target`` once the new one is complete.
+        Replace an existing cytoplex store at ``target``, in either layout, once the new one
+        is complete.
         Anything other than a cytoplex store is never replaced.
 
     Returns
@@ -88,7 +93,7 @@ def convert(
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` that already has a
         ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a bad
-        ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+        ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
         ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
         ``CP-E118`` if ``target`` exists and may not be replaced.
     StoreIOError
@@ -128,5 +133,6 @@ def convert(
         raw_layer=raw_layer,
         on_duplicate_ids=on_duplicate_ids,
         symbol=symbol,
+        layout=layout,
         overwrite=overwrite,
     )

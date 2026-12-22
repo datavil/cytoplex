@@ -22,6 +22,7 @@ mod missing_values;
 mod modalities;
 mod older_formats;
 mod one_file_read;
+mod one_file_write;
 mod remote_storage;
 mod round_trip;
 mod store_writer;

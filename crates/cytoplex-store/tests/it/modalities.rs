@@ -14,8 +14,8 @@ use cytoplex_core::{Axis, ModalityEntry};
 use cytoplex_error::CytoplexError;
 use cytoplex_store::{
     CellBlock, ConcatOptions, CsrMatrix, Embedding, FloatValues, Graph, ImportSource, LayerSpec,
-    LayerWriteOptions, MultimodalStore, SinkH5adOptions, StoreWriter, TableAxis, Tiling,
-    ValueDtype, check_target, concat, open_atlas_schema, read_atlas_schema, read_embedding,
+    LayerWriteOptions, MultimodalStore, SinkH5adOptions, StoreLayout, StoreWriter, TableAxis,
+    Tiling, ValueDtype, check_target, concat, open_atlas_schema, read_atlas_schema, read_embedding,
     read_graph, read_ids, read_layer, sink_h5ad,
 };
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
@@ -108,7 +108,11 @@ fn joint_graph() -> Graph {
 }
 
 fn joint_writer(target: &Path) -> StoreWriter {
-    StoreWriter::create(target, &features("g", 0), &[], TILING, false).unwrap()
+    joint_writer_as(StoreLayout::Folder, target)
+}
+
+fn joint_writer_as(layout: StoreLayout, target: &Path) -> StoreWriter {
+    StoreWriter::create_as(layout, target, &features("g", 0), &[], TILING, false).unwrap()
 }
 
 /// Write one finished modality with the matrix `matrix` and an `X_pca` of its own.
@@ -135,7 +139,12 @@ fn write_modality(
 
 /// RNA and protein over different cells, with a joint embedding and graph.
 fn write_cite(target: &Path) {
-    let mut root = joint_writer(target);
+    write_cite_as(StoreLayout::Folder, target);
+}
+
+/// [`write_cite`] in the form `layout`.
+pub fn write_cite_as(layout: StoreLayout, target: &Path) {
+    let mut root = joint_writer_as(layout, target);
     // "rna" after "protein" in byte order: the list keeps the order given.
     write_modality(&mut root, "rna", &RNA, &rna_matrix(), RNA_G);
     write_modality(&mut root, "protein", &PROTEIN, &protein_matrix(), PROTEIN_G);

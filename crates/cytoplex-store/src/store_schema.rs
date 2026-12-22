@@ -56,16 +56,23 @@ pub(crate) struct StoreSchema {
 ///   lists modalities with a bad or repeated name, or features or layers beside them.
 /// - `CP-E104`/`CP-E105` (from [`TileGrid::new`]) if the tiling is invalid.
 pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
+    read_atlas_schema_of(&StoreStorage::open(store)?, store)
+}
+
+/// [`read_atlas_schema`] of the open `storage`, which `store` names in errors.
+pub(crate) fn read_atlas_schema_of(
+    storage: &StoreStorage,
+    store: &Path,
+) -> Result<AtlasSchema, CytoplexError> {
     let store_text = store.display().to_string();
     let corrupt = |problem: String| CytoplexError::CorruptSchema {
         store: store_text.clone(),
         problem,
     };
-    let storage = StoreStorage::open(store)?;
     let bytes = storage
         .read("schema.json")
         .map_err(|error| store_io("read schema.json of", &store_text, error))?;
-    let names = StoreNames::of_storage(&storage);
+    let names = StoreNames::of_storage(storage);
     let parsed = match names {
         StoreNames::Features => serde_json::from_slice(&bytes),
         StoreNames::Genes => serde_json::from_slice(&bytes)
@@ -141,7 +148,7 @@ pub fn open_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
     let store_text = store.display().to_string();
     let storage = StoreStorage::open(store)?;
     check_format_version(&storage, &store_text)?;
-    let schema = read_atlas_schema(store)?;
+    let schema = read_atlas_schema_of(&storage, store)?;
     check_one_modality(store, &schema)?;
     Ok(schema)
 }

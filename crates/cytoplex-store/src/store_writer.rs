@@ -17,6 +17,7 @@
 //! modality against the root and renames the whole tree once.
 //! [`StoreWriter::set_seeds`] and [`StoreWriter::set_run`] add the seeds, start time and
 //! node timings (task 8.5).
+//! [`StoreWriter::create_as`] writes one file instead of a folder (§14).
 //! Does not: stream the
 //! cell table, embeddings or graphs (given whole, the buffered path of §10.2).
 //!
@@ -33,7 +34,7 @@ use cytoplex_core::{Axis, LayerSchema, Lineage, ModalityEntry};
 use cytoplex_error::CytoplexError;
 use polars::prelude::{DataFrame, PolarsError};
 use rayon::prelude::*;
-use zarrs::filesystem::FilesystemStore;
+use zarrs::storage::{StoreKey, WritableStorageTraits};
 
 use crate::atomic_dir::AtomicDir;
 use crate::cell_block::{CellBlock, CellValues};
@@ -45,12 +46,14 @@ use crate::layer_stream::LayerStream;
 use crate::modalities::{MODALITIES, MODALITY_KIND, join_ids, match_rows, modality_path};
 use crate::names::validate_member_name;
 use crate::store_json::{ImportSource, StoreMembers, atlas_schema, provenance_json};
-use crate::store_schema::read_atlas_schema;
+use crate::store_layout::StoreLayout;
+use crate::store_schema::read_atlas_schema_of;
+use crate::store_storage::StoreStorage;
 use crate::store_version::FORMAT_VERSION;
 use crate::table_axis::TableAxis;
 use crate::table_check::{PlainStrings, check_table};
 use crate::table_columns::{ColumnDtype, ColumnSchema};
-use crate::table_io::{read_ids, write_table_columns};
+use crate::table_io::{read_ids_of, write_table_columns};
 use crate::tiling::{TileGrid, Tiling};
 use crate::write_options::LayerWriteOptions;
 use crate::zarr_arrays::{store_group, store_io};
@@ -81,13 +84,13 @@ enum LayerState {
 pub struct StoreWriter {
     /// The temporary directory of the whole tree, shared with the modalities' writers.
     dir: Arc<AtomicDir>,
-    /// Where this writer writes: `dir`, or a modality's folder in it.
+    /// Where this writer writes, for errors: `dir`, or a modality's place in it.
     path: PathBuf,
     /// Whether this writes a modality, which the store's own writer renames.
     is_modality: bool,
     /// The modalities started, in order (format.md §2.2).
     modalities: Vec<String>,
-    storage: Arc<FilesystemStore>,
+    storage: Arc<StoreStorage>,
     tiling: Tiling,
     features: DataFrame,
     names: Vec<String>,
@@ -145,16 +148,43 @@ impl StoreWriter {
         tiling: Tiling,
         overwrite: bool,
     ) -> Result<Self, CytoplexError> {
-        check_inputs(features, layers, tiling)?;
-        let dir = Arc::new(AtomicDir::create(target, overwrite)?);
-        let path = dir.path().to_path_buf();
-        Self::start(dir, path, false, features, layers, tiling)
+        let layout = StoreLayout::Folder;
+        Self::create_as(layout, target, features, layers, tiling, overwrite)
     }
 
-    /// Start writing at `path` in the temporary directory `dir`; the inputs are checked.
+    /// [`StoreWriter::create`] for a store in the form `layout`: a folder, or one file, which
+    /// is written directly and holds the same files with the same bytes (format.md §14).
+    ///
+    /// # Errors
+    /// Those of [`StoreWriter::create`].
+    pub fn create_as(
+        layout: StoreLayout,
+        target: &Path,
+        features: &DataFrame,
+        layers: &[LayerSpec],
+        tiling: Tiling,
+        overwrite: bool,
+    ) -> Result<Self, CytoplexError> {
+        check_inputs(features, layers, tiling)?;
+        let (dir, storage) = AtomicDir::create(target, overwrite, layout)?;
+        let path = dir.path().to_path_buf();
+        Self::start(
+            Arc::new(dir),
+            path,
+            storage,
+            false,
+            features,
+            layers,
+            tiling,
+        )
+    }
+
+    /// Start writing to `storage`, at `path` in the temporary store `dir`; the inputs are
+    /// checked.
     fn start(
         dir: Arc<AtomicDir>,
         path: PathBuf,
+        storage: StoreStorage,
         is_modality: bool,
         features: &DataFrame,
         layers: &[LayerSpec],
@@ -162,13 +192,10 @@ impl StoreWriter {
     ) -> Result<Self, CytoplexError> {
         let started_at = SystemTime::now();
         let n_features = features.height() as u64;
-        let storage = FilesystemStore::new(&path)
-            .map(Arc::new)
-            .map_err(|error| store_io("open store", &path.display().to_string(), error))?;
         let streams = layers
             .iter()
-            .map(|layer| {
-                let storage = storage.clone();
+            .zip(storage.for_layers(layers.len())?)
+            .map(|(layer, storage)| {
                 Ok(match layer.dtype {
                     ValueDtype::F32 => LayerState::F32(LayerStream::new(
                         storage,
@@ -192,7 +219,7 @@ impl StoreWriter {
             path,
             is_modality,
             modalities: Vec::new(),
-            storage,
+            storage: Arc::new(storage),
             tiling,
             features: features.clone(),
             names: layers.iter().map(|layer| layer.name.clone()).collect(),
@@ -271,11 +298,11 @@ impl StoreWriter {
         };
         check_inputs(features, layers, tiling)?;
         let path = modality_path(&self.path, name);
-        std::fs::create_dir_all(&path)
-            .map_err(|error| store_io("create folder", &path.display().to_string(), error))?;
+        let storage = self.storage.modality(name)?;
         // Listed from here on, so a modality that is never finished fails `finish`.
         self.modalities.push(name.to_owned());
-        Self::start(Arc::clone(&self.dir), path, true, features, layers, tiling)
+        let dir = Arc::clone(&self.dir);
+        Self::start(dir, path, storage, true, features, layers, tiling)
     }
 
     /// The cell IDs of this store's modalities in the order of its cell table (format.md
@@ -296,15 +323,16 @@ impl StoreWriter {
     fn modality_cell_ids(&self, name: &str) -> Result<Vec<String>, CytoplexError> {
         let path = modality_path(&self.path, name);
         // Its `finish` writes the root `zarr.json` last (format.md §3).
-        if !path.join("zarr.json").is_file() {
+        let storage = self.storage.modality(name)?;
+        if !storage.has("zarr.json") {
             return Err(store_io(
                 "finish",
                 &self.path.display().to_string(),
                 format!("its modality '{name}' was not finished"),
             ));
         }
-        let n_cells = read_atlas_schema(&path)?.n_cells;
-        read_ids(&path, TableAxis::Cells, n_cells)
+        let n_cells = read_atlas_schema_of(&storage, &path)?.n_cells;
+        read_ids_of(&storage, &path, TableAxis::Cells, n_cells)
     }
 
     /// The `modalities` of `schema.json` for a store with the cell table `cells`, one
@@ -443,6 +471,7 @@ impl StoreWriter {
                 advice: "split the cells into several stores".to_owned(),
             });
         }
+        self.storage.start_turns(self.layers.len());
         let results: Vec<Result<(), CytoplexError>> = self
             .layers
             .par_iter_mut()
@@ -528,6 +557,7 @@ impl StoreWriter {
         let modalities = self.modality_entries(cells)?;
 
         // Format.md §10.2, at the end: arrays' zarr.json and tile_offsets, ...
+        self.storage.start_turns(0);
         let mut summaries = Vec::with_capacity(self.layers.len());
         for ((layer, name), dtype) in std::mem::take(&mut self.layers)
             .into_iter()
@@ -569,9 +599,15 @@ impl StoreWriter {
         }
         // ... the tables, provenance.json, schema.json, ...
         let store = self.path.clone();
-        let mut feature_columns =
-            write_table_columns(&store, TableAxis::Features, &self.features, self.tiling)?;
-        let mut cell_columns = write_table_columns(&store, TableAxis::Cells, cells, self.tiling)?;
+        let mut feature_columns = write_table_columns(
+            storage,
+            &store,
+            TableAxis::Features,
+            &self.features,
+            self.tiling,
+        )?;
+        let mut cell_columns =
+            write_table_columns(storage, &store, TableAxis::Cells, cells, self.tiling)?;
         for (axis, name) in &self.ordered {
             let columns = match axis {
                 TableAxis::Cells => &mut cell_columns,
@@ -604,7 +640,7 @@ impl StoreWriter {
             self.devices.take(),
             (self.started_at, SystemTime::now()),
         );
-        write_json(&store.join("provenance.json"), &provenance)?;
+        write_json(storage, &store, "provenance.json", &provenance)?;
         let schema = atlas_schema(
             n_cells,
             n_features,
@@ -618,7 +654,7 @@ impl StoreWriter {
                 modalities,
             },
         );
-        write_json(&store.join("schema.json"), &schema)?;
+        write_json(storage, &store, "schema.json", &schema)?;
         if self.is_modality {
             before_commit()?;
         }
@@ -628,7 +664,14 @@ impl StoreWriter {
         if self.is_modality {
             return Ok(()); // The store's own writer renames the tree.
         }
-        let Self { dir, path, .. } = self;
+        storage
+            .finish()
+            .map_err(|error| store_io("finish", &store.display().to_string(), error))?;
+        let Self {
+            dir, path, storage, ..
+        } = self;
+        // Closed before the rename, which Windows refuses for an open file.
+        drop(storage);
         Arc::try_unwrap(dir)
             .map_err(|_| {
                 store_io(
@@ -872,11 +915,20 @@ fn table_column<'a>(
         })
 }
 
-/// Write a JSON file with keys in insertion order (format.md §10.3) and a final newline.
-fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(), CytoplexError> {
-    let path_text = path.display().to_string();
-    let mut bytes =
-        serde_json::to_vec_pretty(value).map_err(|error| store_io("write", &path_text, error))?;
+/// Write the JSON file `name` with keys in insertion order (format.md §10.3) and a final newline.
+fn write_json(
+    storage: &StoreStorage,
+    store: &Path,
+    name: &str,
+    value: &impl serde::Serialize,
+) -> Result<(), CytoplexError> {
+    let failed = |error: &dyn std::fmt::Display| {
+        store_io("write", &store.join(name).display().to_string(), error)
+    };
+    let mut bytes = serde_json::to_vec_pretty(value).map_err(|error| failed(&error))?;
     bytes.push(b'\n');
-    std::fs::write(path, bytes).map_err(|error| store_io("write", &path_text, error))
+    let key = StoreKey::new(name).map_err(|error| failed(&error))?;
+    storage
+        .set(&key, bytes.into())
+        .map_err(|error| failed(&error))
 }

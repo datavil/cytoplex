@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
-use cytoplex_exec::{check_sink_target, scan_source};
+use cytoplex_exec::{SinkMode, check_sink_target, scan_source};
 use cytoplex_plan::{Member, Output, Plan, Sink};
 use cytoplex_store::AtlasSource;
 use pyo3::prelude::*;
@@ -60,7 +60,7 @@ fn bare_scan(plan: &Plan) -> Option<AtlasSource> {
 
 /// Run `plan` into `target` (a cytoplex store or an `.h5ad` file; the sink of `collect`,
 /// `sink_zarr`, `sink_h5ad` and the handle terminals), replacing an existing target
-/// only with `overwrite`: `memory_limit`, `threads` and `progress` as those terminals
+/// only with `mode.overwrite`: `memory_limit`, `threads` and `progress` as those terminals
 /// take them.
 #[allow(clippy::too_many_arguments)]
 pub fn sink(
@@ -68,7 +68,7 @@ pub fn sink(
     function: &str,
     plan: &Arc<Plan>,
     target: Sink,
-    overwrite: bool,
+    mode: SinkMode,
     memory_limit: Option<&Bound<'_, PyAny>>,
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
@@ -78,7 +78,7 @@ pub fn sink(
         function,
         plan,
         target,
-        overwrite,
+        mode,
         memory_limit,
         threads,
         progress,
@@ -94,7 +94,7 @@ pub fn sink_returning(
     function: &str,
     plan: &Arc<Plan>,
     target: Sink,
-    overwrite: bool,
+    mode: SinkMode,
     memory_limit: Option<&Bound<'_, PyAny>>,
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
@@ -103,12 +103,12 @@ pub fn sink_returning(
     let plan = plan.sink(target).map_err(|error| to_py_err(py, &error))?;
     // An aggregate or a replayed collect runs before the sink's own check (issue #31).
     if !plan.root().is_stored() {
-        py.detach(|| check_sink_target(&plan, overwrite))
+        py.detach(|| check_sink_target(&plan, mode.overwrite))
             .map_err(|error| to_py_err(py, &error))?;
     }
     let run =
         terminal::run_arguments(py, function, &plan, memory_limit, threads, progress, result)?;
-    run_plan(py, &run.physical, run.threads, progress, overwrite).map(|_| ())
+    run_plan(py, &run.physical, run.threads, progress, mode).map(|_| ())
 }
 
 /// [`sink`] writing only `reads` of the plan's output (a new target, never replacing
@@ -161,7 +161,14 @@ fn sink_members_returning(
         progress,
         result,
     )?;
-    run_plan(py, &run.physical, run.threads, progress, false).map(|_| ())
+    run_plan(
+        py,
+        &run.physical,
+        run.threads,
+        progress,
+        SinkMode::default(),
+    )
+    .map(|_| ())
 }
 
 /// A cytoplex store target at `path`.

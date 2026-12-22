@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use cytoplex_store::{
     AxisSelection, CellBlock, CellValues, CsrMatrix, ImportSource, LayerReader, LayerSpec,
-    LayerWriteOptions, StoreWriter, TableAxis, TileGrid, Tiling, ValueDtype, read_table,
-    write_layer,
+    LayerWriteOptions, StoreLayout, StoreWriter, TableAxis, TileGrid, Tiling, ValueDtype,
+    read_table, write_layer,
 };
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 use proptest::prelude::*;
@@ -42,7 +42,7 @@ impl Lcg {
 
 /// A random `n_cells x n_features` pair of layers (float32 and uint32, same pattern) with
 /// stored zeros (and `-0.0`) that the writer must drop.
-fn matrices(n_cells: u64, n_features: u64, seed: u64) -> (CsrMatrix<f32>, CsrMatrix<u32>) {
+pub fn matrices(n_cells: u64, n_features: u64, seed: u64) -> (CsrMatrix<f32>, CsrMatrix<u32>) {
     let mut rng = Lcg(seed);
     let density = rng.below(101);
     let mut floats = CsrMatrix {
@@ -116,7 +116,7 @@ fn rows<T: Copy>(matrix: &CsrMatrix<T>, start: u64, end: u64) -> (Vec<u64>, Vec<
     )
 }
 
-fn table(id_column: &str, prefix: &str, n: u64) -> DataFrame {
+pub fn table(id_column: &str, prefix: &str, n: u64) -> DataFrame {
     let ids: Vec<String> = (0..n).map(|row| format!("{prefix}{row}")).collect();
     let groups: Vec<&str> = (0..n)
         .map(|row| if row % 3 == 0 { "b" } else { "a" })
@@ -131,7 +131,7 @@ fn table(id_column: &str, prefix: &str, n: u64) -> DataFrame {
     .unwrap()
 }
 
-fn layers(options: LayerWriteOptions) -> Vec<LayerSpec> {
+pub fn layers(options: LayerWriteOptions) -> Vec<LayerSpec> {
     vec![
         LayerSpec {
             name: "norm".to_owned(),
@@ -146,8 +146,22 @@ fn layers(options: LayerWriteOptions) -> Vec<LayerSpec> {
     ]
 }
 
-/// Write both layers to `target`, pushing rows in batches of `splits` (cycled).
+/// [`write_store_as`] for a folder.
 fn write_store(
+    target: &Path,
+    floats: &CsrMatrix<f32>,
+    counts: &CsrMatrix<u32>,
+    tiling: Tiling,
+    options: LayerWriteOptions,
+    splits: &[u64],
+) {
+    let layout = StoreLayout::Folder;
+    write_store_as(layout, target, floats, counts, tiling, options, splits);
+}
+
+/// Write both layers to `target`, pushing rows in batches of `splits` (cycled).
+pub fn write_store_as(
+    layout: StoreLayout,
     target: &Path,
     floats: &CsrMatrix<f32>,
     counts: &CsrMatrix<u32>,
@@ -158,7 +172,7 @@ fn write_store(
     let n_cells = floats.n_cells;
     let features = table("feature_id", "g", floats.n_features);
     let mut writer =
-        StoreWriter::create(target, &features, &layers(options), tiling, false).unwrap();
+        StoreWriter::create_as(layout, target, &features, &layers(options), tiling, false).unwrap();
     let mut start = 0;
     let mut split = splits.iter().cycle();
     while start < n_cells {
@@ -353,9 +367,18 @@ fn small_writer(
     target: &Path,
     overwrite: bool,
 ) -> Result<StoreWriter, cytoplex_error::CytoplexError> {
+    small_writer_as(StoreLayout::Folder, target, overwrite)
+}
+
+fn small_writer_as(
+    layout: StoreLayout,
+    target: &Path,
+    overwrite: bool,
+) -> Result<StoreWriter, cytoplex_error::CytoplexError> {
     let features = table("feature_id", "g", 3);
     let options = LayerWriteOptions::default();
-    let mut writer = StoreWriter::create(
+    let mut writer = StoreWriter::create_as(
+        layout,
         target,
         &features,
         &layers(options),
@@ -369,7 +392,16 @@ fn small_writer(
 }
 
 fn small_store(target: &Path, overwrite: bool) -> Result<(), cytoplex_error::CytoplexError> {
-    let writer = small_writer(target, overwrite)?;
+    small_store_as(StoreLayout::Folder, target, overwrite)
+}
+
+/// A 2-cell, 3-feature store at `target`.
+pub fn small_store_as(
+    layout: StoreLayout,
+    target: &Path,
+    overwrite: bool,
+) -> Result<(), cytoplex_error::CytoplexError> {
+    let writer = small_writer_as(layout, target, overwrite)?;
     let source = ImportSource {
         kind: "h5ad".to_owned(),
         path: "in.h5ad".to_owned(),

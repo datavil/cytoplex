@@ -189,7 +189,7 @@ cytoplex.errors.ResolutionError: CP-E208: invalid name 'log1p:' in col(...)...
 ### concat
 
 ```python
-concat(sources: Sequence[str | os.PathLike[str]], target: str | os.PathLike[str], *, label: str = 'sample', keys: Sequence[str] | None = None, join: Literal['inner', 'outer'] = 'inner', layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, overwrite: bool = False) -> None
+concat(sources: Sequence[str | os.PathLike[str]], target: str | os.PathLike[str], *, label: str = 'sample', keys: Sequence[str] | None = None, join: Literal['inner', 'outer'] = 'inner', layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'folder', overwrite: bool = False) -> None
 ```
 
 Combine several samples into a new cytoplex store, as ``anndata.concat``.
@@ -209,7 +209,7 @@ sources : Sequence of str or os.PathLike[str]
     The samples: cytoplex stores, or any input ``cytoplex.convert`` reads (``.h5ad``,
     10x ``.h5``, a 10x matrix directory or its ``.mtx`` file), mixed freely.
 target : str or os.PathLike[str]
-    Path of the new store (a directory). It may not be a source.
+    Path of the new store. It may not be a source.
 label : str, default="sample"
     Name of the cell column naming each cell's source, an Enum whose categories
     are ``keys`` in order. A column of that name in the sources is replaced.
@@ -237,8 +237,12 @@ symbol : str or None, default=None
     ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
     column, which ``by="symbol"`` reads. ``None``: each input's own ``symbol`` column, if
     any. Stores keep their ``symbol`` column.
+layout : {"file", "folder"}, default="folder"
+    ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
+    content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
 overwrite : bool, default=False
-    Replace an existing cytoplex store at ``target`` once the new one is complete.
+    Replace an existing cytoplex store at ``target``, in either layout, once the new one
+    is complete.
     Anything other than a cytoplex store is never replaced.
 
 Returns
@@ -255,7 +259,7 @@ StoreInputError
     ``CP-E104`` for no sources, sources with layers but no layer name in common
     (``join="inner"``), a ``keys`` of another length, repeated keys (or
     sources with the same name and no ``keys``), a ``label`` of ``"cell_id"``, or
-    a bad ``join``/``on_duplicate_ids``; ``CP-E112`` for a cell column whose
+    a bad ``join``/``on_duplicate_ids``/``layout``; ``CP-E112`` for a cell column whose
     dtypes cannot be combined (text or booleans in one source, numbers in
     another), or an input's ``symbol`` column that ``cytoplex.convert`` refuses;
     ``CP-E118`` if ``target`` exists and may not be replaced, or is a source.
@@ -299,7 +303,7 @@ Examples
 ### convert
 
 ```python
-convert(source: str | os.PathLike[str], target: str | os.PathLike[str], *, layer: str = 'counts', raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, overwrite: bool = False) -> None
+convert(source: str | os.PathLike[str], target: str | os.PathLike[str], *, layer: str = 'counts', raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'folder', overwrite: bool = False) -> None
 ```
 
 Import a single-cell matrix file into a new cytoplex store.
@@ -330,7 +334,7 @@ source : str or os.PathLike[str]
     ``barcodes.tsv`` and ``features.tsv`` or ``genes.tsv`` (each optionally
     gzipped), or the ``.mtx`` file in it.
 target : str or os.PathLike[str]
-    Path of the new store (a directory).
+    Path of the new store.
 layer : str, default="counts"
     Layer name of the main matrix (``X``, or the 10x counts). ``.h5ad`` layers keep
     their own names.
@@ -348,8 +352,12 @@ symbol : str or None, default=None
     ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
     column, which ``by="symbol"`` reads. ``None``: the input's own ``symbol`` column, if
     any (10x inputs have one).
+layout : {"file", "folder"}, default="folder"
+    ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
+    content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
 overwrite : bool, default=False
-    Replace an existing cytoplex store at ``target`` once the new one is complete.
+    Replace an existing cytoplex store at ``target``, in either layout, once the new one
+    is complete.
     Anything other than a cytoplex store is never replaced.
 
 Returns
@@ -368,7 +376,7 @@ InputFileError
 StoreInputError
     ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` that already has a
     ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a bad
-    ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+    ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
     ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
     ``CP-E118`` if ``target`` exists and may not be replaced.
 StoreIOError
@@ -485,7 +493,7 @@ feature_embedding('loadings', 1) > 0
 ### from_anndata
 
 ```python
-from_anndata(adata: anndata.AnnData, target: str | os.PathLike[str], *, layer: str = 'counts', raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, overwrite: bool = False) -> Atlas
+from_anndata(adata: anndata.AnnData, target: str | os.PathLike[str], *, layer: str = 'counts', raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'folder', overwrite: bool = False) -> Atlas
 ```
 
 Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
@@ -506,7 +514,7 @@ Parameters
 adata : anndata.AnnData
     The object to import. It is not changed.
 target : str or os.PathLike[str]
-    Path of the new store (a directory). Required: an atlas always reads from a store
+    Path of the new store. Required: an atlas always reads from a store
     on disk.
 layer : str, default="counts"
     Layer name of ``X``. The object's ``layers`` keep their own names.
@@ -522,8 +530,12 @@ symbol : str, optional
     The feature column (``var``) that holds the gene symbols, such as ``"feature_name"``
     in CELLxGENE files. A copy of it becomes the ``symbol`` column, which
     ``by="symbol"`` reads. Default: the object's own ``symbol`` column, if any.
+layout : {"file", "folder"}, default="folder"
+    ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
+    content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
 overwrite : bool, default=False
-    Replace an existing cytoplex store at ``target`` once the new one is complete.
+    Replace an existing cytoplex store at ``target``, in either layout, once the new one is
+    complete.
     Anything other than a cytoplex store is never replaced.
 
 Returns
@@ -547,7 +559,7 @@ InputFileError
 StoreInputError
     ``CP-E102``/``CP-E103`` for a bad layer name (an object that already has a
     ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
-    bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+    bad ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
     ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
     ``CP-E118`` if ``target`` exists and may not be replaced (checked first).
 StoreIOError
@@ -2711,7 +2723,7 @@ SCAN "...atlas.cpx" (1 cells x 3 features)
 ### Atlas.sink_zarr
 
 ```python
-Atlas.sink_zarr(path: str | os.PathLike[str], /, *, overwrite: bool = False, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> None
+Atlas.sink_zarr(path: str | os.PathLike[str], /, *, layout: Literal['file', 'folder'] = 'folder', overwrite: bool = False, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> None
 ```
 
 Run the plan and write its output as a new cytoplex store at ``path``.
@@ -2726,9 +2738,13 @@ cancels the run cleanly.
 Parameters
 ----------
 path : str or os.PathLike[str]
-    The new store.
+    The new store, a ``.cpx`` folder or file.
+layout : {"file", "folder"}, default="folder"
+    ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
+    content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
 overwrite : bool, default=False
-    Replace a cytoplex store already at ``path``, once the new one is complete.
+    Replace a cytoplex store already at ``path``, in either layout, once the new one is
+    complete.
     Anything else at ``path`` is never replaced, nor the store or file the plan
     reads, the one before a ``collect()`` or ``aggregate()`` included.
 memory_limit : str or int or None, default=None
@@ -2756,7 +2772,7 @@ Raises
 StoreInputError
     ``CP-E118``: ``path`` exists and ``overwrite`` is false, it is not a cytoplex
     store, or it is (or lies inside) the store or file the plan reads, the one
-    before a ``collect()`` or ``aggregate()`` included.
+    before a ``collect()`` or ``aggregate()`` included. ``CP-E104``: a bad ``layout``.
 PlanError
     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     accepted. ``CP-E216``: the plan already ends in a sink.

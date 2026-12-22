@@ -182,7 +182,8 @@ pub fn concat(
         .zip(&merged_positions(&merged, &feature_ids))
         .map(|(ids, positions)| FeatureMap::new(positions.clone(), ids.len(), merged.len()))
         .collect();
-    let mut writer = StoreWriter::create(
+    let mut writer = StoreWriter::create_as(
+        options.convert.layout,
         target,
         &features,
         &specs,
@@ -270,7 +271,7 @@ fn check_target(sources: &[PathBuf], target: &Path) -> Result<(), CytoplexError>
     };
     let target = parent.join(name);
     // The target itself, if it exists (a symlink resolves to what it replaces).
-    let target = target.canonicalize().unwrap_or(target);
+    let target = canonical_store_path(&target).unwrap_or(target);
     for source in sources {
         if let Ok(source) = canonical_store_path(source)
             && (target.starts_with(&source) || source.starts_with(&target))

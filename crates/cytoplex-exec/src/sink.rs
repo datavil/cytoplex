@@ -59,7 +59,7 @@ use cytoplex_error::CytoplexError;
 use cytoplex_plan::{Columns, Member, Members, Plan, Sink, Transform, all_members};
 use cytoplex_store::{
     CellBlock, CommitCheck, Embedding, Graph, H5adWriter, LayerReader, LayerSpec,
-    LayerWriteOptions, SinkH5adOptions, StoreWriter, TableAxis, Tiling, ValueDtype,
+    LayerWriteOptions, SinkH5adOptions, StoreLayout, StoreWriter, TableAxis, Tiling, ValueDtype,
     canonical_store_path, sink_h5ad_checked,
 };
 use polars::prelude::{Column, DataFrame, DataType, IdxCa, IdxSize, NamedFrom, Series};
@@ -415,16 +415,39 @@ fn single_layer(expression: &Arc<ExprNode>) -> Option<String> {
     found
 }
 
+/// How a sink writes its target: what is not part of the plan. `true` and `false` stand for a
+/// folder with that `overwrite`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SinkMode {
+    /// Replace a cytoplex store (`sink_zarr`) or file (`sink_h5ad`) at the target.
+    pub overwrite: bool,
+    /// Write a store as a folder or as one file (format.md §14).
+    pub layout: StoreLayout,
+}
+
+impl From<bool> for SinkMode {
+    fn from(overwrite: bool) -> Self {
+        Self {
+            overwrite,
+            layout: StoreLayout::Folder,
+        }
+    }
+}
+
 impl Pipeline {
     /// Run a plan ending in a sink and write its target; the number of cells written.
-    /// The store is the scan's source, a local directory. With `overwrite`, an existing
+    /// The store is the scan's source, a local directory. With `mode.overwrite`, an existing
     /// cytoplex store (`sink_zarr`) or file (`sink_h5ad`) at the target is replaced once the
     /// new one is complete; anything else there is never replaced.
     ///
     /// # Errors
     /// Those of [`Pipeline::sink_on`], and `CP-E110` if the store cannot be opened.
-    pub fn sink(&self, options: ExecuteOptions, overwrite: bool) -> Result<u64, CytoplexError> {
-        self.sink_readers(|| self.local_readers(), options, overwrite)
+    pub fn sink(
+        &self,
+        options: ExecuteOptions,
+        mode: impl Into<SinkMode>,
+    ) -> Result<u64, CytoplexError> {
+        self.sink_readers(|| self.local_readers(), options, mode.into())
     }
 
     /// [`Pipeline::sink`] reading the store from `storage`. Blocks until the target is
@@ -444,12 +467,12 @@ impl Pipeline {
         &self,
         storage: Arc<S>,
         options: ExecuteOptions,
-        overwrite: bool,
+        mode: impl Into<SinkMode>,
     ) -> Result<u64, CytoplexError>
     where
         S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
     {
-        self.sink_readers(|| self.readers_on(&storage), options, overwrite)
+        self.sink_readers(|| self.readers_on(&storage), options, mode.into())
     }
 
     /// [`Pipeline::sink_on`] with the scanned layers' readers opened by `open`, after
@@ -458,7 +481,7 @@ impl Pipeline {
         &self,
         open: impl FnOnce() -> Result<Vec<LayerReader<S>>, CytoplexError>,
         options: ExecuteOptions,
-        overwrite: bool,
+        mode: SinkMode,
     ) -> Result<u64, CytoplexError>
     where
         S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
@@ -475,12 +498,16 @@ impl Pipeline {
         };
         let target = PathBuf::from(spec.target.path());
         let inputs = spec.inputs.iter().map(String::as_str);
-        check_target(&spec.target, inputs.chain([self.store.as_str()]), overwrite)?;
+        check_target(
+            &spec.target,
+            inputs.chain([self.store.as_str()]),
+            mode.overwrite,
+        )?;
         let destination = match &spec.target {
             Sink::Zarr { .. } => Destination::Store,
             Sink::H5ad { .. } => Destination::H5ad,
         };
-        self.write_output(spec, open()?, options, &target, overwrite, destination)
+        self.write_output(spec, open()?, options, &target, mode, destination)
     }
 
     /// Stream the plan into `destination` at `target`; the cells written. Every write
@@ -493,7 +520,7 @@ impl Pipeline {
         readers: Vec<LayerReader<S>>,
         options: ExecuteOptions,
         target: &Path,
-        overwrite: bool,
+        mode: SinkMode,
         destination: Destination,
     ) -> Result<u64, CytoplexError>
     where
@@ -520,7 +547,7 @@ impl Pipeline {
                 spec,
                 &features,
                 target,
-                overwrite,
+                mode,
                 destination,
                 self.grid.n_cells(),
             )
@@ -660,7 +687,7 @@ impl Pipeline {
                 }
             }
             // The last cancel point: after it, the target is renamed into place.
-            writer.finish_checked(&cells, spec, target, overwrite, &|| control.check())?;
+            writer.finish_checked(&cells, spec, target, mode.overwrite, &|| control.check())?;
             Ok(n_cells)
         })?;
         Ok(n_cells)
@@ -696,18 +723,19 @@ impl OutputWriter {
         spec: &SinkSpec,
         features: &DataFrame,
         target: &Path,
-        overwrite: bool,
+        mode: SinkMode,
         destination: Destination,
         max_cells: u64,
     ) -> Result<Self, CytoplexError> {
         let n_features = features.height() as u64;
         match destination {
-            Destination::Store => Ok(Self::Store(StoreWriter::create(
+            Destination::Store => Ok(Self::Store(StoreWriter::create_as(
+                mode.layout,
                 target,
                 features,
                 &spec.layers,
                 spec.tiling,
-                overwrite,
+                mode.overwrite,
             )?)),
             Destination::H5ad if H5adWriter::fits(max_cells, n_features) => {
                 Ok(Self::H5ad(H5adWriter::create(
@@ -716,7 +744,7 @@ impl OutputWriter {
                     &spec.layers,
                     spec.x_layer.as_deref(),
                     max_cells,
-                    overwrite,
+                    mode.overwrite,
                 )?))
             }
             Destination::H5ad => {

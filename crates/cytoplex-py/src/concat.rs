@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use cytoplex_store::{ConcatOptions, ConvertOptions, Join, OnDuplicateIds};
+use cytoplex_store::{ConcatOptions, ConvertOptions, Join, OnDuplicateIds, StoreLayout};
 use pyo3::prelude::*;
 use pyo3_stub_gen::derive::*;
 
@@ -16,7 +16,7 @@ use crate::errors::to_py_err;
 /// Combine `sources` into a new cytoplex store at `target`.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (sources, target, /, *, label, keys, join, layer, on_duplicate_ids, symbol, overwrite))]
+#[pyo3(signature = (sources, target, /, *, label, keys, join, layer, on_duplicate_ids, symbol, layout, overwrite))]
 #[allow(clippy::too_many_arguments)]
 pub fn concat(
     py: Python<'_>,
@@ -28,11 +28,13 @@ pub fn concat(
     layer: String,
     on_duplicate_ids: &str,
     symbol: Option<String>,
+    layout: &str,
     overwrite: bool,
 ) -> PyResult<()> {
     let join = Join::parse(join).map_err(|error| to_py_err(py, &error))?;
     let on_duplicate_ids =
         OnDuplicateIds::parse(on_duplicate_ids).map_err(|error| to_py_err(py, &error))?;
+    let layout = StoreLayout::parse(layout).map_err(|error| to_py_err(py, &error))?;
     let options = ConcatOptions {
         label,
         keys,
@@ -43,6 +45,7 @@ pub fn concat(
             layer,
             on_duplicate_ids,
             symbol,
+            layout,
             ..ConvertOptions::default()
         },
     };

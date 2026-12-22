@@ -5,27 +5,32 @@
 //! open it as zarrs storage ([`StoreStorage`]), so every reader reads both forms alike. The
 //! plain files of a store (its tables and JSON) are read through it too. A one-file store is
 //! read in place, from the file as it was opened: replacing it meanwhile changes nothing.
+//! While a store is written, the same type is what its writer writes to: a folder, or a new
+//! one-file store ([`ZipWriter`]), from which finished files are read back.
 //! Does not: check that it is a cytoplex store (see `store_version`), or open remote stores (see
 //! `remote_store`, which reads both forms too).
 
 use std::fs::File;
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 use memmap2::MmapOptions;
 use polars_utils::mmap::MMapSemaphore;
+use rayon::prelude::*;
 use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::byte_range::{ByteRange, ByteRangeIterator};
 use zarrs::storage::{
-    Bytes, MaybeBytes, MaybeBytesIterator, ReadableStorageTraits, StorageError, StoreKey,
+    Bytes, MaybeBytes, MaybeBytesIterator, OffsetBytesIterator, ReadableStorageTraits,
+    StorageError, StoreKey, StorePrefix, WritableStorageTraits,
 };
 
-use crate::modalities::MODALITIES;
+use crate::modalities::{MODALITIES, modality_path};
 use crate::positioned::read_exact_at;
 use crate::zarr_arrays::store_io;
 use crate::zip_index::{LOCAL_SIGNATURE, ReadAt, ZipEntry, ZipIndex, ZipProblem};
+use crate::zip_writer::{EntryStream, ZipWriter};
 
 /// Where a store path leads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,14 +133,18 @@ impl ReadAt for File {
 enum Backing {
     Folder(FilesystemStore, PathBuf),
     File(ZipFile),
+    /// A one-file store being written.
+    New(Arc<ZipWriter>),
 }
 
-/// A local store opened as zarrs storage: a folder, or one file read in place.
+/// A local store as zarrs storage: a folder, one file read in place, or one being written.
 #[derive(Debug)]
 pub struct StoreStorage {
     backing: Backing,
     /// Before every key: empty, or the modality's place in the file.
     prefix: String,
+    /// Which of the layers that take turns writes through this ([`ZipWriter::start_turns`]).
+    turn: Option<usize>,
 }
 
 impl StoreStorage {
@@ -156,6 +165,7 @@ impl StoreStorage {
                 return Ok(Self {
                     backing: Backing::Folder(storage, folder),
                     prefix: String::new(),
+                    turn: None,
                 });
             }
             StorePlace::File(path, prefix) => (path, prefix),
@@ -172,7 +182,133 @@ impl StoreStorage {
         Ok(Self {
             backing: Backing::File(ZipFile { file, index }),
             prefix,
+            turn: None,
         })
+    }
+
+    /// Write a one-file store to `file`, new, empty and open for reading and writing.
+    pub(crate) fn new_file(file: File) -> Self {
+        Self {
+            backing: Backing::New(Arc::new(ZipWriter::new(file))),
+            prefix: String::new(),
+            turn: None,
+        }
+    }
+
+    /// The modality `name` of the store being written.
+    ///
+    /// # Errors
+    /// `CP-E110` if its folder cannot be created.
+    pub(crate) fn modality(&self, name: &str) -> Result<Self, CytoplexError> {
+        match &self.backing {
+            Backing::Folder(_, folder) => {
+                let path = modality_path(folder, name);
+                std::fs::create_dir_all(&path).map_err(|error| {
+                    store_io("create folder", &path.display().to_string(), error)
+                })?;
+                Self::open(&path)
+            }
+            Backing::File(_) => Err(store_io(
+                "write to",
+                name,
+                "a one-file store is never changed in place",
+            )),
+            Backing::New(zip) => Ok(Self {
+                backing: Backing::New(Arc::clone(zip)),
+                prefix: format!("{}{MODALITIES}/{name}/", self.prefix),
+                turn: None,
+            }),
+        }
+    }
+
+    /// One storage for each of `count` layers that are written side by side after
+    /// [`StoreStorage::start_turns`].
+    ///
+    /// # Errors
+    /// `CP-E110` if the folder cannot be opened.
+    pub(crate) fn for_layers(&self, count: usize) -> Result<Vec<Arc<Self>>, CytoplexError> {
+        (0..count)
+            .map(|layer| {
+                let backing = match &self.backing {
+                    Backing::New(zip) => Backing::New(Arc::clone(zip)),
+                    Backing::Folder(_, folder) => return Self::open(folder).map(Arc::new),
+                    Backing::File(zip) => {
+                        return Err(store_io("write to", &self.prefix, format!("{zip:?}")));
+                    }
+                };
+                Ok(Arc::new(Self {
+                    backing,
+                    prefix: self.prefix.clone(),
+                    turn: Some(layer),
+                }))
+            })
+            .collect()
+    }
+
+    /// Let `count` layers take turns, cell block by cell block, so a one-file store has the
+    /// same order whichever thread is faster; 0 when they are written one after the other
+    /// again. A folder has no order.
+    pub(crate) fn start_turns(&self, count: usize) {
+        if let Backing::New(zip) = &self.backing {
+            zip.start_turns(count);
+        }
+    }
+
+    /// This layer wrote all of a cell block.
+    pub(crate) fn end_cell_block(&self) -> Result<(), StorageError> {
+        match (&self.backing, self.turn) {
+            (Backing::New(zip), Some(layer)) => Ok(zip.end_round(layer)?),
+            _ => Ok(()),
+        }
+    }
+
+    /// Write several files, in a one-file store one after the other.
+    pub(crate) fn set_all(&self, files: Vec<(StoreKey, Bytes)>) -> Result<(), StorageError> {
+        match &self.backing {
+            // The first error in the order given, on any number of threads (R11).
+            Backing::Folder(folder, _) => files
+                .into_par_iter()
+                .map(|(key, bytes)| folder.set(&key, bytes))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .collect(),
+            Backing::File(_) => Err(StorageError::ReadOnly),
+            Backing::New(zip) => {
+                let files = files
+                    .into_iter()
+                    .map(|(key, bytes)| (self.name(&key), bytes))
+                    .collect();
+                Ok(zip.append(self.turn, files)?)
+            }
+        }
+    }
+
+    /// Start the new plain file `name`, to be written piece by piece and ended with
+    /// [`NewFile::finish`].
+    ///
+    /// # Errors
+    /// `AlreadyExists` if it is there; else what the file system says.
+    pub(crate) fn create(&self, name: &str) -> std::io::Result<NewFile<'_>> {
+        match &self.backing {
+            Backing::Folder(_, folder) => File::create_new(folder.join(name)).map(NewFile::File),
+            Backing::File(_) => Err(std::io::ErrorKind::ReadOnlyFilesystem.into()),
+            Backing::New(zip) => zip
+                .stream(&format!("{}{name}", self.prefix))
+                .map(NewFile::Entry),
+        }
+    }
+
+    /// Whether the store has the file `name`.
+    pub(crate) fn has(&self, name: &str) -> bool {
+        StoreKey::new(name).is_ok_and(|key| matches!(self.size_key(&key), Ok(Some(_))))
+    }
+
+    /// End a one-file store with its list of contents; nothing for a folder.
+    pub(crate) fn finish(&self) -> std::io::Result<()> {
+        match &self.backing {
+            Backing::New(zip) => zip.finish(),
+            _ => Ok(()),
+        }
     }
 
     /// The bytes of the plain file `name`; why it cannot be read otherwise.
@@ -208,6 +344,15 @@ impl StoreStorage {
                 options.offset(start).len(len);
                 MMapSemaphore::new_from_file_with_options(&zip.file, options)
             }
+            Backing::New(zip) => {
+                let entry = zip
+                    .entry(&format!("{}{name}", self.prefix))
+                    .ok_or_else(|| "the store has no such file".to_owned())?;
+                let len = usize::try_from(entry.size).map_err(|error| error.to_string())?;
+                let mut options = MmapOptions::new();
+                options.offset(entry.data).len(len);
+                MMapSemaphore::new_from_file_with_options(zip.file(), options)
+            }
         };
         mapped
             .map(|mapped| MappedFile(Arc::new(mapped)))
@@ -217,6 +362,39 @@ impl StoreStorage {
     /// The name of `key` in the zip.
     fn name(&self, key: &StoreKey) -> String {
         format!("{}{key}", self.prefix)
+    }
+}
+
+/// A plain file of a store while it is written.
+#[derive(Debug)]
+pub(crate) enum NewFile<'a> {
+    File(File),
+    Entry(EntryStream<'a>),
+}
+
+impl NewFile<'_> {
+    /// End the file, which is whole only then.
+    pub(crate) fn finish(self) -> std::io::Result<()> {
+        match self {
+            Self::File(_) => Ok(()),
+            Self::Entry(entry) => entry.finish(),
+        }
+    }
+}
+
+impl Write for NewFile<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::File(file) => file.write(bytes),
+            Self::Entry(entry) => entry.write(bytes),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::File(file) => file.flush(),
+            Self::Entry(entry) => entry.flush(),
+        }
     }
 }
 
@@ -292,6 +470,13 @@ impl ReadableStorageTraits for StoreStorage {
         match &self.backing {
             Backing::Folder(folder, _) => folder.get(key),
             Backing::File(zip) => zip.get(&self.name(key)),
+            Backing::New(zip) => {
+                let Some(entry) = zip.entry(&self.name(key)) else {
+                    return Ok(None);
+                };
+                let bytes = zip.file().read_at(entry.data, entry.size);
+                bytes.map(Some).map_err(StorageError::Other)
+            }
         }
     }
 
@@ -303,6 +488,16 @@ impl ReadableStorageTraits for StoreStorage {
         let zip = match &self.backing {
             Backing::Folder(folder, _) => return folder.get_partial_many(key, byte_ranges),
             Backing::File(zip) => zip,
+            Backing::New(zip) => {
+                let name = self.name(key);
+                let Some(entry) = zip.entry(&name) else {
+                    return Ok(None);
+                };
+                return Ok(Some(Box::new(byte_ranges.map(move |range| {
+                    let (at, len) = place_range(&name, entry.data, entry.size, range)?;
+                    zip.file().read_at(at, len).map_err(StorageError::Other)
+                }))));
+            }
         };
         let name = self.name(key);
         let Some(entry) = zip.index.entry(&name) else {
@@ -322,10 +517,58 @@ impl ReadableStorageTraits for StoreStorage {
         match &self.backing {
             Backing::Folder(folder, _) => folder.size_key(key),
             Backing::File(zip) => Ok(zip.index.entry(&self.name(key)).map(|entry| entry.size)),
+            Backing::New(zip) => Ok(zip.entry(&self.name(key)).map(|entry| entry.size)),
         }
     }
 
     fn supports_get_partial(&self) -> bool {
         true
+    }
+}
+
+/// Files are written whole and once: a one-file store has no room to change one.
+impl WritableStorageTraits for StoreStorage {
+    fn set(&self, key: &StoreKey, value: Bytes) -> Result<(), StorageError> {
+        match &self.backing {
+            Backing::Folder(folder, _) => folder.set(key, value),
+            _ => self.set_all(vec![(key.clone(), value)]),
+        }
+    }
+
+    fn set_partial_many(
+        &self,
+        key: &StoreKey,
+        offset_values: OffsetBytesIterator,
+    ) -> Result<(), StorageError> {
+        match &self.backing {
+            Backing::Folder(folder, _) => folder.set_partial_many(key, offset_values),
+            _ => Err(StorageError::Unsupported(format!(
+                "write a part of '{key}' in a one-file store"
+            ))),
+        }
+    }
+
+    fn erase(&self, key: &StoreKey) -> Result<(), StorageError> {
+        match &self.backing {
+            Backing::Folder(folder, _) => folder.erase(key),
+            // zarrs erases a chunk that holds nothing instead of writing it.
+            _ if self.size_key(key)?.is_none() => Ok(()),
+            _ => Err(StorageError::Unsupported(format!(
+                "erase '{key}' from a one-file store"
+            ))),
+        }
+    }
+
+    fn erase_prefix(&self, prefix: &StorePrefix) -> Result<(), StorageError> {
+        match &self.backing {
+            Backing::Folder(folder, _) => folder.erase_prefix(prefix),
+            _ => Err(StorageError::Unsupported(format!(
+                "erase '{prefix}' from a one-file store"
+            ))),
+        }
+    }
+
+    fn supports_set_partial(&self) -> bool {
+        matches!(&self.backing, Backing::Folder(folder, _) if folder.supports_set_partial())
     }
 }

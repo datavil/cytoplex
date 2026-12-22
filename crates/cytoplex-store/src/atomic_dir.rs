@@ -1,6 +1,9 @@
 //! Write a store in a temporary sibling directory and rename it into place on success
 //! (format.md §10.1).
 //!
+//! A one-file store (format.md §14) is a temporary file of the same name, renamed over the
+//! target in one step.
+//!
 //! Does: check the target path, delete stale temporary directories of the same target
 //! that killed writers left behind, create `<parent>/.<name>.cpx-tmp-<random>` guarded
 //! by a held lock file, fsync a finished tree, rename it to the target (replacing an
@@ -19,13 +22,13 @@ use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
-use zarrs::filesystem::FilesystemStore;
 
 use crate::commit_check::CommitCheck;
 use crate::modalities::MODALITIES;
+use crate::store_layout::StoreLayout;
+use crate::store_storage::{StorePlace, StoreStorage};
 use crate::store_version::check_format_version;
 use crate::zarr_arrays::store_io;
 
@@ -57,7 +60,8 @@ pub(crate) struct AtomicDir {
 }
 
 impl AtomicDir {
-    /// Check `target` and create its temporary directory (format.md §10.1 step 1).
+    /// Check `target` and create its temporary directory or, for a one-file store, file
+    /// (format.md §10.1 step 1), and open it for writing.
     ///
     /// Stale temporary directories of the same target are deleted first.
     ///
@@ -65,7 +69,11 @@ impl AtomicDir {
     /// - `CP-E118` if `target` exists and `overwrite` is false, or it exists and is not a
     ///   cytoplex store (overwrite replaces only stores).
     /// - `CP-E110` if `target` has no file name or parent, or the file system fails.
-    pub(crate) fn create(target: &Path, overwrite: bool) -> Result<Self, CytoplexError> {
+    pub(crate) fn create(
+        target: &Path,
+        overwrite: bool,
+        layout: StoreLayout,
+    ) -> Result<(Self, StoreStorage), CytoplexError> {
         let target_text = target.display().to_string();
         let name = target
             .file_name()
@@ -84,7 +92,7 @@ impl AtomicDir {
         };
         check_target(target, overwrite)?;
         remove_stale(&parent, &name);
-        let (temporary, lock_path, lock) = loop {
+        let (temporary, lock_path, lock, file) = loop {
             let random = random_suffix();
             let temporary = parent.join(format!(".{name}{TMP_MARKER}{random}"));
             let lock_path = parent.join(format!(".{name}{TMP_MARKER}{random}{LOCK_EXTENSION}"));
@@ -114,8 +122,17 @@ impl AtomicDir {
             if !lock_path.exists() {
                 continue;
             }
-            match std::fs::create_dir(&temporary) {
-                Ok(()) => break (temporary, lock_path, lock),
+            let created = match layout {
+                StoreLayout::Folder => std::fs::create_dir(&temporary).map(|()| None),
+                StoreLayout::File => OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create_new(true)
+                    .open(&temporary)
+                    .map(Some),
+            };
+            match created {
+                Ok(file) => break (temporary, lock_path, lock, file),
                 Err(error) => {
                     drop(lock);
                     let _ = std::fs::remove_file(&lock_path);
@@ -123,14 +140,14 @@ impl AtomicDir {
                         continue;
                     }
                     return Err(store_io(
-                        "create temporary directory",
+                        "create temporary store",
                         &temporary.display().to_string(),
                         error,
                     ));
                 }
             }
         };
-        Ok(Self {
+        let dir = Self {
             target: target.to_path_buf(),
             parent,
             name,
@@ -139,17 +156,23 @@ impl AtomicDir {
             lock: Some(lock),
             overwrite,
             committed: false,
-        })
+        };
+        let storage = match file {
+            Some(file) => StoreStorage::new_file(file),
+            None => StoreStorage::open(dir.path())?,
+        };
+        Ok((dir, storage))
     }
 
-    /// The temporary directory the store is written into.
+    /// The temporary directory or file the store is written into.
     pub(crate) fn path(&self) -> &Path {
         &self.temporary
     }
 
     /// Fsync the temporary tree, rename it to the target and fsync the parent
     /// (format.md §10.1 steps 2 and 3). With `overwrite`, an existing store is renamed
-    /// aside first and deleted after the new one is in place. `before_rename` runs once
+    /// aside first and deleted after the new one is in place; a file replaces a file in one
+    /// rename. The new file must be closed and complete. `before_rename` runs once
     /// the tree is synced, right before the first rename.
     ///
     /// # Errors
@@ -158,22 +181,28 @@ impl AtomicDir {
     ///   replaced.
     /// - `CP-E110` if the file system fails; the target is then as it was.
     pub(crate) fn commit(mut self, before_rename: CommitCheck<'_>) -> Result<(), CytoplexError> {
-        sync_tree(&self.temporary)?;
-        sync_dir(&self.temporary)?;
+        if self.temporary.is_dir() {
+            sync_tree(&self.temporary)?;
+            sync_dir(&self.temporary)?;
+        } else {
+            sync_file(&self.temporary)?;
+        }
         before_rename()?;
         let target_text = self.target.display().to_string();
         let rename_error =
             |error: std::io::Error| store_io("rename the new store to", &target_text, error);
         let mut old = None;
-        if self.target.symlink_metadata().is_ok() {
+        if let Ok(replaced) = self.target.symlink_metadata() {
             check_target(&self.target, self.overwrite)?;
-            let aside = self
-                .parent
-                .join(format!(".{}{OLD_MARKER}{}", self.name, random_suffix()));
-            std::fs::rename(&self.target, &aside).map_err(|error| {
-                store_io("rename the old store aside from", &target_text, error)
-            })?;
-            old = Some(aside);
+            if self.temporary.is_dir() || replaced.is_dir() {
+                let aside =
+                    self.parent
+                        .join(format!(".{}{OLD_MARKER}{}", self.name, random_suffix()));
+                std::fs::rename(&self.target, &aside).map_err(|error| {
+                    store_io("rename the old store aside from", &target_text, error)
+                })?;
+                old = Some(aside);
+            }
         }
         if let Err(error) = std::fs::rename(&self.temporary, &self.target) {
             if let Some(aside) = &old {
@@ -186,7 +215,7 @@ impl AtomicDir {
         let synced = sync_dir(&self.parent);
         if let Some(aside) = old {
             // The new store is in place; a failure here only leaves the old one behind.
-            let _ = std::fs::remove_dir_all(aside);
+            remove_store(&aside);
         }
         self.release_lock();
         synced
@@ -207,10 +236,20 @@ impl Drop for AtomicDir {
         if !self.committed {
             // Best effort (format.md §10.1 step 4); a leftover is deleted by the next
             // write to the same target.
-            let _ = std::fs::remove_dir_all(&self.temporary);
+            remove_store(&self.temporary);
         }
         self.release_lock();
     }
+}
+
+/// Delete a store in either form, best effort; of a link only the link.
+fn remove_store(store: &Path) {
+    let is_dir = store.symlink_metadata().is_ok_and(|found| found.is_dir());
+    let _ = if is_dir {
+        std::fs::remove_dir_all(store)
+    } else {
+        std::fs::remove_file(store)
+    };
 }
 
 /// `CP-E118` unless `target` is absent, or it is a cytoplex store and `overwrite` is set. Also
@@ -244,6 +283,9 @@ pub fn check_target(target: &Path, overwrite: bool) -> Result<(), CytoplexError>
 /// True if `target` lies in the `modalities/` folder of a cytoplex store. The parent is
 /// resolved first, so neither a relative path nor a symbolic link hides the store.
 pub(crate) fn in_modalities(target: &Path) -> bool {
+    if matches!(StorePlace::of(target), StorePlace::File(_, inside) if !inside.is_empty()) {
+        return true;
+    }
     let parent = match target.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
@@ -260,15 +302,12 @@ pub(crate) fn in_modalities(target: &Path) -> bool {
     })
 }
 
-/// True if `path` is a directory with a cytoplex root `zarr.json` of any `format_version`.
+/// True if `path` is a folder or a one-file store with a cytoplex root `zarr.json` of any `format_version`.
 fn is_cytoplex_store(path: &Path) -> bool {
-    if !path.is_dir() {
-        return false;
-    }
-    let Ok(storage) = FilesystemStore::new(path).map(Arc::new) else {
+    let Ok(storage) = StoreStorage::open(path) else {
         return false;
     };
-    match check_format_version(&*storage, &path.display().to_string()) {
+    match check_format_version(&storage, &path.display().to_string()) {
         Ok(_) => true,
         Err(error) => error.code() == "CP-E115",
     }
@@ -311,7 +350,7 @@ fn remove_stale(parent: &Path, name: &str) {
         if lock.try_lock().is_err() {
             continue; // Its writer is alive.
         }
-        let _ = std::fs::remove_dir_all(parent.join(temporary));
+        remove_store(&parent.join(temporary));
         drop(lock);
         let _ = std::fs::remove_file(&lock_path);
     }
@@ -363,15 +402,20 @@ fn sync_tree(directory: &Path) -> Result<(), CytoplexError> {
             sync_tree(&path)?;
             sync_dir(&path)?;
         } else {
-            // Write access: Windows flushes only handles opened for writing.
-            OpenOptions::new()
-                .write(true)
-                .open(&path)
-                .and_then(|file| file.sync_all())
-                .map_err(|error| io_error(&path, error))?;
+            sync_file(&path)?;
         }
     }
     Ok(())
+}
+
+/// Fsync one file.
+fn sync_file(path: &Path) -> Result<(), CytoplexError> {
+    // Write access: Windows flushes only handles opened for writing.
+    OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| store_io("sync", &path.display().to_string(), error))
 }
 
 /// Fsync a directory, so the names in it are durable. Windows cannot open a directory
@@ -387,7 +431,10 @@ pub(crate) fn sync_dir(directory: &Path) -> Result<(), CytoplexError> {
 
 #[cfg(test)]
 mod tests {
+    use zarrs::storage::WritableStorageTraits;
+
     use super::{AtomicDir, is_random, random_suffix};
+    use crate::store_layout::StoreLayout;
 
     #[test]
     fn random_suffixes_are_recognised_and_differ() {
@@ -402,19 +449,25 @@ mod tests {
     fn drop_without_commit_leaves_nothing() {
         let parent = tempfile::tempdir().unwrap();
         let target = parent.path().join("a.cpx");
-        let dir = AtomicDir::create(&target, false).unwrap();
-        std::fs::write(dir.path().join("file"), b"x").unwrap();
-        drop(dir);
-        assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
+        for layout in [StoreLayout::Folder, StoreLayout::File] {
+            let (dir, storage) = AtomicDir::create(&target, false, layout).unwrap();
+            assert_eq!(dir.path().is_dir(), layout == StoreLayout::Folder);
+            storage
+                .set(&"file".try_into().unwrap(), "x".into())
+                .unwrap();
+            drop((storage, dir));
+            assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
+        }
     }
 
     #[test]
     fn a_live_temporary_is_not_removed_by_a_second_writer() {
         let parent = tempfile::tempdir().unwrap();
         let target = parent.path().join("a.cpx");
-        let first = AtomicDir::create(&target, false).unwrap();
-        let second = AtomicDir::create(&target, false).unwrap();
-        assert!(first.path().is_dir());
+        let create = |layout| AtomicDir::create(&target, false, layout).unwrap().0;
+        let first = create(StoreLayout::File);
+        let second = create(StoreLayout::Folder);
+        assert!(first.path().is_file());
         assert!(second.path().is_dir());
         assert_ne!(first.path(), second.path());
     }

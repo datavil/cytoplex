@@ -31,7 +31,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use cytoplex_error::CytoplexError;
-use cytoplex_exec::{ExecuteOptions, Pipeline, Progress, RunControl};
+use cytoplex_exec::{ExecuteOptions, Pipeline, Progress, RunControl, SinkMode};
 use cytoplex_plan::PhysicalPlan;
 use pyo3::exceptions::PyUserWarning;
 use pyo3::prelude::*;
@@ -61,10 +61,10 @@ pub fn run_plan(
     physical: &PhysicalPlan,
     threads: NonZeroUsize,
     progress: Option<&Bound<'_, PyAny>>,
-    overwrite: bool,
+    mode: SinkMode,
 ) -> PyResult<u64> {
     run_with(py, physical, threads, progress, move |pipeline, options| {
-        drain(pipeline, options, overwrite)
+        drain(pipeline, options, mode)
     })
 }
 
@@ -167,14 +167,14 @@ where
 
 /// Run `pipeline` and drain its stream, recycling every block; the cell rows streamed.
 /// A sink writes its target instead (task 5.9), replacing an existing one only with
-/// `overwrite`; the cells written.
+/// `mode.overwrite`; the cells written.
 fn drain(
     pipeline: &Pipeline,
     options: ExecuteOptions,
-    overwrite: bool,
+    mode: SinkMode,
 ) -> Result<u64, CytoplexError> {
     if pipeline.is_sink() {
-        return pipeline.sink(options, overwrite);
+        return pipeline.sink(options, mode);
     }
     let mut stream = pipeline.run(options)?;
     let mut cells = 0_u64;

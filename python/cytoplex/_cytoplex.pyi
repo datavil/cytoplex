@@ -2053,6 +2053,7 @@ class Atlas:
         path: builtins.str | os.PathLike[builtins.str],
         /,
         *,
+        layout: typing.Literal["file", "folder"] = "folder",
         overwrite: builtins.bool = False,
         memory_limit: builtins.str | builtins.int | None = None,
         threads: builtins.int | None = None,
@@ -2074,9 +2075,13 @@ class Atlas:
         Parameters
         ----------
         path : str or os.PathLike[str]
-            The new store.
+            The new store, a ``.cpx`` folder or file.
+        layout : {"file", "folder"}, default="folder"
+            ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
+            content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
         overwrite : bool, default=False
-            Replace a cytoplex store already at ``path``, once the new one is complete.
+            Replace a cytoplex store already at ``path``, in either layout, once the new one is
+            complete.
             Anything else at ``path`` is never replaced, nor the store or file the plan
             reads, the one before a ``collect()`` or ``aggregate()`` included.
         memory_limit : str or int or None, default=None
@@ -2104,7 +2109,7 @@ class Atlas:
         StoreInputError
             ``CP-E118``: ``path`` exists and ``overwrite`` is false, it is not a cytoplex
             store, or it is (or lies inside) the store or file the plan reads, the one
-            before a ``collect()`` or ``aggregate()`` included.
+            before a ``collect()`` or ``aggregate()`` included. ``CP-E104``: a bad ``layout``.
         PlanError
             ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
             accepted. ``CP-E216``: the plan already ends in a sink.
@@ -4553,6 +4558,7 @@ def concat(
     layer: builtins.str,
     on_duplicate_ids: builtins.str,
     symbol: builtins.str | None,
+    layout: builtins.str,
     overwrite: builtins.bool,
 ) -> None:
     r"""
@@ -4568,6 +4574,7 @@ def convert(
     raw_layer: builtins.str | None,
     on_duplicate_ids: builtins.str,
     symbol: builtins.str | None,
+    layout: builtins.str,
     overwrite: builtins.bool,
 ) -> None:
     r"""
@@ -4740,6 +4747,7 @@ def from_anndata(
     raw_layer: builtins.str | None = None,
     on_duplicate_ids: typing.Literal["error", "suffix"] = "error",
     symbol: builtins.str | None = None,
+    layout: typing.Literal["file", "folder"] = "folder",
     overwrite: builtins.bool = False,
 ) -> Atlas:
     r"""
@@ -4761,7 +4769,7 @@ def from_anndata(
     adata : anndata.AnnData
         The object to import. It is not changed.
     target : str or os.PathLike[str]
-        Path of the new store (a directory). Required: an atlas always reads from a store
+        Path of the new store. Required: an atlas always reads from a store
         on disk.
     layer : str, default="counts"
         Layer name of ``X``. The object's ``layers`` keep their own names.
@@ -4777,8 +4785,12 @@ def from_anndata(
         The feature column (``var``) that holds the gene symbols, such as ``"feature_name"``
         in CELLxGENE files. A copy of it becomes the ``symbol`` column, which
         ``by="symbol"`` reads. Default: the object's own ``symbol`` column, if any.
+    layout : {"file", "folder"}, default="folder"
+        ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
+        content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
     overwrite : bool, default=False
-        Replace an existing cytoplex store at ``target`` once the new one is complete.
+        Replace an existing cytoplex store at ``target``, in either layout, once the new one is
+        complete.
         Anything other than a cytoplex store is never replaced.
 
     Returns
@@ -4802,7 +4814,7 @@ def from_anndata(
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an object that already has a
         ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
-        bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+        bad ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
         ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
         ``CP-E118`` if ``target`` exists and may not be replaced (checked first).
     StoreIOError

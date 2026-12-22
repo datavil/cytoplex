@@ -11,7 +11,6 @@
 //! failed write can leave a partial file behind.
 
 use std::collections::{BTreeSet, HashSet};
-use std::fs::File;
 use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
@@ -52,12 +51,13 @@ pub fn write_table(
     frame: &DataFrame,
     tiling: Tiling,
 ) -> Result<(), CytoplexError> {
-    write_table_columns(store, axis, frame, tiling).map(|_| ())
+    write_table_columns(&StoreStorage::open(store)?, store, axis, frame, tiling).map(|_| ())
 }
 
-/// [`write_table`], returning the stored columns as `schema.json` lists them (format.md
+/// [`write_table`] into `storage`, which `store` names in errors, returning the stored columns as `schema.json` lists them (format.md
 /// §8): string columns as they were stored, as `Enum`.
 pub(crate) fn write_table_columns(
+    storage: &StoreStorage,
     store: &Path,
     axis: TableAxis,
     frame: &DataFrame,
@@ -83,7 +83,7 @@ pub(crate) fn write_table_columns(
 
     let path = store.join(axis.file_name());
     let path_text = path.display().to_string();
-    let file = match File::create_new(&path) {
+    let mut file = match storage.create(axis.file_name()) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             return Err(CytoplexError::MemberExists {
@@ -99,7 +99,7 @@ pub(crate) fn write_table_columns(
     // One `write_batch` per block of rows, each a single chunk: one row group each
     // (`ParquetWriter::finish` would merge a short last group into the one before).
     stored.rechunk_mut();
-    let mut writer = ParquetWriter::new(file)
+    let mut writer = ParquetWriter::new(&mut file)
         // No level: Polars' default zstd level, 3, the layers' default too. (Polars does
         // not export its level type; a pinned Polars version keeps the bytes fixed.)
         .with_compression(ParquetCompression::Zstd(None))
@@ -114,6 +114,8 @@ pub(crate) fn write_table_columns(
         offset += block.height();
     }
     writer.finish().map_err(write_error)?;
+    file.finish()
+        .map_err(|error| store_io("write table", &path_text, error))?;
     table_columns(axis, &stored)
 }
 
@@ -270,8 +272,17 @@ fn read_checked(
 /// - `CP-E113` if the ID column is not `String`, holds a null or a duplicate, or does
 ///   not have `n_rows` rows (format.md §5.1, §5.2).
 pub fn read_ids(store: &Path, axis: TableAxis, n_rows: u64) -> Result<Vec<String>, CytoplexError> {
-    let storage = StoreStorage::open(store)?;
-    let names = StoreNames::of_storage(&storage);
+    read_ids_of(&StoreStorage::open(store)?, store, axis, n_rows)
+}
+
+/// [`read_ids`] of the open `storage`, which `store` names in errors.
+pub(crate) fn read_ids_of(
+    storage: &StoreStorage,
+    store: &Path,
+    axis: TableAxis,
+    n_rows: u64,
+) -> Result<Vec<String>, CytoplexError> {
+    let names = StoreNames::of_storage(storage);
     let path = store.join(names.table_file(axis));
     let path_text = path.display().to_string();
     let corrupt = |problem: String| CytoplexError::CorruptTable {

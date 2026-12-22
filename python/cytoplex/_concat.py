@@ -24,6 +24,7 @@ def concat(
     layer: str = "counts",
     on_duplicate_ids: Literal["error", "suffix"] = "error",
     symbol: str | None = None,
+    layout: Literal["file", "folder"] = "folder",
     overwrite: bool = False,
 ) -> None:
     """Combine several samples into a new cytoplex store, as ``anndata.concat``.
@@ -43,7 +44,7 @@ def concat(
         The samples: cytoplex stores, or any input ``cytoplex.convert`` reads (``.h5ad``,
         10x ``.h5``, a 10x matrix directory or its ``.mtx`` file), mixed freely.
     target : str or os.PathLike[str]
-        Path of the new store (a directory). It may not be a source.
+        Path of the new store. It may not be a source.
     label : str, default="sample"
         Name of the cell column naming each cell's source, an Enum whose categories
         are ``keys`` in order. A column of that name in the sources is replaced.
@@ -71,8 +72,12 @@ def concat(
         ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
         column, which ``by="symbol"`` reads. ``None``: each input's own ``symbol`` column, if
         any. Stores keep their ``symbol`` column.
+    layout : {"file", "folder"}, default="folder"
+        ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
+        content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
     overwrite : bool, default=False
-        Replace an existing cytoplex store at ``target`` once the new one is complete.
+        Replace an existing cytoplex store at ``target``, in either layout, once the new one
+        is complete.
         Anything other than a cytoplex store is never replaced.
 
     Returns
@@ -89,7 +94,7 @@ def concat(
         ``CP-E104`` for no sources, sources with layers but no layer name in common
         (``join="inner"``), a ``keys`` of another length, repeated keys (or
         sources with the same name and no ``keys``), a ``label`` of ``"cell_id"``, or
-        a bad ``join``/``on_duplicate_ids``; ``CP-E112`` for a cell column whose
+        a bad ``join``/``on_duplicate_ids``/``layout``; ``CP-E112`` for a cell column whose
         dtypes cannot be combined (text or booleans in one source, numbers in
         another), or an input's ``symbol`` column that ``cytoplex.convert`` refuses;
         ``CP-E118`` if ``target`` exists and may not be replaced, or is a source.
@@ -142,5 +147,6 @@ def concat(
         layer=layer,
         on_duplicate_ids=on_duplicate_ids,
         symbol=symbol,
+        layout=layout,
         overwrite=overwrite,
     )

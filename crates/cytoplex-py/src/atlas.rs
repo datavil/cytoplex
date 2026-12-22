@@ -20,11 +20,12 @@ use std::sync::Arc;
 use cytoplex_algo::{Deseq2, FilterByExpression, RankGenesGroups};
 use cytoplex_core::{Axis, CellExpr, FeatureIds, H5adScan, OnDuplicateIds};
 use cytoplex_error::CytoplexError;
+use cytoplex_exec::SinkMode;
 use cytoplex_plan::{
     AggregateHow, ChainStep, Cluster, ClusterMethod, DeviceRequest, Explain, HarmonyIntegrate,
     Metacells, Neighbors, PhysicalOptions, Plan, Scrublet, Umap,
 };
-use cytoplex_store::AtlasSource;
+use cytoplex_store::{AtlasSource, StoreLayout};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString, PyTuple};
 use pyo3::{IntoPyObjectExt, PyAny};
@@ -2603,9 +2604,13 @@ impl Atlas {
     /// Parameters
     /// ----------
     /// path : str or os.PathLike[str]
-    ///     The new store.
+    ///     The new store, a ``.cpx`` folder or file.
+    /// layout : {"file", "folder"}, default="folder"
+    ///     ``"file"`` writes one ``.cpx`` file, ``"folder"`` a ``.cpx`` folder with the same
+    ///     content. ``scan`` reads both; ``pack`` and ``unpack`` turn one into the other.
     /// overwrite : bool, default=False
-    ///     Replace a cytoplex store already at ``path``, once the new one is complete.
+    ///     Replace a cytoplex store already at ``path``, in either layout, once the new one is
+    ///     complete.
     ///     Anything else at ``path`` is never replaced, nor the store or file the plan
     ///     reads, the one before a ``collect()`` or ``aggregate()`` included.
     /// memory_limit : str or int or None, default=None
@@ -2633,7 +2638,7 @@ impl Atlas {
     /// StoreInputError
     ///     ``CP-E118``: ``path`` exists and ``overwrite`` is false, it is not a cytoplex
     ///     store, or it is (or lies inside) the store or file the plan reads, the one
-    ///     before a ``collect()`` or ``aggregate()`` included.
+    ///     before a ``collect()`` or ``aggregate()`` included. ``CP-E104``: a bad ``layout``.
     /// PlanError
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     ///     accepted. ``CP-E216``: the plan already ends in a sink.
@@ -2658,24 +2663,28 @@ impl Atlas {
     /// >>> scan(store).log1p(layer="counts", into="log1p").sink_zarr(target, overwrite=True)
     /// >>> scan(target).layer("log1p").schema()["dtype"]
     /// 'float32'
+    #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (
-        path, /, *, overwrite = false, memory_limit = None, threads = None, progress = None
+        path, /, *, layout = "folder", overwrite = false, memory_limit = None, threads = None, progress = None
     ))]
     fn sink_zarr(
         &self,
         py: Python<'_>,
         path: PathBuf,
+        #[gen_stub(override_type(type_repr = "typing.Literal['file', 'folder']", imports = ("typing",)))]
+        layout: &str,
         overwrite: bool,
         memory_limit: Option<&Bound<'_, PyAny>>,
         threads: Option<&Bound<'_, PyAny>>,
         progress: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
+        let layout = StoreLayout::parse(layout).map_err(|error| to_py_err(py, &error))?;
         crate::materialize::sink(
             py,
             "sink_zarr",
             &self.plan,
             crate::materialize::zarr(&path),
-            overwrite,
+            SinkMode { overwrite, layout },
             memory_limit,
             threads,
             progress,
@@ -2771,7 +2780,7 @@ impl Atlas {
             "sink_h5ad",
             &self.plan,
             target,
-            overwrite,
+            overwrite.into(),
             memory_limit,
             threads,
             progress,
@@ -4083,7 +4092,13 @@ impl Atlas {
             progress.as_ref(),
             0,
         )?;
-        run_plan(py, &run.physical, run.threads, progress.as_ref(), false)
+        run_plan(
+            py,
+            &run.physical,
+            run.threads,
+            progress.as_ref(),
+            SinkMode::default(),
+        )
     }
 
     /// The plan, one node per line, from the last step down to the scan.

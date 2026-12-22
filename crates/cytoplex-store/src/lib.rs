@@ -60,6 +60,7 @@ mod positioned;
 mod remote_store;
 mod selection;
 mod store_json;
+mod store_layout;
 mod store_schema;
 mod store_storage;
 mod store_version;
@@ -76,6 +77,7 @@ mod value;
 mod write_options;
 mod zarr_arrays;
 mod zip_index;
+mod zip_writer;
 
 pub use aligned_buffer::{AlignedBuffer, BUFFER_ALIGNMENT};
 pub use atlas_source::AtlasSource;
@@ -101,6 +103,7 @@ pub use names::validate_member_name;
 pub use remote_store::RemoteStorage;
 pub use selection::AxisSelection;
 pub use store_json::ImportSource;
+pub use store_layout::StoreLayout;
 pub use store_schema::{open_atlas_schema, read_atlas_schema};
 pub use store_storage::{StoreStorage, canonical_store_path, read_store_file};
 pub use store_version::{

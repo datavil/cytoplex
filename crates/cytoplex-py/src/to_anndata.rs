@@ -54,7 +54,7 @@ pub fn to_anndata<'py>(
         Sink::H5ad {
             path: target.display().to_string(),
         },
-        false,
+        false.into(),
         memory_limit,
         threads,
         progress,

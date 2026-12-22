@@ -23,6 +23,7 @@ use crate::import_mtx::{MtxFiles, read_mtx};
 use crate::import_rows::RowSource;
 use crate::import_symbols::add_symbols;
 use crate::store_json::ImportSource;
+use crate::store_layout::StoreLayout;
 use crate::store_writer::{LayerSpec, StoreWriter};
 use crate::table_axis::TableAxis;
 use crate::table_check::{PlainStrings, check_table};
@@ -57,6 +58,8 @@ pub struct ConvertOptions {
     /// What `provenance.json` and the errors about the input's content call its path, for an
     /// input the caller deletes afterwards (`from_anndata`); `None` for the path given.
     pub recorded_path: Option<String>,
+    /// Write the store as a folder or as one file (format.md §14).
+    pub layout: StoreLayout,
 }
 
 impl Default for ConvertOptions {
@@ -71,6 +74,7 @@ impl Default for ConvertOptions {
             layer_options: LayerWriteOptions::default(),
             memory_budget_bytes: DEFAULT_IMPORT_BUDGET_BYTES,
             recorded_path: None,
+            layout: StoreLayout::default(),
         }
     }
 }
@@ -220,7 +224,8 @@ fn write_import(
             options: options.layer_options,
         })
         .collect();
-    let mut writer = StoreWriter::create(
+    let mut writer = StoreWriter::create_as(
+        options.layout,
         target,
         &import.features,
         &specs,

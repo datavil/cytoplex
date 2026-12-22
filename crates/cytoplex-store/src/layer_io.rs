@@ -14,7 +14,6 @@ use std::sync::Arc;
 use cytoplex_error::CytoplexError;
 use zarrs::array::DataType;
 use zarrs::array_subset::ArraySubset;
-use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
 use crate::csr::CsrMatrix;
@@ -32,12 +31,6 @@ use crate::zarr_arrays::{
     LayerArrays, TILE_OFFSETS_CHUNK, store_1d, store_chunk, store_group, store_index_1d, store_io,
     store_metadata,
 };
-
-fn open_storage(store: &Path) -> Result<Arc<FilesystemStore>, CytoplexError> {
-    FilesystemStore::new(store)
-        .map(Arc::new)
-        .map_err(|error| store_io("open store", &store.display().to_string(), error))
-}
 
 /// Write `matrix` as layer `name` of the store at `store` (format.md §4).
 ///
@@ -71,7 +64,7 @@ pub fn write_layer<T: LayerValue>(
     }
     let nnz = matrix.data.iter().filter(|value| !value.is_zero()).count() as u64;
 
-    let storage = open_storage(store)?;
+    let storage = Arc::new(StoreStorage::open(store)?);
     let group_path = format!("/layers/{name}");
     store_group(
         &storage,

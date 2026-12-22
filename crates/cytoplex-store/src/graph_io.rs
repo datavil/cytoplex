@@ -15,7 +15,6 @@ use cytoplex_core::{Axis, FloatDtype, GraphSchema};
 use cytoplex_error::CytoplexError;
 use zarrs::array::codec::{BytesCodec, ZstdCodec};
 use zarrs::array::{Array, ArrayBuilder, DataType, FillValue};
-use zarrs::filesystem::FilesystemStore;
 use zarrs::group::Group;
 
 use crate::embedding_io::FloatValues;
@@ -209,7 +208,7 @@ pub fn read_graph(store: &Path, name: &str) -> Result<Graph, CytoplexError> {
 /// Write `graph` to `/graphs/<name>/` of `storage` (format.md §7). The caller has
 /// checked it ([`Graph::check`]) and its name.
 pub(crate) fn write_graph(
-    storage: &Arc<FilesystemStore>,
+    storage: &Arc<StoreStorage>,
     graph: &Graph,
     options: &LayerWriteOptions,
 ) -> Result<(), CytoplexError> {

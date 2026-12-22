@@ -85,7 +85,7 @@ pub fn collect(
         function,
         plan,
         materialize::zarr(&target),
-        false,
+        false.into(),
         memory_limit,
         threads,
         progress,
