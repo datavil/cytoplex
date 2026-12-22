@@ -1,12 +1,12 @@
-//! Feature access (task 7.4): an `Atlas`'s values by feature, and its cell and gene
+//! Feature access (task 7.4): an `Atlas`'s values by feature, and its cell and feature
 //! IDs and counts, as Polars objects and ints.
 //!
-//! Does: compute the features asked for as hidden `with_cells`/`with_genes` columns of
+//! Does: compute the features asked for as hidden `with_cells`/`with_features` columns of
 //! the plan (so every name is resolved and checked when the call is made, R6) and run
 //! only what reading them needs (an output reading those columns: the optimizer leaves
 //! out the rest, and no layer is read that the features do not read), keeping the rows
-//! the stream yields; pair them with the store's cell IDs (`select`, `pull_genes`); give
-//! the cell and gene IDs and counts of the plan's output from the plan when it knows
+//! the stream yields; pair them with the store's cell IDs (`select`, `pull_features`); give
+//! the cell and feature IDs and counts of the plan's output from the plan when it knows
 //! them (no filter on data), and by running the plan otherwise; list the feature names
 //! the plan resolves (`features`, metadata only); show the first rows of the plan's
 //! cell table from the store's tables alone (`peek`, task 8.3); read the scanned
@@ -18,9 +18,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, GeneExpr, Source};
+use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, FeatureExpr, Source};
 use cytoplex_error::CytoplexError;
-use cytoplex_exec::{ExecuteOptions, Genes, Pipeline, scan_source};
+use cytoplex_exec::{ExecuteOptions, Features, Pipeline, scan_source};
 use cytoplex_plan::{Aggregate, Columns, JoinedValues, Member, Output, Plan, Returned, Scan};
 use cytoplex_store::{AtlasSource, TableAxis};
 use polars::prelude::{
@@ -66,19 +66,19 @@ impl RunArgs<'_, '_> {
 }
 
 /// What a run of an output kept: the store position of each cell row, in stream order,
-/// the hidden cell columns read, and the genes present (when the plan changes them or
-/// computes gene columns).
+/// the hidden cell columns read, and the features present (when the plan changes them or
+/// computes feature columns).
 struct Streamed {
     cells: Vec<u64>,
     columns: Vec<DataFrame>,
-    genes: Option<Genes>,
+    features: Option<Features>,
     /// The plan that ran: the one given, or rebased onto the store an aggregate wrote
-    /// (task 6.19; positions and genes refer to its store), with that store kept.
+    /// (task 6.19; positions and features refer to its store), with that store kept.
     staged: Staged,
 }
 
 /// Run `plan`, reading only `reads`, keeping the cell positions, the cell columns in
-/// `reads` and the genes present. The memory limit holds the run beside `returned`.
+/// `reads` and the features present. The memory limit holds the run beside `returned`.
 fn stream(
     py: Python<'_>,
     function: &str,
@@ -143,14 +143,14 @@ fn stream(
                 }
                 stream.recycle(block);
             }
-            Ok((cells, columns, stream.genes().cloned()))
+            Ok((cells, columns, stream.features().cloned()))
         },
     )?;
-    let (cells, columns, genes) = streamed;
+    let (cells, columns, features) = streamed;
     Ok(Streamed {
         cells,
         columns,
-        genes,
+        features,
         staged,
     })
 }
@@ -250,14 +250,14 @@ pub fn pull_cells<'py>(
     handoff::to_polars(py, frame)?.call_method1("to_series", (0,))
 }
 
-/// One gene feature of `plan`'s output as a Polars `Series` named `name`, one row per
-/// gene present, in the plan's gene order.
-pub fn pull_genes_column<'py>(
+/// One feature expression of `plan`'s output as a Polars `Series` named `name`, one row per
+/// feature present, in the plan's feature order.
+pub fn pull_features_column<'py>(
     py: Python<'py>,
     function: &str,
     plan: &Arc<Plan>,
     name: String,
-    expression: GeneExpr,
+    expression: FeatureExpr,
     args: RunArgs<'_, 'py>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let column = hidden(0);
@@ -265,25 +265,25 @@ pub fn pull_genes_column<'py>(
         .resolve(&expression)
         .map_err(|error| to_py_err(py, &error))?;
     let computed = plan
-        .with_genes([(column.clone(), resolved)])
+        .with_features([(column.clone(), resolved)])
         .map_err(|error| to_py_err(py, &error))?;
     let streamed = stream(
         py,
         function,
         &computed,
-        vec![Member::GeneColumn(column.clone())],
+        vec![Member::FeatureColumn(column.clone())],
         args,
-        &Returned::Columns(Axis::Genes, 1),
+        &Returned::Columns(Axis::Features, 1),
     )?;
-    let Some(genes) = streamed.genes else {
-        // A `with_genes` step always streams its gene table; a missing one is a bug.
+    let Some(features) = streamed.features else {
+        // A `with_features` step always streams its feature table; a missing one is a bug.
         let error = CytoplexError::CorruptTable {
             path: plan.root().source().to_owned(),
-            problem: "the run gave no gene table for a computed gene column".to_owned(),
+            problem: "the run gave no feature table for a computed feature column".to_owned(),
         };
         return Err(to_py_err(py, &error));
     };
-    let values = genes
+    let values = features
         .table()
         .column(&column)
         .map_err(|error| polars_error(py, plan, &error))?
@@ -386,7 +386,8 @@ fn cell_frame(
 /// Column `name` of every streamed block, in stream order; an empty column of the
 /// declared dtype when nothing streamed, an `Enum` with the categories of the stored
 /// column it reads (issue 19). Labels the plan computes (`leiden`, `metacells`) have no
-/// category then: only a run that yields cells gives them. `plan` is the plan as built, before an aggregate is staged.
+/// category then: only a run that yields cells gives them. `plan` is the plan as built,
+/// before an aggregate is staged.
 fn column_values(
     py: Python<'_>,
     plan: &Arc<Plan>,
@@ -526,9 +527,9 @@ fn polars_error(py: Python<'_>, plan: &Plan, error: &polars::prelude::PolarsErro
 }
 
 /// The first `n` rows of `plan`'s cell table (`cell_id`, then every cell column in
-/// table order that is not stale), read from the store's tables alone (task 8.3): `Plan::peek_output`
-/// refuses a plan whose cell table needs a layer, an embedding or a graph (`CP-E219`),
-/// and the whole (tables-only) run is cut to `n` cells.
+/// table order that is not stale), read from the store's tables alone (task 8.3):
+/// `Plan::peek_output` refuses a plan whose cell table needs a layer, an embedding or a
+/// graph (`CP-E219`), and the whole (tables-only) run is cut to `n` cells.
 pub fn peek<'py>(py: Python<'py>, plan: &Arc<Plan>, n: usize) -> PyResult<Bound<'py, PyAny>> {
     plan.peek_output().map_err(|error| to_py_err(py, &error))?;
     // Before the tables are read: a replaced store is `CP-E127`, not a corrupt table.
@@ -589,32 +590,32 @@ pub fn cell_ids(
     cell_ids_at(py, &streamed.staged.plan, &streamed.cells)
 }
 
-/// The gene IDs of `plan`'s output, in order: from the plan when it knows them (no
+/// The feature IDs of `plan`'s output, in order: from the plan when it knows them (no
 /// filter on data; nothing is read), else from a run of the plan.
-pub fn gene_ids(
+pub fn feature_ids(
     py: Python<'_>,
     function: &str,
     plan: &Arc<Plan>,
     args: RunArgs<'_, '_>,
 ) -> PyResult<Vec<String>> {
-    let returned = Returned::Columns(Axis::Genes, 0);
+    let returned = Returned::Columns(Axis::Features, 0);
     if plan.output_schema().n_features().is_some() {
         args.check(py, function, returned.memory(plan))?;
-        return Ok(plan.genes().to_vec());
+        return Ok(plan.features().to_vec());
     }
     let streamed = stream(py, function, plan, Vec::new(), args, &returned)?;
-    Ok(present_genes(
+    Ok(present_features(
         &streamed.staged.plan,
-        streamed.genes.as_ref(),
+        streamed.features.as_ref(),
     ))
 }
 
-/// The IDs of the genes a run left present (`None`: every gene of the store).
-fn present_genes(plan: &Plan, genes: Option<&Genes>) -> Vec<String> {
-    let ordered = plan.root().gene_ids().ordered();
-    match genes {
+/// The IDs of the features a run left present (`None`: every feature of the store).
+fn present_features(plan: &Plan, features: Option<&Features>) -> Vec<String> {
+    let ordered = plan.root().feature_ids().ordered();
+    match features {
         None => ordered.to_vec(),
-        Some(genes) => genes
+        Some(features) => features
             .positions()
             .iter()
             .map(|&position| ordered[position as usize].clone())
@@ -622,7 +623,7 @@ fn present_genes(plan: &Plan, genes: Option<&Genes>) -> Vec<String> {
     }
 }
 
-/// The number of cells (`Axis::Cells`) or genes of `plan`'s output: from the plan when
+/// The number of cells (`Axis::Cells`) or features of `plan`'s output: from the plan when
 /// it knows it, else from a run of the plan.
 pub fn count(
     py: Python<'_>,
@@ -640,17 +641,15 @@ pub fn count(
     let streamed = stream(py, function, plan, Vec::new(), args, &returned)?;
     Ok(match axis {
         Axis::Cells => streamed.cells.len() as u64,
-        Axis::Genes => streamed
-            .genes
-            .as_ref()
-            .map_or(streamed.staged.plan.root().schema().n_features, |genes| {
-                genes.len() as u64
-            }),
+        Axis::Features => streamed.features.as_ref().map_or(
+            streamed.staged.plan.root().schema().n_features,
+            |features| features.len() as u64,
+        ),
     })
 }
 
 /// The feature names `plan` resolves, as a frame (`feature`, `kind`, `symbol`): every
-/// cell column (`meta:<column>`), every gene of every layer that may remain
+/// cell column (`meta:<column>`), every feature of every layer that may remain
 /// (`<layer>:<feature_id>`, with its symbol), and every component of every cell embedding
 /// (`<embedding>:<component>`). Metadata only.
 pub fn features(plan: &Plan) -> Result<DataFrame, polars::prelude::PolarsError> {
@@ -663,11 +662,11 @@ pub fn features(plan: &Plan) -> Result<DataFrame, polars::prelude::PolarsError> 
         kinds.push("cell column");
         symbols.push(None);
     }
-    let gene_ids = plan.root().gene_ids();
-    let symbol_of: std::collections::HashMap<&str, &str> = gene_ids
+    let feature_ids = plan.root().feature_ids();
+    let symbol_of: std::collections::HashMap<&str, &str> = feature_ids
         .symbols()
         .map(|symbols| {
-            gene_ids
+            feature_ids
                 .ordered()
                 .iter()
                 .zip(symbols)
@@ -675,17 +674,17 @@ pub fn features(plan: &Plan) -> Result<DataFrame, polars::prelude::PolarsError> 
                 .collect()
         })
         .unwrap_or_default();
-    let removed = plan.removed_genes();
+    let removed = plan.removed_features();
     for layer in &schema.layers {
-        for gene in plan.genes() {
-            if removed.removed_by(gene).is_some() {
+        for feature in plan.features() {
+            if removed.removed_by(feature).is_some() {
                 continue;
             }
-            names.push(format!("{}:{gene}", layer.name));
-            kinds.push("gene");
+            names.push(format!("{}:{feature}", layer.name));
+            kinds.push("feature");
             symbols.push(
                 symbol_of
-                    .get(gene.as_str())
+                    .get(feature.as_str())
                     .map(|symbol| (*symbol).to_owned()),
             );
         }

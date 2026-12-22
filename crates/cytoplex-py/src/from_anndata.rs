@@ -41,14 +41,14 @@ const RECORDED_PATH: &str = "<AnnData>";
 ///     Layer name of ``X``. The object's ``layers`` keep their own names.
 /// raw_layer : str, optional
 ///     Layer name of ``adata.raw.X``, which is the counts when ``X`` is normalized, as in
-///     ``layer="lognorm", raw_layer="counts"``. ``raw`` must have the genes of ``X`` in the
-///     same order. Default: ``raw`` is not imported.
+///     ``layer="lognorm", raw_layer="counts"``. ``raw`` must have the features of ``X`` in
+///     the same order. Default: ``raw`` is not imported.
 /// on_duplicate_ids : {"error", "suffix"}, default="error"
-///     Repeated cell or gene IDs (``obs_names``, ``var_names``): ``"error"`` refuses the
+///     Repeated cell or feature IDs (``obs_names``, ``var_names``): ``"error"`` refuses the
 ///     object; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
 ///     ``AnnData.obs_names_make_unique`` does.
 /// symbol : str, optional
-///     The gene column (``var``) that holds the gene symbols, such as ``"feature_name"``
+///     The feature column (``var``) that holds the gene symbols, such as ``"feature_name"``
 ///     in CELLxGENE files. A copy of it becomes the ``symbol`` column, which
 ///     ``by="symbol"`` reads. Default: the object's own ``symbol`` column, if any.
 /// overwrite : bool, default=False
@@ -69,7 +69,8 @@ const RECORDED_PATH: &str = "<AnnData>";
 ///     ``CP-E101``: repeated IDs with ``on_duplicate_ids="error"``.
 /// InputFileError
 ///     ``CP-E120``: an encoding or dtype that cannot be imported, or a
-///     ``raw_layer`` for an object whose ``raw`` is missing or has other genes than ``X``;
+///     ``raw_layer`` for an object whose ``raw`` is missing or has other features than
+///     ``X``;
 ///     ``CP-E121``: invalid
 ///     values, such as a negative count in an integer matrix.
 /// StoreInputError
@@ -108,7 +109,7 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// ... )
 /// >>> atlas = from_anndata(adata, Path(tempfile.mkdtemp()) / "pbmc.cpx")
 /// >>> print(atlas)
-/// SCAN "..." (2 cells x 3 genes)
+/// SCAN "..." (2 cells x 3 features)
 /// >>> atlas.pull("counts:CD4").to_list()
 /// [0, 7]
 #[gen_stub_pyfunction]

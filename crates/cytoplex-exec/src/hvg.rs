@@ -1,17 +1,17 @@
 //! Highly variable genes from the statistics passes' moments (task 6.3): scanpy
 //! 1.12.5's `highly_variable_genes`, step by step.
 //!
-//! Does: `seurat` and `cell_ranger` (dispersion = variance / mean per gene; `seurat`
-//! on `expm1` of the data with log dispersions and `log1p` means; genes binned by mean,
+//! Does: `seurat` and `cell_ranger` (dispersion = variance / mean per feature; `seurat`
+//! on `expm1` of the data with log dispersions and `log1p` means; features binned by mean,
 //! 20 equal-width bins (`pd.cut`) or the 10th to 100th percentiles (`np.percentile`);
 //! dispersions normalised within their bin by mean and standard deviation, or median
 //! and MAD; flagged as the `n_top_genes` highest normalised dispersions, or by scanpy's
 //! default cutoffs) and `seurat_v3` (a loess of `log10` variance on `log10` mean,
 //! [`seurat_v3_fit`], before the second pass; normalised variance of the clipped values;
 //! the `n_top_genes` best ranked). With batches each batch is ranked on its own cells
-//! (genes it never sees left out, for the dispersion flavours) and the batches are
+//! (features it never sees left out, for the dispersion flavours) and the batches are
 //! combined as scanpy does: means of the statistics, the number of batches flagging a
-//! gene, then a sort. Pandas and numpy reductions are followed where they decide bits
+//! feature, then a sort. Pandas and numpy reductions are followed where they decide bits
 //! or ties: Kahan means and Welford variances of groupby, `np.median`, statsmodels'
 //! `mad`, numpy's percentile interpolation, stable sorts.
 //! Does not: accumulate anything (see `cross_cell.rs`), scanpy's other parameters
@@ -23,7 +23,7 @@ use cytoplex_error::CytoplexError;
 use cytoplex_plan::HvgFlavor;
 
 use crate::loess::loess_fitted;
-use crate::statistics::{GeneMoments, HighlyVariableGeneStatistics, HvgValues};
+use crate::statistics::{FeatureMoments, HighlyVariableGeneStatistics, HvgValues};
 
 /// scanpy's default cutoffs without `n_top_genes`.
 const MIN_DISPERSION: f64 = 0.5;
@@ -39,7 +39,7 @@ pub(crate) const SEURAT_V3_N_TOP_GENES: u64 = 2000;
 /// `scipy.stats.norm.ppf(0.75)`: statsmodels' `mad` divides by it.
 const MAD_SCALE: f64 = 0.674_489_750_196_081_7;
 
-/// `seurat_v3`'s fit for one group of cells after the first pass: each gene's clip
+/// `seurat_v3`'s fit for one group of cells after the first pass: each feature's clip
 /// value and regularized standard deviation, and the mean the second pass centres on.
 #[derive(Debug, Clone)]
 pub(crate) struct SeuratV3Fit {
@@ -50,15 +50,15 @@ pub(crate) struct SeuratV3Fit {
 
 /// Fit `seurat_v3`'s loess for one group: without batches on the moments' means and
 /// variances (`mean_var`), with batches on Welford's (scanpy's `aggregate`, which the
-/// moments must carry). `reg_std = sqrt(10^fit)` for genes of positive variance (1
+/// moments must carry). `reg_std = sqrt(10^fit)` for features of positive variance (1
 /// for the others), `clip = reg_std * sqrt(n) + mean`.
 ///
 /// # Errors
-/// `CP-E215` if the loess fit fails (skmisc stops with "span too small"): too few genes
+/// `CP-E215` if the loess fit fails (skmisc stops with "span too small"): too few features
 /// of positive variance, or too few distinct means among them, in `batch` (or all
 /// cells).
 pub(crate) fn seurat_v3_fit(
-    moments: &GeneMoments,
+    moments: &FeatureMoments,
     batch: Option<&str>,
 ) -> Result<SeuratV3Fit, CytoplexError> {
     let (means, variances) = match &moments.welford {
@@ -66,16 +66,19 @@ pub(crate) fn seurat_v3_fit(
         None => (moments.means(), moments.variances()),
     };
     let positive: Vec<usize> = (0..variances.len())
-        .filter(|&gene| variances[gene] > 0.0)
+        .filter(|&feature| variances[feature] > 0.0)
         .collect();
     let mut fitted = vec![0.0; variances.len()];
     if !positive.is_empty() {
-        let x: Vec<f64> = positive.iter().map(|&gene| means[gene].log10()).collect();
+        let x: Vec<f64> = positive
+            .iter()
+            .map(|&feature| means[feature].log10())
+            .collect();
         let y: Vec<f64> = positive
             .iter()
-            .map(|&gene| variances[gene].log10())
+            .map(|&feature| variances[feature].log10())
             .collect();
-        for (&gene, value) in positive.iter().zip(loess_fitted(&x, &y, SPAN)) {
+        for (&feature, value) in positive.iter().zip(loess_fitted(&x, &y, SPAN)) {
             if !value.is_finite() {
                 let place = batch.map_or_else(String::new, |label| format!(" in batch '{label}'"));
                 return Err(CytoplexError::InvalidArgument {
@@ -84,16 +87,16 @@ pub(crate) fn seurat_v3_fit(
                     value: "'seurat_v3'".to_owned(),
                     problem: format!(
                         "seurat_v3's loess fit of log variance on log mean failed{place}: \
-                         {} genes of positive variance, too few or too few distinct means \
+                         {} features of positive variance, too few or too few distinct means \
                          for span {SPAN} (skmisc stops with 'span too small')",
                         positive.len()
                     ),
-                    accepted: "more genes of positive variance with distinct means, or \
+                    accepted: "more features of positive variance with distinct means, or \
                                flavor 'seurat'"
                         .to_owned(),
                 });
             }
-            fitted[gene] = value;
+            fitted[feature] = value;
         }
     }
     let sqrt_n = (moments.n_cells as f64).sqrt();
@@ -115,7 +118,7 @@ pub(crate) fn seurat_v3_fit(
 
 /// Means and variances (`ddof=1`) from Welford's moments of the stored values merged
 /// with the group's zeros, as scanpy's `mean_var_csr` and `Aggregate.mean_var`.
-fn aggregate_mean_var(moments: &GeneMoments) -> (Vec<f64>, Vec<f64>) {
+fn aggregate_mean_var(moments: &FeatureMoments) -> (Vec<f64>, Vec<f64>) {
     let Some(welford) = &moments.welford else {
         unreachable!("called with Welford's moments")
     };
@@ -127,38 +130,38 @@ fn aggregate_mean_var(moments: &GeneMoments) -> (Vec<f64>, Vec<f64>) {
     if n_cells == 0 {
         return (means, variances);
     }
-    for gene in 0..n_features {
-        let stored = welford.counts[gene];
+    for feature in 0..n_features {
+        let stored = welford.counts[feature];
         let zeros = n_cells - stored;
-        let mut mean = welford.means[gene];
-        let mut squared = welford.squared_deviations[gene];
+        let mut mean = welford.means[feature];
+        let mut squared = welford.squared_deviations[feature];
         if zeros > 0 && stored > 0 {
             let mean_stored = mean;
             mean = mean_stored * stored as f64 / n;
             squared += mean_stored * mean_stored * stored as f64 * zeros as f64 / n;
         }
-        means[gene] = mean;
+        means[feature] = mean;
         let denominator = if n_cells > 1 { n - 1.0 } else { f64::NAN };
-        variances[gene] = squared / n * (n / denominator);
+        variances[feature] = squared / n * (n / denominator);
     }
     (means, variances)
 }
 
-/// The gene columns of `statistics` (its moments and fits computed), in the plan's
-/// schema order; `gene_ids` breaks ties between batched dispersion genes as scanpy's
-/// groupby (sorted by gene ID).
+/// The feature columns of `statistics` (its moments and fits computed), in the plan's
+/// schema order; `feature_ids` breaks ties between batched dispersion features as scanpy's
+/// groupby (sorted by feature ID).
 ///
 /// # Errors
-/// `CP-E215` for `cell_ranger` when the percentile edges of the gene means repeat
+/// `CP-E215` for `cell_ranger` when the percentile edges of the feature means repeat
 /// (pandas' "Bin edges must be unique").
 pub(crate) fn columns(
     statistics: &HighlyVariableGeneStatistics,
     n_top_genes: Option<u64>,
-    gene_ids: &[String],
+    feature_ids: &[String],
 ) -> Result<Vec<(String, HvgValues)>, CytoplexError> {
     match statistics.flavor {
         HvgFlavor::Seurat | HvgFlavor::CellRanger => {
-            dispersion_columns(statistics, n_top_genes, gene_ids)
+            dispersion_columns(statistics, n_top_genes, feature_ids)
         }
         HvgFlavor::SeuratV3 => Ok(seurat_v3_columns(
             statistics,
@@ -167,7 +170,7 @@ pub(crate) fn columns(
     }
 }
 
-/// One group's dispersion statistics (`_highly_variable_genes_single_batch`).
+/// One group's dispersion statistics (`_highly_variable_features_single_batch`).
 struct Dispersions {
     means: Vec<f64>,
     dispersions: Vec<f64>,
@@ -178,7 +181,7 @@ struct Dispersions {
 fn dispersion_columns(
     statistics: &HighlyVariableGeneStatistics,
     n_top_genes: Option<u64>,
-    gene_ids: &[String],
+    feature_ids: &[String],
 ) -> Result<Vec<(String, HvgValues)>, CytoplexError> {
     let flavor = statistics.flavor;
     if statistics.batches.is_empty() {
@@ -205,20 +208,20 @@ fn dispersion_columns(
         .map(|batch| dispersions(&batch.moments, flavor, true, n_top_genes))
         .collect::<Result<Vec<_>, _>>()?;
     let n_features = statistics.moments.sums.len();
-    // groupby(gene).agg(mean): Kahan means over the batches, NaN skipped.
+    // groupby(feature).agg(mean): Kahan means over the batches, NaN skipped.
     let mean_over = |pick: fn(&Dispersions) -> &Vec<f64>| -> Vec<f64> {
         (0..n_features)
-            .map(|gene| kahan_mean(batches.iter().map(|batch| pick(batch)[gene])))
+            .map(|feature| kahan_mean(batches.iter().map(|batch| pick(batch)[feature])))
             .collect()
     };
     let means = mean_over(|batch| &batch.means);
     let dispersions = mean_over(|batch| &batch.dispersions);
     let mut normalized = mean_over(|batch| &batch.normalized);
     let n_batches: Vec<i64> = (0..n_features)
-        .map(|gene| {
+        .map(|feature| {
             batches
                 .iter()
-                .filter(|batch| batch.highly_variable[gene])
+                .filter(|batch| batch.highly_variable[feature])
                 .count() as i64
         })
         .collect();
@@ -228,21 +231,21 @@ fn dispersion_columns(
         .collect();
     let highly_variable = match n_top_genes {
         Some(n_top_genes) => {
-            // Sorted by batches flagging the gene, then normalised dispersion (both
-            // descending, NaN last), ties in groupby's gene order (sorted IDs).
+            // Sorted by batches flagging the feature, then normalised dispersion (both
+            // descending, NaN last), ties in groupby's feature order (sorted IDs).
             let mut order: Vec<usize> = (0..n_features).collect();
             order.sort_by(|&left, &right| {
                 n_batches[right]
                     .cmp(&n_batches[left])
                     .then_with(|| descending_nan_last(normalized[left], normalized[right]))
-                    .then_with(|| gene_ids[left].cmp(&gene_ids[right]))
+                    .then_with(|| feature_ids[left].cmp(&feature_ids[right]))
             });
             let mut flagged = vec![false; n_features];
-            for &gene in order
+            for &feature in order
                 .iter()
                 .take(usize::try_from(n_top_genes).unwrap_or(usize::MAX))
             {
-                flagged[gene] = true;
+                flagged[feature] = true;
             }
             flagged
         }
@@ -253,7 +256,7 @@ fn dispersion_columns(
                 }
             }
             (0..n_features)
-                .map(|gene| in_bounds(means[gene], normalized[gene]))
+                .map(|feature| in_bounds(means[feature], normalized[feature]))
                 .collect()
         }
     };
@@ -279,28 +282,28 @@ fn dispersion_columns(
     ])
 }
 
-/// scanpy's `_highly_variable_genes_single_batch` on one group's moments; with
-/// `filter_unexpressed`, genes without a positive value take no part and get zeros.
+/// scanpy's `_highly_variable_features_single_batch` on one group's moments; with
+/// `filter_unexpressed`, features without a positive value take no part and get zeros.
 fn dispersions(
-    moments: &GeneMoments,
+    moments: &FeatureMoments,
     flavor: HvgFlavor,
     filter_unexpressed: bool,
     n_top_genes: Option<u64>,
 ) -> Result<Dispersions, CytoplexError> {
     let n_features = moments.sums.len();
     let kept: Vec<usize> = (0..n_features)
-        .filter(|&gene| !filter_unexpressed || moments.positives[gene] > 0)
+        .filter(|&feature| !filter_unexpressed || moments.positives[feature] > 0)
         .collect();
     let all_means = moments.means();
     let all_variances = moments.variances();
     let mut means = Vec::with_capacity(kept.len());
     let mut dispersions = Vec::with_capacity(kept.len());
-    for &gene in &kept {
-        let mut mean = all_means[gene];
+    for &feature in &kept {
+        let mut mean = all_means[feature];
         if mean == 0.0 {
             mean = 1e-12;
         }
-        let mut dispersion = all_variances[gene] / mean;
+        let mut dispersion = all_variances[feature] / mean;
         if flavor == HvgFlavor::Seurat {
             if dispersion == 0.0 {
                 dispersion = f64::NAN;
@@ -350,11 +353,11 @@ fn dispersions(
         normalized: vec![0.0; n_features],
         highly_variable: vec![false; n_features],
     };
-    for (index, &gene) in kept.iter().enumerate() {
-        result.means[gene] = means[index];
-        result.dispersions[gene] = dispersions[index];
-        result.normalized[gene] = normalized[index];
-        result.highly_variable[gene] = flagged[index];
+    for (index, &feature) in kept.iter().enumerate() {
+        result.means[feature] = means[index];
+        result.dispersions[feature] = dispersions[index];
+        result.normalized[feature] = normalized[index];
+        result.highly_variable[feature] = flagged[index];
     }
     Ok(result)
 }
@@ -447,11 +450,11 @@ fn percentile_bins(values: &[f64]) -> Result<Vec<Option<usize>>, CytoplexError> 
             function: "highly_variable_genes".to_owned(),
             parameter: "flavor".to_owned(),
             value: "'cell_ranger'".to_owned(),
-            problem: "cell_ranger bins genes by the 10th to 100th percentiles of their \
-                      means, and two of them are equal (too many genes share a mean, for \
-                      example genes seen in no cell)"
+            problem: "cell_ranger bins features by the 10th to 100th percentiles of their \
+                      means, and two of them are equal (too many features share a mean, for \
+                      example features seen in no cell)"
                 .to_owned(),
-            accepted: "genes with distinct mean percentiles: filter out genes seen in few \
+            accepted: "features with distinct mean percentiles: filter out features seen in few \
                        cells first (scanpy raises 'Bin edges must be unique' here), or \
                        flavor 'seurat'"
                 .to_owned(),
@@ -496,7 +499,7 @@ fn percentile(sorted: &[f64], p: usize) -> f64 {
 
 /// Each dispersion normalised by its bin: `(dispersion - average) / deviation`, the
 /// bin's mean and standard deviation (`seurat`; a bin without a deviation gets
-/// average 0 and the mean as deviation, scanpy's single-gene bins) or median and MAD
+/// average 0 and the mean as deviation, scanpy's single-feature bins) or median and MAD
 /// (`cell_ranger`). NaN outside every bin.
 fn normalize_by_bin(dispersions: &[f64], bins: &[Option<usize>], flavor: HvgFlavor) -> Vec<f64> {
     let mut members: Vec<Vec<f64>> = vec![Vec::new(); N_BINS];
@@ -610,7 +613,7 @@ fn mad(values: &[f64]) -> f64 {
 }
 
 /// `seurat_v3`'s columns: each group's normalised variance of the clipped values, its
-/// rank among the group's genes, then scanpy's combination over groups.
+/// rank among the group's features, then scanpy's combination over groups.
 fn seurat_v3_columns(
     statistics: &HighlyVariableGeneStatistics,
     n_top_genes: u64,
@@ -635,58 +638,58 @@ fn seurat_v3_columns(
         let moments = &clipped.moments;
         let n = moments.n_cells as f64;
         let normalized: Vec<f64> = (0..n_features)
-            .map(|gene| {
-                let std = clipped.regularized_std[gene];
-                let mean = clipped.means[gene];
+            .map(|feature| {
+                let std = clipped.regularized_std[feature];
+                let mean = clipped.means[feature];
                 (1.0 / ((n - 1.0) * (std * std)))
-                    * ((n * (mean * mean)) + moments.sums_of_squares[gene]
-                        - 2.0 * moments.sums[gene] * mean)
+                    * ((n * (mean * mean)) + moments.sums_of_squares[feature]
+                        - 2.0 * moments.sums[feature] * mean)
             })
             .collect();
         // argsort(argsort(-normalized)): stable, NaN last, -0 equal to 0.
         let mut order: Vec<usize> = (0..n_features).collect();
         order.sort_by(|&left, &right| descending_nan_last(normalized[left], normalized[right]));
         let mut rank = vec![0.0; n_features];
-        for (position, &gene) in order.iter().enumerate() {
-            rank[gene] = f64::from(position as f32);
+        for (position, &feature) in order.iter().enumerate() {
+            rank[feature] = f64::from(position as f32);
         }
         normalized_variances.push(normalized);
         ranks.push(rank);
     }
     let n_batches: Vec<i64> = (0..n_features)
-        .map(|gene| ranks.iter().filter(|rank| rank[gene] < n_top).count() as i64)
+        .map(|feature| ranks.iter().filter(|rank| rank[feature] < n_top).count() as i64)
         .collect();
     let median_rank: Vec<f64> = (0..n_features)
-        .map(|gene| {
+        .map(|feature| {
             let kept: Vec<f64> = ranks
                 .iter()
-                .map(|rank| rank[gene])
+                .map(|rank| rank[feature])
                 .filter(|&rank| rank < n_top)
                 .collect();
             median(&kept)
         })
         .collect();
     let variances_norm: Vec<f64> = (0..n_features)
-        .map(|gene| {
+        .map(|feature| {
             let sum = normalized_variances
                 .iter()
-                .fold(0.0, |sum, normalized| sum + normalized[gene]);
+                .fold(0.0, |sum, normalized| sum + normalized[feature]);
             sum / normalized_variances.len() as f64
         })
         .collect();
-    // Sorted by median rank (NaN last), then batches flagging the gene (descending),
-    // ties in gene order; the first n_top_genes are flagged.
+    // Sorted by median rank (NaN last), then batches flagging the feature (descending),
+    // ties in feature order; the first n_top_genes are flagged.
     let mut order: Vec<usize> = (0..n_features).collect();
     order.sort_by(|&left, &right| {
         descending_nan_last(-median_rank[left], -median_rank[right])
             .then_with(|| n_batches[right].cmp(&n_batches[left]))
     });
     let mut highly_variable = vec![false; n_features];
-    for &gene in order
+    for &feature in order
         .iter()
         .take(usize::try_from(n_top_genes).unwrap_or(usize::MAX))
     {
-        highly_variable[gene] = true;
+        highly_variable[feature] = true;
     }
     let mut columns = vec![
         (
@@ -764,11 +767,11 @@ mod tests {
 
     #[test]
     fn welford_moments_give_mean_var() {
-        // Three leaves of one gene's values (zeros not stored), combined in order.
+        // Three leaves of one feature's values (zeros not stored), combined in order.
         let leaves: [&[f64]; 3] = [&[1.0, 4.0, 0.0], &[0.0, 0.0], &[7.0, 2.0, 2.0, 0.0]];
-        let mut total = GeneMoments::new(1, true);
+        let mut total = FeatureMoments::new(1, true);
         for leaf in leaves {
-            let mut moments = GeneMoments::new(1, true);
+            let mut moments = FeatureMoments::new(1, true);
             for &value in leaf {
                 moments.n_cells += 1;
                 moments.sums[0] += value;
@@ -790,19 +793,19 @@ mod tests {
 
     #[test]
     fn a_failed_loess_fit_is_refused() {
-        // Two genes of positive variance (the other four constant): too few points
+        // Two features of positive variance (the other four constant): too few points
         // for span 0.3, skmisc stops; cytoplex must not rank on a NaN fit (bug-hunter).
-        let mut moments = GeneMoments::new(6, false);
+        let mut moments = FeatureMoments::new(6, false);
         for cell in 0..10_u32 {
             moments.n_cells += 1;
-            for gene in 0..6 {
-                let value = match gene {
+            for feature in 0..6 {
+                let value = match feature {
                     0 => f64::from(cell % 3),
                     1 => f64::from(cell % 5) * 2.0,
                     _ => 1.0,
                 };
-                moments.sums[gene] += value;
-                moments.sums_of_squares[gene] += value * value;
+                moments.sums[feature] += value;
+                moments.sums_of_squares[feature] += value * value;
             }
         }
         let Err(error) = seurat_v3_fit(&moments, Some("b1")) else {

@@ -1,49 +1,49 @@
 //! Where the values of an expression come from: the leaves of an expression tree.
 //!
 //! Does: name the four source tags (`Column`, `Expression`, `Profile`, `Embedding`),
-//! plus `Qc`, a per-cell QC metric (task 6.1), `GeneQc`, a per-gene QC metric (task
+//! plus `Qc`, a per-cell QC metric (task 6.1), `FeatureQc`, a per-feature QC metric (task
 //! 6.13), `Outlier`, an outlier flag by median absolute deviations (task 6.22),
 //! `Feature`, a name not yet resolved to one of them (task 3.4), `GeneSymbol`, a
-//! gene named by symbol and not yet resolved to its ID (task 3.9), and `Recompute`, a
+//! feature named by symbol and not yet resolved to its ID (task 3.9), and `Recompute`, a
 //! derived column computed again from its lineage (task 3.8); and say whether a source
 //! is metadata (a table column) or reads the matrix or an embedding.
 //!
-//! Does not: check that the named column, layer, gene, cell or embedding exists (task
+//! Does not: check that the named column, layer, feature, cell or embedding exists (task
 //! 3.5 resolves names against the schema), or decide which axis a source belongs to
-//! ([`crate::CellExpr`] and [`crate::GeneExpr`] constructors do).
+//! ([`crate::CellExpr`] and [`crate::FeatureExpr`] constructors do).
 
-use crate::FeatureName;
-use crate::gene_qc_metric::GeneQcMetric;
+use crate::ColName;
+use crate::feature_qc_metric::FeatureQcMetric;
 use crate::outlier::Outlier;
 use crate::qc_metric::QcMetric;
 
 /// The source tag of an expression leaf.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
-    /// A column of the cell table (on a cell expression) or of the gene table (on a gene
-    /// expression).
+    /// A column of the cell table (on a cell expression) or of the feature table (on a
+    /// feature expression).
     Column {
         /// The column name, as written (resolved to a full name by task 3.5).
         name: String,
     },
-    /// The values of one gene across cells: a cell expression.
+    /// The values of one feature across cells: a cell expression.
     Expression {
         /// The layer to read; `None` means the plan's default layer.
         layer: Option<String>,
-        /// The gene ID, as written.
+        /// The feature ID, as written.
         feature_id: String,
     },
-    /// The values of the one gene whose symbol is `symbol` across cells, not resolved
+    /// The values of the one feature whose symbol is `symbol` across cells, not resolved
     /// yet: what `gene_expression('CD3E', by='symbol')` builds. The feature resolver
-    /// replaces it with [`Source::Expression`] of that gene's ID when the plan is
-    /// built (R6, task 3.9); a symbol that several genes carry is `CP-E204`.
+    /// replaces it with [`Source::Expression`] of that feature's ID when the plan is
+    /// built (R6, task 3.9); a symbol that several features carry is `CP-E204`.
     GeneSymbol {
         /// The layer to read; `None` means the plan's default layer.
         layer: Option<String>,
         /// The gene symbol, as written.
         symbol: String,
     },
-    /// The values of one cell across genes: a gene expression.
+    /// The values of one cell across features: a feature expression.
     Profile {
         /// The layer to read; `None` means the plan's default layer.
         layer: Option<String>,
@@ -62,27 +62,27 @@ pub enum Source {
     /// built (R6). Not metadata until then.
     Feature {
         /// The parsed name.
-        name: FeatureName,
+        name: ColName,
     },
     /// A per-cell QC metric computed from a layer of the cells' rows when the plan is
-    /// read (task 6.1): what `total_counts()`, `genes_detected()`,
-    /// `total_counts_in(genes)` and `percent_counts_in(genes)` build. Cell axis only;
+    /// read (task 6.1): what `total_counts()`, `features_detected()`,
+    /// `total_counts_in(features)` and `percent_counts_in(features)` build. Cell axis only;
     /// reads the matrix, so it is not metadata.
     Qc {
         /// The layer to read; `None` means the plan's default layer.
         layer: Option<String>,
-        /// The metric, with its gene set.
+        /// The metric, with its feature set.
         metric: QcMetric,
     },
-    /// A per-gene QC metric computed from a layer over the cells present where the
-    /// gene step runs (task 6.13): what `cells_detected()`, `gene_total_counts()`,
-    /// `gene_mean_counts()` and `percent_dropout()` build. Gene axis only; reads the
+    /// A per-feature QC metric computed from a layer over the cells present where the
+    /// feature step runs (task 6.13): what `cells_detected()`, `feature_total_counts()`,
+    /// `feature_mean_counts()` and `percent_dropout()` build. Feature axis only; reads the
     /// matrix, so it is not metadata.
-    GeneQc {
+    FeatureQc {
         /// The layer to read; `None` means the plan's default layer.
         layer: Option<String>,
         /// The metric.
-        metric: GeneQcMetric,
+        metric: FeatureQcMetric,
     },
     /// Whether each cell's value of a numeric cell expression lies more than so many
     /// MADs from the median of its group (task 6.22): what `is_outlier(...)` builds.

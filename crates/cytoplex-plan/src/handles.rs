@@ -4,7 +4,7 @@
 //! Does: hold the plan a handle was taken from (shared, never changed: R2) and the
 //! member it names, checked against the plan's schema when the handle is built
 //! (`CP-E109`); answer `names()`, `schema()` and `estimate()` from the schema and the
-//! gene IDs the scan read, without reading any data.
+//! feature IDs the scan read, without reading any data.
 //! Does not: run terminals (`to_*` need the executor, section 5, and the data hand-off,
 //! 7.5), estimate cost (bytes read, peak memory, passes: task 4.6), or change anything:
 //! a handle has no method that mutates (R2, checked by `tests/test_handles.py`).
@@ -34,9 +34,9 @@ pub const EDGE_COLUMNS: [&str; 3] = ["source", "target", "weight"];
 /// cost estimate (bytes read, peak memory, passes, device) is task 4.6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Estimate {
-    /// Rows: cells, genes, or a graph's cells.
+    /// Rows: cells, features, or a graph's cells.
     pub n_rows: Option<u64>,
-    /// Columns: table columns, genes, embedding components, a graph's cells, or a
+    /// Columns: table columns, features, embedding components, a graph's cells, or a
     /// modality's features.
     pub n_columns: Option<u64>,
     /// Stored entries of a sparse matrix or graph.
@@ -77,7 +77,7 @@ fn missing(plan: &Plan, kind: &str, name: &str) -> CytoplexError {
     plan.missing_member(kind, name)
 }
 
-/// The cell or the gene table of a plan.
+/// The cell or the feature table of a plan.
 #[derive(Clone)]
 pub struct Table {
     plan: Arc<Plan>,
@@ -85,7 +85,7 @@ pub struct Table {
 }
 
 impl Table {
-    /// The table of `axis` (cells or genes) of `plan`.
+    /// The table of `axis` (cells or features) of `plan`.
     pub fn new(plan: &Arc<Plan>, axis: Axis) -> Self {
         Self {
             plan: Arc::clone(plan),
@@ -98,7 +98,7 @@ impl Table {
         &self.plan
     }
 
-    /// Which table: cells or genes.
+    /// Which table: cells or features.
     pub fn axis(&self) -> Axis {
         self.axis
     }
@@ -107,7 +107,7 @@ impl Table {
     pub fn schema(&self) -> &TableSchema {
         match self.axis {
             Axis::Cells => &self.plan.schema().cells,
-            Axis::Genes => &self.plan.schema().genes,
+            Axis::Features => &self.plan.schema().features,
         }
     }
 
@@ -120,7 +120,7 @@ impl Table {
             .collect()
     }
 
-    /// One row per cell or gene, one column per table column. No `dense_bytes`: string
+    /// One row per cell or feature, one column per table column. No `dense_bytes`: string
     /// and `Enum` column sizes are not in the schema.
     pub fn estimate(&self) -> Estimate {
         Estimate {
@@ -168,11 +168,11 @@ impl Matrix {
         &self.layer
     }
 
-    /// The column names: the gene IDs, in order ([`Plan::genes`]: the store's, or a
-    /// `select_genes` selection's). After a filter on gene data, the genes that may
-    /// remain.
+    /// The column names: the feature IDs, in order ([`Plan::features`]: the store's, or a
+    /// `select_features` selection's). After a filter on feature data, the features that
+    /// may remain.
     pub fn names(&self) -> &[String] {
-        self.plan.genes()
+        self.plan.features()
     }
 
     /// `n_cells x n_features`, the stored entries, and the bytes of the dense array, each
@@ -191,7 +191,7 @@ impl Matrix {
     }
 }
 
-/// An embedding of a plan: a dense array, one row per cell or gene.
+/// An embedding of a plan: a dense array, one row per cell or feature.
 #[derive(Clone)]
 pub struct Embedding {
     plan: Arc<Plan>,
@@ -228,14 +228,14 @@ impl Embedding {
     }
 
     /// The column names: `<embedding>:<component>` for each component, from 0
-    /// (the full-name form of docs/feature_names.md).
+    /// (the full-name form of docs/col_names.md).
     pub fn names(&self) -> Vec<String> {
         (0..self.embedding.width)
             .map(|component| format!("{}:{component}", self.embedding.name))
             .collect()
     }
 
-    /// One row per cell or gene, one column per component, and the dense bytes.
+    /// One row per cell or feature, one column per component, and the dense bytes.
     pub fn estimate(&self) -> Estimate {
         let rows = axis_length(&self.plan, self.embedding.axis);
         let width = self.embedding.width;

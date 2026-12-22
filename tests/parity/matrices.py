@@ -5,15 +5,15 @@ What it does: :func:`make_matrix` builds one of :data:`MATRIX_NAMES` as an AnnDa
 it to ``.h5ad`` and converts that file, so scanpy and cytoplex start from one input.
 The shapes are the ones the two fixtures (``synthetic``, ``pbmc3k``) do not have:
 
-- ``sparse``: 0.6% of the entries, with empty cells and genes;
+- ``sparse``: 0.6% of the entries, with empty cells and features;
 - ``dense``: 97% of the entries, large counts, as an antibody panel or bulk samples;
-- ``batches``: gene-specific batch effects of two-fold (one standard
+- ``batches``: feature-specific batch effects of two-fold (one standard
   deviation) and one batch of 53 cells;
 - ``fractional``: ``float32`` values that are not integers, as ambient-RNA correction
   (SoupX, CellBender) leaves them;
-- ``wide``: 40 cells by 900 genes; ``narrow``: 1500 cells by 30 genes;
+- ``wide``: 40 cells by 900 features; ``narrow``: 1500 cells by 30 features;
 - ``integers``: the ``batches`` counts stored as ``int64`` (a ``uint32`` layer);
-- ``pbmc68k``: the 700 cells by 765 genes of log-normalised data inside scanpy.
+- ``pbmc68k``: the 700 cells by 765 features of log-normalised data inside scanpy.
 
 What it does not: give the same matrices on every platform (``poisson`` and ``gamma``
 use libm). Both sides read the same file, so no digest is needed.
@@ -133,7 +133,7 @@ def make_matrix(name: MatrixName) -> AnnData:
             },
             index=[f"cell{index}" for index in range(matrix.shape[0])],
         ),
-        var=pd.DataFrame(index=[f"gene{index}" for index in range(matrix.shape[1])]),
+        var=pd.DataFrame(index=[f"feature{index}" for index in range(matrix.shape[1])]),
     )
 
 

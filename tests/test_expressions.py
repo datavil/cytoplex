@@ -1,6 +1,6 @@
-"""Task 3.3: typed expressions, ``CellExpr`` and ``GeneExpr`` (R5).
+"""Task 3.3: typed expressions, ``CellExpr`` and ``FeatureExpr`` (R5).
 
-Done when: ``cell_column(...) & gene_column(...)`` raises ``CP-E202`` when the plan is
+Done when: ``cell_column(...) & feature_column(...)`` raises ``CP-E202`` when the plan is
 built (here: when the two are combined, before any data is read), and ``.str`` on a
 numeric expression fails in pyright (``tests/typing/expressions.py``, checked by
 ``uv run pyright``). Rust tests: ``crates/cytoplex-core/tests/it/expressions.rs``.
@@ -16,7 +16,7 @@ from typing import Any
 import cytoplex
 import cytoplex.dtypes
 import pytest
-from cytoplex import _cytoplex, cell_column, gene_column
+from cytoplex import _cytoplex, cell_column, feature_column
 from cytoplex.dtypes import Boolean, Numeric, String, Unknown
 
 # Operators are called through this table so pyright does not reject the deliberately
@@ -38,13 +38,13 @@ _OPERATORS: dict[str, Callable[[Any, Any], Any]] = {
 
 
 @pytest.mark.parametrize("operation", list(_OPERATORS))
-def test_cell_and_gene_expressions_never_mix(operation: str) -> None:
+def test_cell_and_feature_expressions_never_mix(operation: str) -> None:
     apply = _OPERATORS[operation]
     cell: Any = (
         cell_column("n_features") > 200 if operation in "&|" else cell_column("n")
     )
-    gene: Any = gene_column("highly_variable")
-    for left, right in ((cell, gene), (gene, cell)):
+    feature: Any = feature_column("highly_variable")
+    for left, right in ((cell, feature), (feature, cell)):
         with pytest.raises(cytoplex.AxisError) as raised:
             apply(left, right)
         error = raised.value
@@ -52,15 +52,15 @@ def test_cell_and_gene_expressions_never_mix(operation: str) -> None:
         assert isinstance(error, TypeError)
         assert error.fields["operation"] == operation
         assert error.fields["cell_expression"] == repr(cell)
-        assert error.fields["gene_expression"] == repr(gene)
+        assert error.fields["feature_expression"] == repr(feature)
 
 
 def test_done_when_message() -> None:
     with pytest.raises(cytoplex.AxisError, match="CP-E202") as raised:
-        _OPERATORS["&"](cell_column("n_features"), gene_column("highly_variable"))
+        _OPERATORS["&"](cell_column("n_features"), feature_column("highly_variable"))
     assert str(raised.value).startswith(
-        "CP-E202: '&' mixes a cell expression (cell_column('n_features')) with a gene "
-        "expression (gene_column('highly_variable'))"
+        "CP-E202: '&' mixes a cell expression (cell_column('n_features')) with a feature "
+        "expression (feature_column('highly_variable'))"
     )
 
 
@@ -73,7 +73,7 @@ def test_dtype_follows_the_operations() -> None:
     assert (200 < column).dtype is Boolean
     assert ((column > 1) & (column < 5)).dtype is Boolean
     assert (~(column > 1)).dtype is Boolean
-    assert gene_column("symbol").str.starts_with("MT-").dtype is Boolean
+    assert feature_column("symbol").str.starts_with("MT-").dtype is Boolean
     assert issubclass(String, cytoplex.dtypes.ExprDtype)
 
 
@@ -85,8 +85,8 @@ def test_repr_is_the_code_that_builds_the_expression() -> None:
     assert repr(~((column == "a") | (column != "b"))) == (
         "~((cell_column('n_features') == 'a') | (cell_column('n_features') != 'b'))"
     )
-    assert repr(gene_column("it's").str.ends_with("\n")) == (
-        "gene_column('it\\'s').str.ends_with('\\n')"
+    assert repr(feature_column("it's").str.ends_with("\n")) == (
+        "feature_column('it\\'s').str.ends_with('\\n')"
     )
     assert str(column) == repr(column)
 
@@ -189,9 +189,9 @@ def test_expressions_are_immutable_and_unhashable() -> None:
 def test_classes_are_generic_at_run_time() -> None:
     alias = _cytoplex.CellExpr[Numeric]
     assert alias.__origin__ is _cytoplex.CellExpr  # type: ignore[attr-defined]
-    assert _cytoplex.GeneExpr[Boolean].__args__ == (Boolean,)  # type: ignore[attr-defined]
+    assert _cytoplex.FeatureExpr[Boolean].__args__ == (Boolean,)  # type: ignore[attr-defined]
     assert isinstance(cell_column("a"), _cytoplex.CellExpr)
-    assert not isinstance(cell_column("a"), _cytoplex.GeneExpr)
+    assert not isinstance(cell_column("a"), _cytoplex.FeatureExpr)
 
 
 def test_no_constructor_from_python() -> None:
@@ -202,14 +202,14 @@ def test_no_constructor_from_python() -> None:
 def test_docstring_examples_run() -> None:
     parser = doctest.DocTestParser()
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
-    globs = {"cell_column": cell_column, "gene_column": gene_column}
+    globs = {"cell_column": cell_column, "feature_column": feature_column}
     sources = {
         "CellExpr": _cytoplex.CellExpr.__doc__,
-        "GeneExpr": _cytoplex.GeneExpr.__doc__,
+        "FeatureExpr": _cytoplex.FeatureExpr.__doc__,
         "CellStringNamespace": _cytoplex.CellStringNamespace.__doc__,
-        "GeneStringNamespace": _cytoplex.GeneStringNamespace.__doc__,
+        "FeatureStringNamespace": _cytoplex.FeatureStringNamespace.__doc__,
         "cell_column": cell_column.__doc__,
-        "gene_column": gene_column.__doc__,
+        "feature_column": feature_column.__doc__,
         "cytoplex.dtypes": cytoplex.dtypes.__doc__,
     }
     for name, docstring in sources.items():
@@ -224,15 +224,15 @@ def test_stub_docstring_examples_run() -> None:
     tree = ast.parse(stub.read_text(encoding="utf-8"))
     names = {
         "CellExpr",
-        "GeneExpr",
+        "FeatureExpr",
         "CellStringNamespace",
-        "GeneStringNamespace",
+        "FeatureStringNamespace",
         "cell_column",
-        "gene_column",
+        "feature_column",
     }
     parser = doctest.DocTestParser()
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
-    globs = {"cell_column": cell_column, "gene_column": gene_column}
+    globs = {"cell_column": cell_column, "feature_column": feature_column}
     for node in ast.walk(tree):
         if not isinstance(node, ast.ClassDef | ast.FunctionDef):
             continue

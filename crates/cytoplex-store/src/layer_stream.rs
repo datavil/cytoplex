@@ -1,7 +1,7 @@
 //! Stream rows of one layer into its tiled arrays (format.md §4, §10.2).
 //!
 //! Does: take rows in batches of any size, re-block them into cell blocks of exactly `C`
-//! rows, and per cell block write its `indptr` shard and its tiles (gene blocks in
+//! rows, and per cell block write its `indptr` shard and its tiles (feature blocks in
 //! increasing order, zeros dropped) to `indices` and `data`, writing each shard of `S`
 //! entries the moment it fills. [`LayerStream::finish`] encodes the last, shorter cell
 //! block, writes the last shard (full shape, fill padded) and then, as format.md §10.2
@@ -61,13 +61,13 @@ pub(crate) struct LayerStream<T> {
     indptr: StoreArray,
     indices: StoreArray,
     data: StoreArray,
-    /// Rows not yet in a full cell block, global gene indices, as they were pushed.
+    /// Rows not yet in a full cell block, global feature indices, as they were pushed.
     pending: Vec<PendingRows<T>>,
     /// Rows in `pending`; fewer than `C`.
     pending_rows: u64,
     /// All `tile_offsets` so far.
     tile_offsets: Vec<u64>,
-    /// The shard being filled: local gene indices and values of fewer than `S` entries.
+    /// The shard being filled: local feature indices and values of fewer than `S` entries.
     shard_indices: Vec<u32>,
     shard_data: Vec<T>,
     cell_blocks_written: u64,
@@ -77,8 +77,8 @@ pub(crate) struct LayerStream<T> {
 }
 
 impl<T: LayerValue> LayerStream<T> {
-    /// Start layer `name` (already checked) of a store with `n_features` genes. The tiling
-    /// and options must be valid (`TileGrid::new`, `LayerWriteOptions::validate`).
+    /// Start layer `name` (already checked) of a store with `n_features` features. The
+    /// tiling and options must be valid (`TileGrid::new`, `LayerWriteOptions::validate`).
     ///
     /// # Errors
     /// `CP-E104`, `CP-E105` or `CP-E110` if the arrays cannot be built.
@@ -121,8 +121,8 @@ impl<T: LayerValue> LayerStream<T> {
         })
     }
 
-    /// Append rows given as valid CSR over all genes (`indptr` from 0 to `indices.len()`),
-    /// writing every cell block they complete.
+    /// Append rows given as valid CSR over all features (`indptr` from 0 to
+    /// `indices.len()`), writing every cell block they complete.
     ///
     /// # Errors
     /// `CP-E110` if a chunk cannot be written.

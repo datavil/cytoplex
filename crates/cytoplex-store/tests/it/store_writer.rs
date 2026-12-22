@@ -60,10 +60,10 @@ fn matrices(n_cells: u64, n_features: u64, seed: u64) -> (CsrMatrix<f32>, CsrMat
         data: Vec::new(),
     };
     for _ in 0..n_cells {
-        for gene in 0..n_features {
+        for feature in 0..n_features {
             if rng.below(100) < density {
                 let value = rng.below(6);
-                floats.indices.push(gene as u32);
+                floats.indices.push(feature as u32);
                 floats.data.push(match value {
                     0 => 0.0,
                     1 => -0.0,
@@ -156,8 +156,9 @@ fn write_store(
     splits: &[u64],
 ) {
     let n_cells = floats.n_cells;
-    let genes = table("feature_id", "g", floats.n_features);
-    let mut writer = StoreWriter::create(target, &genes, &layers(options), tiling, false).unwrap();
+    let features = table("feature_id", "g", floats.n_features);
+    let mut writer =
+        StoreWriter::create(target, &features, &layers(options), tiling, false).unwrap();
     let mut start = 0;
     let mut split = splits.iter().cycle();
     while start < n_cells {
@@ -298,8 +299,8 @@ proptest! {
 
         let cells = read_table(&target, TableAxis::Cells).unwrap();
         prop_assert_eq!(cells.height() as u64, n_cells);
-        let genes = read_table(&target, TableAxis::Genes).unwrap();
-        prop_assert_eq!(genes.height() as u64, n_features);
+        let features = read_table(&target, TableAxis::Features).unwrap();
+        prop_assert_eq!(features.height() as u64, n_features);
         let schema = read_json(&target.join("schema.json"));
         prop_assert_eq!(&schema["n_cells"], &Value::from(n_cells));
         prop_assert_eq!(&schema["layers"][0]["nnz"], &Value::from(expected_counts.nnz()));
@@ -347,16 +348,16 @@ proptest! {
     }
 }
 
-/// A writer of a 2-cell, 3-gene store at `target`, its rows pushed, not finished.
+/// A writer of a 2-cell, 3-feature store at `target`, its rows pushed, not finished.
 fn small_writer(
     target: &Path,
     overwrite: bool,
 ) -> Result<StoreWriter, cytoplex_error::CytoplexError> {
-    let genes = table("feature_id", "g", 3);
+    let features = table("feature_id", "g", 3);
     let options = LayerWriteOptions::default();
     let mut writer = StoreWriter::create(
         target,
-        &genes,
+        &features,
         &layers(options),
         Tiling::default(),
         overwrite,
@@ -520,10 +521,10 @@ fn an_existing_target_is_kept_unless_overwriting_a_store() {
 fn a_failed_or_dropped_write_leaves_nothing() {
     let parent = tempfile::tempdir().unwrap();
     let target = parent.path().join("x.cpx");
-    let genes = table("feature_id", "g", 3);
+    let features = table("feature_id", "g", 3);
     let specs = layers(LayerWriteOptions::default());
 
-    let writer = StoreWriter::create(&target, &genes, &specs, Tiling::default(), false).unwrap();
+    let writer = StoreWriter::create(&target, &features, &specs, Tiling::default(), false).unwrap();
     assert_eq!(
         entries(parent.path()).len(),
         2,
@@ -534,7 +535,7 @@ fn a_failed_or_dropped_write_leaves_nothing() {
 
     // A cell table of the wrong length fails in finish; the temporary is deleted.
     let mut writer =
-        StoreWriter::create(&target, &genes, &specs, Tiling::default(), false).unwrap();
+        StoreWriter::create(&target, &features, &specs, Tiling::default(), false).unwrap();
     let norm = CellBlock::from_f32(vec![0, 1], vec![0], vec![1.0], 3).unwrap();
     let count = CellBlock::from_u32(vec![0, 1], vec![0], vec![1], 3).unwrap();
     writer.push(&[norm, count]).unwrap();
@@ -618,10 +619,10 @@ fn the_commit_check_runs_last_and_stops_the_rename() {
 fn bad_blocks_and_layers_get_coded_errors() {
     let parent = tempfile::tempdir().unwrap();
     let target = parent.path().join("x.cpx");
-    let genes = table("feature_id", "g", 3);
+    let features = table("feature_id", "g", 3);
     let specs = layers(LayerWriteOptions::default());
     let mut writer =
-        StoreWriter::create(&target, &genes, &specs, Tiling::default(), false).unwrap();
+        StoreWriter::create(&target, &features, &specs, Tiling::default(), false).unwrap();
     let norm = |n_rows: u64, n_features: u64| {
         CellBlock::from_f32(
             (0..=n_rows).map(|_| 0).collect(),
@@ -641,7 +642,7 @@ fn bad_blocks_and_layers_get_coded_errors() {
     assert!(problem(writer.push(&[norm(1, 3)]).unwrap_err()).contains("got 1 blocks for 2 layers"));
     assert!(
         problem(writer.push(&[norm(1, 2), count(1)]).unwrap_err()).contains(
-            "(StoreWriter::push, layer 'norm'): the block has 2 genes but the store has 3"
+            "(StoreWriter::push, layer 'norm'): the block has 2 features but the store has 3"
         )
     );
     assert!(
@@ -666,28 +667,34 @@ fn bad_blocks_and_layers_get_coded_errors() {
         specs[1].clone(),
     ];
     let other = parent.path().join("y.cpx");
-    let error = StoreWriter::create(&other, &genes, &twins, Tiling::default(), false)
+    let error = StoreWriter::create(&other, &features, &twins, Tiling::default(), false)
         .err()
         .unwrap();
     assert_eq!(error.code(), "CP-E103");
     let mut bad_name = specs.clone();
     bad_name[0].name = "a/b".to_owned();
-    let error = StoreWriter::create(&other, &genes, &bad_name, Tiling::default(), false)
+    let error = StoreWriter::create(&other, &features, &bad_name, Tiling::default(), false)
         .err()
         .unwrap();
     assert_eq!(error.code(), "CP-E102");
-    let duplicate_genes = table("feature_id", "g", 3)
+    let duplicate_features = table("feature_id", "g", 3)
         .vstack(&table("feature_id", "g", 1))
         .unwrap();
-    let error = StoreWriter::create(&other, &duplicate_genes, &specs, Tiling::default(), false)
-        .err()
-        .unwrap();
+    let error = StoreWriter::create(
+        &other,
+        &duplicate_features,
+        &specs,
+        Tiling::default(),
+        false,
+    )
+    .err()
+    .unwrap();
     assert_eq!(error.code(), "CP-E101");
     let tiling = Tiling {
         cell_block_size: 0,
         feature_block_size: 1,
     };
-    let error = StoreWriter::create(&other, &genes, &specs, tiling, false)
+    let error = StoreWriter::create(&other, &features, &specs, tiling, false)
         .err()
         .unwrap();
     assert_eq!(error.code(), "CP-E104");
@@ -741,9 +748,9 @@ fn the_next_write_deletes_stale_temporaries_of_its_target() {
     let old_store = make(".x.cpx.cpx-old-0123456789abcdef");
 
     // A live writer of the same target holds its lock; its directory must survive.
-    let genes = table("feature_id", "g", 3);
+    let features = table("feature_id", "g", 3);
     let specs = layers(LayerWriteOptions::default());
-    let live = StoreWriter::create(&target, &genes, &specs, Tiling::default(), false).unwrap();
+    let live = StoreWriter::create(&target, &features, &specs, Tiling::default(), false).unwrap();
     let live_names: Vec<String> = entries(parent.path())
         .into_iter()
         .filter(|name| {

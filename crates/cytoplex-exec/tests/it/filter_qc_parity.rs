@@ -3,10 +3,10 @@
 //! On the 1.5 fixtures (synthetic and pbmc3k, written as `.h5ad` by `tests/fixtures`,
 //! converted here; skipped without scanpy, exit code 77), cytoplex runs `scan ->
 //! with_cells(total_counts, n_genes_by_counts, pct_counts_mt) -> filter_cells(
-//! n_genes_by_counts >= g & pct_counts_mt < m) -> filter_genes(~symbol starts with
+//! n_genes_by_counts >= g & pct_counts_mt < m) -> filter_features(~symbol starts with
 //! 'MT-') -> normalize_total(1e4) -> log1p`, and scanpy runs
 //! `calculate_qc_metrics(qc_vars=['mt'])`, the same subset, `normalize_total(1e4)`,
-//! `log1p`. The kept cells and genes are the same, in the same order; the QC columns
+//! `log1p`. The kept cells and features are the same, in the same order; the QC columns
 //! match to `qc.values` (6.1's tolerance, `tests/parity/tolerances.toml`); the `log1p` layer has the same CSR
 //! structure and every value matches to `normalize_log1p.values` (cytoplex's `log1p` is correctly
 //! rounded, numpy's `float32` one may be 1 ulp off, deviations.md). The same bits at 1
@@ -23,7 +23,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use cytoplex_core::{
-    BinaryOp, CellExpr, Expr, GeneExpr, GeneIds, Literal, QcMetric, StrFunction, Tiling,
+    BinaryOp, CellExpr, Expr, FeatureExpr, FeatureIds, Literal, QcMetric, StrFunction, Tiling,
 };
 use cytoplex_exec::{CellValues, ExecuteOptions, Pipeline};
 use cytoplex_plan::{Member, OptimizeOptions, Output, PhysicalOptions, Plan, Sink, physical_plan};
@@ -35,7 +35,7 @@ use polars::prelude::DataType;
 use crate::tolerances::tolerance;
 
 /// Writes `load_fixture(name)` as `.h5ad`, then scanpy's QC, subset, normalize and log
-/// of it: the kept cell and gene IDs (one per line), the QC columns at the kept cells
+/// of it: the kept cell and feature IDs (one per line), the QC columns at the kept cells
 /// (`f64`) and the `log1p` CSR (`f32` values, `i64` indices and indptr), or exits 77
 /// without scanpy.
 const WRITE_FIXTURE: &str = "\
@@ -49,19 +49,19 @@ import warnings
 import numpy as np
 from scipy.sparse import csr_matrix
 from fixtures.registry import load_fixture
-name, h5ad, out, min_genes, max_mt = sys.argv[1:6]
+name, h5ad, out, min_features, max_mt = sys.argv[1:6]
 adata = to_anndata(load_fixture(name))
 adata.write_h5ad(h5ad)
 adata.var['mt'] = adata.var['symbol'].astype(str).str.startswith('MT-')
 with warnings.catch_warnings():
     warnings.simplefilter('ignore')
     sc.pp.calculate_qc_metrics(adata, qc_vars=['mt'], inplace=True, percent_top=None, log1p=False)
-    keep = (adata.obs['n_genes_by_counts'] >= int(min_genes)) & (adata.obs['pct_counts_mt'] < float(max_mt))
+    keep = (adata.obs['n_genes_by_counts'] >= int(min_features)) & (adata.obs['pct_counts_mt'] < float(max_mt))
     adata = adata[keep.to_numpy(), ~adata.var['mt'].to_numpy()].copy()
     sc.pp.normalize_total(adata, target_sum=1e4)
     sc.pp.log1p(adata)
 open(f'{out}/cells', 'w').write('\\n'.join(adata.obs_names))
-open(f'{out}/genes', 'w').write('\\n'.join(adata.var_names))
+open(f'{out}/features', 'w').write('\\n'.join(adata.var_names))
 for key in ('total_counts', 'n_genes_by_counts', 'pct_counts_mt'):
     np.asarray(adata.obs[key], dtype='<f8').tofile(f'{out}/{key}')
 csr = csr_matrix(adata.X)
@@ -71,19 +71,19 @@ np.asarray(csr.indices, dtype='<i8').tofile(f'{out}/indices')
 np.asarray(csr.indptr, dtype='<i8').tofile(f'{out}/indptr')
 ";
 
-/// The QC thresholds per fixture: (min genes, max percent MT).
+/// The QC thresholds per fixture: (min features, max percent MT).
 const FIXTURES: [(&str, u32, f64); 2] = [("synthetic", 40, 5.0), ("pbmc3k", 200, 5.0)];
 
 const QC_COLUMNS: [&str; 3] = ["total_counts", "n_genes_by_counts", "pct_counts_mt"];
 
-fn write_fixture(name: &str, h5ad: &Path, out: &Path, min_genes: u32, max_mt: f64) -> bool {
+fn write_fixture(name: &str, h5ad: &Path, out: &Path, min_features: u32, max_mt: f64) -> bool {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
     let status = Command::new(std::env::var("PYTHON").unwrap_or_else(|_| "python".to_owned()))
         .current_dir(tests)
         .args(["-c", WRITE_FIXTURE, name])
         .arg(h5ad)
         .arg(out)
-        .arg(min_genes.to_string())
+        .arg(min_features.to_string())
         .arg(max_mt.to_string())
         .status()
         .expect("run python (use `uv run cargo test`, or set PYTHON)");
@@ -112,24 +112,25 @@ fn read_lines(path: &Path) -> Vec<String> {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
-fn mitochondrial() -> GeneExpr {
-    GeneExpr::column("symbol")
+fn mitochondrial() -> FeatureExpr {
+    FeatureExpr::column("symbol")
         .str(StrFunction::StartsWith("MT-".to_owned()))
         .unwrap()
 }
 
 /// The plan, reading `layer` (the stored counts).
-fn plan(store: &Path, layer: &str, min_genes: u32, max_mt: f64) -> Arc<Plan> {
+fn plan(store: &Path, layer: &str, min_features: u32, max_mt: f64) -> Arc<Plan> {
     let qc = |metric| CellExpr::qc(Some(layer.to_owned()), metric).unwrap();
     let keep = Expr::binary(
         Expr::binary(
             CellExpr::column("n_genes_by_counts"),
             BinaryOp::GtEq,
-            Literal::Int(i64::from(min_genes)),
+            Literal::Int(i64::from(min_features)),
         )
         .unwrap(),
         BinaryOp::And,
@@ -144,18 +145,21 @@ fn plan(store: &Path, layer: &str, min_genes: u32, max_mt: f64) -> Arc<Plan> {
     scan(store)
         .with_cells([
             ("total_counts".to_owned(), qc(QcMetric::TotalCounts)),
-            ("n_genes_by_counts".to_owned(), qc(QcMetric::GenesDetected)),
+            (
+                "n_genes_by_counts".to_owned(),
+                qc(QcMetric::FeaturesDetected),
+            ),
             (
                 "pct_counts_mt".to_owned(),
                 qc(QcMetric::PercentCountsIn {
-                    genes: mitochondrial(),
+                    features: mitochondrial(),
                 }),
             ),
         ])
         .unwrap()
         .filter_cells(&keep)
         .unwrap()
-        .filter_genes(&mitochondrial().not().unwrap())
+        .filter_features(&mitochondrial().not().unwrap())
         .unwrap()
         .normalize_total(Some(1e4), Some(layer), "normalized")
         .unwrap()
@@ -163,11 +167,11 @@ fn plan(store: &Path, layer: &str, min_genes: u32, max_mt: f64) -> Arc<Plan> {
         .unwrap()
 }
 
-/// What cytoplex gives: cell IDs, gene IDs, the QC columns and the `log1p` CSR.
+/// What cytoplex gives: cell IDs, feature IDs, the QC columns and the `log1p` CSR.
 #[derive(Debug, PartialEq)]
 struct Result {
     cells: Vec<String>,
-    genes: Vec<String>,
+    features: Vec<String>,
     qc: Vec<Vec<u64>>,
     indptr: Vec<u64>,
     indices: Vec<u32>,
@@ -191,7 +195,7 @@ fn run(plan: &Arc<Plan>, store: &Path, threads: usize, max_block_cells: Option<u
     let store_cells = read_ids(store, TableAxis::Cells, n_cells).unwrap();
     let mut result = Result {
         cells: Vec::new(),
-        genes: Vec::new(),
+        features: Vec::new(),
         qc: vec![Vec::new(); QC_COLUMNS.len()],
         indptr: vec![0],
         indices: Vec::new(),
@@ -227,17 +231,17 @@ fn run(plan: &Arc<Plan>, store: &Path, threads: usize, max_block_cells: Option<u
         };
         result.values.extend_from_slice(values);
     }
-    let genes = stream
-        .genes()
-        .expect("a gene filter leaves the genes present");
-    let ids = genes
+    let features = stream
+        .features()
+        .expect("a feature filter leaves the features present");
+    let ids = features
         .table()
         .column("feature_id")
         .unwrap()
         .str()
         .unwrap()
         .clone();
-    result.genes = ids.iter().map(|id| id.unwrap().to_owned()).collect();
+    result.features = ids.iter().map(|id| id.unwrap().to_owned()).collect();
     result
 }
 
@@ -298,7 +302,7 @@ fn sunk(plan: &Arc<Plan>, sink: Sink, work: &Path) -> Result {
     .unwrap();
     Result {
         cells: read_ids(&store, TableAxis::Cells, schema.n_cells).unwrap(),
-        genes: read_ids(&store, TableAxis::Genes, schema.n_features).unwrap(),
+        features: read_ids(&store, TableAxis::Features, schema.n_features).unwrap(),
         qc,
         indptr: log1p.indptr,
         indices: log1p.indices,
@@ -322,11 +326,11 @@ fn assert_close(what: &str, cytoplex: f64, scanpy: f64, relative: f64) {
 fn filter_qc_normalize_log1p_match_scanpy_on_fixtures() {
     let work = tempfile::tempdir().unwrap();
     let all = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    for (name, min_genes, max_mt) in FIXTURES {
+    for (name, min_features, max_mt) in FIXTURES {
         let h5ad = work.path().join(format!("{name}.h5ad"));
         let reference = work.path().join(format!("{name}-reference"));
         std::fs::create_dir(&reference).unwrap();
-        if !write_fixture(name, &h5ad, &reference, min_genes, max_mt) {
+        if !write_fixture(name, &h5ad, &reference, min_features, max_mt) {
             eprintln!("skipped: scanpy is not installed on this platform");
             return;
         }
@@ -339,7 +343,7 @@ fn filter_qc_normalize_log1p_match_scanpy_on_fixtures() {
             ..ConvertOptions::default()
         };
         convert(&h5ad, &store, &options).unwrap();
-        let plan = plan(&store, &options.layer, min_genes, max_mt);
+        let plan = plan(&store, &options.layer, min_features, max_mt);
         let cytoplex = run(&plan, &store, 1, None);
 
         let n_cells = open_atlas_schema(&store).unwrap().n_cells as usize;
@@ -350,9 +354,9 @@ fn filter_qc_normalize_log1p_match_scanpy_on_fixtures() {
         );
         assert_eq!(cytoplex.cells, scanpy_cells, "{name}: kept cells");
         assert_eq!(
-            cytoplex.genes,
-            read_lines(&reference.join("genes")),
-            "{name}: kept genes"
+            cytoplex.features,
+            read_lines(&reference.join("features")),
+            "{name}: kept features"
         );
         for (values, column) in cytoplex.qc.iter().zip(QC_COLUMNS) {
             let scanpy: Vec<f64> = read_bytes::<8>(&reference.join(column))
@@ -378,7 +382,7 @@ fn filter_qc_normalize_log1p_match_scanpy_on_fixtures() {
             .map(|bytes| i64::from_le_bytes(bytes) as u32)
             .collect();
         assert_eq!(cytoplex.indptr, indptr, "{name}: log1p rows");
-        assert_eq!(cytoplex.indices, indices, "{name}: log1p genes");
+        assert_eq!(cytoplex.indices, indices, "{name}: log1p features");
         let data: Vec<f32> = read_bytes::<4>(&reference.join("data"))
             .into_iter()
             .map(f32::from_le_bytes)
@@ -395,9 +399,9 @@ fn filter_qc_normalize_log1p_match_scanpy_on_fixtures() {
             worst = worst.max((cytoplex - scanpy).abs() / scanpy.abs());
         }
         eprintln!(
-            "{name}: {} of {n_cells} cells, {} genes, {} values, worst log1p relative error {worst:e}",
+            "{name}: {} of {n_cells} cells, {} features, {} values, worst log1p relative error {worst:e}",
             cytoplex.cells.len(),
-            cytoplex.genes.len(),
+            cytoplex.features.len(),
             cytoplex.values.len()
         );
         // The same bits on any number of threads and block size (R11).

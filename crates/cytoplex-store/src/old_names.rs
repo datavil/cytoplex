@@ -46,7 +46,7 @@ impl StoreNames {
     /// The file of the `axis` table.
     pub(crate) fn table_file(self, axis: TableAxis) -> &'static str {
         match (self, axis) {
-            (Self::Genes, TableAxis::Genes) => "genes.parquet",
+            (Self::Genes, TableAxis::Features) => "genes.parquet",
             _ => axis.file_name(),
         }
     }
@@ -54,7 +54,7 @@ impl StoreNames {
     /// The `axis` attribute of an embedding or a graph.
     pub(crate) fn axis_attribute(self, axis: Axis) -> &'static str {
         match (self, axis) {
-            (Self::Genes, Axis::Genes) => "genes",
+            (Self::Genes, Axis::Features) => "genes",
             _ => axis_name(axis),
         }
     }
@@ -65,8 +65,8 @@ impl StoreNames {
     /// so no column is lost and none is there twice.
     pub(crate) fn swap_column(self, axis: TableAxis, name: &str) -> &str {
         match (self, axis, name) {
-            (Self::Genes, TableAxis::Genes, OLD_ID) => ID,
-            (Self::Genes, TableAxis::Genes, ID) => OLD_ID,
+            (Self::Genes, TableAxis::Features, OLD_ID) => ID,
+            (Self::Genes, TableAxis::Features, ID) => OLD_ID,
             _ => name,
         }
     }
@@ -86,7 +86,7 @@ impl StoreNames {
         for group in ["embeddings", "graphs"] {
             for member in entries(keys.get_mut(group)) {
                 if member.get("axis").and_then(Value::as_str) == Some("genes") {
-                    member["axis"] = Value::from(axis_name(Axis::Genes));
+                    member["axis"] = Value::from(axis_name(Axis::Features));
                 }
             }
         }
@@ -95,7 +95,7 @@ impl StoreNames {
             .and_then(|table| table.get_mut("columns"));
         for column in entries(columns) {
             if let Some(name) = column.get("name").and_then(Value::as_str) {
-                let name = self.swap_column(TableAxis::Genes, name).to_owned();
+                let name = self.swap_column(TableAxis::Features, name).to_owned();
                 column["name"] = Value::from(name);
             }
         }
@@ -135,10 +135,13 @@ mod tests {
             ("feature_id", "gene_id"),
             ("symbol", "symbol"),
         ] {
-            assert_eq!(names.swap_column(TableAxis::Genes, old), today);
-            assert_eq!(names.swap_column(TableAxis::Genes, today), old);
+            assert_eq!(names.swap_column(TableAxis::Features, old), today);
+            assert_eq!(names.swap_column(TableAxis::Features, today), old);
             assert_eq!(names.swap_column(TableAxis::Cells, old), old);
-            assert_eq!(StoreNames::Features.swap_column(TableAxis::Genes, old), old);
+            assert_eq!(
+                StoreNames::Features.swap_column(TableAxis::Features, old),
+                old
+            );
         }
     }
 

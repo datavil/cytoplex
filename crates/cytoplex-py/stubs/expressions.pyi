@@ -215,7 +215,7 @@ class CellExpr(Generic[_D_co]):
     and combined with operators; it records what to compute and reads nothing. The type
     parameter is the dtype kind (``cytoplex.dtypes``): ``.str`` exists only on ``String``
     (and ``Unknown``) expressions, ``&``, ``|`` and ``~`` only on ``Boolean`` ones,
-    arithmetic only on ``Numeric`` ones. Combining it with a ``GeneExpr`` raises
+    arithmetic only on ``Numeric`` ones. Combining it with a ``FeatureExpr`` raises
     ``AxisError`` (``CP-E202``, R5).
 
     Examples
@@ -427,7 +427,7 @@ class CellExpr(Generic[_D_co]):
 
         A derived column the store computed (one whose ``schema.json`` entry
         records ``lineage``, such as ``n_features``) goes stale once a step such as
-        a gene ``filter`` changes its inputs: reading it then raises ``CP-E301``.
+        a feature ``filter`` changes its inputs: reading it then raises ``CP-E301``.
         A recomputed read is valid there. Nothing is computed now: the executor
         (task 5.x) computes it when the plan runs.
 
@@ -522,20 +522,20 @@ _CellExprNumeric: TypeAlias = CellExpr[Numeric] | CellExpr[Unknown]
 _CellExprString: TypeAlias = CellExpr[String] | CellExpr[Unknown]
 
 @final
-class GeneExpr(Generic[_D_co]):
-    """An expression with one value per gene.
+class FeatureExpr(Generic[_D_co]):
+    """An expression with one value per feature.
 
-    Built with ``gene_column``, ``cell_profile`` or ``gene_embedding`` and combined with
-    operators; it records what to compute and reads nothing. The type parameter is the
-    dtype kind (``cytoplex.dtypes``): ``.str`` exists only on ``String`` (and ``Unknown``)
-    expressions, ``&``, ``|`` and ``~`` only on ``Boolean`` ones, arithmetic only on
-    ``Numeric`` ones. Combining it with a ``CellExpr`` raises ``AxisError``
-    (``CP-E202``, R5).
+    Built with ``feature_column``, ``cell_profile`` or ``feature_embedding`` and
+    combined with operators; it records what to compute and reads nothing. The type
+    parameter is the dtype kind (``cytoplex.dtypes``): ``.str`` exists only on
+    ``String`` (and ``Unknown``) expressions, ``&``, ``|`` and ``~`` only on ``Boolean``
+    ones, arithmetic only on ``Numeric`` ones. Combining it with a ``CellExpr`` raises
+    ``AxisError`` (``CP-E202``, R5).
 
     Examples
     --------
-    >>> gene_column("symbol").str.starts_with("MT-")
-    gene_column('symbol').str.starts_with('MT-')
+    >>> feature_column("symbol").str.starts_with("MT-")
+    feature_column('symbol').str.starts_with('MT-')
     """
 
     __hash__: ClassVar[None]  # type: ignore[assignment]
@@ -546,9 +546,9 @@ class GeneExpr(Generic[_D_co]):
 
         Examples
         --------
-         >>> gene_column("total_counts").dtype
+         >>> feature_column("total_counts").dtype
          <class 'cytoplex.dtypes.Unknown'>
-         >>> (gene_column("total_counts") > 0).dtype
+         >>> (feature_column("total_counts") > 0).dtype
          <class 'cytoplex.dtypes.Boolean'>
         """
 
@@ -558,8 +558,8 @@ class GeneExpr(Generic[_D_co]):
         """
 
     def __eq__(  # type: ignore[override]
-        self, other: GeneExpr[ExprDtype] | builtins.bool | float | builtins.str, /
-    ) -> GeneExpr[Boolean]:
+        self, other: FeatureExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+    ) -> FeatureExpr[Boolean]:
         """Compare with ``==``: a boolean expression.
 
         Both sides must be of one kind (``CP-E205`` otherwise); type checkers cannot
@@ -567,8 +567,8 @@ class GeneExpr(Generic[_D_co]):
         """
 
     def __ne__(  # type: ignore[override]
-        self, other: GeneExpr[ExprDtype] | builtins.bool | float | builtins.str, /
-    ) -> GeneExpr[Boolean]:
+        self, other: FeatureExpr[ExprDtype] | builtins.bool | float | builtins.str, /
+    ) -> FeatureExpr[Boolean]:
         """Compare with ``!=``: a boolean expression.
 
         Both sides must be of one kind (``CP-E205`` otherwise); type checkers cannot
@@ -577,96 +577,102 @@ class GeneExpr(Generic[_D_co]):
 
     @overload
     def __lt__(
-        self: _GeneExprNumeric, other: _GeneExprNumeric | float, /
-    ) -> GeneExpr[Boolean]:
+        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+    ) -> FeatureExpr[Boolean]:
         """Compare with ``<``: a boolean expression; both sides of one kind."""
 
     @overload
     def __lt__(
-        self: _GeneExprString, other: _GeneExprString | builtins.str, /
-    ) -> GeneExpr[Boolean]: ...
+        self: _FeatureExprString, other: _FeatureExprString | builtins.str, /
+    ) -> FeatureExpr[Boolean]: ...
     @overload
     def __le__(
-        self: _GeneExprNumeric, other: _GeneExprNumeric | float, /
-    ) -> GeneExpr[Boolean]:
+        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+    ) -> FeatureExpr[Boolean]:
         """Compare with ``<=``: a boolean expression; both sides of one kind."""
 
     @overload
     def __le__(
-        self: _GeneExprString, other: _GeneExprString | builtins.str, /
-    ) -> GeneExpr[Boolean]: ...
+        self: _FeatureExprString, other: _FeatureExprString | builtins.str, /
+    ) -> FeatureExpr[Boolean]: ...
     @overload
     def __gt__(
-        self: _GeneExprNumeric, other: _GeneExprNumeric | float, /
-    ) -> GeneExpr[Boolean]:
+        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+    ) -> FeatureExpr[Boolean]:
         """Compare with ``>``: a boolean expression; both sides of one kind."""
 
     @overload
     def __gt__(
-        self: _GeneExprString, other: _GeneExprString | builtins.str, /
-    ) -> GeneExpr[Boolean]: ...
+        self: _FeatureExprString, other: _FeatureExprString | builtins.str, /
+    ) -> FeatureExpr[Boolean]: ...
     @overload
     def __ge__(
-        self: _GeneExprNumeric, other: _GeneExprNumeric | float, /
-    ) -> GeneExpr[Boolean]:
+        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+    ) -> FeatureExpr[Boolean]:
         """Compare with ``>=``: a boolean expression; both sides of one kind."""
 
     @overload
     def __ge__(
-        self: _GeneExprString, other: _GeneExprString | builtins.str, /
-    ) -> GeneExpr[Boolean]: ...
+        self: _FeatureExprString, other: _FeatureExprString | builtins.str, /
+    ) -> FeatureExpr[Boolean]: ...
     def __add__(
-        self: _GeneExprNumeric, other: _GeneExprNumeric | float, /
-    ) -> GeneExpr[Numeric]:
+        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+    ) -> FeatureExpr[Numeric]:
         """``self + other``."""
 
-    def __radd__(self: _GeneExprNumeric, other: float, /) -> GeneExpr[Numeric]:
+    def __radd__(self: _FeatureExprNumeric, other: float, /) -> FeatureExpr[Numeric]:
         """``other + self``."""
 
     def __sub__(
-        self: _GeneExprNumeric, other: _GeneExprNumeric | float, /
-    ) -> GeneExpr[Numeric]:
+        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+    ) -> FeatureExpr[Numeric]:
         """``self - other``."""
 
-    def __rsub__(self: _GeneExprNumeric, other: float, /) -> GeneExpr[Numeric]:
+    def __rsub__(self: _FeatureExprNumeric, other: float, /) -> FeatureExpr[Numeric]:
         """``other - self``."""
 
     def __mul__(
-        self: _GeneExprNumeric, other: _GeneExprNumeric | float, /
-    ) -> GeneExpr[Numeric]:
+        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+    ) -> FeatureExpr[Numeric]:
         """``self * other``."""
 
-    def __rmul__(self: _GeneExprNumeric, other: float, /) -> GeneExpr[Numeric]:
+    def __rmul__(self: _FeatureExprNumeric, other: float, /) -> FeatureExpr[Numeric]:
         """``other * self``."""
 
     def __truediv__(
-        self: _GeneExprNumeric, other: _GeneExprNumeric | float, /
-    ) -> GeneExpr[Numeric]:
+        self: _FeatureExprNumeric, other: _FeatureExprNumeric | float, /
+    ) -> FeatureExpr[Numeric]:
         """``self / other`` (true division)."""
 
-    def __rtruediv__(self: _GeneExprNumeric, other: float, /) -> GeneExpr[Numeric]:
+    def __rtruediv__(
+        self: _FeatureExprNumeric, other: float, /
+    ) -> FeatureExpr[Numeric]:
         """``other / self`` (true division)."""
 
     def __and__(
-        self: _GeneExprBoolean, other: _GeneExprBoolean | builtins.bool, /
-    ) -> GeneExpr[Boolean]:
+        self: _FeatureExprBoolean, other: _FeatureExprBoolean | builtins.bool, /
+    ) -> FeatureExpr[Boolean]:
         """``self & other`` (logical and)."""
 
-    def __rand__(self: _GeneExprBoolean, other: builtins.bool, /) -> GeneExpr[Boolean]:
+    def __rand__(
+        self: _FeatureExprBoolean, other: builtins.bool, /
+    ) -> FeatureExpr[Boolean]:
         """``other & self`` (logical and)."""
 
     def __or__(
-        self: _GeneExprBoolean, other: _GeneExprBoolean | builtins.bool, /
-    ) -> GeneExpr[Boolean]:
+        self: _FeatureExprBoolean, other: _FeatureExprBoolean | builtins.bool, /
+    ) -> FeatureExpr[Boolean]:
         """``self | other`` (logical or)."""
 
-    def __ror__(self: _GeneExprBoolean, other: builtins.bool, /) -> GeneExpr[Boolean]:
+    def __ror__(
+        self: _FeatureExprBoolean, other: builtins.bool, /
+    ) -> FeatureExpr[Boolean]:
         """``other | self`` (logical or)."""
 
-    def __invert__(self: _GeneExprBoolean) -> GeneExpr[Boolean]:
+    def __invert__(self: _FeatureExprBoolean) -> FeatureExpr[Boolean]:
         """``~self`` (logical not)."""
 
-    def is_null(self) -> GeneExpr[Boolean]:
+    def is_null(self) -> FeatureExpr[Boolean]:
         """Whether each value is missing (null): a boolean expression.
 
         Missing metadata is null (R9): a categorical code ``-1``, a masked
@@ -687,11 +693,11 @@ class GeneExpr(Generic[_D_co]):
 
         Examples
         --------
-         >>> gene_column("label").is_null()
-         gene_column('label').is_null()
+         >>> feature_column("label").is_null()
+         feature_column('label').is_null()
         """
 
-    def is_not_null(self) -> GeneExpr[Boolean]:
+    def is_not_null(self) -> FeatureExpr[Boolean]:
         """Whether each value is present (not null): a boolean expression.
 
         The negation of ``is_null()``; see there for what is null (R9).
@@ -708,11 +714,11 @@ class GeneExpr(Generic[_D_co]):
 
         Examples
         --------
-         >>> gene_column("label").is_not_null()
-         gene_column('label').is_not_null()
+         >>> feature_column("label").is_not_null()
+         feature_column('label').is_not_null()
         """
 
-    def log1p(self: _GeneExprNumeric) -> GeneExpr[Numeric]:
+    def log1p(self: _FeatureExprNumeric) -> FeatureExpr[Numeric]:
         """The natural logarithm of one plus each value: a float expression.
 
         ``numpy.log1p``: ``-1`` gives ``-inf``, a value below ``-1`` gives
@@ -732,16 +738,16 @@ class GeneExpr(Generic[_D_co]):
 
         Examples
         --------
-         >>> gene_column("total_counts").log1p()
-         gene_column('total_counts').log1p()
+         >>> feature_column("total_counts").log1p()
+         feature_column('total_counts').log1p()
         """
 
-    def recompute(self) -> GeneExpr[_D_co]:
+    def recompute(self) -> FeatureExpr[_D_co]:
         """This column, computed again from its lineage instead of read as stored.
 
         A derived column the store computed (one whose ``schema.json`` entry
         records ``lineage``, such as ``n_features``) goes stale once a step such as
-        a gene ``filter`` changes its inputs: reading it then raises ``CP-E301``.
+        a feature ``filter`` changes its inputs: reading it then raises ``CP-E301``.
         A recomputed read is valid there. Nothing is computed now: the executor
         (task 5.x) computes it when the plan runs.
 
@@ -764,26 +770,26 @@ class GeneExpr(Generic[_D_co]):
         """Always raises ``ExpressionError`` (``CP-E206``): use ``&``, ``|``, ``~``."""
 
     @property
-    def str(self: _GeneExprString) -> GeneStringNamespace:
+    def str(self: _FeatureExprString) -> FeatureStringNamespace:
         """String functions; only on ``String`` (or ``Unknown``) expressions.
 
         Examples
         --------
-         >>> gene_column("label").str.starts_with("MT-")
-         gene_column('label').str.starts_with('MT-')
+         >>> feature_column("label").str.starts_with("MT-")
+         feature_column('label').str.starts_with('MT-')
         """
 
 @final
-class GeneStringNamespace:
-    """String functions of a ``GeneExpr`` (``GeneExpr.str``).
+class FeatureStringNamespace:
+    """String functions of a ``FeatureExpr`` (``FeatureExpr.str``).
 
     Examples
     --------
-    >>> gene_column("symbol").str.starts_with("MT-")
-    gene_column('symbol').str.starts_with('MT-')
+    >>> feature_column("symbol").str.starts_with("MT-")
+    feature_column('symbol').str.starts_with('MT-')
     """
 
-    def starts_with(self, prefix: builtins.str) -> GeneExpr[Boolean]:
+    def starts_with(self, prefix: builtins.str) -> FeatureExpr[Boolean]:
         """Whether each value starts with ``prefix``.
 
         Parameters
@@ -793,7 +799,7 @@ class GeneStringNamespace:
 
         Returns
         -------
-         GeneExpr[Boolean]
+         FeatureExpr[Boolean]
             A new expression. Nothing is read.
 
         Raises
@@ -803,11 +809,11 @@ class GeneStringNamespace:
 
         Examples
         --------
-         >>> gene_column("symbol").str.starts_with("MT-")
-         gene_column('symbol').str.starts_with('MT-')
+         >>> feature_column("symbol").str.starts_with("MT-")
+         feature_column('symbol').str.starts_with('MT-')
         """
 
-    def ends_with(self, suffix: builtins.str) -> GeneExpr[Boolean]:
+    def ends_with(self, suffix: builtins.str) -> FeatureExpr[Boolean]:
         """Whether each value ends with ``suffix``.
 
         Parameters
@@ -817,7 +823,7 @@ class GeneStringNamespace:
 
         Returns
         -------
-         GeneExpr[Boolean]
+         FeatureExpr[Boolean]
             A new expression. Nothing is read.
 
         Raises
@@ -827,10 +833,10 @@ class GeneStringNamespace:
 
         Examples
         --------
-         >>> gene_column("name").str.ends_with("-1")
-         gene_column('name').str.ends_with('-1')
+         >>> feature_column("name").str.ends_with("-1")
+         feature_column('name').str.ends_with('-1')
         """
 
-_GeneExprBoolean: TypeAlias = GeneExpr[Boolean] | GeneExpr[Unknown]
-_GeneExprNumeric: TypeAlias = GeneExpr[Numeric] | GeneExpr[Unknown]
-_GeneExprString: TypeAlias = GeneExpr[String] | GeneExpr[Unknown]
+_FeatureExprBoolean: TypeAlias = FeatureExpr[Boolean] | FeatureExpr[Unknown]
+_FeatureExprNumeric: TypeAlias = FeatureExpr[Numeric] | FeatureExpr[Unknown]
+_FeatureExprString: TypeAlias = FeatureExpr[String] | FeatureExpr[Unknown]

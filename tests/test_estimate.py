@@ -4,7 +4,7 @@
 the allocator's share are in it.
 
 From Python, the plans that can be built are scans, ``with_default_layer`` and
-``filter_genes``. Nothing is read: the store is deleted before ``estimate()`` runs.
+``filter_features``. Nothing is read: the store is deleted before ``estimate()`` runs.
 The model and every node kind are covered by the Rust tests
 (``crates/cytoplex-plan/tests/it/estimate.rs``), and the check against measured memory on
 the fixtures by ``crates/cytoplex-exec/tests/estimate_fixtures.rs`` (the executor, task 5.5).
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import cytoplex
 import pytest
-from cytoplex import _cytoplex, cell_profile, gene_column
+from cytoplex import _cytoplex, cell_profile, feature_column
 
 # One pass over the 3-entry `uint32` layer: entries (8 bytes each), one tile's
 # `indptr` (4 097 x 4) and `tile_offsets` (2 x 8).
@@ -28,13 +28,13 @@ _BLOCKS = 2 * 65536 * 8
 # tile's `indptr` twice and `tile_offsets`.
 _WRITER = 3 * 8 + 4097 * 8 + 2**20 * 8 + 3 * 10 + 2 * 4097 * 4 + 2 * 8
 # Held until the run ends: the reader's 2 `tile_offsets`, and both tables, which a sink
-# writes (task 5.10). The gene table: `feature_id`
+# writes (task 5.10). The feature table: `feature_id`
 # at 40 bytes a String value, and the Enum columns `symbol` (3 categories) and
-# `feature_type` (2) at a 4-byte code per gene and 160 bytes per category.
-_GENE_TABLE = 3 * 40 + (3 * 4 + 3 * 160) + (3 * 4 + 2 * 160)
+# `feature_type` (2) at a 4-byte code per feature and 160 bytes per category.
+_FEATURE_TABLE = 3 * 40 + (3 * 4 + 3 * 160) + (3 * 4 + 2 * 160)
 # The cell table: `cell_id` of 2 cells.
 _CELL_TABLE = 2 * 40
-_RESIDENT = 2 * 8 + _GENE_TABLE + _CELL_TABLE
+_RESIDENT = 2 * 8 + _FEATURE_TABLE + _CELL_TABLE
 
 
 def _peak(resident: int) -> int:
@@ -46,7 +46,7 @@ def _peak(resident: int) -> int:
 # 3 entries and 3 row positions of 8 bytes and the tables, a quarter more, 120 bytes a
 # row of an index, and 10 MB.
 _RESULT = (
-    (125 * (3 * 8 + 3 * 8 + _GENE_TABLE + _CELL_TABLE) + 99) // 100
+    (125 * (3 * 8 + 3 * 8 + _FEATURE_TABLE + _CELL_TABLE) + 99) // 100
     + 120 * 5
     + 10_000_000
 )
@@ -54,7 +54,7 @@ _RESULT = (
 
 @pytest.fixture
 def store(tmp_path: Path) -> Path:
-    """A 2-cell, 3-gene store with a ``feature_type`` gene column."""
+    """A 2-cell, 3-feature store with a ``feature_type`` feature column."""
     source = tmp_path / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(
@@ -76,13 +76,13 @@ def test_estimates_read_nothing(store: Path) -> None:
     plans = [
         atlas,
         atlas.with_default_layer("counts"),
-        atlas.filter(gene_column("feature_type") == "Gene Expression"),
+        atlas.filter(feature_column("feature_type") == "Gene Expression"),
         atlas.with_default_layer("counts").filter(cell_profile("AAAC-1") > 0),
     ]
     shutil.rmtree(store)  # estimate() reads nothing
-    # The `cell_profile` filter makes a statistics pass and keeps 8 bytes per gene; its
-    # two passes read the store once, holding it (task 12.10): the 3 entries and their
-    # indices, 8 bytes a cell of `indptr` and of position, 1 block.
+    # The `cell_profile` filter makes a statistics pass and keeps 8 bytes per feature;
+    # its two passes read the store once, holding it (task 12.10): the 3 entries and
+    # their indices, 8 bytes a cell of `indptr` and of position, 1 block.
     held = 3 * 8 + 2 * 8 + 512 + 2 * 8
     expected = [
         (0, _peak(_RESIDENT)),

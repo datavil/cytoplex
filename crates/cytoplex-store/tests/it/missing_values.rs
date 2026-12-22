@@ -1,7 +1,7 @@
 //! Task 3.7, the first missing-value rule of R9: an absent sparse value densifies to 0,
 //! never null or `NaN`. Layers are written to a store and read back through the tile
-//! reader, then densified with `CellBlock::to_dense` and `CellBlock::gene_values`, over
-//! partial tiles, unstored (all-zero) tiles and gene selections; stored `NaN` and
+//! reader, then densified with `CellBlock::to_dense` and `CellBlock::feature_values`, over
+//! partial tiles, unstored (all-zero) tiles and feature selections; stored `NaN` and
 //! `inf` stay values (format.md §4.6). This is what `scanpy`/`anndata` give for
 //! `X.toarray()` and `sc.get.obs_df(adata, keys=[gene])`.
 #![allow(clippy::unwrap_used)]
@@ -33,9 +33,9 @@ fn csr<T: LayerValue + PartialEq>(rows: &[Vec<T>], zero: T) -> CsrMatrix<T> {
         data: Vec::new(),
     };
     for row in rows {
-        for (gene, &value) in row.iter().enumerate() {
+        for (feature, &value) in row.iter().enumerate() {
             if value != zero {
-                matrix.indices.push(gene as u32);
+                matrix.indices.push(feature as u32);
                 matrix.data.push(value);
             }
         }
@@ -60,11 +60,11 @@ fn reader<T: LayerValue>(dir: &Path, matrix: &CsrMatrix<T>) -> LayerReader<Files
     LayerReader::open(storage, "test.cpx", LAYER, grid).unwrap()
 }
 
-/// Every block of `genes` (all cells), densified and stacked row by row.
-fn densified(reader: &LayerReader<FilesystemStore>, genes: &AxisSelection) -> Vec<f32> {
+/// Every block of `features` (all cells), densified and stacked row by row.
+fn densified(reader: &LayerReader<FilesystemStore>, features: &AxisSelection) -> Vec<f32> {
     let mut dense = Vec::new();
     for selected in reader
-        .cell_blocks(&AxisSelection::All, genes, NonZeroUsize::new(2).unwrap())
+        .cell_blocks(&AxisSelection::All, features, NonZeroUsize::new(2).unwrap())
         .unwrap()
     {
         match selected.unwrap().block.to_dense().unwrap() {
@@ -75,18 +75,18 @@ fn densified(reader: &LayerReader<FilesystemStore>, genes: &AxisSelection) -> Ve
     dense
 }
 
-/// Gene position `position` of `genes` for every cell, block by block.
-fn gene_column(
+/// Feature position `position` of `features` for every cell, block by block.
+fn feature_column(
     reader: &LayerReader<FilesystemStore>,
-    genes: &AxisSelection,
+    features: &AxisSelection,
     position: u32,
 ) -> Vec<f32> {
     let mut column = Vec::new();
     for selected in reader
-        .cell_blocks(&AxisSelection::All, genes, NonZeroUsize::new(1).unwrap())
+        .cell_blocks(&AxisSelection::All, features, NonZeroUsize::new(1).unwrap())
         .unwrap()
     {
-        match selected.unwrap().block.gene_values(position).unwrap() {
+        match selected.unwrap().block.feature_values(position).unwrap() {
             DenseValues::F32(values) => column.extend(values),
             DenseValues::U32(values) => column.extend(values.iter().map(|&value| value as f32)),
         }
@@ -98,8 +98,9 @@ fn bits(values: &[f32]) -> Vec<u32> {
     values.iter().map(|value| value.to_bits()).collect()
 }
 
-/// 5 cells x 7 genes over 2 x 3 tiles: partial last tiles on both axes, the tile of
-/// cells 2-3 and genes 3-5 all zero (not stored), a stored NaN and inf, and an empty row.
+/// 5 cells x 7 features over 2 x 3 tiles: partial last tiles on both axes, the tile of
+/// cells 2-3 and features 3-5 all zero (not stored), a stored NaN and inf, and an empty
+/// row.
 fn matrix() -> Vec<Vec<f32>> {
     vec![
         vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0],
@@ -127,7 +128,7 @@ fn absent_values_densify_to_zero_through_the_tile_reader() {
             .any(|(got, want)| *want == 0.0 && got.is_nan())
     );
 
-    // Over a gene selection: positions are selection positions.
+    // Over a feature selection: positions are selection positions.
     let picked = AxisSelection::Indices(vec![1, 4, 6]);
     let expected: Vec<f32> = rows
         .iter()
@@ -135,10 +136,13 @@ fn absent_values_densify_to_zero_through_the_tile_reader() {
         .collect();
     assert_eq!(bits(&densified(&reader, &picked)), bits(&expected));
 
-    // One gene at a time, as an expression reads it: gene 4 is never stored.
-    for (position, gene) in [(0, 1), (1, 4), (2, 6)] {
-        let want: Vec<f32> = rows.iter().map(|row| row[gene]).collect();
-        assert_eq!(bits(&gene_column(&reader, &picked, position)), bits(&want));
+    // One feature at a time, as an expression reads it: feature 4 is never stored.
+    for (position, feature) in [(0, 1), (1, 4), (2, 6)] {
+        let want: Vec<f32> = rows.iter().map(|row| row[feature]).collect();
+        assert_eq!(
+            bits(&feature_column(&reader, &picked, position)),
+            bits(&want)
+        );
     }
 }
 
@@ -166,15 +170,18 @@ fn uint32_layers_densify_to_zero() {
 
 #[test]
 fn edge_shapes_densify() {
-    // No rows, no genes, and rows without entries.
+    // No rows, no features, and rows without entries.
     let none = CellBlock::from_f32(vec![0], Vec::new(), Vec::new(), 4).unwrap();
     assert_eq!(none.to_dense().unwrap(), DenseValues::F32(Vec::new()));
-    let no_genes = CellBlock::from_u32(vec![0, 0, 0], Vec::new(), Vec::new(), 0).unwrap();
-    assert_eq!(no_genes.to_dense().unwrap(), DenseValues::U32(Vec::new()));
+    let no_features = CellBlock::from_u32(vec![0, 0, 0], Vec::new(), Vec::new(), 0).unwrap();
+    assert_eq!(
+        no_features.to_dense().unwrap(),
+        DenseValues::U32(Vec::new())
+    );
     let empty_rows = CellBlock::from_u32(vec![0, 0, 0], Vec::new(), Vec::new(), 2).unwrap();
     assert_eq!(empty_rows.to_dense().unwrap(), DenseValues::U32(vec![0; 4]));
     assert_eq!(
-        empty_rows.gene_values(1).unwrap(),
+        empty_rows.feature_values(1).unwrap(),
         DenseValues::U32(vec![0, 0])
     );
     assert!(empty_rows.to_dense().unwrap().len() == 4);
@@ -183,7 +190,7 @@ fn edge_shapes_densify() {
 #[test]
 fn bad_requests_are_coded_errors() {
     let block = CellBlock::from_f32(vec![0, 1], vec![2], vec![1.0], 3).unwrap();
-    let error = block.gene_values(3).unwrap_err();
+    let error = block.feature_values(3).unwrap_err();
     assert_eq!(error.code(), "CP-E117");
     assert!(
         error.to_string().contains("not below n_features = 3"),
@@ -208,7 +215,7 @@ proptest! {
     #![proptest_config(crate::property_cases::config(256))]
 
     /// Any block densifies to its entries at their positions and 0 elsewhere, and each
-    /// gene's values equal that column of the dense block.
+    /// feature's values equal that column of the dense block.
     #[test]
     fn densify_matches_the_entries(
         rows in prop::collection::vec(
@@ -228,16 +235,16 @@ proptest! {
         };
         prop_assert_eq!(dense.len(), rows.len() * 9);
         for (row, entries) in rows.iter().enumerate() {
-            for gene in 0..9_u32 {
-                let want = entries.get(&gene).copied().unwrap_or(0);
-                prop_assert_eq!(dense[row * 9 + gene as usize], want);
+            for feature in 0..9_u32 {
+                let want = entries.get(&feature).copied().unwrap_or(0);
+                prop_assert_eq!(dense[row * 9 + feature as usize], want);
             }
         }
-        for gene in 0..9_u32 {
-            let DenseValues::U32(column) = block.gene_values(gene).unwrap() else {
+        for feature in 0..9_u32 {
+            let DenseValues::U32(column) = block.feature_values(feature).unwrap() else {
                 panic!("uint32 block");
             };
-            let want: Vec<u32> = (0..rows.len()).map(|row| dense[row * 9 + gene as usize]).collect();
+            let want: Vec<u32> = (0..rows.len()).map(|row| dense[row * 9 + feature as usize]).collect();
             prop_assert_eq!(column, want);
         }
     }

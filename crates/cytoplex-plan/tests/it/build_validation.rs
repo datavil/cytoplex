@@ -1,7 +1,7 @@
 //! Task 4.2 Done when: every `CP-E2xx` error fires from a plan that has read no data.
 //!
 //! The plan cannot read data: cytoplex-plan does not depend on cytoplex-store, and a scan holds
-//! only the schema and gene IDs the caller read for it (`schema.json` and the ID column
+//! only the schema and feature IDs the caller read for it (`schema.json` and the ID column
 //! of `features.parquet`, metadata). So every error below is raised with zero matrix reads.
 //! `tests/test_build_validation.py` shows the same from Python on a real store that is
 //! deleted right after the scan.
@@ -16,7 +16,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use cytoplex_core::{BinaryOp, CellExpr, GeneExpr, GeneIds, Literal};
+use cytoplex_core::{BinaryOp, CellExpr, FeatureExpr, FeatureIds, Literal};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
     ChainStep, Cluster, ClusterMethod, HvgFlavor, Metric, NeighborSearch, Neighbors, Plan, Sink,
@@ -51,14 +51,18 @@ const SCHEMA: &str = r#"{
   ]
 }"#;
 
-/// 4 cells, genes `G1`, `G2` (both symbol `TBCE`) and `CD3E`; cell column `CD3E` too.
+/// 4 cells, features `G1`, `G2` (both symbol `TBCE`) and `CD3E`; cell column `CD3E` too.
 fn scan() -> Arc<Plan> {
-    let gene_ids = GeneIds::new(["G1", "G2", "CD3E"].map(str::to_owned)).with_symbols([
+    let feature_ids = FeatureIds::new(["G1", "G2", "CD3E"].map(str::to_owned)).with_symbols([
         Some("TBCE".to_owned()),
         Some("TBCE".to_owned()),
         Some("CD3".to_owned()),
     ]);
-    Plan::scan("pbmc.cpx", serde_json::from_str(SCHEMA).unwrap(), gene_ids)
+    Plan::scan(
+        "pbmc.cpx",
+        serde_json::from_str(SCHEMA).unwrap(),
+        feature_ids,
+    )
 }
 
 fn layered() -> Arc<Plan> {
@@ -95,7 +99,7 @@ fn error<T: std::fmt::Debug>(result: Result<T, CytoplexError>) -> CytoplexError 
 fn plan_build_errors() -> Vec<CytoplexError> {
     let column = CellExpr::column;
     vec![
-        // A short name that is a cell column and a gene of the default layer.
+        // A short name that is a cell column and a feature of the default layer.
         error(
             layered().filter_cells(
                 &CellExpr::binary(
@@ -106,14 +110,14 @@ fn plan_build_errors() -> Vec<CytoplexError> {
                 .unwrap(),
             ),
         ),
-        // A gene left out by a selection, read later.
+        // A feature left out by a selection, read later.
         error(
             layered()
-                .select_genes(["G1".to_owned()])
+                .select_features(["G1".to_owned()])
                 .unwrap()
                 .with_cells([("x".to_owned(), CellExpr::expression(None, "CD3E"))]),
         ),
-        // A symbol two genes carry.
+        // A symbol two features carry.
         error(
             layered().with_cells([("x".to_owned(), CellExpr::expression_by_symbol(None, "TBCE"))]),
         ),
@@ -126,8 +130,8 @@ fn plan_build_errors() -> Vec<CytoplexError> {
         // A feature name that cannot name anything.
         error(CellExpr::feature("log1p:")),
         // A name the plan does not have.
-        error(scan().filter_genes(&GeneExpr::column("highly_variabel"))),
-        // A gene read from the default layer of a plan that has none.
+        error(scan().filter_features(&FeatureExpr::column("highly_variabel"))),
+        // A feature read from the default layer of a plan that has none.
         error(scan().with_cells([("x".to_owned(), CellExpr::expression(None, "G1"))])),
         // `.recompute()` on something other than a column read.
         error(
@@ -171,7 +175,7 @@ fn plan_build_errors() -> Vec<CytoplexError> {
 const PYTHON_ONLY: [(&str, &str); 6] = [
     (
         "CP-E202",
-        "CellExpr and GeneExpr are distinct Rust types; Python: cell_column(...) & gene_column(...)",
+        "CellExpr and FeatureExpr are distinct Rust types; Python: cell_column(...) & feature_column(...)",
     ),
     (
         "CP-E206",
@@ -225,7 +229,7 @@ fn errors_name_the_step_and_the_fix() {
             .to_string()
     };
     assert!(text("CP-E201").contains("'meta:CD3E'"));
-    assert!(text("CP-E203").contains("'select_genes'"));
+    assert!(text("CP-E203").contains("'select_features'"));
     assert!(text("CP-E204").contains("'G1', 'G2'"));
     assert!(text("CP-E205").contains("'filter_cells' needs"));
     assert!(text("CP-E210").contains("'highly_variabel'"));
@@ -273,7 +277,7 @@ fn derived_member_names_are_checked_too() {
     assert!(message.contains(&format!("the embedding name '{}_loadings'", "p".repeat(57))));
     plan.pca(None, &"p".repeat(55), 2, 0, None).unwrap();
     assert!(refused(plan.pca(None, "x_PCA", 2, 0, None)).contains("'X_pca'"));
-    // Cell and gene embeddings share one group.
+    // Cell and feature embeddings share one group.
     assert!(refused(plan.pca(None, "pcs", 2, 0, None)).contains("embedding 'pcs' differs"));
     let graphs = scan().neighbors(neighbors(None)).unwrap();
     assert!(refused(graphs.neighbors(neighbors(Some("a b")))).contains("'a b_distances'"));
@@ -297,8 +301,8 @@ fn new_column_names_follow_the_column_rules() {
     assert!(
         refused(plan.with_cells([("feature_id".to_owned(), score.clone())])).contains("reserved")
     );
-    let hvg = GeneExpr::column("highly_variable");
-    assert!(refused(plan.with_genes([("symbol".to_owned(), hvg.clone())])).contains("reserved"));
+    let hvg = FeatureExpr::column("highly_variable");
+    assert!(refused(plan.with_features([("symbol".to_owned(), hvg.clone())])).contains("reserved"));
     assert!(
         refused(plan.with_cells([("x".to_owned(), score.clone()), ("x".to_owned(), score)]))
             .contains("written twice")

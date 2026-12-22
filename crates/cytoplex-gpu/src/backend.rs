@@ -86,7 +86,7 @@ pub const CUDA_KERNELS: &[&str] = &[
     "normalize_total",
     "log1p",
     "total_counts",
-    "genes_detected",
+    "features_detected",
     "total_counts_in",
     "percent_counts_in",
     "pca",
@@ -99,7 +99,7 @@ pub const WGPU_KERNELS: &[&str] = &[
     "normalize_total",
     "log1p",
     "total_counts",
-    "genes_detected",
+    "features_detected",
     "total_counts_in",
     "percent_counts_in",
     "pca",
@@ -338,7 +338,7 @@ mod tests {
             assert!(gpu.has_kernel("log1p") && gpu.has_kernel("normalize_total"));
             for metric in [
                 "total_counts",
-                "genes_detected",
+                "features_detected",
                 "total_counts_in",
                 "percent_counts_in",
             ] {

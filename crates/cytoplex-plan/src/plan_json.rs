@@ -6,14 +6,14 @@
 //! the scan), the ID of its input (`input`, `null` for the scan) and its step: the plan
 //! method that builds it (`method`) and that method's arguments as the plan stored them,
 //! names resolved in full (R6). The scan carries the snapshot the plan was built on:
-//! the store location, its `schema.json` and its gene IDs and symbols, so reading the
+//! the store location, its `schema.json` and its feature IDs and symbols, so reading the
 //! text back needs no store (and reads none). Expressions are [`ExprJson`] lists.
 //! Read it back by replaying each step through its builder on the plan read so far:
 //! every check of 4.2 runs again, so text that was edited into an invalid plan is
 //! refused with the builder's own error, and a plan written by [`Plan::to_json`]
 //! comes back equal, writing the same text again.
 //! Does not: open or check the store (the executor does when the plan runs), or carry
-//! state derived from the steps (output schemas, removed genes: rebuilt by replay).
+//! state derived from the steps (output schemas, removed features: rebuilt by replay).
 //!
 //! A scan of an `.h5ad` file also has the key `h5ad`, how the file is read (task 2.10).
 //! It is left out for a store, and a file's scan without it reads with the defaults. A
@@ -21,19 +21,19 @@
 //! not run the plan either, so the version did not change.
 //!
 //! A `collect` step (issue #26) is in the plan a sink records after `collect()`: the steps
-//! before it, then the snapshot (schema, gene IDs and symbols) of the temporary store it
+//! before it, then the snapshot (schema, feature IDs and symbols) of the temporary store it
 //! wrote, on which the steps after it were built. [`Plan::to_json`] of the collected atlas
 //! itself still scans that store. A cytoplex older than the step refuses it as an unknown
 //! method (`CP-E217`); the version did not change, since the other plans read there as before.
 //!
 //! Versions: [`PLAN_JSON_VERSION`] is the one version written and read. Version 1 called
-//! the second axis `genes` (issue #74). Another version is
+//! the second axis `features` (issue #74). Another version is
 //! `CP-E218`, checked first, as soon as the text parses as a JSON object. Any other
 //! problem with the text is `CP-E217`, naming the line and column or the node.
 //!
 //! What is checked: every step, by its builder; a scan's or a collect's snapshot only as far as the
 //! store reader checks a `schema.json` (no modalities, positive block sizes), plus
-//! unique names and gene IDs matching the schema. The rest of the snapshot is trusted,
+//! unique names and feature IDs matching the schema. The rest of the snapshot is trusted,
 //! as a scan trusts the store it reads; the executor checks the store when it runs.
 //!
 //! `input` makes each node's edge explicit, so a plan with joins (none planned, 4.1
@@ -42,7 +42,7 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, Axis, ExprJson, FloatDtype, GeneIds, H5adScan};
+use cytoplex_core::{AtlasSchema, Axis, ExprJson, FeatureIds, FloatDtype, H5adScan};
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
@@ -104,8 +104,8 @@ enum Step {
     Scan {
         source: String,
         schema: AtlasSchema,
-        gene_ids: Vec<String>,
-        /// One per gene (`null` for none), or `null` when the store has no symbols.
+        feature_ids: Vec<String>,
+        /// One per feature (`null` for none), or `null` when the store has no symbols.
         symbols: Option<Vec<Option<String>>>,
         /// How an `.h5ad` source is read (task 2.10). Only written for one, so a
         /// store's plan reads in a cytoplex without the key.
@@ -123,11 +123,11 @@ enum Step {
     FilterCells {
         predicate: ExprJson,
     },
-    FilterGenes {
+    FilterFeatures {
         predicate: ExprJson,
     },
-    SelectGenes {
-        gene_ids: Vec<String>,
+    SelectFeatures {
+        feature_ids: Vec<String>,
     },
     TakeCells {
         cell_ids: Vec<String>,
@@ -159,8 +159,8 @@ enum Step {
         /// `null` or absent for the default.
         n_components: Option<u64>,
         seed: u64,
-        /// The gene set, a gene expression (`null` or absent for every gene).
-        genes: Option<ExprJson>,
+        /// The feature set, a feature expression (`null` or absent for every feature).
+        features: Option<ExprJson>,
     },
     Scrublet {
         layer: String,
@@ -178,7 +178,7 @@ enum Step {
     WithCells {
         columns: Vec<ColumnJson>,
     },
-    WithGenes {
+    WithFeatures {
         columns: Vec<ColumnJson>,
     },
     /// `join_cells` (issue #21): the frame by value, `columns[k].values[i]` of the cell
@@ -187,7 +187,7 @@ enum Step {
         ids: Vec<String>,
         columns: Vec<JoinedColumnJson>,
     },
-    JoinGenes {
+    JoinFeatures {
         ids: Vec<String>,
         columns: Vec<JoinedColumnJson>,
     },
@@ -269,7 +269,7 @@ enum Step {
     /// above it, with the snapshot of that store.
     Collect {
         schema: AtlasSchema,
-        gene_ids: Vec<String>,
+        feature_ids: Vec<String>,
         /// As the scan's.
         symbols: Option<Vec<Option<String>>>,
     },
@@ -281,7 +281,7 @@ enum Step {
     },
 }
 
-/// A named column of `with_cells` / `with_genes`.
+/// A named column of `with_cells` / `with_features`.
 /// `aggregate`'s `by` in the JSON: a name (one column, as task 6.19 wrote it) or a
 /// list of names.
 #[derive(Serialize, Deserialize)]
@@ -313,8 +313,8 @@ impl Step {
             Plan::Scan(scan) => {
                 let scan = scan.params();
                 let schema = AtlasSchema::clone(scan.schema());
-                let gene_ids = scan.gene_ids().ordered().to_vec();
-                let symbols = scan.gene_ids().symbols().map(|symbols| {
+                let feature_ids = scan.feature_ids().ordered().to_vec();
+                let symbols = scan.feature_ids().symbols().map(|symbols| {
                     symbols
                         .into_iter()
                         .map(|symbol| symbol.map(str::to_owned))
@@ -323,14 +323,14 @@ impl Step {
                 if scan.collected().is_some() {
                     return Self::Collect {
                         schema,
-                        gene_ids,
+                        feature_ids,
                         symbols,
                     };
                 }
                 Self::Scan {
                     source: scan.source().to_owned(),
                     schema,
-                    gene_ids,
+                    feature_ids,
                     symbols,
                     h5ad: scan.h5ad().cloned(),
                 }
@@ -345,12 +345,12 @@ impl Step {
                 Predicate::Cells(predicate) => Self::FilterCells {
                     predicate: ExprJson::from_expr(predicate),
                 },
-                Predicate::Genes(predicate) => Self::FilterGenes {
+                Predicate::Features(predicate) => Self::FilterFeatures {
                     predicate: ExprJson::from_expr(predicate),
                 },
             },
-            Plan::SelectGenes(node) => Self::SelectGenes {
-                gene_ids: node.params().gene_ids().to_vec(),
+            Plan::SelectFeatures(node) => Self::SelectFeatures {
+                feature_ids: node.params().feature_ids().to_vec(),
             },
             Plan::TakeCells(node) => Self::TakeCells {
                 cell_ids: node.params().cell_ids().to_vec(),
@@ -396,13 +396,13 @@ impl Step {
                     into,
                     n_components,
                     seed,
-                    genes,
+                    features,
                 } => Self::Pca {
                     layer,
                     into,
                     n_components,
                     seed,
-                    genes: genes.as_ref().map(ExprJson::from_expr),
+                    features: features.as_ref().map(ExprJson::from_expr),
                 },
                 CrossCellOp::Scrublet { layer, params } => {
                     let Scrublet {
@@ -436,7 +436,7 @@ impl Step {
                 Columns::Cells(columns) => Self::WithCells {
                     columns: columns_json(columns),
                 },
-                Columns::Genes(columns) => Self::WithGenes {
+                Columns::Features(columns) => Self::WithFeatures {
                     columns: columns_json(columns),
                 },
             },
@@ -446,7 +446,7 @@ impl Step {
                 let columns = join.columns().iter().map(JoinedColumnJson::of).collect();
                 match join.axis() {
                     Axis::Cells => Self::JoinCells { ids, columns },
-                    Axis::Genes => Self::JoinGenes { ids, columns },
+                    Axis::Features => Self::JoinFeatures { ids, columns },
                 }
             }
             Plan::Neighbors(node) => {
@@ -599,8 +599,8 @@ impl Step {
             Self::WithDefaultLayer { .. } => "with_default_layer",
             Self::On { .. } => "on",
             Self::FilterCells { .. } => "filter_cells",
-            Self::FilterGenes { .. } => "filter_genes",
-            Self::SelectGenes { .. } => "select_genes",
+            Self::FilterFeatures { .. } => "filter_features",
+            Self::SelectFeatures { .. } => "select_features",
             Self::TakeCells { .. } => "take_cells",
             Self::NormalizeTotal { .. } => "normalize_total",
             Self::Log1p { .. } => "log1p",
@@ -609,9 +609,9 @@ impl Step {
             Self::Pca { .. } => "pca",
             Self::Scrublet { .. } => "scrublet",
             Self::WithCells { .. } => "with_cells",
-            Self::WithGenes { .. } => "with_genes",
+            Self::WithFeatures { .. } => "with_features",
             Self::JoinCells { .. } => "join_cells",
-            Self::JoinGenes { .. } => "join_genes",
+            Self::JoinFeatures { .. } => "join_features",
             Self::Neighbors { .. } => "neighbors",
             Self::Leiden { .. } => "leiden",
             Self::Louvain { .. } => "louvain",
@@ -642,8 +642,10 @@ impl Step {
                 DeviceRequest::parse(&device).and_then(|device| input.on_device(device))
             }
             Self::FilterCells { predicate: text } => input.filter_cells(&predicate(&text, node)?),
-            Self::FilterGenes { predicate: text } => input.filter_genes(&predicate(&text, node)?),
-            Self::SelectGenes { gene_ids } => input.select_genes(gene_ids),
+            Self::FilterFeatures { predicate: text } => {
+                input.filter_features(&predicate(&text, node)?)
+            }
+            Self::SelectFeatures { feature_ids } => input.select_features(feature_ids),
             Self::TakeCells { cell_ids } => input.take_cells(cell_ids),
             Self::NormalizeTotal {
                 layer,
@@ -670,19 +672,18 @@ impl Step {
                 into,
                 n_components,
                 seed,
-                genes,
+                features,
             } => {
-                let genes =
-                    match genes {
-                        Some(genes) => {
-                            let context = format!("{node}, genes");
-                            Some(genes.to_expr(&context).map_err(|error| {
-                                Located::in_expression("/genes", &context, error)
-                            })?)
-                        }
-                        None => None,
-                    };
-                input.pca(Some(&layer), &into, n_components, seed, genes.as_ref())
+                let features = match features {
+                    Some(features) => {
+                        let context = format!("{node}, features");
+                        Some(features.to_expr(&context).map_err(|error| {
+                            Located::in_expression("/features", &context, error)
+                        })?)
+                    }
+                    None => None,
+                };
+                input.pca(Some(&layer), &into, n_components, seed, features.as_ref())
             }
             Self::Scrublet {
                 layer,
@@ -714,14 +715,14 @@ impl Step {
             Self::WithCells { columns } => {
                 input.with_cells(columns_from_json::<cytoplex_core::CellAxis>(columns, node)?)
             }
-            Self::WithGenes { columns } => {
-                input.with_genes(columns_from_json::<cytoplex_core::GeneAxis>(columns, node)?)
-            }
+            Self::WithFeatures { columns } => input.with_features(columns_from_json::<
+                cytoplex_core::FeatureAxis,
+            >(columns, node)?),
             Self::JoinCells { ids, columns } => {
                 input.join_table(joined_table(Axis::Cells, ids, columns, node)?)
             }
-            Self::JoinGenes { ids, columns } => {
-                input.join_table(joined_table(Axis::Genes, ids, columns, node)?)
+            Self::JoinFeatures { ids, columns } => {
+                input.join_table(joined_table(Axis::Features, ids, columns, node)?)
             }
             Self::Neighbors {
                 embedding,
@@ -859,11 +860,11 @@ impl Step {
             }
             Self::Collect {
                 schema,
-                gene_ids,
+                feature_ids,
                 symbols,
             } => {
-                let gene_ids = snapshot(node, &schema, gene_ids, symbols)?;
-                input.collect_root(schema, gene_ids)
+                let feature_ids = snapshot(node, &schema, feature_ids, symbols)?;
+                input.collect_root(schema, feature_ids)
             }
             Self::SinkZarr { path } => input.sink(Sink::Zarr { path }),
             Self::SinkH5ad { path } => input.sink(Sink::H5ad { path }),
@@ -912,8 +913,8 @@ fn columns_from_json<A: cytoplex_core::ExprAxis>(
         .collect()
 }
 
-/// The join a `join_cells` or `join_genes` step holds, `CP-E217` if a value is not of its
-/// column's dtype.
+/// The join a `join_cells` or `join_features` step holds, `CP-E217` if a value is not of
+/// its column's dtype.
 fn joined_table(
     axis: Axis,
     ids: Vec<String>,
@@ -948,8 +949,8 @@ impl Located {
 
     /// An error reading the expression at `pointer` (written in messages as
     /// `context`), located at its entry when the error names one: `ExprJson` writes
-    /// `{context} entry 3`, and `{context} entry 3, genes entry 1` for an entry of a QC
-    /// metric's gene set (`/3/genes/1`).
+    /// `{context} entry 3`, and `{context} entry 3, features entry 1` for an entry of a QC
+    /// metric's feature set (`/3/features/1`).
     fn in_expression(pointer: &str, context: &str, error: CytoplexError) -> Self {
         let mut pointer = pointer.to_owned();
         if let CytoplexError::InvalidPlanJson { location, .. } = &error
@@ -958,7 +959,11 @@ impl Located {
             let mut entries = String::new();
             let mut first = true;
             loop {
-                let marker = if first { " entry " } else { ", genes entry " };
+                let marker = if first {
+                    " entry "
+                } else {
+                    ", features entry "
+                };
                 let Some(after) = rest.strip_prefix(marker) else {
                     break;
                 };
@@ -968,7 +973,7 @@ impl Located {
                     break;
                 }
                 if !first {
-                    entries.push_str("/genes");
+                    entries.push_str("/features");
                 }
                 entries.push('/');
                 entries.push_str(&after[..digits]);
@@ -1015,53 +1020,53 @@ fn syntax(error: &serde_json::Error) -> CytoplexError {
     )
 }
 
-/// The gene IDs and symbols of the store snapshot of the step at `location` (a scan or a
+/// The feature IDs and symbols of the store snapshot of the step at `location` (a scan or a
 /// collect), checked against its schema. Errors are located within the step.
 fn snapshot(
     location: &str,
     schema: &AtlasSchema,
-    gene_ids: Vec<String>,
+    feature_ids: Vec<String>,
     symbols: Option<Vec<Option<String>>>,
-) -> Result<GeneIds, Located> {
+) -> Result<FeatureIds, Located> {
     if let Some((pointer, problem)) = schema_problem(schema) {
         return Err(Located::new(
             format!("/schema{pointer}"),
             invalid(location, problem),
         ));
     }
-    let n_features = gene_ids.len() as u64;
+    let n_features = feature_ids.len() as u64;
     if n_features != schema.n_features {
         return Err(Located::new(
-            "/gene_ids",
+            "/feature_ids",
             invalid(
                 location,
                 format!(
-                    "it lists {n_features} gene IDs, and its schema has n_features = {}",
+                    "it lists {n_features} feature IDs, and its schema has n_features = {}",
                     schema.n_features
                 ),
             ),
         ));
     }
     if let Some(symbols) = &symbols
-        && symbols.len() != gene_ids.len()
+        && symbols.len() != feature_ids.len()
     {
         return Err(Located::new(
             "/symbols",
             invalid(
                 location,
                 format!(
-                    "it lists {} symbols for {} genes; write one per gene (null for none)",
+                    "it lists {} symbols for {} features; write one per feature (null for none)",
                     symbols.len(),
-                    gene_ids.len()
+                    feature_ids.len()
                 ),
             ),
         ));
     }
-    let mut ids = GeneIds::new(gene_ids);
+    let mut ids = FeatureIds::new(feature_ids);
     if ids.len() as u64 != n_features {
         return Err(Located::new(
-            "/gene_ids",
-            invalid(location, "its gene IDs are not unique"),
+            "/feature_ids",
+            invalid(location, "its feature IDs are not unique"),
         ));
     }
     if let Some(symbols) = symbols {
@@ -1096,7 +1101,7 @@ fn schema_problem(schema: &AtlasSchema) -> Option<(String, String)> {
     if let Some((position, name)) = schema.marked_cell_column() {
         return Some((
             format!("/cells/columns/{position}/from_cells"),
-            format!("its cell column '{name}' has from_cells, which only gene columns can have"),
+            format!("its cell column '{name}' has from_cells, which only feature columns can have"),
         ));
     }
     let groups: [(&str, &str, Vec<&str>); 5] = [
@@ -1138,10 +1143,10 @@ fn schema_problem(schema: &AtlasSchema) -> Option<(String, String)> {
                 .collect(),
         ),
         (
-            "gene column",
-            "/genes/columns",
+            "feature column",
+            "/features/columns",
             schema
-                .genes
+                .features
                 .columns
                 .iter()
                 .map(|column| column.name.as_str())
@@ -1197,7 +1202,7 @@ impl Plan {
     /// `CP-E218` if the text's `version` is not [`PLAN_JSON_VERSION`]; `CP-E217` if it
     /// is not JSON, is not a plan JSON, breaks the format (unknown or missing keys,
     /// wrong types, an unknown `method`, IDs or inputs out of order, a scan anywhere
-    /// but first, gene IDs that do not match the scan's schema, a malformed
+    /// but first, feature IDs that do not match the scan's schema, a malformed
     /// expression); and any error a step's builder raises for its arguments (such as
     /// `CP-E109`, `CP-E205` or `CP-E215`), as when the plan was built.
     pub fn from_json(text: &str) -> Result<Arc<Self>, CytoplexError> {
@@ -1321,14 +1326,14 @@ fn replay(json: PlanJson) -> Result<Arc<Plan>, Located> {
                 Step::Scan {
                     source,
                     schema,
-                    gene_ids,
+                    feature_ids,
                     symbols,
                     h5ad,
                 },
             ) => {
-                let gene_ids = snapshot(&location, &schema, gene_ids, symbols)
+                let feature_ids = snapshot(&location, &schema, feature_ids, symbols)
                     .map_err(|located| located.under(&step_pointer))?;
-                Plan::scan_h5ad(source, schema, gene_ids, h5ad)
+                Plan::scan_h5ad(source, schema, feature_ids, h5ad)
             }
             (None, _) => {
                 return Err(Located::new(

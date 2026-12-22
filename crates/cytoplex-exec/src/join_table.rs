@@ -1,4 +1,4 @@
-//! The columns of `join_cells` and `join_genes` at run time (issue #21).
+//! The columns of `join_cells` and `join_features` at run time (issue #21).
 //!
 //! Does: turn a join's columns into Polars series of their dtypes, find the frame's row of
 //! each ID of a table ([`JoinedColumns::new`]; `CP-E215` when no row matches), and give
@@ -22,7 +22,7 @@ use crate::expression::cast;
 #[derive(Debug, Clone)]
 pub(crate) struct JoinedColumns {
     columns: Arc<Vec<Series>>,
-    /// The frame's row of the cell or gene at each position of the table.
+    /// The frame's row of the cell or feature at each position of the table.
     rows: Arc<Vec<Option<IdxSize>>>,
     path: Arc<str>,
 }
@@ -78,7 +78,7 @@ impl JoinedColumns {
         })
     }
 
-    /// Each column's values for the cells or genes at `positions` of the table.
+    /// Each column's values for the cells or features at `positions` of the table.
     pub(crate) fn at(&self, positions: &[u64]) -> Result<Vec<Series>, CytoplexError> {
         let rows: Vec<Option<IdxSize>> = positions
             .iter()

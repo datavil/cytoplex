@@ -1,12 +1,13 @@
-//! The baseline of a layer almost without zeros (issue #29): the value each gene holds
+//! The baseline of a layer almost without zeros (issue #29): the value each feature holds
 //! in most cells, so that `pca` can read the layer as sparse differences from it.
 //!
-//! A centred `scale` turns every zero of a gene into one value (clipped or not), so its
+//! A centred `scale` turns every zero of a feature into one value (clipped or not), so its
 //! output stores nearly every entry although only the few that were not zero differ. A
-//! PCA does not change when a gene is shifted by a constant: it centres each gene anyway.
+//! PCA does not change when a feature is shifted by a constant: it centres each feature
+//! anyway.
 //!
-//! Does: find each gene's most frequent value among the first [`SAMPLE_CELLS`] cells that
-//! reach the node ([`Baseline::find`]), only if those cells store most entries and
+//! Does: find each feature's most frequent value among the first [`SAMPLE_CELLS`] cells
+//! that reach the node ([`Baseline::find`]), only if those cells store most entries and
 //! most of them are at the baseline; and write a block's rows without the
 //! entries equal to it ([`Baseline::differing`]). There an absent entry means the
 //! baseline, not 0, and the values kept are the layer's own, so nothing is rounded: the
@@ -20,11 +21,11 @@ use std::ops::Range;
 use cytoplex_error::CytoplexError;
 use cytoplex_store::{CellBlock, CellBlockParts, CellData, CellValues, ValueDtype};
 
-/// Cells the baseline is looked for in: a gene's most frequent value need only turn up
+/// Cells the baseline is looked for in: a feature's most frequent value need only turn up
 /// twice among them. A wrong one costs speed, never correctness.
 pub(crate) const SAMPLE_CELLS: usize = 64;
 
-/// Each gene's most frequent value, by position in the stream.
+/// Each feature's most frequent value, by position in the stream.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Baseline {
     values: Vec<f32>,
@@ -34,8 +35,8 @@ impl Baseline {
     /// The baseline of the layer whose first blocks are `blocks`, from their first
     /// [`SAMPLE_CELLS`] rows. `None` if reading it as differences would not at
     /// least halve the entries of a layer that stores more than half of them, or for
-    /// `uint32` values. Only the genes `computed` is true for count in that choice, so a
-    /// gene set gets the one a filter of its genes would.
+    /// `uint32` values. Only the features `computed` is true for count in that choice, so a
+    /// feature set gets the one a filter of its features would.
     pub(crate) fn find<'a>(
         blocks: impl IntoIterator<Item = &'a CellBlock>,
         computed: impl Fn(usize) -> bool,
@@ -57,26 +58,26 @@ impl Baseline {
         }
         let stored = rows
             .iter()
-            .flat_map(|(genes, _)| *genes)
-            .filter(|&&gene| computed(gene as usize))
+            .flat_map(|(features, _)| *features)
+            .filter(|&&feature| computed(feature as usize))
             .count();
-        if stored * 2 <= rows.len() * (0..n_features).filter(|&gene| computed(gene)).count() {
+        if stored * 2 <= rows.len() * (0..n_features).filter(|&feature| computed(feature)).count() {
             return None;
         }
-        // Gene by gene, its value in every sampled row.
+        // Feature by feature, its value in every sampled row.
         let mut sample = vec![0.0_f32; rows.len() * n_features];
-        for (row, (genes, values)) in rows.iter().enumerate() {
-            for (&gene, &value) in genes.iter().zip(*values) {
-                sample[gene as usize * rows.len() + row] = value;
+        for (row, (features, values)) in rows.iter().enumerate() {
+            for (&feature, &value) in features.iter().zip(*values) {
+                sample[feature as usize * rows.len() + row] = value;
             }
         }
         let mut differing = 0;
         let values = sample
             .chunks_mut(rows.len())
             .enumerate()
-            .map(|(gene, sample)| {
+            .map(|(feature, sample)| {
                 let (value, count) = most_frequent(sample);
-                if computed(gene) {
+                if computed(feature) {
                     differing += sample.len() - count;
                 }
                 value
@@ -85,12 +86,12 @@ impl Baseline {
         (differing * 2 <= stored).then_some(Self { values })
     }
 
-    /// Each gene's value, by position in the stream.
+    /// Each feature's value, by position in the stream.
     pub(crate) fn values(&self) -> &[f32] {
         &self.values
     }
 
-    /// Rows `rows` of `block` (`float32`, over the baseline's genes) with only the
+    /// Rows `rows` of `block` (`float32`, over the baseline's features) with only the
     /// entries that differ from it, 0 written out where the baseline is not 0.
     ///
     /// # Errors
@@ -107,7 +108,7 @@ impl Baseline {
             return Err(CytoplexError::InvalidCellBlock {
                 context: "pca statistics pass".to_owned(),
                 problem: format!(
-                    "a float32 baseline of {} genes, a {:?} block of {} genes",
+                    "a float32 baseline of {} features, a {:?} block of {} features",
                     self.values.len(),
                     block.dtype(),
                     block.n_features()
@@ -125,13 +126,13 @@ impl Baseline {
                 .iter()
                 .zip(&values[entries])
                 .peekable();
-            for (gene, &baseline) in (0_u32..).zip(&self.values) {
+            for (feature, &baseline) in (0_u32..).zip(&self.values) {
                 let value = stored
-                    .next_if(|&(&index, _)| index == gene)
+                    .next_if(|&(&index, _)| index == feature)
                     .map_or(0.0, |(_, &value)| value);
                 // A NaN differs, so it is kept and reported as in any layer.
                 if value != baseline {
-                    parts.indices.push(gene);
+                    parts.indices.push(feature);
                     data.push(value);
                 }
             }
@@ -168,9 +169,9 @@ mod tests {
     fn block(rows: &[&[f32]]) -> CellBlock {
         let (mut indptr, mut indices, mut data) = (vec![0], vec![], vec![]);
         for row in rows {
-            for (gene, &value) in (0..).zip(*row) {
+            for (feature, &value) in (0..).zip(*row) {
                 if value != 0.0 {
-                    indices.push(gene);
+                    indices.push(feature);
                     data.push(value);
                 }
             }
@@ -231,10 +232,10 @@ mod tests {
         let counts = CellBlock::from_u32(vec![0, 1, 2], vec![0, 0], vec![5, 5], 1).unwrap();
         assert_eq!(Baseline::find([&counts], |_| true), None);
         assert_eq!(Baseline::find([], |_| true), None);
-        // Full in the genes computed over, sparse in all of them.
+        // Full in the features computed over, sparse in all of them.
         let layer = block(&[&[2.0, 0.0, 0.0], &[2.0, 0.0, 0.0]]);
         assert_eq!(Baseline::find([&layer], |_| true), None);
-        let found = Baseline::find([&layer], |gene| gene == 0).unwrap();
+        let found = Baseline::find([&layer], |feature| feature == 0).unwrap();
         assert_eq!(found.values(), [2.0, 0.0, 0.0]);
     }
 }

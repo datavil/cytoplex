@@ -6,7 +6,7 @@
 //! every cell. Each later scan collects the entries of the next range of cells that
 //! fits the budget (whole cell blocks, at least one), and the rows of that range are
 //! served from memory.
-//! Does not: spill to disk. A large input stored by gene is read
+//! Does not: spill to disk. A large input stored by feature is read
 //! `1 + ceil(entries / budget)` times; that is the price of bounded memory (R8).
 //!
 //! Memory: 8 bytes per cell (the counts) plus 16 bytes per buffered entry, at most
@@ -18,20 +18,20 @@ use crate::cell_block::CellBlock;
 use crate::import_rows::{BlockBuilder, RowSource};
 use crate::layer_open::ValueDtype;
 
-/// Bytes one buffered entry takes: a gene position and an `f64` value, aligned.
+/// Bytes one buffered entry takes: a feature position and an `f64` value, aligned.
 const ENTRY_BYTES: u64 = 16;
 
-/// A run of input entries: `cells[i]`, `genes[i]` and `values[i]` describe entry `i`.
+/// A run of input entries: `cells[i]`, `features[i]` and `values[i]` describe entry `i`.
 pub(crate) struct EntryChunk<'a> {
     pub cells: &'a [u32],
-    pub genes: &'a [u32],
+    pub features: &'a [u32],
     pub values: &'a [f64],
 }
 
 /// An input whose entries can be visited, all of them, in a fixed order.
 pub(crate) trait EntryScan {
     /// Visit every entry once, in chunks, in the same order on every call. Every cell
-    /// and gene passed to `visit` is below the matrix shape (implementations check).
+    /// and feature passed to `visit` is below the matrix shape (implementations check).
     fn scan(
         &mut self,
         visit: &mut dyn FnMut(EntryChunk<'_>) -> Result<(), CytoplexError>,
@@ -134,11 +134,13 @@ impl<S: EntryScan> TransposedRows<S> {
         let mut cursors = offsets[..offsets.len() - 1].to_vec();
         let mut entries = vec![(0_u32, 0.0_f64); total as usize];
         self.scan.scan(&mut |chunk| {
-            for ((&cell, &gene), &value) in chunk.cells.iter().zip(chunk.genes).zip(chunk.values) {
+            for ((&cell, &feature), &value) in
+                chunk.cells.iter().zip(chunk.features).zip(chunk.values)
+            {
                 let cell = u64::from(cell);
                 if cell >= start && cell < range_end {
                     let cursor = &mut cursors[(cell - start) as usize];
-                    entries[*cursor] = (gene, value);
+                    entries[*cursor] = (feature, value);
                     *cursor += 1;
                 }
             }
@@ -193,7 +195,7 @@ mod tests {
     /// Entries in a fixed order, handed out two at a time; counts its scans.
     struct Entries {
         cells: Vec<u32>,
-        genes: Vec<u32>,
+        features: Vec<u32>,
         values: Vec<f64>,
         scans: usize,
     }
@@ -208,7 +210,7 @@ mod tests {
                 let end = (start + 2).min(self.cells.len());
                 visit(EntryChunk {
                     cells: &self.cells[start..end],
-                    genes: &self.genes[start..end],
+                    features: &self.features[start..end],
                     values: &self.values[start..end],
                 })?;
             }
@@ -217,10 +219,10 @@ mod tests {
     }
 
     fn entries() -> Entries {
-        // A 5 x 4 matrix stored by gene (CSC order), cell 3 empty, a repeated (4, 1).
+        // A 5 x 4 matrix stored by feature (CSC order), cell 3 empty, a repeated (4, 1).
         Entries {
             cells: vec![0, 4, 1, 4, 2, 4, 0],
-            genes: vec![0, 0, 1, 1, 2, 1, 3],
+            features: vec![0, 0, 1, 1, 2, 1, 3],
             values: vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
             scans: 0,
         }

@@ -305,7 +305,7 @@ def markdown(
             lines += [
                 (
                     f"## {size}: {shape.get('n_cells', '?'):,} cells x "
-                    f"{shape.get('n_genes', '?'):,} genes, {threads} thread(s)"
+                    f"{shape.get('n_features', '?'):,} features, {threads} thread(s)"
                 ),
                 "",
             ]

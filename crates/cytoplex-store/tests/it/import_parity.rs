@@ -102,7 +102,7 @@ fn check_case(case: &Value, expected_root: &Path, work: &Path) {
     let input = Path::new(case["input"].as_str().unwrap());
     let expected = expected_root.join(name);
     let target = work.join(format!("{name}.cpx"));
-    // Small tiles and, for the synthetic fixture, a tiny budget: many cell blocks, gene
+    // Small tiles and, for the synthetic fixture, a tiny budget: many cell blocks, feature
     // blocks and transposition ranges (one per cell block for CSC and mtx inputs).
     let synthetic = name.starts_with("synthetic");
     let options = ConvertOptions {
@@ -133,7 +133,7 @@ fn check_case(case: &Value, expected_root: &Path, work: &Path) {
     let want = read_json(&expected.join("schema.json"));
     for (axis, key, file) in [
         (TableAxis::Cells, "cells", "cells.parquet"),
-        (TableAxis::Genes, "features", "features.parquet"),
+        (TableAxis::Features, "features", "features.parquet"),
     ] {
         let stored = read_table(&target, axis).unwrap();
         let mut want_columns = want[key].as_array().unwrap().clone();

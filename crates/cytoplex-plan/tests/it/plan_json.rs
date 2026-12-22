@@ -6,7 +6,7 @@
 //! every operation variant and optional argument, every expression form (leaves of each
 //! source, every operator, literals of each kind including non-finite and extreme
 //! floats, shared and 1000-level-deep trees, literal-only subtrees), stale-column
-//! recomputes, removed genes, long chains, Unicode names; (2) random chains of random
+//! recomputes, removed features, long chains, Unicode names; (2) random chains of random
 //! steps with random expressions (proptest), each step kept only when its builder
 //! accepts it. Then the format (version, IDs, `method` names) and every refusal:
 //! `CP-E218` for another version, `CP-E217` for broken text, and the builders' own
@@ -16,8 +16,8 @@
 use std::sync::Arc;
 
 use cytoplex_core::{
-    BinaryOp, CellExpr, Expr, ExprAxis, FileStamp, GeneExpr, GeneIds, GeneQcMetric, H5adScan,
-    Literal, NullTest, OnDuplicateIds, StrFunction,
+    BinaryOp, CellExpr, Expr, ExprAxis, FeatureExpr, FeatureIds, FeatureQcMetric, FileStamp,
+    H5adScan, Literal, NullTest, OnDuplicateIds, StrFunction,
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
@@ -61,9 +61,9 @@ const SCHEMA: &str = r#"{
   ]
 }"#;
 
-/// 4 cells; genes `G1` and `G2` share the symbol `TBCE`, `G3` is `CD3E`.
+/// 4 cells; features `G1` and `G2` share the symbol `TBCE`, `G3` is `CD3E`.
 fn scan() -> Arc<Plan> {
-    let gene_ids = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned)).with_symbols([
+    let feature_ids = FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned)).with_symbols([
         Some("TBCE".to_owned()),
         Some("TBCE".to_owned()),
         Some("CD3E".to_owned()),
@@ -71,14 +71,14 @@ fn scan() -> Arc<Plan> {
     Plan::scan(
         "s3://bucket/pbmc \"3k\".cpx",
         serde_json::from_str(SCHEMA).unwrap(),
-        gene_ids,
+        feature_ids,
     )
 }
 
-/// The same store without symbols, one gene without a symbol, and `.h5ad` files.
+/// The same store without symbols, one feature without a symbol, and `.h5ad` files.
 fn scans() -> Vec<Arc<Plan>> {
     let schema = || serde_json::from_str(SCHEMA).unwrap();
-    let ids = || GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    let ids = || FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned));
     vec![
         scan(),
         Plan::scan("pbmc.cpx", schema(), ids()),
@@ -127,8 +127,8 @@ fn cell(name: &str) -> CellExpr {
     CellExpr::column(name)
 }
 
-fn gene(name: &str) -> GeneExpr {
-    GeneExpr::column(name)
+fn feature(name: &str) -> FeatureExpr {
+    FeatureExpr::column(name)
 }
 
 fn bin<A: ExprAxis>(
@@ -282,55 +282,55 @@ fn cell_predicates() -> Vec<CellExpr> {
     predicates
 }
 
-fn gene_predicates() -> Vec<GeneExpr> {
+fn feature_predicates() -> Vec<FeatureExpr> {
     vec![
-        gene("highly_variable"),
-        bin(gene("mean"), BinaryOp::GtEq, Literal::Float(0.0125)),
+        feature("highly_variable"),
+        bin(feature("mean"), BinaryOp::GtEq, Literal::Float(0.0125)),
         bin(
-            gene("symbol"),
+            feature("symbol"),
             BinaryOp::Eq,
             Literal::String("CD3E".to_owned()),
         ),
-        gene("feature_id")
+        feature("feature_id")
             .str(StrFunction::StartsWith("MT-".to_owned()))
             .unwrap()
             .not()
             .unwrap(),
         bin(
-            GeneExpr::profile(None, "AAAC-1"),
+            FeatureExpr::profile(None, "AAAC-1"),
             BinaryOp::Gt,
             Literal::Int(0),
         ),
         bin(
-            GeneExpr::profile(Some("counts".to_owned()), "細胞"),
+            FeatureExpr::profile(Some("counts".to_owned()), "細胞"),
             BinaryOp::Gt,
             Literal::Int(0),
         ),
         bin(
-            GeneExpr::embedding("PCs", 1),
+            FeatureExpr::embedding("PCs", 1),
             BinaryOp::Gt,
             Literal::Float(0.0),
         ),
-        gene("mean").null_test(NullTest::IsNull).unwrap(),
-        // Task 6.13: per-gene QC metrics and `log1p`.
+        feature("mean").null_test(NullTest::IsNull).unwrap(),
+        // Task 6.13: per-feature QC metrics and `log1p`.
         bin(
-            GeneExpr::qc(None, GeneQcMetric::CellsDetected),
+            FeatureExpr::qc(None, FeatureQcMetric::CellsDetected),
             BinaryOp::GtEq,
             Literal::Int(3),
         ),
         bin(
-            GeneExpr::qc(Some("counts".to_owned()), GeneQcMetric::TotalCounts)
+            FeatureExpr::qc(Some("counts".to_owned()), FeatureQcMetric::TotalCounts)
                 .log1p()
                 .unwrap(),
             BinaryOp::Gt,
             bin(
-                GeneExpr::qc(Some("counts".to_owned()), GeneQcMetric::MeanCounts),
+                FeatureExpr::qc(Some("counts".to_owned()), FeatureQcMetric::MeanCounts),
                 BinaryOp::Add,
-                GeneExpr::qc(Some("counts".to_owned()), GeneQcMetric::PercentDropout),
+                FeatureExpr::qc(Some("counts".to_owned()), FeatureQcMetric::PercentDropout),
             ),
         ),
         bin(
-            gene("mean").log1p().unwrap(),
+            feature("mean").log1p().unwrap(),
             BinaryOp::Lt,
             Literal::Float(1.0),
         ),
@@ -345,11 +345,11 @@ fn corpus() -> Vec<Arc<Plan>> {
     for predicate in cell_predicates() {
         plans.push(base.filter_cells(&predicate).unwrap());
     }
-    for predicate in gene_predicates() {
-        plans.push(base.filter_genes(&predicate).unwrap());
+    for predicate in feature_predicates() {
+        plans.push(base.filter_features(&predicate).unwrap());
     }
-    // Stale columns recomputed, removed genes, both axes changed.
-    let filtered = base.filter_genes(&gene("highly_variable")).unwrap();
+    // Stale columns recomputed, removed features, both axes changed.
+    let filtered = base.filter_features(&feature("highly_variable")).unwrap();
     plans.push(
         filtered
             .filter_cells(&bin(
@@ -360,7 +360,7 @@ fn corpus() -> Vec<Arc<Plan>> {
             .unwrap(),
     );
     let selected = base
-        .select_genes(["G3".to_owned(), "G1".to_owned()])
+        .select_features(["G3".to_owned(), "G1".to_owned()])
         .unwrap();
     plans.push(Arc::clone(&selected));
     plans.push(
@@ -379,7 +379,10 @@ fn corpus() -> Vec<Arc<Plan>> {
     plans.push(
         base.take_cells(["c1".to_owned()])
             .unwrap()
-            .with_genes([("n_cells".to_owned(), gene("n_cells").recompute().unwrap())])
+            .with_features([(
+                "n_cells".to_owned(),
+                feature("n_cells").recompute().unwrap(),
+            )])
             .unwrap(),
     );
     // Layers.
@@ -425,7 +428,7 @@ fn corpus() -> Vec<Arc<Plan>> {
     plans.push(base.pca(None, "X_new", 2, u64::MAX, None).unwrap());
     plans.push(base.pca(Some("counts"), "X_pca", 3, 0, None).unwrap());
     plans.push(base.pca(None, "X_new", None, 0, None).unwrap());
-    for predicate in gene_predicates() {
+    for predicate in feature_predicates() {
         if predicate.is_metadata_only() {
             plans.push(base.pca(None, "X_new", 2, 1, Some(&predicate)).unwrap());
         }
@@ -454,12 +457,12 @@ fn corpus() -> Vec<Arc<Plan>> {
         .unwrap(),
     );
     plans.push(
-        base.with_genes([
+        base.with_features([
             (
                 "dispersion".to_owned(),
-                bin(gene("mean"), BinaryOp::Mul, Literal::Int(2)),
+                bin(feature("mean"), BinaryOp::Mul, Literal::Int(2)),
             ),
-            ("in_cell".to_owned(), GeneExpr::profile(None, "AAAC-1")),
+            ("in_cell".to_owned(), FeatureExpr::profile(None, "AAAC-1")),
         ])
         .unwrap(),
     );
@@ -568,8 +571,8 @@ fn corpus() -> Vec<Arc<Plan>> {
     let pipeline = scan()
         .filter_cells(&bin(cell("score"), BinaryOp::GtEq, Literal::Int(1)))
         .unwrap()
-        .filter_genes(&bin(
-            gene("n_cells").recompute().unwrap(),
+        .filter_features(&bin(
+            feature("n_cells").recompute().unwrap(),
             BinaryOp::GtEq,
             Literal::Int(1),
         ))
@@ -582,7 +585,7 @@ fn corpus() -> Vec<Arc<Plan>> {
         .unwrap()
         .highly_variable_genes(None, HvgFlavor::Seurat, None, None)
         .unwrap()
-        .filter_genes(&gene("highly_variable"))
+        .filter_features(&feature("highly_variable"))
         .unwrap()
         .scale(None, "scaled", true, Some(10.0))
         .unwrap()
@@ -599,7 +602,7 @@ fn corpus() -> Vec<Arc<Plan>> {
     plans.push(pipeline);
     let mut long = scan();
     for _ in 0..2_000 {
-        long = long.filter_genes(&gene("highly_variable")).unwrap();
+        long = long.filter_features(&feature("highly_variable")).unwrap();
     }
     plans.push(long);
     plans
@@ -621,9 +624,9 @@ fn assert_round_trip(plan: &Arc<Plan>) -> String {
         assert_eq!(left.id(), right.id());
         assert_eq!(left.name(), right.name());
         assert_eq!(left.output_schema(), right.output_schema());
-        assert_eq!(left.genes(), right.genes());
+        assert_eq!(left.features(), right.features());
         assert_eq!(left.default_layer(), right.default_layer());
-        assert_eq!(left.removed_genes(), right.removed_genes());
+        assert_eq!(left.removed_features(), right.removed_features());
     }
     assert_eq!(back.nodes().count(), plan.nodes().count());
     json
@@ -686,9 +689,9 @@ fn the_text_has_a_version_stable_ids_and_the_methods() {
             {"op": "binary", "operator": ">", "left": 0, "right": 1}
         ])
     );
-    // The scan carries its snapshot: schema, gene IDs and symbols.
+    // The scan carries its snapshot: schema, feature IDs and symbols.
     let step = &nodes[0]["step"];
-    assert_eq!(step["gene_ids"], serde_json::json!(["G1", "G2", "G3"]));
+    assert_eq!(step["feature_ids"], serde_json::json!(["G1", "G2", "G3"]));
     assert_eq!(step["symbols"], serde_json::json!(["TBCE", "TBCE", "CD3E"]));
     assert_eq!(step["schema"]["n_features"], 3);
 }
@@ -707,8 +710,8 @@ fn every_method_name_of_the_corpus_is_the_nodes_method() {
 
 #[test]
 fn reading_needs_no_store_and_names_stay_resolved() {
-    // The predicate names a gene by symbol and the default layer; the text holds the
-    // gene ID and the layer in full, and so does the plan read back.
+    // The predicate names a feature by symbol and the default layer; the text holds the
+    // feature ID and the layer in full, and so does the plan read back.
     let plan = layered()
         .filter_cells(&bin(
             CellExpr::expression_by_symbol(None, "CD3E"),
@@ -829,13 +832,13 @@ fn broken_text_is_ky_e217_with_where_and_what() {
         ),
         (
             edited(&plan, |json| {
-                json["nodes"][0]["step"]["gene_ids"] = serde_json::json!(["G1", "G2"]);
+                json["nodes"][0]["step"]["feature_ids"] = serde_json::json!(["G1", "G2"]);
             }),
-            "2 gene IDs",
+            "2 feature IDs",
         ),
         (
             edited(&plan, |json| {
-                json["nodes"][0]["step"]["gene_ids"] = serde_json::json!(["G1", "G1", "G2"]);
+                json["nodes"][0]["step"]["feature_ids"] = serde_json::json!(["G1", "G1", "G2"]);
             }),
             "not unique",
         ),
@@ -843,7 +846,7 @@ fn broken_text_is_ky_e217_with_where_and_what() {
             edited(&plan, |json| {
                 json["nodes"][0]["step"]["symbols"] = serde_json::json!(["A"]);
             }),
-            "1 symbols for 3 genes",
+            "1 symbols for 3 features",
         ),
         (
             edited(&plan, |json| {
@@ -862,7 +865,7 @@ fn broken_text_is_ky_e217_with_where_and_what() {
                 json["nodes"][2]["step"]["predicate"][0] =
                     serde_json::json!({"op": "cell_profile", "layer": null, "cell_id": "c"});
             }),
-            "'cell_profile' makes a gene expression",
+            "'cell_profile' makes a feature expression",
         ),
         (
             edited(&plan, |json| {
@@ -1115,8 +1118,8 @@ fn literal() -> impl Strategy<Value = Literal> {
 enum Step {
     DefaultLayer(&'static str),
     FilterCells(CellExpr),
-    FilterGenes(&'static str),
-    SelectGenes(Vec<String>),
+    FilterFeatures(&'static str),
+    SelectFeatures(Vec<String>),
     TakeCells(Vec<String>),
     NormalizeTotal(Option<f64>, String),
     Log1p(String),
@@ -1160,8 +1163,8 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         3 => prop::sample::select(vec!["counts", "log1p", "a", "missing"]).prop_map(Step::DefaultLayer),
         3 => cell_expr().prop_map(Step::FilterCells),
-        2 => prop::sample::select(vec!["highly_variable", "mean", "n_cells"]).prop_map(Step::FilterGenes),
-        1 => ids(vec!["G1", "G2", "G3"]).prop_map(Step::SelectGenes),
+        2 => prop::sample::select(vec!["highly_variable", "mean", "n_cells"]).prop_map(Step::FilterFeatures),
+        1 => ids(vec!["G1", "G2", "G3"]).prop_map(Step::SelectFeatures),
         1 => ids(vec!["c1", "c2", "c3", "c4", "c5"]).prop_map(Step::TakeCells),
         2 => (proptest::option::of(positive()), name()).prop_map(|(sum, into)| Step::NormalizeTotal(sum, into)),
         2 => name().prop_map(Step::Log1p),
@@ -1192,8 +1195,8 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Result<Arc<Plan>, CytoplexError> {
     match step {
         Step::DefaultLayer(layer) => plan.with_default_layer(layer),
         Step::FilterCells(predicate) => plan.filter_cells(&predicate),
-        Step::FilterGenes(column) => plan.filter_genes(&gene(column)),
-        Step::SelectGenes(ids) => plan.select_genes(ids),
+        Step::FilterFeatures(column) => plan.filter_features(&feature(column)),
+        Step::SelectFeatures(ids) => plan.select_features(ids),
         Step::TakeCells(ids) => plan.take_cells(ids),
         Step::NormalizeTotal(sum, into) => plan.normalize_total(sum, None, &into),
         Step::Log1p(into) => plan.log1p(None, &into),
@@ -1253,11 +1256,11 @@ proptest! {
 }
 
 #[test]
-fn pca_genes_replay_as_resolved() {
-    // Issue #73: `genes="auto"` is resolved when the step is built, so the text holds
-    // the genes as if typed, and replaying it never resolves again: every gene stays
-    // every gene though the store has `highly_variable`, and the column stays the set.
-    let auto = layered().pca_auto_genes();
+fn pca_features_replay_as_resolved() {
+    // Issue #73: `features="auto"` is resolved when the step is built, so the text holds
+    // the features as if typed, and replaying it never resolves again: every feature stays
+    // every feature though the store has `highly_variable`, and the column stays the set.
+    let auto = layered().pca_auto_features();
     assert!(auto.is_some());
     let subset = layered().pca(None, "X_new", 2, 0, auto.as_ref()).unwrap();
     let json = assert_round_trip(&subset);
@@ -1270,6 +1273,6 @@ fn pca_genes_replay_as_resolved() {
     };
     assert!(matches!(
         node.params().op(),
-        cytoplex_plan::CrossCellOp::Pca { genes: None, .. }
+        cytoplex_plan::CrossCellOp::Pca { features: None, .. }
     ));
 }

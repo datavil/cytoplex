@@ -31,7 +31,7 @@ from polars.testing import assert_frame_equal
 
 @pytest.fixture
 def store(tmp_path: Path) -> Path:
-    """A 2-cell, 3-gene store with a ``counts`` layer."""
+    """A 2-cell, 3-feature store with a ``counts`` layer."""
     source = tmp_path / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(
@@ -268,7 +268,7 @@ def test_provenance_records_each_steps_device(store: Path, tmp_path: Path) -> No
 
 
 def _alternating(store: Path, device: str) -> _cytoplex.Atlas:
-    """GPU maps, a filter on a gene's values (no GPU kernel), a GPU map on its output."""
+    """GPU maps, a filter on a feature's values (no GPU kernel), a GPU map on its output."""
     return (
         cytoplex.scan(store)
         .normalize_total(1e4, layer="counts", into="norm")
@@ -354,9 +354,9 @@ def _qc(store: Path, device: str) -> _cytoplex.Atlas:
         cytoplex.scan(store)
         .with_cells(
             total=cytoplex.qc.total_counts(layer="counts"),
-            detected=cytoplex.qc.genes_detected(layer="counts"),
+            detected=cytoplex.qc.features_detected(layer="counts"),
             percent=cytoplex.qc.percent_counts_in(
-                cytoplex.gene_column("symbol") == "CD4", layer="counts"
+                cytoplex.feature_column("symbol") == "CD4", layer="counts"
             ),
         )
         .filter(cytoplex.qc.total_counts(layer="counts") > 0)

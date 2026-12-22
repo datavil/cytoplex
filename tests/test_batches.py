@@ -25,14 +25,14 @@ pandas = pytest.importorskip("pandas")
 scipy_sparse = pytest.importorskip("scipy.sparse")
 
 N_CELLS = 9_000
-N_GENES = 30
+N_FEATURES = 30
 BLOCK = 4_096
 
 
 def _write(target: Path, seed: int, *, overwrite: bool = False) -> Path:
     """A store of random counts: one seed, one set of values, always the same entries."""
     matrix = scipy_sparse.random(
-        N_CELLS, N_GENES, density=0.2, format="csr", random_state=0
+        N_CELLS, N_FEATURES, density=0.2, format="csr", random_state=0
     )
     generator = np.random.default_rng(seed)
     matrix.data = generator.integers(1, 100, size=matrix.nnz).astype(np.float32)
@@ -42,7 +42,7 @@ def _write(target: Path, seed: int, *, overwrite: bool = False) -> Path:
             {"group": pandas.Categorical([f"g{i % 7}" for i in range(N_CELLS)])},
             index=[f"c{cell}" for cell in range(N_CELLS)],
         ),
-        var=pandas.DataFrame(index=[f"G{gene}" for gene in range(N_GENES)]),
+        var=pandas.DataFrame(index=[f"G{feature}" for feature in range(N_FEATURES)]),
     )
     source = target.with_suffix(".source.h5ad")
     adata.write_h5ad(source)
@@ -153,7 +153,7 @@ def test_h5ad_file(shared: Path) -> None:
 
 def test_no_cells_give_no_batch(shared: Path, temporary: Path) -> None:
     atlas = _steps(shared).filter(total_counts(layer="counts") < 0)
-    assert atlas.layer("log1p").to_scipy().shape == (0, N_GENES)
+    assert atlas.layer("log1p").to_scipy().shape == (0, N_FEATURES)
     batches = atlas.layer("log1p").to_batches(n_cells=10)
     assert list(temporary.iterdir()) == []
     assert list(batches) == []
@@ -289,7 +289,7 @@ def test_ctrl_c_deletes_the_temporary_store(shared: Path, temporary: Path) -> No
 def test_a_store_replaced_between_batches_is_refused(
     tmp_path: Path, n_cells: int
 ) -> None:
-    """Even by one of the same cells, genes and number of entries."""
+    """Even by one of the same cells, features and number of entries."""
     store = _write(tmp_path / "atlas.cpx", seed=1)
     matrix = cytoplex.scan(store).layer("counts")
     expected = matrix.to_scipy()

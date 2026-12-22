@@ -12,8 +12,8 @@ Every error is a `cytoplex.CytoplexError` and an instance of a builtin exception
 below are attributes of the error.
 
 ```text
-CP-E101: the genes table has 2 IDs that occur more than once, first: 'A', 'B'
-hint: IDs on the genes axis must be unique (exact byte comparison); ...
+CP-E101: the features table has 2 IDs that occur more than once, first: 'A', 'B'
+hint: IDs on the features axis must be unique (exact byte comparison); ...
 docs: https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e101
 ```
 
@@ -30,9 +30,9 @@ Ranges:
 
 | Class | Builtin base | Raised when | Codes |
 | --- | --- | --- | --- |
-| `DuplicateIdError` | `ValueError` | Cell or gene IDs that must be unique are not. | [CP-E101](#cp-e101), [CP-E130](#cp-e130) |
+| `DuplicateIdError` | `ValueError` | Cell or feature IDs that must be unique are not. | [CP-E101](#cp-e101), [CP-E130](#cp-e130) |
 | `ResolutionError` | `ValueError` | A name or symbol does not resolve to exactly one feature. | [CP-E201](#cp-e201), [CP-E204](#cp-e204), [CP-E208](#cp-e208), [CP-E210](#cp-e210), [CP-E211](#cp-e211), [CP-E214](#cp-e214) |
-| `AxisError` | `TypeError` | An expression mixes the cells and genes axes (R5). | [CP-E202](#cp-e202) |
+| `AxisError` | `TypeError` | An expression mixes the cells and features axes (R5). | [CP-E202](#cp-e202) |
 | `RemovedFeatureError` | `ValueError` | A feature removed earlier in the plan is read again (R9). | [CP-E203](#cp-e203) |
 | `StaleColumnError` | `ValueError` | A derived column is read after its inputs changed upstream. | [CP-E301](#cp-e301) |
 | `LineageError` | `ValueError` | A column is asked to be recomputed but records no lineage to recompute it from. | [CP-E302](#cp-e302), [CP-E303](#cp-e303), [CP-E304](#cp-e304) |
@@ -58,7 +58,7 @@ IDs written to a store are not unique.
 - Message: `the {axis} table has {n_duplicated} IDs that occur more than once, first: {ids}`
 - Hint: `IDs on the {axis} axis must be unique (exact byte comparison); drop or rename the duplicates before writing, or import with on_duplicate_ids='suffix' to make them unique`
 - Fields:
-    - `axis` (str): The axis, `cells` or `genes`. Example: `genes`.
+    - `axis` (str): The axis, `cells` or `features`. Example: `features`.
     - `n_duplicated` (int): How many distinct IDs occur more than once. Example: `12`.
     - `ids` (list[str]): The first duplicated IDs, in the order they repeat (at most 5). Example: `'ENSG01', 'ENSG02'`.
 
@@ -117,10 +117,10 @@ A sparse matrix given to a store writer is not valid CSR of the stated shape.
 
 - Class: `StoreInputError`
 - Message: `invalid sparse matrix for layer '{layer}': {problem}`
-- Hint: `pass CSR with indptr of length n_cells + 1 starting at 0 and non-decreasing, and sorted, unique gene indices below n_features in each row (format.md section 4.3)`
+- Hint: `pass CSR with indptr of length n_cells + 1 starting at 0 and non-decreasing, and sorted, unique feature indices below n_features in each row (format.md section 4.3)`
 - Fields:
     - `layer` (str): The layer being written. Example: `counts`.
-    - `problem` (str): What is wrong and where. Example: `row 4: gene index 7 follows 9; indices must be strictly increasing`.
+    - `problem` (str): What is wrong and where. Example: `row 4: feature index 7 follows 9; indices must be strictly increasing`.
 
 ## CP-E107
 
@@ -172,33 +172,33 @@ The file system or the Zarr layer failed while reading or writing a store.
 
 ## CP-E111
 
-The ID column of a cell or gene table holds null or empty IDs.
+The ID column of a cell or feature table holds null or empty IDs.
 
 - Class: `StoreInputError`
 - Message: `the {axis} table has {n_invalid} {problem} IDs, first at rows {rows}`
 - Hint: `every {axis} ID must be a non-null, non-empty string; fill or drop those rows before writing`
 - Fields:
-    - `axis` (str): The axis, `cells` or `genes`. Example: `cells`.
+    - `axis` (str): The axis, `cells` or `features`. Example: `cells`.
     - `n_invalid` (int): How many IDs are invalid. Example: `2`.
     - `problem` (str): What is wrong with them: `null` or `empty`. Example: `null`.
     - `rows` (list[str]): The first rows (0-based) with such an ID (at most 5). Example: `'3', '17'`.
 
 ## CP-E112
 
-A column of a cell or gene table breaks format.md section 5 (name, dtype or position).
+A column of a cell or feature table breaks format.md section 5 (name, dtype or position).
 
 - Class: `StoreInputError`
 - Message: `column '{column}' of the {axis} table {problem}`
 - Hint: `{accepted} (format.md section 5)`
 - Fields:
-    - `axis` (str): The axis, `cells` or `genes`. Example: `cells`.
+    - `axis` (str): The axis, `cells` or `features`. Example: `cells`.
     - `column` (str): The column name. Example: `sample`.
     - `problem` (str): What is wrong. Example: `has dtype Categorical, which v0 stores do not allow`.
     - `accepted` (str): What would be accepted. Example: `cast it to String or to an Enum with fixed categories`.
 
 ## CP-E113
 
-A stored cell or gene table breaks format.md section 5.
+A stored cell or feature table breaks format.md section 5.
 
 - Class: `CorruptStoreError`
 - Message: `table '{path}' is corrupt: {problem}`
@@ -209,14 +209,14 @@ A stored cell or gene table breaks format.md section 5.
 
 ## CP-E114
 
-A cell or gene selection given to the tile reader is out of range, unsorted or repeats a position.
+A cell or feature selection given to the tile reader is out of range, unsorted or repeats a position.
 
 - Class: `StoreInputError`
 - Message: `invalid {axis} selection: {problem}`
 - Hint: `select {axis} by sorted, unique table positions below {n_axis}; the plan canonicalises other orders and repeats (format.md section 4.8)`
 - Fields:
-    - `axis` (str): The axis, `cells` or `genes`. Example: `genes`.
-    - `problem` (str): What is wrong and where in the selection. Example: `position 2 is gene 7, which does not follow gene 9`.
+    - `axis` (str): The axis, `cells` or `features`. Example: `features`.
+    - `problem` (str): What is wrong and where in the selection. Example: `position 2 is feature 7, which does not follow feature 9`.
     - `n_axis` (int): The axis length of the store. Example: `2000`.
 
 ## CP-E115
@@ -248,10 +248,10 @@ A CellBlock is not valid CSR, or does not fit the store or layer it is written t
 
 - Class: `StoreInputError`
 - Message: `invalid CellBlock ({context}): {problem}`
-- Hint: `build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique gene positions below n_features in each row; a store writer also needs one block per layer, in layer order, over all genes of the store, with the layer's dtype and the same rows in every layer`
+- Hint: `build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique feature positions below n_features in each row; a store writer also needs one block per layer, in layer order, over all features of the store, with the layer's dtype and the same rows in every layer`
 - Fields:
     - `context` (str): Where the block was given: the constructor, or the writer layer. Example: `StoreWriter.push, layer 'counts'`.
-    - `problem` (str): What is wrong and where (row, position). Example: `the block has 2000 genes but the store has 32738`.
+    - `problem` (str): What is wrong and where (row, position). Example: `the block has 2000 features but the store has 32738`.
 
 ## CP-E118
 
@@ -266,13 +266,13 @@ A store writer's target path already exists (format.md section 10.1).
 
 ## CP-E119
 
-A cell or gene table given to a store writer does not have one row per matrix row or column (format.md section 5.1).
+A cell or feature table given to a store writer does not have one row per matrix row or column (format.md section 5.1).
 
 - Class: `StoreInputError`
 - Message: `the {axis} table has {n_rows} rows, but the matrix has {n_axis} {axis}`
 - Hint: `pass one {axis} table row per matrix {axis} entry, in matrix order`
 - Fields:
-    - `axis` (str): The axis, `cells` or `genes`. Example: `cells`.
+    - `axis` (str): The axis, `cells` or `features`. Example: `cells`.
     - `n_rows` (int): Rows in the table. Example: `2699`.
     - `n_axis` (int): Length of the matrix axis. Example: `2700`.
 
@@ -297,7 +297,7 @@ An input file given to convert holds a value or a structure that breaks its own 
 - Hint: `{advice}, then convert again`
 - Fields:
     - `path` (str): The input path, or the member inside it. Example: `pbmc.h5ad:/X`.
-    - `location` (str): Where in the input: row, column, line or entry. Example: `cell 4, gene 17`.
+    - `location` (str): Where in the input: row, column, line or entry. Example: `cell 4, feature 17`.
     - `problem` (str): What is wrong. Example: `integer value -3 is negative`.
     - `advice` (str): How to fix it. Example: `integer matrices become uint32 layers; cast X to float32 in anndata before converting to keep negative values`.
 
@@ -428,41 +428,41 @@ A feature name matches more than one feature.
 - Hint: `pass one full name instead, one of {candidates}; where two share a full name, use cell_column(...), gene_expression(..., layer=...) or cell_embedding(...)`
 - Fields:
     - `name` (str): The name as written to feature(...). Example: `CD3E`.
-    - `candidates` (list[str]): The full names it matches (docs/feature_names.md), each followed by its kind when two are written alike. Example: `'meta:CD3E', 'log1p:CD3E'`.
+    - `candidates` (list[str]): The full names it matches (docs/col_names.md), each followed by its kind when two are written alike. Example: `'meta:CD3E', 'log1p:CD3E'`.
 
 ## CP-E202
 
-A cell expression and a gene expression are combined.
+A cell expression and a feature expression are combined.
 
 - Class: `AxisError`
-- Message: `'{operation}' mixes a cell expression ({cell_expression}) with a gene expression ({gene_expression})`
-- Hint: `combine expressions of one axis only: cell_column(...) with cell_column(...), gene_column(...) with gene_column(...)`
+- Message: `'{operation}' mixes a cell expression ({cell_expression}) with a feature expression ({feature_expression})`
+- Hint: `combine expressions of one axis only: cell_column(...) with cell_column(...), feature_column(...) with feature_column(...)`
 - Fields:
     - `operation` (str): The operator or method that combined them. Example: `&`.
     - `cell_expression` (str): The cell expression. Example: `cell_column('n_features') > 200`.
-    - `gene_expression` (str): The gene expression. Example: `gene_column('highly_variable')`.
+    - `feature_expression` (str): The feature expression. Example: `feature_column('highly_variable')`.
 
 ## CP-E203
 
-A gene removed by a filter is read later in the plan.
+A feature removed by a filter is read later in the plan.
 
 - Class: `RemovedFeatureError`
-- Message: `gene '{gene}' was removed by '{removed_by}' earlier in the plan`
-- Hint: `read '{gene}' before '{removed_by}', or change the filter to keep it`
+- Message: `feature '{feature}' was removed by '{removed_by}' earlier in the plan`
+- Hint: `read '{feature}' before '{removed_by}', or change the filter to keep it`
 - Fields:
-    - `gene` (str): The gene that was read. Example: `MALAT1`.
-    - `removed_by` (str): The plan node that removed it. Example: `filter_genes`.
+    - `feature` (str): The feature that was read. Example: `MALAT1`.
+    - `removed_by` (str): The plan node that removed it. Example: `filter_features`.
 
 ## CP-E204
 
-A gene symbol matches more than one gene ID.
+A gene symbol matches more than one feature ID.
 
 - Class: `ResolutionError`
-- Message: `symbol '{symbol}' matches more than one gene: {gene_ids}`
-- Hint: `select the gene by ID with by='id', one of {gene_ids}`
+- Message: `symbol '{symbol}' matches more than one feature: {feature_ids}`
+- Hint: `select the feature by ID with by='id', one of {feature_ids}`
 - Fields:
     - `symbol` (str): The symbol as written. Example: `TBCE`.
-    - `gene_ids` (list[str]): The gene IDs that carry this symbol. Example: `'ENSG00000284770', 'ENSG00000285053'`.
+    - `feature_ids` (list[str]): The feature IDs that carry this symbol. Example: `'ENSG00000284770', 'ENSG00000285053'`.
 
 ## CP-E205
 
@@ -525,21 +525,21 @@ An embedding component is not a non-negative int.
 
 ## CP-E210
 
-A name does not match any column, gene, cell, embedding component or feature of the plan.
+A name does not match any column, feature, cell, embedding component or feature of the plan.
 
 - Class: `ResolutionError`
 - Message: `unknown {kind} '{name}' in {expression}: {problem}{suggestions}`
-- Hint: `names are matched exactly, case included; check '{name}' against the store's schema, and read a gene by its symbol with gene_expression(symbol, by='symbol')`
+- Hint: `names are matched exactly, case included; check '{name}' against the store's schema, and read a feature by its symbol with gene_expression(symbol, by='symbol')`
 - Fields:
-    - `kind` (str): What the name should name: `cell column`, `gene column`, `gene`, `gene symbol`, `cell`, `cell embedding`, `gene embedding`, `embedding component` or `feature`. Example: `feature`.
+    - `kind` (str): What the name should name: `cell column`, `feature column`, `feature`, `gene symbol`, `cell`, `cell embedding`, `feature embedding`, `embedding component` or `feature`. Example: `feature`.
     - `name` (str): The name as written. Example: `CD3`.
     - `expression` (str): The expression it was written in, as code. Example: `feature('CD3')`.
-    - `problem` (str): Why nothing matches. Example: `it is not a column of the cell table, a gene ID or a gene symbol`.
-    - `suggestions` (suggestions): Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a gene ID or a feature name reads `CD3E (gene symbol)`. Empty when none is close. Example: `'CD3E (gene symbol)', 'CD3D (gene symbol)', 'CD3G (gene symbol)'`.
+    - `problem` (str): Why nothing matches. Example: `it is not a column of the cell table, a feature ID or a gene symbol`.
+    - `suggestions` (suggestions): Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a feature ID or a feature name reads `CD3E (gene symbol)`. Empty when none is close. Example: `'CD3E (gene symbol)', 'CD3D (gene symbol)', 'CD3G (gene symbol)'`.
 
 ## CP-E211
 
-A gene or cell is read from the default layer, but the plan has none.
+A feature or cell is read from the default layer, but the plan has none.
 
 - Class: `ResolutionError`
 - Message: `{expression} reads the default layer, but the plan has none`
@@ -663,7 +663,7 @@ Atlas.shape is read after a filter, when only an upper bound of a size is known.
 - Message: `shape reads no data, but this plan filters its {axis}, so only an upper bound of {bound} {axis} is known before it runs`
 - Hint: `count them with {counter}(), which runs the plan, or read shape before the filter`
 - Fields:
-    - `axis` (str): The axis whose size is not known: cells or genes. Example: `cells`.
+    - `axis` (str): The axis whose size is not known: cells or features. Example: `cells`.
     - `bound` (int): The upper bound the plan knows. Example: `2700`.
     - `counter` (str): The method that counts them. Example: `count_cells`.
 
@@ -676,7 +676,7 @@ A derived column is read after an upstream step changed its inputs.
 - Hint: `call .recompute() on '{column}' after '{changed_by}', or read it before that step`
 - Fields:
     - `column` (str): The derived column. Example: `n_features`.
-    - `changed_by` (str): The plan node that changed its inputs. Example: `filter_genes`.
+    - `changed_by` (str): The plan node that changed its inputs. Example: `filter_features`.
 
 ## CP-E302
 
@@ -687,7 +687,7 @@ A column without lineage is asked to be recomputed.
 - Hint: `only derived columns written by cytoplex record their lineage (schema.json); read '{column}' as stored, or compute it again from the matrix`
 - Fields:
     - `expression` (str): The expression, as code. Example: `cell_column('n_features').recompute()`.
-    - `kind` (str): `cell column` or `gene column`. Example: `cell column`.
+    - `kind` (str): `cell column` or `feature column`. Example: `cell column`.
     - `column` (str): The column. Example: `n_features`.
 
 ## CP-E303
@@ -699,7 +699,7 @@ A column with lineage is asked to be recomputed, but the store does not hold the
 - Hint: `only stores written by a cytoplex sink hold the plan that computed a column (provenance.json); read '{column}' as stored, or compute it again from the matrix`
 - Fields:
     - `expression` (str): The expression, as code. Example: `cell_column('n_features').recompute()`.
-    - `kind` (str): `cell column` or `gene column`. Example: `cell column`.
+    - `kind` (str): `cell column` or `feature column`. Example: `cell column`.
     - `column` (str): The column. Example: `n_features`.
     - `problem` (str): Why the recipe is missing. Example: `provenance.json records no plan (lineage names node 3)`.
 
@@ -720,7 +720,7 @@ A plan needs more memory than its limit, even with the smallest blocks.
 
 - Class: `MemoryLimitError`
 - Message: `the plan needs at least {required_bytes} bytes but memory_limit is {limit_bytes} bytes`
-- Hint: `raise memory_limit to at least {required_bytes} bytes, or select fewer cells or genes before this step`
+- Hint: `raise memory_limit to at least {required_bytes} bytes, or select fewer cells or features before this step`
 - Fields:
     - `required_bytes` (int): The smallest peak memory the plan can run in, in bytes. Example: `6000000000`.
     - `limit_bytes` (int): The memory limit given, in bytes. Example: `4000000000`.
@@ -731,7 +731,7 @@ A dense array is larger than the max_bytes its caller accepts (R8), or cannot be
 
 - Class: `MemoryLimitError`
 - Message: `'{method}' cannot allocate a dense {n_rows} x {n_columns} array of {required_bytes} bytes: {problem}`
-- Hint: `select fewer cells or genes first, take a sparse copy with to_scipy(), or raise max_bytes if the memory is there`
+- Hint: `select fewer cells or features first, take a sparse copy with to_scipy(), or raise max_bytes if the memory is there`
 - Fields:
     - `method` (str): The terminal called, as Class.method. Example: `Matrix.to_dense`.
     - `n_rows` (int): Rows of the dense array. Example: `2700`.

@@ -1,7 +1,7 @@
 """Whole workflows against scanpy, in several valid orders, checked at every step.
 
 Each workflow chains the steps of :class:`parity.side_by_side.SideBySide`, so the
-cells, genes, matrix and columns are compared after each of them, up to the clusters
+cells, features, matrix and columns are compared after each of them, up to the clusters
 and the ranked genes. They run on synthetic counts with strong batch effects, values
 that are not integers, and nearly dense counts (:mod:`parity.matrices`). The README's
 workflow on pbmc3k is ``test_readme.py``; scanpy's clustering tutorial is
@@ -49,7 +49,7 @@ def _scaled(both: SideBySide) -> None:
     both.rank_genes_groups("group", "t-test")
 
 
-def _normalized_before_the_gene_filter(both: SideBySide) -> None:
+def _normalized_before_the_feature_filter(both: SideBySide) -> None:
     both.filter_cells(min_genes=1)
     both.normalize_total(1e4)
     both.filter_genes(min_cells=5)
@@ -108,7 +108,7 @@ def _sums_of_sums(both: SideBySide) -> None:
 WORKFLOWS = [
     _log_normalized,
     _scaled,
-    _normalized_before_the_gene_filter,
+    _normalized_before_the_feature_filter,
     _normalized_again_after_the_selection,
     _one_batch_after_the_log,
     _pseudobulk,
@@ -153,7 +153,7 @@ def test_a_store_written_and_scanned_between_the_steps(tmp_path: Path) -> None:
     both.filter_genes(min_cells=3)
     write_and_scan("log.cpx")
     both.highly_variable_genes("seurat", both.adata.n_vars // 2)
-    write_and_scan("genes.cpx")
+    write_and_scan("features.cpx")
     both.keep_highly_variable()
     both.pca(N_COMPONENTS)
     write_and_scan("pca.cpx")

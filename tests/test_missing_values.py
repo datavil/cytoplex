@@ -12,7 +12,7 @@ Done when: tests cover all three cases.
   and expressions test for nulls with ``is_null()`` / ``is_not_null()``; ``x == None``
   is ``CP-E212``, naming the null test to write. How nulls flow through operations is tested in
   ``crates/cytoplex-core/tests/it/missing_values.rs``.
-- A gene removed by a filter raises ``CP-E203``: no plan node removes genes before
+- A feature removed by a filter raises ``CP-E203``: no plan node removes features before
   task 4.1, so the resolver check is tested in Rust (``missing_values.rs`` in
   cytoplex-core); here, the error class and its message.
 """
@@ -31,7 +31,7 @@ import cytoplex
 import numpy as np
 import polars as pl
 import pytest
-from cytoplex import _cytoplex, cell_column, dtypes, gene_column, gene_expression
+from cytoplex import _cytoplex, cell_column, dtypes, feature_column, gene_expression
 from cytoplex.dtypes import Unknown
 
 
@@ -90,10 +90,10 @@ def test_absent_matrix_entries_are_not_stored_as_null_or_nan(tmp_path: Path) -> 
     assert schema["nnz"] == 4
 
 
-@pytest.mark.parametrize("constructor", [cell_column, gene_column])
+@pytest.mark.parametrize("constructor", [cell_column, feature_column])
 def test_null_tests_are_boolean_expressions(
     constructor: Callable[
-        [str], _cytoplex.CellExpr[Unknown] | _cytoplex.GeneExpr[Unknown]
+        [str], _cytoplex.CellExpr[Unknown] | _cytoplex.FeatureExpr[Unknown]
     ],
 ) -> None:
     name = constructor.__name__
@@ -166,10 +166,10 @@ def test_other_operators_with_none_are_ky_e205() -> None:
     assert "got a NoneType: None" in str(raised.value)
 
 
-def test_removed_gene_error() -> None:
+def test_removed_feature_error() -> None:
     error = cytoplex.RemovedFeatureError(
-        "CP-E203", gene="CD3E", removed_by="select_genes"
+        "CP-E203", feature="CD3E", removed_by="select_features"
     )
     assert isinstance(error, ValueError)
     assert error.code == "CP-E203"
-    assert "gene 'CD3E' was removed by 'select_genes'" in str(error)
+    assert "feature 'CD3E' was removed by 'select_features'" in str(error)

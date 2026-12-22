@@ -1,7 +1,7 @@
 //! The root node of every plan: a store (or an `.h5ad` file read in its place, task
-//! 2.10), its schema and its gene IDs.
+//! 2.10), its schema and its feature IDs.
 //!
-//! Does: hold the store location, and the `AtlasSchema` and gene IDs read from it when
+//! Does: hold the store location, and the `AtlasSchema` and feature IDs read from it when
 //! the plan was built (R6: the plan resolves names against this one fixed snapshot,
 //! whatever happens to the store later). Its output schema is the store's, every size
 //! exact. Changes no axis; per-cell (it streams the store's blocks).
@@ -12,12 +12,12 @@
 //! that store remembers the root it stands for, so the plan JSON shows the plan as built.
 //! A replayed `collect()` (issue #26, `collect.rs`) is such a root too, named `COLLECT`,
 //! with the exact schema of the store it writes.
-//! Does not: open or read the store; the caller passes the schema and gene IDs in.
+//! Does not: open or read the store; the caller passes the schema and feature IDs in.
 
 use std::fmt;
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, Axis, GeneIds, H5adScan};
+use cytoplex_core::{AtlasSchema, Axis, FeatureIds, H5adScan};
 
 use crate::aggregate::Aggregate;
 use crate::node::{CellScope, LogicalNode};
@@ -29,7 +29,7 @@ use crate::plan_schema::PlanSchema;
 pub struct Scan {
     source: Arc<str>,
     schema: Arc<AtlasSchema>,
-    gene_ids: Arc<GeneIds>,
+    feature_ids: Arc<FeatureIds>,
     /// How an `.h5ad` file is read in a store's place (task 2.10); `None` for a store.
     h5ad: Option<H5adScan>,
     /// What writes the store, when a run has to write it first.
@@ -52,12 +52,12 @@ enum Origin {
 
 impl Scan {
     /// A scan of the store at `source` whose `schema.json` is `schema` and whose
-    /// `features.parquet` holds `gene_ids`.
-    pub fn new(source: impl Into<String>, schema: AtlasSchema, gene_ids: GeneIds) -> Self {
+    /// `features.parquet` holds `feature_ids`.
+    pub fn new(source: impl Into<String>, schema: AtlasSchema, feature_ids: FeatureIds) -> Self {
         Self {
             source: Arc::from(source.into()),
             schema: Arc::new(schema),
-            gene_ids: Arc::new(gene_ids),
+            feature_ids: Arc::new(feature_ids),
             h5ad: None,
             origin: None,
             stands_for: None,
@@ -73,30 +73,31 @@ impl Scan {
     }
 
     /// The root of an aggregated atlas (task 6.19): the store `origin` will write,
-    /// whose schema is `schema` (sizes as upper bounds) and whose genes are `gene_ids`.
+    /// whose schema is `schema` (sizes as upper bounds) and whose features are
+    /// `feature_ids`.
     pub(crate) fn of_aggregate(
         source: impl Into<String>,
         schema: AtlasSchema,
-        gene_ids: GeneIds,
+        feature_ids: FeatureIds,
         origin: Aggregate,
     ) -> Self {
         Self {
             origin: Some(Origin::Aggregate(Arc::new(origin))),
-            ..Self::new(source, schema, gene_ids)
+            ..Self::new(source, schema, feature_ids)
         }
     }
 
     /// The root of a replayed `collect()` of `input` (issue #26): the store it writes,
-    /// whose schema is `schema` and whose genes are `gene_ids`.
+    /// whose schema is `schema` and whose features are `feature_ids`.
     pub(crate) fn of_collect(
         source: impl Into<String>,
         schema: AtlasSchema,
-        gene_ids: GeneIds,
+        feature_ids: FeatureIds,
         input: Arc<Plan>,
     ) -> Self {
         Self {
             origin: Some(Origin::Collect(input)),
-            ..Self::new(source, schema, gene_ids)
+            ..Self::new(source, schema, feature_ids)
         }
     }
 
@@ -171,9 +172,9 @@ impl Scan {
         &self.schema
     }
 
-    /// The store's gene IDs, as read when the plan was built.
-    pub fn gene_ids(&self) -> &Arc<GeneIds> {
-        &self.gene_ids
+    /// The store's feature IDs, as read when the plan was built.
+    pub fn feature_ids(&self) -> &Arc<FeatureIds> {
+        &self.feature_ids
     }
 
     /// The scan's output schema: the store's, with every size exact (the schema of
@@ -222,7 +223,7 @@ impl LogicalNode for Scan {
         }
         write!(
             formatter,
-            "({} cells x {} genes)",
+            "({} cells x {} features)",
             self.schema.n_cells, self.schema.n_features
         )
     }

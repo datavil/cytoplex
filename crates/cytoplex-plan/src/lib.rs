@@ -7,10 +7,10 @@
 //! So far: [`Plan`] (task 3.2), a persistent chain of nodes shared through `Arc`, with
 //! the logical nodes of task 4.1, one file each: [`Scan`] (the root), [`WithDefaultLayer`],
 //! [`OnDevice`] (task 9.1),
-//! [`Filter`] (cells or genes), [`SelectGenes`], [`TakeCells`], [`MapElementwise`]
+//! [`Filter`] (cells or features), [`SelectFeatures`], [`TakeCells`], [`MapElementwise`]
 //! (`normalize_total`, `log1p`), [`CrossCell`] (`scale`, `highly_variable_genes`, `pca`),
 //! [`WithColumns`], [`Neighbors`], [`Cluster`], [`WithEmbedding`] (task 6.11), [`JoinTable`]
-//! (`join_cells`, `join_genes`, issue #21), [`Metacells`]
+//! (`join_cells`, `join_features`, issue #21), [`Metacells`]
 //! (task 6.16, opt-in), [`HarmonyIntegrate`] (task 6.21) and [`Sink`]. Each declares the axis it
 //! changes and whether it is per-cell or cross-cell ([`LogicalNode`]) and computes its
 //! output [`PlanSchema`] from its input's ([`Transform`]). `Plan::resolve` resolves an
@@ -76,7 +76,7 @@ mod plan_validate;
 mod result_memory;
 mod scan;
 mod scrublet;
-mod select_genes;
+mod select_features;
 mod sink;
 mod take_cells;
 mod umap;
@@ -95,7 +95,8 @@ pub use device_placement::{BlockMoves, DEVICE_NAMES, DeviceRequest, Placement, p
 pub use estimate::{
     ASSUMED_NNZ_CHUNK_SIZE, ASSUMED_NNZ_SHARD_SIZE, BLOCK_OVERHEAD_PERCENT, CostEstimate,
     H5AD_CHUNK_BYTES, HDF5_LIBRARY_BYTES, HELD_BLOCK_BYTES, PCA_OVERSAMPLES,
-    RESIDENT_OVERHEAD_PERCENT, RUN_OVERHEAD_BYTES, SCRUBLET_ASSUMED_GENES, WRITER_OVERHEAD_PERCENT,
+    RESIDENT_OVERHEAD_PERCENT, RUN_OVERHEAD_BYTES, SCRUBLET_ASSUMED_FEATURES,
+    WRITER_OVERHEAD_PERCENT,
 };
 pub use estimate_aggregate::AGGREGATE_BLOCKS_IN_FLIGHT;
 pub use estimate_tables::{ASSUMED_CATEGORY_BYTES, ASSUMED_STRING_BYTES};
@@ -124,7 +125,7 @@ pub use plan_validate::{PLAN_JSON_SCHEMA, PlanDiagnostic, validate_plan_json};
 pub use result_memory::Returned;
 pub use scan::Scan;
 pub use scrublet::Scrublet;
-pub use select_genes::SelectGenes;
+pub use select_features::SelectFeatures;
 pub use sink::Sink;
 pub use take_cells::TakeCells;
 pub use umap::{UMAP_MAX_COMPONENTS, Umap, UmapInit};

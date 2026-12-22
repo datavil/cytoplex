@@ -2,7 +2,7 @@
 store, on one thread and on every core, in both sinks.
 
 The Done-when: a reference pipeline on pbmc3k that reaches every kind of sink member
-(layers, cell and gene table columns, cell and gene embeddings, graphs:
+(layers, cell and feature table columns, cell and feature embeddings, graphs:
 ``normalize_total -> log1p -> highly_variable_genes -> pca -> neighbors -> leiden ->
 umap``) is written twice, at ``threads=1`` and at one thread per core, and the two
 writes' checksums are compared. The checksum covers the bytes format.md section 10.3
@@ -42,7 +42,7 @@ def pbmc3k(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _pipeline(store: Path) -> _cytoplex.Atlas:
-    """The reference pipeline: two layers, gene and cell columns, cell and gene
+    """The reference pipeline: two layers, feature and cell columns, cell and feature
     embeddings, two graphs, every seeded step seeded."""
     return (
         _cytoplex.scan(store)
@@ -56,7 +56,7 @@ def _pipeline(store: Path) -> _cytoplex.Atlas:
             into="X_pca",
             n_components=30,
             seed=0,
-            genes=cytoplex.gene_column("highly_variable"),
+            features=cytoplex.feature_column("highly_variable"),
         )
         .neighbors("X_pca", n_neighbors=15, search="approximate", seed=1)
         .leiden(into="leiden", seed=2)
@@ -74,7 +74,9 @@ def _bare_pipeline(store: Path) -> _cytoplex.Atlas:
         .normalize_total(1e4)
         .log1p()
         .highly_variable_genes(n_top_genes=1000)
-        .pca(n_components=30, seed=0, genes=cytoplex.gene_column("highly_variable"))
+        .pca(
+            n_components=30, seed=0, features=cytoplex.feature_column("highly_variable")
+        )
         .neighbors(n_neighbors=15, search="approximate", seed=1)
         .leiden(seed=2)
         .umap(n_epochs=100, seed=3)

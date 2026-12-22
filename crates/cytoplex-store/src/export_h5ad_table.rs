@@ -1,4 +1,4 @@
-//! Write a cell or gene table as an anndata dataframe group (`obs`, `var`; task 2.7).
+//! Write a cell or feature table as an anndata dataframe group (`obs`, `var`; task 2.7).
 //!
 //! Does: write the ID column as the index (`_index` names it: `cell_id`, `feature_id`) and
 //! every other column in table order as anndata 0.13's h5py writer does: numbers and

@@ -3,7 +3,7 @@
 //! Does: hold the cell IDs, each checked when built to be non-empty (`CP-E210`) and
 //! named once, and no more of them than the plan's bound on cells (`CP-E215`).
 //! Changes the cell axis: its output schema has exactly that many cells, every layer and cell graph `nnz` becomes a bound, and stored derived
-//! gene columns are stale downstream (`CP-E301`). Per-cell: each kept cell is copied
+//! feature columns are stale downstream (`CP-E301`). Per-cell: each kept cell is copied
 //! as it is.
 //! Does not: check that the cells exist. The plan holds no cell IDs (millions of rows,
 //! task 3.5), so an unknown or filtered-out ID is the executor's error (5.x).
@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::node::{CellScope, LogicalNode, Transform};
 use crate::plan::Plan;
 use crate::plan_schema::PlanSchema;
-use crate::select_genes::{check_unique, write_ids};
+use crate::select_features::{check_unique, write_ids};
 
 /// Keeps the cells named by ID, in the order given.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,7 +66,7 @@ impl Transform for TakeCells {
 
 impl Plan {
     /// This plan keeping only the cells `cell_ids`, in that order (a new plan; `self`
-    /// is unchanged). Stored derived gene columns are stale downstream (`CP-E301`).
+    /// is unchanged). Stored derived feature columns are stale downstream (`CP-E301`).
     ///
     /// # Errors
     /// `CP-E210` for an empty ID; `CP-E215` for an ID listed twice or more IDs than

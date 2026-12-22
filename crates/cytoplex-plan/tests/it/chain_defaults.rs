@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, GeneIds};
+use cytoplex_core::{AtlasSchema, FeatureIds};
 use cytoplex_plan::{
     ChainStep, Cluster, ClusterMethod, HvgFlavor, Metric, NeighborSearch, Neighbors, Plan,
 };
@@ -28,7 +28,7 @@ fn scan() -> Arc<Plan> {
     Plan::scan(
         "pbmc.cpx",
         serde_json::from_str::<AtlasSchema>(SCHEMA).unwrap(),
-        GeneIds::default(),
+        FeatureIds::default(),
     )
 }
 

@@ -14,7 +14,7 @@ use cytoplex_store::{
 };
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 
-const N_GENES: u64 = 8;
+const N_FEATURES: u64 = 8;
 const TILING: Tiling = Tiling {
     cell_block_size: 4,
     feature_block_size: 3,
@@ -25,23 +25,23 @@ fn ids(name: &str, prefix: &str, n: usize) -> DataFrame {
     DataFrame::new(n, vec![Series::new(name.into(), ids).into_column()]).unwrap()
 }
 
-/// A store at `target` whose cell `i` holds its first `per_cell[i]` genes.
+/// A store at `target` whose cell `i` holds its first `per_cell[i]` features.
 fn write(target: &Path, per_cell: &[u32]) {
     let specs = [LayerSpec {
         name: "counts".to_owned(),
         dtype: ValueDtype::U32,
         options: LayerWriteOptions::default(),
     }];
-    let genes = ids("feature_id", "G", N_GENES as usize);
-    let mut writer = StoreWriter::create(target, &genes, &specs, TILING, false).unwrap();
+    let features = ids("feature_id", "G", N_FEATURES as usize);
+    let mut writer = StoreWriter::create(target, &features, &specs, TILING, false).unwrap();
     let mut indptr = vec![0_u64];
     let mut indices = Vec::new();
-    for &genes in per_cell {
-        indices.extend(0..genes);
+    for &features in per_cell {
+        indices.extend(0..features);
         indptr.push(indices.len() as u64);
     }
     let data = vec![1_u32; indices.len()];
-    let block = CellBlock::from_u32(indptr, indices, data, N_GENES).unwrap();
+    let block = CellBlock::from_u32(indptr, indices, data, N_FEATURES).unwrap();
     writer.push(&[block]).unwrap();
     writer
         .finish(&ids("cell_id", "c", per_cell.len()), None)

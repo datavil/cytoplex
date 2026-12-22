@@ -1,13 +1,13 @@
 //! The tables of a combined store (task 2.9): `anndata.concat`'s rules for the cell and
-//! gene tables.
+//! feature tables.
 //!
-//! Does: [`join_ids`] joins the sources' gene IDs as pandas `Index.intersection`
+//! Does: [`join_ids`] joins the sources' feature IDs as pandas `Index.intersection`
 //! (`"inner"`, order of the first source) or `Index.union` (`"outer"`, sorted unless all
-//! sources are equal); [`merge_gene_table`] keeps the gene columns every source has with
-//! equal values over the merged genes (anndata `merge="same"`); [`concat_cell_tables`]
-//! stacks the cell tables as `pd.concat(join=...)` after anndata's `unify_dtypes`
-//! (categoricals get the natural-sorted union of their categories) and adds the label
-//! column.
+//! sources are equal); [`merge_feature_table`] keeps the feature columns every source has
+//! with equal values over the merged features (anndata `merge="same"`);
+//! [`concat_cell_tables`] stacks the cell tables as `pd.concat(join=...)` after anndata's
+//! `unify_dtypes` (categoricals get the natural-sorted union of their categories) and adds
+//! the label column.
 //! Does not: read or write anything, or check the IDs (the store writer does).
 
 use std::cmp::Ordering;
@@ -20,13 +20,13 @@ use polars::prelude::{
 
 use crate::table_axis::TableAxis;
 
-/// How the gene axes of the sources are joined (`anndata.concat(join=...)`).
+/// How the feature axes of the sources are joined (`anndata.concat(join=...)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Join {
-    /// Genes every source has, in the first source's order.
+    /// Features every source has, in the first source's order.
     #[default]
     Inner,
-    /// Genes any source has; absent values are 0 (R9).
+    /// Features any source has; absent values are 0 (R9).
     Outer,
 }
 
@@ -54,7 +54,7 @@ pub(crate) struct SourceTable<'a> {
     pub ordered: Vec<String>,
 }
 
-/// The gene IDs of the combined store, joined as pandas joins the `var` indexes.
+/// The feature IDs of the combined store, joined as pandas joins the `var` indexes.
 pub(crate) fn join_ids(sources: &[Vec<String>], join: Join) -> Vec<String> {
     let mut sources = sources.iter();
     let Some(first) = sources.next() else {
@@ -87,7 +87,7 @@ pub(crate) fn join_ids(sources: &[Vec<String>], join: Join) -> Vec<String> {
     })
 }
 
-/// For each merged gene, its row in a source's gene table (`None` if absent).
+/// For each merged feature, its row in a source's feature table (`None` if absent).
 pub(crate) fn source_rows(merged: &[String], ids: &[String]) -> Vec<Option<u64>> {
     let rows: HashMap<&str, u64> = ids
         .iter()
@@ -100,20 +100,20 @@ pub(crate) fn source_rows(merged: &[String], ids: &[String]) -> Vec<Option<u64>>
         .collect()
 }
 
-/// The combined gene table: `feature_id` as merged, then every column all sources have
-/// (first source's order) whose values over the merged genes are equal in all of them,
+/// The combined feature table: `feature_id` as merged, then every column all sources have
+/// (first source's order) whose values over the merged features are equal in all of them,
 /// nulls in the same places (anndata `merge="same"`). A kept column has the first
 /// source's dtype; `Enum` values compare as text. Returns the table and the kept
 /// columns the first source marks ordered.
 ///
 /// # Errors
 /// `CP-E110` if Polars fails.
-pub(crate) fn merge_gene_table(
+pub(crate) fn merge_feature_table(
     sources: &[SourceTable<'_>],
     merged: &[String],
     rows: &[Vec<Option<u64>>],
 ) -> Result<(DataFrame, Vec<String>), CytoplexError> {
-    let id = TableAxis::Genes.id_column();
+    let id = TableAxis::Features.id_column();
     let mut columns = vec![Series::new(id.into(), merged).into_column()];
     let mut ordered = Vec::new();
     let Some(first) = sources.first() else {
@@ -586,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn gene_joins_match_pandas() {
+    fn feature_joins_match_pandas() {
         // pd.Index(["c","a","b"]).intersection(pd.Index(["b","c","d"])) -> ['c', 'b']
         let sources = [ids(&["c", "a", "b"]), ids(&["b", "c", "d"])];
         assert_eq!(join_ids(&sources, Join::Inner), ids(&["c", "b"]));

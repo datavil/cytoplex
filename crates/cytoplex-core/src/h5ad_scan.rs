@@ -69,12 +69,13 @@ impl FileStamp {
 pub struct H5adScan {
     /// The layer name of `X`; `layers/*` keep their own names.
     pub layer: String,
-    /// What happens to repeated cell or gene IDs.
+    /// What happens to repeated cell or feature IDs.
     pub on_duplicate_ids: OnDuplicateIds,
     /// The layer name of `raw/X` (issue 34); not read, and left out of the JSON, when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_layer: Option<String>,
-    /// The gene column read as `symbol` too (issue 32); left out of the JSON when `None`.
+    /// The feature column read as `symbol` too (issue 32); left out of the JSON when
+    /// `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
     /// The file as it was when scanned: a run on another version is refused. `None`

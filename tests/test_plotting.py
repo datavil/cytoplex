@@ -5,7 +5,7 @@ cytoplex result. ``docs/plotting.md`` (one example per plot of scanpy's clusteri
 tutorial) runs here as a doctest on two halves of the pbmc3k fixture, and every plot it
 makes is built (ggrust's ``build``: scales trained, layer data computed; no pixels
 compared). Also ``Atlas.to_anndata``, the hand-off cellestial reads: scanpy's names
-(``X_``-prefixed ``obsm``, genes by a text column made unique, categoricals), coded
+(``X_``-prefixed ``obsm``, features by a text column made unique, categoricals), coded
 errors before running, a copy the caller owns, its docstring examples (runtime and
 stub, equal) and its declared return type. Skips without anndata or cellestial.
 """
@@ -39,7 +39,7 @@ PLOTS = (
     "qc_scatter",
     "umap_sample",
     "umap_cluster",
-    "umap_gene",
+    "umap_feature",
     "markers_dotplot",
 )
 
@@ -47,7 +47,7 @@ PLOTS = (
 def _store(
     folder: Path, symbols: tuple[bytes, ...] = (b"CD3E", b"CD4", b"MS4A1")
 ) -> Path:
-    """A 2-cell, 3-gene store with one ``counts`` layer (as ``tests/test_chain.py``)."""
+    """A 2-cell, 3-feature store with one ``counts`` layer (as ``tests/test_chain.py``)."""
     source = folder / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(
@@ -115,7 +115,7 @@ def test_cell_embeddings_take_scanpy_obsm_keys(store: Path) -> None:
     np.testing.assert_array_equal(
         adata.obsm["X_pca"], atlas.embedding("pca").to_numpy()
     )
-    # Gene embeddings keep their names (varm), as cell graphs (obsp).
+    # Feature embeddings keep their names (varm), as cell graphs (obsp).
     assert sorted(adata.varm) == ["X_other_loadings", "pca_loadings"]
 
 
@@ -145,7 +145,7 @@ def test_var_names_by_symbol_are_unique_and_keep_gene_ids(tmp_path: Path) -> Non
     assert "feature_id" not in by_id.var.columns
 
 
-def test_suffixes_skip_names_genes_already_have(tmp_path: Path) -> None:
+def test_suffixes_skip_names_features_already_have(tmp_path: Path) -> None:
     """Bug-hunter: anndata numbers past a symbol that already ends in ``-1``, and its
     warning about it reached the caller."""
     store = _store(tmp_path, (b"A", b"A", b"A-1"))
@@ -155,7 +155,7 @@ def test_suffixes_skip_names_genes_already_have(tmp_path: Path) -> None:
     assert list(adata.var_names) == ["A", "A-2", "A-1"]
 
 
-def test_a_gene_without_a_symbol_keeps_its_id(tmp_path: Path) -> None:
+def test_a_feature_without_a_symbol_keeps_its_id(tmp_path: Path) -> None:
     var = pd.DataFrame(
         {"symbol": pd.Categorical(["CD3E", None, "CD4"])},
         index=pd.Index(["ENSG01", "ENSG02", "ENSG03"], name="feature_id"),
@@ -174,15 +174,15 @@ def test_a_gene_without_a_symbol_keeps_its_id(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("column", "problem"),
     [
-        ("Symbol", "the plan's gene table has no column 'Symbol'"),
-        ("is_cd3e", "gene column 'is_cd3e' holds Boolean, not text"),
+        ("Symbol", "the plan's feature table has no column 'Symbol'"),
+        ("is_cd3e", "feature column 'is_cd3e' holds Boolean, not text"),
     ],
 )
-def test_var_names_not_a_text_gene_column_is_ky_e215(
+def test_var_names_not_a_text_feature_column_is_ky_e215(
     store: Path, column: str, problem: str
 ) -> None:
-    atlas = cytoplex.scan(store).with_genes(
-        is_cd3e=cytoplex.gene_column("symbol") == "CD3E"
+    atlas = cytoplex.scan(store).with_features(
+        is_cd3e=cytoplex.feature_column("symbol") == "CD3E"
     )
     with pytest.raises(cytoplex.PlanError) as raised:
         atlas.to_anndata(var_names=column)
@@ -278,13 +278,13 @@ def test_documented_plots_build_from_a_cytoplex_result(
     for name, colour in (
         ("umap_sample", "sample"),
         ("umap_cluster", "leiden"),
-        ("umap_gene", "CD14"),
+        ("umap_feature", "CD14"),
     ):
         frame = namespace[name].data
         assert frame.height == adata.n_obs, name
         assert colour in frame.columns, name
     # The dotplot: one row per marker gene and cluster.
     markers = namespace["marker_genes"]
-    n_features = sum(len(genes) for genes in markers.values())
+    n_features = sum(len(features) for features in markers.values())
     n_clusters = len(adata.obs["leiden"].cat.categories)
     assert namespace["markers_dotplot"].data.height == n_features * n_clusters

@@ -128,8 +128,8 @@ mod tests {
         let mut parts = pool.take(dtype);
         parts.indptr.push(0);
         for row in 0..rows {
-            for gene in 0..per_row {
-                parts.indices.push(gene);
+            for feature in 0..per_row {
+                parts.indices.push(feature);
                 match &mut parts.data {
                     CellData::F32(values) => values.push(row as f32 + 0.5),
                     CellData::U32(values) => values.push(row as u32 + 1),

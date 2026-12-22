@@ -5,7 +5,7 @@ timing scripts, run by hand.
 
 | Script | What it does |
 |---|---|
-| `make_data.py N OUT.h5ad [--stream]` | Seeded synthetic counts: N cells × 20,000 genes, 8 clusters, ~7% nonzero, 13 `MT-` genes; `--stream` writes block by block with the same values (12.1: 1M cells is 1.42 billion nonzeros, 11.5 GB, more than fits in memory twice) |
+| `make_data.py N OUT.h5ad [--stream]` | Seeded synthetic counts: N cells × 20,000 features, 8 clusters, ~7% nonzero, 13 `MT-` features; `--stream` writes block by block with the same values (12.1: 1M cells is 1.42 billion nonzeros, 11.5 GB, more than fits in memory twice) |
 | `run_scanpy.py IN.h5ad OUT.h5ad [--threads N] [--warmup CELLS]` | The workflow in scanpy; prints seconds and peak RSS per step as JSON. `--threads` caps numba, BLAS, OpenMP and `n_jobs`; `--warmup` first runs the workflow on that many cells in the same process (compiles numba out of the timed run) |
 | `run_cytoplex.py IN.h5ad STORE OUT SEARCH` | `cp.convert`, then the same workflow as one plan run by `sink_zarr`; `SEARCH` is `exact` or `approximate` |
 | `cytoplex_breakdown.py STORE OUT [--with-umap]` | Runs the cytoplex plan cut after each step; prints cumulative seconds |

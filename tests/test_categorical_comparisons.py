@@ -22,7 +22,7 @@ import cytoplex
 import numpy as np
 import pandas as pd
 import pytest
-from cytoplex import _cytoplex, cell_column, gene_column, qc
+from cytoplex import _cytoplex, cell_column, feature_column, qc
 from cytoplex.errors import ExpressionError
 from scipy.sparse import csr_matrix
 
@@ -31,7 +31,7 @@ N = 5
 
 @pytest.fixture(scope="module")
 def atlas(tmp_path_factory: pytest.TempPathFactory) -> _cytoplex.Atlas:
-    """Five cells and five genes whose tables hold the same categorical columns."""
+    """Five cells and five features whose tables hold the same categorical columns."""
     levels = ["lo", "hi"]
     table = pd.DataFrame(
         {
@@ -73,7 +73,7 @@ def _kept(atlas: _cytoplex.Atlas, column: Callable[[str], Any], expr: Any) -> li
     return [int(name[1:]) for name in ids]
 
 
-AXES = pytest.mark.parametrize("column", [cell_column, gene_column])
+AXES = pytest.mark.parametrize("column", [cell_column, feature_column])
 
 
 @AXES
@@ -165,7 +165,7 @@ def test_ordering_against_the_ids_names_the_first_unknown_one(
         _kept(atlas, cell_column, cell_column("o") < cell_column("cell_id"))
 
 
-def test_computed_columns_and_gene_sets(atlas: _cytoplex.Atlas) -> None:
+def test_computed_columns_and_feature_sets(atlas: _cytoplex.Atlas) -> None:
     equal = atlas.with_cells(equal=cell_column("a") == cell_column("b"))
     assert equal.cells.to_polars()["equal"].to_list() == [
         True,
@@ -174,10 +174,10 @@ def test_computed_columns_and_gene_sets(atlas: _cytoplex.Atlas) -> None:
         False,
         None,
     ]
-    genes = gene_column("a") == gene_column("b")
-    share = atlas.with_cells(share=qc.percent_counts_in(genes))
+    features = feature_column("a") == feature_column("b")
+    share = atlas.with_cells(share=qc.percent_counts_in(features))
     assert share.cells.to_polars()["share"].to_list() == [40.0] * N
     with pytest.raises(ExpressionError, match="CP-E205"):
         atlas.with_cells(
-            share=qc.percent_counts_in(gene_column("o") > "nope")
+            share=qc.percent_counts_in(feature_column("o") > "nope")
         ).cells.to_polars()

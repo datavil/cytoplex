@@ -22,7 +22,7 @@ use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 const TARGET_VARIABLE: &str = "CYTOPLEX_KILL_TEST_TARGET";
 /// Set in the child to write a store with modalities (format.md §2.2): killed in the second.
 const MODALITIES_VARIABLE: &str = "CYTOPLEX_KILL_TEST_MODALITIES";
-const N_GENES: u64 = 50;
+const N_FEATURES: u64 = 50;
 const TILING: Tiling = Tiling {
     cell_block_size: 8,
     feature_block_size: 16,
@@ -45,14 +45,14 @@ fn table(id_column: &str, prefix: &str, n: u64) -> DataFrame {
 /// Ten dense rows with values from `seed`.
 fn block(seed: u32) -> CellBlock {
     let rows = 10_u64;
-    let indptr = (0..=rows).map(|row| row * N_GENES).collect();
+    let indptr = (0..=rows).map(|row| row * N_FEATURES).collect();
     let indices = (0..rows)
-        .flat_map(|_| 0..N_GENES as u32)
+        .flat_map(|_| 0..N_FEATURES as u32)
         .collect::<Vec<_>>();
     let data = (0..indices.len() as u32)
         .map(|at| 1 + seed.wrapping_add(at) % 97)
         .collect();
-    CellBlock::from_u32(indptr, indices, data, N_GENES).unwrap()
+    CellBlock::from_u32(indptr, indices, data, N_FEATURES).unwrap()
 }
 
 fn spec() -> Vec<LayerSpec> {
@@ -72,23 +72,23 @@ fn child_writes_until_killed() {
         return;
     };
     let target = PathBuf::from(target);
-    let genes = table("feature_id", "g", N_GENES);
+    let features = table("feature_id", "g", N_FEATURES);
     let mut root;
     let mut writer = if std::env::var_os(MODALITIES_VARIABLE).is_some() {
-        let no_genes = table("feature_id", "g", 0);
-        root = StoreWriter::create(&target, &no_genes, &[], TILING, false).unwrap();
-        let mut first = root.modality("rna", &genes, &spec(), 16).unwrap();
+        let no_features = table("feature_id", "g", 0);
+        root = StoreWriter::create(&target, &no_features, &[], TILING, false).unwrap();
+        let mut first = root.modality("rna", &features, &spec(), 16).unwrap();
         first.push(&[block(0)]).unwrap();
         first.finish(&table("cell_id", "c", 10), None).unwrap();
-        root.modality("protein", &genes, &spec(), 16).unwrap()
+        root.modality("protein", &features, &spec(), 16).unwrap()
     } else {
-        StoreWriter::create(&target, &genes, &spec(), TILING, false).unwrap()
+        StoreWriter::create(&target, &features, &spec(), TILING, false).unwrap()
     };
     let mut seed = 0_u32;
     loop {
         writer.push(&[block(seed)]).unwrap();
         if seed == 20 {
-            // 210 rows of 50 genes: 41 shards of 256 entries are written by now.
+            // 210 rows of 50 features: 41 shards of 256 entries are written by now.
             println!("midway");
         }
         seed = seed.wrapping_add(1);
@@ -185,8 +185,8 @@ fn kill_midway(modalities: bool) {
     assert_eq!(names(parent.path()), [temporaries[0].clone(), lock]);
 
     // The next write to the same target deletes the stale temporary and succeeds.
-    let genes = table("feature_id", "g", N_GENES);
-    let mut writer = StoreWriter::create(&target, &genes, &spec(), TILING, false).unwrap();
+    let features = table("feature_id", "g", N_FEATURES);
+    let mut writer = StoreWriter::create(&target, &features, &spec(), TILING, false).unwrap();
     writer.push(&[block(0)]).unwrap();
     writer.finish(&table("cell_id", "c", 10), None).unwrap();
     assert_eq!(names(parent.path()), ["killed.cpx"]);

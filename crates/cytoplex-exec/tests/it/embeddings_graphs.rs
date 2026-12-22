@@ -1,6 +1,6 @@
 //! Task 5.11: embeddings, graphs and recomputed columns in the executor.
 //!
-//! On a small store (120 cells in three groups, 30 genes, blocks of 16 cells):
+//! On a small store (120 cells in three groups, 30 features, blocks of 16 cells):
 //! - a sink writes the `pca` embedding and loadings, the `neighbors` graphs and the
 //!   `umap` layout of the plan bit for bit, to `.cpx` and `.h5ad` (`obsm`, `varm`,
 //!   `obsp`), and a store read back sinks to the same members (round trip);
@@ -8,9 +8,9 @@
 //!   edges between them, re-indexed (anndata's subset);
 //! - `neighbors`, `leiden` and `umap` read members from the store, and run past a cell
 //!   filter or `take_cells` (the rows, or the subgraph, of the cells reaching them);
-//! - embedding components are expression leaves of cell and gene steps;
+//! - embedding components are expression leaves of cell and feature steps;
 //! - a column a sink computed records lineage and recomputes to the same values on the
-//!   store it wrote, and to the metric over the genes present after a gene filter;
+//!   store it wrote, and to the metric over the features present after a feature filter;
 //!   without a recipe it is `CP-E303`;
 //! - a sink whose output reads one member (a handle terminal's temporary store, task
 //!   5.19) writes that member alone (and the ID columns), the same bits as the whole
@@ -25,7 +25,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::sync::Arc;
 
-use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneExpr, GeneIds, Literal, QcMetric, Tiling};
+use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, FeatureIds, Literal, QcMetric, Tiling};
 use cytoplex_exec::{CellGraph, ExecuteOptions, NodeStatistics, Pipeline, Statistics, cluster};
 use cytoplex_plan::{
     Cluster, ClusterMethod, GivenValues, Member, Metric, NeighborSearch, Neighbors,
@@ -39,22 +39,24 @@ use cytoplex_store::{
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 
 const N_CELLS: usize = 120;
-const N_GENES: usize = 30;
+const N_FEATURES: usize = 30;
 const TILING: Tiling = Tiling {
     cell_block_size: 16,
     feature_block_size: 8,
 };
 
-/// Three groups of 40 cells, each expressing its own ten genes (plus a little noise).
+/// Three groups of 40 cells, each expressing its own ten features (plus a little noise).
 fn write_store(target: &Path) {
-    let gene_ids: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
+    let feature_ids: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect();
     let cell_ids: Vec<String> = (0..N_CELLS).map(|cell| format!("c{cell}")).collect();
     let groups: Vec<&str> = (0..N_CELLS)
         .map(|cell| ["a", "b", "c"][cell / 40])
         .collect();
-    let genes = DataFrame::new(
-        N_GENES,
-        vec![Series::new("feature_id".into(), gene_ids).into_column()],
+    let features = DataFrame::new(
+        N_FEATURES,
+        vec![Series::new("feature_id".into(), feature_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -70,34 +72,35 @@ fn write_store(target: &Path) {
         dtype: ValueDtype::U32,
         options: LayerWriteOptions::default(),
     }];
-    let mut writer = StoreWriter::create(target, &genes, &specs, TILING, false).unwrap();
+    let mut writer = StoreWriter::create(target, &features, &specs, TILING, false).unwrap();
     let mut indptr = vec![0_u64];
     let (mut indices, mut data) = (Vec::new(), Vec::new());
     for cell in 0..N_CELLS {
         let group = cell / 40;
-        for gene in 0..N_GENES {
-            let count = if gene / 10 == group {
-                5 + (cell * 7 + gene * 3) % 11
+        for feature in 0..N_FEATURES {
+            let count = if feature / 10 == group {
+                5 + (cell * 7 + feature * 3) % 11
             } else {
-                (cell * 13 + gene * 5) % 9 / 7
+                (cell * 13 + feature * 5) % 9 / 7
             };
             if count > 0 {
-                indices.push(gene as u32);
+                indices.push(feature as u32);
                 data.push(count as u32);
             }
         }
         indptr.push(indices.len() as u64);
     }
     writer
-        .push(&[CellBlock::from_u32(indptr, indices, data, N_GENES as u64).unwrap()])
+        .push(&[CellBlock::from_u32(indptr, indices, data, N_FEATURES as u64).unwrap()])
         .unwrap();
     writer.finish(&cells, None).unwrap();
 }
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
 fn neighbors_params(embedding: &str) -> Neighbors {
@@ -252,7 +255,7 @@ fn a_sink_writes_the_plans_embeddings_and_graphs_and_they_round_trip() {
         umap.unwrap(),
         clustering.unwrap(),
     );
-    assert_eq!(pca.genes(), (0..N_GENES as u64).collect::<Vec<_>>());
+    assert_eq!(pca.features(), (0..N_FEATURES as u64).collect::<Vec<_>>());
 
     let out = work.path().join("out.cpx");
     assert_eq!(sink(&plan, zarr(&out)).unwrap(), N_CELLS as u64);
@@ -341,7 +344,7 @@ fn a_sink_writes_the_plans_embeddings_and_graphs_and_they_round_trip() {
     assert_eq!(x_pca.shape(), [N_CELLS, 4]);
     assert_eq!(x_pca.read_raw::<f32>().unwrap(), pca.embedding());
     let loadings = file.dataset("varm/X_pca_loadings").unwrap();
-    assert_eq!(loadings.shape(), [N_GENES, 4]);
+    assert_eq!(loadings.shape(), [N_FEATURES, 4]);
     assert_eq!(file.dataset("obsm/X_umap").unwrap().shape(), [N_CELLS, 2]);
     let obsp = file.group("obsp/connectivities").unwrap();
     let indptr: Vec<u64> = obsp
@@ -539,7 +542,7 @@ fn neighbors_leiden_and_umap_read_members_of_the_store_and_run_past_filters() {
 }
 
 #[test]
-fn embedding_components_are_cell_and_gene_leaves() {
+fn embedding_components_are_cell_and_feature_leaves() {
     let work = tempfile::tempdir().unwrap();
     let store = work.path().join("atlas.cpx");
     write_store(&store);
@@ -558,7 +561,7 @@ fn embedding_components_are_cell_and_gene_leaves() {
             _ => None,
         })
         .unwrap();
-    // In the plan: a cell column from the embedding, a filter on it, a gene column from
+    // In the plan: a cell column from the embedding, a filter on it, a feature column from
     // the loadings.
     let positive = Expr::binary(
         CellExpr::embedding("X_pca", 0),
@@ -571,9 +574,9 @@ fn embedding_components_are_cell_and_gene_leaves() {
         .unwrap()
         .filter_cells(&positive)
         .unwrap()
-        .with_genes([(
+        .with_features([(
             "load1".to_owned(),
-            GeneExpr::embedding(loadings_name("X_pca"), 0),
+            FeatureExpr::embedding(loadings_name("X_pca"), 0),
         )])
         .unwrap();
     let out = work.path().join("out.cpx");
@@ -595,16 +598,16 @@ fn embedding_components_are_cell_and_gene_leaves() {
         .map(|cell| pca_found.embedding()[cell * 3 + 1])
         .collect();
     assert_eq!(pc2, expected);
-    let genes = read_table(&out, TableAxis::Genes).unwrap();
-    let load1: Vec<f32> = genes
+    let features = read_table(&out, TableAxis::Features).unwrap();
+    let load1: Vec<f32> = features
         .column("load1")
         .unwrap()
         .f32()
         .unwrap()
         .into_no_null_iter()
         .collect();
-    let expected: Vec<f32> = (0..N_GENES)
-        .map(|gene| pca_found.loadings()[gene * 3])
+    let expected: Vec<f32> = (0..N_FEATURES)
+        .map(|feature| pca_found.loadings()[feature * 3])
         .collect();
     assert_eq!(load1, expected);
 
@@ -645,7 +648,8 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
     let work = tempfile::tempdir().unwrap();
     let store = work.path().join("atlas.cpx");
     write_store(&store);
-    let n_features = || CellExpr::qc(Some("counts".to_owned()), QcMetric::GenesDetected).unwrap();
+    let n_features =
+        || CellExpr::qc(Some("counts".to_owned()), QcMetric::FeaturesDetected).unwrap();
     let written = work.path().join("qc.cpx");
     sink(
         &scan(&store)
@@ -698,11 +702,11 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
         .count();
     assert_eq!(kept, expected as u64);
 
-    // After a gene selection it is the metric over the genes present.
+    // After a feature selection it is the metric over the features present.
     let selected = work.path().join("selected.cpx");
     sink(
         &scan(&written)
-            .select_genes((0..15).map(|gene| format!("G{gene}")))
+            .select_features((0..15).map(|feature| format!("G{feature}")))
             .unwrap()
             .with_cells([
                 ("recomputed".to_owned(), recompute()),
@@ -716,7 +720,7 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
     assert_eq!(recomputed, u32_column(&selected, "direct"));
     assert_ne!(recomputed, u32_column(&written, "n_features"));
 
-    // Lineage is not recorded when a later node changes the genes or rewrites the layer.
+    // Lineage is not recorded when a later node changes the features or rewrites the layer.
     let lineage_of = |plan: Arc<Plan>, name: &str| {
         let target = work.path().join(format!("{name}.cpx"));
         sink(&plan, zarr(&target)).unwrap();
@@ -733,10 +737,10 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
     let with_qc = scan(&store)
         .with_cells([("n_features".to_owned(), n_features())])
         .unwrap();
-    let genes_changed = with_qc
-        .select_genes((0..20).map(|gene| format!("G{gene}")))
+    let features_changed = with_qc
+        .select_features((0..20).map(|feature| format!("G{feature}")))
         .unwrap();
-    assert_eq!(lineage_of(genes_changed, "genes_changed"), None);
+    assert_eq!(lineage_of(features_changed, "features_changed"), None);
     let rewritten = with_qc.log1p(Some("counts"), "counts").unwrap();
     assert_eq!(lineage_of(rewritten, "rewritten"), None);
 
@@ -754,18 +758,18 @@ fn a_recomputed_column_equals_the_column_the_plan_wrote() {
     assert!(!work.path().join("never.cpx").exists());
 }
 
-/// A QC gene set reads gene columns: lineage is recorded only while those reach the sink
-/// as the QC read them, so a recompute on the new store gives the stored values.
+/// A QC feature set reads feature columns: lineage is recorded only while those reach the
+/// sink as the QC read them, so a recompute on the new store gives the stored values.
 #[test]
-fn lineage_needs_the_gene_set_columns_unchanged_at_the_sink() {
+fn lineage_needs_the_feature_set_columns_unchanged_at_the_sink() {
     let work = tempfile::tempdir().unwrap();
     let store = work.path().join("atlas.cpx");
     write_store(&store);
-    let flag = |gene: &str| {
+    let flag = |feature: &str| {
         Expr::binary(
-            GeneExpr::column("feature_id"),
+            FeatureExpr::column("feature_id"),
             BinaryOp::NotEq,
-            Literal::String(gene.to_owned()),
+            Literal::String(feature.to_owned()),
         )
         .unwrap()
     };
@@ -773,13 +777,13 @@ fn lineage_needs_the_gene_set_columns_unchanged_at_the_sink() {
         CellExpr::qc(
             Some("counts".to_owned()),
             QcMetric::TotalCountsIn {
-                genes: GeneExpr::column("flag"),
+                features: FeatureExpr::column("flag"),
             },
         )
         .unwrap()
     };
     let with_qc = scan(&store)
-        .with_genes([("flag".to_owned(), flag("G1"))])
+        .with_features([("flag".to_owned(), flag("G1"))])
         .unwrap()
         .with_cells([("tin".to_owned(), in_set())])
         .unwrap();
@@ -798,7 +802,7 @@ fn lineage_needs_the_gene_set_columns_unchanged_at_the_sink() {
         (lineage, target)
     };
 
-    // The gene set's column reaches the sink unchanged: lineage, and the recipe gives
+    // The feature set's column reaches the sink unchanged: lineage, and the recipe gives
     // the stored values.
     let (lineage, written) = lineage_and_table(&with_qc, "kept");
     assert!(lineage.is_some());
@@ -826,10 +830,10 @@ fn lineage_needs_the_gene_set_columns_unchanged_at_the_sink() {
         .clone();
     assert!(recomputed.equals_missing(&stored.cast(recomputed.dtype()).unwrap()));
 
-    // A later node redefines the gene set's column: no lineage (the recipe would read
+    // A later node redefines the feature set's column: no lineage (the recipe would read
     // the new definition).
     let redefined = with_qc
-        .with_genes([("flag".to_owned(), flag("G15"))])
+        .with_features([("flag".to_owned(), flag("G15"))])
         .unwrap();
     assert_eq!(lineage_and_table(&redefined, "redefined").0, None);
 }
@@ -868,13 +872,13 @@ fn a_sink_of_one_member_writes_that_member_alone() {
                 .iter()
                 .map(|c| c.name.as_str())
                 .collect();
-            let gene_columns: Vec<&str> = schema
-                .genes
+            let feature_columns: Vec<&str> = schema
+                .features
                 .columns
                 .iter()
                 .map(|c| c.name.as_str())
                 .collect();
-            assert_eq!(gene_columns, ["feature_id"], "{member}");
+            assert_eq!(feature_columns, ["feature_id"], "{member}");
             let none: [&str; 0] = [];
             match &member {
                 Member::Embedding(name) => {
@@ -894,7 +898,7 @@ fn a_sink_of_one_member_writes_that_member_alone() {
                 Member::Layer(name) => {
                     assert_eq!(layers, [name.as_str()]);
                     let read = |store: &Path| {
-                        read_layer::<f32>(store, name, N_CELLS as u64, N_GENES as u64, TILING)
+                        read_layer::<f32>(store, name, N_CELLS as u64, N_FEATURES as u64, TILING)
                             .unwrap()
                     };
                     assert_eq!(read(&out), read(&full));

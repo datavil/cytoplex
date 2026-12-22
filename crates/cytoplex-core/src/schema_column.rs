@@ -1,9 +1,9 @@
-//! The columns of the cell and gene tables as `schema.json` lists them (format.md §5.3,
+//! The columns of the cell and feature tables as `schema.json` lists them (format.md §5.3,
 //! §5.4, §8).
 //!
 //! Does: name the v0 column dtypes and (de)serialize one `columns` entry: `name`,
 //! `dtype`, then `n_categories` and `ordered` exactly when the dtype is `Enum`, then the
-//! optional `lineage` and, on a gene column, the optional `from_cells`.
+//! optional `lineage` and, on a feature column, the optional `from_cells`.
 //! Does not: map Polars dtypes (cytoplex-store does, it owns the Parquet files) or check
 //! column names (format.md §5.6, checked where tables are written).
 
@@ -116,7 +116,7 @@ pub struct Lineage {
     pub node: String,
 }
 
-/// One column of a cell or gene table: one entry of `columns` in `schema.json`.
+/// One column of a cell or feature table: one entry of `columns` in `schema.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(into = "RawColumn")]
 pub struct ColumnSchema {
@@ -126,9 +126,9 @@ pub struct ColumnSchema {
     pub dtype: ColumnDtype,
     /// Where a derived column came from; `None` for imported columns.
     pub lineage: Option<Lineage>,
-    /// Whether a gene column's values were computed from the cells of the atlas (format.md
-    /// §8, issue #16). Read only by `aggregate()`, and always `false` on a cell column. A
-    /// stored column with `lineage` is one without the mark.
+    /// Whether a feature column's values were computed from the cells of the atlas
+    /// (format.md §8, issue #16). Read only by `aggregate()`, and always `false` on a cell
+    /// column. A stored column with `lineage` is one without the mark.
     pub from_cells: bool,
 }
 
@@ -143,7 +143,7 @@ impl ColumnSchema {
         }
     }
 
-    /// This gene column marked as computed from the cells (`from_cells`).
+    /// This feature column marked as computed from the cells (`from_cells`).
     #[must_use]
     pub fn computed_from_cells(self) -> Self {
         Self {
@@ -152,7 +152,8 @@ impl ColumnSchema {
         }
     }
 
-    /// Whether the values of this gene column describe the cells of the atlas: it has the
+    /// Whether the values of this feature column describe the cells of the atlas: it has
+    /// the
     /// `from_cells` mark or `lineage`.
     pub fn describes_cells(&self) -> bool {
         self.from_cells || self.lineage.is_some()

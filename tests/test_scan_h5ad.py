@@ -130,7 +130,9 @@ def _pipeline(path: Path) -> _cytoplex.Atlas:
         .normalize_total(1e4)
         .log1p()
         .highly_variable_genes(n_top_genes=300)
-        .pca(n_components=10, seed=0, genes=cytoplex.gene_column("highly_variable"))
+        .pca(
+            n_components=10, seed=0, features=cytoplex.feature_column("highly_variable")
+        )
     )
 
 
@@ -299,7 +301,7 @@ def test_a_checksum_is_checked(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("index", [-1, 400, 1 << 40])
-def test_an_index_outside_the_genes_is_the_importers_error(
+def test_an_index_outside_the_features_is_the_importers_error(
     tmp_path: Path, index: int
 ) -> None:
     source = tmp_path / "source.h5ad"
@@ -324,7 +326,7 @@ def test_indices_stored_as_floats_read_the_same(tmp_path: Path) -> None:
     _assert_same_atlas(source, _converted(source), exact_sizes=False)
 
 
-def test_matrix_stored_by_gene_is_refused_with_advice(tmp_path: Path) -> None:
+def test_matrix_stored_by_feature_is_refused_with_advice(tmp_path: Path) -> None:
     source = tmp_path / "source.h5ad"
     adata = _source("synthetic")
     adata.X = adata.X.tocsc()
@@ -365,10 +367,10 @@ def test_names_and_missing_files(tmp_path: Path) -> None:
 def test_repeated_ids_are_refused_or_suffixed_as_by_convert(tmp_path: Path) -> None:
     source = tmp_path / "source.h5ad"
     adata = _source("pbmc3k")
-    cells, genes = list(adata.obs_names), list(adata.var_names)
+    cells, features = list(adata.obs_names), list(adata.var_names)
     cells[5] = cells[2]
-    genes[7] = genes[8] = genes[1]
-    adata.obs_names, adata.var_names = cells, genes
+    features[7] = features[8] = features[1]
+    adata.obs_names, adata.var_names = cells, features
     adata.write_h5ad(source)
     assert _code(lambda: cytoplex.scan(source)) == "CP-E101"
     store = tmp_path / "suffixed.cpx"
@@ -377,11 +379,13 @@ def test_repeated_ids_are_refused_or_suffixed_as_by_convert(tmp_path: Path) -> N
     atlas = cytoplex.scan(source, on_duplicate_ids="suffix")
     # The renamed IDs resolve, through the plan's JSON too, and a run on part of the
     # columns keeps them.
-    renamed = [f"{genes[1]}-1", f"{genes[1]}-2"]
+    renamed = [f"{features[1]}-1", f"{features[1]}-2"]
     again = cytoplex.from_json(atlas.to_json())
     for plan in (atlas, again):
-        pulled = plan.with_default_layer("counts").pull_genes(renamed)
-        expected = cytoplex.scan(store).with_default_layer("counts").pull_genes(renamed)
+        pulled = plan.with_default_layer("counts").pull_features(renamed)
+        expected = (
+            cytoplex.scan(store).with_default_layer("counts").pull_features(renamed)
+        )
         assert_frame_equal(pulled, expected)
     wrong: Any = "rename"
     assert _code(lambda: cytoplex.scan(source, on_duplicate_ids=wrong)) == "CP-E104"
@@ -444,11 +448,11 @@ def test_the_scanned_file_is_never_the_target(tmp_path: Path) -> None:
 # Terminals that read the file: its tables, its matrices, or both.
 READS: dict[str, Callable[[_cytoplex.Atlas, Path], object]] = {
     "cells": lambda atlas, _: atlas.cells.to_polars(),
-    "genes": lambda atlas, _: atlas.genes.to_polars(),
+    "features": lambda atlas, _: atlas.genes.to_polars(),
     "layer": lambda atlas, _: atlas.layer("counts").to_scipy(),
     "dense_layer": lambda atlas, _: atlas.layer("dense_float64").to_scipy(),
-    "pull_genes": lambda atlas, _: atlas.with_default_layer("counts").pull_genes(
-        [json.loads(atlas.to_json())["nodes"][0]["step"]["gene_ids"][0]]
+    "pull_features": lambda atlas, _: atlas.with_default_layer("counts").pull_features(
+        [json.loads(atlas.to_json())["nodes"][0]["step"]["feature_ids"][0]]
     ),
     "sink_zarr": lambda atlas, folder: atlas.log1p(
         layer="counts", into="log1p"

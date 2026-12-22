@@ -10,14 +10,14 @@
 //! joined with `_` (scanpy's `_combine_categories`; two combinations with one name are
 //! refused, `CP-E130`). It streams the layer's cell blocks once and sums each group's rows:
 //! within a block its cells in table order into a dense `f64` scratch row, then the
-//! block's partial row added to the group's running sparse row (genes increasing), so
+//! block's partial row added to the group's running sparse row (features increasing), so
 //! the sums depend on the store's cell blocks only, never on the thread count (R11), and
 //! integer counts sum exactly (below 2^53). It writes the target store: one row per
 //! group (its `cell_id` the group name, each column `by` at the group's first cell, so
 //! an `Enum` keeps its categories, and `n_cells`), the layer of sums (`sum`: the
 //! layer's dtype, `float32` rounded once from the `f64` sum, `uint32` refused past its
 //! range; `mean`: `float32` of the `f64` sum over the cells), stored zeros dropped (R9),
-//! the source's gene table, and the cell embedding `<by>_centroids` when asked, the row
+//! the source's feature table, and the cell embedding `<by>_centroids` when asked, the row
 //! of each group's first cell, checked equal on every cell of the group. The source's
 //! tiling, every write atomic (the target appears only when complete).
 //! Does not: run a plan (the caller writes the source store from the aggregate's input
@@ -247,7 +247,7 @@ pub fn aggregate_store(
     let store = source.display().to_string();
     let schema = cytoplex_store::open_atlas_schema(source)?;
     let cells = read_table(source, TableAxis::Cells)?;
-    let genes = read_table(source, TableAxis::Genes)?;
+    let features = read_table(source, TableAxis::Features)?;
     let groups = Groups::of(&cells, aggregate.by(), &store)?;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(options.threads.get())
@@ -306,10 +306,10 @@ pub fn aggregate_store(
         dtype: value_dtype,
         options: LayerWriteOptions::default(),
     };
-    let mut writer = StoreWriter::create(target, &genes, &[layer], schema.tiling, false)?;
-    for column in &schema.genes.columns {
+    let mut writer = StoreWriter::create(target, &features, &[layer], schema.tiling, false)?;
+    for column in &schema.features.columns {
         if let ColumnDtype::Enum { ordered: true, .. } = column.dtype {
-            writer.mark_ordered(TableAxis::Genes, &column.name);
+            writer.mark_ordered(TableAxis::Features, &column.name);
         }
     }
     for by in aggregate.by().iter().filter(|by| *by != CELL_ID) {
@@ -349,12 +349,12 @@ pub fn aggregate_store(
     Ok(groups.len() as u64)
 }
 
-/// Each group's running sum: genes increasing, `f64` values.
+/// Each group's running sum: features increasing, `f64` values.
 struct GroupSums {
     rows: Vec<Vec<(u32, f64)>>,
-    /// One dense row of the genes, all 0 between groups.
+    /// One dense row of the features, all 0 between groups.
     scratch: Vec<f64>,
-    /// The genes of `scratch` touched by the current group, and whether each is.
+    /// The features of `scratch` touched by the current group, and whether each is.
     touched: Vec<u32>,
     is_touched: Vec<bool>,
 }
@@ -396,15 +396,15 @@ impl GroupSums {
                 let from = usize::try_from(indptr[row]).unwrap_or(usize::MAX);
                 let to = usize::try_from(indptr[row + 1]).unwrap_or(usize::MAX);
                 for entry in from..to {
-                    let gene = indices[entry];
+                    let feature = indices[entry];
                     let value = match values {
                         CellValues::F32(values) => f64::from(values[entry]),
                         CellValues::U32(values) => f64::from(values[entry]),
                     };
-                    let position = gene as usize;
+                    let position = feature as usize;
                     if !self.is_touched[position] {
                         self.is_touched[position] = true;
-                        self.touched.push(gene);
+                        self.touched.push(feature);
                     }
                     self.scratch[position] += value;
                 }
@@ -413,10 +413,10 @@ impl GroupSums {
             let partial: Vec<(u32, f64)> = self
                 .touched
                 .iter()
-                .map(|&gene| {
-                    let position = gene as usize;
+                .map(|&feature| {
+                    let position = feature as usize;
                     self.is_touched[position] = false;
-                    (gene, std::mem::take(&mut self.scratch[position]))
+                    (feature, std::mem::take(&mut self.scratch[position]))
                 })
                 .collect();
             self.touched.clear();
@@ -427,7 +427,7 @@ impl GroupSums {
     }
 }
 
-/// The sum of two sparse rows (genes increasing): `left + right` gene by gene.
+/// The sum of two sparse rows (features increasing): `left + right` feature by feature.
 fn merge(left: Vec<(u32, f64)>, right: Vec<(u32, f64)>) -> Vec<(u32, f64)> {
     if left.is_empty() {
         return right;
@@ -437,13 +437,13 @@ fn merge(left: Vec<(u32, f64)>, right: Vec<(u32, f64)>) -> Vec<(u32, f64)> {
     let mut right = right.into_iter().peekable();
     loop {
         match (left.peek(), right.peek()) {
-            (Some(&(gene, value)), Some(&(other, more))) => {
-                if gene == other {
-                    merged.push((gene, value + more));
+            (Some(&(feature, value)), Some(&(other, more))) => {
+                if feature == other {
+                    merged.push((feature, value + more));
                     left.next();
                     right.next();
-                } else if gene < other {
-                    merged.push((gene, value));
+                } else if feature < other {
+                    merged.push((feature, value));
                     left.next();
                 } else {
                     merged.push((other, more));
@@ -475,7 +475,7 @@ fn rows_block(
     for (offset, row) in rows.iter_mut().enumerate() {
         let group = first + offset;
         let size = groups.sizes[group] as f64;
-        for (gene, sum) in std::mem::take(row) {
+        for (feature, sum) in std::mem::take(row) {
             let value = match aggregate.how() {
                 AggregateHow::Sum => sum,
                 AggregateHow::Mean => sum / size,
@@ -483,7 +483,7 @@ fn rows_block(
             if value == 0.0 {
                 continue;
             }
-            indices.push(gene);
+            indices.push(feature);
             match dtype {
                 // Rounded once, to nearest, from the f64 sum.
                 #[allow(clippy::cast_possible_truncation)]
@@ -609,7 +609,7 @@ mod tests {
     use super::merge;
 
     #[test]
-    fn merge_adds_shared_genes_and_keeps_the_rest_in_order() {
+    fn merge_adds_shared_features_and_keeps_the_rest_in_order() {
         let left = vec![(0, 1.0), (3, 2.0), (7, 4.0)];
         let right = vec![(1, 0.5), (3, 1.0), (9, 2.0)];
         assert_eq!(

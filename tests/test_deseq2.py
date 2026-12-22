@@ -9,7 +9,7 @@ Parity: PyDESeq2 (``DeseqDataSet(...).differential_expression()`` then ``DeseqSt
 on scanpy's ``get.aggregate`` sums with decoupler's port of edgeR's ``filterByExpr``;
 tolerances ``deseq2.base_mean``, ``deseq2.log2_fold_change`` and ``deseq2.tests``
 (``tests/parity/tolerances.toml``). The fixtures are synthetic single-cell counts
-(gamma-Poisson cells, per-sample biological variation, 10% of genes changed in one
+(gamma-Poisson cells, per-sample biological variation, 10% of features changed in one
 cell type) with 4 or 8 samples per condition, so the fit takes each of PyDESeq2's
 paths: the parametric and the mean dispersion trend, Cook's outliers dropped (fewer
 than 7 replicates) and refitted (7 or more), and a covariate.
@@ -35,7 +35,7 @@ from cytoplex import _cytoplex, cell_column
 from cytoplex.errors import MissingMemberError, PlanError, ResolutionError
 from parity import tolerance
 
-N_GENES = 400
+N_FEATURES = 400
 BY = ["sample", "condition", "cell_type"]
 
 
@@ -44,16 +44,16 @@ def _write(
 ) -> Path:
     """A synthetic single-cell store: ``2 * n_per_condition`` samples (``ctrl`` then
     ``stim``), each with cell types ``B`` and ``T`` (5 to 59 cells each), a ``donor``
-    (3 donors in turn); 40 genes change by 2^(+-1.5) in ``stim`` B cells. With
-    ``outliers``, the first cell gets 2000 more counts in its first 5 genes."""
+    (3 donors in turn); 40 features change by 2^(+-1.5) in ``stim`` B cells. With
+    ``outliers``, the first cell gets 2000 more counts in its first 5 features."""
     anndata = pytest.importorskip("anndata")
     import pandas as pd
     from scipy.sparse import csr_matrix
 
     rng = np.random.default_rng(seed)
-    base = np.exp(rng.normal(-1.0, 1.6, N_GENES))
-    log_fold = np.zeros(N_GENES)
-    changed = rng.choice(N_GENES, 40, replace=False)
+    base = np.exp(rng.normal(-1.0, 1.6, N_FEATURES))
+    log_fold = np.zeros(N_FEATURES)
+    changed = rng.choice(N_FEATURES, 40, replace=False)
     log_fold[changed] = rng.choice([-1.5, 1.5], 40)
     blocks: list[Any] = []
     labels: list[tuple[str, str, str, str]] = []
@@ -62,13 +62,13 @@ def _write(
         condition = "ctrl" if index < n_per_condition else "stim"
         donor = f"d{index % 3}"
         depth = np.exp(rng.normal(0.0, 0.3))
-        biological = np.exp(rng.normal(0.0, 0.35, N_GENES))
+        biological = np.exp(rng.normal(0.0, 0.35, N_FEATURES))
         for cell_type in ["B", "T"]:
             n_cells = int(rng.integers(5, 60))
             mean = base * depth * biological * (1.5 if cell_type == "T" else 1.0)
             if condition == "stim" and cell_type == "B":
                 mean = mean * np.exp(log_fold)
-            rate = rng.gamma(2.0, mean / 2.0, size=(n_cells, N_GENES))
+            rate = rng.gamma(2.0, mean / 2.0, size=(n_cells, N_FEATURES))
             blocks.append(rng.poisson(rate))
             labels += [(sample, condition, cell_type, donor)] * n_cells
     counts = np.vstack(blocks).astype(np.float32)
@@ -84,7 +84,7 @@ def _write(
     adata = anndata.AnnData(
         csr_matrix(counts),
         obs=obs,
-        var=pd.DataFrame(index=[f"g{index}" for index in range(N_GENES)]),
+        var=pd.DataFrame(index=[f"g{index}" for index in range(N_FEATURES)]),
     )
     adata.write_h5ad(path / "cells.h5ad")
     import cytoplex
@@ -107,7 +107,7 @@ def _pseudobulk(path: Path, covariates: list[str]) -> Any:
 
 
 def _reference(path: Path, covariates: list[str], **filter_options: Any) -> Any:
-    """PyDESeq2's results on the genes decoupler's ``filter_by_expr`` keeps."""
+    """PyDESeq2's results on the features decoupler's ``filter_by_expr`` keeps."""
     pytest.importorskip("pydeseq2")
     decoupler = pytest.importorskip("decoupler")
     import pandas as pd
@@ -184,7 +184,7 @@ def test_matches_pydeseq2(
         )
         .collect()
     )
-    # The genes filterByExpr keeps, in gene order.
+    # The features filterByExpr keeps, in feature order.
     assert frame["feature_id"].to_list() == reference.index.tolist()
     _assert_close(
         frame["base_mean"],
@@ -219,7 +219,7 @@ def test_matches_pydeseq2(
         assert reference["pvalue"].isna().sum() > 0
 
 
-def test_genes_follow_filter_by_expr(tmp_path: Path) -> None:
+def test_features_follow_filter_by_expr(tmp_path: Path) -> None:
     """edgeR's rule through decoupler's port, at its defaults and other settings."""
     decoupler = pytest.importorskip("decoupler")
     _write(tmp_path, 8, 5)
@@ -254,7 +254,7 @@ def test_genes_follow_filter_by_expr(tmp_path: Path) -> None:
     every = samples.differential_expression(
         "condition", test="stim", reference="ctrl", filter_by_expression=False
     ).collect()
-    assert every.height == N_GENES
+    assert every.height == N_FEATURES
 
 
 def test_groups_with_few_cells_are_dropped(tmp_path: Path) -> None:
@@ -420,7 +420,7 @@ def test_two_combinations_with_one_name_are_refused(tmp_path: Path) -> None:
 
 
 def test_low_counts_without_the_filter_match_pydeseq2(tmp_path: Path) -> None:
-    """Low-count genes, ``filter_by_expression=False``, 11 samples: gene-wise
+    """Low-count features, ``filter_by_expression=False``, 11 samples: gene-wise
     dispersions reach PyDESeq2's upper bound, ``max(10, n_samples)`` (11 here, not 10),
     which also moves the mean trend (bug-hunter, 6.20: fold changes off by 0.06)."""
     anndata = pytest.importorskip("anndata")
@@ -441,9 +441,9 @@ def test_low_counts_without_the_filter_match_pydeseq2(tmp_path: Path) -> None:
     counts = rng.negative_binomial(2, 2 / (2 + mean)).astype(np.float32)
     assert (n_ctrl, n_stim) == (5, 6)
     names = [f"s{index}" for index in range(condition.size)]
-    genes = [f"g{index}" for index in range(n_features)]
+    features = [f"g{index}" for index in range(n_features)]
     obs = pd.DataFrame({"condition": pd.Categorical(condition)}, index=names)
-    anndata.AnnData(counts, obs=obs, var=pd.DataFrame(index=genes)).write_h5ad(
+    anndata.AnnData(counts, obs=obs, var=pd.DataFrame(index=features)).write_h5ad(
         tmp_path / "bulk.h5ad"
     )
     cytoplex.convert(tmp_path / "bulk.h5ad", tmp_path / "bulk.cpx")
@@ -458,7 +458,7 @@ def test_low_counts_without_the_filter_match_pydeseq2(tmp_path: Path) -> None:
         )
         .collect()
     )
-    table = pd.DataFrame(counts.astype(np.int64), index=names, columns=genes)
+    table = pd.DataFrame(counts.astype(np.int64), index=names, columns=features)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         dds = DeseqDataSet(counts=table, metadata=obs, design="~condition", quiet=True)

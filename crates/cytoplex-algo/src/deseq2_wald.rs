@@ -1,11 +1,11 @@
 //! The Wald test of task 6.20 and its p-value adjustment (PyDESeq2 0.7's
 //! `DeseqStats.summary()` with its defaults).
 //!
-//! Does: per gene, the contrast's log fold change and its standard error from the
+//! Does: per feature, the contrast's log fold change and its standard error from the
 //! fitted model (`wald_test`: `mu` floored at `min_mu`, a `1e-6` ridge), the statistic
 //! and its two-sided normal p-value; the p-values of Cook's outliers discarded; then
 //! DESeq2's independent filtering: Benjamini-Hochberg (scipy's
-//! `false_discovery_control`) over the genes whose base mean reaches each of 50
+//! `false_discovery_control`) over the features whose base mean reaches each of 50
 //! quantile cutoffs, the cutoff picked from a lowess fit of the rejections at `alpha`
 //! (PyDESeq2's own `lowess`), the adjusted p-values of that cutoff kept.
 //! Does not: fit anything (`deseq2_fit.rs`).
@@ -15,9 +15,9 @@ use crate::deseq2_fit::Fit;
 use crate::deseq2_glm::{Design, RIDGE, dot, inverse};
 use crate::distributions::normal_two_sided;
 
-/// One gene's test, `NaN` where PyDESeq2 gives `NaN`.
+/// One feature's test, `NaN` where PyDESeq2 gives `NaN`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct GeneTest {
+pub(crate) struct FeatureTest {
     pub base_mean: f64,
     pub log2_fold_change: f64,
     pub standard_error: f64,
@@ -26,7 +26,7 @@ pub(crate) struct GeneTest {
     pub adjusted_p_value: f64,
 }
 
-/// Test `contrast` (one weight per coefficient) on every gene of `fit`, adjusting at
+/// Test `contrast` (one weight per coefficient) on every feature of `fit`, adjusting at
 /// `alpha`.
 pub(crate) fn wald(
     fit: &Fit,
@@ -34,9 +34,9 @@ pub(crate) fn wald(
     contrast: &[f64],
     min_mu: f64,
     alpha: f64,
-) -> Vec<GeneTest> {
+) -> Vec<FeatureTest> {
     let width = design.width();
-    let mut tests: Vec<GeneTest> = fit
+    let mut tests: Vec<FeatureTest> = fit
         .coefficients
         .iter()
         .zip(&fit.dispersions)
@@ -67,7 +67,7 @@ pub(crate) fn wald(
                 dot(&hc, &mhc).sqrt()
             });
             let statistic = log_fold_change / standard_error;
-            GeneTest {
+            FeatureTest {
                 base_mean,
                 log2_fold_change: log_fold_change / std::f64::consts::LN_2,
                 standard_error: standard_error / std::f64::consts::LN_2,
@@ -237,13 +237,17 @@ fn independent_filtering(p_values: &[f64], base_means: &[f64], alpha: f64) -> Ve
     for &q in &theta {
         let cutoff = quantile(&sorted, q);
         let used: Vec<usize> = (0..n_features)
-            .filter(|&gene| base_means[gene] >= cutoff && !p_values[gene].is_nan())
+            .filter(|&feature| base_means[feature] >= cutoff && !p_values[feature].is_nan())
             .collect();
         let mut column = vec![f64::NAN; n_features];
-        let adjusted =
-            benjamini_hochberg(&used.iter().map(|&gene| p_values[gene]).collect::<Vec<_>>());
-        for (&gene, value) in used.iter().zip(adjusted) {
-            column[gene] = value;
+        let adjusted = benjamini_hochberg(
+            &used
+                .iter()
+                .map(|&feature| p_values[feature])
+                .collect::<Vec<_>>(),
+        );
+        for (&feature, value) in used.iter().zip(adjusted) {
+            column[feature] = value;
         }
         rejections.push(column.iter().filter(|value| **value < alpha).count() as f64);
         results.push(column);
@@ -276,7 +280,7 @@ mod tests {
 
     /// Samples per group of [`refit_counts`]: enough for outliers to be replaced (7).
     const PER_GROUP: usize = 8;
-    /// The outliers of [`refit_counts`]: gene, sample. Gene 33 has two.
+    /// The outliers of [`refit_counts`]: feature, sample. Feature 33 has two.
     const OUTLIERS: [(usize, usize); 9] = [
         (2, 0),
         (9, 15),
@@ -289,8 +293,8 @@ mod tests {
         (46, 1),
     ];
 
-    /// 50 genes in 8 + 8 samples: means from 40 to about 4000, depths from 0.7 to 1.4,
-    /// bounded noise (so no count is an outlier by chance), every third gene changed 2.5
+    /// 50 features in 8 + 8 samples: means from 40 to about 4000, depths from 0.7 to 1.4,
+    /// bounded noise (so no count is an outlier by chance), every third feature changed 2.5
     /// times up or down in the second group, then the [`OUTLIERS`] multiplied by 60.
     fn refit_counts() -> Counts {
         let n = 2 * PER_GROUP;
@@ -305,9 +309,9 @@ mod tests {
         };
         let depths: Vec<f64> = (0..n).map(|_| 0.7 + 0.7 * uniform()).collect();
         let mut values = Vec::with_capacity(50 * n);
-        for gene in 0..50_usize {
-            let mean = 40.0 * (gene as f64 * 0.094).exp();
-            let fold: f64 = match gene % 6 {
+        for feature in 0..50_usize {
+            let mean = 40.0 * (feature as f64 * 0.094).exp();
+            let fold: f64 = match feature % 6 {
                 0 => 2.5,
                 3 => 1.0 / 2.5,
                 _ => 1.0,
@@ -315,7 +319,7 @@ mod tests {
             for (sample, depth) in depths.iter().enumerate() {
                 let fold = if sample < PER_GROUP { 1.0 } else { fold };
                 let noise = 1.0 + 0.8 * (uniform() - 0.5);
-                let outlier = if OUTLIERS.contains(&(gene, sample)) {
+                let outlier = if OUTLIERS.contains(&(feature, sample)) {
                     60.0
                 } else {
                     1.0
@@ -372,12 +376,12 @@ mod tests {
         )
     }
 
-    /// Issue #64: a gene refitted without its count outliers is tested on the replaced
+    /// Issue #64: a feature refitted without its count outliers is tested on the replaced
     /// counts throughout. DESeq2's `lfcShrink` paired the original counts with the
     /// refit's dispersions (thelovelab/DESeq2#136), and PyDESeq2 0.7's `lfc_shrink` does
     /// too, so this compares with the model itself, not with PyDESeq2.
     #[test]
-    fn refitted_genes_are_tested_on_the_replaced_counts() {
+    fn refitted_features_are_tested_on_the_replaced_counts() {
         let counts = refit_counts();
         let n = counts.n_samples;
         let rows: Vec<Vec<f64>> = (0..n)
@@ -397,11 +401,11 @@ mod tests {
         };
         let tests = wald(&fitted, &design, &[0.0, 1.0], options.min_mu, 0.05);
 
-        // Exactly the genes given an outlier are refitted.
+        // Exactly the features given an outlier are refitted.
         let refitted: Vec<usize> = (0..counts.n_features())
-            .filter(|&gene| fitted.coefficients[gene] != first.coefficients[gene])
+            .filter(|&feature| fitted.coefficients[feature] != first.coefficients[feature])
             .collect();
-        let mut injected: Vec<usize> = OUTLIERS.iter().map(|(gene, _)| *gene).collect();
+        let mut injected: Vec<usize> = OUTLIERS.iter().map(|(feature, _)| *feature).collect();
         injected.dedup();
         assert_eq!(refitted, injected);
 
@@ -409,8 +413,8 @@ mod tests {
             (value - expected).abs() <= relative * expected.abs()
         };
         let mut wrong_signs = 0;
-        for &gene in &refitted {
-            let original = counts.gene(gene);
+        for &feature in &refitted {
+            let original = counts.feature(feature);
             let normed: Vec<f64> = original
                 .iter()
                 .zip(&fitted.size_factors)
@@ -423,43 +427,49 @@ mod tests {
             let middle = sorted[3..13].iter().sum::<f64>() / 10.0;
             let replaced: Vec<f64> = (0..n)
                 .map(|sample| {
-                    if OUTLIERS.contains(&(gene, sample)) {
+                    if OUTLIERS.contains(&(feature, sample)) {
                         (middle * fitted.size_factors[sample]).floor()
                     } else {
                         original[sample]
                     }
                 })
                 .collect();
-            let test = &tests[gene];
+            let test = &tests[feature];
             let mean = replaced
                 .iter()
                 .zip(&fitted.size_factors)
                 .map(|(count, size)| count / size)
                 .sum::<f64>()
                 / n as f64;
-            assert!(close(test.base_mean, mean, 1e-12), "gene {gene}: {test:?}");
+            assert!(
+                close(test.base_mean, mean, 1e-12),
+                "feature {feature}: {test:?}"
+            );
 
-            let dispersion = fitted.dispersions[gene];
+            let dispersion = fitted.dispersions[feature];
             let (fold, error, p_value) =
                 exact_two_group_wald(&replaced, &fitted.size_factors, dispersion);
             assert!(
                 (test.log2_fold_change - fold).abs() < 1e-6
                     && close(test.standard_error, error, 1e-6)
                     && close(test.p_value, p_value, 1e-5),
-                "gene {gene}: {test:?}, expected {fold}, {error}, {p_value}"
+                "feature {feature}: {test:?}, expected {fold}, {error}, {p_value}"
             );
 
             // The dispersion is the replaced counts' too, far below the one the outlier
             // gave.
             assert!(
-                dispersion < 0.2 * first.dispersions[gene],
-                "gene {gene}: {dispersion} after {}",
-                first.dispersions[gene]
+                dispersion < 0.2 * first.dispersions[feature],
+                "feature {feature}: {dispersion} after {}",
+                first.dispersions[feature]
             );
             // The mix-up would show: the original counts with the refit's dispersion give
             // another fold change, some of the opposite sign.
             let (mixed, ..) = exact_two_group_wald(original, &fitted.size_factors, dispersion);
-            assert!((mixed - fold).abs() > 1.0, "gene {gene}: {mixed}, {fold}");
+            assert!(
+                (mixed - fold).abs() > 1.0,
+                "feature {feature}: {mixed}, {fold}"
+            );
             wrong_signs += usize::from(mixed * fold < 0.0);
         }
         assert!(wrong_signs > 0);

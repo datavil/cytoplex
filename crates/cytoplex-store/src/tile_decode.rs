@@ -1,10 +1,10 @@
 //! Join the tiles of a layer back into CSR rows, checking them (format.md §1.2, §4.3).
 //!
 //! Does: check `tile_offsets` and each tile's `indptr` and local indices, then append
-//! a cell block's rows, gene blocks in increasing order, with global gene indices.
+//! a cell block's rows, feature blocks in increasing order, with global feature indices.
 //! Pure, in-memory.
-//! Does not: read storage, select genes or cells (see `tile_reader`), or check for stored zeros
-//! (readers MAY assume none, format.md §4.6).
+//! Does not: read storage, select features or cells (see `tile_reader`), or check for
+//! stored zeros (readers MAY assume none, format.md §4.6).
 
 use std::ops::Range;
 
@@ -109,12 +109,13 @@ pub(crate) fn decode_cell_block<T: Copy>(
             let start = tile_offsets[first_tile + feature_block] as usize;
             let from = start + tile_indptr[row] as usize;
             let to = start + tile_indptr[row + 1] as usize;
-            let gene_start = feature_block as u64 * grid.feature_block_size();
-            // Checked above: local < width(g), so gene_start + local < n_features <= 2^32 - 1.
+            let feature_start = feature_block as u64 * grid.feature_block_size();
+            // Checked above: local < width(g), so feature_start + local < n_features <=
+            // 2^32 - 1.
             out.indices.extend(
                 indices[from..to]
                     .iter()
-                    .map(|&local| (gene_start + u64::from(local)) as u32),
+                    .map(|&local| (feature_start + u64::from(local)) as u32),
             );
             out.data.extend_from_slice(&data[from..to]);
         }
@@ -161,7 +162,7 @@ pub(crate) fn check_tile_indptr(
 }
 
 /// Check the local rows `rows` of a tile whose `indptr` passed [`check_tile_indptr`]:
-/// each row's local indices strictly increase below the gene block's width.
+/// each row's local indices strictly increase below the feature block's width.
 /// `row_indices` holds the tile's entries `indptr[rows.start]..indptr[rows.end]`.
 pub(crate) fn check_tile_rows(
     layer: &str,
@@ -183,12 +184,12 @@ pub(crate) fn check_tile_rows(
         let row_indices = &row_indices[entries];
         if let Some(&local) = row_indices.iter().find(|&&local| u64::from(local) >= width) {
             return fail(format!(
-                "row {row}: local gene index {local} is not below the block width {width}"
+                "row {row}: local feature index {local} is not below the block width {width}"
             ));
         }
         if row_indices.windows(2).any(|pair| pair[1] <= pair[0]) {
             return fail(format!(
-                "row {row}: gene indices are not strictly increasing"
+                "row {row}: feature indices are not strictly increasing"
             ));
         }
     }
@@ -300,11 +301,12 @@ mod tests {
         );
         assert!(
             problem(decode(good, [2, 0, 0, 1, 0]))
-                .contains("local gene index 2 is not below the block width 2")
+                .contains("local feature index 2 is not below the block width 2")
         );
         assert!(
-            problem(decode(good, [0, 0, 1, 1, 0]))
-                .contains("tile (0, 2): row 0: local gene index 1 is not below the block width 1")
+            problem(decode(good, [0, 0, 1, 1, 0])).contains(
+                "tile (0, 2): row 0: local feature index 1 is not below the block width 1"
+            )
         );
         // Block 1 has one row, so row 2 of its tiles is padding and must repeat row 1.
         let mut out = empty_out();
@@ -336,6 +338,6 @@ mod tests {
             &entries(&[0, 2], &[3, 1], &[1.0, 2.0]),
             &mut out,
         );
-        assert!(problem(found).contains("row 0: gene indices are not strictly increasing"));
+        assert!(problem(found).contains("row 0: feature indices are not strictly increasing"));
     }
 }

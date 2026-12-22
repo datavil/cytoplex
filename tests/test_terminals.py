@@ -26,10 +26,10 @@ import numpy.typing as npt
 import polars as pl
 import pytest
 import scipy.sparse
-from cytoplex import _cytoplex, gene_column
+from cytoplex import _cytoplex, feature_column
 from cytoplex.qc import total_counts, total_counts_in
 
-# The cells x genes counts of the store below (Matrix Market is genes x cells).
+# The cells x features counts of the store below (Matrix Market is features x cells).
 COUNTS = np.array([[5, 0, 1], [0, 7, 0]], dtype=np.uint32)
 
 # The return type each terminal declares in the stub (R3: one type).
@@ -70,7 +70,7 @@ def _csr(matrix: object) -> _Csr:
 
 @pytest.fixture
 def store(tmp_path: Path) -> Path:
-    """A 2-cell, 3-gene store with one layer ``counts`` (as ``tests/test_handles.py``)."""
+    """A 2-cell, 3-feature store with one layer ``counts`` (as ``tests/test_handles.py``)."""
     source = tmp_path / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(
@@ -110,11 +110,11 @@ def test_table_terminals_return_polars(store: Path) -> None:
         lazy = table.lazy()
         assert type(lazy) is pl.LazyFrame
         assert lazy.collect().equals(frame)
-    genes = atlas.genes.to_polars()
-    assert genes["feature_id"].to_list() == ["ENSG01", "ENSG02", "ENSG03"]
-    assert genes.schema["feature_id"] == pl.String
-    assert isinstance(genes.schema["symbol"], pl.Enum)
-    assert genes["symbol"].to_list() == ["CD3E", "CD4", "MS4A1"]
+    features = atlas.genes.to_polars()
+    assert features["feature_id"].to_list() == ["ENSG01", "ENSG02", "ENSG03"]
+    assert features.schema["feature_id"] == pl.String
+    assert isinstance(features.schema["symbol"], pl.Enum)
+    assert features["symbol"].to_list() == ["CD3E", "CD4", "MS4A1"]
     assert atlas.cells.to_polars()["cell_id"].to_list() == ["AAAC-1", "AAAG-1"]
 
 
@@ -204,10 +204,10 @@ def test_plan_with_steps(store: Path) -> None:
     assert raised.value.fields["n_rows"] == 1
 
 
-def test_selected_genes(store: Path) -> None:
-    """Genes come back in the order ``select_genes`` gave them, in the table and the
+def test_selected_features(store: Path) -> None:
+    """Features come back in the order ``select_features`` gave them, in the table and the
     matrix alike."""
-    atlas = cytoplex.scan(store).select_genes(["ENSG03", "ENSG01"])
+    atlas = cytoplex.scan(store).select_features(["ENSG03", "ENSG01"])
     assert atlas.genes.to_polars()["feature_id"].to_list() == ["ENSG03", "ENSG01"]
     expected = COUNTS[:, [2, 0]]
     np.testing.assert_array_equal(
@@ -285,9 +285,9 @@ def test_frames_are_handed_over_without_a_copy() -> None:
 
 
 def test_table_dtypes_after_the_handoff(store: Path) -> None:
-    genes = cytoplex.scan(store).genes.to_polars()
-    assert genes.dtypes[0] == pl.String
-    assert genes.schema["symbol"] == pl.Enum(["CD3E", "CD4", "MS4A1"])
+    features = cytoplex.scan(store).genes.to_polars()
+    assert features.dtypes[0] == pl.String
+    assert features.schema["symbol"] == pl.Enum(["CD3E", "CD4", "MS4A1"])
     cells = _with_steps(store).cells.to_polars()
     assert cells.schema == pl.Schema({"cell_id": pl.String, "total": pl.Float64})
     assert cells.rows() == [("AAAG-1", 7.0)]
@@ -388,7 +388,7 @@ def test_rank_genes_groups_dtypes_after_the_handoff(tmp_path: Path) -> None:
     )
     store = tmp_path / "four.cpx"
     cytoplex.convert(source, store, layer="counts")
-    first = gene_column("symbol") == "CD3E"
+    first = feature_column("symbol") == "CD3E"
     lazy = (
         cytoplex.scan(store)
         .with_default_layer("counts")

@@ -16,13 +16,13 @@ from pathlib import Path
 
 import cytoplex
 import pytest
-from cytoplex import cell_column, gene_column
+from cytoplex import cell_column, feature_column
 from cytoplex._cytoplex import Atlas
 
 
 @pytest.fixture
 def store(tmp_path: Path) -> Path:
-    """A 2-cell, 3-gene store with the layer ``counts``, alone in its folder."""
+    """A 2-cell, 3-feature store with the layer ``counts``, alone in its folder."""
     source = tmp_path / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(
@@ -43,7 +43,7 @@ def store(tmp_path: Path) -> Path:
 
 def _pipeline(atlas: Atlas) -> Atlas:
     return (
-        atlas.filter(gene_column("feature_type") == "Gene Expression")
+        atlas.filter(feature_column("feature_type") == "Gene Expression")
         .normalize_total(1e4, layer="counts", into="norm")
         .log1p(layer="norm", into="log1p")
         .filter(cell_column("cell_id") != "AAAC-1")
@@ -78,7 +78,7 @@ Atlas  ≤ 2 cells × ≤ 3 features
 ├─ embeddings
 │  ├─ X_pca           1 column             planned
 │  └─ X_pca_loadings  1 column (features)  planned
-└─ plan  scan → filter_genes → normalize_total → log1p → filter_cells → pca"""
+└─ plan  scan → filter_features → normalize_total → log1p → filter_cells → pca"""
 
 
 def test_repr_is_a_tree_of_what_the_atlas_holds(store: Path) -> None:
@@ -128,5 +128,5 @@ def test_str_is_still_the_plan_node_by_node(store: Path) -> None:
     atlas = cytoplex.scan(store).with_default_layer("counts")
     assert str(atlas).splitlines() == [
         'WITH_DEFAULT_LAYER "counts"',
-        f'SCAN "{store}" (2 cells x 3 genes)',
+        f'SCAN "{store}" (2 cells x 3 features)',
     ]

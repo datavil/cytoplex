@@ -1,6 +1,6 @@
 //! Task 5.2: the pipeline executor on a store written for the test.
 //!
-//! The store has 1000 cells x 300 genes of seeded `uint32` counts (an all-zero cell
+//! The store has 1000 cells x 300 features of seeded `uint32` counts (an all-zero cell
 //! included) in 64 x 128 tiles, so 16 cell blocks of 3 tiles each. Checked: the stream
 //! of `normalize_total(1e4)` then `log1p` equals the same maps computed by hand, in cell
 //! order, bit for bit, on 1 to 8 threads and 1 to 5 blocks in flight (R11); the fused
@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneIds, Literal, QcMetric, Tiling};
+use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureIds, Literal, QcMetric, Tiling};
 use cytoplex_exec::{
     CellGraph, CellValues, ExecuteOptions, NodeStatistics, Pipeline, PipelineBlock, cluster,
     connectivities, nearest_neighbors, umap_layout,
@@ -45,7 +45,7 @@ use zarrs::storage::byte_range::{ByteRange, ByteRangeIterator};
 use zarrs::storage::{MaybeBytesIterator, ReadableStorageTraits, StorageError, StoreKey};
 
 const N_CELLS: usize = 1000;
-const N_GENES: usize = 300;
+const N_FEATURES: usize = 300;
 const ZERO_CELL: usize = 5;
 const TILING: Tiling = Tiling {
     cell_block_size: 64,
@@ -66,16 +66,16 @@ impl Lcg {
     }
 }
 
-/// The counts, one sparse row per cell: (gene, count) with increasing genes.
+/// The counts, one sparse row per cell: (feature, count) with increasing features.
 fn counts() -> Vec<Vec<(u32, u32)>> {
     let mut random = Lcg(7);
     (0..N_CELLS)
         .map(|cell| {
-            (0..N_GENES as u32)
-                .filter_map(|gene| {
+            (0..N_FEATURES as u32)
+                .filter_map(|feature| {
                     let draw = random.next();
                     (cell != ZERO_CELL && draw.is_multiple_of(10))
-                        .then_some((gene, 1 + (draw / 10 % 40) as u32))
+                        .then_some((feature, 1 + (draw / 10 % 40) as u32))
                 })
                 .collect()
         })
@@ -90,11 +90,13 @@ fn write_store(target: &Path) {
 /// [`write_store`] with the layer written by `options`.
 fn write_store_with(target: &Path, options: LayerWriteOptions) {
     let rows = counts();
-    let gene_ids: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
+    let feature_ids: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect();
     let cell_ids: Vec<String> = (0..N_CELLS).map(|cell| format!("c{cell}")).collect();
-    let genes = DataFrame::new(
-        N_GENES,
-        vec![Series::new("feature_id".into(), gene_ids).into_column()],
+    let features = DataFrame::new(
+        N_FEATURES,
+        vec![Series::new("feature_id".into(), feature_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -107,26 +109,27 @@ fn write_store_with(target: &Path, options: LayerWriteOptions) {
         dtype: ValueDtype::U32,
         options,
     }];
-    let mut writer = StoreWriter::create(target, &genes, &specs, TILING, false).unwrap();
+    let mut writer = StoreWriter::create(target, &features, &specs, TILING, false).unwrap();
     let mut indptr = vec![0_u64];
     let (mut indices, mut data) = (Vec::new(), Vec::new());
     for row in &rows {
-        for &(gene, count) in row {
-            indices.push(gene);
+        for &(feature, count) in row {
+            indices.push(feature);
             data.push(count);
         }
         indptr.push(indices.len() as u64);
     }
     writer
-        .push(&[CellBlock::from_u32(indptr, indices, data, N_GENES as u64).unwrap()])
+        .push(&[CellBlock::from_u32(indptr, indices, data, N_FEATURES as u64).unwrap()])
         .unwrap();
     writer.finish(&cells, None).unwrap();
 }
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
 /// `normalize_total(1e4)` of `counts` into `norm`, then `log1p` of `norm` into `log1p`.
@@ -155,7 +158,7 @@ fn threads(threads: usize) -> ExecuteOptions {
     ExecuteOptions::new(NonZeroUsize::new(threads).unwrap())
 }
 
-/// One row of a layer: (gene, value bits).
+/// One row of a layer: (feature, value bits).
 type Row = Vec<(u32, u32)>;
 
 /// Every row of `layer`, in stream order, and the cell positions and block numbers.
@@ -176,7 +179,7 @@ fn rows_of(blocks: &[PipelineBlock], layer: &str) -> (Vec<u64>, Vec<u64>, Vec<Ro
                 layer.indices()[range.clone()]
                     .iter()
                     .zip(&values[range])
-                    .map(|(&gene, value)| (gene, value.to_bits()))
+                    .map(|(&feature, value)| (feature, value.to_bits()))
                     .collect(),
             );
         }
@@ -194,9 +197,9 @@ fn expected_rows() -> Vec<Row> {
             let divisor = total as f32 / TARGET_SUM as f32;
             let divisor = if divisor == 0.0 { 1.0 } else { divisor };
             row.iter()
-                .map(|&(gene, count)| {
+                .map(|&(feature, count)| {
                     let normalized = count as f32 / divisor;
-                    (gene, cytoplex_exec::log1p(normalized).to_bits())
+                    (feature, cytoplex_exec::log1p(normalized).to_bits())
                 })
                 .collect()
         })
@@ -283,8 +286,8 @@ fn devices_auto_runs_the_same_bits_and_named_gpus_are_refused_first() {
     }
 }
 
-/// `preprocess`, then a cell filter on the `log1p` layer's totals and a gene's values
-/// (no GPU kernel for the gene's values, task 9.10, so the whole filter stays on the
+/// `preprocess`, then a cell filter on the `log1p` layer's totals and a feature's values
+/// (no GPU kernel for the feature's values, task 9.10, so the whole filter stays on the
 /// CPU) and a second `normalize_total` of `log1p` into `renorm`, reading the filter's
 /// output.
 fn alternating(store: &Path, request: DeviceRequest, devices: Devices) -> PhysicalPlan {
@@ -372,8 +375,9 @@ fn a_chain_alternating_devices_runs_like_the_cpu() {
         let mut other_bits = 0_usize;
         for (gpu_row, cpu_row) in on_gpu.2.iter().zip(&cpu.2) {
             assert_eq!(gpu_row.len(), cpu_row.len(), "{layer}: structure");
-            for (&(gpu_gene, gpu_bits), &(cpu_gene, cpu_bits)) in gpu_row.iter().zip(cpu_row) {
-                assert_eq!(gpu_gene, cpu_gene, "{layer}: structure");
+            for (&(gpu_feature, gpu_bits), &(cpu_feature, cpu_bits)) in gpu_row.iter().zip(cpu_row)
+            {
+                assert_eq!(gpu_feature, cpu_feature, "{layer}: structure");
                 let (gpu_value, cpu_value) = (
                     f64::from(f32::from_bits(gpu_bits)),
                     f64::from(f32::from_bits(cpu_bits)),
@@ -469,7 +473,7 @@ fn every_node_runs_and_a_missing_output_is_refused() {
     let store = work.path().join("atlas.cpx");
     write_store(&store);
     let base = scan(&store);
-    // `select_genes` and the other 5.8 steps run now, sinks since 5.9, `scale` since
+    // `select_features` and the other 5.8 steps run now, sinks since 5.9, `scale` since
     // 6.4, `pca` since 6.5, `neighbors` since 6.6, `leiden`/`louvain` since 6.8, and a
     // clustering past a `take_cells` above its `neighbors` since 5.11 (the subgraph of
     // the kept cells, `embeddings_graphs.rs`).
@@ -574,10 +578,10 @@ fn bytes_streamed(store: &Path, plan: &Arc<Plan>, members: Vec<Member>) -> u64 {
     read(&Pipeline::new(&physical, 0).unwrap())
 }
 
-/// Issue 35: a run that reads some genes reads their gene blocks only. The store has
-/// three, of 128, 128 and 44 genes; G290 and G299 are in the last.
+/// Issue 35: a run that reads some features reads their feature blocks only. The store has
+/// three, of 128, 128 and 44 features; G290 and G299 are in the last.
 #[test]
-fn a_few_genes_read_only_their_gene_blocks() {
+fn a_few_features_read_only_their_feature_blocks() {
     let work = tempfile::tempdir().unwrap();
     let store = work.path().join("atlas.cpx");
     // Chunks smaller than a tile: a default one holds most of this small layer.
@@ -601,13 +605,13 @@ fn a_few_genes_read_only_their_gene_blocks() {
         vec![Member::CellColumn("value".to_owned())],
     );
     let selected = atlas
-        .select_genes(["G299", "G290"].map(str::to_owned))
+        .select_features(["G299", "G290"].map(str::to_owned))
         .unwrap();
     let two = bytes_streamed(&store, &selected, layer());
     for some in [one, two] {
         assert!(some * 2 < whole, "read {some} of {whole} bytes");
     }
-    // The layer itself is still read whole beside the gene.
+    // The layer itself is still read whole beside the feature.
     let both = bytes_streamed(&store, &pulled, layer());
     assert_eq!(both, whole);
 }
@@ -702,7 +706,8 @@ fn highly_variable_genes_over_no_cell_is_refused() {
                 .highly_variable_genes(Some("counts"), flavor, Some(2), batch_key)
                 .unwrap();
             let output =
-                Output::members(&plan, [Member::GeneColumn("highly_variable".to_owned())]).unwrap();
+                Output::members(&plan, [Member::FeatureColumn("highly_variable".to_owned())])
+                    .unwrap();
             let physical =
                 physical_plan(&[output], OptimizeOptions::ALL, PhysicalOptions::default());
             let Err(error) = Pipeline::new(&physical, 0).unwrap().run(threads(2)) else {

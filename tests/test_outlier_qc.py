@@ -1,8 +1,8 @@
-"""Task 6.22: outlier QC by MADs (``qc.is_outlier``) and ``qc.percent_counts_in_top_genes``.
+"""Task 6.22: outlier QC by MADs (``qc.is_outlier``) and ``qc.percent_counts_in_top_features``.
 
 Done when: the flags equal scater's ``isOutlier`` and the sc-best-practices book's Python
 ``is_outlier`` on pbmc3k and a multi-sample fixture (``synthetic``, three batches of
-different depth, flagged per batch); ``percent_counts_in_top_genes`` matches scanpy's
+different depth, flagged per batch); ``percent_counts_in_top_features`` matches scanpy's
 ``calculate_qc_metrics``.
 
 scater's flags are stored (``fixtures/reference/scater``, made by R through
@@ -24,20 +24,20 @@ import cytoplex
 import numpy as np
 import polars as pl
 import pytest
-from cytoplex import _cytoplex, cell_column, dtypes, gene_column
+from cytoplex import _cytoplex, cell_column, dtypes, feature_column
 from cytoplex.qc import (
-    genes_detected,
+    features_detected,
     is_outlier,
     percent_counts_in,
-    percent_counts_in_top_genes,
+    percent_counts_in_top_features,
     total_counts,
 )
 from numpy.typing import NDArray
 from parity import tolerance
 
-MITOCHONDRIAL = gene_column("symbol").str.starts_with("MT-")
+MITOCHONDRIAL = feature_column("symbol").str.starts_with("MT-")
 SCATER_CONSTANT = 1.4826
-# scanpy refuses an n beyond the genes (synthetic has 400).
+# scanpy refuses an n beyond the features (synthetic has 400).
 TOP = {"pbmc3k": (1, 20, 50, 100, 200, 500), "synthetic": (1, 20, 50, 100, 200)}
 FIXTURES = ("pbmc3k", "synthetic")
 
@@ -68,8 +68,8 @@ def _metrics() -> dict[str, Any]:
     computes it, with its ``n_mads`` and side."""
     return {
         "log1p_total_counts": (total_counts().log1p(), 5.0, "both"),
-        "log1p_genes_detected": (genes_detected().log1p(), 5.0, "both"),
-        "percent_top_20": (percent_counts_in_top_genes(20), 5.0, "both"),
+        "log1p_genes_detected": (features_detected().log1p(), 5.0, "both"),
+        "percent_top_20": (percent_counts_in_top_features(20), 5.0, "both"),
         "percent_mito_higher": (percent_counts_in(MITOCHONDRIAL), 3.0, "higher"),
         "total_counts_lower": (total_counts(), 3.0, "lower"),
     }
@@ -90,8 +90,8 @@ def test_constructors_and_their_checks() -> None:
     assert repr(
         is_outlier(cell_column("x"), 3, side="lower", constant=SCATER_CONSTANT)
     ) == ("is_outlier(cell_column('x'), 3.0, side='lower', constant=1.4826)")
-    assert repr(percent_counts_in_top_genes(50, layer="counts")) == (
-        "percent_counts_in_top_genes(50, layer='counts')"
+    assert repr(percent_counts_in_top_features(50, layer="counts")) == (
+        "percent_counts_in_top_features(50, layer='counts')"
     )
     for bad_n_mads in (-1.0, float("nan"), float("inf")):
         with pytest.raises(cytoplex.PlanError) as raised:
@@ -112,7 +112,7 @@ def test_constructors_and_their_checks() -> None:
     # Issue #10: outside 64 bits it raised OverflowError.
     for n in (0, -1, 2**64, -(10**30)):
         with pytest.raises(cytoplex.PlanError) as raised:
-            percent_counts_in_top_genes(n)
+            percent_counts_in_top_features(n)
         assert raised.value.code == "CP-E215"
         assert f"n={n})" in str(raised.value)
 
@@ -241,12 +241,12 @@ def test_flags_equal_the_book_is_outlier(fixture: str, folder: Path) -> None:
         adata, qc_vars=["mt"], percent_top=[20], log1p=True, inplace=True
     )
     adata = adata[adata.obs["total_counts"] > 0].copy()
-    # The book's cases: n_mads 5 on the counts, genes and top-20 share, 3 on the
+    # The book's cases: n_mads 5 on the counts, features and top-20 share, 3 on the
     # mitochondrial share (scanpy's column, cytoplex's expression).
     cases: dict[str, tuple[str, Any, float]] = {
         "counts": ("log1p_total_counts", total_counts().log1p(), 5.0),
-        "genes": ("log1p_n_genes_by_counts", genes_detected().log1p(), 5.0),
-        "top": ("pct_counts_in_top_20_genes", percent_counts_in_top_genes(20), 5.0),
+        "features": ("log1p_n_genes_by_counts", features_detected().log1p(), 5.0),
+        "top": ("pct_counts_in_top_20_genes", percent_counts_in_top_features(20), 5.0),
         "mito": ("pct_counts_mt", percent_counts_in(MITOCHONDRIAL), 3.0),
     }
     by = "batch" if fixture == "synthetic" else None
@@ -280,9 +280,11 @@ def test_flags_equal_the_book_is_outlier(fixture: str, folder: Path) -> None:
 
 
 @pytest.mark.parametrize("fixture", FIXTURES)
-def test_percent_counts_in_top_genes_equals_scanpy(fixture: str, folder: Path) -> None:
+def test_percent_counts_in_top_features_equals_scanpy(
+    fixture: str, folder: Path
+) -> None:
     """``pct_counts_in_top_<n>_genes`` of ``calculate_qc_metrics``: bit for bit on
-    counts; within ``qc.top_genes`` on a ``float32`` layer (scanpy sums the top values
+    counts; within ``qc.top_features`` on a ``float32`` layer (scanpy sums the top values
     in ``float32``, cytoplex in ``float64``)."""
     sc = pytest.importorskip("scanpy")
     from fixtures.interop import to_anndata
@@ -295,7 +297,7 @@ def test_percent_counts_in_top_genes_equals_scanpy(fixture: str, folder: Path) -
     sc.pp.calculate_qc_metrics(adata, percent_top=list(top), inplace=True)
     atlas = cytoplex.scan(_store(fixture, folder)).with_default_layer("counts")
     cells = atlas.with_cells(
-        **{f"top_{n}": percent_counts_in_top_genes(n) for n in top}
+        **{f"top_{n}": percent_counts_in_top_features(n) for n in top}
     ).cells.to_polars()
     for n in top:
         assert cells.schema[f"top_{n}"] == pl.Float64
@@ -307,7 +309,7 @@ def test_percent_counts_in_top_genes_equals_scanpy(fixture: str, folder: Path) -
     # A float32 layer (normalize_total + log1p): scanpy's float32 sums.
     normalized = atlas.normalize_total(target_sum=1e4).log1p()
     computed = normalized.with_cells(
-        **{f"top_{n}": percent_counts_in_top_genes(n, layer="log1p") for n in top}
+        **{f"top_{n}": percent_counts_in_top_features(n, layer="log1p") for n in top}
     ).cells.to_polars()
     sc.pp.normalize_total(adata, target_sum=1e4)
     sc.pp.log1p(adata)
@@ -316,19 +318,21 @@ def test_percent_counts_in_top_genes_equals_scanpy(fixture: str, folder: Path) -
         np.testing.assert_allclose(
             computed[f"top_{n}"].to_numpy(),
             adata.obs[f"pct_counts_in_top_{n}_genes"].to_numpy(),
-            rtol=tolerance("qc.top_genes"),
+            rtol=tolerance("qc.top_features"),
             err_msg=str(n),
         )
 
 
-def test_top_genes_beyond_the_genes_present_take_every_gene(folder: Path) -> None:
-    """scanpy raises for an n beyond the genes; cytoplex sums every value (deviations.md)."""
+def test_top_features_beyond_the_features_present_take_every_feature(
+    folder: Path,
+) -> None:
+    """scanpy raises for an n beyond the features; cytoplex sums every value (deviations.md)."""
     cells = (
         cytoplex.scan(_store("synthetic", folder))
         .with_default_layer("counts")
         .with_cells(
-            every=percent_counts_in_top_genes(400),
-            beyond=percent_counts_in_top_genes(10_000),
+            every=percent_counts_in_top_features(400),
+            beyond=percent_counts_in_top_features(10_000),
             total=total_counts(),
         )
         .cells.to_polars()
@@ -367,15 +371,15 @@ def test_flags_follow_the_cells_reaching_the_step(folder: Path) -> None:
 
 def test_a_recomputed_column_inside_the_flag_is_substituted(folder: Path) -> None:
     """``.recompute()`` inside ``is_outlier``'s input runs the column's recipe on the
-    genes kept, in a filter and in ``with_cells`` (the bug hunt found it refused)."""
+    features kept, in a filter and in ``with_cells`` (the bug hunt found it refused)."""
     atlas = (
         cytoplex.scan(_store("synthetic", folder))
         .with_default_layer("counts")
         .with_cells(total=total_counts())
         .collect()
     )
-    genes = atlas.genes.to_polars()["feature_id"].to_list()[:100]
-    subset = atlas.select_genes(genes)
+    features = atlas.genes.to_polars()["feature_id"].to_list()[:100]
+    subset = atlas.select_features(features)
     recomputed = is_outlier(cell_column("total").recompute(), 1, by="batch")
     direct = is_outlier(total_counts(), 1, by="batch")
     flags = subset.with_cells(flag=recomputed).cells.to_polars()["flag"]

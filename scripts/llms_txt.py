@@ -62,14 +62,14 @@ How to use it:
   parts as Polars, NumPy or SciPy through `pull`, `select` and the handles'
   `to_*` methods (each says whether it copies).
 - Expressions are typed by axis: `cell_column`, `gene_expression`, `cytoplex.qc.*`
-  build `CellExpr`, `gene_column` and `cell_profile` build `GeneExpr`; mixing them
+  build `CellExpr`, `feature_column` and `cell_profile` build `FeatureExpr`; mixing them
   fails when the plan is built.
 - Every error is a `CytoplexError` subclass with a stable `CP-Exxx` code and a fix.
 - Seed, layer, device and memory limit are arguments; there is no global state.
 
 The examples run as doctests (`tests/test_llms_txt.py`) in a namespace holding every
 name of `cytoplex` and `cytoplex.qc`, and `store`: the path of a small `.cpx` store of 2
-cells (`AAAC-1`, `AAAG-1`) by 3 genes (`CD3E`, `CD4`, `MS4A1`) with one integer
+cells (`AAAC-1`, `AAAG-1`) by 3 features (`CD3E`, `CD4`, `MS4A1`) with one integer
 layer `counts`; `store_with_members` is a copy whose schema also lists an embedding
 `X_pca` and a graph `connectivities`.
 """

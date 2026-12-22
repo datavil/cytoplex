@@ -10,18 +10,18 @@ is on for this file), every other line must type-check.
 
 from typing import assert_type
 
-from cytoplex import cell_col, cell_column, gene_col, gene_column
-from cytoplex._cytoplex import Atlas, CellExpr, GeneExpr
+from cytoplex import cell_col, cell_column, feature_col, feature_column
+from cytoplex._cytoplex import Atlas, CellExpr, FeatureExpr
 from cytoplex.dtypes import Boolean, Unknown
 
 
 def accepted(atlas: Atlas) -> None:
     assert_type(cell_col("n_features"), CellExpr[Unknown])
-    assert_type(gene_col("symbol"), GeneExpr[Unknown])
+    assert_type(feature_col("symbol"), FeatureExpr[Unknown])
     assert_type(cell_col("n_features") > 200, CellExpr[Boolean])
-    assert_type(gene_col("symbol").str.starts_with("MT-"), GeneExpr[Boolean])
+    assert_type(feature_col("symbol").str.starts_with("MT-"), FeatureExpr[Boolean])
     assert_type(cell_col("a") & cell_column("b"), CellExpr[Boolean])
-    assert_type(atlas.filter(gene_col("highly_variable")), Atlas)
+    assert_type(atlas.filter(feature_col("highly_variable")), Atlas)
     assert_type(atlas.hvg(), Atlas)
     assert_type(atlas.agg("cluster"), Atlas)
     assert_type(atlas.agg(["sample", "cluster"], layer="counts", how="mean"), Atlas)
@@ -32,9 +32,9 @@ def accepted(atlas: Atlas) -> None:
 
 
 def rejected(atlas: Atlas) -> None:
-    _ = cell_col("a") & gene_col("b")  # pyright: ignore[reportOperatorIssue]
+    _ = cell_col("a") & feature_col("b")  # pyright: ignore[reportOperatorIssue]
     _ = cell_col(name="a")  # pyright: ignore[reportCallIssue]
-    _ = gene_column("a") | cell_col("b")  # pyright: ignore[reportOperatorIssue]
+    _ = feature_column("a") | cell_col("b")  # pyright: ignore[reportOperatorIssue]
     _ = atlas.hvg(flavor="pearson")  # pyright: ignore[reportArgumentType]
     _ = atlas.hvg("log1p")  # pyright: ignore[reportCallIssue]
     _ = atlas.agg("cluster", how="median")  # pyright: ignore[reportArgumentType]

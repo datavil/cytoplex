@@ -1,7 +1,7 @@
 //! The small dense steps of the streamed PCA (task 6.5), with faer on one thread per
 //! product.
 //!
-//! Does: hold row-major `f64` matrices ([`Dense`]: genes x columns, as the passes fold
+//! Does: hold row-major `f64` matrices ([`Dense`]: features x columns, as the passes fold
 //! them); grow the PCA's Krylov basis by one block ([`Krylov::grow`]: project the block's
 //! product off the basis twice, orthonormalise it by a thin SVD and drop the directions
 //! it no longer adds), with the covariance on the basis (`T = Q^T C Q`) grown beside it,
@@ -102,7 +102,7 @@ impl Dense {
     }
 }
 
-/// The PCA's Krylov basis `Q` (orthonormal columns, genes x columns, block by block) and
+/// The PCA's Krylov basis `Q` (orthonormal columns, features x columns, block by block) and
 /// the centred covariance `C` on it.
 #[derive(Debug, Clone)]
 pub(crate) struct Krylov {
@@ -214,7 +214,7 @@ impl Krylov {
     /// the loadings (`rows x n_components`, orthonormal columns), each flipped so its
     /// largest absolute value is positive. Directions beyond the basis complete the
     /// loadings with eigenvalue 0 (the basis spans every direction of non-zero variance
-    /// when it is narrower than `n_components`). `rows` is the genes.
+    /// when it is narrower than `n_components`). `rows` is the features.
     pub(crate) fn loadings(
         &self,
         ritz: &Ritz,
@@ -375,18 +375,18 @@ pub(crate) fn norm(matrix: &Dense) -> f64 {
 }
 
 /// `count` orthonormal columns orthogonal to `columns` (orthonormal): each time the
-/// unit vector of the gene least covered so far (the first such gene on ties), with the
-/// columns projected off twice.
+/// unit vector of the feature least covered so far (the first such feature on ties), with
+/// the columns projected off twice.
 fn complement(columns: &Dense, count: usize) -> Dense {
     let mut all = columns.clone();
     let mut added = Dense::zeros(columns.rows, 0);
     for _ in 0..count {
         let covered = |row: usize| all.row(row).iter().map(|value| value * value).sum::<f64>();
-        let gene = (0..all.rows)
+        let feature = (0..all.rows)
             .min_by(|&left, &right| covered(left).total_cmp(&covered(right)))
             .unwrap_or(0);
         let mut vector = vec![0.0; all.rows];
-        vector[gene] = 1.0;
+        vector[feature] = 1.0;
         for _ in 0..2 {
             let coefficients: Vec<f64> = (0..all.columns)
                 .map(|column| {
@@ -497,14 +497,14 @@ mod tests {
 
     #[test]
     fn a_product_the_basis_spans_adds_nothing() {
-        // C = diag(2, 1, 0): the first block is the first gene, then the second.
+        // C = diag(2, 1, 0): the first block is the first feature, then the second.
         let covariance = [2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
         let mut krylov = Krylov::new();
         let first = dense(3, 1, &[0.6, 0.8, 0.0]);
         let growth = krylov
             .grow(first.clone(), times(&covariance, &first))
             .unwrap();
-        // The second direction of the first two genes is new.
+        // The second direction of the first two features is new.
         assert_eq!(growth.next.columns, 1);
         assert!((growth.next.row(0)[0].abs() - 0.8).abs() < 1e-12);
         let next = growth.next;

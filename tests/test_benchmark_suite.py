@@ -162,7 +162,7 @@ def test_markdown_shows_ratios_deltas_and_regressions() -> None:
     result["workflow"]["pbmc3k"]["threads"]["1"]["cytoplex"] = _run(1.5, 300.0)
     table = markdown(result, compare(result, baseline))
     assert "> rapids-singlecell: skipped, needs CUDA." in table
-    assert "## pbmc3k: 2,700 cells x 32,738 genes, 1 thread(s)" in table
+    assert "## pbmc3k: 2,700 cells x 32,738 features, 1 thread(s)" in table
     assert "| PCA | 2.00 | 1.50 | 0.75 | **+50%** | 900 | 300 | +0% |" in table
     assert "rapids s" not in table
     assert "- REGRESSION pbmc3k/1t/seconds/pca: 1.000 -> 1.500" in table

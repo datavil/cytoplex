@@ -46,7 +46,7 @@ pub(crate) fn atlas_schema(
     n_features: u64,
     tiling: Tiling,
     cell_columns: Vec<ColumnSchema>,
-    gene_columns: Vec<ColumnSchema>,
+    feature_columns: Vec<ColumnSchema>,
     members: StoreMembers,
 ) -> AtlasSchema {
     let StoreMembers {
@@ -65,8 +65,8 @@ pub(crate) fn atlas_schema(
         cells: TableSchema {
             columns: cell_columns,
         },
-        genes: TableSchema {
-            columns: gene_columns,
+        features: TableSchema {
+            columns: feature_columns,
         },
         layers,
         embeddings,

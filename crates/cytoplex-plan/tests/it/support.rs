@@ -12,13 +12,15 @@
 //! ones do, so moving a filter past one changes the result. A member missing from a
 //! run's data (a scan that read too little) is an error. The dataset has the
 //! synthetic fixture's edge cases (`tests/fixtures/synthetic.py`): batches, an all-zero
-//! cell and an all-zero gene, nulls, a stored derived column with lineage.
+//! cell and an all-zero feature, nulls, a stored derived column with lineage.
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, Axis, Expr, ExprAxis, ExprNode, GeneIds, GeneQcMetric, Source};
+use cytoplex_core::{
+    AtlasSchema, Axis, Expr, ExprAxis, ExprNode, FeatureIds, FeatureQcMetric, Source,
+};
 use cytoplex_plan::{
     Columns, CrossCellOp, ElementwiseOp, GivenValues, JoinedValues, MapElementwise, Member,
     Members, Operation, OptimizeOptions, OptimizedPlan, Output, Plan, Predicate, hvg_columns,
@@ -27,17 +29,17 @@ use cytoplex_plan::{
 use polars::prelude::*;
 
 pub const N_CELLS: usize = 24;
-pub const N_GENES: usize = 6;
+pub const N_FEATURES: usize = 6;
 
-/// Cell `c3` and gene `G4` are all zero.
+/// Cell `c3` and feature `G4` are all zero.
 const ZERO_CELL: usize = 3;
-const ZERO_GENE: usize = 4;
+const ZERO_FEATURE: usize = 4;
 
 /// The store: every member's values.
 #[derive(Debug, Clone)]
 pub struct Data {
     pub cells: DataFrame,
-    pub genes: DataFrame,
+    pub features: DataFrame,
     pub layers: BTreeMap<String, Vec<Vec<f64>>>,
     pub embeddings: BTreeMap<String, (Axis, Vec<Vec<f64>>)>,
     pub graphs: BTreeMap<String, Vec<Vec<f64>>>,
@@ -62,8 +64,10 @@ pub fn cell_ids() -> Vec<String> {
     (0..N_CELLS).map(|cell| format!("c{cell}")).collect()
 }
 
-pub fn gene_id_list() -> Vec<String> {
-    (0..N_GENES).map(|gene| format!("G{gene}")).collect()
+pub fn feature_id_list() -> Vec<String> {
+    (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect()
 }
 
 /// The seeded dataset.
@@ -71,10 +75,10 @@ pub fn dataset() -> Data {
     let mut random = Lcg(42);
     let counts: Vec<Vec<f64>> = (0..N_CELLS)
         .map(|cell| {
-            (0..N_GENES)
-                .map(|gene| {
+            (0..N_FEATURES)
+                .map(|feature| {
                     let draw = random.next() % 8;
-                    if cell == ZERO_CELL || gene == ZERO_GENE || draw < 4 {
+                    if cell == ZERO_CELL || feature == ZERO_FEATURE || draw < 4 {
                         0.0
                     } else {
                         // Batch b2 sequenced deeper.
@@ -106,23 +110,23 @@ pub fn dataset() -> Data {
         ],
     )
     .unwrap();
-    let means: Vec<f64> = (0..N_GENES)
-        .map(|gene| counts.iter().map(|row| row[gene]).sum::<f64>() / N_CELLS as f64)
+    let means: Vec<f64> = (0..N_FEATURES)
+        .map(|feature| counts.iter().map(|row| row[feature]).sum::<f64>() / N_CELLS as f64)
         .collect();
-    let genes = DataFrame::new(
-        N_GENES,
+    let features = DataFrame::new(
+        N_FEATURES,
         vec![
-            Column::new("feature_id".into(), gene_id_list()),
+            Column::new("feature_id".into(), feature_id_list()),
             Column::new(
                 "symbol".into(),
-                (0..N_GENES)
-                    .map(|gene| format!("S{gene}"))
+                (0..N_FEATURES)
+                    .map(|feature| format!("S{feature}"))
                     .collect::<Vec<_>>(),
             ),
             Column::new(
                 "highly_variable".into(),
-                (0..N_GENES)
-                    .map(|gene| (gene != 2).then_some(gene % 2 == 0))
+                (0..N_FEATURES)
+                    .map(|feature| (feature != 2).then_some(feature % 2 == 0))
                     .collect::<Vec<_>>(),
             ),
             Column::new("mean".into(), means),
@@ -132,7 +136,7 @@ pub fn dataset() -> Data {
     let x_pca: Vec<Vec<f64>> = (0..N_CELLS)
         .map(|_| (0..3).map(|_| random.next() as f64 / 1e9 - 2.0).collect())
         .collect();
-    let pcs: Vec<Vec<f64>> = (0..N_GENES)
+    let pcs: Vec<Vec<f64>> = (0..N_FEATURES)
         .map(|_| (0..2).map(|_| random.next() as f64 / 1e9).collect())
         .collect();
     let connectivities: Vec<Vec<f64>> = (0..N_CELLS)
@@ -144,11 +148,11 @@ pub fn dataset() -> Data {
         .collect();
     Data {
         cells,
-        genes,
+        features,
         layers: BTreeMap::from([("counts".to_owned(), counts), ("log1p".to_owned(), log1p)]),
         embeddings: BTreeMap::from([
             ("X_pca".to_owned(), (Axis::Cells, x_pca)),
-            ("PCs".to_owned(), (Axis::Genes, pcs)),
+            ("PCs".to_owned(), (Axis::Features, pcs)),
         ]),
         graphs: BTreeMap::from([("connectivities".to_owned(), connectivities)]),
         lineage: BTreeMap::from([("total_counts".to_owned(), "counts".to_owned())]),
@@ -187,11 +191,11 @@ const SCHEMA: &str = r#"{
 /// The scan of the dataset's store.
 pub fn scan() -> Arc<Plan> {
     let schema: AtlasSchema = serde_json::from_str(SCHEMA).unwrap();
-    let symbols = (0..N_GENES).map(|gene| Some(format!("S{gene}")));
+    let symbols = (0..N_FEATURES).map(|feature| Some(format!("S{feature}")));
     Plan::scan(
         "synthetic.cpx",
         schema,
-        GeneIds::new(gene_id_list()).with_symbols(symbols),
+        FeatureIds::new(feature_id_list()).with_symbols(symbols),
     )
 }
 
@@ -250,8 +254,8 @@ fn load(store: &Data, reads: &Members) -> Data {
         cells: columns(&store.cells, "cell_id", &|name| {
             has(Member::CellColumn(name.to_owned()))
         }),
-        genes: columns(&store.genes, "feature_id", &|name| {
-            has(Member::GeneColumn(name.to_owned()))
+        features: columns(&store.features, "feature_id", &|name| {
+            has(Member::FeatureColumn(name.to_owned()))
         }),
         layers: filtered(&store.layers, |name| has(Member::Layer(name.to_owned()))),
         embeddings: filtered(&store.embeddings, |name| {
@@ -282,13 +286,13 @@ pub fn view(data: &Data, reads: &Members) -> BTreeMap<String, String> {
     );
     view.insert(
         "feature_id".to_owned(),
-        format!("{:?}", ids(&data.genes, "feature_id")),
+        format!("{:?}", ids(&data.features, "feature_id")),
     );
     for member in reads {
         let text = match member {
             Member::Layer(name) => data.layers.get(name).map(|rows| format!("{rows:?}")),
             Member::CellColumn(name) => column_text(&data.cells, name),
-            Member::GeneColumn(name) => column_text(&data.genes, name),
+            Member::FeatureColumn(name) => column_text(&data.features, name),
             Member::Embedding(name) => data.embeddings.get(name).map(|value| format!("{value:?}")),
             Member::Graph(name) => data.graphs.get(name).map(|rows| format!("{rows:?}")),
         };
@@ -387,15 +391,18 @@ fn apply(plan: &Plan, data: &mut Data) -> Result<(), String> {
                 select_cells(data, &rows);
                 Ok(())
             }
-            Predicate::Genes(predicate) => {
+            Predicate::Features(predicate) => {
                 let rows = mask(&evaluate(predicate, data)?)?;
-                select_genes(data, &rows);
+                select_features(data, &rows);
                 Ok(())
             }
         },
-        Plan::SelectGenes(node) => {
-            let rows = positions(&ids(&data.genes, "feature_id"), node.params().gene_ids())?;
-            select_genes(data, &rows);
+        Plan::SelectFeatures(node) => {
+            let rows = positions(
+                &ids(&data.features, "feature_id"),
+                node.params().feature_ids(),
+            )?;
+            select_features(data, &rows);
             Ok(())
         }
         Plan::TakeCells(node) => {
@@ -423,13 +430,13 @@ fn apply(plan: &Plan, data: &mut Data) -> Result<(), String> {
                 }
                 Ok(())
             }
-            Columns::Genes(columns) => {
+            Columns::Features(columns) => {
                 let values = columns
                     .iter()
                     .map(|(name, expr)| Ok(evaluate(expr, data)?.with_name(name.as_str().into())))
                     .collect::<Result<Vec<_>, String>>()?;
                 for value in values {
-                    data.genes.with_column(value.into_column()).unwrap();
+                    data.features.with_column(value.into_column()).unwrap();
                 }
                 Ok(())
             }
@@ -438,7 +445,7 @@ fn apply(plan: &Plan, data: &mut Data) -> Result<(), String> {
             let join = node.params();
             let (table, key) = match join.axis() {
                 Axis::Cells => (&mut data.cells, "cell_id"),
-                Axis::Genes => (&mut data.genes, "feature_id"),
+                Axis::Features => (&mut data.features, "feature_id"),
             };
             let present = ids(table, key);
             for column in join.columns() {
@@ -762,16 +769,16 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
             max_value,
         } => {
             let input = layer(data, name)?;
-            let (means, variances) = gene_moments(input, data.genes.height());
+            let (means, variances) = feature_moments(input, data.features.height());
             let rows = input
                 .iter()
                 .map(|row| {
                     row.iter()
                         .enumerate()
-                        .map(|(gene, value)| {
-                            let std = variances[gene].sqrt();
+                        .map(|(feature, value)| {
+                            let std = variances[feature].sqrt();
                             let centred = if *zero_center {
-                                value - means[gene]
+                                value - means[feature]
                             } else {
                                 *value
                             };
@@ -789,15 +796,15 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
             n_top_genes,
             batch_key,
         } => {
-            let (means, variances) = gene_moments(layer(data, name)?, data.genes.height());
+            let (means, variances) = feature_moments(layer(data, name)?, data.features.height());
             let n_features = means.len();
             let n_top = n_top_genes.map_or(n_features / 2, |n| n as usize);
             let rank: Vec<usize> = (0..n_features)
-                .map(|gene| {
+                .map(|feature| {
                     (0..n_features)
                         .filter(|&other| {
-                            variances[other] > variances[gene]
-                                || (variances[other] == variances[gene] && other < gene)
+                            variances[other] > variances[feature]
+                                || (variances[other] == variances[feature] && other < feature)
                         })
                         .count()
                 })
@@ -840,7 +847,7 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                             .collect::<Vec<_>>(),
                     ),
                 };
-                data.genes.with_column(values).unwrap();
+                data.features.with_column(values).unwrap();
             }
         }
         CrossCellOp::Pca {
@@ -850,7 +857,7 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
             ..
         } => {
             let input = layer(data, name)?;
-            let (means, _) = gene_moments(input, data.genes.height());
+            let (means, _) = feature_moments(input, data.features.height());
             let n_features = means.len();
             let limit = input.len().min(n_features) as u64;
             let width = pca_components(*n_components, limit) as usize;
@@ -879,7 +886,7 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
             data.embeddings
                 .insert(into.clone(), (Axis::Cells, embedding));
             data.embeddings
-                .insert(loadings_name(into), (Axis::Genes, loadings));
+                .insert(loadings_name(into), (Axis::Features, loadings));
         }
         CrossCellOp::Scrublet {
             layer: name,
@@ -904,17 +911,17 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
     Ok(())
 }
 
-/// Each gene's mean and (population) variance over the cells.
-fn gene_moments(input: &[Vec<f64>], n_features: usize) -> (Vec<f64>, Vec<f64>) {
+/// Each feature's mean and (population) variance over the cells.
+fn feature_moments(input: &[Vec<f64>], n_features: usize) -> (Vec<f64>, Vec<f64>) {
     let n_cells = input.len() as f64;
     let means: Vec<f64> = (0..n_features)
-        .map(|gene| input.iter().map(|row| row[gene]).sum::<f64>() / n_cells)
+        .map(|feature| input.iter().map(|row| row[feature]).sum::<f64>() / n_cells)
         .collect();
     let variances = (0..n_features)
-        .map(|gene| {
+        .map(|feature| {
             input
                 .iter()
-                .map(|row| (row[gene] - means[gene]).powi(2))
+                .map(|row| (row[feature] - means[feature]).powi(2))
                 .sum::<f64>()
                 / n_cells
         })
@@ -970,15 +977,15 @@ fn select_cells(data: &mut Data, rows: &[usize]) {
     }
 }
 
-fn select_genes(data: &mut Data, columns: &[usize]) {
-    data.genes = take(&data.genes, columns);
+fn select_features(data: &mut Data, columns: &[usize]) {
+    data.features = take(&data.features, columns);
     for matrix in data.layers.values_mut() {
         for row in matrix.iter_mut() {
             *row = columns.iter().map(|column| row[*column]).collect();
         }
     }
     for (axis, matrix) in data.embeddings.values_mut() {
-        if *axis == Axis::Genes {
+        if *axis == Axis::Features {
             *matrix = columns
                 .iter()
                 .map(|column| matrix[*column].clone())
@@ -992,7 +999,7 @@ fn select_genes(data: &mut Data, columns: &[usize]) {
 fn evaluate<A: ExprAxis>(expr: &Expr<A>, data: &Data) -> Result<Series, String> {
     let mut frame = match A::AXIS {
         Axis::Cells => data.cells.clone(),
-        Axis::Genes => data.genes.clone(),
+        Axis::Features => data.features.clone(),
     };
     let mut leaves: BTreeMap<String, String> = BTreeMap::new();
     let mut stack = vec![expr.node().as_ref()];
@@ -1049,7 +1056,7 @@ fn evaluate<A: ExprAxis>(expr: &Expr<A>, data: &Data) -> Result<Series, String> 
 }
 
 fn leaf_values(source: &Source, axis: Axis, data: &Data) -> Result<Vec<f64>, String> {
-    let gene_ids = ids(&data.genes, "feature_id");
+    let feature_ids = ids(&data.features, "feature_id");
     let cell_ids = ids(&data.cells, "cell_id");
     match (source, axis) {
         (
@@ -1059,39 +1066,39 @@ fn leaf_values(source: &Source, axis: Axis, data: &Data) -> Result<Vec<f64>, Str
             },
             Axis::Cells,
         ) => {
-            let gene = positions(&gene_ids, std::slice::from_ref(feature_id))?[0];
-            Ok(layer(data, name)?.iter().map(|row| row[gene]).collect())
+            let feature = positions(&feature_ids, std::slice::from_ref(feature_id))?[0];
+            Ok(layer(data, name)?.iter().map(|row| row[feature]).collect())
         }
         (
             Source::Profile {
                 layer: Some(name),
                 cell_id,
             },
-            Axis::Genes,
+            Axis::Features,
         ) => {
             let cell = positions(&cell_ids, std::slice::from_ref(cell_id))?[0];
             Ok(layer(data, name)?[cell].clone())
         }
-        // Per-gene QC metrics over the cells present (task 6.13), as scanpy's
-        // `calculate_qc_metrics` per gene.
+        // Per-feature QC metrics over the cells present (task 6.13), as scanpy's
+        // `calculate_qc_metrics` per feature.
         (
-            Source::GeneQc {
+            Source::FeatureQc {
                 layer: Some(name),
                 metric,
             },
-            Axis::Genes,
+            Axis::Features,
         ) => {
             let rows = layer(data, name)?;
             let cells = rows.len() as f64;
-            Ok((0..gene_ids.len())
-                .map(|gene| {
-                    let detected = rows.iter().filter(|row| row[gene] != 0.0).count() as f64;
-                    let total: f64 = rows.iter().map(|row| row[gene]).sum();
+            Ok((0..feature_ids.len())
+                .map(|feature| {
+                    let detected = rows.iter().filter(|row| row[feature] != 0.0).count() as f64;
+                    let total: f64 = rows.iter().map(|row| row[feature]).sum();
                     match metric {
-                        GeneQcMetric::CellsDetected => detected,
-                        GeneQcMetric::TotalCounts => total,
-                        GeneQcMetric::MeanCounts => total / cells,
-                        GeneQcMetric::PercentDropout => (1.0 - detected / cells) * 100.0,
+                        FeatureQcMetric::CellsDetected => detected,
+                        FeatureQcMetric::TotalCounts => total,
+                        FeatureQcMetric::MeanCounts => total / cells,
+                        FeatureQcMetric::PercentDropout => (1.0 - detected / cells) * 100.0,
                     }
                 })
                 .collect())

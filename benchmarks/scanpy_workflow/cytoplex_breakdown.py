@@ -9,7 +9,7 @@ import time
 from typing import Literal
 
 import cytoplex as cp
-from cytoplex import cell_column, gene_column, qc
+from cytoplex import cell_column, feature_column, qc
 from cytoplex._cytoplex import Atlas
 
 
@@ -30,13 +30,13 @@ def build_prefixes(
     dict[str, cp.Atlas]
         Step name to the plan ending at that step.
     """
-    mito = gene_column("symbol").str.starts_with("MT-")
+    mito = feature_column("symbol").str.starts_with("MT-")
     prefixes: dict[str, Atlas] = {}
     plan = (
         cp.scan(store_path)
         .with_default_layer("counts")
         .with_cells(
-            n_genes_by_counts=qc.genes_detected(),
+            n_genes_by_counts=qc.features_detected(),
             pct_counts_mt=qc.percent_counts_in(mito),
         )
         .filter(cell_column("n_genes_by_counts") >= 200)
@@ -49,7 +49,7 @@ def build_prefixes(
     )
     prefixes["normalize_log1p"] = plan
     plan = plan.highly_variable_genes(layer="log1p", n_top_genes=2000).filter(
-        gene_column("highly_variable")
+        feature_column("highly_variable")
     )
     prefixes["hvg"] = plan
     plan = plan.pca(layer="log1p", into="X_pca", n_components=50, seed=0)

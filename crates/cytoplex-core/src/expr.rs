@@ -1,5 +1,5 @@
-//! Typed expressions over one axis: [`CellExpr`] (one value per cell) and [`GeneExpr`]
-//! (one value per gene).
+//! Typed expressions over one axis: [`CellExpr`] (one value per cell) and [`FeatureExpr`]
+//! (one value per feature).
 //!
 //! Does: build immutable expression trees from sources ([`Source`]), literals and
 //! operations (comparison, arithmetic, `&`, `|`, `~`, `str.starts_with`,
@@ -10,7 +10,7 @@
 //! Does not: resolve names against a schema (task 3.5), or evaluate anything.
 //!
 //! The axis is a type parameter, so Rust code cannot combine a cell expression with a
-//! gene expression: `CellExpr::binary` only takes `CellExpr` operands. Python sees two
+//! feature expression: `CellExpr::binary` only takes `CellExpr` operands. Python sees two
 //! separate classes; the bindings report a mix with [`mixed_axes`] (`CP-E202`, R5).
 //! Like Polars' `Expr`, a tree shares its children through `Arc`, so building `a & b`
 //! leaves `a` and `b` unchanged and copies nothing.
@@ -21,9 +21,9 @@ use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 
+use crate::col_name::ColName;
 use crate::expr_dtype::ExprDtype;
 use crate::expr_source::Source;
-use crate::feature_name::FeatureName;
 use crate::outlier::OutlierSide;
 use crate::qc_metric::QcMetric;
 use crate::schema::Axis;
@@ -31,12 +31,12 @@ use crate::schema::Axis;
 mod sealed {
     pub trait Sealed {}
     impl Sealed for super::CellAxis {}
-    impl Sealed for super::GeneAxis {}
+    impl Sealed for super::FeatureAxis {}
 }
 
-/// The axis an expression runs over: [`CellAxis`] or [`GeneAxis`]. Sealed.
+/// The axis an expression runs over: [`CellAxis`] or [`FeatureAxis`]. Sealed.
 pub trait ExprAxis: sealed::Sealed + Copy + fmt::Debug + PartialEq + 'static {
-    /// The Python constructor of a column on this axis (`cell_column`, `gene_column`).
+    /// The Python constructor of a column on this axis (`cell_column`, `feature_column`).
     const COLUMN: &'static str;
     /// The Python constructor of an embedding component on this axis.
     const EMBEDDING: &'static str;
@@ -48,9 +48,9 @@ pub trait ExprAxis: sealed::Sealed + Copy + fmt::Debug + PartialEq + 'static {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CellAxis;
 
-/// One value per gene.
+/// One value per feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GeneAxis;
+pub struct FeatureAxis;
 
 impl ExprAxis for CellAxis {
     const COLUMN: &'static str = "cell_column";
@@ -58,16 +58,16 @@ impl ExprAxis for CellAxis {
     const AXIS: Axis = Axis::Cells;
 }
 
-impl ExprAxis for GeneAxis {
-    const COLUMN: &'static str = "gene_column";
-    const EMBEDDING: &'static str = "gene_embedding";
-    const AXIS: Axis = Axis::Genes;
+impl ExprAxis for FeatureAxis {
+    const COLUMN: &'static str = "feature_column";
+    const EMBEDDING: &'static str = "feature_embedding";
+    const AXIS: Axis = Axis::Features;
 }
 
 /// An expression with one value per cell.
 pub type CellExpr = Expr<CellAxis>;
-/// An expression with one value per gene.
-pub type GeneExpr = Expr<GeneAxis>;
+/// An expression with one value per feature.
+pub type FeatureExpr = Expr<FeatureAxis>;
 
 /// A literal operand.
 #[derive(Debug, Clone, PartialEq)]
@@ -271,7 +271,7 @@ impl ExprNode {
     }
 }
 
-/// A typed expression over axis `A`: [`CellExpr`] or [`GeneExpr`].
+/// A typed expression over axis `A`: [`CellExpr`] or [`FeatureExpr`].
 ///
 /// Immutable: every operation returns a new expression sharing this one's tree.
 #[derive(Debug, Clone, PartialEq)]
@@ -576,7 +576,7 @@ impl<A: ExprAxis> Expr<A> {
     ///
     /// # Errors
     /// `CP-E213` if this expression is not a plain column read (`cell_column(...)` /
-    /// `gene_column(...)`).
+    /// `feature_column(...)`).
     pub fn recompute(&self) -> Result<Self, CytoplexError> {
         match self.node.as_ref() {
             ExprNode::Source(Source::Column { name } | Source::Recompute { name }) => {
@@ -592,7 +592,7 @@ impl<A: ExprAxis> Expr<A> {
                     A::COLUMN,
                     match A::AXIS {
                         Axis::Cells => "n_features",
-                        Axis::Genes => "n_cells",
+                        Axis::Features => "n_cells",
                     }
                 ),
             }),
@@ -609,7 +609,7 @@ impl<A: ExprAxis> Expr<A> {
 }
 
 impl CellExpr {
-    /// The values of gene `feature_id` across cells, from `layer` (`None`: the plan's
+    /// The values of feature `feature_id` across cells, from `layer` (`None`: the plan's
     /// default layer). Numeric.
     pub fn expression(layer: Option<String>, feature_id: impl Into<String>) -> Self {
         Self::from_node(
@@ -623,7 +623,7 @@ impl CellExpr {
 }
 
 impl CellExpr {
-    /// The values of the gene whose symbol is `symbol` across cells, from `layer`
+    /// The values of the feature whose symbol is `symbol` across cells, from `layer`
     /// (`None`: the plan's default layer), left unresolved as a
     /// [`Source::GeneSymbol`] leaf for the feature resolver (task 3.9). Numeric.
     pub fn expression_by_symbol(layer: Option<String>, symbol: impl Into<String>) -> Self {
@@ -643,19 +643,19 @@ impl CellExpr {
     /// Its dtype is `Unknown` until then.
     ///
     /// # Errors
-    /// `CP-E208` if `name` cannot name any feature (see [`FeatureName::parse`]).
+    /// `CP-E208` if `name` cannot name any feature (see [`ColName::parse`]).
     pub fn feature(name: &str) -> Result<Self, CytoplexError> {
         Ok(Self::from_node(
             ExprNode::Source(Source::Feature {
-                name: FeatureName::parse(name)?,
+                name: ColName::parse(name)?,
             }),
             ExprDtype::Unknown,
         ))
     }
 }
 
-impl GeneExpr {
-    /// The values of cell `cell_id` across genes, from `layer` (`None`: the plan's
+impl FeatureExpr {
+    /// The values of cell `cell_id` across features, from `layer` (`None`: the plan's
     /// default layer). Numeric.
     pub fn profile(layer: Option<String>, cell_id: impl Into<String>) -> Self {
         Self::from_node(
@@ -668,12 +668,12 @@ impl GeneExpr {
     }
 }
 
-/// The `CP-E202` error for combining `cell` and `gene` with `operation` (R5).
-pub fn mixed_axes(operation: &str, cell: &CellExpr, gene: &GeneExpr) -> CytoplexError {
+/// The `CP-E202` error for combining `cell` and `feature` with `operation` (R5).
+pub fn mixed_axes(operation: &str, cell: &CellExpr, feature: &FeatureExpr) -> CytoplexError {
     CytoplexError::MixedAxes {
         operation: operation.to_owned(),
         cell_expression: cell.to_string(),
-        gene_expression: gene.to_string(),
+        feature_expression: feature.to_string(),
     }
 }
 
@@ -821,10 +821,10 @@ impl<A: ExprAxis> fmt::Display for Code<'_, A> {
             }
             ExprNode::Source(Source::Qc { layer, metric }) => {
                 let mut arguments = Vec::new();
-                if let Some(genes) = metric.genes() {
-                    arguments.push(genes.to_string());
+                if let Some(features) = metric.features() {
+                    arguments.push(features.to_string());
                 }
-                if let QcMetric::PercentCountsInTopGenes { n } = metric {
+                if let QcMetric::PercentCountsInTopFeatures { n } = metric {
                     arguments.push(n.to_string());
                 }
                 if let Some(layer) = layer {
@@ -850,7 +850,7 @@ impl<A: ExprAxis> fmt::Display for Code<'_, A> {
                 }
                 formatter.write_str(")")
             }
-            ExprNode::Source(Source::GeneQc { layer, metric }) => match layer {
+            ExprNode::Source(Source::FeatureQc { layer, metric }) => match layer {
                 Some(layer) => write!(
                     formatter,
                     "{}(layer={})",

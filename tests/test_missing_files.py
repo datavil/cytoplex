@@ -11,14 +11,14 @@ from typing import Any
 import cytoplex
 import numpy as np
 import pytest
-from cytoplex import Atlas, cell_column, cell_embedding, feature, gene_column, qc
+from cytoplex import Atlas, cell_column, cell_embedding, feature, feature_column, qc
 
 ad = pytest.importorskip("anndata")
 
 
 @pytest.fixture
 def broken(tmp_path: Path) -> Path:
-    """A store of 40 cells and 8 genes whose one shard of ``counts`` values is gone."""
+    """A store of 40 cells and 8 features whose one shard of ``counts`` values is gone."""
     counts = np.random.default_rng(0).integers(0, 4, (40, 8)).astype(np.uint32)
     ad.AnnData(counts).write_h5ad(tmp_path / "in.h5ad")
     store = tmp_path / "broken.cpx"
@@ -35,7 +35,9 @@ PATHS: dict[str, Callable[[Atlas, Path], Any]] = {
     "sink_zarr": lambda atlas, path: atlas.sink_zarr(path / "out.cpx"),
     "sink_h5ad": lambda atlas, path: atlas.sink_h5ad(path / "out.h5ad"),
     "qc": lambda atlas, _: atlas.with_cells(n=qc.total_counts()).cells.to_polars(),
-    "gene": lambda atlas, _: atlas.with_cells(g=feature("counts:1")).cells.to_polars(),
+    "feature": lambda atlas, _: atlas.with_cells(
+        g=feature("counts:1")
+    ).cells.to_polars(),
     "normalize": lambda atlas, _: (
         atlas.normalize_total().layer("normalized").to_scipy()
     ),
@@ -56,7 +58,8 @@ def test_tables_without_the_layer_still_read(broken: Path) -> None:
     assert cells.to_polars().height == 1
 
 
-# --- Embeddings, graphs and gene positions (the `empty_chunks` mark) ---------------------
+# --- Embeddings, graphs and feature positions (the `empty_chunks` mark)
+# ---------------------
 
 
 @pytest.fixture
@@ -144,8 +147,8 @@ def test_a_lost_embedding_is_refused_by_every_step(
 
 
 def test_zeros_left_out_on_purpose_still_read(tmp_path: Path) -> None:
-    # The genes outside pca's set have loadings of 0: gene blocks 1 and 2 of 4 (1,024
-    # genes each) are left out. Every entry of `first` is on gene 0.
+    # The features outside pca's set have loadings of 0: feature blocks 1 and 2 of 4
+    # (1,024 features each) are left out. Every entry of `first` is on feature 0.
     adata = ad.AnnData(np.zeros((30, 4000), np.float32))
     rng = np.random.default_rng(0)
     chosen = np.r_[0:20, 3990:4000]
@@ -158,7 +161,9 @@ def test_zeros_left_out_on_purpose_still_read(tmp_path: Path) -> None:
     cytoplex.convert(tmp_path / "in.h5ad", tmp_path / "in.cpx", layer="x")
     store = tmp_path / "out.cpx"
     plan = cytoplex.scan(tmp_path / "in.cpx")
-    plan = plan.pca(layer="x", n_components=3, seed=0, genes=gene_column("chosen"))
+    plan = plan.pca(
+        layer="x", n_components=3, seed=0, features=feature_column("chosen")
+    )
     plan = plan.with_embedding("X_zeros", np.zeros((30, 2), np.float32))
     plan.sink_zarr(store)
     stored = cytoplex.scan(store)

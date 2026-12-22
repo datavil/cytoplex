@@ -26,9 +26,9 @@ fn table(id_column: &str, prefix: &str, n: u64) -> DataFrame {
     .unwrap()
 }
 
-/// Five cells, three genes, no layers; tiny blocks so embeddings span several chunks.
+/// Five cells, three features, no layers; tiny blocks so embeddings span several chunks.
 const N_CELLS: u64 = 5;
-const N_GENES: u64 = 3;
+const N_FEATURES: u64 = 3;
 
 fn tiling() -> Tiling {
     Tiling {
@@ -47,10 +47,10 @@ fn cell_embedding() -> Embedding {
     }
 }
 
-fn gene_embedding() -> Embedding {
+fn feature_embedding() -> Embedding {
     Embedding {
         name: "PCs".to_owned(),
-        axis: Axis::Genes,
+        axis: Axis::Features,
         width: 2,
         values: FloatValues::F64(vec![1.0, -0.0, f64::NAN, 1e300, 0.25, -3.5]),
         pca: None,
@@ -74,7 +74,7 @@ fn write(
 ) -> Result<(), cytoplex_error::CytoplexError> {
     let mut writer = StoreWriter::create(
         target,
-        &table("feature_id", "g", N_GENES),
+        &table("feature_id", "g", N_FEATURES),
         &[],
         tiling(),
         false,
@@ -109,7 +109,7 @@ fn embeddings_and_graphs_round_trip_exactly() {
     let store = dir.path().join("a.cpx");
     write(
         &store,
-        vec![cell_embedding(), gene_embedding()],
+        vec![cell_embedding(), feature_embedding()],
         vec![graph()],
     )
     .unwrap();
@@ -122,7 +122,7 @@ fn embeddings_and_graphs_round_trip_exactly() {
     assert_eq!(schema.graphs.len(), 1);
     assert_eq!(schema.graphs[0].nnz, 6);
 
-    for expected in [cell_embedding(), gene_embedding()] {
+    for expected in [cell_embedding(), feature_embedding()] {
         let read = read_embedding(&store, &expected.name).unwrap();
         assert_eq!((read.axis, read.width), (expected.axis, expected.width));
         assert!(
@@ -166,7 +166,7 @@ fn the_h5ad_export_writes_obsm_varm_and_obsp() {
     let store = dir.path().join("a.cpx");
     write(
         &store,
-        vec![cell_embedding(), gene_embedding()],
+        vec![cell_embedding(), feature_embedding()],
         vec![graph()],
     )
     .unwrap();
@@ -190,7 +190,7 @@ fn the_h5ad_export_writes_obsm_varm_and_obsp() {
     assert_eq!(encoding("obsm/X_pca"), "array");
     let pcs = file.dataset("varm/PCs").unwrap();
     assert_eq!(pcs.shape(), [3, 2]);
-    let FloatValues::F64(expected) = gene_embedding().values else {
+    let FloatValues::F64(expected) = feature_embedding().values else {
         unreachable!()
     };
     let read = pcs.read_raw::<f64>().unwrap();
@@ -233,7 +233,7 @@ fn bad_members_get_coded_errors() {
         code(write(&dir.path().join("1"), vec![short], vec![])),
         "CP-E104"
     );
-    let mut wide = gene_embedding();
+    let mut wide = feature_embedding();
     wide.axis = Axis::Cells;
     assert_eq!(
         code(write(&dir.path().join("2"), vec![wide], vec![])),

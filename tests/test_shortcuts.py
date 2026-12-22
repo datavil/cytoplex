@@ -1,4 +1,4 @@
-"""Shortcut properties of an atlas: ``cells.columns``, ``genes.columns``, ``layers``,
+"""Shortcut properties of an atlas: ``cells.columns``, ``features.columns``, ``layers``,
 ``embeddings``, ``graphs`` and ``shape``, read from the plan's schema without reading
 data or running a step."""
 

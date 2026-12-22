@@ -17,7 +17,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneIds, Literal, Tiling};
+use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureIds, Literal, Tiling};
 use cytoplex_exec::{ExecuteOptions, Pipeline, PipelineBlock};
 use cytoplex_plan::{Member, OptimizeOptions, Output, PhysicalOptions, Plan, physical_plan};
 use cytoplex_store::{
@@ -30,7 +30,7 @@ use zarrs::storage::byte_range::ByteRangeIterator;
 use zarrs::storage::{MaybeBytesIterator, ReadableStorageTraits, StorageError, StoreKey};
 
 const N_CELLS: usize = 90;
-const N_GENES: usize = 12;
+const N_FEATURES: usize = 12;
 /// Small tiles, so the store has several cell blocks.
 const TILING: Tiling = Tiling {
     cell_block_size: 16,
@@ -91,13 +91,15 @@ fn score(cell: usize) -> i32 {
     (cell % 3) as i32
 }
 
-/// A store of `N_CELLS` x `N_GENES` with the layer `counts` and the cell column `score`.
+/// A store of `N_CELLS` x `N_FEATURES` with the layer `counts` and the cell column `score`.
 fn write_store(target: &Path) {
-    let gene_ids: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
+    let feature_ids: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect();
     let cell_ids: Vec<String> = (0..N_CELLS).map(|cell| format!("c{cell}")).collect();
-    let genes = DataFrame::new(
-        N_GENES,
-        vec![Series::new("feature_id".into(), gene_ids).into_column()],
+    let features = DataFrame::new(
+        N_FEATURES,
+        vec![Series::new("feature_id".into(), feature_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -113,28 +115,29 @@ fn write_store(target: &Path) {
         dtype: ValueDtype::U32,
         options: LayerWriteOptions::default(),
     }];
-    let mut writer = StoreWriter::create(target, &genes, &specs, TILING, false).unwrap();
+    let mut writer = StoreWriter::create(target, &features, &specs, TILING, false).unwrap();
     let mut indptr = vec![0_u64];
     let (mut indices, mut data) = (Vec::new(), Vec::new());
     for cell in 0..N_CELLS {
-        for gene in 0..N_GENES {
-            if (cell + gene) % 4 == 0 {
-                indices.push(gene as u32);
+        for feature in 0..N_FEATURES {
+            if (cell + feature) % 4 == 0 {
+                indices.push(feature as u32);
                 data.push(1 + (cell % 5) as u32);
             }
         }
         indptr.push(indices.len() as u64);
     }
     writer
-        .push(&[CellBlock::from_u32(indptr, indices, data, N_GENES as u64).unwrap()])
+        .push(&[CellBlock::from_u32(indptr, indices, data, N_FEATURES as u64).unwrap()])
         .unwrap();
     writer.finish(&cells, None).unwrap();
 }
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
 /// Run `output` over `storage`; its blocks and the matrix data keys it read.

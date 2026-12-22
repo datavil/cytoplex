@@ -195,7 +195,7 @@ def test_a_format_0_1_store_gives_what_its_source_gives_today(tmp_path: Path) ->
     """A store written by the 0.1 writer (``uint32`` indices, task 10.4) still reads.
 
     ``store.cpx`` was written from ``source.h5ad`` by cytoplex at ``514becb`` (64-cell by
-    16-gene tiles); the same source converted now is a store of today's format. A plan over each
+    16-feature tiles); the same source converted now is a store of today's format. A plan over each
     gives the same frame, and reading leaves the old store at 0.1.
     """
     old = FORMAT_0_1 / "store.cpx"
@@ -217,9 +217,9 @@ def test_a_format_0_1_store_gives_what_its_source_gives_today(tmp_path: Path) ->
             .log1p()
             .highly_variable_genes(n_top_genes=10)
         )
-        genes = ["ENSG00000", "ENSG00017", "ENSG00039"]
-        frame = atlas.pull_genes(genes, layer="log1p")
-        umi = cp.scan(store).pull_genes(genes, layer="umi")
+        features = ["ENSG00000", "ENSG00017", "ENSG00039"]
+        frame = atlas.pull_features(features, layer="log1p")
+        umi = cp.scan(store).pull_features(features, layer="umi")
         return frame.join(umi, on="cell_id", suffix="_umi")
 
     assert run(old).equals(run(new))
@@ -233,7 +233,7 @@ def test_a_format_0_2_store_gives_what_its_steps_give_today(tmp_path: Path) -> N
     """A store of the last 0.2 writer (cytoplex 0.3.0) still reads, every kind of member.
 
     A pipeline over the 0.1 fixture wrote it, one of its layers copied from there. The
-    same steps, run today, give a 0.3 store with the same values; only the gene columns
+    same steps, run today, give a 0.3 store with the same values; only the feature columns
     computed from the cells are marked there. Its recorded plan is plan JSON version 1,
     which is refused (issue 74) without keeping the store from opening.
     """
@@ -243,22 +243,22 @@ def test_a_format_0_2_store_gives_what_its_steps_give_today(tmp_path: Path) -> N
     with pytest.raises(cp.LineageError, match=r"CP-E304.*version 1") as refused:
         old_atlas.provenance()
     assert "reads only version 2" in str(refused.value)
-    means = cp.qc.gene_mean_counts
+    means = cp.qc.feature_mean_counts
     (
         cp.scan(FORMAT_0_2.parents[1] / "format_0_1" / "store.cpx")
         .with_default_layer("counts")
         .with_cells(total=cp.qc.total_counts())
-        .with_genes(n_detected=cp.qc.cells_detected())
+        .with_features(n_detected=cp.qc.cells_detected())
         .normalize_total(1e4, into="normalized")
         .log1p(layer="normalized", into="log1p")
-        .with_genes(two_layers=means(layer="counts") + means(layer="log1p"))
+        .with_features(two_layers=means(layer="counts") + means(layer="log1p"))
         .highly_variable_genes(layer="log1p", n_top_genes=10)
         .pca(
             layer="log1p",
             into="X_pca",
             n_components=5,
             seed=0,
-            genes=cp.gene_column("highly_variable"),
+            features=cp.feature_column("highly_variable"),
         )
         .neighbors("X_pca", n_neighbors=5, search="exact", seed=1)
         .leiden(graph="connectivities", seed=2, into="leiden")

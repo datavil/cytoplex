@@ -1,7 +1,7 @@
 //! Canonical rows for the importers (task 2.6, format.md §4.3, §4.6, §12).
 //!
 //! Does: [`BlockBuilder`] turns the entries of each input row, in any order and with
-//! repeated genes, into a canonical [`CellBlock`]: genes sorted, repeats summed (as
+//! repeated features, into a canonical [`CellBlock`]: features sorted, repeats summed (as
 //! scipy's `sum_duplicates`), zeros dropped, values converted to the layer dtype.
 //! [`RowSource`] is what every input matrix (dense, CSR, CSC, 10x, mtx) offers the
 //! import driver: its rows, one cell block at a time.
@@ -22,7 +22,7 @@ pub(crate) trait RowSource {
     /// The value dtype its layer stores.
     fn dtype(&self) -> ValueDtype;
 
-    /// Rows `start..end` over all genes, canonical. Calls come in increasing,
+    /// Rows `start..end` over all features, canonical. Calls come in increasing,
     /// adjacent ranges starting at 0.
     fn read_rows(&mut self, start: u64, end: u64) -> Result<CellBlock, CytoplexError>;
 }
@@ -76,8 +76,8 @@ impl<'a> BlockBuilder<'a> {
         self
     }
 
-    /// Add the next row from `(gene, value)` entries in any order; `entries` is
-    /// sorted in place (stable, so repeats are summed in input order). Genes must be
+    /// Add the next row from `(feature, value)` entries in any order; `entries` is
+    /// sorted in place (stable, so repeats are summed in input order). Features must be
     /// below `n_features` (the input modules check them).
     ///
     /// # Errors
@@ -88,11 +88,11 @@ impl<'a> BlockBuilder<'a> {
         }
         let mut position = 0;
         while position < entries.len() {
-            let gene = entries[position].0;
+            let feature = entries[position].0;
             let mut sum = entries[position].1;
             let mut narrow = sum as f32;
             position += 1;
-            while position < entries.len() && entries[position].0 == gene {
+            while position < entries.len() && entries[position].0 == feature {
                 sum += entries[position].1;
                 narrow += entries[position].1 as f32;
                 position += 1;
@@ -107,21 +107,21 @@ impl<'a> BlockBuilder<'a> {
             if sum == 0.0 {
                 continue;
             }
-            self.push_value(gene, sum)?;
+            self.push_value(feature, sum)?;
         }
         self.indptr.push(self.indices.len() as u64);
         self.next_row += 1;
         Ok(())
     }
 
-    fn push_value(&mut self, gene: u32, value: f64) -> Result<(), CytoplexError> {
+    fn push_value(&mut self, feature: u32, value: f64) -> Result<(), CytoplexError> {
         match self.dtype {
             ValueDtype::F32 => {
                 let narrowed = value as f32;
                 if value.is_finite() && narrowed.is_infinite() {
                     return Err(CytoplexError::InvalidInput {
                         path: self.source.to_owned(),
-                        location: format!("cell {}, gene {gene}", self.next_row),
+                        location: format!("cell {}, feature {feature}", self.next_row),
                         problem: format!("value {value} is beyond the float32 range"),
                         advice: "float matrices become float32 layers (docs/format.md section 4.2); rescale the values below 3.4e38 before converting".to_owned(),
                     });
@@ -136,7 +136,7 @@ impl<'a> BlockBuilder<'a> {
                 if !fits {
                     return Err(CytoplexError::InvalidInput {
                         path: self.source.to_owned(),
-                        location: format!("cell {}, gene {gene}", self.next_row),
+                        location: format!("cell {}, feature {feature}", self.next_row),
                         problem: format!("value {value} is not an integer from 0 to {}", u32::MAX),
                         advice: UINT32_ADVICE.to_owned(),
                     });
@@ -144,7 +144,7 @@ impl<'a> BlockBuilder<'a> {
                 self.integers.push(value as u32);
             }
         }
-        self.indices.push(gene);
+        self.indices.push(feature);
         Ok(())
     }
 
@@ -214,7 +214,7 @@ mod tests {
             let mut builder = BlockBuilder::new(ValueDtype::U32, 3, 7, "x.h5ad:/X");
             let error = builder.push_row(&mut [(2, value)]).unwrap_err();
             assert_eq!(error.code(), "CP-E121");
-            assert!(error.to_string().contains("cell 7, gene 2"), "{error}");
+            assert!(error.to_string().contains("cell 7, feature 2"), "{error}");
         }
         let mut builder = BlockBuilder::new(ValueDtype::U32, 3, 0, "input");
         builder.push_row(&mut [(0, 4_294_967_295.0)]).unwrap();

@@ -5,12 +5,12 @@
 //! (sparse) and its condition and covariate labels; checks the counts are whole,
 //! non-negative numbers; builds the design (intercept, each covariate's levels but its
 //! first, the condition's levels but `reference`, levels in scanpy's category order);
-//! keeps the genes edgeR's `filterByExpr` keeps (grouped by condition), when asked; fits
+//! keeps the features edgeR's `filterByExpr` keeps (grouped by condition), when asked; fits
 //! them as PyDESeq2 0.7's `DeseqDataSet(...).deseq2()` (`deseq2_fit.rs`) and tests
 //! `test` against `reference` as its `DeseqStats(...).summary()` (`deseq2_wald.rs`).
-//! The result is one row per gene kept, in gene order: [`DESEQ2_COLUMNS`], a `NaN` of
-//! PyDESeq2 as null. The fit holds the samples x kept genes matrix in `f64`
-//! (pseudobulk samples are few); genes are fitted in parallel on the run's thread pool,
+//! The result is one row per feature kept, in feature order: [`DESEQ2_COLUMNS`], a `NaN` of
+//! PyDESeq2 as null. The fit holds the samples x kept features matrix in `f64`
+//! (pseudobulk samples are few); features are fitted in parallel on the run's thread pool,
 //! the same bits at any thread count (R11).
 //! Does not: aggregate cells into samples (`Plan::aggregate`), shrink fold changes
 //! (apeglm), or fit continuous covariates (every covariate is categorical).
@@ -175,7 +175,7 @@ fn invalid(parameter: &str, value: &str, problem: &str, accepted: &str) -> Cytop
 
 /// What one pass over the plan holds: each sample's sparse row and labels.
 struct Samples {
-    gene_ids: Vec<String>,
+    feature_ids: Vec<String>,
     rows: Vec<Vec<(u32, f64)>>,
     /// One label column per factor (the condition, then each covariate), one label
     /// per sample, and each factor's levels in category order.
@@ -207,8 +207,8 @@ fn collect(
         problem,
     };
     let mut stream = Pipeline::new(&physical, 0)?.run(execute.clone())?;
-    let gene_ids: Vec<String> = match stream.genes() {
-        Some(genes) => genes
+    let feature_ids: Vec<String> = match stream.features() {
+        Some(features) => features
             .table()
             .column("feature_id")
             .and_then(|column| column.str().cloned())
@@ -218,7 +218,7 @@ fn collect(
                     .collect()
             })
             .map_err(|error| corrupt(format!("features.parquet: {error}")))?,
-        None => plan.genes().to_vec(),
+        None => plan.features().to_vec(),
     };
     let thread_pool = Arc::clone(stream.thread_pool());
     let mut rows = Vec::new();
@@ -238,11 +238,11 @@ fn collect(
                 "the stream does not carry layer '{layer}'"
             )));
         };
-        if values.n_features() != gene_ids.len() as u64 {
+        if values.n_features() != feature_ids.len() as u64 {
             return Err(corrupt(format!(
-                "a block of layer '{layer}' has {} genes, the stream's gene table {}",
+                "a block of layer '{layer}' has {} features, the stream's feature table {}",
                 values.n_features(),
-                gene_ids.len()
+                feature_ids.len()
             )));
         }
         let indptr = values.indptr();
@@ -278,7 +278,7 @@ fn collect(
         })
         .collect();
     Ok(Samples {
-        gene_ids,
+        feature_ids,
         rows,
         labels,
         levels,
@@ -286,17 +286,17 @@ fn collect(
     })
 }
 
-/// The pseudobulk test of `test` against `reference` (task 6.20): one row per gene
-/// kept by `filter_by_expression` (every gene without it), in gene order, with the columns
-/// [`DESEQ2_COLUMNS`] (`feature_id` a string, the rest `Float64`, null where PyDESeq2
-/// gives `NaN`: no count at all, a Cook's outlier's p-value, a gene independent
+/// The pseudobulk test of `test` against `reference` (task 6.20): one row per feature
+/// kept by `filter_by_expression` (every feature without it), in feature order, with the
+/// columns [`DESEQ2_COLUMNS`] (`feature_id` a string, the rest `Float64`, null where
+/// PyDESeq2 gives `NaN`: no count at all, a Cook's outlier's p-value, a feature independent
 /// filtering drops).
 ///
 /// # Errors
 /// Before reading: as [`Deseq2::check`]. While running: any error of the run;
 /// `CP-E214` for a `test` or `reference` no sample has; `CP-E129` for a sample with a
 /// null label, a count that is negative or not whole, a design without full rank or
-/// without a replicate, no gene kept, or every gene with a zero in some sample.
+/// without a replicate, no feature kept, or every feature with a zero in some sample.
 pub fn deseq2(
     plan: &Arc<Plan>,
     parameters: &Deseq2,
@@ -374,22 +374,22 @@ pub fn deseq2(
     {
         contrast[position + 1] = 1.0;
     }
-    // The counts, gene-major, checked whole and non-negative.
-    let n_features = samples.gene_ids.len();
+    // The counts, feature-major, checked whole and non-negative.
+    let n_features = samples.feature_ids.len();
     let mut dense = vec![0.0; n_features * n_samples];
     for (sample, row) in samples.rows.iter().enumerate() {
-        for &(gene, value) in row {
+        for &(feature, value) in row {
             if !(value >= 0.0 && value.fract() == 0.0 && value.is_finite()) {
                 return Err(parameters.data_error(
                     format!(
                         "the counts must be whole non-negative numbers, and sample {sample} \
-                         has {value} for gene '{}'",
-                        samples.gene_ids[gene as usize]
+                         has {value} for feature '{}'",
+                        samples.feature_ids[feature as usize]
                     ),
                     "test a layer of raw counts summed by aggregate(..., how='sum')",
                 ));
             }
-            dense[gene as usize * n_samples + sample] = value;
+            dense[feature as usize * n_samples + sample] = value;
         }
     }
     let kept: Vec<usize> = match &parameters.filter_by_expression {
@@ -406,14 +406,14 @@ pub fn deseq2(
             rule.keep(&dense, n_samples, &groups)
                 .iter()
                 .enumerate()
-                .filter_map(|(gene, keep)| keep.then_some(gene))
+                .filter_map(|(feature, keep)| keep.then_some(feature))
                 .collect()
         }
         None => (0..n_features).collect(),
     };
     if kept.is_empty() {
         return Err(parameters.data_error(
-            format!("filter_by_expression keeps none of the {n_features} genes"),
+            format!("filter_by_expression keeps none of the {n_features} features"),
             "aggregate more cells per sample, or lower min_count and min_total_count",
         ));
     }
@@ -421,8 +421,8 @@ pub fn deseq2(
         n_samples,
         values: kept
             .iter()
-            .flat_map(|&gene| {
-                dense[gene * n_samples..(gene + 1) * n_samples]
+            .flat_map(|&feature| {
+                dense[feature * n_samples..(feature + 1) * n_samples]
                     .iter()
                     .copied()
             })
@@ -444,11 +444,11 @@ pub fn deseq2(
                 ),
                 "aggregate more samples per condition, or drop a covariate",
             ),
-            FitProblem::NoGeneWithoutZeros => parameters.data_error(
-                "every gene has a zero count in some sample, so the median-of-ratios size \
-                 factors have no gene to use"
+            FitProblem::NoFeatureWithoutZeros => parameters.data_error(
+                "every feature has a zero count in some sample, so the median-of-ratios size \
+                 factors have no feature to use"
                     .to_owned(),
-                "keep only well-expressed genes (filter_by_expression=True) or drop samples with \
+                "keep only well-expressed features (filter_by_expression=True) or drop samples with \
                  few cells",
             ),
         })?;
@@ -462,15 +462,15 @@ pub fn deseq2(
     let optional = |value: f64| (!value.is_nan()).then_some(value);
     let feature_id: Vec<String> = kept
         .iter()
-        .map(|&gene| samples.gene_ids[gene].clone())
+        .map(|&feature| samples.feature_ids[feature].clone())
         .collect();
     let column =
         |name: &str, values: Vec<Option<f64>>| Series::new(name.into(), values).into_column();
-    let [gene_column, base, fold, se, statistic, p_value, adjusted] = DESEQ2_COLUMNS;
+    let [feature_column, base, fold, se, statistic, p_value, adjusted] = DESEQ2_COLUMNS;
     DataFrame::new(
         kept.len(),
         vec![
-            Series::new(gene_column.into(), feature_id).into_column(),
+            Series::new(feature_column.into(), feature_id).into_column(),
             column(base, tests.iter().map(|t| optional(t.base_mean)).collect()),
             column(
                 fold,

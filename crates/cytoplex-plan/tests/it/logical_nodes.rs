@@ -2,7 +2,7 @@
 //!
 //! One section per node: its output schema (members, columns, exact sizes and bounds),
 //! the axis it changes, per-cell or cross-cell, its `explain` line and its build-time
-//! errors. Then what the cached node state feeds: removed genes, stale columns after a
+//! errors. Then what the cached node state feeds: removed features, stale columns after a
 //! cell filter or a layer rewrite, symbols after a selection, node IDs, long chains.
 #![allow(clippy::unwrap_used)]
 
@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use cytoplex_core::{
-    Axis, BinaryOp, CellExpr, ColumnDtype, ColumnSchema, FloatDtype, GeneExpr, GeneIds, LayerDtype,
-    Literal, NullTest,
+    Axis, BinaryOp, CellExpr, ColumnDtype, ColumnSchema, FeatureExpr, FeatureIds, FloatDtype,
+    LayerDtype, Literal, NullTest,
 };
 use cytoplex_plan::{
     CellScope, Cluster, ClusterMethod, CrossCellOp, ElementwiseOp, HvgFlavor, Metric,
@@ -50,14 +50,18 @@ const SCHEMA: &str = r#"{
   ]
 }"#;
 
-/// A store of 4 cells and 3 genes; genes `G1` and `G2` share the symbol `TBCE`.
+/// A store of 4 cells and 3 features; features `G1` and `G2` share the symbol `TBCE`.
 fn scan() -> Arc<Plan> {
-    let gene_ids = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned)).with_symbols([
+    let feature_ids = FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned)).with_symbols([
         Some("TBCE".to_owned()),
         Some("TBCE".to_owned()),
         Some("CD3E".to_owned()),
     ]);
-    Plan::scan("pbmc.cpx", serde_json::from_str(SCHEMA).unwrap(), gene_ids)
+    Plan::scan(
+        "pbmc.cpx",
+        serde_json::from_str(SCHEMA).unwrap(),
+        feature_ids,
+    )
 }
 
 fn layered() -> Arc<Plan> {
@@ -68,8 +72,8 @@ fn first_line(plan: &Plan) -> String {
     plan.to_string().lines().next().unwrap().to_owned()
 }
 
-fn hvg() -> GeneExpr {
-    GeneExpr::column("highly_variable")
+fn hvg() -> FeatureExpr {
+    FeatureExpr::column("highly_variable")
 }
 
 fn layer_nnz(schema: &PlanSchema, name: &str) -> Option<u64> {
@@ -93,8 +97,8 @@ fn scan_outputs_the_store_schema_with_exact_sizes() {
     assert_eq!(plan.changes_axis(), None);
     assert_eq!(plan.cell_scope(), CellScope::PerCell);
     assert_eq!(plan.id(), NodeId(0));
-    assert_eq!(plan.to_string(), "SCAN \"pbmc.cpx\" (4 cells x 3 genes)");
-    assert_eq!(plan.genes(), ["G1", "G2", "G3"]);
+    assert_eq!(plan.to_string(), "SCAN \"pbmc.cpx\" (4 cells x 3 features)");
+    assert_eq!(plan.features(), ["G1", "G2", "G3"]);
 }
 
 // --- WithDefaultLayer ----------------------------------------------------------
@@ -135,14 +139,14 @@ fn filter_cells_bounds_the_cell_axis() {
     assert_eq!(
         graph_nnz(schema, "coexpression"),
         Some(2),
-        "a gene graph is not"
+        "a feature graph is not"
     );
     assert_eq!(schema.atlas().cells, scan().schema().cells);
     assert_eq!(plan.changes_axis(), Some(Axis::Cells));
     assert_eq!(plan.cell_scope(), CellScope::PerCell);
     assert_eq!(first_line(&plan), "FILTER_CELLS cell_column('score') > 1");
     assert_eq!(plan.cell_axis_changed_by(), Some("filter_cells"));
-    assert_eq!(plan.gene_axis_changed_by(), None);
+    assert_eq!(plan.feature_axis_changed_by(), None);
 
     let numeric = scan().filter_cells(&CellExpr::column("score")).unwrap_err();
     assert_eq!(numeric.code(), "CP-E205");
@@ -154,85 +158,88 @@ fn filter_cells_bounds_the_cell_axis() {
 }
 
 #[test]
-fn filter_genes_bounds_the_gene_axis_and_reads_data_across_cells() {
-    let plan = scan().filter_genes(&hvg()).unwrap();
+fn filter_features_bounds_the_feature_axis_and_reads_data_across_cells() {
+    let plan = scan().filter_features(&hvg()).unwrap();
     let schema = plan.output_schema();
     assert_eq!((schema.n_cells(), schema.n_features()), (Some(4), None));
     assert_eq!(graph_nnz(schema, "connectivities"), Some(6));
     assert_eq!(graph_nnz(schema, "coexpression"), None);
-    assert_eq!(plan.changes_axis(), Some(Axis::Genes));
+    assert_eq!(plan.changes_axis(), Some(Axis::Features));
     assert_eq!(plan.cell_scope(), CellScope::PerCell);
     assert!(
-        plan.removed_genes().is_empty(),
+        plan.removed_features().is_empty(),
         "known only when the plan runs"
     );
 
-    // A gene predicate on one cell's profile needs that cell before any gene.
-    let profile = GeneExpr::binary(
-        GeneExpr::profile(Some("counts".to_owned()), "AAAC-1"),
+    // A feature predicate on one cell's profile needs that cell before any feature.
+    let profile = FeatureExpr::binary(
+        FeatureExpr::profile(Some("counts".to_owned()), "AAAC-1"),
         BinaryOp::Gt,
         Literal::Int(0),
     )
     .unwrap();
-    let by_profile = scan().filter_genes(&profile).unwrap();
+    let by_profile = scan().filter_features(&profile).unwrap();
     assert_eq!(by_profile.cell_scope(), CellScope::CrossCell);
 }
 
-// --- SelectGenes ----------------------------------------------------------------
+// --- SelectFeatures ----------------------------------------------------------------
 
 #[test]
-fn select_genes_sets_the_genes_exactly_and_removes_the_others() {
+fn select_features_sets_the_features_exactly_and_removes_the_others() {
     let plan = scan()
-        .select_genes(["G3", "G1"].map(str::to_owned))
+        .select_features(["G3", "G1"].map(str::to_owned))
         .unwrap();
     let schema = plan.output_schema();
     assert_eq!(schema.n_features(), Some(2));
     assert_eq!(schema.atlas().n_features, 2);
     assert_eq!(layer_nnz(schema, "counts"), None);
-    assert_eq!(plan.genes(), ["G3", "G1"], "in the order given");
-    assert_eq!(plan.removed_genes().removed_by("G2"), Some("select_genes"));
-    assert_eq!(plan.removed_genes().len(), 1);
-    assert_eq!(plan.changes_axis(), Some(Axis::Genes));
+    assert_eq!(plan.features(), ["G3", "G1"], "in the order given");
+    assert_eq!(
+        plan.removed_features().removed_by("G2"),
+        Some("select_features")
+    );
+    assert_eq!(plan.removed_features().len(), 1);
+    assert_eq!(plan.changes_axis(), Some(Axis::Features));
     assert_eq!(plan.cell_scope(), CellScope::PerCell);
-    assert_eq!(plan.gene_axis_changed_by(), Some("select_genes"));
-    assert_eq!(first_line(&plan), "SELECT_GENES ['G3', 'G1']");
+    assert_eq!(plan.feature_axis_changed_by(), Some("select_features"));
+    assert_eq!(first_line(&plan), "SELECT_FEATURES ['G3', 'G1']");
 
-    // Reading a removed gene, or selecting it again, is CP-E203.
+    // Reading a removed feature, or selecting it again, is CP-E203.
     let read = plan
         .resolve(&CellExpr::expression(Some("counts".to_owned()), "G2"))
         .unwrap_err();
     assert_eq!(read.code(), "CP-E203");
     assert_eq!(
         read.to_string(),
-        "CP-E203: gene 'G2' was removed by 'select_genes' earlier in the plan"
+        "CP-E203: feature 'G2' was removed by 'select_features' earlier in the plan"
     );
-    let again = plan.select_genes(["G2".to_owned()]).unwrap_err();
+    let again = plan.select_features(["G2".to_owned()]).unwrap_err();
     assert_eq!(again.code(), "CP-E203");
     // A second selection removes more, the first remover is kept.
-    let narrower = plan.select_genes(["G1".to_owned()]).unwrap();
+    let narrower = plan.select_features(["G1".to_owned()]).unwrap();
     assert_eq!(
-        narrower.removed_genes().removed_by("G3"),
-        Some("select_genes")
+        narrower.removed_features().removed_by("G3"),
+        Some("select_features")
     );
-    assert_eq!(narrower.removed_genes().len(), 2);
-    assert_eq!(narrower.genes(), ["G1"]);
+    assert_eq!(narrower.removed_features().len(), 2);
+    assert_eq!(narrower.features(), ["G1"]);
 }
 
 #[test]
-fn select_genes_refuses_unknown_and_repeated_ids() {
-    let unknown = scan().select_genes(["G9".to_owned()]).unwrap_err();
+fn select_features_refuses_unknown_and_repeated_ids() {
+    let unknown = scan().select_features(["G9".to_owned()]).unwrap_err();
     assert_eq!(unknown.code(), "CP-E210");
-    assert!(unknown.to_string().contains("unknown gene 'G9'"));
+    assert!(unknown.to_string().contains("unknown feature 'G9'"));
     let repeated = scan()
-        .select_genes(["G1", "G1"].map(str::to_owned))
+        .select_features(["G1", "G1"].map(str::to_owned))
         .unwrap_err();
     assert_eq!(repeated.code(), "CP-E215");
     assert_eq!(
         repeated.to_string(),
-        "CP-E215: select_genes(..., gene_ids=[..., 'G1', ...]) is invalid: 'G1' is listed \
+        "CP-E215: select_features(..., feature_ids=[..., 'G1', ...]) is invalid: 'G1' is listed \
          more than once"
     );
-    let many = scan().select_genes(Vec::<String>::new()).unwrap();
+    let many = scan().select_features(Vec::<String>::new()).unwrap();
     assert_eq!(many.output_schema().n_features(), Some(0));
 }
 
@@ -243,7 +250,7 @@ fn explain_lists_at_most_five_ids() {
     let big = Plan::scan(
         "big.cpx",
         serde_json::from_value(schema).unwrap(),
-        GeneIds::new(["G1".to_owned()]),
+        FeatureIds::new(["G1".to_owned()]),
     );
     let ids: Vec<String> = (0..8).map(|i| format!("C{i}")).collect();
     let plan = big.take_cells(ids).unwrap();
@@ -380,7 +387,11 @@ fn normalize_total_is_cross_cell_without_a_target() {
 fn scale_densifies_when_centred() {
     let centred = layered().scale(None, "scaled", true, Some(10.0)).unwrap();
     let schema = centred.output_schema();
-    assert_eq!(schema.layer("scaled").unwrap().nnz, 12, "4 cells x 3 genes");
+    assert_eq!(
+        schema.layer("scaled").unwrap().nnz,
+        12,
+        "4 cells x 3 features"
+    );
     assert_eq!(
         layer_nnz(schema, "scaled"),
         None,
@@ -395,7 +406,7 @@ fn scale_densifies_when_centred() {
     let sparse = layered().scale(None, "scaled", false, None).unwrap();
     assert_eq!(layer_nnz(sparse.output_schema(), "scaled"), Some(7));
     let filtered = layered()
-        .filter_genes(&hvg())
+        .filter_features(&hvg())
         .unwrap()
         .scale(None, "scaled", true, None)
         .unwrap();
@@ -417,7 +428,7 @@ fn highly_variable_genes_adds_the_flavours_columns() {
         .unwrap();
     let names: Vec<&str> = plan
         .schema()
-        .genes
+        .features
         .columns
         .iter()
         .map(|column| column.name.as_str())
@@ -437,7 +448,7 @@ fn highly_variable_genes_adds_the_flavours_columns() {
     );
     let replaced = plan
         .output_schema()
-        .column(Axis::Genes, "highly_variable")
+        .column(Axis::Features, "highly_variable")
         .unwrap();
     assert_eq!(
         *replaced,
@@ -456,13 +467,13 @@ fn highly_variable_genes_adds_the_flavours_columns() {
         .unwrap();
     let column = batched
         .output_schema()
-        .column(Axis::Genes, "highly_variable_nbatches")
+        .column(Axis::Features, "highly_variable_nbatches")
         .unwrap();
     assert_eq!(column.dtype, ColumnDtype::Int64);
     assert!(
         batched
             .output_schema()
-            .column(Axis::Genes, "highly_variable_intersection")
+            .column(Axis::Features, "highly_variable_intersection")
             .is_none()
     );
     assert_eq!(
@@ -504,7 +515,7 @@ fn highly_variable_genes_adds_the_flavours_columns() {
 }
 
 #[test]
-fn pca_adds_a_cell_embedding_and_gene_loadings() {
+fn pca_adds_a_cell_embedding_and_feature_loadings() {
     let plan = layered().pca(None, "X_pca", 2, 0, None).unwrap();
     let schema = plan.output_schema();
     let cells = schema.embedding("X_pca").unwrap();
@@ -518,7 +529,7 @@ fn pca_adds_a_cell_embedding_and_gene_loadings() {
         "replaced in place"
     );
     let loadings = schema.embedding("X_pca_loadings").unwrap();
-    assert_eq!((loadings.axis, loadings.width), (Axis::Genes, 2));
+    assert_eq!((loadings.axis, loadings.width), (Axis::Features, 2));
     assert_eq!(schema.atlas().embeddings.len(), 3);
     assert_eq!(plan.cell_scope(), CellScope::CrossCell);
     assert_eq!(plan.changes_axis(), None);
@@ -538,9 +549,9 @@ fn pca_adds_a_cell_embedding_and_gene_loadings() {
             .pca(None, "X_pca", 4, 0, None)
             .unwrap_err()
             .to_string()
-            .contains("the plan has at most 3 cells or genes")
+            .contains("the plan has at most 3 cells or features")
     );
-    // The default: what 4 cells and 3 genes allow (issue #66).
+    // The default: what 4 cells and 3 features allow (issue #66).
     let default = layered().pca(None, "X_pca", None, 0, None).unwrap();
     assert_eq!(default.output_schema().embedding("X_pca").unwrap().width, 2);
     assert_eq!(
@@ -553,18 +564,18 @@ fn pca_adds_a_cell_embedding_and_gene_loadings() {
 }
 
 #[test]
-fn pca_over_a_gene_set_keeps_every_gene() {
-    // Task 6.14 (scanpy's `mask_var`): the set is a resolved boolean predicate on gene
+fn pca_over_a_feature_set_keeps_every_feature() {
+    // Task 6.14 (scanpy's `mask_var`): the set is a resolved boolean predicate on feature
     // columns; the node changes no axis and reads the columns of the predicate.
     let plan = layered().pca(None, "X_new", 2, 0, Some(&hvg())).unwrap();
     assert_eq!(plan.changes_axis(), None);
     assert_eq!(
-        plan.output_schema().axis_len_bound(Axis::Genes),
-        layered().output_schema().axis_len_bound(Axis::Genes)
+        plan.output_schema().axis_len_bound(Axis::Features),
+        layered().output_schema().axis_len_bound(Axis::Features)
     );
     assert_eq!(
         first_line(&plan),
-        "PCA \"log1p\" -> \"X_new\" n_components=2 seed=0 genes=gene_column('highly_variable')"
+        "PCA \"log1p\" -> \"X_new\" n_components=2 seed=0 features=feature_column('highly_variable')"
     );
     assert_ne!(*plan, *layered().pca(None, "X_new", 2, 0, None).unwrap());
     let Plan::CrossCell(node) = plan.as_ref() else {
@@ -572,17 +583,23 @@ fn pca_over_a_gene_set_keeps_every_gene() {
     };
     assert!(matches!(
         node.params().op(),
-        CrossCellOp::Pca { genes: Some(_), .. }
+        CrossCellOp::Pca {
+            features: Some(_),
+            ..
+        }
     ));
 
-    // Not boolean, or reading more than the gene table: CP-E205, naming the argument.
+    // Not boolean, or reading more than the feature table: CP-E205, naming the argument.
     let numeric = layered()
-        .pca(None, "X_new", 2, 0, Some(&GeneExpr::column("symbol")))
+        .pca(None, "X_new", 2, 0, Some(&FeatureExpr::column("symbol")))
         .unwrap_err();
     assert_eq!(numeric.code(), "CP-E205");
-    assert!(numeric.to_string().contains("pca(genes=...)"), "{numeric}");
-    let profile = GeneExpr::binary(
-        GeneExpr::profile(Some("counts".to_owned()), "AAAC-1"),
+    assert!(
+        numeric.to_string().contains("pca(features=...)"),
+        "{numeric}"
+    );
+    let profile = FeatureExpr::binary(
+        FeatureExpr::profile(Some("counts".to_owned()), "AAAC-1"),
         BinaryOp::Gt,
         Literal::Int(0),
     )
@@ -599,53 +616,53 @@ fn pca_over_a_gene_set_keeps_every_gene() {
     );
     // An unknown column is the resolver's error (R6: when the plan is built).
     let unknown = layered()
-        .pca(None, "X_new", 2, 0, Some(&GeneExpr::column("hvg")))
+        .pca(None, "X_new", 2, 0, Some(&FeatureExpr::column("hvg")))
         .unwrap_err();
     assert_eq!(unknown.code(), "CP-E210");
 }
 
 #[test]
-fn pca_auto_genes_is_the_highly_variable_column_when_the_plan_has_it() {
-    // Issue #73: `pca(genes="auto")`, scanpy's default `mask_var`, resolved when the step
-    // is built and passed to `pca` as if typed.
+fn pca_auto_features_is_the_highly_variable_column_when_the_plan_has_it() {
+    // Issue #73: `pca(features="auto")`, scanpy's default `mask_var`, resolved when the
+    // step is built and passed to `pca` as if typed.
     // Present (stored here): the column, shown by `explain` as if typed.
-    let auto = layered().pca_auto_genes();
+    let auto = layered().pca_auto_features();
     assert_eq!(auto, Some(hvg()));
     let plan = layered().pca(None, "X_new", 2, 0, auto.as_ref()).unwrap();
     assert_eq!(
         first_line(&plan),
-        "PCA \"log1p\" -> \"X_new\" n_components=2 seed=0 genes=gene_column('highly_variable')"
+        "PCA \"log1p\" -> \"X_new\" n_components=2 seed=0 features=feature_column('highly_variable')"
     );
     assert_eq!(
         *plan,
         *layered().pca(None, "X_new", 2, 0, Some(&hvg())).unwrap()
     );
-    // Explicitly every gene (`genes=None`): no set, though the column exists.
+    // Explicitly every feature (`features=None`): no set, though the column exists.
     let every = layered().pca(None, "X_new", 2, 0, None).unwrap();
     assert_eq!(
         first_line(&every),
         "PCA \"log1p\" -> \"X_new\" n_components=2 seed=0"
     );
     // A predicate is kept as given.
-    let given = GeneExpr::column("symbol")
+    let given = FeatureExpr::column("symbol")
         .null_test(NullTest::IsNotNull)
         .unwrap();
     let only = layered().pca(None, "X_new", 2, 0, Some(&given)).unwrap();
-    assert!(first_line(&only).ends_with("genes=gene_column('symbol').is_not_null()"));
+    assert!(first_line(&only).ends_with("features=feature_column('symbol').is_not_null()"));
 
-    // Absent: every gene; written by a `highly_variable_genes` step: the column.
+    // Absent: every feature; written by a `highly_variable_genes` step: the column.
     let mut schema: cytoplex_core::AtlasSchema = serde_json::from_str(SCHEMA).unwrap();
     schema
-        .genes
+        .features
         .columns
         .retain(|column| column.name != "highly_variable");
-    let gene_ids = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
-    let bare = Plan::scan("pbmc.cpx", schema, gene_ids);
-    assert_eq!(bare.pca_auto_genes(), None);
+    let feature_ids = FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    let bare = Plan::scan("pbmc.cpx", schema, feature_ids);
+    assert_eq!(bare.pca_auto_features(), None);
     let flagged = bare
         .highly_variable_genes(Some("log1p"), HvgFlavor::Seurat, Some(2), None)
         .unwrap();
-    assert_eq!(flagged.pca_auto_genes(), Some(hvg()));
+    assert_eq!(flagged.pca_auto_features(), Some(hvg()));
 }
 
 // --- WithColumns ----------------------------------------------------------------
@@ -661,13 +678,13 @@ fn with_cells_adds_and_replaces_columns_with_declared_dtypes() {
     )
     .unwrap();
     let flag = CellExpr::binary(CellExpr::column("score"), BinaryOp::Gt, Literal::Int(1)).unwrap();
-    let gene = CellExpr::expression(None, "G1");
+    let feature = CellExpr::expression(None, "G1");
     let plan = layered()
         .with_cells([
             ("score".to_owned(), doubled),
             ("ratio".to_owned(), ratio),
             ("flag".to_owned(), flag),
-            ("g1".to_owned(), gene.clone()),
+            ("g1".to_owned(), feature.clone()),
             ("batch_copy".to_owned(), CellExpr::column("batch")),
         ])
         .unwrap();
@@ -735,7 +752,7 @@ fn with_columns_refuses_bad_names_and_reads_its_input_only() {
     assert!(scan().with_cells([("symbol".to_owned(), score())]).is_ok());
     assert_eq!(
         scan()
-            .with_genes([("symbol".to_owned(), hvg())])
+            .with_features([("symbol".to_owned(), hvg())])
             .unwrap_err()
             .code(),
         "CP-E215"
@@ -758,7 +775,7 @@ fn with_columns_refuses_bad_names_and_reads_its_input_only() {
     assert_eq!(sibling.code(), "CP-E210");
     assert_eq!(
         scan()
-            .with_genes([("feature_id".to_owned(), hvg())])
+            .with_features([("feature_id".to_owned(), hvg())])
             .unwrap_err()
             .code(),
         "CP-E215"
@@ -766,33 +783,33 @@ fn with_columns_refuses_bad_names_and_reads_its_input_only() {
 }
 
 #[test]
-fn with_genes_is_cross_cell_when_it_reads_a_cell() {
+fn with_features_is_cross_cell_when_it_reads_a_cell() {
     let plan = scan()
-        .with_genes([("hv".to_owned(), hvg().not().unwrap())])
+        .with_features([("hv".to_owned(), hvg().not().unwrap())])
         .unwrap();
     assert_eq!(
         first_line(&plan),
-        "WITH_GENES \"hv\" = ~gene_column('highly_variable')"
+        "WITH_FEATURES \"hv\" = ~feature_column('highly_variable')"
     );
     assert_eq!(plan.cell_scope(), CellScope::PerCell);
     assert_eq!(
         plan.output_schema()
-            .column(Axis::Genes, "hv")
+            .column(Axis::Features, "hv")
             .unwrap()
             .dtype,
         ColumnDtype::Boolean
     );
     let profile = scan()
-        .with_genes([(
+        .with_features([(
             "first_cell".to_owned(),
-            GeneExpr::profile(Some("counts".to_owned()), "AAAC-1"),
+            FeatureExpr::profile(Some("counts".to_owned()), "AAAC-1"),
         )])
         .unwrap();
     assert_eq!(profile.cell_scope(), CellScope::CrossCell);
     assert_eq!(
         profile
             .output_schema()
-            .column(Axis::Genes, "first_cell")
+            .column(Axis::Features, "first_cell")
             .unwrap()
             .dtype,
         ColumnDtype::UInt32
@@ -891,15 +908,15 @@ fn neighbors_adds_two_bounded_cell_graphs() {
 
 #[test]
 fn neighbors_checks_the_embedding_and_its_parameters() {
-    let gene_embedding = scan()
+    let feature_embedding = scan()
         .neighbors(Neighbors {
             embedding: "PCs".to_owned(),
             ..neighbors()
         })
         .unwrap_err();
-    assert_eq!(gene_embedding.code(), "CP-E109");
+    assert_eq!(feature_embedding.code(), "CP-E109");
     assert!(
-        gene_embedding
+        feature_embedding
             .to_string()
             .contains("no cell embedding named 'PCs'")
     );
@@ -1121,7 +1138,7 @@ fn sink_keeps_the_schema_and_ends_the_plan() {
         "CP-E216"
     );
     assert_eq!(
-        plan.filter_genes(&hvg()).unwrap_err().code(),
+        plan.filter_features(&hvg()).unwrap_err().code(),
         "CP-E216",
         "checked before the predicate is resolved"
     );
@@ -1139,7 +1156,7 @@ fn sink_keeps_the_schema_and_ends_the_plan() {
 // --- What the cached state feeds -----------------------------------------------
 
 #[test]
-fn a_cell_filter_makes_stored_gene_columns_stale() {
+fn a_cell_filter_makes_stored_feature_columns_stale() {
     let filtered = scan()
         .filter_cells(
             &CellExpr::column("batch")
@@ -1147,7 +1164,9 @@ fn a_cell_filter_makes_stored_gene_columns_stale() {
                 .unwrap(),
         )
         .unwrap();
-    let error = filtered.resolve(&GeneExpr::column("n_cells")).unwrap_err();
+    let error = filtered
+        .resolve(&FeatureExpr::column("n_cells"))
+        .unwrap_err();
     assert_eq!(error.code(), "CP-E301");
     assert_eq!(
         error.to_string(),
@@ -1155,10 +1174,10 @@ fn a_cell_filter_makes_stored_gene_columns_stale() {
     );
     assert!(
         filtered
-            .resolve(&GeneExpr::column("n_cells").recompute().unwrap())
+            .resolve(&FeatureExpr::column("n_cells").recompute().unwrap())
             .is_ok()
     );
-    // Gene columns without lineage, and cell columns, are read as stored.
+    // Feature columns without lineage, and cell columns, are read as stored.
     assert!(filtered.resolve(&hvg()).is_ok());
     assert!(filtered.resolve(&CellExpr::column("n_features")).is_ok());
 }
@@ -1174,7 +1193,9 @@ fn rewriting_a_layer_makes_columns_computed_from_it_stale() {
             "n_features",
         ),
         (
-            rewritten.resolve(&GeneExpr::column("n_cells")).unwrap_err(),
+            rewritten
+                .resolve(&FeatureExpr::column("n_cells"))
+                .unwrap_err(),
             "n_cells",
         ),
     ] {
@@ -1197,32 +1218,32 @@ fn rewriting_a_layer_makes_columns_computed_from_it_stale() {
 }
 
 #[test]
-fn a_symbol_shared_with_a_removed_gene_names_the_kept_one() {
+fn a_symbol_shared_with_a_removed_feature_names_the_kept_one() {
     let by_symbol = CellExpr::expression_by_symbol(Some("counts".to_owned()), "TBCE");
     assert_eq!(scan().resolve(&by_symbol).unwrap_err().code(), "CP-E204");
     let kept = scan()
-        .select_genes(["G2", "G3"].map(str::to_owned))
+        .select_features(["G2", "G3"].map(str::to_owned))
         .unwrap();
     assert_eq!(
         kept.resolve(&by_symbol).unwrap().to_string(),
         "gene_expression('G2', layer='counts')"
     );
-    let neither = scan().select_genes(["G3".to_owned()]).unwrap();
+    let neither = scan().select_features(["G3".to_owned()]).unwrap();
     let error = neither.resolve(&by_symbol).unwrap_err();
     assert_eq!(error.code(), "CP-E203");
     assert!(
         error
             .to_string()
-            .contains("gene 'G1' was removed by 'select_genes'")
+            .contains("feature 'G1' was removed by 'select_features'")
     );
     // A filter on data removes nothing at build: the symbol stays ambiguous.
-    let filtered = scan().filter_genes(&hvg()).unwrap();
+    let filtered = scan().filter_features(&hvg()).unwrap();
     assert_eq!(filtered.resolve(&by_symbol).unwrap_err().code(), "CP-E204");
 }
 
 #[test]
 fn node_ids_count_from_the_scan_and_ignore_what_is_built_on_top() {
-    let base = layered().filter_genes(&hvg()).unwrap();
+    let base = layered().filter_features(&hvg()).unwrap();
     let left = base.log1p(None, "a").unwrap();
     let right = base.pca(None, "X", 1, 0, None).unwrap();
     let ids: Vec<u64> = left.nodes().map(|node| node.id().0).collect();
@@ -1257,7 +1278,7 @@ fn parameters_round_trip_through_serde() {
         into: "X_pca".to_owned(),
         n_components: Some(50),
         seed: 0,
-        genes: None,
+        features: None,
     };
     let json = serde_json::to_string(&op).unwrap();
     assert_eq!(
@@ -1270,11 +1291,11 @@ fn parameters_round_trip_through_serde() {
         into: "X_pca".to_owned(),
         n_components: Some(50),
         seed: 0,
-        genes: Some(hvg()),
+        features: Some(hvg()),
     };
     let json = serde_json::to_string(&masked).unwrap();
     assert!(
-        json.ends_with(r#""genes":[{"op":"column","name":"highly_variable"}]}"#),
+        json.ends_with(r#""features":[{"op":"column","name":"highly_variable"}]}"#),
         "{json}"
     );
     assert_eq!(serde_json::from_str::<CrossCellOp>(&json).unwrap(), masked);
@@ -1289,7 +1310,7 @@ fn parameters_round_trip_through_serde() {
     let neighbors = neighbors();
     let json = serde_json::to_string(&neighbors).unwrap();
     assert_eq!(serde_json::from_str::<Neighbors>(&json).unwrap(), neighbors);
-    let schema = scan().select_genes(["G1".to_owned()]).unwrap();
+    let schema = scan().select_features(["G1".to_owned()]).unwrap();
     let json = serde_json::to_string(schema.output_schema()).unwrap();
     assert_eq!(
         serde_json::from_str::<PlanSchema>(&json).unwrap(),
@@ -1299,12 +1320,12 @@ fn parameters_round_trip_through_serde() {
 
 #[test]
 fn building_a_long_chain_is_linear() {
-    // Task 3.8 measured 1.5 s for 3 000 chained gene filters, each walking the chain to
+    // Task 3.8 measured 1.5 s for 3 000 chained feature filters, each walking the chain to
     // resolve its predicate; with the state cached per node, 20 000 take far less.
     let started = Instant::now();
     let mut plan = scan();
     for _ in 0..20_000 {
-        plan = plan.filter_genes(&hvg()).unwrap();
+        plan = plan.filter_features(&hvg()).unwrap();
     }
     assert_eq!(plan.id(), NodeId(20_000));
     assert!(

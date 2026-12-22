@@ -1,10 +1,10 @@
 //! `pca` in the executor (task 6.5): a streamed randomized block Krylov method (Halko
-//! et al. 2011, §4.3 and §4.6; Musco and Musco 2015) on the genes' side, with the
+//! et al. 2011, §4.3 and §4.6; Musco and Musco 2015) on the features' side, with the
 //! input centred implicitly, so a sparse layer is never densified.
 //!
-//! Does: with `X` the stream's cells x genes at the node (values as `f64`), `mu` the
-//! gene means, `n` the cells and `C = (X - 1 mu^T)^T (X - 1 mu^T)` (never formed):
-//! - pass 0: the gene sums and the sketch `X^T Omega`, where `Omega` has
+//! Does: with `X` the stream's cells x features at the node (values as `f64`), `mu` the
+//! feature means, `n` the cells and `C = (X - 1 mu^T)^T (X - 1 mu^T)` (never formed):
+//! - pass 0: the feature sums and the sketch `X^T Omega`, where `Omega` has
 //!   `l = min(n_components + `[`PCA_OVERSAMPLES`]`, n_features)` columns of uniform values
 //!   in `[-1, 1)` drawn per cell from the seed and the cell's table position (so
 //!   independent of threads and blocks, R11, and of libm, no Gaussian draw); then the
@@ -25,27 +25,27 @@
 //!   not settled compresses the basis to its leading directions ([`KEPT_WIDTHS`], issue
 //!   #29).
 //! - the last pass: each cell's row `(x - mu) V` (scanpy's `X_pca`, in cell order) and
-//!   each gene's centred sum of squares (for the total variance).
+//!   each feature's centred sum of squares (for the total variance).
 //!
 //! Each fold splits a block's work over the pool's threads (task 5.15): the row-wise
 //! steps (`Omega`'s rows, `w`, the embedding rows) over tiles of rows, each tile walking
-//! the genes a range at a time so its rows of the dense matrix stay in cache; the
-//! per-gene sums over disjoint ranges of genes. Every sum still adds its terms in cell
-//! order and each row's in gene order, so the bits are those of folding row by row, on
-//! any thread count.
+//! the features a range at a time so its rows of the dense matrix stay in cache; the
+//! per-feature sums over disjoint ranges of features. Every sum still adds its terms in
+//! cell order and each row's in feature order, so the bits are those of folding row by row,
+//! on any thread count.
 //!
-//! A layer almost without zeros that repeats one value per gene (as a centred `scale`
+//! A layer almost without zeros that repeats one value per feature (as a centred `scale`
 //! writes) is read as sparse differences from those values (issue #29,
 //! `pca/baseline.rs`): `X` above is then the layer less its baseline, whose centred
 //! matrix, and so its PCA, is the same.
 //!
-//! Variance `lambda / (n - 1)` and its ratio to the total variance (the genes'
+//! Variance `lambda / (n - 1)` and its ratio to the total variance (the features'
 //! variances with `ddof=1`, as scikit-learn's `explained_variance_ratio_`). Every
 //! reduction folds through `reduction.rs`'s fixed tree (R11).
-//! Over a gene set (`pca(genes=...)`, scanpy's `mask_var`, task 6.14) `X` is the
-//! stream's cells x the genes of the set: every other gene's values are skipped as
-//! each row is read, so the sums run in the order a `filter_genes` before the node
-//! gives them (the same bits), and those genes' loadings are 0 (scanpy's
+//! Over a feature set (`pca(features=...)`, scanpy's `mask_var`, task 6.14) `X` is the
+//! stream's cells x the features of the set: every other feature's values are skipped as
+//! each row is read, so the sums run in the order a `filter_features` before the node
+//! gives them (the same bits), and those features' loadings are 0 (scanpy's
 //! `varm['PCs']`).
 //! Does not: write the embeddings into the stream's blocks or a store (they are
 //! statistics, [`PcaStatistics`]; terminals, 7.3), scanpy's other solvers, or
@@ -74,7 +74,7 @@ pub struct PcaStatistics {
     n_components: usize,
     pub(crate) cells: Arc<Vec<u64>>,
     /// The store table position of each loadings row (set by the pipeline).
-    pub(crate) genes: Arc<Vec<u64>>,
+    pub(crate) features: Arc<Vec<u64>>,
     embedding: Arc<Vec<f32>>,
     loadings: Arc<Vec<f32>>,
     variance: Vec<f64>,
@@ -96,10 +96,10 @@ impl PcaStatistics {
         &self.cells
     }
 
-    /// The store table position of each loadings row: the genes of the stream at the
+    /// The store table position of each loadings row: the features of the stream at the
     /// node, in its order (task 5.11).
-    pub fn genes(&self) -> &[u64] {
-        &self.genes
+    pub fn features(&self) -> &[u64] {
+        &self.features
     }
 
     /// The cell embedding (scanpy's `X_pca`), row-major: `cells().len()` rows of
@@ -109,8 +109,8 @@ impl PcaStatistics {
     }
 
     /// The loadings (scanpy's `varm['PCs']`), row-major: one row of `n_components()`
-    /// values per gene of the stream at the node, in its order (zeros for a gene
-    /// outside the node's gene set). Each component's largest absolute loading is
+    /// values per feature of the stream at the node, in its order (zeros for a feature
+    /// outside the node's feature set). Each component's largest absolute loading is
     /// positive (scikit-learn's `svd_flip`).
     pub fn loadings(&self) -> &[f32] {
         &self.loadings
@@ -127,9 +127,9 @@ impl PcaStatistics {
         &self.variance_ratio
     }
 
-    /// Each gene's mean over the cells reaching the node (the implicit centring): one
-    /// per gene the components are computed over (the node's gene set, every gene of
-    /// the stream without one), in the stream's order.
+    /// Each feature's mean over the cells reaching the node (the implicit centring): one
+    /// per feature the components are computed over (the node's feature set, every feature
+    /// of the stream without one), in the stream's order.
     pub fn means(&self) -> &[f64] {
         &self.means
     }
@@ -173,7 +173,7 @@ pub(crate) const PCA_PASSES: u32 = 2 + PCA_MAX_POWER_ITERATIONS;
 
 /// The products stop once every component's residual `|C v - lambda v|` is at most this
 /// times its `lambda` (issue #1). Measured against the exact SVD on pbmc3k (its highly
-/// variable genes and all genes) and 17k bone marrow cells, log and scaled, 10 to 50
+/// variable genes and all features) and 17k bone marrow cells, log and scaled, 10 to 50
 /// components: the largest angle between the spans came out at most 2.3e-4, where 1e-3
 /// gave 4.9e-3 (the parity tolerance is 1e-2) and 1e-6 needed up to 5 products more.
 const RESIDUAL_TOLERANCE: f64 = 1e-4;
@@ -198,13 +198,13 @@ const KEPT_WIDTHS: usize = 4;
 /// (20,000 cells, 10 components) then no longer settled within the passes.
 const KEPT_DIRECTIONS: usize = 240;
 
-/// Genes per range whose sums one thread adds in a leaf's fold (task 5.15): the
+/// Features per range whose sums one thread adds in a leaf's fold (task 5.15): the
 /// range's sums stay in the core's cache while every row's values for it go by. Any
 /// split gives the same bits.
-const GENES_PER_PART: usize = 256;
+const FEATURES_PER_PART: usize = 256;
 
-/// Genes a tile of rows projects at a time (their rows of the matrix stay in cache).
-const GENES_PER_TILE: usize = 128;
+/// Features a tile of rows projects at a time (their rows of the matrix stay in cache).
+const FEATURES_PER_TILE: usize = 128;
 
 /// Entries of the rows a streamed pass writes as differences from the baseline at a time
 /// (at most 2 MB of them per leaf).
@@ -213,11 +213,11 @@ const DIFFERING_ENTRIES: usize = 1 << 18;
 /// Rows per tile of a row-wise step (one parallel task).
 const ROWS_PER_TILE: usize = 64;
 
-/// Genes `start..end` (positions among the genes computed over) and the stream's genes
-/// they are found among (`stream_start..stream_end`, genes outside a gene set
-/// included).
+/// Features `start..end` (positions among the features computed over) and the stream's
+/// features they are found among (`stream_start..stream_end`, features outside a feature
+/// set included).
 #[derive(Debug, Clone, Copy)]
-struct GenePart {
+struct FeaturePart {
     start: usize,
     end: usize,
     stream_start: u32,
@@ -248,15 +248,15 @@ impl<'a, T> BlockRows<'a, T> {
     }
 }
 
-/// `values` (`per_gene` values per gene, genes in order) cut at `parts`' bounds.
-fn split_genes<'a, V>(
+/// `values` (`per_feature` values per feature, features in order) cut at `parts`' bounds.
+fn split_features<'a, V>(
     mut values: &'a mut [V],
-    parts: &[GenePart],
-    per_gene: usize,
+    parts: &[FeaturePart],
+    per_feature: usize,
 ) -> Vec<&'a mut [V]> {
     let mut split = Vec::with_capacity(parts.len());
     for part in parts {
-        let (head, tail) = values.split_at_mut((part.end - part.start) * per_gene);
+        let (head, tail) = values.split_at_mut((part.end - part.start) * per_feature);
         split.push(head);
         values = tail;
     }
@@ -266,7 +266,7 @@ fn split_genes<'a, V>(
 /// What one leaf of a `pca` pass sums (task 5.6).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PcaPartial {
-    /// Pass 0: cells, gene sums, `Omega`'s column sums and the sketch (genes x `l`).
+    /// Pass 0: cells, feature sums, `Omega`'s column sums and the sketch (features x `l`).
     Sketch {
         n_cells: u64,
         sums: Vec<f64>,
@@ -274,18 +274,18 @@ pub(crate) enum PcaPartial {
         sketch: Vec<f64>,
     },
     /// Passes `1..=q`: `X^T w` with each cell's centred row `w = (x - mu) Q`
-    /// (genes x the block's width), and the sum of the `w`.
+    /// (features x the block's width), and the sum of the `w`.
     Product { product: Vec<f64>, sums: Vec<f64> },
     /// The last pass: the cells and their rows of `(x - mu) V`, in cell order, each
-    /// gene's sum of `(x - mu)^2` over its stored values and their count.
+    /// feature's sum of `(x - mu)^2` over its stored values and their count.
     Rows {
         cells: Vec<u64>,
         rows: Vec<f64>,
         squares: Vec<f64>,
         stored: Vec<u64>,
     },
-    /// Pass 0 on a GPU (task 9.8, `pca/gpu.rs`): the sketch and the gene sums as
-    /// compensated `f32` pairs a leaf's folds continue (genes x `l + 1`, the sums in
+    /// Pass 0 on a GPU (task 9.8, `pca/gpu.rs`): the sketch and the feature sums as
+    /// compensated `f32` pairs a leaf's folds continue (features x `l + 1`, the sums in
     /// the last column), with the cells and `Omega`'s column sums.
     GpuSketch {
         n_cells: u64,
@@ -383,29 +383,29 @@ pub(crate) struct PcaAccumulator {
     layer: String,
     /// The GPU the products run on (task 9.8, `pca/gpu.rs`), `None` on the CPU.
     gpu: Option<DeviceKernels>,
-    /// The components computed. Without a number asked for, the most the genes allow
+    /// The components computed. Without a number asked for, the most the features allow
     /// until the first pass has counted the cells ([`Self::settle_components`]).
     n_components: usize,
     /// Whether the plan asks for a number of components, and not for the default.
     asked: bool,
     seed: u64,
-    /// The genes the components are computed over (those of the gene set).
+    /// The features the components are computed over (those of the feature set).
     n_features: usize,
-    /// The genes of the stream's blocks.
-    stream_genes: usize,
-    /// With a gene set: the position among its genes of each gene of the stream,
-    /// `u32::MAX` for a gene outside it.
+    /// The features of the stream's blocks.
+    stream_features: usize,
+    /// With a feature set: the position among its features of each feature of the stream,
+    /// `u32::MAX` for a feature outside it.
     subset: Option<Vec<u32>>,
-    /// With a gene set: the stream gene of each of its genes, in order.
-    set_genes: Option<Vec<u32>>,
+    /// With a feature set: the stream feature of each of its features, in order.
+    set_features: Option<Vec<u32>>,
     /// Columns of `Omega` (`l`).
     width: usize,
-    /// Each stream gene's baseline (issue #29, `pca/baseline.rs`), if the layer has
+    /// Each stream feature's baseline (issue #29, `pca/baseline.rs`), if the layer has
     /// one: every pass then reads the layer less its baseline, which the centring
     /// cancels.
     baseline: Option<Baseline>,
     n_cells: u64,
-    /// The gene means, of the layer less its baseline.
+    /// The feature means, of the layer less its baseline.
     means: Vec<f64>,
     /// The basis of the blocks multiplied so far, and `C` on it.
     krylov: Krylov,
@@ -429,17 +429,18 @@ pub(crate) struct PcaAccumulator {
 
 impl PcaAccumulator {
     /// An accumulator for `n_components` components of `layer` (`None` for
-    /// [`pca_components`]' default), whose blocks hold `stream_genes` genes: over all of
-    /// them, or over those flagged in `gene_set` (one flag per gene of the stream).
+    /// [`pca_components`]' default), whose blocks hold `stream_features` features: over all
+    /// of them, or over those flagged in `feature_set` (one flag per feature of the
+    /// stream).
     pub(crate) fn new(
         layer: &str,
         n_components: Option<u64>,
         seed: u64,
-        stream_genes: usize,
-        gene_set: Option<&[bool]>,
+        stream_features: usize,
+        feature_set: Option<&[bool]>,
         gpu: Option<DeviceKernels>,
     ) -> Self {
-        let subset = gene_set.map(|flags| {
+        let subset = feature_set.map(|flags| {
             let mut next = 0_u32;
             flags
                 .iter()
@@ -453,16 +454,16 @@ impl PcaAccumulator {
                 })
                 .collect::<Vec<u32>>()
         });
-        let set_genes = gene_set.map(|flags| {
+        let set_features = feature_set.map(|flags| {
             (0_u32..)
                 .zip(flags)
                 .filter(|&(_, &flag)| flag)
-                .map(|(gene, _)| gene)
+                .map(|(feature, _)| feature)
                 .collect::<Vec<u32>>()
         });
-        let n_features = match gene_set {
+        let n_features = match feature_set {
             Some(flags) => flags.iter().filter(|&&flag| flag).count(),
-            None => stream_genes,
+            None => stream_features,
         };
         let asked = n_components.is_some();
         let n_components =
@@ -477,9 +478,9 @@ impl PcaAccumulator {
             asked,
             seed,
             n_features,
-            stream_genes,
+            stream_features,
             subset,
-            set_genes,
+            set_features,
             width,
             baseline: None,
             n_cells: 0,
@@ -509,8 +510,8 @@ impl PcaAccumulator {
         &self,
         blocks: impl IntoIterator<Item = &'a CellBlock>,
     ) -> Option<Baseline> {
-        Baseline::find(blocks, |gene| match &self.subset {
-            Some(subset) => subset[gene] != u32::MAX,
+        Baseline::find(blocks, |feature| match &self.subset {
+            Some(subset) => subset[feature] != u32::MAX,
             None => true,
         })
     }
@@ -563,20 +564,22 @@ impl PcaAccumulator {
     /// (task 5.15).
     ///
     /// # Errors
-    /// `CP-E117` if a block's genes are not the accumulator's (a cytoplex bug, reported).
+    /// `CP-E117` if a block's features are not the accumulator's (a cytoplex bug,
+    /// reported).
     pub(crate) fn fold(
         &self,
         leaf: &mut PcaPartial,
         group: &[(&CellBlock, &PipelineBlock)],
     ) -> Result<(), CytoplexError> {
-        let flags = self.subset.as_ref().map_or(self.stream_genes, Vec::len);
+        let flags = self.subset.as_ref().map_or(self.stream_features, Vec::len);
         for (layer, _) in group {
-            if layer.n_features() as usize != self.stream_genes || flags != self.stream_genes {
+            if layer.n_features() as usize != self.stream_features || flags != self.stream_features
+            {
                 return Err(CytoplexError::InvalidCellBlock {
                     context: "pca statistics pass".to_owned(),
                     problem: format!(
-                        "a statistics pass over {} genes (a gene set over {flags}) got a block of {} genes",
-                        self.stream_genes,
+                        "a statistics pass over {} features (a feature set over {flags}) got a block of {} features",
+                        self.stream_features,
                         layer.n_features()
                     ),
                 });
@@ -590,7 +593,7 @@ impl PcaAccumulator {
             return Ok(());
         };
         // A few rows at a time, so that a block's differences are never held at once.
-        let rows = (DIFFERING_ENTRIES / self.stream_genes.max(1)).max(1);
+        let rows = (DIFFERING_ENTRIES / self.stream_features.max(1)).max(1);
         for (layer, block) in group {
             for start in (0..layer.n_rows()).step_by(rows) {
                 let end = (start + rows).min(layer.n_rows());
@@ -670,7 +673,7 @@ impl PcaAccumulator {
             let (block, row) = rows_at[index];
             blocks[block].cells[row]
         };
-        // Row `index`'s stored genes and values.
+        // Row `index`'s stored features and values.
         let entries = |index: usize| {
             let (block, row) = rows_at[index];
             let rows = &blocks[block];
@@ -679,42 +682,44 @@ impl PcaAccumulator {
             (&rows.indices[start..end], &rows.values[start..end])
         };
         let subset = self.subset.as_deref();
-        let position = move |gene: u32| match subset {
-            Some(subset) => match subset[gene as usize] {
+        let position = move |feature: u32| match subset {
+            Some(subset) => match subset[feature as usize] {
                 u32::MAX => None,
                 position => Some(position as usize),
             },
-            None => Some(gene as usize),
+            None => Some(feature as usize),
         };
-        // A value of stream gene `gene`, less its baseline.
+        // A value of stream feature `feature`, less its baseline.
         let baseline = self.baseline.as_ref().map(Baseline::values);
-        let shifted = move |gene: u32, value: T| match baseline {
-            Some(baseline) => value.to_f64() - f64::from(baseline[gene as usize]),
+        let shifted = move |feature: u32, value: T| match baseline {
+            Some(baseline) => value.to_f64() - f64::from(baseline[feature as usize]),
             None => value.to_f64(),
         };
-        // Row `index`'s stored values of the genes of `part`, by position from the
-        // part's start (genes outside a gene set skipped) (a
-        // row's genes are strictly increasing, so they are one run of the row).
-        let part_row = |part: GenePart, index: usize| {
-            let (genes, values) = entries(index);
-            let low = genes.partition_point(|&gene| gene < part.stream_start);
-            let high = low + genes[low..].partition_point(|&gene| gene < part.stream_end);
-            genes[low..high]
+        // Row `index`'s stored values of the features of `part`, by position from the
+        // part's start (features outside a feature set skipped) (a
+        // row's features are strictly increasing, so they are one run of the row).
+        let part_row = |part: FeaturePart, index: usize| {
+            let (features, values) = entries(index);
+            let low = features.partition_point(|&feature| feature < part.stream_start);
+            let high = low + features[low..].partition_point(|&feature| feature < part.stream_end);
+            features[low..high]
                 .iter()
                 .zip(&values[low..high])
-                .filter_map(move |(&gene, &value)| {
-                    Some((position(gene)? - part.start, shifted(gene, value)))
+                .filter_map(move |(&feature, &value)| {
+                    Some((position(feature)? - part.start, shifted(feature, value)))
                 })
         };
-        // Each gene sums its rows in cell order whatever the split (task 5.15): the
-        // row-wise steps run in parallel over tiles of rows, each gene's sums over
-        // disjoint ranges of genes, so the bits are those of folding the rows one by one.
-        let parts = self.gene_parts(GENES_PER_PART);
-        let tile_parts = self.gene_parts(GENES_PER_TILE);
-        // Each row's `offsets`-subtracted projection on `matrix` (genes x `offsets.len()`)
-        // into `out`: `-offsets + sum value * matrix[gene]`, its values added in the
-        // row's gene order. A tile of rows walks the genes a few at a time, each row
-        // resuming where it stopped, so a tile's rows and genes stay in the core's cache.
+        // Each feature sums its rows in cell order whatever the split (task 5.15): the
+        // row-wise steps run in parallel over tiles of rows, each feature's sums over
+        // disjoint ranges of features, so the bits are those of folding the rows one by
+        // one.
+        let parts = self.feature_parts(FEATURES_PER_PART);
+        let tile_parts = self.feature_parts(FEATURES_PER_TILE);
+        // Each row's `offsets`-subtracted projection on `matrix` (features x
+        // `offsets.len()`) into `out`: `-offsets + sum value * matrix[feature]`, its values
+        // added in the row's feature order. A tile of rows walks the features a few at a
+        // time, each row resuming where it stopped, so a tile's rows and features stay in
+        // the core's cache.
         let project = |matrix: &Dense, offsets: &[f64], out: &mut [f64]| {
             let width = offsets.len();
             if width == 0 {
@@ -733,14 +738,14 @@ impl PcaAccumulator {
                     let mut rest: Vec<_> =
                         (first..first + out.len() / width).map(&entries).collect();
                     for part in &tile_parts {
-                        for (row, (genes, values)) in out.chunks_mut(width).zip(&mut rest) {
+                        for (row, (features, values)) in out.chunks_mut(width).zip(&mut rest) {
                             let mut cursor = 0;
-                            while let Some(&gene) = genes.get(cursor) {
-                                if gene >= part.stream_end {
+                            while let Some(&feature) = features.get(cursor) {
+                                if feature >= part.stream_end {
                                     break;
                                 }
-                                if let Some(position) = position(gene) {
-                                    let value = shifted(gene, values[cursor]);
+                                if let Some(position) = position(feature) {
+                                    let value = shifted(feature, values[cursor]);
                                     for (target, factor) in row.iter_mut().zip(matrix.row(position))
                                     {
                                         *target += value * factor;
@@ -748,7 +753,7 @@ impl PcaAccumulator {
                                 }
                                 cursor += 1;
                             }
-                            *genes = &genes[cursor..];
+                            *features = &features[cursor..];
                             *values = &values[cursor..];
                         }
                     }
@@ -775,14 +780,14 @@ impl PcaAccumulator {
                 }
                 parts
                     .par_iter()
-                    .zip(split_genes(sums, &parts, 1))
-                    .zip(split_genes(sketch, &parts, width))
+                    .zip(split_features(sums, &parts, 1))
+                    .zip(split_features(sketch, &parts, width))
                     .for_each(|((part, sums), sketch)| {
                         for index in 0..n_rows {
                             let omega = &omega[index * width..(index + 1) * width];
-                            for (gene, value) in part_row(*part, index) {
-                                sums[gene] += value;
-                                let target = &mut sketch[gene * width..(gene + 1) * width];
+                            for (feature, value) in part_row(*part, index) {
+                                sums[feature] += value;
+                                let target = &mut sketch[feature * width..(feature + 1) * width];
                                 for (target, omega) in target.iter_mut().zip(omega) {
                                     *target += value * omega;
                                 }
@@ -800,12 +805,12 @@ impl PcaAccumulator {
                 }
                 parts
                     .par_iter()
-                    .zip(split_genes(product, &parts, width))
+                    .zip(split_features(product, &parts, width))
                     .for_each(|(part, product)| {
                         for index in 0..n_rows {
                             let projected = &projected[index * width..(index + 1) * width];
-                            for (gene, value) in part_row(*part, index) {
-                                let target = &mut product[gene * width..(gene + 1) * width];
+                            for (feature, value) in part_row(*part, index) {
+                                let target = &mut product[feature * width..(feature + 1) * width];
                                 for (target, projected) in target.iter_mut().zip(projected) {
                                     *target += value * projected;
                                 }
@@ -832,15 +837,15 @@ impl PcaAccumulator {
                 project(loadings, &self.mean_projection, &mut rows[start..]);
                 parts
                     .par_iter()
-                    .zip(split_genes(squares, &parts, 1))
-                    .zip(split_genes(stored, &parts, 1))
+                    .zip(split_features(squares, &parts, 1))
+                    .zip(split_features(stored, &parts, 1))
                     .for_each(|((part, squares), stored)| {
                         let means = &self.means[part.start..part.end];
                         for index in 0..n_rows {
-                            for (gene, value) in part_row(*part, index) {
-                                let centred = value - means[gene];
-                                squares[gene] += centred * centred;
-                                stored[gene] += 1;
+                            for (feature, value) in part_row(*part, index) {
+                                let centred = value - means[feature];
+                                squares[feature] += centred * centred;
+                                stored[feature] += 1;
                             }
                         }
                     });
@@ -848,15 +853,15 @@ impl PcaAccumulator {
         }
     }
 
-    /// The genes split into ranges of `size` genes (the last one shorter).
-    fn gene_parts(&self, size: usize) -> Vec<GenePart> {
-        // The stream gene a position starts at (the stream's end past the last).
+    /// The features split into ranges of `size` features (the last one shorter).
+    fn feature_parts(&self, size: usize) -> Vec<FeaturePart> {
+        // The stream feature a position starts at (the stream's end past the last).
         let stream_start = |position: usize| -> u32 {
-            let stream = match &self.set_genes {
-                Some(set_genes) => set_genes
+            let stream = match &self.set_features {
+                Some(set_features) => set_features
                     .get(position)
-                    .map_or(self.stream_genes, |&gene| gene as usize),
-                None => position.min(self.stream_genes),
+                    .map_or(self.stream_features, |&feature| feature as usize),
+                None => position.min(self.stream_features),
             };
             u32::try_from(stream).unwrap_or(u32::MAX)
         };
@@ -864,7 +869,7 @@ impl PcaAccumulator {
             .map(|part| {
                 let start = part * size;
                 let end = (start + size).min(self.n_features);
-                GenePart {
+                FeaturePart {
                     start,
                     end,
                     stream_start: stream_start(start),
@@ -877,8 +882,8 @@ impl PcaAccumulator {
     /// End pass `pass` with its reduction (`None` for a stream without cells).
     ///
     /// # Errors
-    /// `CP-E215` if fewer than 2 cells or more components than cells or genes (those
-    /// of the gene set) reach the node, or the layer holds a value that is not finite.
+    /// `CP-E215` if fewer than 2 cells or more components than cells or features (those
+    /// of the feature set) reach the node, or the layer holds a value that is not finite.
     pub(crate) fn end_pass(
         &mut self,
         pass: u32,
@@ -896,14 +901,16 @@ impl PcaAccumulator {
                 self.n_cells = n_cells;
                 let n = n_cells as f64;
                 self.means = sums.iter().map(|sum| sum / n).collect();
-                if let Some(gene) = self.means.iter().position(|mean| !mean.is_finite()) {
+                if let Some(feature) = self.means.iter().position(|mean| !mean.is_finite()) {
                     return Err(self.invalid(
-                        format!("gene {gene} holds a value that is not finite (NaN or infinity)"),
+                        format!(
+                            "feature {feature} holds a value that is not finite (NaN or infinity)"
+                        ),
                         "a layer of finite values",
                     ));
                 }
-                for (gene, mean) in self.means.iter().enumerate() {
-                    let target = &mut sketch[gene * self.width..(gene + 1) * self.width];
+                for (feature, mean) in self.means.iter().enumerate() {
+                    let target = &mut sketch[feature * self.width..(feature + 1) * self.width];
                     for (target, omega_sum) in target.iter_mut().zip(&omega_sums) {
                         *target -= mean * omega_sum;
                     }
@@ -933,8 +940,8 @@ impl PcaAccumulator {
                 // C Q = sum (x - mu)^T w = X^T W - mu (sum w), with w = (x - mu) Q per
                 // cell: each row centred before the product, so large means cancel only
                 // in the last bits (not `X^T X Q - n mu mu^T Q`, bug-hunter).
-                for (gene, mean) in self.means.iter().enumerate() {
-                    for (target, sum) in product.row_mut(gene).iter_mut().zip(&sums) {
+                for (feature, mean) in self.means.iter().enumerate() {
+                    for (target, sum) in product.row_mut(feature).iter_mut().zip(&sums) {
                         *target -= mean * sum;
                     }
                 }
@@ -992,7 +999,7 @@ impl PcaAccumulator {
         let Some(loadings) = self.loadings else {
             unreachable!("a run's last pass follows the Rayleigh-Ritz step")
         };
-        // One row per gene of the stream: zeros outside the gene set.
+        // One row per feature of the stream: zeros outside the feature set.
         let loadings: Vec<f32> = match &self.subset {
             Some(subset) => subset
                 .iter()
@@ -1022,18 +1029,18 @@ impl PcaAccumulator {
         // The layer's own means: those of the passes and the baseline they left out.
         let mut means = self.means;
         if let Some(baseline) = &self.baseline {
-            for (gene, mean) in means.iter_mut().enumerate() {
-                let stream_gene = match &self.set_genes {
-                    Some(set_genes) => set_genes[gene] as usize,
-                    None => gene,
+            for (feature, mean) in means.iter_mut().enumerate() {
+                let stream_feature = match &self.set_features {
+                    Some(set_features) => set_features[feature] as usize,
+                    None => feature,
                 };
-                *mean += f64::from(baseline.values()[stream_gene]);
+                *mean += f64::from(baseline.values()[stream_feature]);
             }
         }
         PcaStatistics {
             n_components: self.n_components,
             cells: Arc::new(self.cells),
-            genes: Arc::new(Vec::new()),
+            features: Arc::new(Vec::new()),
             embedding: Arc::new(self.rows.iter().map(|&value| value as f32).collect()),
             loadings: Arc::new(loadings),
             variance,
@@ -1051,8 +1058,8 @@ impl PcaAccumulator {
             self.krylov
                 .loadings(ritz, self.n_features, self.n_components);
         let mut mean_projection = vec![0.0; self.n_components];
-        for (gene, mean) in self.means.iter().enumerate() {
-            for (target, loading) in mean_projection.iter_mut().zip(loadings.row(gene)) {
+        for (feature, mean) in self.means.iter().enumerate() {
+            for (target, loading) in mean_projection.iter_mut().zip(loadings.row(feature)) {
                 *target += mean * loading;
             }
         }
@@ -1067,8 +1074,8 @@ impl PcaAccumulator {
     /// Make `block` the one the next product pass multiplies.
     fn set_block(&mut self, block: Dense) {
         let mut block_means = vec![0.0; block.columns];
-        for (gene, mean) in self.means.iter().enumerate() {
-            for (target, value) in block_means.iter_mut().zip(block.row(gene)) {
+        for (feature, mean) in self.means.iter().enumerate() {
+            for (target, value) in block_means.iter_mut().zip(block.row(feature)) {
                 *target += mean * value;
             }
         }
@@ -1089,19 +1096,19 @@ impl PcaAccumulator {
             ));
         }
         if self.subset.is_some() && self.n_features == 0 {
-            // An empty gene set (bug-hunter: the range "1 to 0" said nothing).
+            // An empty feature set (bug-hunter: the range "1 to 0" said nothing).
             return Err(CytoplexError::InvalidArgument {
                 function: "pca".to_owned(),
-                parameter: "genes".to_owned(),
-                value: "a gene set without genes".to_owned(),
-                problem: "the predicate is true for none of the genes reaching pca".to_owned(),
+                parameter: "features".to_owned(),
+                value: "a feature set without features".to_owned(),
+                problem: "the predicate is true for none of the features reaching pca".to_owned(),
                 accepted: if self.asked {
                     format!(
-                        "a predicate true for at least {} genes (n_components)",
+                        "a predicate true for at least {} features (n_components)",
                         self.n_components
                     )
                 } else {
-                    "a predicate true for some of the genes".to_owned()
+                    "a predicate true for some of the features".to_owned()
                 },
             });
         }
@@ -1116,10 +1123,10 @@ impl PcaAccumulator {
                     "None".to_owned()
                 },
                 problem: format!(
-                    "{n_cells} cells and {} genes{} reach pca, so it has at most {limit} components",
+                    "{n_cells} cells and {} features{} reach pca, so it has at most {limit} components",
                     self.n_features,
                     if self.subset.is_some() {
-                        " (those of its gene set, `genes`)"
+                        " (those of its feature set, `features`)"
                     } else {
                         ""
                     }
@@ -1188,11 +1195,11 @@ mod tests {
         assert_eq!(row, other);
     }
 
-    /// Stream genes of the split-fold tests: several of `GENES_PER_PART` and
-    /// `GENES_PER_TILE`, so a fold crosses parts and tiles.
-    const GENES: usize = 700;
+    /// Stream features of the split-fold tests: several of `FEATURES_PER_PART` and
+    /// `FEATURES_PER_TILE`, so a fold crosses parts and tiles.
+    const FEATURES: usize = 700;
 
-    /// Seeded sparse rows (strictly increasing genes) with values over many orders of
+    /// Seeded sparse rows (strictly increasing features) with values over many orders of
     /// magnitude, so any change in the order of additions shows in the bits.
     fn sparse_rows(n_rows: usize, seed: u64) -> Vec<(Vec<u32>, Vec<f32>)> {
         let mut state = seed;
@@ -1202,15 +1209,15 @@ mod tests {
         };
         (0..n_rows)
             .map(|_| {
-                let (mut genes, mut values) = (Vec::new(), Vec::new());
-                for gene in 0..GENES as u32 {
+                let (mut features, mut values) = (Vec::new(), Vec::new());
+                for feature in 0..FEATURES as u32 {
                     if next() % 7 == 0 {
-                        genes.push(gene);
+                        features.push(feature);
                         let exponent = (next() % 9) as i32 - 4;
                         values.push((next() % 1000) as f32 / 997.0 * 10_f32.powi(exponent));
                     }
                 }
-                (genes, values)
+                (features, values)
             })
             .collect()
     }
@@ -1219,14 +1226,14 @@ mod tests {
     fn block(rows: &[(Vec<u32>, Vec<f32>)], first: u64) -> (CellBlock, PipelineBlock) {
         let mut parts = cytoplex_store::CellBlockParts::new(cytoplex_store::ValueDtype::F32);
         parts.indptr.push(0);
-        for (genes, values) in rows {
-            parts.indices.extend_from_slice(genes);
+        for (features, values) in rows {
+            parts.indices.extend_from_slice(features);
             if let cytoplex_store::CellData::F32(data) = &mut parts.data {
                 data.extend_from_slice(values);
             }
             parts.indptr.push(parts.indices.len() as u64);
         }
-        let layer = CellBlock::from_parts(parts, GENES as u64).unwrap();
+        let layer = CellBlock::from_parts(parts, FEATURES as u64).unwrap();
         let pipeline = PipelineBlock {
             cell_block: 0,
             cells: (first..first + rows.len() as u64).collect(),
@@ -1236,19 +1243,19 @@ mod tests {
         (layer, pipeline)
     }
 
-    /// The fold before task 5.15: one row at a time, each row's values in gene order.
+    /// The fold before task 5.15: one row at a time, each row's values in feature order.
     fn reference_fold(pca: &PcaAccumulator, leaf: &mut PcaPartial, rows: &[(u64, &[u32], &[f32])]) {
-        let row = |genes: &[u32], values: &[f32]| -> Vec<(usize, f64)> {
-            genes
+        let row = |features: &[u32], values: &[f32]| -> Vec<(usize, f64)> {
+            features
                 .iter()
                 .zip(values)
-                .filter_map(|(&gene, &value)| {
+                .filter_map(|(&feature, &value)| {
                     let position = match &pca.subset {
-                        Some(subset) => match subset[gene as usize] {
+                        Some(subset) => match subset[feature as usize] {
                             u32::MAX => return None,
                             position => position as usize,
                         },
-                        None => gene as usize,
+                        None => feature as usize,
                     };
                     Some((position, f64::from(value)))
                 })
@@ -1262,13 +1269,13 @@ mod tests {
                 sketch,
             } => {
                 let mut omega = vec![0.0; pca.width];
-                for &(cell, genes, values) in rows {
+                for &(cell, features, values) in rows {
                     omega_row(pca.seed, cell, &mut omega);
                     *n_cells += 1;
                     add(omega_sums, &omega);
-                    for (gene, value) in row(genes, values) {
-                        sums[gene] += value;
-                        let target = &mut sketch[gene * pca.width..(gene + 1) * pca.width];
+                    for (feature, value) in row(features, values) {
+                        sums[feature] += value;
+                        let target = &mut sketch[feature * pca.width..(feature + 1) * pca.width];
                         for (target, omega) in target.iter_mut().zip(&omega) {
                             *target += value * omega;
                         }
@@ -1277,17 +1284,17 @@ mod tests {
             }
             PcaPartial::Product { product, sums } => {
                 let width = pca.block.columns;
-                for &(_, genes, values) in rows {
+                for &(_, features, values) in rows {
                     let mut projected: Vec<f64> =
                         pca.block_means.iter().map(|mean| -mean).collect();
-                    let entries = row(genes, values);
-                    for &(gene, value) in &entries {
-                        for (target, basis) in projected.iter_mut().zip(pca.block.row(gene)) {
+                    let entries = row(features, values);
+                    for &(feature, value) in &entries {
+                        for (target, basis) in projected.iter_mut().zip(pca.block.row(feature)) {
                             *target += value * basis;
                         }
                     }
-                    for &(gene, value) in &entries {
-                        let target = &mut product[gene * width..(gene + 1) * width];
+                    for &(feature, value) in &entries {
+                        let target = &mut product[feature * width..(feature + 1) * width];
                         for (target, projected) in target.iter_mut().zip(&projected) {
                             *target += value * projected;
                         }
@@ -1302,17 +1309,18 @@ mod tests {
                 stored,
             } => {
                 let loadings = pca.loadings.as_ref().unwrap();
-                for &(cell, genes, values) in rows {
+                for &(cell, features, values) in rows {
                     cells.push(cell);
                     let start = out.len();
                     out.extend(pca.mean_projection.iter().map(|value| -value));
-                    for (gene, value) in row(genes, values) {
-                        for (target, loading) in out[start..].iter_mut().zip(loadings.row(gene)) {
+                    for (feature, value) in row(features, values) {
+                        for (target, loading) in out[start..].iter_mut().zip(loadings.row(feature))
+                        {
                             *target += value * loading;
                         }
-                        let centred = value - pca.means[gene];
-                        squares[gene] += centred * centred;
-                        stored[gene] += 1;
+                        let centred = value - pca.means[feature];
+                        squares[feature] += centred * centred;
+                        stored[feature] += 1;
                     }
                 }
             }
@@ -1323,7 +1331,7 @@ mod tests {
     }
 
     /// Every pass kind folds a group of blocks with the bits of the row-by-row fold, on
-    /// 1 and 4 threads, with and without a gene set, and one block at a time too.
+    /// 1 and 4 threads, with and without a feature set, and one block at a time too.
     #[test]
     fn the_split_fold_gives_the_bits_of_folding_row_by_row() {
         let sizes = [150, 7, 203];
@@ -1346,17 +1354,17 @@ mod tests {
             .iter()
             .flatten()
             .zip(0_u64..)
-            .map(|((genes, values), cell)| (cell, genes.as_slice(), values.as_slice()))
+            .map(|((features, values), cell)| (cell, features.as_slice(), values.as_slice()))
             .collect();
-        let flags: Vec<bool> = (0..GENES).map(|gene| gene % 3 != 1).collect();
-        for gene_set in [None, Some(flags.as_slice())] {
+        let flags: Vec<bool> = (0..FEATURES).map(|feature| feature % 3 != 1).collect();
+        for feature_set in [None, Some(flags.as_slice())] {
             for threads in [1, 4] {
                 let pool = rayon::ThreadPoolBuilder::new()
                     .num_threads(threads)
                     .build()
                     .unwrap();
                 pool.install(|| {
-                    let mut pca = PcaAccumulator::new("x", Some(5), 3, GENES, gene_set, None);
+                    let mut pca = PcaAccumulator::new("x", Some(5), 3, FEATURES, feature_set, None);
                     for pass in [0, 1, PCA_PASSES - 1] {
                         if pass == PCA_PASSES - 1 {
                             let ritz = pca.krylov.ritz(pca.n_components).unwrap();

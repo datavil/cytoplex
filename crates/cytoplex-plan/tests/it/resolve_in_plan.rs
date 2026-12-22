@@ -1,10 +1,10 @@
 //! Task 3.5 Done when: adding a column named `CD3E` after a plan is built does not
-//! change that plan's output. A plan resolves names against the schema and gene IDs its
+//! change that plan's output. A plan resolves names against the schema and feature IDs its
 //! scan read, and the default layer of its own chain (R6), so neither a changed store
 //! nor a later `with_default_layer` changes what it resolved.
 #![allow(clippy::unwrap_used)]
 
-use cytoplex_core::{AtlasSchema, BinaryOp, CellExpr, GeneIds, Literal};
+use cytoplex_core::{AtlasSchema, BinaryOp, CellExpr, FeatureIds, Literal};
 use cytoplex_plan::Plan;
 
 fn schema(extra_cell_column: &str) -> AtlasSchema {
@@ -26,8 +26,8 @@ fn schema(extra_cell_column: &str) -> AtlasSchema {
     serde_json::from_str(&text).unwrap()
 }
 
-fn genes() -> GeneIds {
-    GeneIds::new(["CD3E", "CD4", "MS4A1"].map(str::to_owned))
+fn features() -> FeatureIds {
+    FeatureIds::new(["CD3E", "CD4", "MS4A1"].map(str::to_owned))
 }
 
 fn high_cd3e() -> CellExpr {
@@ -41,7 +41,7 @@ fn high_cd3e() -> CellExpr {
 
 #[test]
 fn adding_a_column_named_cd3e_does_not_change_a_built_plan() {
-    let plan = Plan::scan("pbmc.cpx", schema(""), genes())
+    let plan = Plan::scan("pbmc.cpx", schema(""), features())
         .with_default_layer("log1p")
         .unwrap();
     let resolved = plan.resolve(&high_cd3e()).unwrap();
@@ -55,7 +55,7 @@ fn adding_a_column_named_cd3e_does_not_change_a_built_plan() {
     let rebuilt = Plan::scan(
         "pbmc.cpx",
         schema(r#", {"name": "CD3E", "dtype": "Float32"}"#),
-        genes(),
+        features(),
     )
     .with_default_layer("log1p")
     .unwrap();
@@ -82,7 +82,7 @@ fn adding_a_column_named_cd3e_does_not_change_a_built_plan() {
 
 #[test]
 fn the_nearest_default_layer_is_used_and_a_scan_has_none() {
-    let scan = Plan::scan("pbmc.cpx", schema(""), genes());
+    let scan = Plan::scan("pbmc.cpx", schema(""), features());
     assert_eq!(scan.resolve(&high_cd3e()).unwrap_err().code(), "CP-E211");
     let plan = scan
         .with_default_layer("counts")

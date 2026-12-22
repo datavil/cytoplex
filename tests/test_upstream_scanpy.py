@@ -40,9 +40,9 @@ def _atlas(
     folder: Path,
     matrix: Any,
     cells: Mapping[str, Sequence[str | None]] | None = None,
-    genes: list[str] | None = None,
+    features: list[str] | None = None,
 ) -> Atlas:
-    """``matrix`` (cells x genes) through anndata's ``.h5ad`` and ``convert``, scanned
+    """``matrix`` (cells x features) through anndata's ``.h5ad`` and ``convert``, scanned
     with ``counts`` as its default layer; IDs are positions unless given."""
     import pandas as pd
     from anndata import AnnData
@@ -53,7 +53,9 @@ def _atlas(
         obs=pd.DataFrame(
             dict(cells or {}), index=[str(cell) for cell in range(n_cells)]
         ),
-        var=pd.DataFrame(index=genes or [str(gene) for gene in range(n_features)]),
+        var=pd.DataFrame(
+            index=features or [str(feature) for feature in range(n_features)]
+        ),
     )
     adata.write_h5ad(folder / "in.h5ad")
     cytoplex.convert(folder / "in.h5ad", folder / "in.cpx")
@@ -97,8 +99,8 @@ def test_compare_to_upstream(
     (``func="hvg"``): the output of R's Seurat and of Cell Ranger's R kit."""
     matrix, names, _ = _pbmc68k()
     stored = pl.read_csv(STORED / f"{flavor}_hvg.csv", null_values=["NA", ""])
-    genes = (
-        _atlas(tmp_path, matrix, genes=names)
+    features = (
+        _atlas(tmp_path, matrix, features=names)
         .filter(qc.total_counts() >= 1)
         .normalize_total(1e4)
         .log1p()
@@ -111,14 +113,14 @@ def test_compare_to_upstream(
         "dispersions_norm",
         "highly_variable",
     ]
-    assert genes["feature_id"].to_list() == stored.to_series(0).to_list()
+    assert features["feature_id"].to_list() == stored.to_series(0).to_list()
     # Seurat's file says TRUE, Cell Ranger's True.
     selected = stored["highly_variable"].cast(pl.String).str.to_lowercase() == "true"
-    assert genes["highly_variable"].to_list() == selected.to_list()
+    assert features["highly_variable"].to_list() == selected.to_list()
     for name in ("means", "dispersions", "dispersions_norm"):
-        assert genes[name].is_null().to_list() == stored[name].is_null().to_list()
+        assert features[name].is_null().to_list() == stored[name].is_null().to_list()
         np.testing.assert_allclose(
-            genes[name].drop_nulls().to_numpy(),
+            features[name].drop_nulls().to_numpy(),
             stored[name].drop_nulls().to_numpy(),
             rtol=tolerance("hvg.r_packages"),
             atol=tolerance("hvg.r_packages"),
@@ -137,20 +139,20 @@ def test_compare_to_seurat_v3(tmp_path: Path) -> None:
     stored = pl.read_csv(
         gzip.decompress((STORED / "seurat_hvg_v3.csv.gz").read_bytes())
     )
-    genes = (
+    features = (
         _atlas(tmp_path, _pbmc3k())
-        .filter(qc.genes_detected() >= 200)
+        .filter(qc.features_detected() >= 200)
         .filter(qc.cells_detected() >= 3)
         .highly_variable_genes(flavor="seurat_v3", n_top_genes=1000)
         .genes.to_polars()
     )
-    assert genes.height == stored.height == 13714
+    assert features.height == stored.height == 13714
     for name, theirs in (
         ("variances", "variance"),
         ("variances_norm", "variance.standardized"),
     ):
         np.testing.assert_allclose(
-            genes[name].to_numpy(),
+            features[name].to_numpy(),
             stored[theirs].to_numpy(),
             rtol=tolerance("hvg.seurat_v3_r"),
             err_msg=name,
@@ -285,7 +287,7 @@ def test_normalize_total_target_sum_ignores_zero_count_cells(tmp_path: Path) -> 
 
 
 def _marker_counts() -> NDArray[np.int64]:
-    """scanpy's ``get_example_data`` after ``seed(1234)``: 100 cells x 20 genes."""
+    """scanpy's ``get_example_data`` after ``seed(1234)``: 100 cells x 20 features."""
     draw = np.random.RandomState(1234)
     zeros = draw.binomial(1, 0.15, (100, 20))
     counts = np.multiply(zeros, draw.negative_binomial(2, 0.25, (100, 20)))
@@ -405,9 +407,9 @@ def _tenx_folder(folder: Path, features: list[tuple[str, str]], gzipped: bool) -
     """A Cell Ranger 3 matrix directory: 5 cells, entries from a fixed seed."""
     draw = np.random.default_rng(3)
     entries = [
-        f"{gene + 1} {cell + 1} {draw.integers(1, 9)}"
+        f"{feature + 1} {cell + 1} {draw.integers(1, 9)}"
         for cell in range(5)
-        for gene in range(len(features))
+        for feature in range(len(features))
         if draw.random() < 0.5
     ]
     banner = "%%MatrixMarket matrix coordinate integer general\n%\n"
@@ -436,10 +438,10 @@ def _assert_reads_as_scanpy(source: Path, store: Path, compressed: bool) -> Atla
     cytoplex.convert(source, store)
     atlas = cytoplex.scan(store)
     expected: Any = sc.read_10x_mtx(source, var_names="gene_ids", compressed=compressed)
-    genes = atlas.genes.to_polars()
-    assert genes["feature_id"].to_list() == expected.var_names.tolist()
-    assert genes["symbol"].to_list() == expected.var["gene_symbols"].tolist()
-    assert genes["feature_type"].to_list() == expected.var["feature_types"].tolist()
+    features = atlas.genes.to_polars()
+    assert features["feature_id"].to_list() == expected.var_names.tolist()
+    assert features["symbol"].to_list() == expected.var["gene_symbols"].tolist()
+    assert features["feature_type"].to_list() == expected.var["feature_types"].tolist()
     assert atlas.cell_ids().to_list() == expected.obs_names.tolist()
     stored = atlas.layer("counts").to_scipy()
     assert stored.nnz > 0
@@ -453,14 +455,14 @@ def test_read_10x_mtx_int(tmp_path: Path) -> None:
     features = [("007405", "1"), ("574404", "2"), ("100862323", "3e5")]
     source = _tenx_folder(tmp_path / "in", features, gzipped=False)
     atlas = _assert_reads_as_scanpy(source, tmp_path / "a.cpx", compressed=False)
-    genes = atlas.genes.to_polars()
-    assert genes.select("feature_id", "symbol").rows() == features
-    assert genes["feature_id"].dtype == pl.String
+    table = atlas.genes.to_polars()
+    assert table.select("feature_id", "symbol").rows() == features
+    assert table["feature_id"].dtype == pl.String
 
 
 def test_read_10x_mtx_gene_symbol_nan(tmp_path: Path) -> None:
     """scanpy 1.12.5, ``tests/test_read_10x.py::test_read_10x_mtx_gene_symbol_nan``: the
-    fly gene named "nan" is not a missing value."""
+    fly feature named "nan" is not a missing value."""
     features = [("FBgn0036414", "nan"), ("FBgn0000001", "mt:ND1"), ("FBgn2", "NA")]
     source = _tenx_folder(tmp_path / "in", features, gzipped=False)
     atlas = _assert_reads_as_scanpy(source, tmp_path / "a.cpx", compressed=False)
@@ -472,7 +474,7 @@ def test_read_10x_mtx_gene_symbol_nan(tmp_path: Path) -> None:
 def test_read_10x_compressed_parameter(tmp_path: Path) -> None:
     """scanpy 1.12.5, ``tests/test_read_10x.py::test_read_10x_compressed_parameter``: a
     Cell Ranger 3 directory reads the same gzipped and not."""
-    features = [(f"ENSG{gene:011d}", f"Gene{gene}") for gene in range(8)]
+    features = [(f"ENSG{feature:011d}", f"GENE{feature}") for feature in range(8)]
     for name, gzipped in (("zipped", True), ("plain", False)):
         source = _tenx_folder(tmp_path / name, features, gzipped)
         _assert_reads_as_scanpy(source, tmp_path / f"{name}.cpx", compressed=gzipped)
@@ -535,7 +537,7 @@ def test_10x_probe_barcode_read(tmp_path: Path) -> None:
     source = _probe_h5(tmp_path / "raw_probe_bc_matrix.h5")
     cytoplex.convert(source, tmp_path / "probes.cpx")
     atlas = cytoplex.scan(tmp_path / "probes.cpx")
-    genes = atlas.genes.to_polars()
+    features = atlas.genes.to_polars()
     expected: Any = sc.read_10x_h5(source)
     columns = {
         "feature_id": "probe_ids",
@@ -547,12 +549,12 @@ def test_10x_probe_barcode_read(tmp_path: Path) -> None:
         "probe_region": "probe_region",
     }
     assert set(expected.var.columns) == set(columns.values())
-    assert set(genes.columns) == {*columns, "symbol"}
+    assert set(features.columns) == {*columns, "symbol"}
     for ours, theirs in columns.items():
-        assert genes[ours].to_list() == expected.var[theirs].tolist(), ours
-    assert genes["symbol"].to_list() == expected.var_names.tolist()
-    assert genes["filtered_probes"].dtype == pl.Boolean
-    assert genes["probe_gene_id"].n_unique() == 5
+        assert features[ours].to_list() == expected.var[theirs].tolist(), ours
+    assert features["symbol"].to_list() == expected.var_names.tolist()
+    assert features["filtered_probes"].dtype == pl.Boolean
+    assert features["probe_gene_id"].n_unique() == 5
     assert atlas.cell_ids().to_list() == expected.obs_names.tolist()
     stored = atlas.layer("counts").to_scipy()
     assert stored.shape == (40, 12)

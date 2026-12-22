@@ -31,7 +31,7 @@ fn enum_column(name: &str, categories: &[&str], values: &[Option<&str>]) -> Colu
 
 #[test]
 fn schema_read_from_a_store_equals_the_schema_written() {
-    let genes = DataFrame::new(
+    let features = DataFrame::new(
         3,
         vec![
             Series::new("feature_id".into(), ["g0", "g1", "g2"]).into_column(),
@@ -69,7 +69,7 @@ fn schema_read_from_a_store_equals_the_schema_written() {
     ];
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("atlas.cpx");
-    let mut writer = StoreWriter::create(&target, &genes, &specs, TILING, false).unwrap();
+    let mut writer = StoreWriter::create(&target, &features, &specs, TILING, false).unwrap();
     writer.mark_ordered(TableAxis::Cells, "stage");
     let (indptr, indices) = (vec![0, 2, 2, 3], vec![0, 2, 1]);
     writer
@@ -97,7 +97,7 @@ fn schema_read_from_a_store_equals_the_schema_written() {
                 ColumnSchema::new("n", ColumnDtype::Int16),
             ],
         },
-        genes: TableSchema {
+        features: TableSchema {
             columns: vec![
                 ColumnSchema::new("feature_id", ColumnDtype::String),
                 ColumnSchema::new("symbol", enumeration(2, false)),

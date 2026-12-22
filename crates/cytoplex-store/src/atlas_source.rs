@@ -95,7 +95,7 @@ impl AtlasSource {
         }
         Err(self.changed(match &self.h5ad {
             None => "its schema.json is not the one the plan read".to_owned(),
-            Some(_) => "its cells, genes or layers are not the ones the plan read".to_owned(),
+            Some(_) => "its cells, features or layers are not the ones the plan read".to_owned(),
         }))
     }
 
@@ -153,7 +153,7 @@ impl AtlasSource {
         }
     }
 
-    /// The symbols of the `n_rows` genes, as [`read_symbols`].
+    /// The symbols of the `n_rows` features, as [`read_symbols`].
     ///
     /// # Errors
     /// Those of [`read_symbols`]; for a file as [`AtlasSource::ids`].
@@ -162,7 +162,7 @@ impl AtlasSource {
             None => read_symbols(&self.path, n_rows),
             Some(options) => {
                 let frame =
-                    self.file_columns(TableAxis::Genes, &[SYMBOL_COLUMN], n_rows, options)?;
+                    self.file_columns(TableAxis::Features, &[SYMBOL_COLUMN], n_rows, options)?;
                 self.strings(self.file_column(&frame, SYMBOL_COLUMN)?)
             }
         }

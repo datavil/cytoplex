@@ -1,7 +1,7 @@
 //! Lowering metadata-only expressions to Polars `Expr`.
 //!
 //! Does: translate an expression whose leaves are table columns and literals into the
-//! equivalent Polars expression, to run on the cell or gene table.
+//! equivalent Polars expression, to run on the cell or feature table.
 //! Does not: lower matrix or embedding sources (the executor reads those, tasks 5.x),
 //! resolve or check column names (task 3.5), or pick the table (the planner does).
 

@@ -1,24 +1,24 @@
-//! edgeR's `filterByExpr` (task 6.20): which genes of a pseudobulk count matrix have
+//! edgeR's `filterByExpr` (task 6.20): which features of a pseudobulk count matrix have
 //! enough counts to test.
 //!
 //! Does: edgeR's default rule (as decoupler's `pp.filter_by_expression` ports it): each
-//! sample's library size is its total count; a gene is kept when its counts per
+//! sample's library size is its total count; a feature is kept when its counts per
 //! million reach `min_count / median library size * 1e6` in at least the smallest
 //! group's sample count (beyond `large_n` samples, `large_n + (n - large_n) *
 //! min_proportion`), and its total count is at least `min_total_count` (both with edgeR's
 //! `1e-14` tolerance).
-//! Does not: subset anything (the caller keeps the genes) or normalise.
+//! Does not: subset anything (the caller keeps the features) or normalise.
 
 /// `filterByExpr`'s settings, edgeR's defaults by [`Default`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FilterByExpression {
-    /// The count a gene needs in a sample of median library size.
+    /// The count a feature needs in a sample of median library size.
     pub min_count: f64,
-    /// The total count a gene needs over all samples.
+    /// The total count a feature needs over all samples.
     pub min_total_count: f64,
     /// The group size beyond which only `min_proportion` of the further samples count.
     pub large_n: f64,
-    /// The share of samples beyond `large_n` a gene must be expressed in.
+    /// The share of samples beyond `large_n` a feature must be expressed in.
     pub min_proportion: f64,
 }
 
@@ -36,14 +36,14 @@ impl Default for FilterByExpression {
 const TOLERANCE: f64 = 1e-14;
 
 impl FilterByExpression {
-    /// Whether each gene is kept: `counts` gene-major (`counts[gene * n_samples +
+    /// Whether each feature is kept: `counts` feature-major (`counts[feature * n_samples +
     /// sample]`), `groups` each sample's group (the condition's level).
     pub(crate) fn keep(&self, counts: &[f64], n_samples: usize, groups: &[usize]) -> Vec<bool> {
         let n_features = counts.len().checked_div(n_samples).unwrap_or(0);
         let mut library_sizes = vec![0.0; n_samples];
-        for gene in 0..n_features {
+        for feature in 0..n_features {
             for (sample, size) in library_sizes.iter_mut().enumerate() {
-                *size += counts[gene * n_samples + sample];
+                *size += counts[feature * n_samples + sample];
             }
         }
         let cutoff = self.min_count / crate::deseq2_dispersions::median(&library_sizes) * 1e6;
@@ -68,8 +68,8 @@ impl FilterByExpression {
             smallest
         };
         (0..n_features)
-            .map(|gene| {
-                let row = &counts[gene * n_samples..(gene + 1) * n_samples];
+            .map(|feature| {
+                let row = &counts[feature * n_samples..(feature + 1) * n_samples];
                 let expressed = row
                     .iter()
                     .zip(&library_sizes)
@@ -88,7 +88,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_genes_expressed_in_the_smallest_group() {
+    fn keeps_features_expressed_in_the_smallest_group() {
         // Four samples of library size 1000 (two groups of two): a cutoff of 10 counts.
         let counts = [
             10.0, 10.0, 0.0, 0.0, // expressed in 2 samples, total 20: kept

@@ -2,11 +2,12 @@
 //! as `anndata.concat(..., label=..., keys=..., join=...)`.
 //!
 //! Does: open every source (a cytoplex store, or an input [`crate::convert`] reads), join
-//! the gene axes ([`Join`]), build the combined cell and gene tables (`concat_tables`)
-//! and check them before any matrix is read, then stream each source's cells in order,
-//! one cell block at a time, remapping its genes onto the combined gene axis, through
-//! [`StoreWriter`]. Layers: those of every source (`"inner"`) or of any (`"outer"`, a
-//! source without one gives absent values, R9); `uint32` mixed with `float32` gives
+//! the feature axes ([`Join`]), build the combined cell and feature tables
+//! (`concat_tables`) and check them before any matrix is read, then stream each source's
+//! cells in order, one cell block at a time, remapping its features onto the combined
+//! feature axis, through [`StoreWriter`]. Layers: those of every source (`"inner"`) or of
+//! any (`"outer"`, a source without one gives absent values, R9); `uint32` mixed with
+//! `float32` gives
 //! `float32`.
 //! Does not: keep a matrix in memory or read sources in parallel. Memory: every
 //! source's tables, the combined tables, and one cell block per layer of the source
@@ -24,7 +25,7 @@ use zarrs::filesystem::FilesystemStore;
 use crate::aligned_buffer::AlignedBuffer;
 use crate::cell_block::{CellBlock, CellBlockParts, CellData, CellValues};
 use crate::concat_tables::{
-    Join, SourceTable, concat_cell_tables, join_ids, merge_gene_table, source_rows,
+    Join, SourceTable, concat_cell_tables, join_ids, merge_feature_table, source_rows,
 };
 use crate::import_10x::read_10x;
 use crate::import_convert::{ConvertOptions, Import, ImportLayer, InputKind, input_kind};
@@ -53,7 +54,7 @@ pub struct ConcatOptions {
     /// The label of each source, in source order; `None` takes the source names (file
     /// or directory name without a known extension).
     pub keys: Option<Vec<String>>,
-    /// How the gene axes are joined.
+    /// How the feature axes are joined.
     pub join: Join,
     /// Repeated cell IDs across sources (and repeated IDs inside an input, as for
     /// [`crate::convert`]).
@@ -87,9 +88,9 @@ enum Opened {
 /// A source read up to its matrices: tables and one row source per layer.
 struct Source<'a> {
     cells: DataFrame,
-    genes: DataFrame,
+    features: DataFrame,
     ordered: Vec<(TableAxis, String)>,
-    /// Gene columns computed from the source's cells (format.md §8); none for an import.
+    /// Feature columns computed from the source's cells (format.md §8); none for an import.
     from_cells: Vec<String>,
     layers: Vec<ImportLayer<'a>>,
     /// Rows read per step: a store's cell block size, else the output's.
@@ -102,7 +103,7 @@ struct Source<'a> {
 ///
 /// Each source is a cytoplex store (a directory with a root `zarr.json`) or an input
 /// [`crate::convert`] reads. Cells come in source order; the cell table holds the
-/// sources' columns (see `concat_tables`) and `label`, an `Enum` of `keys`. Genes are
+/// sources' columns (see `concat_tables`) and `label`, an `Enum` of `keys`. Features are
 /// matched by `feature_id`.
 ///
 /// # Errors
@@ -142,7 +143,7 @@ pub fn concat(
             .map(|source| SourceTable {
                 frame: match axis {
                     TableAxis::Cells => &source.cells,
-                    TableAxis::Genes => &source.genes,
+                    TableAxis::Features => &source.features,
                 },
                 ordered: source
                     .ordered
@@ -153,16 +154,17 @@ pub fn concat(
             })
             .collect()
     };
-    let gene_ids = read
+    let feature_ids = read
         .iter()
-        .map(|source| string_ids(&source.genes, TableAxis::Genes))
+        .map(|source| string_ids(&source.features, TableAxis::Features))
         .collect::<Result<Vec<_>, CytoplexError>>()?;
-    let merged = join_ids(&gene_ids, options.join);
-    let rows: Vec<Vec<Option<u64>>> = gene_ids
+    let merged = join_ids(&feature_ids, options.join);
+    let rows: Vec<Vec<Option<u64>>> = feature_ids
         .iter()
         .map(|ids| source_rows(&merged, ids))
         .collect();
-    let (genes, gene_ordered) = merge_gene_table(&tables(TableAxis::Genes), &merged, &rows)?;
+    let (features, feature_ordered) =
+        merge_feature_table(&tables(TableAxis::Features), &merged, &rows)?;
     let (mut cells, cell_ordered) = concat_cell_tables(
         &tables(TableAxis::Cells),
         options.join,
@@ -172,27 +174,27 @@ pub fn concat(
     if options.on_duplicate_ids == OnDuplicateIds::Suffix {
         suffix_ids(&mut cells, TableAxis::Cells)?;
     }
-    // Fail early (before reading any matrix): the gene table is checked by `create`.
+    // Fail early (before reading any matrix): the feature table is checked by `create`.
     check_table(TableAxis::Cells, &cells, PlainStrings::Allowed)?;
 
     let specs = layer_specs(&read, options)?;
-    let maps: Vec<GeneMap> = gene_ids
+    let maps: Vec<FeatureMap> = feature_ids
         .iter()
-        .zip(&merged_positions(&merged, &gene_ids))
-        .map(|(ids, positions)| GeneMap::new(positions.clone(), ids.len(), merged.len()))
+        .zip(&merged_positions(&merged, &feature_ids))
+        .map(|(ids, positions)| FeatureMap::new(positions.clone(), ids.len(), merged.len()))
         .collect();
     let mut writer = StoreWriter::create(
         target,
-        &genes,
+        &features,
         &specs,
         options.convert.tiling,
         options.overwrite,
     )?;
-    for column in gene_ordered {
-        writer.mark_ordered(TableAxis::Genes, &column);
+    for column in feature_ordered {
+        writer.mark_ordered(TableAxis::Features, &column);
     }
     // Equal in every source, yet over the cells of one: `aggregate()` leaves them out.
-    for column in genes.columns() {
+    for column in features.columns() {
         let name = column.name().as_str();
         if read
             .iter()
@@ -319,19 +321,19 @@ fn read_source<'a>(
     };
     let Import {
         mut cells,
-        mut genes,
+        mut features,
         ordered,
         layers,
         ..
     } = import;
     if options.on_duplicate_ids == OnDuplicateIds::Suffix {
         suffix_ids(&mut cells, TableAxis::Cells)?;
-        suffix_ids(&mut genes, TableAxis::Genes)?;
+        suffix_ids(&mut features, TableAxis::Features)?;
     }
-    add_symbols(&mut genes, convert.symbol.as_deref())?;
+    add_symbols(&mut features, convert.symbol.as_deref())?;
     Ok(Source {
         cells,
-        genes,
+        features,
         ordered,
         from_cells: Vec::new(),
         layers,
@@ -347,7 +349,7 @@ fn read_store<'a>(store: &Path) -> Result<Source<'a>, CytoplexError> {
     );
     let schema = read_schema(store)?;
     let cells = read_table(store, TableAxis::Cells)?;
-    let genes = read_table(store, TableAxis::Genes)?;
+    let features = read_table(store, TableAxis::Features)?;
     let layers = schema
         .layers
         .iter()
@@ -364,7 +366,7 @@ fn read_store<'a>(store: &Path) -> Result<Source<'a>, CytoplexError> {
         .collect::<Result<Vec<_>, CytoplexError>>()?;
     Ok(Source {
         cells,
-        genes,
+        features,
         ordered: schema.ordered,
         from_cells: schema.from_cells,
         layers,
@@ -388,7 +390,7 @@ fn string_ids(frame: &DataFrame, axis: TableAxis) -> Result<Vec<String>, Cytople
     Ok(column.iter().flatten().map(str::to_owned).collect())
 }
 
-/// For each source, the combined position of each of its genes (`None` if dropped).
+/// For each source, the combined position of each of its features (`None` if dropped).
 fn merged_positions(merged: &[String], sources: &[Vec<String>]) -> Vec<Vec<Option<u32>>> {
     let positions: std::collections::HashMap<&str, u32> = merged
         .iter()
@@ -457,7 +459,7 @@ fn layer_specs(
 fn write_source(
     writer: &mut StoreWriter,
     source: &mut Source<'_>,
-    map: &GeneMap,
+    map: &FeatureMap,
     specs: &[LayerSpec],
 ) -> Result<(), CytoplexError> {
     let n_cells = source.cells.height() as u64;
@@ -485,18 +487,18 @@ fn write_source(
     Ok(())
 }
 
-/// A source's genes onto the combined gene axis.
-struct GeneMap {
-    /// Combined position of each source gene, `None` if the join drops it.
+/// A source's features onto the combined feature axis.
+struct FeatureMap {
+    /// Combined position of each source feature, `None` if the join drops it.
     positions: Vec<Option<u32>>,
-    /// Whether kept genes keep their order (no per-row sort needed).
+    /// Whether kept features keep their order (no per-row sort needed).
     monotone: bool,
     /// Whether the map is the identity (blocks pass through).
     identity: bool,
     n_out: u64,
 }
 
-impl GeneMap {
+impl FeatureMap {
     fn new(positions: Vec<Option<u32>>, n_source: usize, n_out: usize) -> Self {
         let kept: Vec<u32> = positions.iter().flatten().copied().collect();
         let monotone = kept.windows(2).all(|pair| pair[0] < pair[1]);
@@ -504,7 +506,7 @@ impl GeneMap {
             && positions
                 .iter()
                 .enumerate()
-                .all(|(gene, position)| *position == Some(gene as u32));
+                .all(|(feature, position)| *position == Some(feature as u32));
         Self {
             positions,
             monotone,
@@ -513,7 +515,7 @@ impl GeneMap {
         }
     }
 
-    /// `block` over the source's genes as a block over the combined genes, values in
+    /// `block` over the source's features as a block over the combined features, values in
     /// `dtype` (`uint32` to `float32` is the only conversion).
     fn apply(&self, block: &CellBlock, dtype: ValueDtype) -> Result<CellBlock, CytoplexError> {
         if self.identity && block.dtype() == dtype {
@@ -551,8 +553,8 @@ impl GeneMap {
         for row in source_indptr.windows(2) {
             let (start, end) = (row[0] as usize, row[1] as usize);
             row_entries.clear();
-            for (entry, gene) in source_indices.iter().enumerate().take(end).skip(start) {
-                if let Some(Some(position)) = self.positions.get(*gene as usize) {
+            for (entry, feature) in source_indices.iter().enumerate().take(end).skip(start) {
+                if let Some(Some(position)) = self.positions.get(*feature as usize) {
                     row_entries.push((*position, value(entry)));
                 }
             }

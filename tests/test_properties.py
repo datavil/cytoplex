@@ -37,7 +37,7 @@ import cytoplex
 import cytoplex.qc
 import numpy as np
 import pytest
-from cytoplex import _cytoplex, gene_column
+from cytoplex import _cytoplex, feature_column
 from hypothesis import HealthCheck, event, given, seed, settings
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
@@ -111,19 +111,19 @@ _stores = itertools.count()
 
 
 def _write_store(folder: Path, counts: NDArray[np.uint32]) -> Path:
-    """Write ``counts`` (cells x genes) as 10x Matrix Market and convert it to a store.
+    """Write ``counts`` (cells x features) as 10x Matrix Market and convert it to a store.
 
-    Cells are ``C0, C1, ...``; genes ``G0, G1, ...`` with symbols ``S0, S1, ...`` except
+    Cells are ``C0, C1, ...``; features ``G0, G1, ...`` with symbols ``S0, S1, ...`` except
     the first two, ``MT-A`` and ``MT-B`` (a mitochondrial gene set). Returns the store.
     """
     number = next(_stores)
     source = folder / f"source{number}"
     source.mkdir()
     n_cells, n_features = counts.shape
-    cells, genes = np.nonzero(counts)
+    cells, features = np.nonzero(counts)
     lines = [
-        f"{gene + 1} {cell + 1} {counts[cell, gene]}\n"
-        for cell, gene in zip(cells, genes, strict=True)
+        f"{feature + 1} {cell + 1} {counts[cell, feature]}\n"
+        for cell, feature in zip(cells, features, strict=True)
     ]
     (source / "matrix.mtx").write_text(
         "%%MatrixMarket matrix coordinate integer general\n"
@@ -133,13 +133,14 @@ def _write_store(folder: Path, counts: NDArray[np.uint32]) -> Path:
         "".join(f"C{cell}\n" for cell in range(n_cells))
     )
     symbols = [
-        ("MT-A", "MT-B")[gene] if gene < 2 else f"S{gene}" for gene in range(n_features)
+        ("MT-A", "MT-B")[feature] if feature < 2 else f"S{feature}"
+        for feature in range(n_features)
     ]
     (source / "features.tsv.gz").write_bytes(
         gzip.compress(
             "".join(
-                f"G{gene}\t{symbol}\tGene Expression\n"
-                for gene, symbol in enumerate(symbols)
+                f"G{feature}\t{symbol}\tGene Expression\n"
+                for feature, symbol in enumerate(symbols)
             ).encode()
         )
     )
@@ -191,7 +192,7 @@ def _same_bits(first: _cytoplex.Atlas, second: _cytoplex.Atlas) -> None:
 
 @st.composite
 def _counts(draw: st.DrawFn) -> NDArray[np.uint32]:
-    """A count matrix of 0 to 12 cells and 0 to 8 genes, mostly zeros."""
+    """A count matrix of 0 to 12 cells and 0 to 8 features, mostly zeros."""
     shape = draw(st.tuples(st.integers(0, 12), st.integers(0, 8)))
     values = st.one_of(
         st.just(0), st.just(0), st.integers(1, 5), st.integers(1, 100_000)
@@ -232,7 +233,7 @@ def test_counts_round_trip_and_lazy_log1p_equals_eager(
 ) -> None:
     store = _write_store(tmp_path_factory.mktemp("round_trip"), counts)
     atlas = _cytoplex.scan(store)
-    assert (atlas.count_cells(), atlas.count_genes()) == counts.shape
+    assert (atlas.count_cells(), atlas.count_features()) == counts.shape
     stored = atlas.layer("counts").to_scipy()
     assert stored.dtype == np.uint32
     np.testing.assert_array_equal(stored.toarray(), counts)
@@ -254,15 +255,15 @@ def test_counts_round_trip_and_lazy_log1p_equals_eager(
 
 
 _N_CELLS = 30
-_N_GENES = 14
+_N_FEATURES = 14
 _LAYERS = ("counts", "normalized", "logged", "scaled")
 
 
 @pytest.fixture(scope="module")
 def chain_store(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A 30-cell, 14-gene store: two cell types, an all-zero cell and an all-zero gene."""
+    """A 30-cell, 14-feature store: two cell types, an all-zero cell and an all-zero feature."""
     generator = np.random.default_rng(101)
-    counts = generator.integers(0, 4, size=(_N_CELLS, _N_GENES)).astype(np.uint32)
+    counts = generator.integers(0, 4, size=(_N_CELLS, _N_FEATURES)).astype(np.uint32)
     counts[: _N_CELLS // 2, 2:6] += generator.integers(
         5, 30, size=(_N_CELLS // 2, 4)
     ).astype(np.uint32)
@@ -304,25 +305,25 @@ def _into(data: st.DataObject, chain: _Chain) -> tuple[str, tuple[str, ...]]:
 
 def _cell_metric(data: st.DataObject, chain: _Chain) -> _cytoplex.CellExpr[Any]:
     layer = _layer(data, chain)
-    mitochondrial = gene_column("symbol").str.starts_with("MT-")
+    mitochondrial = feature_column("symbol").str.starts_with("MT-")
     choices = [
         lambda: cytoplex.qc.total_counts(layer=layer),
-        lambda: cytoplex.qc.genes_detected(layer=layer),
+        lambda: cytoplex.qc.features_detected(layer=layer),
         lambda: cytoplex.qc.percent_counts_in(mitochondrial, layer=layer),
         lambda: cytoplex.qc.total_counts_in(mitochondrial, layer=layer).log1p(),
     ]
     return data.draw(st.sampled_from(choices), label="cell metric")()
 
 
-def _gene_metric(data: st.DataObject, chain: _Chain) -> _cytoplex.GeneExpr[Any]:
+def _feature_metric(data: st.DataObject, chain: _Chain) -> _cytoplex.FeatureExpr[Any]:
     layer = _layer(data, chain)
     choices = [
         lambda: cytoplex.qc.cells_detected(layer=layer),
-        lambda: cytoplex.qc.gene_total_counts(layer=layer),
-        lambda: cytoplex.qc.gene_mean_counts(layer=layer),
+        lambda: cytoplex.qc.feature_total_counts(layer=layer),
+        lambda: cytoplex.qc.feature_mean_counts(layer=layer),
         lambda: cytoplex.qc.percent_dropout(layer=layer),
     ]
-    return data.draw(st.sampled_from(choices), label="gene metric")()
+    return data.draw(st.sampled_from(choices), label="feature metric")()
 
 
 def _with_cells(data: st.DataObject, chain: _Chain) -> _Chain | None:
@@ -333,10 +334,10 @@ def _with_cells(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"with_cells({name})", cell_columns=columns)
 
 
-def _with_genes(data: st.DataObject, chain: _Chain) -> _Chain | None:
-    metric = _gene_metric(data, chain)
-    atlas = _attempt(lambda: chain.atlas.with_genes(gene_metric=metric))
-    return atlas and chain.add(atlas, "with_genes")
+def _with_features(data: st.DataObject, chain: _Chain) -> _Chain | None:
+    metric = _feature_metric(data, chain)
+    atlas = _attempt(lambda: chain.atlas.with_features(feature_metric=metric))
+    return atlas and chain.add(atlas, "with_features")
 
 
 def _filter_cells(data: st.DataObject, chain: _Chain) -> _Chain | None:
@@ -346,25 +347,26 @@ def _filter_cells(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"filter(cells >= {threshold})")
 
 
-def _filter_genes(data: st.DataObject, chain: _Chain) -> _Chain | None:
+def _filter_features(data: st.DataObject, chain: _Chain) -> _Chain | None:
     if data.draw(st.booleans(), label="by symbol"):
-        predicate = ~gene_column("symbol").str.starts_with("MT-")
+        predicate = ~feature_column("symbol").str.starts_with("MT-")
     else:
         threshold = data.draw(st.sampled_from((0.0, 1.0, 3.0, 1e9)), label="threshold")
-        predicate = _gene_metric(data, chain) >= threshold
+        predicate = _feature_metric(data, chain) >= threshold
     atlas = _attempt(lambda: chain.atlas.filter(predicate))
-    return atlas and chain.add(atlas, "filter(genes)")
+    return atlas and chain.add(atlas, "filter(features)")
 
 
-def _select_genes(data: st.DataObject, chain: _Chain) -> _Chain | None:
+def _select_features(data: st.DataObject, chain: _Chain) -> _Chain | None:
     ids = data.draw(
         st.lists(
-            st.sampled_from([f"G{gene}" for gene in range(_N_GENES)]), unique=True
+            st.sampled_from([f"G{feature}" for feature in range(_N_FEATURES)]),
+            unique=True,
         ),
-        label="gene ids",
+        label="feature ids",
     )
-    atlas = _attempt(lambda: chain.atlas.select_genes(ids))
-    return atlas and chain.add(atlas, f"select_genes({len(ids)})")
+    atlas = _attempt(lambda: chain.atlas.select_features(ids))
+    return atlas and chain.add(atlas, f"select_features({len(ids)})")
 
 
 def _take_cells(data: st.DataObject, chain: _Chain) -> _Chain | None:
@@ -410,13 +412,13 @@ def _scale(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"scale({layer}->{into})", layers=layers)
 
 
-def _highly_variable_genes(data: st.DataObject, chain: _Chain) -> _Chain | None:
+def _highly_variable_features(data: st.DataObject, chain: _Chain) -> _Chain | None:
     layer = _layer(data, chain)
     flavor = data.draw(
         st.sampled_from(("seurat", "cell_ranger", "seurat_v3")), label="flavor"
     )
     n_top_genes = data.draw(
-        st.one_of(st.none(), st.integers(1, _N_GENES + 2)), label="n_top"
+        st.one_of(st.none(), st.integers(1, _N_FEATURES + 2)), label="n_top"
     )
     batch_key = data.draw(st.sampled_from((None, *chain.labels)), label="batch_key")
     atlas = _attempt(
@@ -431,14 +433,14 @@ def _pca(data: st.DataObject, chain: _Chain) -> _Chain | None:
     layer = _layer(data, chain)
     into = data.draw(st.sampled_from(("pca", "pca_b")), label="into")
     n_components = data.draw(st.integers(1, 6), label="n_components")
-    genes = (
-        gene_column("highly_variable")
+    features = (
+        feature_column("highly_variable")
         if chain.has_hvg and data.draw(st.booleans())
         else None
     )
     atlas = _attempt(
         lambda: chain.atlas.pca(
-            layer=layer, into=into, n_components=n_components, seed=7, genes=genes
+            layer=layer, into=into, n_components=n_components, seed=7, features=features
         )
     )
     embeddings = tuple(
@@ -526,15 +528,15 @@ def _scrublet(data: st.DataObject, chain: _Chain) -> _Chain | None:
 
 _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _with_cells,
-    _with_genes,
+    _with_features,
     _filter_cells,
-    _filter_genes,
-    _select_genes,
+    _filter_features,
+    _select_features,
     _take_cells,
     _normalize_total,
     _log1p,
     _scale,
-    _highly_variable_genes,
+    _highly_variable_features,
     _pca,
     _neighbors,
     _cluster,
@@ -564,15 +566,15 @@ def _plan_terminals(chain: _Chain) -> None:
 _STAGES: tuple[tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...], ...] = (
     (
         _with_cells,
-        _with_genes,
+        _with_features,
         _filter_cells,
-        _filter_genes,
-        _select_genes,
+        _filter_features,
+        _select_features,
         _take_cells,
     ),
     (_normalize_total,),
     (_log1p,),
-    (_scale, _highly_variable_genes, _filter_genes),
+    (_scale, _highly_variable_features, _filter_features),
     (_pca,),
     (_neighbors,),
     (_cluster, _umap),
@@ -651,8 +653,8 @@ def test_settings_read_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _positive("CYTOPLEX_PROPERTY_SCALE", 1) == 1
 
 
-def test_t_test_ranking_without_genes_does_not_panic(chain_store: Path) -> None:
-    """Found by the chain property (seed 5): a t-test over a plan with no genes left
+def test_t_test_ranking_without_features_does_not_panic(chain_store: Path) -> None:
+    """Found by the chain property (seed 5): a t-test over a plan with no features left
     panicked (``unreachable!``) instead of ranking nothing."""
     plan = (
         _cytoplex.scan(chain_store)
@@ -660,7 +662,7 @@ def test_t_test_ranking_without_genes_does_not_panic(chain_store: Path) -> None:
         .pca(into="pca", n_components=1, seed=7)
         .neighbors("pca", n_neighbors=2, seed=3)
         .leiden(resolution=0.3, seed=5, into="cluster")
-        .select_genes([])
+        .select_features([])
     )
     ranking = plan.rank_genes_groups("cluster", method="t-test", threads=1).collect()
     assert ranking.height == 0

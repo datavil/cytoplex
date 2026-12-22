@@ -16,7 +16,8 @@
 # ```
 #
 # The output folder (replaced) receives the combined store, `cytoplex.h5ad` (the clustered
-# cells), `ranked.parquet` (the marker ranking), `run.json` (timings, peak memory, the genes kept) and one PNG per plot.
+# cells), `ranked.parquet` (the marker ranking), `run.json` (timings, peak memory, the
+# features kept) and one PNG per plot.
 # `tests/test_clustering_tutorial.py` runs it in the full check. The only change from the
 # tutorial's loading is where the two files come from: the test fetches them into
 # cytoplex's verified fixture cache instead of `pooch`'s.
@@ -32,7 +33,7 @@ from typing import Any
 
 import cellestial as cl
 import cytoplex as cp
-from cytoplex import cell_column, gene_column, qc
+from cytoplex import cell_column, feature_column, qc
 from ggrust import aes
 
 # anndata, cellestial and ggrust ship without complete type information.
@@ -77,16 +78,16 @@ def lap(stage: str) -> None:
 #
 # `cp.concat` writes both samples into one store with a `sample` column (scanpy:
 # `ad.concat(adatas, label="sample")`). Repeated barcodes get `-1` suffixes, as
-# `obs_names_make_unique()` gives. cytoplex imports every 10x feature and keys genes by ID
-# (no `var_names_make_unique` needed); the tutorial's `read_10x_h5` keeps only "Gene
-# Expression" features, so the plan filters on `feature_type`.
+# `obs_names_make_unique()` gives. cytoplex imports every 10x feature and keys features
+# by ID (no `var_names_make_unique` needed); the tutorial's `read_10x_h5` keeps only
+# "Feature Expression" features, so the plan filters on `feature_type`.
 
 # %%
 store = output / "samples.cpx"
 cp.concat(list(samples.values()), store, keys=list(samples), on_duplicate_ids="suffix")
 atlas = (
     cp.scan(store)
-    .filter(gene_column("feature_type") == "Gene Expression")
+    .filter(feature_column("feature_type") == "Gene Expression")
     .with_default_layer("counts")
 )
 lap("concat")
@@ -100,13 +101,13 @@ lap("concat")
 # `HB` alone. The `log1p_` variants are `.log1p()` on the same expressions.
 
 # %%
-symbol = gene_column("symbol")
+symbol = feature_column("symbol")
 mito = symbol.str.starts_with("MT-")
 ribo = symbol.str.starts_with("RPS") | symbol.str.starts_with("RPL")
 hb = symbol.str.starts_with("HB") & ~symbol.str.starts_with("HBP")
 samples_qc = atlas.with_cells(
-    n_genes_by_counts=qc.genes_detected(),
-    log1p_n_genes_by_counts=qc.genes_detected().log1p(),
+    n_genes_by_counts=qc.features_detected(),
+    log1p_n_genes_by_counts=qc.features_detected().log1p(),
     total_counts=qc.total_counts(),
     log1p_total_counts=qc.total_counts().log1p(),
     total_counts_mt=qc.total_counts_in(mito),
@@ -126,11 +127,11 @@ qc_scatter = cl.xyplot(
 )
 
 # %% [markdown]
-# ## Filtering cells and genes
+# ## Filtering cells and features
 #
 # `filter_cells(min_genes=100)` is a filter on the QC column, and
-# `filter_genes(min_cells=3)` a filter on `qc.cells_detected()`: each gene's number of
-# cells with a count, over the cells the plan has kept at that step (scanpy's
+# `filter_genes(min_cells=3)` a filter on `qc.cells_detected()`: each feature's number
+# of cells with a count, over the cells the plan has kept at that step (scanpy's
 # `n_cells_by_counts`). Both are plan steps: nothing is read here.
 
 # %%
@@ -156,25 +157,28 @@ preprocessed = (
     .highly_variable_genes(n_top_genes=2000, batch_key="sample")
     .collect()
 )
-kept_genes = preprocessed.gene_ids().to_list()
+kept_features = preprocessed.feature_ids().to_list()
 lap("scrublet, normalize, log1p, hvg")
 
 # %% [markdown]
 # ## PCA, neighbours, UMAP, Leiden
 #
-# scanpy's `pca` uses the highly variable genes and keeps every gene in the data
-# (`mask_var`). cytoplex's `pca` does the same (`genes=`, task 6.14; by default since
+# scanpy's `pca` uses the highly variable genes and keeps every feature in the data
+# (`mask_var`). cytoplex's `pca` does the same (`features=`, task 6.14; by default since
 # issue #73, shown here as `explain()` shows it): the components come from the highly
-# variable genes and the plan keeps every gene, so the marker ranking and the marker plots below read
-# all of them from this one plan. The tutorial's first Leiden runs igraph's flavour
-# with `n_iterations=2`; cytoplex's runs until no move improves (deviations.md "Leiden and
-# Louvain parameters not provided"). `pca_variance_ratio` is not drawn here; its values are
+# variable genes and the plan keeps every feature, so the marker ranking and the marker
+# plots below read all of them from this one plan. The tutorial's first Leiden runs
+# igraph's flavour with `n_iterations=2`; cytoplex's runs until no move improves
+# (deviations.md "Leiden and Louvain parameters not provided"). `pca_variance_ratio` is
+# not drawn here; its values are
 # `embedding("X_pca").variance_ratio()`.
 
 # %%
 resolutions = (0.02, 0.5, 2.0)
 plan = (
-    preprocessed.pca(n_components=50, seed=0, genes=gene_column("highly_variable"))
+    preprocessed.pca(
+        n_components=50, seed=0, features=feature_column("highly_variable")
+    )
     .neighbors()
     .umap(seed=0)
     .leiden(seed=0)
@@ -189,7 +193,7 @@ lap("pca, neighbors, umap, leiden")
 # %% [markdown]
 # ## Marker genes
 #
-# The Wilcoxon test runs on the clustered plan, over every kept gene, as scanpy's
+# The Wilcoxon test runs on the clustered plan, over every kept feature, as scanpy's
 # (`rank_genes_groups(method="wilcoxon")`). The same plan is handed to `AnnData` for
 # the plots.
 
@@ -237,15 +241,15 @@ marker_genes = {
 
 
 def one_group_each(groups: dict[str, list[str]]) -> dict[str, list[str]]:
-    """Keep each gene in the first group that lists it.
+    """Keep each feature in the first group that lists it.
 
-    cellestial's dotplot takes a gene in one group only (scanpy draws it once per group
+    cellestial's dotplot takes a feature in one group only (scanpy draws it once per group
     that lists it).
     """
     seen: set[str] = set()
     result: dict[str, list[str]] = {}
-    for group, genes in groups.items():
-        unique = [gene for gene in dict.fromkeys(genes) if gene not in seen]
+    for group, features in groups.items():
+        unique = [feature for feature in dict.fromkeys(features) if feature not in seen]
         seen.update(unique)
         if unique:
             result[group] = unique
@@ -253,25 +257,25 @@ def one_group_each(groups: dict[str, list[str]]) -> dict[str, list[str]]:
 
 
 # The first five ranked genes of each 0.5 cluster, named as `adata` names them.
-names = dict(zip(adata.var["gene_id"], adata.var_names, strict=True))
-top_genes: dict[str, list[str]] = {}
-for group, gene_id in (
+names = dict(zip(adata.var["feature_id"], adata.var_names, strict=True))
+top_features: dict[str, list[str]] = {}
+for group, feature_id in (
     ranked.group_by("group", maintain_order=True)
     .head(5)
-    .select("group", "gene_id")
+    .select("group", "feature_id")
     .iter_rows()
 ):
-    top_genes.setdefault(group, []).append(names[gene_id])
+    top_features.setdefault(group, []).append(names[feature_id])
 
 # %% [markdown]
 # ## Plots
 #
 # Highly variable genes (`sc.pl.highly_variable_genes`: normalised dispersion against
-# mean, one point per gene), PCA by sample and mitochondrial share on components 1-2
+# mean, one point per feature), PCA by sample and mitochondrial share on components 1-2
 # and 3-4, UMAP by sample, cluster, doublet calls and QC, the three resolutions, the marker
 # dotplots at 0.02 and 0.5 (cellestial has no `standard_scale="var"`), the top five
 # ranked genes of each 0.5 cluster (`sc.pl.rank_genes_groups_dotplot`) and the UMAP of
-# cluster 7's top genes (cluster labels are arbitrary: cytoplex's 7 is not scanpy's).
+# cluster 7's top features (cluster labels are arbitrary: cytoplex's 7 is not scanpy's).
 
 # %%
 plots: dict[str, Any] = {
@@ -307,10 +311,10 @@ plots: dict[str, Any] = {
         adata, one_group_each(marker_genes), group_by="leiden_res_0.50"
     ),
     "ranked_genes": cl.dotplot(
-        adata, one_group_each(top_genes), group_by="leiden_res_0.50"
+        adata, one_group_each(top_features), group_by="leiden_res_0.50"
     ),
     "umap_cluster_7_genes": cl.umaps(
-        adata, [*top_genes.get("7", []), "leiden_res_0.50"], size=0.4, ncol=3
+        adata, [*top_features.get("7", []), "leiden_res_0.50"], size=0.4, ncol=3
     ),
 }
 for name, plot in plots.items():
@@ -333,7 +337,7 @@ ranked.write_parquet(output / "ranked.parquet")
             "total": time.perf_counter() - started,
             "peak_rss_mb": _peak_rss_mb(),
             "peak_rss_mb_after": peak_rss_mb,
-            "kept_genes": kept_genes,
+            "kept_features": kept_features,
         },
         indent=2,
     )

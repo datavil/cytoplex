@@ -1,10 +1,10 @@
 //! Task 6.1: QC metrics as expression leaves. `CellExpr::qc` builds them, `Display`
-//! writes the Python code, the resolver names the layer and checks the gene set (a
-//! boolean predicate on gene-table columns, R6), and the JSON form round-trips.
+//! writes the Python code, the resolver names the layer and checks the feature set (a
+//! boolean predicate on feature-table columns, R6), and the JSON form round-trips.
 #![allow(clippy::unwrap_used)]
 
 use cytoplex_core::{
-    AtlasSchema, BinaryOp, CellExpr, ExprJson, GeneExpr, GeneIds, Literal, Operand, QcMetric,
+    AtlasSchema, BinaryOp, CellExpr, ExprJson, FeatureExpr, FeatureIds, Literal, Operand, QcMetric,
     Resolver, StrFunction,
 };
 use cytoplex_error::CytoplexError;
@@ -32,16 +32,16 @@ fn schema() -> AtlasSchema {
     .unwrap()
 }
 
-fn mitochondrial() -> GeneExpr {
-    GeneExpr::column("symbol")
+fn mitochondrial() -> FeatureExpr {
+    FeatureExpr::column("symbol")
         .str(StrFunction::StartsWith("MT-".to_owned()))
         .unwrap()
 }
 
 fn resolve(expr: &CellExpr, default_layer: Option<&str>) -> Result<CellExpr, CytoplexError> {
     let schema = schema();
-    let genes = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
-    Resolver::new(&schema, &genes, default_layer, "pbmc.cpx").resolve(expr)
+    let features = FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    Resolver::new(&schema, &features, default_layer, "pbmc.cpx").resolve(expr)
 }
 
 fn qc(layer: Option<&str>, metric: QcMetric) -> CellExpr {
@@ -55,28 +55,28 @@ fn qc_leaves_display_as_their_python_constructors() {
         "total_counts()"
     );
     assert_eq!(
-        qc(Some("counts"), QcMetric::GenesDetected).to_string(),
-        "genes_detected(layer='counts')"
+        qc(Some("counts"), QcMetric::FeaturesDetected).to_string(),
+        "features_detected(layer='counts')"
     );
     let percent = qc(
         Some("counts"),
         QcMetric::PercentCountsIn {
-            genes: mitochondrial(),
+            features: mitochondrial(),
         },
     );
     assert_eq!(
         percent.to_string(),
-        "percent_counts_in(gene_column('symbol').str.starts_with('MT-'), layer='counts')"
+        "percent_counts_in(feature_column('symbol').str.starts_with('MT-'), layer='counts')"
     );
     let total_in = qc(
         None,
         QcMetric::TotalCountsIn {
-            genes: mitochondrial(),
+            features: mitochondrial(),
         },
     );
     assert_eq!(
         total_in.to_string(),
-        "total_counts_in(gene_column('symbol').str.starts_with('MT-'))"
+        "total_counts_in(feature_column('symbol').str.starts_with('MT-'))"
     );
     assert!(!percent.is_metadata_only());
     // A QC leaf is numeric: arithmetic and comparisons build on it.
@@ -88,53 +88,53 @@ fn qc_leaves_display_as_their_python_constructors() {
     .unwrap();
     assert_eq!(
         filter.to_string(),
-        "percent_counts_in(gene_column('symbol').str.starts_with('MT-'), layer='counts') < 5.0"
+        "percent_counts_in(feature_column('symbol').str.starts_with('MT-'), layer='counts') < 5.0"
     );
 }
 
 #[test]
-fn resolving_names_the_layer_and_resolves_the_gene_set() {
+fn resolving_names_the_layer_and_resolves_the_feature_set() {
     let resolved = resolve(&qc(None, QcMetric::TotalCounts), Some("counts")).unwrap();
     assert_eq!(resolved.to_string(), "total_counts(layer='counts')");
-    let missing = resolve(&qc(None, QcMetric::GenesDetected), None).unwrap_err();
+    let missing = resolve(&qc(None, QcMetric::FeaturesDetected), None).unwrap_err();
     assert_eq!(missing.code(), "CP-E211");
     let unknown_layer = resolve(&qc(Some("raw"), QcMetric::TotalCounts), None).unwrap_err();
     assert_eq!(unknown_layer.code(), "CP-E109");
     let percent = qc(
         Some("log1p"),
         QcMetric::PercentCountsIn {
-            genes: mitochondrial(),
+            features: mitochondrial(),
         },
     );
     assert_eq!(
         resolve(&percent, None).unwrap().to_string(),
-        "percent_counts_in(gene_column('symbol').str.starts_with('MT-'), layer='log1p')"
+        "percent_counts_in(feature_column('symbol').str.starts_with('MT-'), layer='log1p')"
     );
 }
 
 #[test]
-fn a_gene_set_must_be_a_boolean_predicate_on_gene_columns() {
+fn a_feature_set_must_be_a_boolean_predicate_on_feature_columns() {
     // Numeric at construction: refused at once.
-    let numeric = GeneExpr::profile(None, "AAAC-1");
-    let error = CellExpr::qc(None, QcMetric::TotalCountsIn { genes: numeric }).unwrap_err();
+    let numeric = FeatureExpr::profile(None, "AAAC-1");
+    let error = CellExpr::qc(None, QcMetric::TotalCountsIn { features: numeric }).unwrap_err();
     assert_eq!(error.code(), "CP-E205");
     assert!(error.to_string().contains("total_counts_in"), "{error}");
     // A column of unknown dtype is accepted, then refused when it resolves to an integer.
     let integer = qc(
         Some("counts"),
         QcMetric::TotalCountsIn {
-            genes: GeneExpr::column("n_cells"),
+            features: FeatureExpr::column("n_cells"),
         },
     );
     let error = resolve(&integer, None).unwrap_err();
     assert_eq!(error.code(), "CP-E205");
     assert!(
-        error.to_string().contains("gene_column('n_cells')"),
+        error.to_string().contains("feature_column('n_cells')"),
         "{error}"
     );
-    // A boolean predicate reading matrix values is not a gene set.
-    let profile = GeneExpr::profile(Some("counts".to_owned()), "AAAC-1");
-    let reads_matrix = GeneExpr::binary(
+    // A boolean predicate reading matrix values is not a feature set.
+    let profile = FeatureExpr::profile(Some("counts".to_owned()), "AAAC-1");
+    let reads_matrix = FeatureExpr::binary(
         Operand::Expr(profile),
         BinaryOp::Gt,
         Operand::Literal(Literal::Int(0)),
@@ -144,7 +144,7 @@ fn a_gene_set_must_be_a_boolean_predicate_on_gene_columns() {
         &qc(
             Some("counts"),
             QcMetric::PercentCountsIn {
-                genes: reads_matrix,
+                features: reads_matrix,
             },
         ),
         None,
@@ -152,11 +152,11 @@ fn a_gene_set_must_be_a_boolean_predicate_on_gene_columns() {
     .unwrap_err();
     assert_eq!(error.code(), "CP-E205");
     assert!(error.to_string().contains("matrix"), "{error}");
-    // An unknown gene column is the usual CP-E210.
+    // An unknown feature column is the usual CP-E210.
     let unknown = qc(
         Some("counts"),
         QcMetric::TotalCountsIn {
-            genes: GeneExpr::column("mito"),
+            features: FeatureExpr::column("mito"),
         },
     );
     assert_eq!(resolve(&unknown, None).unwrap_err().code(), "CP-E210");
@@ -166,17 +166,17 @@ fn a_gene_set_must_be_a_boolean_predicate_on_gene_columns() {
 fn qc_leaves_round_trip_through_json() {
     for expr in [
         qc(None, QcMetric::TotalCounts),
-        qc(Some("counts"), QcMetric::GenesDetected),
+        qc(Some("counts"), QcMetric::FeaturesDetected),
         qc(
             Some("counts"),
             QcMetric::TotalCountsIn {
-                genes: mitochondrial(),
+                features: mitochondrial(),
             },
         ),
         qc(
             None,
             QcMetric::PercentCountsIn {
-                genes: mitochondrial(),
+                features: mitochondrial(),
             },
         ),
     ] {
@@ -187,7 +187,7 @@ fn qc_leaves_round_trip_through_json() {
         assert_eq!(rebuilt, expr, "{text}");
         assert_eq!(rebuilt.depth(), expr.depth());
     }
-    let text = r#"[{"op": "qc", "metric": "total_counts", "layer": null, "genes": null}]"#;
+    let text = r#"[{"op": "qc", "metric": "total_counts", "layer": null, "features": null}]"#;
     let json: ExprJson = serde_json::from_str(text).unwrap();
     assert_eq!(
         json.to_expr::<cytoplex_core::CellAxis>("test")
@@ -195,10 +195,10 @@ fn qc_leaves_round_trip_through_json() {
             .to_string(),
         "total_counts()"
     );
-    // A metric and its gene set must agree; QC is cell-axis only.
-    let without_genes =
-        r#"[{"op": "qc", "metric": "percent_counts_in", "layer": null, "genes": null}]"#;
-    let json: ExprJson = serde_json::from_str(without_genes).unwrap();
+    // A metric and its feature set must agree; QC is cell-axis only.
+    let without_features =
+        r#"[{"op": "qc", "metric": "percent_counts_in", "layer": null, "features": null}]"#;
+    let json: ExprJson = serde_json::from_str(without_features).unwrap();
     assert_eq!(
         json.to_expr::<cytoplex_core::CellAxis>("test")
             .unwrap_err()
@@ -207,7 +207,7 @@ fn qc_leaves_round_trip_through_json() {
     );
     let json: ExprJson = serde_json::from_str(text).unwrap();
     assert_eq!(
-        json.to_expr::<cytoplex_core::GeneAxis>("test")
+        json.to_expr::<cytoplex_core::FeatureAxis>("test")
             .unwrap_err()
             .code(),
         "CP-E217"
@@ -215,18 +215,18 @@ fn qc_leaves_round_trip_through_json() {
 }
 
 #[test]
-fn a_nested_gene_set_counts_against_the_expansion_budget() {
-    // A gene set of 2^19 nodes once expanded (each `&` uses the entry before twice),
+fn a_nested_feature_set_counts_against_the_expansion_budget() {
+    // A feature set of 2^19 nodes once expanded (each `&` uses the entry before twice),
     // under a cell expression that uses the QC leaf 2^19 times: refused.
-    let mut genes = vec![r#"{"op": "column", "name": "flag"}"#.to_owned()];
+    let mut features = vec![r#"{"op": "column", "name": "flag"}"#.to_owned()];
     for level in 0..18 {
-        genes.push(format!(
+        features.push(format!(
             r#"{{"op": "binary", "operator": "&", "left": {level}, "right": {level}}}"#
         ));
     }
     let mut entries = vec![format!(
-        r#"{{"op": "qc", "metric": "total_counts_in", "layer": null, "genes": [{}]}}"#,
-        genes.join(", ")
+        r#"{{"op": "qc", "metric": "total_counts_in", "layer": null, "features": [{}]}}"#,
+        features.join(", ")
     )];
     for level in 0..18 {
         entries.push(format!(

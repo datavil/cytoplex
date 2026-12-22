@@ -2,13 +2,13 @@
 //!
 //! Does: tell an `.h5ad` path from a store's ([`is_h5ad`]), and give what a plan reads
 //! besides the matrices: the schema `convert` would write for the file
-//! ([`h5ad_schema`]) and its cell and gene tables as the store would hold them
+//! ([`h5ad_schema`]) and its cell and feature tables as the store would hold them
 //! ([`h5ad_table`]: checked, strings as `Enum`, repeated IDs handled as asked).
 //! Does not: read matrix values (see `h5ad_layer`), write anything, or read `obsm`,
 //! `obsp`, `uns` or `raw` (`convert` does not either).
 //!
 //! The layer sizes (`nnz`) are the entries the file stores: an upper bound where it
-//! holds zeros or repeated entries, and cells x genes for a dense matrix. The exact
+//! holds zeros or repeated entries, and cells x features for a dense matrix. The exact
 //! count would need a pass over the values (decided by the user, Dec 14, 2026).
 
 use std::path::Path;
@@ -50,7 +50,10 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
     let members = h5ad_layers(&file, options)?;
     // The importer's reading and checks. No matrix is read: no budget, one row.
     let import = read_h5ad(&file, &options.layer, options.raw_layer.as_deref(), 1, 1)?;
-    let (n_cells, n_features) = (import.cells.height() as u64, import.genes.height() as u64);
+    let (n_cells, n_features) = (
+        import.cells.height() as u64,
+        import.features.height() as u64,
+    );
     let describe = |axis: TableAxis, frame: DataFrame| {
         let mut columns = table_columns(axis, &prepared(axis, frame, options)?)?;
         for column in &mut columns {
@@ -64,7 +67,7 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
         Ok::<_, CytoplexError>(columns)
     };
     let cells = describe(TableAxis::Cells, import.cells)?;
-    let genes = describe(TableAxis::Genes, import.genes)?;
+    let features = describe(TableAxis::Features, import.features)?;
     let tiling = Tiling::default();
     TileGrid::new(n_cells, n_features, tiling)?;
     let mut layers: Vec<LayerSchema> = Vec::new();
@@ -101,7 +104,7 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
         n_features,
         tiling,
         cells,
-        genes,
+        features,
         StoreMembers {
             layers,
             embeddings: Vec::new(),
@@ -124,14 +127,14 @@ pub(crate) fn h5ad_table(
 ) -> Result<DataFrame, CytoplexError> {
     let member = match axis {
         TableAxis::Cells => "obs",
-        TableAxis::Genes => "var",
+        TableAxis::Features => "var",
     };
     // The `symbol` column of `options.symbol` is read from the column it copies.
     let mut names = only.map(<[&str]>::to_vec);
     let mut prepare = options.clone();
     if let (Some(names), Some(from)) = (&mut names, options.symbol.as_deref()) {
         match names.iter().position(|name| *name == SYMBOL_COLUMN) {
-            Some(position) if axis == TableAxis::Genes => names[position] = from,
+            Some(position) if axis == TableAxis::Features => names[position] = from,
             _ => prepare.symbol = None,
         }
     }
@@ -149,7 +152,7 @@ fn prepared(
     if options.on_duplicate_ids == OnDuplicateIds::Suffix {
         suffix_ids(&mut frame, axis)?;
     }
-    if axis == TableAxis::Genes {
+    if axis == TableAxis::Features {
         add_symbols(&mut frame, options.symbol.as_deref())?;
     }
     check_table(axis, &frame, PlainStrings::Allowed)?;
@@ -210,7 +213,7 @@ pub(crate) fn refuse_csc(file: &H5File, member: &str) -> Result<(), CytoplexErro
     if kind.as_deref() == Some("csc_matrix") {
         return Err(file.unsupported(
             member,
-            "it is stored by gene (csc_matrix), so reading one block of cells would read the whole matrix",
+            "it is stored by feature (csc_matrix), so reading one block of cells would read the whole matrix",
             "convert the file once with cytoplex.convert and scan the store, or save the matrix as csr_matrix",
         ));
     }

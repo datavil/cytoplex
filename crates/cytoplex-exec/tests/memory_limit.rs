@@ -13,13 +13,13 @@
 //! its peak heap bytes (`peak_alloc`) and the model's number; `cargo test -- --nocapture`
 //! prints them.
 //!
-//! The stores: [`N_GENES`] genes of seeded `uint32` counts (about 20% of genes per cell)
-//! at the writer's default tiling (4096 x 1024); the skewed one's first tenth of cells
-//! holds four times as many, so its first blocks are far above the mean density. The plan
-//! is `normalize_total(1e4)` then `log1p` on 4 threads: streamed and dropped, or written to
-//! a store or an `.h5ad` file. Every case's limit is below what the plan takes unlimited.
-//! What a limited run gives is the unlimited run's, bit for bit (R11): the streamed rows,
-//! the files of the store.
+//! The stores: [`N_FEATURES`] features of seeded `uint32` counts (about 20% of features per
+//! cell) at the writer's default tiling (4096 x 1024); the skewed one's first tenth of
+//! cells holds four times as many, so its first blocks are far above the mean density. The
+//! plan is `normalize_total(1e4)` then `log1p` on 4 threads: streamed and dropped, or
+//! written to a store or an `.h5ad` file. Every case's limit is below what the plan takes
+//! unlimited. What a limited run gives is the unlimited run's, bit for bit (R11): the
+//! streamed rows, the files of the store.
 //!
 //! `CP-E401`: on a store whose matrix arrays are deleted (any read fails), a limit below
 //! the plan's smallest peak gives `CP-E401` with that peak, and that peak is exactly
@@ -33,7 +33,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cytoplex_core::{GeneIds, Tiling};
+use cytoplex_core::{FeatureIds, Tiling};
 use cytoplex_exec::{CellValues, ExecuteOptions, Pipeline};
 use cytoplex_plan::{
     Blocks, Member, MemoryLimit, Operation, OptimizeOptions, OptimizedPlan, Output,
@@ -49,7 +49,7 @@ use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 #[global_allocator]
 static ALLOCATOR: PeakAlloc = PeakAlloc;
 
-const N_GENES: usize = 2_000;
+const N_FEATURES: usize = 2_000;
 /// Cells written per `StoreWriter::push`.
 const WRITE_CELLS: usize = 4_096;
 const THREADS: usize = 4;
@@ -73,15 +73,17 @@ impl Lcg {
     }
 }
 
-/// Write the counts as a store at `target` (genes 1 to 9 apart: mean density 20%; in the
+/// Write the counts as a store at `target` (features 1 to 9 apart: mean density 20%; in the
 /// first `n_dense` cells 1 or 2 apart, three times as many).
 /// Returns the dataset's bytes as CSR in memory.
 fn write_store(target: &Path, n_cells: usize, n_dense: usize) -> u64 {
-    let gene_ids: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
+    let feature_ids: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect();
     let cell_ids: Vec<String> = (0..n_cells).map(|cell| format!("c{cell}")).collect();
-    let genes = DataFrame::new(
-        N_GENES,
-        vec![Series::new("feature_id".into(), gene_ids).into_column()],
+    let features = DataFrame::new(
+        N_FEATURES,
+        vec![Series::new("feature_id".into(), feature_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -94,7 +96,8 @@ fn write_store(target: &Path, n_cells: usize, n_dense: usize) -> u64 {
         dtype: ValueDtype::U32,
         options: LayerWriteOptions::default(),
     }];
-    let mut writer = StoreWriter::create(target, &genes, &specs, Tiling::default(), false).unwrap();
+    let mut writer =
+        StoreWriter::create(target, &features, &specs, Tiling::default(), false).unwrap();
     let mut random = Lcg(11);
     let mut nnz = 0_u64;
     for first in (0..n_cells).step_by(WRITE_CELLS) {
@@ -102,17 +105,17 @@ fn write_store(target: &Path, n_cells: usize, n_dense: usize) -> u64 {
         let (mut indices, mut data) = (Vec::new(), Vec::new());
         for cell in first..(first + WRITE_CELLS).min(n_cells) {
             let gap = if cell < n_dense { 2 } else { 9 };
-            let mut gene = random.next() % gap;
-            while gene < N_GENES as u64 {
+            let mut feature = random.next() % gap;
+            while feature < N_FEATURES as u64 {
                 let draw = random.next();
-                indices.push(gene as u32);
+                indices.push(feature as u32);
                 data.push(1 + (draw % 50) as u32);
-                gene += 1 + draw / 50 % gap;
+                feature += 1 + draw / 50 % gap;
             }
             indptr.push(indices.len() as u64);
         }
         nnz += indices.len() as u64;
-        let block = CellBlock::from_u32(indptr, indices, data, N_GENES as u64).unwrap();
+        let block = CellBlock::from_u32(indptr, indices, data, N_FEATURES as u64).unwrap();
         writer.push(&[block]).unwrap();
     }
     writer.finish(&cells, None).unwrap();
@@ -121,8 +124,9 @@ fn write_store(target: &Path, n_cells: usize, n_dense: usize) -> u64 {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
 /// Where a run's blocks go.
@@ -196,7 +200,7 @@ fn fitted(store: &Path, bytes: u64) -> Result<PhysicalPlan, cytoplex_error::Cyto
     )
 }
 
-/// What a run streamed: blocks, rows and a hash of every row's genes and value bits.
+/// What a run streamed: blocks, rows and a hash of every row's features and value bits.
 #[derive(Debug, PartialEq, Eq)]
 struct Streamed {
     blocks: u64,
@@ -227,8 +231,8 @@ fn run(plan: &PhysicalPlan) -> Streamed {
         for (&cell, row) in block.cells.iter().zip(layer.indptr().windows(2)) {
             mix(cell);
             let range = row[0] as usize..row[1] as usize;
-            for (&gene, value) in layer.indices()[range.clone()].iter().zip(&values[range]) {
-                mix(u64::from(gene) << 32 | u64::from(value.to_bits()));
+            for (&feature, value) in layer.indices()[range.clone()].iter().zip(&values[range]) {
+                mix(u64::from(feature) << 32 | u64::from(value.to_bits()));
             }
         }
         blocks += 1;

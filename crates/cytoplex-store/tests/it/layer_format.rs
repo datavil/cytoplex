@@ -117,7 +117,7 @@ fn metadata_matches_format_4_2_and_4_4() {
             json!(["tile"])
         ))
     );
-    // Format 0.2 (task 10.4): local indices of gene blocks up to 65,536 wide are uint16.
+    // Format 0.2 (task 10.4): local indices of feature blocks up to 65,536 wide are uint16.
     assert_eq!(
         read_json(&layer.join("indices/zarr.json")),
         marked(array_json(
@@ -142,10 +142,10 @@ fn metadata_matches_format_4_2_and_4_4() {
     );
 }
 
-/// Gene blocks wider than 65,536 keep `uint32` indices (format.md §4.2), and both widths
+/// Feature blocks wider than 65,536 keep `uint32` indices (format.md §4.2), and both widths
 /// read back the same values, at the edge of the `uint16` range too.
 #[test]
-fn index_width_follows_the_gene_block_size() {
+fn index_width_follows_the_feature_block_size() {
     let wide = CsrMatrix {
         n_cells: 2,
         n_features: 70_000,
@@ -243,9 +243,9 @@ fn rewrites_are_byte_identical() {
         data: Vec::new(),
     };
     for cell in 0..n_cells {
-        for gene in (cell % 3..n_features).step_by(2) {
-            large.indices.push(gene as u32);
-            large.data.push((cell * n_features + gene) as f32);
+        for feature in (cell % 3..n_features).step_by(2) {
+            large.indices.push(feature as u32);
+            large.data.push((cell * n_features + feature) as f32);
         }
         large.indptr.push(large.indices.len() as u64);
     }
@@ -303,7 +303,7 @@ fn writer_errors_are_coded() {
     let (found, message) = code(write("other", &unsorted, &OPTIONS));
     assert_eq!(found, "CP-E106");
     assert!(
-        message.contains("layer 'other': row 0: gene index 0 follows 2"),
+        message.contains("layer 'other': row 0: feature index 0 follows 2"),
         "{message}"
     );
     // Nothing was written for the rejected layers.

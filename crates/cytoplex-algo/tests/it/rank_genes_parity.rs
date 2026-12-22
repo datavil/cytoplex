@@ -2,7 +2,7 @@
 //!
 //! Done when: matches `scanpy.tl.rank_genes_groups` to 1e-6. The synthetic and pbmc3k
 //! fixtures (written as `.h5ad` by `tests/fixtures`, converted here; skipped without
-//! anndata, exit code 77) run `normalize_total(1e4) -> log1p` on the genes seen in at
+//! anndata, exit code 77) run `normalize_total(1e4) -> log1p` on the features seen in at
 //! least `min_cells_per_gene` cells, then `rank_genes_groups`:
 //! - against the stored 1.5 reference (synthetic, `cell_type`, t-test and Wilcoxon
 //!   against the rest; numpy's `float32` `log1p`, 1 ulp off cytoplex's correctly rounded
@@ -18,9 +18,9 @@
 //! R11 reruns cover every synthetic variant and pbmc3k's two main ones (debug runs
 //! take seconds).
 //!
-//! Every (group, gene) row is compared: statistic and log fold change (scanpy keeps
+//! Every (group, feature) row is compared: statistic and log fold change (scanpy keeps
 //! `float32`) to 1e-6 relative or 1e-6 absolute, p-values and adjusted p-values to 1e-6
-//! relative; each group's genes in the same order wherever scanpy's statistics are not
+//! relative; each group's features in the same order wherever scanpy's statistics are not
 //! tied (scanpy's order of ties is its sort's, deviations.md). Also the same frame at 1
 //! and all threads and at blocks of 37 cells (R11), and Wilcoxon in one pass or many.
 
@@ -36,7 +36,7 @@ use std::sync::Arc;
 use cytoplex_algo::{
     DifferentialTest, PValueCorrection, RANK_GENES_COLUMNS, RankGenesGroups, rank_genes_groups,
 };
-use cytoplex_core::{GeneIds, Tiling};
+use cytoplex_core::{FeatureIds, Tiling};
 use cytoplex_exec::ExecuteOptions;
 use cytoplex_plan::{PhysicalOptions, Plan};
 use cytoplex_store::{ConvertOptions, TableAxis, convert, open_atlas_schema, read_ids};
@@ -45,8 +45,8 @@ use polars::prelude::DataFrame;
 use crate::tolerances::tolerance;
 
 /// Writes `load_fixture(name)` as `.h5ad` (pbmc3k with a `group` column), the filtered
-/// gene IDs, and scanpy's `rank_genes_groups_df` for each variant as text
-/// (`<variant>.tsv`: group, gene, score, logfoldchanges, pvals, pvals_adj; synthetic
+/// feature IDs, and scanpy's `rank_genes_groups_df` for each variant as text
+/// (`<variant>.tsv`: group, feature, score, logfoldchanges, pvals, pvals_adj; synthetic
 /// also `reference.<method>.tsv` from the stored reference); prints
 /// `min_cells_per_gene target_sum` then one line per variant:
 /// `name method groupby groups reference tie_correct corr_method n_features rankby_abs
@@ -221,7 +221,7 @@ fn write_fixture(name: &str, h5ad: &Path, out: &Path) -> Option<(u64, f64, Vec<V
 #[derive(Debug, Clone)]
 struct Row {
     group: String,
-    gene: String,
+    feature: String,
     values: [f64; 4],
 }
 
@@ -233,7 +233,7 @@ fn read_scanpy(path: &Path) -> Vec<Row> {
             let fields: Vec<&str> = line.split('\t').collect();
             Row {
                 group: fields[0].to_owned(),
-                gene: fields[1].to_owned(),
+                feature: fields[1].to_owned(),
                 values: std::array::from_fn(|index| fields[2 + index].parse().unwrap()),
             }
         })
@@ -268,12 +268,12 @@ fn read_cytoplex(frame: &DataFrame) -> Vec<Row> {
             .collect()
     };
     let groups = text("group");
-    let genes = text("feature_id");
+    let features = text("feature_id");
     let columns: [Vec<f64>; 4] = std::array::from_fn(|index| float(RANK_GENES_COLUMNS[2 + index]));
     (0..frame.height())
         .map(|row| Row {
             group: groups[row].clone(),
-            gene: genes[row].clone(),
+            feature: features[row].clone(),
             values: std::array::from_fn(|index| columns[index][row]),
         })
         .collect()
@@ -281,27 +281,27 @@ fn read_cytoplex(frame: &DataFrame) -> Vec<Row> {
 
 /// The worst differences of cytoplex's rows from scanpy's: statistic and log fold change
 /// (as scanpy's `float32`), p-value and adjusted p-value; asserts the rows are the same
-/// (group, gene) pairs with each group's genes in scanpy's order where scanpy's
+/// (group, feature) pairs with each group's features in scanpy's order where scanpy's
 /// statistics are not tied.
 fn compare(label: &str, cytoplex: &[Row], scanpy: &[Row]) -> [f64; 4] {
     assert_eq!(cytoplex.len(), scanpy.len(), "{label}: rows");
     let positions: HashMap<(&str, &str), usize> = scanpy
         .iter()
         .enumerate()
-        .map(|(position, row)| ((row.group.as_str(), row.gene.as_str()), position))
+        .map(|(position, row)| ((row.group.as_str(), row.feature.as_str()), position))
         .collect();
     let mut worst = [0.0_f64; 4];
     for (position, row) in cytoplex.iter().enumerate() {
         let other = positions
-            .get(&(row.group.as_str(), row.gene.as_str()))
+            .get(&(row.group.as_str(), row.feature.as_str()))
             .map(|position| &scanpy[*position])
-            .unwrap_or_else(|| panic!("{label}: {} {} not in scanpy's", row.group, row.gene));
+            .unwrap_or_else(|| panic!("{label}: {} {} not in scanpy's", row.group, row.feature));
         assert_eq!(row.group, scanpy[position].group, "{label}: group order");
-        if row.gene != scanpy[position].gene {
+        if row.feature != scanpy[position].feature {
             assert_eq!(
                 other.values[0] as f32, scanpy[position].values[0] as f32,
-                "{label}: {} gene {position} is {}, scanpy's {} (not a tie)",
-                row.group, row.gene, scanpy[position].gene
+                "{label}: {} feature {position} is {}, scanpy's {} (not a tie)",
+                row.group, row.feature, scanpy[position].feature
             );
         }
         for (index, worst) in worst.iter_mut().enumerate() {
@@ -325,8 +325,9 @@ fn compare(label: &str, cytoplex: &[Row], scanpy: &[Row]) -> [f64; 4] {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
 fn run(
@@ -373,7 +374,7 @@ fn rank_genes_groups_matches_scanpy_on_fixtures() {
         if min_cells > 0 {
             let filtered = std::fs::read_to_string(out.join("filtered")).unwrap();
             base = base
-                .select_genes(filtered.lines().map(str::to_owned))
+                .select_features(filtered.lines().map(str::to_owned))
                 .unwrap();
         }
         let plan = base

@@ -18,7 +18,7 @@ from typing import Any
 import cytoplex
 import polars as pl
 import pytest
-from cytoplex import Atlas, cell_column, from_json, gene_column, qc, scan
+from cytoplex import Atlas, cell_column, feature_column, from_json, qc, scan
 from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
 
@@ -210,7 +210,7 @@ def test_a_rebuilt_plan_can_be_extended_and_collected(
         lambda: (
             scan(start)
             .provenance()
-            .with_cells(n=qc.genes_detected(layer="counts"))
+            .with_cells(n=qc.features_detected(layer="counts"))
             .collect()
         ),
         tmp_path,
@@ -228,8 +228,8 @@ def test_columns_from_both_sides_are_recomputed(
             .filter(qc.total_counts(layer="counts") > 20)
             .with_cells(before=qc.total_counts(layer="counts"))
             .collect()
-            .with_cells(after=qc.genes_detected(layer="counts"))
-            .with_genes(seen=qc.cells_detected(layer="counts"))
+            .with_cells(after=qc.features_detected(layer="counts"))
+            .with_features(seen=qc.cells_detected(layer="counts"))
             .with_cells(same=cell_column("before").recompute())
         )
 
@@ -250,8 +250,10 @@ def test_columns_from_both_sides_are_recomputed(
     assert cells["before_again"].to_list() == cells["before"].to_list()
     assert cells["same"].to_list() == cells["before"].to_list()
     assert cells["after_again"].to_list() == cells["after"].to_list()
-    genes = written.with_genes(again=gene_column("seen").recompute()).genes.to_polars()
-    assert genes["again"].to_list() == genes["seen"].to_list()
+    features = written.with_features(
+        again=feature_column("seen").recompute()
+    ).genes.to_polars()
+    assert features["again"].to_list() == features["seen"].to_list()
 
 
 def test_a_live_collected_atlas_is_not_written_again(
@@ -310,9 +312,9 @@ def test_a_replay_explains_and_reads(
         rebuilt.peek()
     assert rebuilt.cells.to_polars().equals(written.cells.to_polars())
     assert rebuilt.cell_ids().to_list() == written.cell_ids().to_list()
-    assert rebuilt.gene_ids().to_list() == written.gene_ids().to_list()
+    assert rebuilt.feature_ids().to_list() == written.feature_ids().to_list()
     assert rebuilt.count_cells() == written.count_cells()
-    assert rebuilt.count_genes() == written.count_genes()
+    assert rebuilt.count_features() == written.count_features()
     assert rebuilt.pull(cell_column("batch")).equals(written.pull(cell_column("batch")))
     # No cell left: the categories are the collected store's, through an aggregate too.
     none = cell_column("batch").is_null()
@@ -407,7 +409,7 @@ def test_the_steps_before_a_collect_keep_their_device(
     # A replay runs them where they ran: `on` after collect() came too late for them.
     def devices() -> Atlas:
         before = scan(store).on(device="auto").log1p(layer="counts", into="log1p")
-        return before.collect().with_cells(n=qc.genes_detected(layer="counts"))
+        return before.collect().with_cells(n=qc.features_detected(layer="counts"))
 
     first = _assert_replays(devices, tmp_path, temporary)
     assert _provenance(first)["devices"]["requested"] == "cpu"

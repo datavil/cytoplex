@@ -21,7 +21,7 @@ use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 static ALLOCATOR: PeakAlloc = PeakAlloc;
 
 const CELLS_PER_BLOCK: u64 = 256;
-const N_GENES: u64 = 2000;
+const N_FEATURES: u64 = 2000;
 const TILING: Tiling = Tiling {
     cell_block_size: CELLS_PER_BLOCK,
     feature_block_size: 1024,
@@ -33,17 +33,19 @@ const LAYER_OPTIONS: LayerWriteOptions = LayerWriteOptions {
     zstd_level: 3,
 };
 
-/// Whether cell `cell` has gene `gene` (about 1 in 10).
-fn stored(cell: u64, gene: u64) -> bool {
-    (cell * 7 + gene * 13).is_multiple_of(10)
+/// Whether cell `cell` has feature `feature` (about 1 in 10).
+fn stored(cell: u64, feature: u64) -> bool {
+    (cell * 7 + feature * 13).is_multiple_of(10)
 }
 
 /// Write a store of `n_blocks` cell blocks, cells `<prefix><i>`, one uint32 layer.
 fn write_store(path: &Path, prefix: &str, n_blocks: u64) {
-    let genes: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene:05}")).collect();
-    let gene_table = DataFrame::new(
-        genes.len(),
-        vec![Series::new("feature_id".into(), genes).into_column()],
+    let features: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature:05}"))
+        .collect();
+    let feature_table = DataFrame::new(
+        features.len(),
+        vec![Series::new("feature_id".into(), features).into_column()],
     )
     .unwrap();
     let spec = LayerSpec {
@@ -51,18 +53,18 @@ fn write_store(path: &Path, prefix: &str, n_blocks: u64) {
         dtype: ValueDtype::U32,
         options: LAYER_OPTIONS,
     };
-    let mut writer = StoreWriter::create(path, &gene_table, &[spec], TILING, false).unwrap();
+    let mut writer = StoreWriter::create(path, &feature_table, &[spec], TILING, false).unwrap();
     for block in 0..n_blocks {
         let mut indptr = vec![0_u64];
         let (mut indices, mut data) = (Vec::new(), Vec::new());
         for cell in block * CELLS_PER_BLOCK..(block + 1) * CELLS_PER_BLOCK {
-            for gene in (0..N_GENES).filter(|gene| stored(cell, *gene)) {
-                indices.push(gene as u32);
-                data.push(((cell + gene) % 5 + 1) as u32);
+            for feature in (0..N_FEATURES).filter(|feature| stored(cell, *feature)) {
+                indices.push(feature as u32);
+                data.push(((cell + feature) % 5 + 1) as u32);
             }
             indptr.push(indices.len() as u64);
         }
-        let block = CellBlock::from_u32(indptr, indices, data, N_GENES).unwrap();
+        let block = CellBlock::from_u32(indptr, indices, data, N_FEATURES).unwrap();
         writer.push(&[block]).unwrap();
     }
     let n_cells = (n_blocks * CELLS_PER_BLOCK) as usize;
@@ -112,7 +114,7 @@ fn concat_streams_one_block_at_a_time() {
     let small = concat_peak(folder.path(), 4);
     let large = concat_peak(folder.path(), 16);
     // One cell block of entries: indices and values, 8 bytes an entry.
-    let block_bytes = (CELLS_PER_BLOCK * N_GENES / 10 * 8) as usize;
+    let block_bytes = (CELLS_PER_BLOCK * N_FEATURES / 10 * 8) as usize;
     eprintln!(
         "concat peak: {:.2} MB at 4 blocks a source, {:.2} MB at 16; a block holds {:.2} MB",
         small as f64 / 1e6,

@@ -86,7 +86,7 @@ impl ScrubletAccumulator {
     /// Add the rows of `layer` (the input layer of `block`) to `leaf`.
     ///
     /// # Errors
-    /// `CP-E117` if the block's genes are not the accumulator's; `CP-E215` for a null
+    /// `CP-E117` if the block's features are not the accumulator's; `CP-E215` for a null
     /// batch; `CP-E113` if the batch column cannot be read as text.
     pub(crate) fn fold(
         &self,
@@ -98,7 +98,7 @@ impl ScrubletAccumulator {
             return Err(CytoplexError::InvalidCellBlock {
                 context: "scrublet statistics pass".to_owned(),
                 problem: format!(
-                    "a statistics pass over {} genes got a block of {} genes",
+                    "a statistics pass over {} features got a block of {} features",
                     self.n_features,
                     layer.n_features()
                 ),

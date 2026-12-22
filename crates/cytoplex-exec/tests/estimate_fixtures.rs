@@ -15,10 +15,10 @@
 //! with `PhysicalPlan::estimate` of the same physical plan: within 25% for whole
 //! blocks; for split blocks at most 25% below (above is the decode term's upper bound,
 //! 4.6 Open (3): every tile of a block decoding at once, 32 tiles on pbmc3k at 1024
-//! genes a block, while 2 threads decode 2). A third plan (task 5.8: a QC column, a
-//! cell filter, a gene filter on `symbol`, then the maps) is held to the same
+//! features a block, while 2 threads decode 2). A third plan (task 5.8: a QC column, a
+//! cell filter, a feature filter on `symbol`, then the maps) is held to the same
 //! tolerances since the estimate counts table reads, block copies and the pool's
-//! operators (task 5.10), and reading pbmc3k's gene table (`symbol`, an `Enum` of
+//! operators (task 5.10), and reading pbmc3k's feature table (`symbol`, an `Enum` of
 //! 32 738 categories) peaks at most 2.5 times what it holds. Needs Python with anndata
 //! (`uv run cargo test`); skips where it has no wheels (exit code 77). The only test in
 //! this binary, so no other test allocates while it measures.
@@ -32,7 +32,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use cytoplex_core::{
-    BinaryOp, CellExpr, Expr, GeneExpr, GeneIds, Literal, QcMetric, StrFunction, Tiling,
+    BinaryOp, CellExpr, Expr, FeatureExpr, FeatureIds, Literal, QcMetric, StrFunction, Tiling,
 };
 use cytoplex_exec::{ExecuteOptions, Pipeline};
 use cytoplex_plan::{Member, Output, PhysicalOptions, PhysicalPlan, Plan, physical_plan};
@@ -101,11 +101,11 @@ fn measured_peak(plan: &PhysicalPlan) -> u64 {
     u64::try_from(peak).unwrap()
 }
 
-/// Heap bytes held at most while reading the gene table of `store`, and held after.
+/// Heap bytes held at most while reading the feature table of `store`, and held after.
 fn table_read(store: &Path) -> (u64, u64) {
     let before = ALLOCATOR.current_usage();
     ALLOCATOR.reset_peak_usage();
-    let table = read_table(store, TableAxis::Genes).unwrap();
+    let table = read_table(store, TableAxis::Features).unwrap();
     let held = ALLOCATOR.current_usage() - before;
     let peak = ALLOCATOR.peak_usage() - before;
     drop(table);
@@ -150,31 +150,34 @@ fn estimated_peak_memory_is_within_25_percent_of_measured() {
             };
             convert(&h5ad, &store, &options).unwrap();
             if name == "pbmc3k" && tiling == Tiling::default() {
-                // Task 5.10: reading the gene table (`symbol`: an Enum of 32 738
+                // Task 5.10: reading the feature table (`symbol`: an Enum of 32 738
                 // categories, in 32 row groups) peaks at most about twice what it holds.
                 let (peak, held) = table_read(&store);
                 let ratio = peak as f64 / held as f64;
                 report.push(format!(
-                    "pbmc3k gene table: read peak {peak} B, holds {held} B ({ratio:.2}x)"
+                    "pbmc3k feature table: read peak {peak} B, holds {held} B ({ratio:.2}x)"
                 ));
-                assert!(ratio <= 2.5, "reading the gene table peaks at {ratio:.2}x");
+                assert!(
+                    ratio <= 2.5,
+                    "reading the feature table peaks at {ratio:.2}x"
+                );
             }
             let schema = open_atlas_schema(&store).unwrap();
-            let gene_ids =
-                GeneIds::new(read_ids(&store, TableAxis::Genes, schema.n_features).unwrap());
+            let feature_ids =
+                FeatureIds::new(read_ids(&store, TableAxis::Features, schema.n_features).unwrap());
             let layer = schema.layers[0].name.clone();
-            let scan = Plan::scan(store.display().to_string(), schema, gene_ids);
+            let scan = Plan::scan(store.display().to_string(), schema, feature_ids);
             let mapped = scan
                 .normalize_total(Some(1e4), Some(&layer), "norm")
                 .unwrap()
                 .log1p(Some("norm"), "log1p")
                 .unwrap();
-            // Task 5.8's steps: a QC column, a cell filter on it, a gene filter on
-            // the gene table, then the maps (4.6 Open (1): new rows measured).
+            // Task 5.8's steps: a QC column, a cell filter on it, a feature filter on
+            // the feature table, then the maps (4.6 Open (1): new rows measured).
             let filtered = scan
                 .with_cells([(
                     "n_features".to_owned(),
-                    CellExpr::qc(Some(layer.clone()), QcMetric::GenesDetected).unwrap(),
+                    CellExpr::qc(Some(layer.clone()), QcMetric::FeaturesDetected).unwrap(),
                 )])
                 .unwrap()
                 .filter_cells(
@@ -186,8 +189,8 @@ fn estimated_peak_memory_is_within_25_percent_of_measured() {
                     .unwrap(),
                 )
                 .unwrap()
-                .filter_genes(
-                    &GeneExpr::column("symbol")
+                .filter_features(
+                    &FeatureExpr::column("symbol")
                         .str(StrFunction::StartsWith("MT-".to_owned()))
                         .unwrap()
                         .not()
@@ -239,9 +242,9 @@ fn estimated_peak_memory_is_within_25_percent_of_measured() {
                     },
                     error * 100.0
                 ));
-                // Whole blocks: the 4.6 Done-when. Split blocks (5.5) on many gene blocks
-                // are dominated by the decode term, which assumes every tile of a block
-                // decodes at once (4.6 Open (3)): too high, never far too low. So are
+                // Whole blocks: the 4.6 Done-when. Split blocks (5.5) on many feature
+                // blocks are dominated by the decode term, which assumes every tile of a
+                // block decodes at once (4.6 Open (3)): too high, never far too low. So are
                 // parts cut from whole reads (5.14: whole reads and computed parts are
                 // modelled apart, the larger counted).
                 let off = if block_cells.is_none() && shared.is_none() {

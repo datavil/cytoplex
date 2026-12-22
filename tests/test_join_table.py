@@ -1,4 +1,4 @@
-"""Issue #21: ``join_cells`` and ``join_genes`` add columns computed outside cytoplex.
+"""Issue #21: ``join_cells`` and ``join_features`` add columns computed outside cytoplex.
 
 A left join by ID: the axis keeps its cells and order, a cell the frame does not have gets
 null, an ID the store does not have is ignored. The results are compared with Polars' own
@@ -15,7 +15,7 @@ from pathlib import Path
 import cytoplex
 import polars as pl
 import pytest
-from cytoplex import Atlas, cell_column, from_json, gene_column, qc, scan
+from cytoplex import Atlas, cell_column, feature_column, from_json, qc, scan
 from cytoplex.errors import ExpressionError, MemoryLimitError, PlanError
 from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
@@ -74,19 +74,21 @@ def test_a_join_is_polars_left_join(store: Path) -> None:
     assert found["cell_type"].null_count() > 0
 
 
-def test_genes_join_by_id(store: Path) -> None:
+def test_features_join_by_id(store: Path) -> None:
     atlas = scan(store)
-    genes = atlas.genes.to_polars()["feature_id"].to_list()
+    features = atlas.genes.to_polars()["feature_id"].to_list()
     frame = pl.DataFrame(
-        {"gene": [genes[2], genes[0], "none"], "weight": [2.5, 0.5, 9.0]}
+        {"feature": [features[2], features[0], "none"], "weight": [2.5, 0.5, 9.0]}
     )
-    joined = atlas.join_genes(frame, on="gene")
+    joined = atlas.join_features(frame, on="feature")
     weights = joined.genes.to_polars()["weight"].to_list()
-    assert weights == [0.5, None, 2.5] + [None] * (len(genes) - 3)
-    kept = joined.filter(gene_column("weight") > 1).genes.to_polars()
-    assert kept["feature_id"].to_list() == [genes[2]]
-    # Every gene of the frame was removed before the join: nulls, not an error.
-    others = atlas.select_genes([genes[3], genes[1]]).join_genes(frame, on="gene")
+    assert weights == [0.5, None, 2.5] + [None] * (len(features) - 3)
+    kept = joined.filter(feature_column("weight") > 1).genes.to_polars()
+    assert kept["feature_id"].to_list() == [features[2]]
+    # Every feature of the frame was removed before the join: nulls, not an error.
+    others = atlas.select_features([features[3], features[1]]).join_features(
+        frame, on="feature"
+    )
     assert others.genes.to_polars()["weight"].to_list() == [None, None]
 
 
@@ -168,8 +170,8 @@ def test_a_frame_that_matches_nothing_is_refused(store: Path) -> None:
     with pytest.raises(PlanError, match=f"'{ids[0]}-x'.*'{ids[0]}'") as error:
         joined.pull("x")
     assert error.value.code == "CP-E215"
-    with pytest.raises(PlanError, match="none of its IDs is a gene"):
-        atlas.join_genes(wrong, on="id")
+    with pytest.raises(PlanError, match="none of its IDs is a feature"):
+        atlas.join_features(wrong, on="id")
     # A filter that leaves only cells without a label is fine.
     one = pl.DataFrame({"id": ids[:1], "x": [1]})
     rest = atlas.take_cells(ids[1:3].to_list()).join_cells(one, on="id")

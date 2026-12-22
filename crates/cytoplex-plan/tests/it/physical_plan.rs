@@ -11,7 +11,7 @@ use crate::support;
 
 use std::sync::Arc;
 
-use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneExpr, GeneQcMetric, Literal};
+use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, FeatureQcMetric, Literal};
 use cytoplex_plan::{
     Blocks, Cluster, ClusterMethod, Device, HvgFlavor, Member, Metric, NeighborSearch, Neighbors,
     OptimizeOptions, Output, PCA_MAX_POWER_ITERATIONS, PhysicalOptions, PhysicalPlan, Plan, Sink,
@@ -24,7 +24,7 @@ fn gt_cell(expr: CellExpr, value: f64) -> CellExpr {
     Expr::binary(expr, BinaryOp::Gt, Literal::Float(value)).unwrap()
 }
 
-fn gt_gene(expr: GeneExpr, value: f64) -> GeneExpr {
+fn gt_feature(expr: FeatureExpr, value: f64) -> FeatureExpr {
     Expr::binary(expr, BinaryOp::Gt, Literal::Float(value)).unwrap()
 }
 
@@ -113,17 +113,17 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
             C,
         ),
         (
-            "filter_genes on metadata",
-            base.filter_genes(&gt_gene(GeneExpr::column("mean"), 0.0))
+            "filter_features on metadata",
+            base.filter_features(&gt_feature(FeatureExpr::column("mean"), 0.0))
                 .unwrap(),
             1,
             0,
             C,
         ),
         (
-            "filter_genes on data",
-            base.filter_genes(&gt_gene(
-                GeneExpr::profile(Some("counts".to_owned()), "c1"),
+            "filter_features on data",
+            base.filter_features(&gt_feature(
+                FeatureExpr::profile(Some("counts".to_owned()), "c1"),
                 0.0,
             ))
             .unwrap(),
@@ -132,9 +132,9 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
             C,
         ),
         (
-            "filter_genes on a QC metric",
-            base.filter_genes(&gt_gene(
-                GeneExpr::qc(Some("counts".to_owned()), GeneQcMetric::CellsDetected),
+            "filter_features on a QC metric",
+            base.filter_features(&gt_feature(
+                FeatureExpr::qc(Some("counts".to_owned()), FeatureQcMetric::CellsDetected),
                 2.0,
             ))
             .unwrap(),
@@ -143,8 +143,8 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
             C,
         ),
         (
-            "select_genes",
-            base.select_genes(["G3".to_owned(), "G1".to_owned()])
+            "select_features",
+            base.select_features(["G3".to_owned(), "G1".to_owned()])
                 .unwrap(),
             1,
             0,
@@ -224,18 +224,18 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
             C,
         ),
         (
-            "with_genes on metadata",
-            base.with_genes([("m".to_owned(), GeneExpr::column("mean"))])
+            "with_features on metadata",
+            base.with_features([("m".to_owned(), FeatureExpr::column("mean"))])
                 .unwrap(),
             0,
             0,
             Blocks::InMemory,
         ),
         (
-            "with_genes on data",
-            base.with_genes([(
+            "with_features on data",
+            base.with_features([(
                 "in_c1".to_owned(),
-                GeneExpr::profile(Some("counts".to_owned()), "c1"),
+                FeatureExpr::profile(Some("counts".to_owned()), "c1"),
             )])
             .unwrap(),
             1,
@@ -243,10 +243,10 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
             C,
         ),
         (
-            "with_genes on a QC metric",
-            base.with_genes([(
+            "with_features on a QC metric",
+            base.with_features([(
                 "log_total".to_owned(),
-                GeneExpr::qc(Some("counts".to_owned()), GeneQcMetric::TotalCounts)
+                FeatureExpr::qc(Some("counts".to_owned()), FeatureQcMetric::TotalCounts)
                     .log1p()
                     .unwrap(),
             )])
@@ -305,8 +305,8 @@ fn every_node_kind_has_a_device_and_passes() {
         "SCAN",
         "WITH_DEFAULT_LAYER",
         "FILTER_CELLS",
-        "FILTER_GENES",
-        "SELECT_GENES",
+        "FILTER_FEATURES",
+        "SELECT_FEATURES",
         "TAKE_CELLS",
         "NORMALIZE_TOTAL",
         "LOG1P",
@@ -314,7 +314,7 @@ fn every_node_kind_has_a_device_and_passes() {
         "HIGHLY_VARIABLE_GENES",
         "PCA",
         "WITH_CELLS",
-        "WITH_GENES",
+        "WITH_FEATURES",
         "NEIGHBORS",
         "LEIDEN",
         "SINK_ZARR",
@@ -335,11 +335,11 @@ fn passes_and_blocks_print_on_each_line() {
         .unwrap();
     assert_eq!(
         plan.physical(PhysicalOptions::default()).to_string(),
-        r#"output #3 reads [layer:counts, layer:log1p, layer:norm, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities, graph:distances]
+        r#"output #3 reads [layer:counts, layer:log1p, layer:norm, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities, graph:distances]
 #3 NEIGHBORS "X_pca" -> "distances", "connectivities" n_neighbors=15 metric=Euclidean search=Exact seed=0 <- #2 (node 3) [device=cpu passes=0 in memory]
 #2 WITH_DEFAULT_LAYER "norm" <- #1 (node 2) [device=cpu passes=0 no data]
 #1 NORMALIZE_TOTAL "counts" -> "norm" target_sum=median <- #0 (node 1) [device=cpu passes=2 (statistics=1 apply=1) blocks=4096 cells]
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca] (node 0) [device=cpu passes=1 blocks=4096 cells input held]"#
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca] (node 0) [device=cpu passes=1 blocks=4096 cells input held]"#
     );
 }
 
@@ -385,11 +385,11 @@ output #12 reads [cells:leiden]
 #7 FILTER_CELLS cell_column('score') > -2.0 <- #6 (node 3) [device=cpu passes=1 blocks=4096 cells]
 #6 LOG1P "norm" -> "logn" <- #5 (node 2) [device=cpu passes=1 blocks=4096 cells]
 #5 NORMALIZE_TOTAL "counts" -> "norm" target_sum=median <- #4 (node 1) [device=cpu passes=2 (statistics=1 apply=1) blocks=4096 cells]
-#4 SCAN "synthetic.cpx" (24 cells x 6 genes) reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities] (node 0) [device=cpu passes=1 blocks=4096 cells input held]
+#4 SCAN "synthetic.cpx" (24 cells x 6 features) reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities] (node 0) [device=cpu passes=1 blocks=4096 cells input held]
 #3 FILTER_CELLS cell_column('score') > -2.0 <- #2 (node 3) [device=cpu passes=1 blocks=4096 cells]
 #2 LOG1P "norm" -> "logn" <- #1 (node 2) [device=cpu passes=1 blocks=4096 cells]
 #1 NORMALIZE_TOTAL "counts" -> "norm" target_sum=median <- #0 (node 1) [device=cpu passes=2 (statistics=1 apply=1) blocks=4096 cells]
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities] (node 0) [device=cpu passes=1 blocks=4096 cells input held]"#
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities] (node 0) [device=cpu passes=1 blocks=4096 cells input held]"#
     );
     let after = physical_plan(&outputs, OptimizeOptions::ALL, PhysicalOptions::default());
     let text = after.to_string();
@@ -435,7 +435,7 @@ fn blocks_follow_the_store_tiling() {
     let plan = Plan::scan(
         "small_blocks.cpx",
         schema,
-        scan().root().gene_ids().as_ref().clone(),
+        scan().root().feature_ids().as_ref().clone(),
     )
     .log1p(Some("counts"), "logn")
     .unwrap()

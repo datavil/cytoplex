@@ -17,14 +17,14 @@ from cytoplex.errors import CytoplexError
 from polars.testing import assert_frame_equal
 from scipy.sparse import csr_matrix
 
-N_CELLS, N_GENES, WIDTH = 120, 30, 8
+N_CELLS, N_FEATURES, WIDTH = 120, 30, 8
 
 
 @pytest.fixture
 def values() -> np.ndarray:
     random = np.random.default_rng(47)
-    strength = np.linspace(3, 0.2, N_GENES)
-    counts = random.poisson(random.gamma(2, strength, (N_CELLS, N_GENES)))
+    strength = np.linspace(3, 0.2, N_FEATURES)
+    counts = random.poisson(random.gamma(2, strength, (N_CELLS, N_FEATURES)))
     return counts.astype(np.float32)
 
 
@@ -33,7 +33,7 @@ def plan(tmp_path: Path, values: np.ndarray) -> _cytoplex.Atlas:
     adata = anndata.AnnData(
         csr_matrix(values),
         obs=pd.DataFrame(index=[f"c{number}" for number in range(N_CELLS)]),
-        var=pd.DataFrame(index=[f"g{number}" for number in range(N_GENES)]),
+        var=pd.DataFrame(index=[f"g{number}" for number in range(N_FEATURES)]),
     )
     atlas = cytoplex.from_anndata(adata, tmp_path / "a.cpx")
     return atlas.pca(layer="counts", n_components=WIDTH, seed=0)

@@ -1,17 +1,17 @@
 //! A matrix of an `.h5ad` file read as a layer, without converting the file (task 2.10).
 //!
 //! Does: open `X` or a `layers/*` member and read any run of its cells' rows as one tile
-//! over every gene, canonical as a stored layer's (format.md §4.3, §4.6). A `csr_matrix`
+//! over every feature, canonical as a stored layer's (format.md §4.3, §4.6). A `csr_matrix`
 //! holds its rows one after the other, which is the layout of a tiled layer with one
-//! gene block, so a block of cells is one range of `indices` and `data`: read and
+//! feature block, so a block of cells is one range of `indices` and `data`: read and
 //! decoded in parallel ([`ArrayLayout`]) and, when the rows are sorted, free of repeats
 //! and zeros and of a fitting dtype, used as they are. Rows that are not go through the
 //! importer's [`BlockBuilder`], so values and errors are those of `convert`. Dense
 //! matrices, and sparse ones stored in a way [`ArrayLayout`] does not read, go through
 //! the importer's readers and the HDF5 library, one read at a time.
 //! Does not: read `csc_matrix` (its rows are spread over the whole file: `CP-E120`, with
-//! the advice to convert), skip genes (every gene of the rows is decoded), or keep the
-//! HDF5 file open (the library closes it once the layout is known).
+//! the advice to convert), skip features (every feature of the rows is decoded), or keep
+//! the HDF5 file open (the library closes it once the layout is known).
 //!
 //! Memory: `indptr` (8 bytes per cell) and the chunk tables; while reading, the rows'
 //! entries.
@@ -69,7 +69,7 @@ enum Source {
     },
 }
 
-/// Rows read from a matrix: a CSR over every gene, `indptr` local to the rows.
+/// Rows read from a matrix: a CSR over every feature, `indptr` local to the rows.
 pub(crate) struct Rows<T> {
     pub indptr: Vec<u32>,
     pub indices: Vec<u32>,
@@ -271,9 +271,9 @@ impl H5adLayer {
         rows.indptr.push(0);
         for pair in block.indptr().windows(2) {
             let row = pair[0] as usize..pair[1] as usize;
-            for (&gene, &value) in block.indices()[row.clone()].iter().zip(&values[row]) {
+            for (&feature, &value) in block.indices()[row.clone()].iter().zip(&values[row]) {
                 if !value.is_zero() {
-                    rows.indices.push(gene);
+                    rows.indices.push(feature);
                     rows.data.push(value);
                 }
             }
@@ -300,9 +300,9 @@ fn is_canonical<T: LayerValue>(
 ) -> bool {
     indptr.par_windows(2).with_min_len(64).all(|pair| {
         let row = pair[0] as usize..pair[1] as usize;
-        let genes = &indices[row.clone()];
-        genes.windows(2).all(|pair| pair[0] < pair[1])
-            && genes
+        let features = &indices[row.clone()];
+        features.windows(2).all(|pair| pair[0] < pair[1])
+            && features
                 .last()
                 .is_none_or(|&last| u64::from(last) < n_features)
             && !data[row].iter().any(|value| value.is_zero())

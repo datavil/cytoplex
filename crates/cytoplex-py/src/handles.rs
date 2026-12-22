@@ -68,7 +68,7 @@ fn run(
 fn axis_name(axis: Axis) -> &'static str {
     match axis {
         Axis::Cells => "cells",
-        Axis::Genes => "features",
+        Axis::Features => "features",
     }
 }
 
@@ -111,7 +111,7 @@ fn column_dict<'py>(py: Python<'py>, column: &ColumnSchema) -> PyResult<Bound<'p
     Ok(dict)
 }
 
-/// A `cells` or `genes` entry of `schema.json`, as a new dict.
+/// A `cells` or `features` entry of `schema.json`, as a new dict.
 fn table_dict<'py>(py: Python<'py>, table: &TableSchema) -> PyResult<Bound<'py, PyDict>> {
     let columns = PyList::empty(py);
     for column in &table.columns {
@@ -197,7 +197,7 @@ pub fn atlas_schema_dict<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'p
     dict.set_item("tiling", tiling)?;
     dict.set_item("default_layer", plan.default_layer())?;
     dict.set_item("cells", table_dict(py, &schema.cells)?)?;
-    dict.set_item("features", table_dict(py, &schema.genes)?)?;
+    dict.set_item("features", table_dict(py, &schema.features)?)?;
     dict.set_item("layers", layers)?;
     dict.set_item("embeddings", embeddings)?;
     dict.set_item("graphs", graphs)?;
@@ -216,7 +216,7 @@ fn estimate_dict<'py>(py: Python<'py>, estimate: Estimate) -> PyResult<Bound<'py
     Ok(dict)
 }
 
-/// The cell or gene table of a plan: read-only and lazy.
+/// The cell or feature table of a plan: read-only and lazy.
 ///
 /// Taken from ``Atlas.cells`` or ``Atlas.genes``. It reads nothing: ``names()``,
 /// ``schema()`` and ``estimate()`` answer from the schema read when the plan was built,
@@ -257,7 +257,7 @@ impl PyTable {
             .into_iter()
             .filter(|member| match self.handle.axis() {
                 Axis::Cells => matches!(member, Member::CellColumn(_)),
-                Axis::Genes => matches!(member, Member::GeneColumn(_)),
+                Axis::Features => matches!(member, Member::FeatureColumn(_)),
             })
             .collect();
         run(
@@ -285,7 +285,7 @@ impl PyTable {
     fn table_axis(&self) -> TableAxis {
         match self.handle.axis() {
             Axis::Cells => TableAxis::Cells,
-            Axis::Genes => TableAxis::Genes,
+            Axis::Features => TableAxis::Features,
         }
     }
 }
@@ -350,7 +350,7 @@ impl PyTable {
     /// Returns
     /// -------
     /// dict
-    ///     A new dict: ``n_rows`` (cells or genes), ``n_columns``, ``nnz`` (``None``)
+    ///     A new dict: ``n_rows`` (cells or features), ``n_columns``, ``nnz`` (``None``)
     ///     and ``dense_bytes`` (``None``: string sizes are not in the schema). A value
     ///     not known without running the plan is ``None``. The cost estimate (bytes
     ///     read, peak memory) is task 4.6.
@@ -366,7 +366,7 @@ impl PyTable {
 
     /// Run the plan and return the table as a Polars ``DataFrame``.
     ///
-    /// The table after every step of the plan: its rows are the cells (or genes) the
+    /// The table after every step of the plan: its rows are the cells (or features) the
     /// plan keeps, in store order, and its columns those of ``names()``, computed
     /// columns included. A plan with steps is run first into a temporary store that
     /// holds only this table; a plain ``scan`` is read in place. The GIL is released
@@ -376,8 +376,8 @@ impl PyTable {
     /// ----------
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
-    ///     it. The result counts, at the most it can be: how many cells or genes a filter
-    ///     on data keeps is only known once it ran.
+    ///     it. The result counts, at the most it can be: how many cells or features a
+    ///     filter on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -434,8 +434,8 @@ impl PyTable {
     /// ----------
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
-    ///     it. The result counts, at the most it can be: how many cells or genes a filter
-    ///     on data keeps is only known once it ran.
+    ///     it. The result counts, at the most it can be: how many cells or features a
+    ///     filter on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -500,7 +500,7 @@ fn count(value: Option<u64>) -> String {
     value.map_or_else(|| "?".to_owned(), |value| value.to_string())
 }
 
-/// A layer of a plan, a sparse cells x genes matrix: read-only and lazy.
+/// A layer of a plan, a sparse cells x features matrix: read-only and lazy.
 ///
 /// Taken from ``Atlas.layer(name)``. It reads nothing: ``names()``, ``schema()`` and
 /// ``estimate()`` answer from metadata, and the terminals ``to_scipy()``,
@@ -511,7 +511,7 @@ fn count(value: Option<u64>) -> String {
 /// Examples
 /// --------
 /// >>> scan(store).layer("counts")
-/// <Matrix 'counts': 2 cells x 3 genes, nnz 3, uint32>
+/// <Matrix 'counts': 2 cells x 3 features, nnz 3, uint32>
 #[gen_stub_pyclass(module = "cytoplex._cytoplex")]
 #[pyclass(frozen, module = "cytoplex", name = "Matrix")]
 pub struct PyMatrix {
@@ -625,13 +625,13 @@ impl PyMatrix {
 #[gen_stub_pymethods]
 #[pymethods]
 impl PyMatrix {
-    /// The column names: the gene IDs, in stored order.
+    /// The column names: the feature IDs, in stored order.
     ///
     /// Returns
     /// -------
     /// list of str
-    ///     A new list, read from the gene table when the plan was built. After
-    ///     a gene ``filter``, the genes that may remain: which ones is known only
+    ///     A new list, read from the feature table when the plan was built. After
+    ///     a feature ``filter``, the features that may remain: which ones is known only
     ///     when the plan runs, and ``estimate()`` gives ``n_columns`` as ``None``.
     ///
     /// Examples
@@ -664,7 +664,7 @@ impl PyMatrix {
     /// Returns
     /// -------
     /// dict
-    ///     A new dict: ``n_rows`` (cells), ``n_columns`` (genes), ``nnz`` (stored
+    ///     A new dict: ``n_rows`` (cells), ``n_columns`` (features), ``nnz`` (stored
     ///     entries) and ``dense_bytes`` (what ``to_dense`` would allocate). A value not
     ///     known without running the plan is ``None``. The cost estimate (bytes read,
     ///     peak memory) is task 4.6.
@@ -680,7 +680,7 @@ impl PyMatrix {
 
     /// Run the plan and return the matrix as a SciPy CSR matrix.
     ///
-    /// The layer after every step of the plan: the cells and genes the plan keeps, in
+    /// The layer after every step of the plan: the cells and features the plan keeps, in
     /// store order. A plan with steps is run first into a temporary store that holds
     /// only this layer; a plain ``scan`` is read in place. The GIL is released
     /// while the plan runs; Ctrl-C cancels it cleanly.
@@ -689,8 +689,8 @@ impl PyMatrix {
     /// ----------
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
-    ///     it. The result counts, at the most it can be: how many cells or genes a filter
-    ///     on data keeps is only known once it ran.
+    ///     it. The result counts, at the most it can be: how many cells or features a
+    ///     filter on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -701,9 +701,9 @@ impl PyMatrix {
     /// Returns
     /// -------
     /// scipy.sparse.csr_matrix
-    ///     Cells x genes in the layer's stored dtype (``float32`` or ``uint32``), with
+    ///     Cells x features in the layer's stored dtype (``float32`` or ``uint32``), with
     ///     sorted indices and no stored zeros, ``int32`` index arrays (``int64`` when
-    ///     ``nnz`` or the genes need them); a copy the caller owns (R2): the arrays
+    ///     ``nnz`` or the features need them); a copy the caller owns (R2): the arrays
     ///     hold memory read from the store, handed to NumPy without a further copy
     ///     (one index array is converted to SciPy's dtype).
     ///
@@ -773,7 +773,7 @@ impl PyMatrix {
     /// Returns
     /// -------
     /// collections.abc.Iterator of scipy.sparse.csr_matrix
-    ///     Each batch cells x genes, with every gene, in the layer's stored dtype
+    ///     Each batch cells x features, with every feature, in the layer's stored dtype
     ///     (``float32`` or ``uint32``), with sorted indices and no stored zeros; a copy
     ///     the caller owns (R2). The iterator goes over the matrix once.
     ///
@@ -860,8 +860,8 @@ impl PyMatrix {
     ///     gives the size without reading the matrix.
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
-    ///     it. The result counts, at the most it can be: how many cells or genes a filter
-    ///     on data keeps is only known once it ran.
+    ///     it. The result counts, at the most it can be: how many cells or features a
+    ///     filter on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -872,7 +872,7 @@ impl PyMatrix {
     /// Returns
     /// -------
     /// numpy.ndarray
-    ///     Cells x genes, C order, in the layer's stored dtype (``float32`` or
+    ///     Cells x features, C order, in the layer's stored dtype (``float32`` or
     ///     ``uint32``); a copy the caller owns (R2): densified once into new memory,
     ///     handed to NumPy without a further copy.
     ///
@@ -937,8 +937,8 @@ impl PyMatrix {
     ///     The largest array, in bytes, the caller accepts, as ``to_dense`` takes it.
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
-    ///     it. The result counts, at the most it can be: how many cells or genes a filter
-    ///     on data keeps is only known once it ran.
+    ///     it. The result counts, at the most it can be: how many cells or features a
+    ///     filter on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -949,7 +949,7 @@ impl PyMatrix {
     /// Returns
     /// -------
     /// torch.Tensor
-    ///     Cells x genes in the layer's stored dtype (``torch.float32`` or
+    ///     Cells x features in the layer's stored dtype (``torch.float32`` or
     ///     ``torch.uint32``), on ``device``; a copy the caller owns (R2).
     ///
     /// Raises
@@ -1003,7 +1003,7 @@ impl PyMatrix {
         let estimate = self.handle.estimate();
         let schema = self.handle.schema();
         format!(
-            "<Matrix '{}': {} cells x {} genes, nnz {}, {}>",
+            "<Matrix '{}': {} cells x {} features, nnz {}, {}>",
             schema.name,
             count(estimate.n_rows),
             count(estimate.n_columns),
@@ -1013,7 +1013,7 @@ impl PyMatrix {
     }
 }
 
-/// An embedding of a plan, a dense array with one row per cell or gene: read-only and
+/// An embedding of a plan, a dense array with one row per cell or feature: read-only and
 /// lazy.
 ///
 /// Taken from ``Atlas.embedding(name)``. It reads nothing: ``names()``, ``schema()``
@@ -1095,7 +1095,7 @@ impl PyEmbedding {
     /// -------
     /// list of str
     ///     A new list; reads no data. For a cell embedding these are the full names
-    ///     ``feature(...)`` accepts (docs/feature_names.md).
+    ///     ``feature(...)`` accepts (docs/col_names.md).
     ///
     /// Examples
     /// --------
@@ -1110,7 +1110,7 @@ impl PyEmbedding {
     /// Returns
     /// -------
     /// dict
-    ///     A new dict with ``name``, ``axis`` (``"cells"`` or ``"genes"``), ``width``
+    ///     A new dict with ``name``, ``axis`` (``"cells"`` or ``"features"``), ``width``
     ///     and ``dtype`` (``"float32"`` or ``"float64"``). Changing it changes nothing
     ///     else.
     ///
@@ -1128,7 +1128,7 @@ impl PyEmbedding {
     /// Returns
     /// -------
     /// dict
-    ///     A new dict: ``n_rows`` (cells or genes), ``n_columns`` (components), ``nnz``
+    ///     A new dict: ``n_rows`` (cells or features), ``n_columns`` (components), ``nnz``
     ///     (``None``: it is dense) and ``dense_bytes`` (what ``to_numpy`` would
     ///     allocate). A value not known without running the plan is ``None``.
     ///
@@ -1143,15 +1143,15 @@ impl PyEmbedding {
 
     /// Run the plan and return the embedding as a NumPy array.
     ///
-    /// The embedding after every step of the plan: one row per cell (or gene) the
+    /// The embedding after every step of the plan: one row per cell (or feature) the
     /// plan keeps, in store order. It is stored dense, so this densifies nothing (R8).
     ///
     /// Parameters
     /// ----------
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
-    ///     it. The result counts, at the most it can be: how many cells or genes a filter
-    ///     on data keeps is only known once it ran.
+    ///     it. The result counts, at the most it can be: how many cells or features a
+    ///     filter on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -1216,7 +1216,7 @@ impl PyEmbedding {
     /// polars.DataFrame
     ///     A new frame with one row per component: ``component`` (from 0, as in
     ///     ``names()``), ``variance`` and ``variance_ratio``, its share of the total
-    ///     variance of the genes used (``NaN`` if that is 0).
+    ///     variance of the features used (``NaN`` if that is 0).
     ///
     /// Raises
     /// ------
@@ -1287,8 +1287,8 @@ impl PyEmbedding {
     ///     ``"mps"``. Required (R7: the device is always an argument).
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
-    ///     it. The result counts, at the most it can be: how many cells or genes a filter
-    ///     on data keeps is only known once it ran.
+    ///     it. The result counts, at the most it can be: how many cells or features a
+    ///     filter on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -1552,8 +1552,8 @@ impl PyGraph {
     /// ----------
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
-    ///     it. The result counts, at the most it can be: how many cells or genes a filter
-    ///     on data keeps is only known once it ran.
+    ///     it. The result counts, at the most it can be: how many cells or features a
+    ///     filter on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).
@@ -1631,8 +1631,8 @@ impl PyGraph {
     /// ----------
     /// memory_limit : str or int or None, default=None
     ///     The most memory this call may add to the process, as ``Atlas.collect`` takes
-    ///     it. The result counts, at the most it can be: how many cells or genes a filter
-    ///     on data keeps is only known once it ran.
+    ///     it. The result counts, at the most it can be: how many cells or features a
+    ///     filter on data keeps is only known once it ran.
     /// threads : int or None, default=None
     ///     Threads that run the plan; ``None`` for one per CPU core. The result does
     ///     not depend on it (R11).

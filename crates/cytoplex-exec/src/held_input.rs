@@ -2,7 +2,7 @@
 //! the store once, holds it in memory as CSR blocks, and makes every pass over them.
 //!
 //! Does: stream a cross-cell node's input once through the stages below it
-//! ([`HeldInput::read`]: the store's tiles decoded, genes selected, maps applied once),
+//! ([`HeldInput::read`]: the store's tiles decoded, features selected, maps applied once),
 //! keep each block's rows of the node's input layer in a compact copy (exactly the
 //! entries, no growth slack: the size 4.6's estimate counts), and run a statistics pass
 //! over the held blocks ([`HeldInput::reduce_pass`]) with the leaves and the tree a
@@ -10,11 +10,11 @@
 //! blocks folded in cell order (the parts of a split cell block continue it), the
 //! leaves in a [`BlockOrderTree`] in block order, folded in parallel over cell blocks.
 //! A leaf's blocks go to the accumulator as one group (`Accumulator::fold_group`), so
-//! `pca` splits a whole cell block's rows and genes over the threads (task 5.15), not
+//! `pca` splits a whole cell block's rows and features over the threads (task 5.15), not
 //! the small parts 5.14 cuts on many threads one after another.
 //! The blocks are the ones a streamed pass would fold, in the same order, so every pass
 //! gives the same bits as streaming it (R11), on any thread count.
-//! `pca`'s input is held as the entries that differ from each gene's baseline when it
+//! `pca`'s input is held as the entries that differ from each feature's baseline when it
 //! has one (issue #29, `pca/baseline.rs`): a block of a scaled layer shrinks as soon as its
 //! window is read. A streamed pass finds the same baseline ([`stream_baseline`]).
 //! Does not: choose which nodes hold their input (the physical plan does, by the memory

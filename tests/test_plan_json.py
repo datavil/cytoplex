@@ -2,7 +2,7 @@
 
 Done when: ``from_json(atlas.to_json())`` gives back an equal plan for every plan in the
 test suite. From Python, the plans the suite builds are scans of a store (with and
-without gene symbols), ``with_default_layer`` and ``filter_genes`` with the gene
+without gene symbols), ``with_default_layer`` and ``filter_features`` with the feature
 expressions the suite uses; each one here writes the same text again after the round
 trip and prints the same tree. The Rust side (``crates/cytoplex-plan/tests/it/plan_json.rs``)
 covers every node kind, every expression form, stores without symbols and random
@@ -22,13 +22,13 @@ import pytest
 from cytoplex import (
     _cytoplex,
     cell_profile,
+    feature_column,
     from_json,
-    gene_column,
 )
 
 
 def _store(folder: Path) -> Path:
-    """A 2-cell, 3-gene store with a ``symbol`` and a ``feature_type`` gene column."""
+    """A 2-cell, 3-feature store with a ``symbol`` and a ``feature_type`` feature column."""
     source = folder / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(
@@ -54,16 +54,16 @@ def _plans(store: Path) -> list[_cytoplex.Atlas]:
     atlas = _cytoplex.scan(store)
     layered = atlas.with_default_layer("counts")
     gene_expressions = (
-        gene_column("feature_type") == "Gene Expression",
-        gene_column("feature_id").str.starts_with("ENSG0"),
-        gene_column("feature_id").str.ends_with("1"),
-        ~gene_column("symbol").is_null(),
-        gene_column("symbol").is_not_null() & (gene_column("symbol") != "CD4"),
+        feature_column("feature_type") == "Gene Expression",
+        feature_column("feature_id").str.starts_with("ENSG0"),
+        feature_column("feature_id").str.ends_with("1"),
+        ~feature_column("symbol").is_null(),
+        feature_column("symbol").is_not_null() & (feature_column("symbol") != "CD4"),
         cell_profile("AAAC-1", layer="counts") > 0,
         (cell_profile("AAAG-1") * 2.5 + 1) / 3 >= 0.1 + 0.2,
         (cell_profile("AAAG-1") > float("inf")) | (cell_profile("AAAG-1") < -1e300),
         cell_profile("AAAG-1") != float("nan"),  # noqa: PLW0177 (builds an expression)
-        (gene_column("feature_type") == "Gene Expression") == True,
+        (feature_column("feature_type") == "Gene Expression") == True,
     )
     plans = [atlas, layered]
     plans += [layered.filter(expression) for expression in gene_expressions]
@@ -102,10 +102,10 @@ def test_the_text_is_versioned_with_stable_ids(store: Path) -> None:
     assert [node["step"]["method"] for node in nodes] == [
         "scan",
         "with_default_layer",
-        "filter_genes",
+        "filter_features",
     ]
     assert nodes[0]["step"]["source"] == str(store)
-    assert nodes[0]["step"]["gene_ids"] == ["ENSG01", "ENSG02", "ENSG03"]
+    assert nodes[0]["step"]["feature_ids"] == ["ENSG01", "ENSG02", "ENSG03"]
     assert nodes[0]["step"]["symbols"] == ["CD3E", "CD4", "MS4A1"]
     # Names are stored resolved (R6): the default layer is written in full.
     assert nodes[2]["step"]["predicate"][0] == {
@@ -117,7 +117,7 @@ def test_the_text_is_versioned_with_stable_ids(store: Path) -> None:
 
 def test_reading_needs_no_store(store: Path) -> None:
     atlas = _cytoplex.scan(store).filter(
-        gene_column("feature_type") == "Gene Expression"
+        feature_column("feature_type") == "Gene Expression"
     )
     text = atlas.to_json()
     shutil.rmtree(store)
@@ -173,4 +173,4 @@ def test_expressions_of_the_other_axis_are_refused(store: Path) -> None:
     with pytest.raises(cytoplex.PlanError) as raised:
         from_json(json.dumps(document))
     assert raised.value.code == "CP-E217"
-    assert "node 1 (filter_genes), predicate entry 0" in str(raised.value)
+    assert "node 1 (filter_features), predicate entry 0" in str(raised.value)

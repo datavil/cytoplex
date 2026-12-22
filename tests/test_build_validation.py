@@ -3,10 +3,10 @@ that has read no data.
 
 Done when: each code is raised while a plan or an expression is built, with an I/O
 counter of 0. Here the counter is the store itself: it is converted from an ``.h5ad``,
-scanned (which reads ``schema.json`` and the gene IDs and symbols, metadata only),
+scanned (which reads ``schema.json`` and the feature IDs and symbols, metadata only),
 and then deleted, so any read of the matrix or the tables would fail with a storage
 error (a 1xx code) instead of the expected code. The codes no Python method reaches
-yet (``CP-E203`` needs ``select_genes``, ``CP-E215`` and ``CP-E216`` the other plan
+yet (``CP-E203`` needs ``select_features``, ``CP-E215`` and ``CP-E216`` the other plan
 steps, 7.2) are covered in ``crates/cytoplex-plan/tests/it/build_validation.rs``, which also
 checks every code of the registry.
 """
@@ -30,7 +30,7 @@ from cytoplex import (
     cell_column,
     cell_embedding,
     feature,
-    gene_column,
+    feature_column,
     gene_expression,
 )
 
@@ -41,7 +41,7 @@ RUST_ONLY = {"CP-E203", "CP-E215", "CP-E216"}
 
 
 def _store(path: Path) -> Path:
-    """3 cells; cell column ``CD3E`` and gene ``CD3E``; two genes with symbol TBCE."""
+    """3 cells; cell column ``CD3E`` and feature ``CD3E``; two features with symbol TBCE."""
     anndata = pytest.importorskip("anndata")
     import pandas as pd
     from scipy.sparse import csr_matrix
@@ -87,14 +87,14 @@ def test_every_ky_e2xx_code_fires_without_reading_the_store(tmp_path: Path) -> N
     loose: Any = cell_column("n_features")
     cases: dict[str, Callable[[], object]] = {
         "CP-E201": lambda: atlas.resolve(feature("CD3E")),
-        "CP-E202": lambda: loose & gene_column("highly_variable"),
+        "CP-E202": lambda: loose & feature_column("highly_variable"),
         "CP-E204": lambda: atlas.resolve(gene_expression("TBCE", by="symbol")),
-        "CP-E205": lambda: atlas.filter(cast(Any, gene_column("symbol"))),
+        "CP-E205": lambda: atlas.filter(cast(Any, feature_column("symbol"))),
         "CP-E206": lambda: bool(cell_column("n_features") > 1),
         "CP-E207": _deep,
         "CP-E208": lambda: feature("log1p:"),
         "CP-E209": lambda: cell_embedding("X_pca", -1),
-        "CP-E210": lambda: atlas.resolve(cell_column("n_gene")),
+        "CP-E210": lambda: atlas.resolve(cell_column("n_feature")),
         "CP-E211": lambda: bare.resolve(gene_expression("CD3E")),
         "CP-E212": lambda: loose == None,
         "CP-E213": lambda: (cell_column("n_features") + 1).recompute(),

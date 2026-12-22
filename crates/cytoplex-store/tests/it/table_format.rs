@@ -1,4 +1,4 @@
-//! Task 2.3: a cell or gene table follows format.md §5. Writing duplicate IDs raises
+//! Task 2.3: a cell or feature table follows format.md §5. Writing duplicate IDs raises
 //! `CP-E101` (the Done-when check); null and empty IDs, bad columns and bad stored
 //! files raise coded errors (R10); the Parquet file uses the settings of §5.7 and
 //! rewrites are byte-identical (§10.3).
@@ -69,12 +69,12 @@ fn duplicate_cell_ids_raise_ky_e101() {
 }
 
 #[test]
-fn duplicate_gene_ids_raise_ky_e101() {
+fn duplicate_feature_ids_raise_ky_e101() {
     let table = frame(vec![
         ids("feature_id", &["ENSG1", "ENSG2", "ENSG1"]),
         strings("symbol", &[Some("CD3E"), Some("CD3E"), None]),
     ]);
-    let error = write_error(TableAxis::Genes, &table);
+    let error = write_error(TableAxis::Features, &table);
     assert_eq!(error.code(), "CP-E101");
     assert!(error.to_string().contains("the features table has 1 IDs"));
     assert!(error.to_string().contains("'ENSG1'"));
@@ -110,7 +110,7 @@ fn null_and_empty_ids_raise_ky_e111() {
     );
 
     let table = frame(vec![ids("feature_id", &["a", "", "b"])]);
-    let error = write_error(TableAxis::Genes, &table);
+    let error = write_error(TableAxis::Features, &table);
     assert_eq!(error.code(), "CP-E111");
     assert!(error.to_string().contains("1 empty IDs, first at rows '1'"));
 }
@@ -136,10 +136,10 @@ fn id_column_must_be_first_and_string() {
     let numeric = frame(vec![
         Series::new("feature_id".into(), &[1_i64, 2]).into_column(),
     ]);
-    let error = write_error(TableAxis::Genes, &numeric);
+    let error = write_error(TableAxis::Features, &numeric);
     assert!(error.to_string().contains("has dtype i64, not String"));
 
-    let error = write_error(TableAxis::Genes, &DataFrame::empty());
+    let error = write_error(TableAxis::Features, &DataFrame::empty());
     assert!(
         error
             .to_string()
@@ -202,7 +202,7 @@ fn zero_block_size_raises_ky_e104() {
         cell_block_size: 4,
         feature_block_size: 0,
     };
-    let error = write_table(store.path(), TableAxis::Genes, &table, tiling).unwrap_err();
+    let error = write_table(store.path(), TableAxis::Features, &table, tiling).unwrap_err();
     assert_eq!(error.code(), "CP-E104");
     assert!(error.to_string().contains("feature_block_size"));
 }
@@ -210,7 +210,7 @@ fn zero_block_size_raises_ky_e104() {
 #[test]
 fn missing_file_raises_ky_e110() {
     let store = tempfile::tempdir().unwrap();
-    let error = read_table(store.path(), TableAxis::Genes).unwrap_err();
+    let error = read_table(store.path(), TableAxis::Features).unwrap_err();
     assert_eq!(error.code(), "CP-E110");
     assert!(error.to_string().contains("features.parquet"));
 }
@@ -257,7 +257,7 @@ fn stored_tables_that_break_section_5_raise_ky_e113() {
     assert_eq!(error.code(), "CP-E110");
 }
 
-fn seven_genes() -> DataFrame {
+fn seven_features() -> DataFrame {
     frame(vec![
         ids("feature_id", &["g0", "g1", "g2", "g3", "g4", "g5", "g6"]),
         strings(
@@ -282,12 +282,12 @@ fn seven_genes() -> DataFrame {
 
 #[test]
 fn parquet_uses_zstd_statistics_and_block_row_groups() {
-    let (store, result) = write(TableAxis::Genes, &seven_genes());
+    let (store, result) = write(TableAxis::Features, &seven_features());
     result.unwrap();
     let file = std::fs::File::open(store.path().join("features.parquet")).unwrap();
     let mut reader = ParquetReader::new(file);
     let metadata = reader.get_metadata().unwrap().clone();
-    // Gene block size 2: row groups of 2, 2, 2 and 1 rows (format.md §5.7).
+    // Feature block size 2: row groups of 2, 2, 2 and 1 rows (format.md §5.7).
     let rows: Vec<usize> = metadata
         .row_groups
         .iter()
@@ -305,10 +305,10 @@ fn parquet_uses_zstd_statistics_and_block_row_groups() {
 
 #[test]
 fn rewrites_are_byte_identical() {
-    let table = seven_genes();
-    let (first, result) = write(TableAxis::Genes, &table);
+    let table = seven_features();
+    let (first, result) = write(TableAxis::Features, &table);
     result.unwrap();
-    let (second, result) = write(TableAxis::Genes, &table);
+    let (second, result) = write(TableAxis::Features, &table);
     result.unwrap();
     let bytes = |store: &Path| std::fs::read(store.join("features.parquet")).unwrap();
     assert_eq!(bytes(first.path()), bytes(second.path()));
@@ -316,9 +316,9 @@ fn rewrites_are_byte_identical() {
 
 #[test]
 fn plain_strings_become_enums_of_sorted_categories() {
-    let (store, result) = write(TableAxis::Genes, &seven_genes());
+    let (store, result) = write(TableAxis::Features, &seven_features());
     result.unwrap();
-    let read = read_table(store.path(), TableAxis::Genes).unwrap();
+    let read = read_table(store.path(), TableAxis::Features).unwrap();
     let symbol = read.column("symbol").unwrap();
     let DataType::Enum(categories, _) = symbol.dtype() else {
         panic!("symbol is {}, not Enum", symbol.dtype());
@@ -369,7 +369,7 @@ fn plain_strings_become_enums_of_sorted_categories() {
 #[test]
 fn a_value_per_row_is_stored_once() {
     let rows = 300;
-    let names: Vec<String> = (0..rows).map(|row| format!("gene{row:04}")).collect();
+    let names: Vec<String> = (0..rows).map(|row| format!("feature{row:04}")).collect();
     // Not in byte order, one category unused, and a null in the second row group.
     let labels: Vec<String> = (0..=rows)
         .rev()
@@ -384,11 +384,11 @@ fn a_value_per_row_is_stored_once() {
     let label = strings("label", &values).cast(&dtype).unwrap();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let (store, result) = write(
-        TableAxis::Genes,
+        TableAxis::Features,
         &frame(vec![ids("feature_id", &names), label.clone()]),
     );
     result.unwrap();
-    let read = read_table(store.path(), TableAxis::Genes).unwrap();
+    let read = read_table(store.path(), TableAxis::Features).unwrap();
     assert_eq!(read.column("label").unwrap().dtype(), label.dtype());
     assert!(read.column("label").unwrap().equals_missing(&label));
 

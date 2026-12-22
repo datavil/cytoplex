@@ -97,7 +97,7 @@ fn read(
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
             let n_rows = match axis {
                 TableAxis::Cells => schema.n_cells,
-                TableAxis::Genes => schema.n_features,
+                TableAxis::Features => schema.n_features,
             };
             source.table_columns(axis, &names, n_rows)?
         }

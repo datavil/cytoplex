@@ -153,7 +153,7 @@ impl<S: ?Sized> OpenedLayer<S> {
 /// `store` names the store in error messages. `version` is the store's checked
 /// `format_version`, which fixes the `indices` dtype (format.md §4.2); `None` (a layer
 /// written without a root group, `layer_io`) accepts the dtype any version allows for
-/// the grid's gene blocks.
+/// the grid's feature blocks.
 ///
 /// # Errors
 /// - `CP-E102` if `name` breaks format.md §2.1.
@@ -261,7 +261,7 @@ pub(crate) fn open_layer<S: ?Sized + ReadableStorageTraits + 'static>(
         && expected.to_string() != stored_index
     {
         return Err(corrupt(format!(
-            "array indices has dtype {stored_index}, not {expected} (format_version {}, gene blocks of {})",
+            "array indices has dtype {stored_index}, not {expected} (format_version {}, feature blocks of {})",
             version.unwrap_or("unknown"),
             grid.feature_block_size()
         )));

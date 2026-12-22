@@ -34,7 +34,7 @@ import cytoplex as cp
 import harmonypy  # pyright: ignore[reportMissingImports]
 import numpy as np
 import scvi  # pyright: ignore[reportMissingImports]
-from cytoplex import gene_column, qc
+from cytoplex import feature_column, qc
 
 # scvi-tools and harmonypy ship without complete type information.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
@@ -54,8 +54,8 @@ MAX_EPOCHS = 30
 # %% [markdown]
 # ## The atlas
 #
-# pbmc3k's counts, cells with at least 200 genes, genes in at least 3 cells, and the
-# 1200 most variable genes by scanpy's `seurat_v3` flavour (on counts, as scvi-tools
+# pbmc3k's counts, cells with at least 200 features, features in at least 3 cells, and
+# the 1200 most variable genes by scanpy's `seurat_v3` flavour (on counts, as scvi-tools
 # recommends). Nothing runs yet: each step adds to the plan.
 
 # %%
@@ -63,11 +63,11 @@ cp.convert(source, output / "pbmc3k.cpx", layer="counts")
 counts = (
     cp.scan(output / "pbmc3k.cpx")
     .with_default_layer("counts")
-    .filter(qc.genes_detected() >= 200)
+    .filter(qc.features_detected() >= 200)
     .filter(qc.cells_detected() >= 3)
 )
 variable = counts.highly_variable_genes(n_top_genes=1200, flavor="seurat_v3").filter(
-    gene_column("highly_variable")
+    feature_column("highly_variable")
 )
 print(variable)
 

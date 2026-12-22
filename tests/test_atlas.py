@@ -17,7 +17,7 @@ from cytoplex import _cytoplex
 
 
 def _store(folder: Path, layer: str = "counts") -> Path:
-    """A 2-cell, 3-gene store with one layer named ``layer``."""
+    """A 2-cell, 3-feature store with one layer named ``layer``."""
     source = folder / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(
@@ -49,7 +49,7 @@ def test_original_unchanged_after_ten_chained_calls(store: Path) -> None:
     texts = [str(plan) for plan in plans]
 
     assert repr(original) == before
-    assert str(original) == f'SCAN "{store}" (2 cells x 3 genes)'
+    assert str(original) == f'SCAN "{store}" (2 cells x 3 features)'
     for depth, (plan, text) in enumerate(zip(plans, texts, strict=True)):
         assert plan is not plans[depth - 1] or depth == 0
         assert str(plan) == text
@@ -107,13 +107,13 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "graphs",
         "shape",
         "filter",
-        "select_genes",
+        "select_features",
         "take_cells",
         "with_cells",
-        "with_genes",
+        "with_features",
         "with_embedding",
         "join_cells",
-        "join_genes",
+        "join_features",
         "normalize_total",
         "log1p",
         "scale",
@@ -139,6 +139,7 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "to_anndata",
         "cells",
         "genes",
+        "features",
         "layer",
         "embedding",
         "graph",
@@ -149,12 +150,11 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         # Feature access (task 7.4).
         "pull",
         "select",
-        "pull_genes",
-        "features",
+        "pull_features",
         "cell_ids",
-        "gene_ids",
+        "feature_ids",
         "count_cells",
-        "count_genes",
+        "count_features",
         "metadata",
         # Provenance (task 8.5).
         "provenance",
@@ -174,7 +174,7 @@ def test_unknown_layer_is_ky_e109(store: Path) -> None:
     assert "'Counts'" in str(raised.value)
     assert str(store) in str(raised.value)
     assert isinstance(raised.value, cytoplex.CytoplexError)
-    assert str(atlas) == f'SCAN "{store}" (2 cells x 3 genes)'
+    assert str(atlas) == f'SCAN "{store}" (2 cells x 3 features)'
 
 
 def test_scan_of_a_missing_store_is_coded(tmp_path: Path) -> None:
@@ -201,7 +201,7 @@ def test_docstring_examples_run(store: Path) -> None:
             "scan": _cytoplex.scan,
             "store": store,
             "feature": cytoplex.feature,
-            "gene_column": cytoplex.gene_column,
+            "feature_column": cytoplex.feature_column,
             "from_json": cytoplex.from_json,
             "total_counts": cytoplex.qc.total_counts,
         }

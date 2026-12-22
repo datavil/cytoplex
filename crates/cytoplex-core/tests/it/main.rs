@@ -6,9 +6,9 @@
 #[path = "../../../../tests/property_cases.rs"]
 mod property_cases;
 
+mod col_names;
 mod expressions;
-mod feature_names;
-mod gene_qc_metrics;
+mod feature_qc_metrics;
 mod gene_symbols;
 mod missing_values;
 mod outlier;

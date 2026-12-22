@@ -1,8 +1,8 @@
 //! Wilcoxon rank-sum statistics for differential expression (task 6.10), as scanpy
 //! 1.12.5's `rank_genes_groups(method="wilcoxon")` computes them.
 //!
-//! Does: collect each gene's stored non-zero values with the group slot of their cell
-//! ([`RankEntries`], a range of genes at a time, at most a given number of values),
+//! Does: collect each feature's stored non-zero values with the group slot of their cell
+//! ([`RankEntries`], a range of features at a time, at most a given number of values),
 //! rank them among the compared cells with the zeros as one tied block (scipy's
 //! `rankdata` average ranks: a block of ties at positions `s+1..=e` gets
 //! `(s + e + 1) / 2`), sum the ranks per group, and turn the sums into scanpy's
@@ -13,25 +13,25 @@
 /// The slot of cells outside every compared group (scanpy's remainder, or no group).
 pub(crate) const REMAINDER: u32 = u32::MAX;
 
-/// Stored non-zero values of the genes `start..end`, each with its cell's slot.
+/// Stored non-zero values of the features `start..end`, each with its cell's slot.
 #[derive(Debug)]
 pub(crate) struct RankEntries {
     start: usize,
     end: usize,
-    by_gene: Vec<Vec<(f64, u32)>>,
+    by_feature: Vec<Vec<(f64, u32)>>,
     held: usize,
     capacity: usize,
     overflowed: bool,
 }
 
 impl RankEntries {
-    /// Collect genes `start..end`, at most `capacity` values (beyond that the
+    /// Collect features `start..end`, at most `capacity` values (beyond that the
     /// collection stops and [`RankEntries::overflowed`] says so).
     pub(crate) fn new(start: usize, end: usize, capacity: usize) -> Self {
         Self {
             start,
             end,
-            by_gene: vec![Vec::new(); end - start],
+            by_feature: vec![Vec::new(); end - start],
             held: 0,
             capacity,
             overflowed: false,
@@ -43,32 +43,32 @@ impl RankEntries {
         self.overflowed
     }
 
-    /// Add one cell of slot `slot`: its genes and values (zeros skipped).
+    /// Add one cell of slot `slot`: its features and values (zeros skipped).
     pub(crate) fn add_cell(&mut self, slot: u32, entries: impl Iterator<Item = (usize, f64)>) {
         if self.overflowed {
             return;
         }
-        for (gene, value) in entries {
-            if value == 0.0 || gene < self.start || gene >= self.end {
+        for (feature, value) in entries {
+            if value == 0.0 || feature < self.start || feature >= self.end {
                 continue;
             }
             if self.held == self.capacity {
                 self.overflowed = true;
-                self.by_gene = Vec::new();
+                self.by_feature = Vec::new();
                 return;
             }
-            self.by_gene[gene - self.start].push((value, slot));
+            self.by_feature[feature - self.start].push((value, slot));
             self.held += 1;
         }
     }
 
-    /// The genes collected and, for each, its values (gene `start + i` at `i`).
-    pub(crate) fn into_genes(self) -> (usize, Vec<Vec<(f64, u32)>>) {
-        (self.start, self.by_gene)
+    /// The features collected and, for each, its values (feature `start + i` at `i`).
+    pub(crate) fn into_features(self) -> (usize, Vec<Vec<(f64, u32)>>) {
+        (self.start, self.by_feature)
     }
 }
 
-/// The rank sum of each summed slot and the tie coefficient of one gene.
+/// The rank sum of each summed slot and the tie coefficient of one feature.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RankSums {
     /// By position (see [`rank_sums`]).
@@ -77,7 +77,7 @@ pub(crate) struct RankSums {
     pub(crate) tie: f64,
 }
 
-/// Rank the compared cells of one gene: `values` are their stored non-zero values with
+/// Rank the compared cells of one feature: `values` are their stored non-zero values with
 /// slots (sorted here, `NaN` last as numpy sorts), `n_cells` how many cells are
 /// compared (the others are zeros). The ranks of a cell of slot `s` are summed into
 /// `sums[positions[s]]` (not summed when `positions[s]` is `None` or `s` is beyond

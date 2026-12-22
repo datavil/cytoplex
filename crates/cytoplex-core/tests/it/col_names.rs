@@ -3,18 +3,18 @@
 //! `CellExpr::feature` leaves an unresolved `Source::Feature` leaf (resolution is 3.5).
 #![allow(clippy::unwrap_used)]
 
-use cytoplex_core::{BinaryOp, CellExpr, ExprDtype, ExprNode, FeatureName, Literal, Source};
+use cytoplex_core::{BinaryOp, CellExpr, ColName, ExprDtype, ExprNode, Literal, Source};
 use cytoplex_error::CytoplexError;
 use proptest::prelude::*;
 
-fn short(name: &str) -> FeatureName {
-    FeatureName::Short {
+fn short(name: &str) -> ColName {
+    ColName::Short {
         name: name.to_owned(),
     }
 }
 
-fn full(prefix: &str, name: &str) -> FeatureName {
-    FeatureName::Full {
+fn full(prefix: &str, name: &str) -> ColName {
+    ColName::Full {
         prefix: prefix.to_owned(),
         name: name.to_owned(),
     }
@@ -22,33 +22,30 @@ fn full(prefix: &str, name: &str) -> FeatureName {
 
 #[test]
 fn short_and_full_names_parse() {
-    assert_eq!(FeatureName::parse("CD3E").unwrap(), short("CD3E"));
-    assert_eq!(FeatureName::parse("cluster").unwrap(), short("cluster"));
+    assert_eq!(ColName::parse("CD3E").unwrap(), short("CD3E"));
+    assert_eq!(ColName::parse("cluster").unwrap(), short("cluster"));
+    assert_eq!(ColName::parse("log1p:CD3E").unwrap(), full("log1p", "CD3E"));
     assert_eq!(
-        FeatureName::parse("log1p:CD3E").unwrap(),
-        full("log1p", "CD3E")
-    );
-    assert_eq!(
-        FeatureName::parse("meta:cluster").unwrap(),
+        ColName::parse("meta:cluster").unwrap(),
         full("meta", "cluster")
     );
     // Split at the first ':' only: the name part may hold more.
     assert_eq!(
-        FeatureName::parse("counts:HLA:DRA").unwrap(),
+        ColName::parse("counts:HLA:DRA").unwrap(),
         full("counts", "HLA:DRA")
     );
-    assert_eq!(FeatureName::parse("pca:0").unwrap(), full("pca", "0"));
+    assert_eq!(ColName::parse("pca:0").unwrap(), full("pca", "0"));
     assert_eq!(
-        FeatureName::parse("raw.v-2_x:A").unwrap(),
+        ColName::parse("raw.v-2_x:A").unwrap(),
         full("raw.v-2_x", "A")
     );
     // A short name is kept as written; spaces and case are the resolver's business.
-    assert_eq!(FeatureName::parse(" cd3e").unwrap(), short(" cd3e"));
+    assert_eq!(ColName::parse(" cd3e").unwrap(), short(" cd3e"));
 }
 
 fn problem(text: &str) -> String {
-    match FeatureName::parse(text).unwrap_err() {
-        CytoplexError::FeatureNameSyntax { name, problem } => {
+    match ColName::parse(text).unwrap_err() {
+        CytoplexError::ColNameSyntax { name, problem } => {
             assert_eq!(name, text);
             problem
         }
@@ -64,7 +61,7 @@ fn names_that_cannot_resolve_are_ky_e208() {
     assert_eq!(problem("log1p:"), "nothing follows 'log1p:'");
     assert!(problem("log 1p:CD3E").contains("the prefix 'log 1p'"));
     assert!(problem("é:CD3E").contains("names match [A-Za-z0-9_.-]+"));
-    let error = FeatureName::parse("log1p:").unwrap_err();
+    let error = ColName::parse("log1p:").unwrap_err();
     assert_eq!(error.code(), "CP-E208");
     assert_eq!(
         error.to_string(),
@@ -74,7 +71,7 @@ fn names_that_cannot_resolve_are_ky_e208() {
 }
 
 #[test]
-fn feature_leaves_an_unresolved_leaf() {
+fn col_leaves_an_unresolved_leaf() {
     let expr = CellExpr::feature("log1p:CD3E").unwrap();
     assert_eq!(expr.dtype(), ExprDtype::Unknown);
     assert_eq!(
@@ -101,9 +98,9 @@ proptest! {
     /// Any name that parses renders back to the text it was parsed from.
     #[test]
     fn display_gives_the_parsed_text(text in "\\PC{0,12}(:\\PC{0,12}){0,2}") {
-        if let Ok(name) = FeatureName::parse(&text) {
+        if let Ok(name) = ColName::parse(&text) {
             prop_assert_eq!(name.to_string(), text.clone());
-            prop_assert_eq!(FeatureName::parse(&name.to_string()).unwrap(), name);
+            prop_assert_eq!(ColName::parse(&name.to_string()).unwrap(), name);
         }
     }
 }

@@ -7,9 +7,9 @@
 //!
 //! A member's bytes are those of its arrays in memory (a layer's `indices`, values and
 //! row pointers, a column's values, an embedding's, a graph's), at the schema's bounds:
-//! after a filter on data the cells, genes and entries left are known only by running, so
-//! the bound is the whole axis's, and a limit may refuse a result that would have fitted.
-//! Measured on macOS, in fresh processes, over stores of 24 to 45 million entries:
+//! after a filter on data the cells, features and entries left are known only by running,
+//! so the bound is the whole axis's, and a limit may refuse a result that would have
+//! fitted. Measured on macOS, in fresh processes, over stores of 24 to 45 million entries:
 //! reading a layer, a graph or an embedding takes 2.5 to 2.6 times its bytes (the decoded
 //! arrays, the joined ones and the copy Python owns), anndata reading an `.h5ad` little
 //! more than its bytes; the factors here leave a margin.
@@ -34,7 +34,7 @@ const PANDAS_INDEX_BYTES: u128 = 120;
 /// What a terminal returns of a plan's output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Returned {
-    /// The cell or gene table, as a Polars frame.
+    /// The cell or feature table, as a Polars frame.
     Table(Axis),
     /// A layer, an embedding or a graph, as a SciPy matrix, NumPy array or edge list.
     Member(Member),
@@ -63,7 +63,7 @@ impl Returned {
         let table = |axis: Axis| {
             let table = match axis {
                 Axis::Cells => &schema.atlas().cells,
-                Axis::Genes => &schema.atlas().genes,
+                Axis::Features => &schema.atlas().features,
             };
             table_bytes(table, schema.axis_len_bound(axis)).0
         };
@@ -88,7 +88,7 @@ impl Returned {
             Self::Dense(layer) => {
                 let sparse = member_bytes(schema, &Member::Layer(layer.clone()));
                 let dense = rows(schema, Axis::Cells)
-                    .saturating_mul(rows(schema, Axis::Genes))
+                    .saturating_mul(rows(schema, Axis::Features))
                     .saturating_mul(4);
                 percent(sparse, READ_PERCENT).saturating_add(dense)
             }
@@ -103,8 +103,8 @@ impl Returned {
                     .fold(0, u128::saturating_add);
                 let held = members
                     .saturating_add(table(Axis::Cells))
-                    .saturating_add(table(Axis::Genes));
-                let index = rows(schema, Axis::Cells) + rows(schema, Axis::Genes);
+                    .saturating_add(table(Axis::Features));
+                let index = rows(schema, Axis::Cells) + rows(schema, Axis::Features);
                 percent(held, ANNDATA_PERCENT).saturating_add(index * PANDAS_INDEX_BYTES)
             }
         };
@@ -124,7 +124,7 @@ fn rows(schema: &PlanSchema, axis: Axis) -> u128 {
 /// (0 for a column, which its table counts, and for a member the schema does not have).
 fn member_bytes(schema: &PlanSchema, member: &Member) -> u128 {
     match member {
-        Member::CellColumn(_) | Member::GeneColumn(_) => 0,
+        Member::CellColumn(_) | Member::FeatureColumn(_) => 0,
         Member::Layer(name) => schema.layer(name).map_or(0, |layer| {
             u128::from(layer.nnz) * (4 + layer_value_bytes(layer.dtype))
                 + (rows(schema, Axis::Cells) + 1) * 8

@@ -24,14 +24,14 @@ is the latest task commit (`git show --stat HEAD`).
   then `._execute(threads=..., progress=...)`. A sink is a last node
   `{"method": "sink_zarr" | "sink_h5ad", "path": ...}`.
 - Reading results back: `Table.to_polars` and friends are `CP-E601` until 7.3. Read
-  `schema.json`, `cells.parquet` and `genes.parquet` directly, and turn a store into an
+  `schema.json`, `cells.parquet` and `features.parquet` directly, and turn a store into an
   `.h5ad` with `cytoplex._cytoplex.sink_h5ad(store, target, x_layer=None, overwrite=False)` to
   read layers with anndata. Compare with scanpy run on the same input.
 
 ## Flows worth driving
 
-- The reference pipeline: QC columns, cell filter (genes detected, MT percent), gene
-  filter, `normalize_total`, `log1p`; pbmc3k keeps 2643 cells and 32 725 genes.
+- The reference pipeline: QC columns, cell filter (features detected, MT percent), feature
+  filter, `normalize_total`, `log1p`; pbmc3k keeps 2643 cells and 32 725 features.
 - Thread counts 1/2/8 give the same store bytes (hash the tree without
   `provenance.json`; `.h5ad` bytes differ per run, compare content).
 - Cancel: raise from `progress`, and send a real SIGINT to a child process at several

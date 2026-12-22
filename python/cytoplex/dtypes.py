@@ -1,6 +1,6 @@
 """Dtype kinds of cytoplex expressions (task 3.3).
 
-``CellExpr`` and ``GeneExpr`` are generic over one of these classes, so a type checker
+``CellExpr`` and ``FeatureExpr`` are generic over one of these classes, so a type checker
 knows what an expression holds: ``CellExpr[Numeric]`` has no ``.str``, and ``&`` takes
 only ``Boolean`` expressions. They are markers, never instantiated; ``expr.dtype``
 returns the class itself.

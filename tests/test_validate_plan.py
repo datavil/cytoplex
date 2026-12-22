@@ -16,13 +16,13 @@ from typing import Any
 import pytest
 from cytoplex import (
     CytoplexError,
+    feature_column,
     from_json,
-    gene_column,
     plan_json_schema,
     validate_plan,
 )
 
-# A plan JSON written by hand: 2 cells, 3 genes, a `counts` layer.
+# A plan JSON written by hand: 2 cells, 3 features, a `counts` layer.
 _SCAN: dict[str, Any] = {
     "id": 0,
     "input": None,
@@ -44,20 +44,20 @@ _SCAN: dict[str, Any] = {
             "embeddings": [],
             "graphs": [],
         },
-        "gene_ids": ["ENSG01", "ENSG02", "ENSG03"],
+        "feature_ids": ["ENSG01", "ENSG02", "ENSG03"],
         "symbols": None,
     },
 }
 
 
 def _document() -> dict[str, Any]:
-    """Nodes: 0 scan, 1 with_default_layer, 2 filter_genes."""
+    """Nodes: 0 scan, 1 with_default_layer, 2 filter_features."""
     scan = from_json(
         json.dumps({"format": "cytoplex-plan", "version": 2, "nodes": [_SCAN]})
     )
     plan = scan.with_default_layer("counts").filter(
-        gene_column("highly_variable")
-        & gene_column("feature_id").str.starts_with("ENSG")
+        feature_column("highly_variable")
+        & feature_column("feature_id").str.starts_with("ENSG")
     )
     document: dict[str, Any] = json.loads(plan.to_json())
     return document
@@ -123,14 +123,14 @@ _BROKEN: list[tuple[str, Callable[[dict[str, Any]], None], str, str]] = [
     ("format", _set(["format"], "cytoplex"), "CP-E217", "/format"),
     ("unknown key", _set(["comment"], "mine"), "CP-E217", ""),
     ("no nodes", _set(["nodes"], []), "CP-E217", "/nodes"),
-    ("method", _set([*_STEP_2, "method"], "filter_gene"), "CP-E217", "/nodes/2/step/method"),
+    ("method", _set([*_STEP_2, "method"], "filter_feature"), "CP-E217", "/nodes/2/step/method"),
     ("missing layer key", _delete(["nodes", 1, "step", "layer"]), "CP-E217", "/nodes/1/step"),
     ("layer type", _set(["nodes", 1, "step", "layer"], 3), "CP-E217", "/nodes/1/step/layer"),
     ("op", _set([*_STEP_2, "predicate", 0, "op"], "col"), "CP-E217", "/nodes/2/step/predicate/0/op"),
     ("block size", _set([*_SCHEMA, "tiling", "feature_block_size"], 0), "CP-E217", "/nodes/0/step/schema/tiling/feature_block_size"),
     ("id", _set(["nodes", 2, "id"], 7), "CP-E217", "/nodes/2/id"),
     ("input", _set(["nodes", 2, "input"], 0), "CP-E217", "/nodes/2/input"),
-    ("gene count", _set(["nodes", 0, "step", "gene_ids"], ["ENSG01"]), "CP-E217", "/nodes/0/step/gene_ids"),
+    ("feature count", _set(["nodes", 0, "step", "feature_ids"], ["ENSG01"]), "CP-E217", "/nodes/0/step/feature_ids"),
     ("operand order", _set([*_STEP_2, "predicate", -1, "left"], 9), "CP-E217", "/nodes/2/step/predicate/3"),
     ("missing layer", _set(["nodes", 1, "step", "layer"], "spliced"), "CP-E109", "/nodes/1/step"),
     ("unknown column", _set([*_STEP_2, "predicate", 0, "name"], "highly_variabel"), "CP-E210", "/nodes/2/step"),
@@ -189,5 +189,5 @@ def test_the_schema_is_published_as_json_text() -> None:
     methods = schema["$defs"]["later_node"]["allOf"][1]["properties"]["step"][
         "properties"
     ]["method"]["enum"]
-    assert "filter_genes" in methods
+    assert "filter_features" in methods
     assert "scan" not in methods

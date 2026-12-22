@@ -1,7 +1,7 @@
 """Tasks 6.1 and 6.13: QC metrics as expressions, from Python.
 
 The constructors build numeric ``CellExpr`` leaves; ``Atlas.resolve`` names their
-layer and checks the gene set when the plan is built (R6). The values are checked
+layer and checks the feature set when the plan is built (R6). The values are checked
 against ``scanpy.pp.calculate_qc_metrics`` in Rust
 (``crates/cytoplex-algo/tests/it/qc_parity.rs``): no Python terminal reads a computed column
 yet (plan 5.2 Open (1), 7.x).
@@ -19,12 +19,12 @@ import cytoplex
 import numpy as np
 import polars as pl
 import pytest
-from cytoplex import _cytoplex, cell_column, dtypes, gene_column
+from cytoplex import _cytoplex, cell_column, dtypes, feature_column
 from cytoplex.qc import (
     cells_detected,
-    gene_mean_counts,
-    gene_total_counts,
-    genes_detected,
+    feature_mean_counts,
+    feature_total_counts,
+    features_detected,
     percent_counts_in,
     percent_dropout,
     total_counts,
@@ -32,11 +32,11 @@ from cytoplex.qc import (
 )
 from parity import tolerance
 
-MITOCHONDRIAL = gene_column("symbol").str.starts_with("MT-")
+MITOCHONDRIAL = feature_column("symbol").str.starts_with("MT-")
 
 
 def _store(path: Path) -> Path:
-    """A 2-cell store over genes with symbols MT-CO1, CD3E and MT-ND1, layer counts."""
+    """A 2-cell store over features with symbols MT-CO1, CD3E and MT-ND1, layer counts."""
     anndata = pytest.importorskip("anndata")
     import pandas as pd
     from scipy.sparse import csr_matrix
@@ -55,14 +55,16 @@ def _store(path: Path) -> Path:
 
 def test_constructors_build_numeric_cell_expressions() -> None:
     assert repr(total_counts()) == "total_counts()"
-    assert repr(genes_detected(layer="counts")) == "genes_detected(layer='counts')"
+    assert (
+        repr(features_detected(layer="counts")) == "features_detected(layer='counts')"
+    )
     assert (
         repr(total_counts_in(MITOCHONDRIAL))
-        == "total_counts_in(gene_column('symbol').str.starts_with('MT-'))"
+        == "total_counts_in(feature_column('symbol').str.starts_with('MT-'))"
     )
     percent = percent_counts_in(MITOCHONDRIAL, layer="counts")
     assert repr(percent < 5) == (
-        "percent_counts_in(gene_column('symbol').str.starts_with('MT-'), "
+        "percent_counts_in(feature_column('symbol').str.starts_with('MT-'), "
         "layer='counts') < 5"
     )
     assert percent.dtype is dtypes.Numeric
@@ -70,16 +72,16 @@ def test_constructors_build_numeric_cell_expressions() -> None:
 
 
 @pytest.mark.parametrize(
-    "genes", [cell_column("mito"), "MT-", gene_column("n_cells") + 1]
+    "features", [cell_column("mito"), "MT-", feature_column("n_cells") + 1]
 )
-def test_a_gene_set_must_be_a_boolean_gene_expression(genes: Any) -> None:
+def test_a_feature_set_must_be_a_boolean_feature_expression(features: Any) -> None:
     with pytest.raises(cytoplex.ExpressionError) as raised:
-        percent_counts_in(genes)
+        percent_counts_in(features)
     assert raised.value.code == "CP-E205"
     assert "percent_counts_in" in str(raised.value)
 
 
-def test_resolving_names_the_layer_and_checks_the_gene_set(tmp_path: Path) -> None:
+def test_resolving_names_the_layer_and_checks_the_feature_set(tmp_path: Path) -> None:
     atlas = _cytoplex.scan(_store(tmp_path / "qc.cpx"))
     with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.resolve(total_counts())
@@ -88,43 +90,44 @@ def test_resolving_names_the_layer_and_checks_the_gene_set(tmp_path: Path) -> No
         percent_counts_in(MITOCHONDRIAL)
     )
     assert repr(resolved) == (
-        "percent_counts_in(gene_column('symbol').str.starts_with('MT-'), "
+        "percent_counts_in(feature_column('symbol').str.starts_with('MT-'), "
         "layer='counts')"
     )
     with pytest.raises(cytoplex.ExpressionError) as raised:
-        atlas.resolve(total_counts_in(gene_column("n_cells"), layer="counts"))
+        atlas.resolve(total_counts_in(feature_column("n_cells"), layer="counts"))
     assert raised.value.code == "CP-E205"
     with pytest.raises(cytoplex.ResolutionError) as raised:
-        atlas.resolve(total_counts_in(gene_column("mito"), layer="counts"))
+        atlas.resolve(total_counts_in(feature_column("mito"), layer="counts"))
     assert raised.value.code == "CP-E210"
 
 
-def test_gene_constructors_build_numeric_gene_expressions() -> None:
-    """Task 6.13: the per-gene QC constructors and ``log1p``."""
+def test_feature_constructors_build_numeric_feature_expressions() -> None:
+    """Task 6.13: the per-feature QC constructors and ``log1p``."""
     assert repr(cells_detected()) == "cells_detected()"
     assert (
-        repr(gene_total_counts(layer="counts")) == "gene_total_counts(layer='counts')"
+        repr(feature_total_counts(layer="counts"))
+        == "feature_total_counts(layer='counts')"
     )
-    assert repr(gene_mean_counts().log1p()) == "gene_mean_counts().log1p()"
+    assert repr(feature_mean_counts().log1p()) == "feature_mean_counts().log1p()"
     assert repr(percent_dropout(layer="counts") < 99) == (
         "percent_dropout(layer='counts') < 99"
     )
-    for expr in (cells_detected(), gene_total_counts().log1p()):
-        assert isinstance(expr, _cytoplex.GeneExpr)
+    for expr in (cells_detected(), feature_total_counts().log1p()):
+        assert isinstance(expr, _cytoplex.FeatureExpr)
         assert expr.dtype == dtypes.Numeric
     assert repr(total_counts().log1p()) == "total_counts().log1p()"
     with pytest.raises(cytoplex.ExpressionError) as raised:
         (cells_detected() >= 3).log1p()  # pyright: ignore[reportAttributeAccessIssue]
     assert raised.value.code == "CP-E205"
     assert "log1p" in str(raised.value)
-    # Typed axes (R5): a gene metric does not mix with a cell metric.
+    # Typed axes (R5): a feature metric does not mix with a cell metric.
     with pytest.raises(cytoplex.errors.AxisError) as mixed:
         _ = cells_detected() + total_counts()  # pyright: ignore[reportOperatorIssue]
     assert mixed.value.code == "CP-E202"
 
 
-def test_gene_metrics_and_log1p_columns_match_scanpy(tmp_path: Path) -> None:
-    """Task 6.13: the per-gene columns and the ``log1p_`` columns equal scanpy's
+def test_feature_metrics_and_log1p_columns_match_scanpy(tmp_path: Path) -> None:
+    """Task 6.13: the per-feature columns and the ``log1p_`` columns equal scanpy's
     ``calculate_qc_metrics(log1p=True)`` over the cells a filter kept, and
     ``filter(cells_detected() >= 2)`` is ``filter_genes(min_cells=2)``."""
     sc = pytest.importorskip("scanpy")
@@ -134,12 +137,12 @@ def test_gene_metrics_and_log1p_columns_match_scanpy(tmp_path: Path) -> None:
 
     generator = np.random.default_rng(613)
     dense = generator.poisson(0.6, size=(60, 25)).astype(np.float32)
-    dense[:, 3] = 0  # a gene no cell has
+    dense[:, 3] = 0  # a feature no cell has
     dense[5, :] = 0  # a cell without counts
     adata = anndata.AnnData(
         csr_matrix(dense),
         obs=pd.DataFrame(index=[f"C{cell}" for cell in range(60)]),
-        var=pd.DataFrame(index=[f"G{gene}" for gene in range(25)]),
+        var=pd.DataFrame(index=[f"G{feature}" for feature in range(25)]),
     )
     source = tmp_path / "counts.h5ad"
     adata.write_h5ad(source)
@@ -154,25 +157,26 @@ def test_gene_metrics_and_log1p_columns_match_scanpy(tmp_path: Path) -> None:
     columns = (
         cytoplex.scan(store)
         .with_default_layer("counts")
-        .filter(genes_detected() >= 8)
-        .with_genes(
+        .filter(features_detected() >= 8)
+        .with_features(
             n_cells_by_counts=cells_detected(),
-            total_counts=gene_total_counts(),
-            mean_counts=gene_mean_counts(),
+            total_counts=feature_total_counts(),
+            mean_counts=feature_mean_counts(),
             pct_dropout_by_counts=percent_dropout(),
-            log1p_mean_counts=gene_mean_counts().log1p(),
-            log1p_total_counts=gene_total_counts().log1p(),
+            log1p_mean_counts=feature_mean_counts().log1p(),
+            log1p_total_counts=feature_total_counts().log1p(),
         )
         .with_cells(
             log1p_total_counts=total_counts().log1p(),
-            log1p_n_genes_by_counts=genes_detected().log1p(),
+            log1p_n_genes_by_counts=features_detected().log1p(),
         )
     )
-    genes = columns.genes.to_polars()
-    assert genes["feature_id"].to_list() == list(adata.var_names)
-    assert genes.schema["n_cells_by_counts"] == pl.UInt32
+    features = columns.genes.to_polars()
+    assert features["feature_id"].to_list() == list(adata.var_names)
+    assert features.schema["n_cells_by_counts"] == pl.UInt32
     assert (
-        genes["n_cells_by_counts"].to_list() == adata.var["n_cells_by_counts"].tolist()
+        features["n_cells_by_counts"].to_list()
+        == adata.var["n_cells_by_counts"].tolist()
     )
     for name in (
         "total_counts",
@@ -181,9 +185,9 @@ def test_gene_metrics_and_log1p_columns_match_scanpy(tmp_path: Path) -> None:
         "log1p_mean_counts",
         "log1p_total_counts",
     ):
-        assert genes.schema[name] == pl.Float64, name
+        assert features.schema[name] == pl.Float64, name
         np.testing.assert_allclose(
-            genes[name].to_numpy(),
+            features[name].to_numpy(),
             adata.var[name].to_numpy(),
             rtol=tolerance("qc.values"),
             err_msg=name,
@@ -199,9 +203,9 @@ def test_gene_metrics_and_log1p_columns_match_scanpy(tmp_path: Path) -> None:
         )
 
     filtered = columns.filter(cells_detected() >= 20)
-    assert filtered.gene_ids().to_list() == list(adata.var_names[kept])
+    assert filtered.feature_ids().to_list() == list(adata.var_names[kept])
     assert filtered.count_cells() == adata.n_obs
     # The metric is over the cells below it: a later cell filter does not change it.
     later = filtered.filter(total_counts() >= 1_000_000)
     assert later.count_cells() == 0
-    assert later.gene_ids().to_list() == list(adata.var_names[kept])
+    assert later.feature_ids().to_list() == list(adata.var_names[kept])

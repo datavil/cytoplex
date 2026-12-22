@@ -1,11 +1,11 @@
 //! Task 3.6: the read-only handles answer `names()`, `schema()` and `estimate()` from the
-//! plan's schema and gene IDs, check the member they name (`CP-E109`), and share the
+//! plan's schema and feature IDs, check the member they name (`CP-E109`), and share the
 //! plan they were taken from without changing it (R2).
 #![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, Axis, GeneIds, LayerDtype};
+use cytoplex_core::{AtlasSchema, Axis, FeatureIds, LayerDtype};
 use cytoplex_plan::{EDGE_COLUMNS, Embedding, Estimate, Graph, Matrix, Modality, Plan, Table};
 
 fn schema() -> AtlasSchema {
@@ -33,12 +33,12 @@ fn schema() -> AtlasSchema {
     .unwrap()
 }
 
-/// Gene IDs out of byte order, to show `Matrix::names` keeps table order.
+/// Feature IDs out of byte order, to show `Matrix::names` keeps table order.
 fn plan() -> Arc<Plan> {
     Plan::scan(
         "pbmc.cpx",
         schema(),
-        GeneIds::new(["MS4A1", "CD3E", "CD4"].map(str::to_owned)),
+        FeatureIds::new(["MS4A1", "CD3E", "CD4"].map(str::to_owned)),
     )
 }
 
@@ -57,10 +57,10 @@ fn tables() {
             dense_bytes: None
         }
     );
-    let genes = Table::new(&plan, Axis::Genes);
-    assert_eq!(genes.axis(), Axis::Genes);
-    assert_eq!(genes.names(), ["feature_id"]);
-    assert_eq!(genes.estimate().n_rows, Some(3));
+    let features = Table::new(&plan, Axis::Features);
+    assert_eq!(features.axis(), Axis::Features);
+    assert_eq!(features.names(), ["feature_id"]);
+    assert_eq!(features.estimate().n_rows, Some(3));
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn embeddings_follow_their_axis() {
     assert_eq!(pca.estimate().n_rows, Some(4));
     assert_eq!(pca.estimate().dense_bytes, Some(4 * 3 * 8));
     let loadings = Embedding::new(&plan, "loadings").unwrap();
-    assert_eq!(loadings.schema().axis, Axis::Genes);
+    assert_eq!(loadings.schema().axis, Axis::Features);
     assert_eq!(
         loadings.estimate(),
         Estimate {
@@ -158,7 +158,7 @@ fn dense_bytes_never_overflow() {
     let mut schema = schema();
     schema.n_cells = u64::MAX;
     schema.n_features = u64::MAX;
-    let plan = Plan::scan("huge.cpx", schema, GeneIds::default());
+    let plan = Plan::scan("huge.cpx", schema, FeatureIds::default());
     // u64::MAX squared fits a u128; times 4 bytes it does not, and saturates.
     let expected = u128::MAX;
     assert_eq!(

@@ -38,11 +38,11 @@ pub struct ConvertOptions {
     /// Layer name of the main matrix: `.h5ad` `X`, the 10x or `.mtx` counts. `.h5ad`
     /// `layers/*` keep their own names.
     pub layer: String,
-    /// What to do with repeated cell or gene IDs.
+    /// What to do with repeated cell or feature IDs.
     pub on_duplicate_ids: OnDuplicateIds,
     /// Layer name of an `.h5ad` file's `raw/X` (issue 34); `None` leaves `raw` out.
     pub raw_layer: Option<String>,
-    /// The gene column to store as `symbol` too (issue 32); `None` for the input's own
+    /// The feature column to store as `symbol` too (issue 32); `None` for the input's own
     /// `symbol` column, if any.
     pub symbol: Option<String>,
     /// Replace an existing cytoplex store at the target (never anything else).
@@ -87,8 +87,8 @@ pub(crate) struct Import<'a> {
     pub kind: &'static str,
     /// Cell table, `cell_id` first, one row per matrix row.
     pub cells: DataFrame,
-    /// Gene table, `feature_id` first, one row per matrix column.
-    pub genes: DataFrame,
+    /// Feature table, `feature_id` first, one row per matrix column.
+    pub features: DataFrame,
     /// Enum columns whose categories are ordered.
     pub ordered: Vec<(TableAxis, String)>,
     pub layers: Vec<ImportLayer<'a>>,
@@ -202,10 +202,10 @@ fn write_import(
 ) -> Result<(), CytoplexError> {
     if options.on_duplicate_ids == OnDuplicateIds::Suffix {
         suffix_ids(&mut import.cells, TableAxis::Cells)?;
-        suffix_ids(&mut import.genes, TableAxis::Genes)?;
+        suffix_ids(&mut import.features, TableAxis::Features)?;
     }
-    add_symbols(&mut import.genes, options.symbol.as_deref())?;
-    // Fail early (before reading any matrix): the gene table is checked by `create`.
+    add_symbols(&mut import.features, options.symbol.as_deref())?;
+    // Fail early (before reading any matrix): the feature table is checked by `create`.
     check_table(TableAxis::Cells, &import.cells, PlainStrings::Allowed)?;
     let specs: Vec<LayerSpec> = import
         .layers
@@ -218,7 +218,7 @@ fn write_import(
         .collect();
     let mut writer = StoreWriter::create(
         target,
-        &import.genes,
+        &import.features,
         &specs,
         options.tiling,
         options.overwrite,

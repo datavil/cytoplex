@@ -124,8 +124,8 @@ where
 /// `new_leaf` (in parallel over cell blocks; one leaf for the whole stream if
 /// `sequential`), the leaves combined by `combine` in a [`BlockOrderTree`]. `None` for
 /// a stream without blocks. The same bits on any thread count and block size (module
-/// doc). What [`reduce_pass`] runs for a cross-cell node, and a gene step for its
-/// per-gene QC metrics and cell profiles (task 6.13).
+/// doc). What [`reduce_pass`] runs for a cross-cell node, and a feature step for its
+/// per-feature QC metrics and cell profiles (task 6.13).
 ///
 /// # Errors
 /// The stream's errors (opening, reading, the operators) and `fold`'s.

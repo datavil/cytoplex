@@ -51,7 +51,7 @@ impl Aggregate {
             (scan.block_bytes(), scan.tile_offsets_bytes())
         });
         let group_nnz = nnz.min(n_groups.saturating_mul(input.n_features));
-        // One dense row of sums, and which genes it holds.
+        // One dense row of sums, and which features it holds.
         let scratch = u128::from(input.n_features) * 13;
 
         let output = AtlasSchema {
@@ -87,7 +87,7 @@ impl Aggregate {
                 .collect(),
         };
         let (cells, cells_reading) = table_bytes(&read, input.n_cells);
-        let (genes, genes_reading) = table_bytes(&input.genes, input.n_features);
+        let (features, features_reading) = table_bytes(&input.features, input.n_features);
         let centroids = input
             .embeddings
             .iter()
@@ -97,9 +97,9 @@ impl Aggregate {
         let grouping = u128::from(input.n_cells) * GROUPING_CELL_BYTES;
         let summing = blocks * reading + u128::from(group_nnz) * SUM_BYTES;
         CostEstimate::of_memory(
-            summing.max(cells_reading).max(genes_reading),
+            summing.max(cells_reading).max(features_reading),
             writer,
-            cells + genes + grouping + offsets + scratch + centroids,
+            cells + features + grouping + offsets + scratch + centroids,
         )
     }
 

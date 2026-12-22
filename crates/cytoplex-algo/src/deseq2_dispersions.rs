@@ -3,11 +3,11 @@
 //!
 //! Does: the rough and moments estimates that start the fit (`fit_rough_dispersions`,
 //! `fit_moments_dispersions`); the Cox-Reid adjusted maximum-likelihood dispersion of
-//! one gene, with or without the log-normal prior (`fit_alpha_mle`, minimised over
+//! one feature, with or without the log-normal prior (`fit_alpha_mle`, minimised over
 //! `ln alpha` in `[ln min_disp, ln max_disp]` by scipy's L-BFGS-B as PyDESeq2 runs it,
 //! its grid search where that fails); the
 //! parametric trend `a0 + a1 / mean` (a gamma GLM with identity link, refitted without
-//! the genes 15 times above or 1e4 times below it, falling back to the trimmed mean of
+//! the features 15 times above or 1e4 times below it, falling back to the trimmed mean of
 //! the dispersions as PyDESeq2 does); the prior's variance (the MAD of the log
 //! residuals, less `trigamma((n - p) / 2)`, at least 0.25); and the robust estimate
 //! Cook's distances use (`robust_method_of_moments_disp`).
@@ -16,7 +16,7 @@
 use crate::deseq2_glm::{Design, dnb_nll, inverse, log_abs_det, nb_nll};
 use crate::distributions::{NORMAL_UPPER_QUARTILE, trigamma};
 
-/// The rough dispersion of one gene's normalised counts (PyDESeq2's
+/// The rough dispersion of one feature's normalised counts (PyDESeq2's
 /// `fit_rough_dispersions`): the least-squares fit `y_hat` (at least 1), then
 /// `sum(((y - y_hat)^2 - y_hat) / ((n - p) y_hat^2))`, at least 0.
 pub(crate) fn rough(normed: &[f64], design: &Design) -> f64 {
@@ -37,7 +37,7 @@ pub(crate) fn rough(normed: &[f64], design: &Design) -> f64 {
     sum.max(0.0)
 }
 
-/// The moments dispersion of one gene (PyDESeq2's `fit_moments_dispersions`):
+/// The moments dispersion of one feature (PyDESeq2's `fit_moments_dispersions`):
 /// `(var - mean(1 / s) mean) / mean^2`, `NaN` read as 0.
 pub(crate) fn moments(normed: &[f64], inverse_size_mean: f64) -> f64 {
     let n = normed.len() as f64;
@@ -99,7 +99,7 @@ fn loss(
     (value, derivative)
 }
 
-/// One gene's dispersion (PyDESeq2's `fit_alpha_mle` with Cox-Reid regularisation):
+/// One feature's dispersion (PyDESeq2's `fit_alpha_mle` with Cox-Reid regularisation):
 /// [`loss`] over `ln alpha` in the bounds, minimised from `ln alpha_hat` by scipy's
 /// L-BFGS-B ([`crate::lbfgsb_1d`]), or by PyDESeq2's grid search (`grid_fit_alpha`)
 /// where that fails; the dispersion (not yet clipped) and whether L-BFGS-B succeeded.
@@ -159,12 +159,12 @@ pub(crate) fn linspace(start: f64, stop: f64, n: usize) -> Vec<f64> {
 pub(crate) enum Trend {
     /// `a0 + a1 / mean`.
     Parametric { a0: f64, a1: f64 },
-    /// One value for every gene.
+    /// One value for every feature.
     Mean(f64),
 }
 
 impl Trend {
-    /// The trend's dispersion at a gene's mean of normalised counts.
+    /// The trend's dispersion at a feature's mean of normalised counts.
     pub(crate) fn at(self, normed_mean: f64) -> f64 {
         match self {
             Self::Parametric { a0, a1 } => a0 + a1 / normed_mean,
@@ -240,14 +240,14 @@ fn gamma_glm(x: &[f64], y: &[f64]) -> Option<[f64; 2]> {
     None
 }
 
-/// The parametric trend of `dispersions` against `normed_means` (genes with a
+/// The parametric trend of `dispersions` against `normed_means` (features with a
 /// dispersion), as PyDESeq2's `_fit_parametric_dispersion_trend`; the mean trend of
 /// [`mean_trend`] when it fails or a coefficient falls to `1e-10` or below.
 pub(crate) fn fit_trend(dispersions: &[f64], normed_means: &[f64], min_disp: f64) -> Trend {
-    let mut genes: Vec<usize> = (0..dispersions.len())
-        .filter(|&gene| {
-            let covariate = 1.0 / normed_means[gene];
-            covariate.is_finite() && dispersions[gene].is_finite()
+    let mut features: Vec<usize> = (0..dispersions.len())
+        .filter(|&feature| {
+            let covariate = 1.0 / normed_means[feature];
+            covariate.is_finite() && dispersions[feature].is_finite()
         })
         .collect();
     let mut old = [0.1_f64, 0.1];
@@ -261,8 +261,14 @@ pub(crate) fn fit_trend(dispersions: &[f64], normed_means: &[f64], min_disp: f64
             >= 1e-6
     {
         old = coefficients;
-        let x: Vec<f64> = genes.iter().map(|&gene| 1.0 / normed_means[gene]).collect();
-        let y: Vec<f64> = genes.iter().map(|&gene| dispersions[gene]).collect();
+        let x: Vec<f64> = features
+            .iter()
+            .map(|&feature| 1.0 / normed_means[feature])
+            .collect();
+        let y: Vec<f64> = features
+            .iter()
+            .map(|&feature| dispersions[feature])
+            .collect();
         let Some(fitted) = gamma_glm(&x, &y) else {
             return mean_trend(dispersions, min_disp);
         };
@@ -270,10 +276,11 @@ pub(crate) fn fit_trend(dispersions: &[f64], normed_means: &[f64], min_disp: f64
             return mean_trend(dispersions, min_disp);
         }
         coefficients = fitted;
-        genes.retain(|&gene| {
+        features.retain(|&feature| {
             let ratio =
-                dispersions[gene] / (coefficients[0] + coefficients[1] / normed_means[gene]);
-            // PyDESeq2 keeps a gene whose ratio is NaN; `!(1e-4..15.0).contains` would drop it.
+                dispersions[feature] / (coefficients[0] + coefficients[1] / normed_means[feature]);
+            // PyDESeq2 keeps a feature whose ratio is NaN; `!(1e-4..15.0).contains` would
+            // drop it.
             #[allow(clippy::manual_range_contains)]
             let keep = !(ratio < 1e-4 || ratio >= 15.0);
             keep
@@ -317,7 +324,7 @@ pub(crate) fn median(values: &[f64]) -> f64 {
 }
 
 /// The prior's squared log residual and variance (PyDESeq2's `fit_dispersion_prior`):
-/// the scaled MAD of `ln genewise - ln fitted` over the genes whose gene-wise
+/// the scaled MAD of `ln genewise - ln fitted` over the features whose gene-wise
 /// dispersion is at least `100 * min_disp`, squared; less `trigamma((n - p) / 2)`, at
 /// least 0.25.
 pub(crate) fn prior(
@@ -350,7 +357,7 @@ pub(crate) fn trimmed_mean(values: &[f64], trim: f64) -> f64 {
     kept.iter().sum::<f64>() / kept.len() as f64
 }
 
-/// The robust dispersion of one gene's normalised counts for Cook's distances
+/// The robust dispersion of one feature's normalised counts for Cook's distances
 /// (PyDESeq2's `robust_method_of_moments_disp`): the largest trimmed variance within
 /// the design's groups of 3 or more samples (`trimmed_cell_variance`), or the trimmed
 /// variance of every sample when no group has 3; `(v - mean) / mean^2`, at least 0.04.

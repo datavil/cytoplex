@@ -4,7 +4,7 @@
 //! cross-cell) and [`Transform`] (the output-schema function of a node with an input),
 //! the generic [`Node`] that holds a node's input, parameters and cached state, its
 //! stable [`NodeId`], and the [`NodeState`] derived once per node from its input's:
-//! output schema, genes removed, which nodes changed an axis or wrote a layer again,
+//! output schema, features removed, which nodes changed an axis or wrote a layer again,
 //! the default layer. Caching these makes building a chain of N nodes O(N), not
 //! O(N^2) (task 3.8's open item).
 //! Does not: validate parameters against the schema (each builder does, before the
@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
-use cytoplex_core::{Axis, GeneIds, RemovedGenes};
+use cytoplex_core::{Axis, FeatureIds, RemovedFeatures};
 use serde::{Deserialize, Serialize};
 
 use crate::device_placement::DeviceRequest;
@@ -94,9 +94,9 @@ pub trait Transform: LogicalNode {
         None
     }
 
-    /// The genes the node keeps by ID, in output order; every other gene is removed
+    /// The features the node keeps by ID, in output order; every other feature is removed
     /// (`CP-E203` on a later read).
-    fn selects_genes(&self) -> Option<&Arc<[String]>> {
+    fn selects_features(&self) -> Option<&Arc<[String]>> {
         None
     }
 }
@@ -178,8 +178,8 @@ pub(crate) struct NodeState {
     pub(crate) schema: Arc<PlanSchema>,
     /// The store location, as given to the scan.
     pub(crate) source: Arc<str>,
-    /// The store's gene IDs, as read by the scan.
-    pub(crate) gene_ids: Arc<GeneIds>,
+    /// The store's feature IDs, as read by the scan.
+    pub(crate) feature_ids: Arc<FeatureIds>,
     /// The default layer set nearest to this node.
     pub(crate) default_layer: Option<Arc<str>>,
     /// The layer a matrix step without `layer=` reads (task 7.10): the one the nearest
@@ -189,12 +189,12 @@ pub(crate) struct NodeState {
     pub(crate) chain_embedding: Option<Arc<str>>,
     /// The device the last `on` below or at this node asked for (the CPU without one).
     pub(crate) device: DeviceRequest,
-    /// The genes that may remain, in order, when a selection set them; `None` means
-    /// every gene of `gene_ids` (in table order).
-    pub(crate) kept_genes: Option<Arc<[String]>>,
-    pub(crate) removed_genes: Arc<RemovedGenes>,
-    /// The first node from the scan that changed the gene axis.
-    pub(crate) gene_axis_changed_by: Option<&'static str>,
+    /// The features that may remain, in order, when a selection set them; `None` means
+    /// every feature of `feature_ids` (in table order).
+    pub(crate) kept_features: Option<Arc<[String]>>,
+    pub(crate) removed_features: Arc<RemovedFeatures>,
+    /// The first node from the scan that changed the feature axis.
+    pub(crate) feature_axis_changed_by: Option<&'static str>,
     /// The first node from the scan that changed the cell axis.
     pub(crate) cell_axis_changed_by: Option<&'static str>,
     /// Each layer that existed and was written again, with the first node that did.
@@ -203,19 +203,19 @@ pub(crate) struct NodeState {
 
 impl NodeState {
     /// The state of a scan of `source`.
-    pub(crate) fn root(source: Arc<str>, schema: PlanSchema, gene_ids: Arc<GeneIds>) -> Self {
+    pub(crate) fn root(source: Arc<str>, schema: PlanSchema, feature_ids: Arc<FeatureIds>) -> Self {
         Self {
             id: NodeId(0),
             schema: Arc::new(schema),
             source,
-            gene_ids,
+            feature_ids,
             default_layer: None,
             chain_layer: None,
             chain_embedding: None,
             device: DeviceRequest::Cpu,
-            kept_genes: None,
-            removed_genes: Arc::new(RemovedGenes::new()),
-            gene_axis_changed_by: None,
+            kept_features: None,
+            removed_features: Arc::new(RemovedFeatures::new()),
+            feature_axis_changed_by: None,
             cell_axis_changed_by: None,
             rewritten_layers: Arc::new(BTreeMap::new()),
         }
@@ -224,8 +224,8 @@ impl NodeState {
     /// The state of the root of an aggregated atlas (task 6.19) built on a node whose
     /// state is `input`: the next ID, the aggregated schema, the aggregated layer as
     /// default and chain layer, the centroids (if carried) as the chain's embedding,
-    /// the cell axis changed by `aggregate`; the store, genes (kept and removed),
-    /// device and gene axis change carried from `input` (R9: a gene removed below is
+    /// the cell axis changed by `aggregate`; the store, features (kept and removed),
+    /// device and feature axis change carried from `input` (R9: a feature removed below is
     /// still removed).
     pub(crate) fn aggregated(
         input: &Self,
@@ -271,8 +271,8 @@ impl NodeState {
             Some(Axis::Cells) => {
                 state.cell_axis_changed_by.get_or_insert(method);
             }
-            Some(Axis::Genes) => {
-                state.gene_axis_changed_by.get_or_insert(method);
+            Some(Axis::Features) => {
+                state.feature_axis_changed_by.get_or_insert(method);
             }
             None => {}
         }
@@ -295,25 +295,25 @@ impl NodeState {
         if let Some(device) = node.sets_device() {
             state.device = device;
         }
-        if let Some(selected) = node.selects_genes() {
+        if let Some(selected) = node.selects_features() {
             let keep: HashSet<&str> = selected.iter().map(String::as_str).collect();
             let removed = input
-                .genes()
+                .features()
                 .iter()
                 .filter(|feature_id| !keep.contains(feature_id.as_str()))
                 .cloned();
-            Arc::make_mut(&mut state.removed_genes).insert(removed, method);
-            state.kept_genes = Some(Arc::clone(selected));
+            Arc::make_mut(&mut state.removed_features).insert(removed, method);
+            state.kept_features = Some(Arc::clone(selected));
         }
         state
     }
 
-    /// The genes that may remain, in order (exactly these when the gene count is
+    /// The features that may remain, in order (exactly these when the feature count is
     /// known).
-    pub(crate) fn genes(&self) -> &[String] {
-        match &self.kept_genes {
+    pub(crate) fn features(&self) -> &[String] {
+        match &self.kept_features {
             Some(kept) => kept,
-            None => self.gene_ids.ordered(),
+            None => self.feature_ids.ordered(),
         }
     }
 }

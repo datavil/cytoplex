@@ -38,12 +38,12 @@ gives the same bits.
 ## Results against scanpy
 
 Measured Nov 22, 2026, macOS 27 arm64 (Apple M4), scvi-tools 1.5.2, harmonypy 2.1.0,
-scanpy 1.12.5, PyTorch 2.15.0 on the CPU. pbmc3k, cells with at least 200 genes, genes
-in at least 3 cells, the 1200 `seurat_v3` genes (cytoplex and scanpy pick the same).
+scanpy 1.12.5, PyTorch 2.15.0 on the CPU. pbmc3k, cells with at least 200 features, features
+in at least 3 cells, the 1200 `seurat_v3` features (cytoplex and scanpy pick the same).
 
 | Check | Agreement | Tolerance |
 |---|---|---|
-| The `AnnData` cytoplex exports against scanpy's | same cells, genes and counts | exact |
+| The `AnnData` cytoplex exports against scanpy's | same cells, features and counts | exact |
 | scvi-tools latent space (seed 0, 10 dimensions, 10 epochs), trained on each | equal bit for bit | exact |
 | Values stored back and read again (NumPy, DLPack, torch, sinks, plan JSON) | equal bit for bit | exact |
 | Harmony on cytoplex's PCA against Harmony on scanpy's PCA (30 components, two stand-in batches) | median per-cell relative difference 1.1e-3 (worst cell 7.5e-2); nearest-neighbour overlap 0.991 | `interop.harmony_rows` 5e-3, `interop.harmony_knn` 0.97 |

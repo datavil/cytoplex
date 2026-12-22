@@ -135,7 +135,7 @@ def test_explain_and_estimate_show_the_bound(pbmc3k: Path) -> None:
     text = aggregated.explain()
     assert (
         'AGGREGATE by="metacells" "counts" how=sum keeps "metacells_centroids" '
-        f"(<= {N_METACELLS} cells x 32738 genes)"
+        f"(<= {N_METACELLS} cells x 32738 features)"
     ) in text
     logical = aggregated.explain(format="json")["logical"]
     assert [node["name"] for node in logical][:2] == ["AGGREGATE", "METACELLS"]
@@ -149,7 +149,7 @@ def test_explain_and_estimate_show_the_bound(pbmc3k: Path) -> None:
         .aggregate(by="group", layer="counts")
         .explain()
     )
-    assert "(<= 2700 cells x 32738 genes)" in copied
+    assert "(<= 2700 cells x 32738 features)" in copied
     unbounded = (
         plan.with_cells(group=cell_column("metacells"))
         .aggregate(by="group", layer="counts")
@@ -358,15 +358,17 @@ def test_rank_genes_groups_runs_on_groups(pbmc3k: Path) -> None:
     assert frame.height > 0
 
 
-def test_gene_columns_computed_over_the_cells_are_dropped(small: Path) -> None:
+def test_feature_columns_computed_over_the_cells_are_dropped(small: Path) -> None:
     # Issue #5: a stored column computed from the cells the groups replace was read
     # with its old values, or made the next terminal fail.
-    from cytoplex import gene_column, qc
+    from cytoplex import feature_column, qc
 
     atlas = (
         _cytoplex.scan(small)
         .with_default_layer("counts")
-        .with_genes(n_detected=qc.cells_detected(), kept=gene_column("feature_id"))
+        .with_features(
+            n_detected=qc.cells_detected(), kept=feature_column("feature_id")
+        )
         .collect()
         .with_default_layer("counts")
     )
@@ -378,28 +380,32 @@ def test_gene_columns_computed_over_the_cells_are_dropped(small: Path) -> None:
         assert groups.genes.to_polars().columns == expected
         assert groups.collect().genes.to_polars().columns == expected
         with pytest.raises(ResolutionError, match="CP-E210"):
-            groups.resolve(gene_column("n_detected"))
+            groups.resolve(feature_column("n_detected"))
         # Computed again after the step, it is over the groups.
-        detected = groups.with_genes(n_detected=qc.cells_detected())
+        detected = groups.with_features(n_detected=qc.cells_detected())
         assert detected.collect().genes.to_polars()["n_detected"].max() == 2
 
 
-def test_gene_columns_the_plan_computes_from_the_cells_are_dropped(small: Path) -> None:
-    # Issue #16: `with_genes` columns of the same plan were kept with the cells' values.
-    from cytoplex import gene_column, qc
+def test_feature_columns_the_plan_computes_from_the_cells_are_dropped(
+    small: Path,
+) -> None:
+    # Issue #16: `with_features` columns of the same plan were kept with the cells'
+    # values.
+    from cytoplex import feature_column, qc
 
     groups = (
         _cytoplex.scan(small)
         .with_default_layer("counts")
-        .with_genes(n_detected=qc.cells_detected())
-        .with_genes(
-            twice=gene_column("n_detected") * 2, named=gene_column("feature_id") != "G1"
+        .with_features(n_detected=qc.cells_detected())
+        .with_features(
+            twice=feature_column("n_detected") * 2,
+            named=feature_column("feature_id") != "G1",
         )
         .aggregate("sample")
     )
     assert groups.genes.names() == ["feature_id", "named"]
     assert groups.collect().genes.to_polars()["named"].to_list() == [False, True, True]
-    again = groups.with_genes(n_detected=qc.cells_detected())
+    again = groups.with_features(n_detected=qc.cells_detected())
     assert again.genes.to_polars()["n_detected"].max() == 2
 
 
@@ -445,7 +451,7 @@ def analysed(tmp_path: Path) -> Path:
     import pandas as pd
     import polars as pl
     import scipy.sparse as sp
-    from cytoplex import gene_column, gene_embedding, qc
+    from cytoplex import feature_column, feature_embedding, qc
 
     rng = np.random.default_rng(0)
     counts = rng.poisson(rng.gamma(1, 1, (1, 200)), (120, 200)).astype("float32")
@@ -459,19 +465,19 @@ def analysed(tmp_path: Path) -> Path:
     (
         cytoplex.scan(tmp_path / "h.cpx")
         .with_default_layer("counts")
-        .with_genes(one_layer=qc.gene_mean_counts(layer="counts"))
+        .with_features(one_layer=qc.feature_mean_counts(layer="counts"))
         .normalize_total()
         .log1p()
-        .with_genes(
-            two_layers=qc.gene_mean_counts(layer="counts")
-            + qc.gene_mean_counts(layer="log1p"),
-            long=gene_column("length") > 100,
+        .with_features(
+            two_layers=qc.feature_mean_counts(layer="counts")
+            + qc.feature_mean_counts(layer="log1p"),
+            long=feature_column("length") > 100,
         )
         .highly_variable_genes(layer="log1p", n_top_genes=50)
-        .with_genes(dispersed=gene_column("dispersions") > 0)
+        .with_features(dispersed=feature_column("dispersions") > 0)
         .pca(layer="log1p", n_components=3, seed=0)
-        .with_genes(loading=gene_embedding("X_pca_loadings", 0))
-        .join_genes(joined, on="feature_id")
+        .with_features(loading=feature_embedding("X_pca_loadings", 0))
+        .join_features(joined, on="feature_id")
         .sink_zarr(tmp_path / "saved.cpx")
     )
     return tmp_path / "saved.cpx"
@@ -489,8 +495,8 @@ MARKED = [
 ]
 
 
-def _gene_entries(store: Path) -> dict[str, dict[str, Any]]:
-    """The gene columns of ``schema.json`` by name."""
+def _feature_entries(store: Path) -> dict[str, dict[str, Any]]:
+    """The feature columns of ``schema.json`` by name."""
     schema = json.loads((store / "schema.json").read_text())
     return {column["name"]: column for column in schema["features"]["columns"]}
 
@@ -504,7 +510,7 @@ def test_a_saved_store_marks_the_columns_computed_from_the_cells(
     cytoplex.scan(analysed).sink_zarr(tmp_path / "copy.cpx")
     cytoplex.concat([analysed], tmp_path / "joined.cpx")
     for store in (analysed, tmp_path / "copy.cpx", tmp_path / "joined.cpx"):
-        entries = _gene_entries(store)
+        entries = _feature_entries(store)
         marked = [name for name, entry in entries.items() if "from_cells" in entry]
         lineage = [name for name, entry in entries.items() if "lineage" in entry]
         if store.name == "joined.cpx":  # concat keeps no lineage
@@ -516,21 +522,21 @@ def test_a_saved_store_marks_the_columns_computed_from_the_cells(
         assert groups.genes.names() == KEPT
         assert groups.genes.to_polars().columns == KEPT
         groups.sink_zarr(tmp_path / "groups.cpx", overwrite=True)
-        written = _gene_entries(tmp_path / "groups.cpx")
+        written = _feature_entries(tmp_path / "groups.cpx")
         assert list(written) == KEPT
         assert not any("from_cells" in entry for entry in written.values())
 
 
 def test_only_aggregate_reads_the_mark(analysed: Path) -> None:
-    from cytoplex import cell_column, gene_column
+    from cytoplex import cell_column, feature_column
 
     atlas = _cytoplex.scan(analysed)
-    # `pca(genes="auto")` still uses a stored `highly_variable` (issue #73).
+    # `pca(features="auto")` still uses a stored `highly_variable` (issue #73).
     plan = atlas.pca(layer="log1p", into="again", n_components=3, seed=0)
-    assert "genes=gene_column('highly_variable')" in plan.explain()
+    assert "features=feature_column('highly_variable')" in plan.explain()
     # A cell filter makes no marked column stale (no CP-E301).
     half = atlas.filter(cell_column("s") == "a")
-    assert half.filter(gene_column("highly_variable")).count_genes() == 50
+    assert half.filter(feature_column("highly_variable")).count_features() == 50
     assert set(MARKED) <= set(half.collect().genes.names())
 
 
@@ -542,9 +548,9 @@ def test_lineage_a_store_cannot_keep_becomes_the_mark(
 
     atlas = _cytoplex.scan(analysed).with_default_layer("counts")
     (
-        atlas.with_genes(total=qc.gene_total_counts(layer="counts"))
+        atlas.with_features(total=qc.feature_total_counts(layer="counts"))
         .normalize_total(into="counts")
         .sink_zarr(tmp_path / "rewritten.cpx")
     )
-    entry = _gene_entries(tmp_path / "rewritten.cpx")["total"]
+    entry = _feature_entries(tmp_path / "rewritten.cpx")["total"]
     assert entry == {"name": "total", "dtype": "Float64", "from_cells": True}

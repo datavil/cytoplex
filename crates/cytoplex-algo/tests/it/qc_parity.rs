@@ -3,10 +3,11 @@
 //! Done when: values match `scanpy.pp.calculate_qc_metrics` to 1e-6 relative. The
 //! synthetic and pbmc3k fixtures (written as `.h5ad` by `tests/fixtures`, converted
 //! here; skipped without anndata, exit code 77) are scanned, each QC expression is
-//! resolved against the plan (`MT-` genes as `gene_column('symbol').str.starts_with('MT-')`,
-//! the gene set of the stored scanpy reference, `tests/fixtures/make_reference.py`) and
-//! computed on every streamed block of the counts layer. Each metric must match the
-//! reference's `total_counts`, `n_genes_by_counts`, `total_counts_mt` and
+//! resolved against the plan (`MT-` features as
+//! `feature_column('symbol').str.starts_with('MT-')`, the feature set of the stored scanpy
+//! reference, `tests/fixtures/make_reference.py`) and computed on every streamed block of
+//! the counts layer. Each metric must match the reference's `total_counts`,
+//! `n_genes_by_counts`, `total_counts_mt` and
 //! `pct_counts_mt` to 1e-6 relative, and give the same bits at 1 and all threads and
 //! at smaller blocks (R11).
 
@@ -18,8 +19,10 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
-use cytoplex_algo::{CellQc, GeneSet, QcValues};
-use cytoplex_core::{CellExpr, ExprNode, GeneExpr, GeneIds, QcMetric, Source, StrFunction, Tiling};
+use cytoplex_algo::{CellQc, FeatureSet, QcValues};
+use cytoplex_core::{
+    CellExpr, ExprNode, FeatureExpr, FeatureIds, QcMetric, Source, StrFunction, Tiling,
+};
 use cytoplex_exec::{ExecuteOptions, Kernels, Pipeline};
 use cytoplex_plan::{Member, OptimizeOptions, Output, PhysicalOptions, Plan, physical_plan};
 use cytoplex_store::{ConvertOptions, TableAxis, convert, open_atlas_schema, read_ids};
@@ -73,12 +76,13 @@ fn read_f64(path: &Path) -> Vec<f64> {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
-fn mitochondrial() -> GeneExpr {
-    GeneExpr::column("symbol")
+fn mitochondrial() -> FeatureExpr {
+    FeatureExpr::column("symbol")
         .str(StrFunction::StartsWith("MT-".to_owned()))
         .unwrap()
 }
@@ -87,17 +91,17 @@ fn mitochondrial() -> GeneExpr {
 fn metrics() -> Vec<(&'static str, QcMetric)> {
     vec![
         ("total_counts", QcMetric::TotalCounts),
-        ("n_genes_by_counts", QcMetric::GenesDetected),
+        ("n_genes_by_counts", QcMetric::FeaturesDetected),
         (
             "total_counts_mt",
             QcMetric::TotalCountsIn {
-                genes: mitochondrial(),
+                features: mitochondrial(),
             },
         ),
         (
             "pct_counts_mt",
             QcMetric::PercentCountsIn {
-                genes: mitochondrial(),
+                features: mitochondrial(),
             },
         ),
     ]
@@ -199,10 +203,14 @@ fn qc_metrics_match_scanpy_on_fixtures() {
         };
         convert(&h5ad, &store, &options).unwrap();
         let plan = scan(&store);
-        let mitochondrial_genes = GeneSet::read(&store, &plan.resolve(&mitochondrial()).unwrap())
-            .unwrap()
-            .len();
-        assert!(mitochondrial_genes > 0, "{name}: the fixture has MT- genes");
+        let mitochondrial_genes =
+            FeatureSet::read(&store, &plan.resolve(&mitochondrial()).unwrap())
+                .unwrap()
+                .len();
+        assert!(
+            mitochondrial_genes > 0,
+            "{name}: the fixture has MT- features"
+        );
         for (reference_name, metric) in metrics() {
             let expr = CellExpr::qc(Some(options.layer.clone()), metric).unwrap();
             let (layer, metric) = resolved_metric(&plan, &expr);
@@ -240,7 +248,7 @@ fn qc_metrics_match_scanpy_on_fixtures() {
     }
 }
 
-/// A QC column in `with_cells` gets its dtype and reads its layer and the gene-set
+/// A QC column in `with_cells` gets its dtype and reads its layer and the feature-set
 /// columns; the executor computes the columns in the stream (task 5.8), equal to
 /// scanpy's reference.
 #[test]
@@ -265,14 +273,14 @@ fn qc_columns_in_a_plan() {
             ),
             (
                 "n_genes_by_counts".to_owned(),
-                CellExpr::qc(layer(), QcMetric::GenesDetected).unwrap(),
+                CellExpr::qc(layer(), QcMetric::FeaturesDetected).unwrap(),
             ),
             (
                 "pct_counts_mt".to_owned(),
                 CellExpr::qc(
                     layer(),
                     QcMetric::PercentCountsIn {
-                        genes: mitochondrial(),
+                        features: mitochondrial(),
                     },
                 )
                 .unwrap(),
@@ -298,7 +306,7 @@ fn qc_columns_in_a_plan() {
         OptimizeOptions::ALL,
         PhysicalOptions::default(),
     );
-    // The with_cells node reads the layer and the gene set's column.
+    // The with_cells node reads the layer and the feature set's column.
     let reads = physical
         .optimized()
         .nodes()
@@ -310,7 +318,7 @@ fn qc_columns_in_a_plan() {
         "{reads:?}"
     );
     assert!(
-        reads.contains(&Member::GeneColumn("symbol".to_owned())),
+        reads.contains(&Member::FeatureColumn("symbol".to_owned())),
         "{reads:?}"
     );
     let stream = Pipeline::new(&physical, 0)
@@ -339,10 +347,10 @@ fn qc_columns_in_a_plan() {
     }
 }
 
-/// A gene set without a column (a literal from plan JSON) holds for every gene, or for
-/// none; null flags are not in the set (bug-hunter, 6.1).
+/// A feature set without a column (a literal from plan JSON) holds for every feature, or
+/// for none; null flags are not in the set (bug-hunter, 6.1).
 #[test]
-fn gene_sets_from_literals_and_nulls() {
+fn feature_sets_from_literals_and_nulls() {
     use polars::prelude::{Column, DataFrame};
     let table = DataFrame::new(
         3,
@@ -352,15 +360,20 @@ fn gene_sets_from_literals_and_nulls() {
         ],
     )
     .unwrap();
-    let literal = |value: bool| -> GeneExpr {
+    let literal = |value: bool| -> FeatureExpr {
         let text = format!(r#"[{{"op": "boolean", "value": {value}}}]"#);
         serde_json::from_str::<cytoplex_core::ExprJson>(&text)
             .unwrap()
             .to_expr("test")
             .unwrap()
     };
-    let set = |genes: &GeneExpr| GeneSet::evaluate(&table, genes, "features.parquet").unwrap();
+    let set = |features: &FeatureExpr| {
+        FeatureSet::evaluate(&table, features, "features.parquet").unwrap()
+    };
     assert_eq!(set(&literal(true)).mask(), [true, true, true]);
     assert_eq!(set(&literal(false)).mask(), [false, false, false]);
-    assert_eq!(set(&GeneExpr::column("flag")).mask(), [true, false, false]);
+    assert_eq!(
+        set(&FeatureExpr::column("flag")).mask(),
+        [true, false, false]
+    );
 }

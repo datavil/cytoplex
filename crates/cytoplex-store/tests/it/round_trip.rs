@@ -1,5 +1,5 @@
 //! Task 2.2 Done-when check: a property-based round trip through a tiled layer is
-//! exact, over random shapes (including 0 cells, 0 genes, a single cell and shapes on
+//! exact, over random shapes (including 0 cells, 0 features, a single cell and shapes on
 //! tile boundaries), sparsity (empty tiles, all-zero rows and columns), tile and chunk
 //! sizes, and both value dtypes. Stored zeros are dropped on write (format.md §4.6),
 //! so the expected matrix is the input without them.
@@ -39,11 +39,11 @@ impl<T: LayerValue> Dense<T> {
         };
         let width = self.n_features as usize;
         for cell in 0..self.n_cells as usize {
-            for gene in 0..width {
-                if let Some(value) = self.cells[cell * width + gene]
+            for feature in 0..width {
+                if let Some(value) = self.cells[cell * width + feature]
                     && keep(value)
                 {
-                    matrix.indices.push(gene as u32);
+                    matrix.indices.push(feature as u32);
                     matrix.data.push(value);
                 }
             }
@@ -72,9 +72,9 @@ fn dense<T: std::fmt::Debug + Clone>(
     (tiling, options, density).prop_flat_map(move |(tiling, options, density)| {
         // Lengths near multiples of the block sizes hit edge blocks and exact fits.
         let cells = 0..=tiling.cell_block_size * 3 + 1;
-        let genes = 0..=tiling.feature_block_size * 3 + 1;
+        let features = 0..=tiling.feature_block_size * 3 + 1;
         let values = values.clone();
-        (cells, genes).prop_flat_map(move |(n_cells, n_features)| {
+        (cells, features).prop_flat_map(move |(n_cells, n_features)| {
             // An entry is present when its draw is below the density (never at 0, always at 1).
             let entry = (0.0_f64..1.0, values.clone());
             prop::collection::vec(entry, (n_cells * n_features) as usize).prop_map(move |draws| {
@@ -163,7 +163,7 @@ fn edge_shapes_round_trip() {
         nnz_shard_size: 4,
         zstd_level: 3,
     };
-    // (cells, genes): empty, no genes, no cells, one cell, exact tile multiples.
+    // (cells, features): empty, no features, no cells, one cell, exact tile multiples.
     for (n_cells, n_features) in [(0, 0), (5, 0), (0, 5), (1, 1), (1, 7), (6, 4), (7, 5)] {
         let cells = (0..n_cells * n_features)
             .map(|position| (position % 3 != 1).then_some(position as u32 + 1))

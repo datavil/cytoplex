@@ -183,7 +183,7 @@ pub(crate) fn length_1d(
         shape => Err(file.unsupported(
             member,
             &format!("it has shape {shape:?}, not one dimension"),
-            "store one value per cell or gene",
+            "store one value per cell or feature",
         )),
     }
 }

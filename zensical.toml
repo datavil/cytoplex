@@ -24,7 +24,7 @@ nav = [
     { "Getting started" = "guide/getting-started.md" },
     { "Moving from scanpy" = "migration.md" },
     { "Reading features" = "anndata_migration.md" },
-    { "Feature names" = "feature_names.md" },
+    { "Names in expressions" = "col_names.md" },
     { "Plotting" = "plotting.md" },
     { "Design rules" = "design-rules.md" },
   ] },

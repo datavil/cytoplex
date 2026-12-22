@@ -22,7 +22,7 @@ BLOCK_SIZE = 2000
 
 
 def count_blocks(
-    n_cells: int, n_genes: int, n_clusters: int, seed: int
+    n_cells: int, n_features: int, n_clusters: int, seed: int
 ) -> Iterator[sparse.csr_matrix]:
     """Yield the clustered negative-binomial counts, 2,000 cells at a time.
 
@@ -33,8 +33,8 @@ def count_blocks(
     ----------
     n_cells : int
         Number of cells.
-    n_genes : int
-        Number of genes.
+    n_features : int
+        Number of features.
     n_clusters : int
         Number of cell populations with distinct mean profiles.
     seed : int
@@ -46,8 +46,10 @@ def count_blocks(
         The next block of counts, float32.
     """
     generator = np.random.default_rng(seed)
-    base_mean = generator.lognormal(mean=-4.0, sigma=1.8, size=n_genes)
-    cluster_fold = generator.lognormal(mean=0.0, sigma=0.8, size=(n_clusters, n_genes))
+    base_mean = generator.lognormal(mean=-4.0, sigma=1.8, size=n_features)
+    cluster_fold = generator.lognormal(
+        mean=0.0, sigma=0.8, size=(n_clusters, n_features)
+    )
     cluster_of_cell = generator.integers(0, n_clusters, size=n_cells)
     library_size = generator.lognormal(mean=0.0, sigma=0.3, size=n_cells)
     for start in range(0, n_cells, BLOCK_SIZE):
@@ -63,33 +65,33 @@ def count_blocks(
         yield sparse.csr_matrix(counts)
 
 
-def gene_and_cell_frames(n_cells: int, n_genes: int) -> tuple[Any, Any]:
+def feature_and_cell_frames(n_cells: int, n_features: int) -> tuple[Any, Any]:
     """Return the ``var`` frame (IDs, ``symbol``; the first 13 ``MT-*``) and ``obs``.
 
     Parameters
     ----------
     n_cells : int
         Number of cells.
-    n_genes : int
-        Number of genes.
+    n_features : int
+        Number of features.
 
     Returns
     -------
     tuple
-        ``(gene_frame, cell_frame)`` as pandas frames, as anndata stores them.
+        ``(feature_frame, cell_frame)`` as pandas frames, as anndata stores them.
     """
     symbols = [
-        f"MT-G{index}" if index < 13 else f"GENE{index}" for index in range(n_genes)
+        f"MT-G{index}" if index < 13 else f"GENE{index}" for index in range(n_features)
     ]
     # No obs/var column may repeat the index name, or cp.convert raises CP-E121.
-    gene_frame = pl.DataFrame({"symbol": symbols}).to_pandas()
-    gene_frame.index = [f"ENSG{index:08d}" for index in range(n_genes)]
+    feature_frame = pl.DataFrame({"symbol": symbols}).to_pandas()
+    feature_frame.index = [f"ENSG{index:08d}" for index in range(n_features)]
     cell_frame = pd.DataFrame(index=[f"cell{index}" for index in range(n_cells)])
-    return gene_frame, cell_frame
+    return feature_frame, cell_frame
 
 
 def make_counts(
-    n_cells: int, n_genes: int, n_clusters: int, seed: int
+    n_cells: int, n_features: int, n_clusters: int, seed: int
 ) -> anndata.AnnData:
     """Return clustered negative-binomial counts with mitochondrial genes.
 
@@ -97,8 +99,8 @@ def make_counts(
     ----------
     n_cells : int
         Number of cells.
-    n_genes : int
-        Number of genes; the first 13 are named ``MT-*``.
+    n_features : int
+        Number of features; the first 13 are named ``MT-*``.
     n_clusters : int
         Number of cell populations with distinct mean profiles.
     seed : int
@@ -107,16 +109,16 @@ def make_counts(
     Returns
     -------
     anndata.AnnData
-        Counts in ``X`` as float32 CSR, gene IDs as ``var`` index, ``symbol`` in ``var``.
+        Counts in ``X`` as float32 CSR, feature IDs as ``var`` index, ``symbol`` in ``var``.
     """
-    blocks = list(count_blocks(n_cells, n_genes, n_clusters, seed))
+    blocks = list(count_blocks(n_cells, n_features, n_clusters, seed))
     matrix = sparse.vstack(blocks, format="csr")
-    gene_frame, cell_frame = gene_and_cell_frames(n_cells, n_genes)
-    return anndata.AnnData(X=matrix, obs=cell_frame, var=gene_frame)
+    feature_frame, cell_frame = feature_and_cell_frames(n_cells, n_features)
+    return anndata.AnnData(X=matrix, obs=cell_frame, var=feature_frame)
 
 
 def write_counts_streamed(
-    n_cells: int, n_genes: int, n_clusters: int, seed: int, output_path: str
+    n_cells: int, n_features: int, n_clusters: int, seed: int, output_path: str
 ) -> int:
     """Write ``make_counts``'s matrix to ``.h5ad`` one block at a time (task 12.1).
 
@@ -129,8 +131,8 @@ def write_counts_streamed(
     ----------
     n_cells : int
         Number of cells.
-    n_genes : int
-        Number of genes.
+    n_features : int
+        Number of features.
     n_clusters : int
         Number of cell populations.
     seed : int
@@ -146,18 +148,18 @@ def write_counts_streamed(
     import h5py
     from anndata.io import write_elem
 
-    gene_frame, cell_frame = gene_and_cell_frames(n_cells, n_genes)
+    feature_frame, cell_frame = feature_and_cell_frames(n_cells, n_features)
     with h5py.File(output_path, "w") as file:
         file.attrs["encoding-type"] = "anndata"
         file.attrs["encoding-version"] = "0.1.0"
         write_elem(file, "obs", cell_frame)
-        write_elem(file, "var", gene_frame)
+        write_elem(file, "var", feature_frame)
         for name in ("obsm", "varm", "obsp", "varp", "layers", "uns"):
             write_elem(file, name, {})
         group = file.create_group("X")
         group.attrs["encoding-type"] = "csr_matrix"
         group.attrs["encoding-version"] = "0.1.0"
-        group.attrs["shape"] = (n_cells, n_genes)
+        group.attrs["shape"] = (n_cells, n_features)
         data = group.create_dataset(
             "data", shape=(0,), maxshape=(None,), dtype=np.float32, chunks=(1 << 20,)
         )
@@ -166,7 +168,7 @@ def write_counts_streamed(
         )
         indptr = [np.zeros(1, dtype=np.int64)]
         nnz = 0
-        for block in count_blocks(n_cells, n_genes, n_clusters, seed):
+        for block in count_blocks(n_cells, n_features, n_clusters, seed):
             size = block.nnz
             data.resize((nnz + size,))
             indices.resize((nnz + size,))
@@ -185,7 +187,7 @@ if __name__ == "__main__":
         nnz = write_counts_streamed(n_cells, 20000, 8, 0, output_path)
         print(output_path, (n_cells, 20000), nnz)
     else:
-        annotated = make_counts(n_cells=n_cells, n_genes=20000, n_clusters=8, seed=0)
+        annotated = make_counts(n_cells=n_cells, n_features=20000, n_clusters=8, seed=0)
         annotated.write_h5ad(output_path)
         matrix: Any = annotated.X
         print(output_path, annotated.shape, matrix.nnz)

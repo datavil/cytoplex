@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 822 612" width="822" height="612" role="img" aria-label="cytoplex: steps build a plan (scan, normalize_total, log1p, pca) that runs when a result is asked for. The store holds layers of cells by genes cut into tiles and read block by block, a genes table, a cells table, cell embeddings, gene embeddings and cell graphs, and remembers the plan that made it." font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 822 612" width="822" height="612" role="img" aria-label="cytoplex: steps build a plan (scan, normalize_total, log1p, pca) that runs when a result is asked for. The store holds layers of cells by features cut into tiles and read block by block, a features table, a cells table, cell embeddings, feature embeddings and cell graphs, and remembers the plan that made it." font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
 <rect width="822" height="612" rx="12" fill="#012854"/>
 <rect x="40" y="34" width="58.8" height="34" rx="17" fill="#003670" stroke="#73affb" stroke-width="1.6" />
 <text x="69.4" y="56" font-size="13.5" fill="#efece6" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">scan</text>
@@ -17,14 +17,14 @@
 <text x="574.8" y="47" font-size="13" fill="#b3d4ff" font-weight="400" text-anchor="start" >Steps build a plan.</text>
 <text x="574.8" y="65" font-size="13" fill="#b3d4ff" font-weight="400" text-anchor="start" >It runs when you ask for a result.</text>
 <path d="M40 96H782" stroke="#003670" stroke-width="1.5"/>
-<text x="504.0" y="138" font-size="15" fill="#efece6" font-weight="600" text-anchor="middle" >genes</text>
+<text x="504.0" y="138" font-size="15" fill="#efece6" font-weight="600" text-anchor="middle" >features</text>
 <rect x="404" y="150" width="200" height="72" rx="4" fill="#003670" stroke="#73affb" stroke-width="1.6" />
 <rect x="405" y="198" width="198" height="23" fill="#0161bd"/>
 <path d="M404 174h200" stroke="#2f88f0" stroke-width="1"/>
 <path d="M404 198h200" stroke="#2f88f0" stroke-width="1"/>
 <text x="504.0" y="166.5" font-size="12.5" fill="#b3d4ff" font-weight="400" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">highly_variable</text>
 <text x="504.0" y="190.5" font-size="12.5" fill="#b3d4ff" font-weight="400" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">symbol</text>
-<text x="504.0" y="214.5" font-size="12.5" fill="#efece6" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">gene_id</text>
+<text x="504.0" y="214.5" font-size="12.5" fill="#efece6" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">feature_id</text>
 <rect x="392" y="244" width="200" height="200" rx="4" fill="#012854" stroke="#2f88f0" stroke-width="1.2" />
 <rect x="398" y="238" width="200" height="200" rx="4" fill="#012854" stroke="#2f88f0" stroke-width="1.2" />
 <rect x="404" y="232" width="200" height="200" rx="4" fill="#003670" stroke="#73affb" stroke-width="1.6" />
@@ -176,7 +176,7 @@
 <rect x="574" y="518.0" width="5" height="5.5" fill="#2f88f0"/>
 <rect x="582" y="503.8" width="5" height="14.2" fill="#b3d4ff"/>
 <rect x="590" y="518.0" width="5" height="8.7" fill="#2f88f0"/>
-<text x="504.0" y="580" font-size="15" fill="#efece6" font-weight="600" text-anchor="middle" >gene embeddings</text>
+<text x="504.0" y="580" font-size="15" fill="#efece6" font-weight="600" text-anchor="middle" >feature embeddings</text>
 <text x="40" y="512" font-size="13" fill="#efece6" font-weight="600" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">provenance.json</text>
 <circle cx="182" cy="508" r="5" fill="#003670" stroke="#73affb" stroke-width="1.6"/>
 <path d="M188 508h8" stroke="#73affb" stroke-width="1.6"/>

@@ -20,7 +20,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use cytoplex_core::{GeneIds, Tiling};
+use cytoplex_core::{FeatureIds, Tiling};
 use cytoplex_exec::{CellValues, ExecuteOptions, Pipeline};
 use cytoplex_plan::{Member, OptimizeOptions, Output, PhysicalOptions, Plan, physical_plan};
 use cytoplex_store::{ConvertOptions, TableAxis, convert, open_atlas_schema, read_ids};
@@ -92,8 +92,9 @@ fn cpu_use_scales_with_threads_on_pbmc3k() {
     convert(&h5ad, &store, &options).unwrap();
     let schema = open_atlas_schema(&store).unwrap();
     let layer = schema.layers[0].name.clone();
-    let gene_ids = GeneIds::new(read_ids(&store, TableAxis::Genes, schema.n_features).unwrap());
-    let plan = Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(&store, TableAxis::Features, schema.n_features).unwrap());
+    let plan = Plan::scan(store.display().to_string(), schema, feature_ids)
         .normalize_total(Some(1e4), Some(&layer), "norm")
         .unwrap()
         .log1p(Some("norm"), "log1p")

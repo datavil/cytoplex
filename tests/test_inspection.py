@@ -20,17 +20,17 @@ from pathlib import Path
 import cytoplex
 import polars as pl
 import pytest
-from cytoplex import _cytoplex, cell_column, gene_column
+from cytoplex import _cytoplex, cell_column, feature_column
 from cytoplex.errors import CytoplexError, PlanError, StaleColumnError
 from cytoplex.qc import total_counts
 
 N_CELLS = 30
-N_GENES = 8
+N_FEATURES = 8
 
 
-def _count(cell: int, gene: int) -> int:
-    """The count of ``gene`` in ``cell``; 0 for most pairs."""
-    return (cell * 7 + gene * 3) % 11 if (cell + 2 * gene) % 3 == 0 else 0
+def _count(cell: int, feature: int) -> int:
+    """The count of ``feature`` in ``cell``; 0 for most pairs."""
+    return (cell * 7 + feature * 3) % 11 if (cell + 2 * feature) % 3 == 0 else 0
 
 
 @pytest.fixture
@@ -39,21 +39,22 @@ def store(tmp_path: Path) -> Path:
     source = tmp_path / "source"
     source.mkdir()
     entries = [
-        f"{gene + 1} {cell + 1} {_count(cell, gene)}"
+        f"{feature + 1} {cell + 1} {_count(cell, feature)}"
         for cell in range(N_CELLS)
-        for gene in range(N_GENES)
-        if _count(cell, gene) > 0
+        for feature in range(N_FEATURES)
+        if _count(cell, feature) > 0
     ]
     (source / "matrix.mtx").write_text(
         "%%MatrixMarket matrix coordinate integer general\n"
-        f"{N_GENES} {N_CELLS} {len(entries)}\n" + "\n".join(entries) + "\n"
+        f"{N_FEATURES} {N_CELLS} {len(entries)}\n" + "\n".join(entries) + "\n"
     )
     (source / "barcodes.tsv").write_text(
         "".join(f"cell_{cell:02d}\n" for cell in range(N_CELLS))
     )
     (source / "features.tsv").write_text(
         "".join(
-            f"ENSG{gene:02d}\tSYM{gene}\tGene Expression\n" for gene in range(N_GENES)
+            f"ENSG{feature:02d}\tSYM{feature}\tGene Expression\n"
+            for feature in range(N_FEATURES)
         )
     )
     raw = tmp_path / "raw.cpx"
@@ -82,7 +83,7 @@ def _plans(atlas: _cytoplex.Atlas) -> list[_cytoplex.Atlas]:
         atlas,
         deep,
         deep.take_cells(deep.peek(9)["cell_id"].to_list()[1:]),
-        deep.filter(gene_column("symbol") != "SYM3"),
+        deep.filter(feature_column("symbol") != "SYM3"),
         atlas.with_default_layer("counts")
         .normalize_total(1e4, into="again")
         .scale(layer="log1p", into="scaled")
@@ -152,9 +153,10 @@ def test_peek_of_a_plan_keeping_no_cell(store: Path) -> None:
 
 
 def test_peek_leaves_out_a_stale_column_as_the_cell_table_does(store: Path) -> None:
-    # `depth` and `deep` record their layer (lineage); a gene filter makes them stale,
-    # so a sink and `cells.to_polars()` drop them and `select` refuses them (CP-E301).
-    atlas = cytoplex.scan(store).filter(gene_column("symbol") != "SYM3")
+    # `depth` and `deep` record their layer (lineage); a feature filter makes them
+    # stale, so a sink and `cells.to_polars()` drop them and `select` refuses them
+    # (CP-E301).
+    atlas = cytoplex.scan(store).filter(feature_column("symbol") != "SYM3")
     fresh = atlas.with_cells(batch=cell_column("cell_id") != "cell_00")
     assert atlas.peek(2).columns == atlas.cells.to_polars().columns == ["cell_id"]
     assert fresh.peek(2).columns == fresh.cells.to_polars().columns
@@ -256,7 +258,7 @@ def test_peek_refuses_an_n_that_is_not_a_count(store: Path, n: object) -> None:
 def test_schema_of_a_scan_is_the_store_schema(store: Path) -> None:
     schema = cytoplex.scan(store).schema()
     assert schema["n_cells"] == N_CELLS
-    assert schema["n_features"] == N_GENES
+    assert schema["n_features"] == N_FEATURES
     assert set(schema["tiling"]) == {"cell_block_size", "feature_block_size"}
     atlas = cytoplex.scan(store)
     assert schema["cells"] == atlas.cells.schema()
@@ -313,13 +315,13 @@ def test_schema_follows_the_plan(store: Path) -> None:
     )
     schema = plan.schema()
     assert schema["n_cells"] is None
-    assert schema["n_features"] == N_GENES
+    assert schema["n_features"] == N_FEATURES
     assert schema["cells"]["columns"][-1] == {"name": "twice", "dtype": "Float64"}
     assert [layer["name"] for layer in schema["layers"]][-1] == "fresh"
     assert "X_fresh" in [embedding["name"] for embedding in schema["embeddings"]]
-    genes = atlas.filter(gene_column("symbol") != "SYM3").schema()
-    assert (genes["n_cells"], genes["n_features"]) == (N_CELLS, None)
-    selected = atlas.select_genes(["ENSG01", "ENSG05"]).schema()
+    features = atlas.filter(feature_column("symbol") != "SYM3").schema()
+    assert (features["n_cells"], features["n_features"]) == (N_CELLS, None)
+    selected = atlas.select_features(["ENSG01", "ENSG05"]).schema()
     assert selected["n_features"] == 2
     # The earlier plan is unchanged (R2), and each call gives a new dict.
     assert atlas.schema()["n_cells"] == N_CELLS

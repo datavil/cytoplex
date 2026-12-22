@@ -1,7 +1,7 @@
 # From AnnData and scanpy to cytoplex
 
 The common AnnData and scanpy calls and their cytoplex counterparts. Reading single
-values, columns and genes (`adata.obs[...]`, `sc.get.obs_df`) has its own page,
+values, columns and features (`adata.obs[...]`, `sc.get.obs_df`) has its own page,
 [Reading features](anndata_migration.md), where every row is run on pbmc3k on both
 sides and compared value for value.
 
@@ -53,7 +53,7 @@ copy is written. With many threads it runs about as fast as the store. Convert i
 - you work with the same data often, above all on one thread: a compressed `.h5ad` then
   takes longer to read than a store, which is usually smaller on disk too;
 - a matrix is dense: the file is then read by one thread at a time;
-- a matrix is stored by gene (`csc_matrix`): `scan` refuses it (`CP-E120`), since one
+- a matrix is stored by feature (`csc_matrix`): `scan` refuses it (`CP-E120`), since one
   block of cells would need the whole matrix.
 
 For a file, the `nnz` of a layer in `schema()` is the number of entries stored: an upper
@@ -70,15 +70,15 @@ wrote with zstd (`CP-E110`): save it with `compression="gzip"` or `"lzf"`.
 
 | AnnData / scanpy | cytoplex | Notes |
 | --- | --- | --- |
-| `sc.pp.calculate_qc_metrics(adata, qc_vars=["mt"])` | `atlas.with_cells(total_counts=qc.total_counts(), n_genes_by_counts=qc.genes_detected(), pct_counts_mt=qc.percent_counts_in(gene_column("symbol").str.starts_with("MT-")))` | Each metric is an expression you name; the gene set is a gene predicate, not a `var` column. |
-| `adata.var["n_cells_by_counts"]` from `calculate_qc_metrics` | `atlas.with_genes(n_cells_by_counts=qc.cells_detected())` | The gene metrics: `qc.cells_detected`, `qc.gene_total_counts`, `qc.gene_mean_counts`, `qc.percent_dropout`. |
-| `pct_counts_in_top_50_genes` from `calculate_qc_metrics(adata, percent_top=[50])` | `atlas.with_cells(pct_counts_in_top_50_genes=qc.percent_counts_in_top_genes(50))` | One expression per `n`; an `n` beyond the genes takes every gene (scanpy raises). |
+| `sc.pp.calculate_qc_metrics(adata, qc_vars=["mt"])` | `atlas.with_cells(total_counts=qc.total_counts(), n_genes_by_counts=qc.features_detected(), pct_counts_mt=qc.percent_counts_in(feature_column("symbol").str.starts_with("MT-")))` | Each metric is an expression you name; the feature set is a feature predicate, not a `var` column. |
+| `adata.var["n_cells_by_counts"]` from `calculate_qc_metrics` | `atlas.with_features(n_cells_by_counts=qc.cells_detected())` | The feature metrics: `qc.cells_detected`, `qc.feature_total_counts`, `qc.feature_mean_counts`, `qc.percent_dropout`. |
+| `pct_counts_in_top_50_genes` from `calculate_qc_metrics(adata, percent_top=[50])` | `atlas.with_cells(pct_counts_in_top_50_genes=qc.percent_counts_in_top_features(50))` | One expression per `n`; an `n` beyond the features takes every feature (scanpy raises). |
 | The book's `is_outlier(adata, "log1p_total_counts", 5)`, per sample | `atlas.filter(~qc.is_outlier(qc.total_counts().log1p(), 5, by="sample"))` | Median and MAD over the cells reaching the step, per `by` group; `constant=1.4826` gives scater's `isOutlier`. |
-| `sc.pp.filter_cells(adata, min_genes=200)` | `atlas.filter(qc.genes_detected() >= 200)` | A cell predicate keeps cells. |
-| `sc.pp.filter_genes(adata, min_cells=3)` | `atlas.filter(qc.cells_detected() >= 3)` | A gene predicate keeps genes. |
-| `adata[adata.obs["pct_counts_mt"] < 5]` | `atlas.filter(cell_column("pct_counts_mt") < 5)` | No `__getitem__` (R4). `cell_col` and `gene_col` are short aliases of `cell_column` and `gene_column`. |
-| `adata[:, ["ENSG01", "ENSG02"]]` | `atlas.select_genes(["ENSG01", "ENSG02"])` | By gene ID; `take_cells` does the same for cell IDs. |
-| `adata.obs = adata.obs.join(frame)` | `atlas.join_cells(frame, on="cell_id")` | A Polars frame with a column of cell IDs; cells not in it get null. `join_genes` does the same for `var`. |
+| `sc.pp.filter_cells(adata, min_genes=200)` | `atlas.filter(qc.features_detected() >= 200)` | A cell predicate keeps cells. |
+| `sc.pp.filter_genes(adata, min_cells=3)` | `atlas.filter(qc.cells_detected() >= 3)` | A feature predicate keeps features. |
+| `adata[adata.obs["pct_counts_mt"] < 5]` | `atlas.filter(cell_column("pct_counts_mt") < 5)` | No `__getitem__` (R4). `cell_col` and `feature_col` are short aliases of `cell_column` and `feature_column`. |
+| `adata[:, ["ENSG01", "ENSG02"]]` | `atlas.select_features(["ENSG01", "ENSG02"])` | By feature ID; `take_cells` does the same for cell IDs. |
+| `adata.obs = adata.obs.join(frame)` | `atlas.join_cells(frame, on="cell_id")` | A Polars frame with a column of cell IDs; cells not in it get null. `join_features` does the same for `var`. |
 | `sc.pp.scrublet(adata, batch_key="sample")` | `atlas.scrublet(batch_key="sample", seed=0)` | Adds the doublet score and call as cell columns. |
 
 ## Preprocessing
@@ -88,22 +88,22 @@ wrote with zstd (`CP-E110`): save it with `compression="gzip"` or `"lzf"`.
 | `adata.layers["counts"] = adata.X.copy()` | `atlas.with_default_layer("counts")` | Layers are never overwritten; the default layer is the one steps read when given no `layer=`. |
 | `sc.pp.normalize_total(adata, target_sum=1e4)` | `atlas.normalize_total(1e4)` | Writes the new layer `normalized` (`into=` names it otherwise). |
 | `sc.pp.log1p(adata)` | `atlas.log1p()` | Reads the layer the step before wrote, writes `log1p`; `layer=` and `into=` pick others. |
-| `sc.pp.highly_variable_genes(adata, n_top_genes=2000, batch_key="sample")` | `atlas.highly_variable_genes(n_top_genes=2000, batch_key="sample")` | Adds `highly_variable` and the flavour's statistics as gene columns. Short alias: `atlas.hvg(...)`. |
-| `adata[:, adata.var["highly_variable"]]` | `atlas.filter(gene_column("highly_variable"))` | |
+| `sc.pp.highly_variable_genes(adata, n_top_genes=2000, batch_key="sample")` | `atlas.highly_variable_genes(n_top_genes=2000, batch_key="sample")` | Adds `highly_variable` and the flavour's statistics as feature columns. Short alias: `atlas.hvg(...)`. |
+| `adata[:, adata.var["highly_variable"]]` | `atlas.filter(feature_column("highly_variable"))` | |
 | `sc.pp.scale(adata, max_value=10)` | `atlas.scale(max_value=10)` | Writes `scaled`. |
 
 ## Embeddings, graphs and clustering
 
 | AnnData / scanpy | cytoplex | Notes |
 | --- | --- | --- |
-| `sc.pp.pca(adata, n_comps=50)` | `atlas.pca(n_components=50, seed=0)` | As scanpy's default `mask_var`, the default `genes="auto"` uses `gene_column("highly_variable")` when the plan has that column, else every gene; `explain()` shows the genes it chose. `genes=None` is scanpy's `mask_var=None`. Without `n_components` both compute 50, or one less than the cells or genes when there are 50 or fewer. |
+| `sc.pp.pca(adata, n_comps=50)` | `atlas.pca(n_components=50, seed=0)` | As scanpy's default `mask_var`, the default `features="auto"` uses `feature_column("highly_variable")` when the plan has that column, else every feature; `explain()` shows the features it chose. `features=None` is scanpy's `mask_var=None`. Without `n_components` both compute 50, or one less than the cells or features when there are 50 or fewer. |
 | `sc.external.pp.harmony_integrate(adata, "sample")` | `atlas.harmony_integrate("sample", seed=0)` | Native (no harmonypy needed): corrects the embedding the latest `pca` wrote, else `X_pca` (scanpy's `basis`), into `X_pca_harmony`; harmonypy's defaults, one batch column. `neighbors("X_pca_harmony")` then builds the graph on it. |
 | `sc.pp.neighbors(adata, n_neighbors=15)` | `atlas.neighbors(n_neighbors=15)` | Searches the embedding the latest `pca` wrote, else `X_pca` (scanpy's `use_rep`; name another as the first argument); writes the `distances` and `connectivities` graphs. |
 | `sc.tl.umap(adata)` | `atlas.umap(seed=0)` | Writes `X_umap`. |
 | `sc.tl.leiden(adata, resolution=1.0)` | `atlas.leiden(resolution=1.0, seed=0)` | Writes the cell column `leiden`. |
 | `sc.tl.louvain(adata)` | `atlas.louvain(seed=0)` | Writes the cell column `louvain`. |
-| `sc.get.aggregate(adata, by="leiden", func="sum")` | `atlas.aggregate("leiden", how="sum")` | Returns a new atlas whose cells are the groups (the summed layer sparse, keeping its name; `n_cells` per group), on which `neighbors`, `leiden` and the sinks run; after `metacells`, `aggregate("metacells")` carries the centroids. Unlike scanpy, gene columns computed from the cells (those of `highly_variable_genes`, and of `with_genes` on a layer) are left out, since they describe the cells: run the step again on the groups for their own. A store written by cytoplex 0.3 or older does not mark them all, so there some are carried over, as in scanpy. Short alias: `atlas.agg(...)`. |
-| `sc.tl.rank_genes_groups(adata, "leiden", method="wilcoxon")` | `atlas.rank_genes_groups("leiden", method="wilcoxon")` | Returns a `pl.LazyFrame` (one row per group and gene) instead of filling `adata.uns`; `sc.get.rank_genes_groups_df` is its `collect()`. |
+| `sc.get.aggregate(adata, by="leiden", func="sum")` | `atlas.aggregate("leiden", how="sum")` | Returns a new atlas whose cells are the groups (the summed layer sparse, keeping its name; `n_cells` per group), on which `neighbors`, `leiden` and the sinks run; after `metacells`, `aggregate("metacells")` carries the centroids. Unlike scanpy, feature columns computed from the cells (those of `highly_variable_genes`, and of `with_features` on a layer) are left out, since they describe the cells: run the step again on the groups for their own. A store written by cytoplex 0.3 or older does not mark them all, so there some are carried over, as in scanpy. Short alias: `atlas.agg(...)`. |
+| `sc.tl.rank_genes_groups(adata, "leiden", method="wilcoxon")` | `atlas.rank_genes_groups("leiden", method="wilcoxon")` | Returns a `pl.LazyFrame` (one row per group and feature) instead of filling `adata.uns`; `sc.get.rank_genes_groups_df` is its `collect()`. |
 | `sc.get.aggregate(adata, by=["sample", "condition", "cell_type"], func="sum")` | `atlas.aggregate(["sample", "condition", "cell_type"], layer="counts")` | Groups by the combinations some cell has, named as scanpy names them (values joined with `_`); two combinations with one joined name raise `CP-E130` instead of merging. Drop small groups with `filter(cell_column("n_cells") >= 10)`. |
 | decoupler `pp.filter_by_expr` + PyDESeq2 `DeseqDataSet(design="~condition").deseq2()`, `DeseqStats(contrast=["condition", "stim", "ctrl"]).summary()` | `atlas.differential_expression("condition", test="stim", reference="ctrl")` | On an atlas of pseudobulk samples (the aggregate above, one cell type kept). edgeR's `filterByExpr` is `filter_by_expression=True` (its `min.prop` is `min_proportion`); returns a `pl.LazyFrame` of `base_mean`, `log2_fold_change`, `log2_fold_change_se`, `statistic`, `p_value`, `adjusted_p_value`, null where PyDESeq2 gives `NaN`; no fold-change shrinkage. |
 
@@ -116,7 +116,7 @@ wrote with zstd (`CP-E110`): save it with `compression="gzip"` or `"lzf"`.
 | `adata.X.toarray()` | `atlas.layer("counts").to_dense(max_bytes=2**30)` | Dense only when asked, within a size you state (R8). |
 | `adata.obsm["X_pca"]` | `atlas.embedding("X_pca").to_numpy()` | |
 | `adata.obsp["connectivities"]` | `atlas.graph("connectivities").to_scipy()` | |
-| `adata.n_obs`, `adata.n_vars` | `atlas.count_cells()`, `atlas.count_genes()` | More in [Reading features](anndata_migration.md). |
+| `adata.n_obs`, `adata.n_vars` | `atlas.count_cells()`, `atlas.count_features()` | More in [Reading features](anndata_migration.md). |
 
 ## Running
 
@@ -135,21 +135,22 @@ two samples and compares it with scanpy.
 
 ```python
 import cytoplex as cp
-from cytoplex import cell_column, gene_column, qc
+from cytoplex import cell_column, feature_column, qc
 
-mito = gene_column("symbol").str.starts_with("MT-")
+mito = feature_column("symbol").str.starts_with("MT-")
 plan = (
     cp.scan("pbmc3k.cpx")
     .with_default_layer("counts")
     .with_cells(
-        n_genes_by_counts=qc.genes_detected(), pct_counts_mt=qc.percent_counts_in(mito)
+        n_genes_by_counts=qc.features_detected(),
+        pct_counts_mt=qc.percent_counts_in(mito),
     )
     .filter(cell_column("n_genes_by_counts") >= 1)
     .filter(qc.cells_detected() >= 1)
     .normalize_total(1e4)
     .log1p()
     .highly_variable_genes(n_top_genes=2)
-    .pca(n_components=1, seed=0, genes=gene_column("highly_variable"))
+    .pca(n_components=1, seed=0, features=feature_column("highly_variable"))
     .neighbors(n_neighbors=2)
     .umap(seed=0)
     .leiden(seed=0)

@@ -38,14 +38,16 @@ chain the steps:
 
 ```python
 import cytoplex as cp
-from cytoplex import cell_col, gene_col, gene_expression, qc
+from cytoplex import cell_col, feature_col, gene_expression, qc
 
 plan = (
     cp.scan("pbmc3k.cpx")
     .with_default_layer("counts")
     .with_cells(
-        n_genes_by_counts=qc.genes_detected(),
-        pct_counts_mt=qc.percent_counts_in(gene_col("symbol").str.starts_with("MT-")),
+        n_genes_by_counts=qc.features_detected(),
+        pct_counts_mt=qc.percent_counts_in(
+            feature_col("symbol").str.starts_with("MT-")
+        ),
     )
     .filter(cell_col("n_genes_by_counts") >= 200)
     .filter(cell_col("n_genes_by_counts") < 2500)
@@ -53,7 +55,7 @@ plan = (
     .normalize_total(1e4)
     .log1p()
     .hvg(n_top_genes=2000)
-    .filter(gene_col("highly_variable"))
+    .filter(feature_col("highly_variable"))
     .pca(n_components=50, seed=0)
     .neighbors(n_neighbors=15)
     .umap(seed=0)
@@ -85,7 +87,7 @@ markers = (
 
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/layout/store-layout.svg" alt="A plan (scan, normalize_total, log1p, pca) runs at collect. The store holds layers of cells by genes, cut into tiles and read block by block, with genes and cells tables, cell and gene embeddings, graphs, and the plan that made it." width="760">
+<img src="https://raw.githubusercontent.com/datavil/cytoplex/main/docs/images/layout/store-layout.svg" alt="A plan (scan, normalize_total, log1p, pca) runs at collect. The store holds layers of cells by features, cut into tiles and read block by block, with features and cells tables, cell and feature embeddings, graphs, and the plan that made it." width="760">
 
 <sub>A plan, and the store it reads: one matrix per layer, in tiles, with its tables, embeddings and graphs.</sub>
 
@@ -130,7 +132,7 @@ place where results differ from scanpy.
 
 ## Benchmarks
 
-The whole workflow on 100,000 cells × 20,000 genes, median of 5 runs:
+The whole workflow on 100,000 cells × 20,000 features, median of 5 runs:
 
 | | cytoplex | scanpy | |
 | :-- | --: | --: | :-- |

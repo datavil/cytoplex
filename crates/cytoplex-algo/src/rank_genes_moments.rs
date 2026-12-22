@@ -1,4 +1,4 @@
-//! Per-group gene means and variances for differential expression, and Welch's
+//! Per-group feature means and variances for differential expression, and Welch's
 //! t-test on them (task 6.10), as scanpy 1.12.5's `rank_genes_groups` computes them.
 //!
 //! Does: fold each cell's stored non-zero values into its group's moments, in cell
@@ -22,10 +22,10 @@ pub(crate) enum MomentKind {
     Sums,
 }
 
-/// The moments of one group's cells, per gene, over the stored non-zero values.
+/// The moments of one group's cells, per feature, over the stored non-zero values.
 #[derive(Debug, Clone)]
 pub(crate) struct GroupMoments {
-    /// Kept, not read from `second`: with no genes both kinds have empty vectors.
+    /// Kept, not read from `second`: with no features both kinds have empty vectors.
     kind: MomentKind,
     n_cells: u64,
     nonzero: Vec<u64>,
@@ -54,35 +54,35 @@ impl GroupMoments {
         self.n_cells
     }
 
-    /// The number of non-zero values of each gene.
+    /// The number of non-zero values of each feature.
     pub(crate) fn nonzero(&self) -> &[u64] {
         &self.nonzero
     }
 
-    /// Fold one cell: its genes and values (zeros skipped, as scanpy's
+    /// Fold one cell: its features and values (zeros skipped, as scanpy's
     /// `eliminate_zeros`).
     pub(crate) fn add_cell(&mut self, entries: impl Iterator<Item = (usize, f64)>) {
         self.n_cells += 1;
         let welford = self.kind == MomentKind::Welford;
-        for (gene, value) in entries {
+        for (feature, value) in entries {
             if value == 0.0 {
                 continue;
             }
-            let n = self.nonzero[gene] + 1;
-            self.nonzero[gene] = n;
+            let n = self.nonzero[feature] + 1;
+            self.nonzero[feature] = n;
             if welford {
-                let mean = self.first[gene];
+                let mean = self.first[feature];
                 let delta = value - mean;
                 let mean = mean + delta / n as f64;
-                self.first[gene] = mean;
-                self.second[gene] += delta * (value - mean);
+                self.first[feature] = mean;
+                self.second[feature] += delta * (value - mean);
             } else {
-                self.first[gene] += value;
+                self.first[feature] += value;
             }
         }
     }
 
-    /// Each gene's mean over the group's cells, zeros included, and (Welford) its
+    /// Each feature's mean over the group's cells, zeros included, and (Welford) its
     /// variance with `ddof=1` (`NaN` for one cell); a group without cells has mean and
     /// variance 0 (scanpy fills a missing group with zeros).
     pub(crate) fn mean_var(&self) -> (Vec<f64>, Option<Vec<f64>>) {
@@ -98,18 +98,18 @@ impl GroupMoments {
         let mut means = vec![0.0; n_features];
         let mut variances = vec![0.0; n_features];
         let denominator = if self.n_cells > 1 { n - 1.0 } else { f64::NAN };
-        for gene in 0..n_features {
-            let stored = self.nonzero[gene];
+        for feature in 0..n_features {
+            let stored = self.nonzero[feature];
             let zeros = self.n_cells - stored;
-            let mut mean = self.first[gene];
-            let mut squared = self.second[gene];
+            let mut mean = self.first[feature];
+            let mut squared = self.second[feature];
             if zeros > 0 && stored > 0 {
                 let mean_stored = mean;
                 mean = mean_stored * stored as f64 / n;
                 squared += mean_stored * mean_stored * stored as f64 * zeros as f64 / n;
             }
-            means[gene] = mean;
-            variances[gene] = squared / n * (n / denominator);
+            means[feature] = mean;
+            variances[feature] = squared / n * (n / denominator);
         }
         (means, Some(variances))
     }
@@ -121,9 +121,9 @@ impl GroupMoments {
 pub(crate) struct GroupStatistics {
     /// Cells per group, the remainder last.
     pub(crate) counts: Vec<u64>,
-    /// Gene means per group, the remainder last.
+    /// Feature means per group, the remainder last.
     pub(crate) means: Vec<Vec<f64>>,
-    /// Gene variances (`ddof=1`) per group, the remainder last (t-test only).
+    /// Feature variances (`ddof=1`) per group, the remainder last (t-test only).
     pub(crate) variances: Option<Vec<Vec<f64>>>,
 }
 
@@ -154,28 +154,28 @@ impl GroupStatistics {
         self.counts.len() - 1
     }
 
-    /// The mean of every cell outside selected group `group`, per gene
+    /// The mean of every cell outside selected group `group`, per feature
     /// (`_derive_rest_stats`): the total of `count * mean` over every group (the
     /// remainder included), minus the group's, over the other cells.
     pub(crate) fn rest_means(&self, group: usize, n_cells: u64) -> Vec<f64> {
         let n_features = self.means[group].len();
         let n_rest = (n_cells - self.counts[group]) as f64;
         (0..n_features)
-            .map(|gene| {
+            .map(|feature| {
                 let total = self
                     .counts
                     .iter()
                     .zip(&self.means)
                     .fold(0.0, |total, (count, means)| {
-                        total + *count as f64 * means[gene]
+                        total + *count as f64 * means[feature]
                     });
-                (total - self.counts[group] as f64 * self.means[group][gene]) / n_rest
+                (total - self.counts[group] as f64 * self.means[group][feature]) / n_rest
             })
             .collect()
     }
 
-    /// The variance (`ddof=1`) of every cell outside each selected group, per gene, by
-    /// Chan's leave-one-out combine of the other groups (`_vars_rest`): `[group][gene]`.
+    /// The variance (`ddof=1`) of every cell outside each selected group, per feature, by
+    /// Chan's leave-one-out combine of the other groups (`_vars_rest`): `[group][feature]`.
     pub(crate) fn rest_variances(&self) -> Vec<Vec<f64>> {
         let Some(variances) = &self.variances else {
             unreachable!("rest variances are the t-test's, which has variances")
@@ -202,9 +202,14 @@ impl GroupStatistics {
         let mut rest = vec![vec![0.0; n_features]; selected];
         let mut forward = vec![(0.0, 0.0, 0.0); n_groups];
         let mut backward = vec![(0.0, 0.0, 0.0); n_groups];
-        for gene in 0..n_features {
-            let stats =
-                |group: usize| (counts[group], self.means[group][gene], squared[group][gene]);
+        for feature in 0..n_features {
+            let stats = |group: usize| {
+                (
+                    counts[group],
+                    self.means[group][feature],
+                    squared[group][feature],
+                )
+            };
             let mut running = (0.0, 0.0, 0.0);
             for (group, combined) in forward.iter_mut().enumerate() {
                 running = chan_combine(running, stats(group));
@@ -222,7 +227,7 @@ impl GroupStatistics {
                 } else {
                     after
                 };
-                rest[gene] = m2 / (n - 1.0);
+                rest[feature] = m2 / (n - 1.0);
             }
         }
         rest
@@ -248,7 +253,7 @@ fn chan_combine(a: (f64, f64, f64), b: (f64, f64, f64)) -> (f64, f64, f64) {
     )
 }
 
-/// Welch's t statistic and two-sided p-value of one gene, as
+/// Welch's t statistic and two-sided p-value of one feature, as
 /// `ttest_ind_from_stats(mean1, sqrt(var1), n1, mean2, sqrt(var2), n2,
 /// equal_var=False)`, with scanpy's `NaN` statistic 0 and `NaN` p-value 1.
 pub(crate) fn welch(
@@ -297,10 +302,10 @@ mod tests {
         assert_eq!(sums.nonzero(), &[2, 0]);
     }
 
-    /// Task 10.1: with no genes the t-test's moments still have (empty) variances; the
+    /// Task 10.1: with no features the t-test's moments still have (empty) variances; the
     /// kind was read from the empty squared deviations, and `t_test` panicked.
     #[test]
-    fn welford_without_genes_has_variances() {
+    fn welford_without_features_has_variances() {
         let mut moments = GroupMoments::new(MomentKind::Welford, 0);
         moments.add_cell(std::iter::empty());
         assert_eq!(moments.mean_var(), (Vec::new(), Some(Vec::new())));

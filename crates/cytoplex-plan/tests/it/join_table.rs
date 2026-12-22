@@ -1,5 +1,5 @@
-//! `join_cells` and `join_genes` (issue #21): the node, its checks, its plan JSON and cell
-//! filters moving below it.
+//! `join_cells` and `join_features` (issue #21): the node, its checks, its plan JSON and
+//! cell filters moving below it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -87,7 +87,7 @@ fn awkward() -> Vec<JoinedColumn> {
 
 #[test]
 fn adds_the_columns_and_reads_back_from_json() {
-    for (axis, known) in [(Axis::Cells, "c3"), (Axis::Genes, "G1")] {
+    for (axis, known) in [(Axis::Cells, "c3"), (Axis::Features, "G1")] {
         let plan = scan()
             .join_table(JoinTable::new(axis, ids(&[known, "other"]), awkward()))
             .unwrap();
@@ -130,8 +130,8 @@ fn bad_frames_are_refused_when_the_plan_is_built() {
     assert!(join(cells, &[], vec![empty]).contains("no row"));
     for (axis, name) in [
         (cells, "cell_id"),
-        (Axis::Genes, "feature_id"),
-        (Axis::Genes, "symbol"),
+        (Axis::Features, "feature_id"),
+        (Axis::Features, "symbol"),
     ] {
         let reserved = JoinedColumn {
             name: name.to_owned(),
@@ -145,7 +145,7 @@ fn bad_frames_are_refused_when_the_plan_is_built() {
         JoinedValues::Integer(vec![Some(128), None]),
     );
     assert!(join(cells, &["c1", "c2"], vec![wide]).contains("128"));
-    let unmatched = join(Axis::Genes, &["g1", "g2"], vec![score()]);
+    let unmatched = join(Axis::Features, &["g1", "g2"], vec![score()]);
     assert!(
         unmatched.contains("'g1'") && unmatched.contains("'G0'"),
         "{unmatched}"

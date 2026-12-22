@@ -1,10 +1,10 @@
-"""Task 3.9: gene identity. Genes are indexed by ID; ``by="symbol"`` must match exactly
-one gene or raise ``CP-E204`` listing the candidate IDs.
+"""Task 3.9: feature identity. Features are indexed by ID; ``by="symbol"`` must match exactly
+one feature or raise ``CP-E204`` listing the candidate IDs.
 
 Done when: a fixture with duplicate symbols triggers ``CP-E204``. The fixture is
 ``tests/gene_identity/duplicate_symbols``, a 10x matrix directory whose
-``features.tsv`` gives ``TBCE`` to two gene IDs (as the 10x GRCh38 reference does).
-Symbols come from the gene table's ``symbol`` column (format.md §5.2): the 10x and mtx
+``features.tsv`` gives ``TBCE`` to two feature IDs (as the 10x GRCh38 reference does).
+Symbols come from the feature table's ``symbol`` column (format.md §5.2): the 10x and mtx
 importers fill it, an ``.h5ad`` brings it when ``var`` has a ``symbol`` column. Every
 case is also covered without a store by ``crates/cytoplex-core/tests/it/gene_symbols.rs``.
 """
@@ -44,11 +44,11 @@ def test_duplicate_symbol_raises_ky_e204_with_the_candidates(
         atlas.resolve(cytoplex.gene_expression("TBCE", by="symbol"))
     assert isinstance(raised.value, ValueError)
     assert _first_line(raised, "CP-E204") == (
-        "CP-E204: symbol 'TBCE' matches more than one gene: "
+        "CP-E204: symbol 'TBCE' matches more than one feature: "
         "'ENSG00000284770', 'ENSG00000285053'"
     )
     assert raised.value.fields["symbol"] == "TBCE"
-    assert raised.value.fields["gene_ids"] == ("ENSG00000284770", "ENSG00000285053")
+    assert raised.value.fields["feature_ids"] == ("ENSG00000284770", "ENSG00000285053")
     assert "by='id'" in str(raised.value)
     # Inside a larger expression too, when the plan is built.
     with pytest.raises(cytoplex.CytoplexError) as raised:
@@ -56,13 +56,13 @@ def test_duplicate_symbol_raises_ky_e204_with_the_candidates(
     assert raised.value.code == "CP-E204"
 
 
-def test_unique_symbol_resolves_to_the_gene_id(atlas: _cytoplex.Atlas) -> None:
+def test_unique_symbol_resolves_to_the_feature_id(atlas: _cytoplex.Atlas) -> None:
     expression = cytoplex.gene_expression("CD3E", by="symbol") > 1
     assert repr(expression) == "gene_expression('CD3E', by='symbol') > 1"
     resolved = atlas.resolve(expression)
     assert repr(resolved) == "gene_expression('ENSG00000198851', layer='counts') > 1"
     assert repr(atlas.resolve(resolved)) == repr(resolved)
-    # Each TBCE gene is still reachable by ID.
+    # Each TBCE feature is still reachable by ID.
     by_id = atlas.resolve(cytoplex.gene_expression("ENSG00000285053"))
     assert repr(by_id) == "gene_expression('ENSG00000285053', layer='counts')"
     assert cytoplex.gene_expression("CD3E", by="symbol").dtype is dtypes.Numeric
@@ -71,7 +71,7 @@ def test_unique_symbol_resolves_to_the_gene_id(atlas: _cytoplex.Atlas) -> None:
 def test_symbols_are_not_ids_and_ids_are_not_symbols(atlas: _cytoplex.Atlas) -> None:
     with pytest.raises(cytoplex.CytoplexError) as raised:
         atlas.resolve(cytoplex.gene_expression("CD3E"))
-    assert _first_line(raised, "CP-E210").startswith("CP-E210: unknown gene 'CD3E'")
+    assert _first_line(raised, "CP-E210").startswith("CP-E210: unknown feature 'CD3E'")
     # Close symbols are suggested (task 8.2), case-insensitively; TBCE only once.
     suggested = {"ENSG00000198851": "", "cd3e": "CD3E", "TBCE-1": "TBCE"}
     for symbol, suggestion in suggested.items():
@@ -81,7 +81,7 @@ def test_symbols_are_not_ids_and_ids_are_not_symbols(atlas: _cytoplex.Atlas) -> 
         assert _first_line(raised, "CP-E210") == (
             f"CP-E210: unknown gene symbol '{symbol}' in "
             f"gene_expression('{symbol}', by='symbol'): "
-            f"no gene of the store has this symbol{did_you_mean}"
+            f"no feature of the store has this symbol{did_you_mean}"
         )
 
 
@@ -121,14 +121,14 @@ def test_h5ad_symbol_column_is_used(tmp_path: Path) -> None:
     with pytest.raises(cytoplex.CytoplexError) as raised:
         atlas.resolve(cytoplex.gene_expression("CD3E", by="symbol"))
     assert raised.value.code == "CP-E204"
-    assert raised.value.fields["gene_ids"] == ("ENSG01", "ENSG02")
+    assert raised.value.fields["feature_ids"] == ("ENSG01", "ENSG02")
 
 
 def test_store_without_symbols_says_why(tmp_path: Path) -> None:
     atlas = _h5ad_store(tmp_path / "plain.cpx", None)
     with pytest.raises(cytoplex.CytoplexError) as raised:
         atlas.resolve(cytoplex.gene_expression("CD3E", by="symbol"))
-    assert "the gene table has no 'symbol' column" in _first_line(raised, "CP-E210")
+    assert "the feature table has no 'symbol' column" in _first_line(raised, "CP-E210")
     numbers = _h5ad_store(tmp_path / "numbers.cpx", {"symbol": np.array([1, 2])})
     with pytest.raises(cytoplex.CytoplexError) as raised:
         numbers.resolve(cytoplex.gene_expression("CD3E", by="symbol"))

@@ -106,7 +106,7 @@ resolved feature names (`log1p:CD3E`, R6). They MUST:
 Names MUST be unique within their group, compared case-insensitively (macOS and
 Windows file systems are case-insensitive). A layer, an embedding and a graph MAY share a
 name; the feature resolver (3.5) tells them apart by kind
-([feature_names.md](feature_names.md)). Column names follow §5.6.
+([col_names.md](col_names.md)). Column names follow §5.6.
 
 ### 2.2 Several modalities
 
@@ -429,7 +429,7 @@ Polars `Enum`.**
   decides comparisons in expressions: ordering (`<`, `<=`, `>`, `>=`) an unordered
   Enum is `CP-E205`, an ordered one compares in category order, and with a label or a column outside its
   categories is `CP-E205` when the plan runs; `==` and `!=` compare labels
-  ([feature_names.md](feature_names.md) §5, task 3.5).
+  ([col_names.md](col_names.md) §5, task 3.5).
 - An Enum with zero categories (an all-null column) is valid. The empty string is a
   valid category.
 - A writer given a plain `String` column stores it as an `Enum` whose categories are
@@ -452,7 +452,7 @@ Polars `Enum`.**
 ### 5.6 Column names
 
 Column names are unique within a table, non-empty, valid UTF-8, and MUST NOT contain
-`:` (the feature resolver uses `<prefix>:<name>`, [feature_names.md](feature_names.md)).
+`:` (the feature resolver uses `<prefix>:<name>`, [col_names.md](col_names.md)).
 
 ### 5.7 Parquet settings
 
@@ -548,9 +548,9 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
   `run.timings` in `provenance.json` (§9). Node IDs are the stable, deterministic IDs of
   the plan JSON (4.3), so lineage does not break 8.7. Its use (3.8): a cell column with
   `lineage` was computed over every feature of the store, so a plan that changes the feature
-  axis (`filter_genes`) refuses to read it as stored (`CP-E301`) and reads it
+  axis (`filter_features`) refuses to read it as stored (`CP-E301`) and reads it
   recomputed on request (`cell_column(name).recompute()`, which needs `lineage`:
-  `CP-E302`). A cytoplex sink writes `lineage` for a column a `with_cells`/`with_genes`
+  `CP-E302`). A cytoplex sink writes `lineage` for a column a `with_cells`/`with_features`
   computed from exactly one layer it also writes unchanged, naming that `with_columns`
   node; a column carried over from the scanned store keeps that store's `lineage`. To
   recompute, the executor (5.11) reads the plan back from `provenance.json` (§9) and
@@ -564,13 +564,13 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
   `.recompute()` do not look at it. A cytoplex sink writes it, on a feature column without
   `lineage`, for:
   - the columns of `highly_variable_genes()`;
-  - a `with_genes()` column whose expression reads a layer, a feature embedding (only `pca()`
+  - a `with_features()` column whose expression reads a layer, a feature embedding (only `pca()`
     computes one), or a feature column with `from_cells` or `lineage`;
   - a column carried over from a store that marks it, or whose `lineage` this store cannot
     keep (the layer it names is not written). `concat` marks a column that has `from_cells`
     or `lineage` in any source.
 
-  An import and `join_genes` never write it, and an `.h5ad` has no place for it. Stores of
+  An import and `join_features` never write it, and an `.h5ad` has no place for it. Stores of
   0.1 and 0.2 have no marks: there a column without `lineage` counts as not computed from
   the cells.
 - JSON integers (`nnz`, counts) can exceed `2^53`; readers MUST parse them as `u64`,
@@ -617,7 +617,7 @@ How the store was made (task 8.5; 4.3 defines the plan JSON). v0 keys:
 | `seeds` | yes | plan node ID to seed, for every seeded node of `plan` (a step with an integer `seed` argument), keyed `n<ID>` in ID order (`{}` if none). The seeds are also in `plan`; this is the summary |
 | `device` | yes | the device the run computed on, as `explain()` names it: `"cpu"`, or the GPU (`"cuda"`, `"metal"`, `"vulkan"`, `"dx12"`) a step was placed on (9.1); the device asked for is the plan's `on` step |
 | `devices` | yes | where the plan ran (9.9), as `explain(format="json")` gives it: `requested` (the device asked for with `on`, `"cpu"` without one) and `found` (the devices found, `"cpu, metal"`), as its `optimized.device`, and `nodes`: plan node ID (keyed `n<ID>`, in ID order) to `{"device", "device_note"}`, as the optimized node it ran in gives them (every node a fused pass came from gets the pass's), for each node of the run, the sink included; a node with no work at run time (an `on` step) has no optimized node and is not listed. `found` depends on the machine and the build, not on the thread count. `null` when `plan` is (an import, a `concat`). After an `aggregate` or a `collect`, `device` and `nodes` cover the last run only: the last of those steps in `plan` and the steps after it. The steps before it ran on their own, and where they ran is not recorded |
-| `run` | yes | `started_at` and `finished_at` (RFC 3339, UTC, whole seconds) and `timings`: plan node ID (keyed `n<ID>`, in ID order) to seconds, for each node that runs its own passes or in-memory step (a cross-cell node such as a median `normalize_total`, `highly_variable_genes`, `scale`, `pca` or `scrublet`; a gene step; `neighbors`, `leiden`/`louvain`, `umap`) and for the sink node, whose time is the output's stream with the per-cell steps fused into it and the writes. After an `aggregate` or a `collect`, only the steps after the last one are timed. `{}` for an import |
+| `run` | yes | `started_at` and `finished_at` (RFC 3339, UTC, whole seconds) and `timings`: plan node ID (keyed `n<ID>`, in ID order) to seconds, for each node that runs its own passes or in-memory step (a cross-cell node such as a median `normalize_total`, `highly_variable_genes`, `scale`, `pca` or `scrublet`; a feature step; `neighbors`, `leiden`/`louvain`, `umap`) and for the sink node, whose time is the output's stream with the per-cell steps fused into it and the writes. After an `aggregate` or a `collect`, only the steps after the last one are timed. `{}` for an import |
 
 In a store with modalities (§2.2) each modality records its own `provenance.json`. The root's
 records how the joint level was made: `plan` and `source` are both `null` when it was only put
@@ -631,10 +631,10 @@ and starts a new plan on it. A sink after it records the steps before the `colle
 `collect` step and the steps after it, numbered as one plan from the first scan:
 
 ```json
-{"id": 2, "input": 1, "step": {"method": "collect", "schema": {}, "gene_ids": [], "symbols": null}}
+{"id": 2, "input": 1, "step": {"method": "collect", "schema": {}, "feature_ids": [], "symbols": null}}
 ```
 
-- `schema`, `gene_ids` and `symbols` are those of the temporary store, as a `scan` step
+- `schema`, `feature_ids` and `symbols` are those of the temporary store, as a `scan` step
   holds them; the store's path is not recorded, as the store is deleted with the atlas.
 - The step cannot be left out of a replay: sums over cells (`pca`, for one) are added up
   per cell block, and a filtered atlas has other blocks once it is collected.
@@ -649,7 +649,7 @@ cytoplex without it (0.1.0) reads the store's data as before, but refuses the re
 `.recompute()` `CP-E303`. Stores that such a version wrote after a `collect()` recorded only
 the steps after it, over a scan of the deleted temporary store.
 
-**The `join_cells` and `join_genes` steps** (issue 21) hold the joined frame by value, so a
+**The `join_cells` and `join_features` steps** (issue 21) hold the joined frame by value, so a
 replay needs no other file:
 
 ```json
@@ -789,7 +789,7 @@ thread and at one thread per core, in both sinks (full check and CI).
 | --- | --- | --- | --- |
 | 0.1 | First version (task 2.1) | cytoplex before task 10.4 | every cytoplex 0.1.x |
 | 0.2 | A layer's `indices` are `uint16` when `G <= 65536` (§4.2), a new allowed dtype, so a minor bump. Everything else as 0.1. | cytoplex from task 10.4 (Dec 1, 2026) to 0.3.x | cytoplex from task 10.4 |
-| 0.3 | The optional `from_cells` on feature columns (§8), stores with several modalities (§2.2), the optional `source.member` (§9), and the rule that extra attributes of embeddings and graphs are ignored (§6, which readers already followed). The second axis is named `features` instead of `genes` (§11.2). Everything else as 0.2. | cytoplex after 0.3.x | cytoplex after 0.3.x |
+| 0.3 | The optional `from_cells` on feature columns (§8), stores with several modalities (§2.2), the optional `source.member` (§9), and the rule that extra attributes of embeddings and graphs are ignored (§6, which readers already followed). The second axis is named `features` instead of `features` (§11.2). Everything else as 0.2. | cytoplex after 0.3.x | cytoplex after 0.3.x |
 
 cytoplex reads 0.1, 0.2 and 0.3 and writes 0.3, for every new store. An older store is read
 as it is and never rewritten. `tests/fixtures/stores/format_0_1` holds a store written by the
@@ -799,25 +799,25 @@ from that store with a pipeline; tests check that it reads as the same pipeline 
 
 ### 11.2 The names of the second axis
 
-Formats 0.1 and 0.2 call the second axis `genes`. From 0.3 it is `features`, because a store
-can hold proteins or open chromatin as well as genes (issue 74, decided by the user, Dec 22,
+Formats 0.1 and 0.2 call the second axis `features`. From 0.3 it is `features`, because a store
+can hold proteins or open chromatin as well as features (issue 74, decided by the user, Dec 22,
 2026):
 
 | Where | 0.1 and 0.2 | From 0.3 |
 | --- | --- | --- |
-| the table (§5) | `genes.parquet` | `features.parquet` |
-| its ID column (§5.2) | `gene_id` | `feature_id` |
-| `schema.json` (§8) | `n_genes`, `genes`, `gene_block_size` | `n_features`, `features`, `feature_block_size` |
-| `axis` of an embedding (§6, §8) | `"genes"` | `"features"` |
-| `dimension_names` (§4.2, §6; not read) | `"gene_block"`, `"gene"` | `"feature_block"`, `"feature"` |
+| the table (§5) | `features.parquet` | `features.parquet` |
+| its ID column (§5.2) | `feature_id` | `feature_id` |
+| `schema.json` (§8) | `n_features`, `features`, `feature_block_size` | `n_features`, `features`, `feature_block_size` |
+| `axis` of an embedding (§6, §8) | `"features"` | `"features"` |
+| `dimension_names` (§4.2, §6; not read) | `"feature_block"`, `"feature"` | `"feature_block"`, `"feature"` |
 
 - **This renames required members, which a minor bump may not do.** It is an exception to §11:
   no release had written 0.3 when it was made, and while MAJOR is 0 there is no compatibility
   promise. A store that a development version wrote as 0.3 with the old names is not valid and
   has to be written again.
 - A reader of a 0.1 or 0.2 store gives everything under today's names. Such a store may have a
-  gene column of its own named `feature_id`, which was not reserved then: readers give that
-  column as `gene_id`, which is free now.
+  feature column of its own named `feature_id`, which was not reserved then: readers give that
+  column as `feature_id`, which is free now.
 - The plan in `provenance.json` (§9) is plan JSON version 1 in stores written before 0.3, and
   version 2 from 0.3 on. cytoplex reads version 2 only, so of an older store `provenance()`
   raises `CP-E304` and `.recompute()` `CP-E303`. Everything else about the store reads as

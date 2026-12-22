@@ -18,7 +18,9 @@ use cytoplex_store::{
 use hdf5_metno::types::VarLenUnicode;
 use hdf5_metno::{Dataset, File, Group};
 
-use crate::export_h5ad::{N_CELLS, N_GENES, TILING, cell_table, gene_table, options, row_entries};
+use crate::export_h5ad::{
+    N_CELLS, N_FEATURES, TILING, cell_table, feature_table, options, row_entries,
+};
 
 fn specs() -> Vec<LayerSpec> {
     ["counts", "scaled"]
@@ -33,26 +35,26 @@ fn specs() -> Vec<LayerSpec> {
 }
 
 /// Rows `start..start + batch` as one block per layer, with an explicit zero in every
-/// third row (gene 6 when the row has no entry there) and in `scaled` where the count
+/// third row (feature 6 when the row has no entry there) and in `scaled` where the count
 /// is 24 (`24 / 8 - 3 == 0`).
 fn blocks(start: u64, batch: u64) -> Vec<CellBlock> {
     let mut indptr = vec![0_u64];
     let (mut indices, mut counts, mut scaled) = (Vec::new(), Vec::new(), Vec::new());
     for row in start..start + batch {
         let mut entries = row_entries(row);
-        if row % 3 == 0 && entries.last().is_none_or(|&(gene, _)| gene < 6) {
+        if row % 3 == 0 && entries.last().is_none_or(|&(feature, _)| feature < 6) {
             entries.push((6, 0));
         }
-        for (gene, value) in entries {
-            indices.push(gene);
+        for (feature, value) in entries {
+            indices.push(feature);
             counts.push(value);
             scaled.push(value as f32 / 8.0 - 3.0);
         }
         indptr.push(indices.len() as u64);
     }
     vec![
-        CellBlock::from_u32(indptr.clone(), indices.clone(), counts, N_GENES).unwrap(),
-        CellBlock::from_f32(indptr, indices, scaled, N_GENES).unwrap(),
+        CellBlock::from_u32(indptr.clone(), indices.clone(), counts, N_FEATURES).unwrap(),
+        CellBlock::from_f32(indptr, indices, scaled, N_FEATURES).unwrap(),
     ]
 }
 
@@ -67,9 +69,13 @@ fn embeddings() -> Vec<Embedding> {
         },
         Embedding {
             name: "loadings".to_owned(),
-            axis: Axis::Genes,
+            axis: Axis::Features,
             width: 3,
-            values: FloatValues::F64((0..N_GENES * 3).map(|value| value as f64 - 0.5).collect()),
+            values: FloatValues::F64(
+                (0..N_FEATURES * 3)
+                    .map(|value| value as f64 - 0.5)
+                    .collect(),
+            ),
             pca: None,
         },
     ]
@@ -90,7 +96,8 @@ const BATCHES: [u64; 5] = [5, 1, 9, 0, 8];
 /// The pre-12.8 path: a store, exported.
 fn exported(directory: &Path) -> std::path::PathBuf {
     let store = directory.join("store.cpx");
-    let mut writer = StoreWriter::create(&store, &gene_table(), &specs(), TILING, false).unwrap();
+    let mut writer =
+        StoreWriter::create(&store, &feature_table(), &specs(), TILING, false).unwrap();
     writer.mark_ordered(TableAxis::Cells, "stage");
     let mut start = 0;
     for batch in BATCHES {
@@ -111,7 +118,7 @@ fn exported(directory: &Path) -> std::path::PathBuf {
 fn streamed(target: &Path, batches: &[u64], chunk: u64) {
     let mut writer = H5adWriter::create_chunked(
         target,
-        &gene_table(),
+        &feature_table(),
         &specs(),
         Some("counts"),
         N_CELLS,
@@ -276,7 +283,14 @@ fn bad_inputs_are_coded_and_leave_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let target = directory.path().join("out.h5ad");
     let create = |x_layer: Option<&str>, max_cells: u64| {
-        H5adWriter::create(&target, &gene_table(), &specs(), x_layer, max_cells, false)
+        H5adWriter::create(
+            &target,
+            &feature_table(),
+            &specs(),
+            x_layer,
+            max_cells,
+            false,
+        )
     };
     let code =
         |result: Result<H5adWriter, cytoplex_error::CytoplexError>| result.err().unwrap().code();

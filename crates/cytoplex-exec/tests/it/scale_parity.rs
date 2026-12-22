@@ -3,14 +3,14 @@
 //! Done when: matches scanpy; `estimate()` reports the dense size (that half is
 //! `crates/cytoplex-plan/tests/it/estimate.rs`). The synthetic and pbmc3k fixtures (written as
 //! `.h5ad` by `tests/fixtures`, converted here; skipped without anndata, exit code 77)
-//! run the stored scanpy reference `scale` (`tests/fixtures/make_reference.py`): genes
+//! run the stored scanpy reference `scale` (`tests/fixtures/make_reference.py`): features
 //! seen in at least `min_cells_per_gene` cells, `normalize_total(1e4) -> log1p`, the
-//! `seurat` HVGs (`select_genes` with the reference's genes), then
+//! `seurat` HVGs (`select_features` with the reference's features), then
 //! `scale(zero_center=True, max_value=10)`; synthetic also `max_value=None` and
 //! `zero_center=False`. scanpy runs live in the helper below (the reference keeps the
 //! matrix on synthetic only; the helper checks the live one equals it), twice:
 //! - on cytoplex's input (scanpy's steps with a correctly rounded `log1p`, as cytoplex's, task
-//!   6.2): the gene means and standard deviations to 1e-12 relative and every scaled
+//!   6.2): the feature means and standard deviations to 1e-12 relative and every scaled
 //!   value within 1 `float32` ulp (measured: identical bits everywhere);
 //! - as the reference (numpy's `float32` `log1p`, 1 ulp off on some values,
 //!   deviations.md): statistics to 1e-7 relative, values to 1e-5 absolute (measured
@@ -28,14 +28,14 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
-use cytoplex_core::{GeneIds, Tiling};
+use cytoplex_core::{FeatureIds, Tiling};
 use cytoplex_exec::{CellValues, ExecuteOptions, NodeStatistics, Pipeline, ScaleStatistics};
 use cytoplex_plan::{Member, OptimizeOptions, Output, PhysicalOptions, Plan, physical_plan};
 use cytoplex_store::{ConvertOptions, TableAxis, convert, open_atlas_schema, read_ids};
 
 use crate::tolerances::tolerance;
 
-/// Writes `load_fixture(name)` as `.h5ad`; the filtered gene IDs, the HVG gene IDs
+/// Writes `load_fixture(name)` as `.h5ad`; the filtered feature IDs, the HVG feature IDs
 /// and the reference's `mean`/`std` (`<f8`); scanpy's scaled matrix for each variant
 /// `(zero_center, max_value)` as dense `<f8` (`scaled.<zero_center>.<max_value>`);
 /// prints `min_cells_per_gene target_sum max_value`. Exits 77 without anndata.
@@ -140,8 +140,9 @@ fn read_lines(path: &Path) -> Vec<String> {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
 /// The scaled layer as dense rows (`n_cells x n_features`, row-major, cell order) and
@@ -182,8 +183,8 @@ fn run(
         assert_eq!(layer.n_features() as usize, n_features);
         for range in layer.indptr().windows(2) {
             let range = range[0] as usize..range[1] as usize;
-            for (&gene, &value) in layer.indices()[range.clone()].iter().zip(&values[range]) {
-                dense[row * n_features + gene as usize] = value;
+            for (&feature, &value) in layer.indices()[range.clone()].iter().zip(&values[range]) {
+                dense[row * n_features + feature as usize] = value;
             }
             row += 1;
         }
@@ -249,7 +250,7 @@ fn scale_matches_scanpy_on_fixtures() {
         let mut base = scan(&store);
         if min_cells > 0 {
             base = base
-                .select_genes(read_lines(&reference.join("filtered")))
+                .select_features(read_lines(&reference.join("filtered")))
                 .unwrap();
         }
         let log1p = base
@@ -257,7 +258,7 @@ fn scale_matches_scanpy_on_fixtures() {
             .unwrap()
             .log1p(Some("normalized"), "log1p")
             .unwrap()
-            .select_genes(read_lines(&reference.join("hvg")))
+            .select_features(read_lines(&reference.join("hvg")))
             .unwrap();
         let mut variants = vec![(true, Some(max_value))];
         if name == "synthetic" {

@@ -1,21 +1,21 @@
-//! The node that keeps the cells, or the genes, where a boolean predicate is true.
+//! The node that keeps the cells, or the features, where a boolean predicate is true.
 //!
-//! Does: hold a [`CellExpr`] or a [`GeneExpr`] predicate, resolved against the input
+//! Does: hold a [`CellExpr`] or a [`FeatureExpr`] predicate, resolved against the input
 //! when the node is built (R6) and checked to be boolean (`CP-E205`). Changes the
 //! predicate's axis: its output schema keeps every member and column, the axis length
 //! becomes an upper bound, and every `nnz` over that axis a bound. Downstream, stored
-//! derived columns of the other table are stale (`CP-E301`). Per-cell, except a gene
-//! predicate that reads more than gene metadata (`cell_profile` needs one cell's
-//! values before it keeps any gene; a gene embedding is counted the same way, to be
+//! derived columns of the other table are stale (`CP-E301`). Per-cell, except a feature
+//! predicate that reads more than feature metadata (`cell_profile` needs one cell's
+//! values before it keeps any feature; a feature embedding is counted the same way, to be
 //! safe), which is cross-cell.
 //! Does not: evaluate the predicate (the executor, 5.x) or know which rows it keeps,
-//! so it adds nothing to `Plan::removed_genes` (task 3.7); a gene removed this way
+//! so it adds nothing to `Plan::removed_features` (task 3.7); a feature removed this way
 //! raises `CP-E203` from the executor.
 
 use std::fmt;
 use std::sync::Arc;
 
-use cytoplex_core::{Axis, CellExpr, Expr, ExprAxis, ExprDtype, GeneExpr, holds_outlier};
+use cytoplex_core::{Axis, CellExpr, Expr, ExprAxis, ExprDtype, FeatureExpr, holds_outlier};
 use cytoplex_error::CytoplexError;
 
 use crate::node::{CellScope, LogicalNode, Transform};
@@ -27,11 +27,11 @@ use crate::plan_schema::PlanSchema;
 pub enum Predicate {
     /// Keep the cells where it is true.
     Cells(CellExpr),
-    /// Keep the genes where it is true.
-    Genes(GeneExpr),
+    /// Keep the features where it is true.
+    Features(FeatureExpr),
 }
 
-/// Keeps the cells or the genes where a boolean predicate is true (rows where it is
+/// Keeps the cells or the features where a boolean predicate is true (rows where it is
 /// false or null are dropped).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Filter {
@@ -48,7 +48,7 @@ impl Filter {
     pub fn axis(&self) -> Axis {
         match self.predicate {
             Predicate::Cells(_) => Axis::Cells,
-            Predicate::Genes(_) => Axis::Genes,
+            Predicate::Features(_) => Axis::Features,
         }
     }
 }
@@ -57,14 +57,14 @@ impl LogicalNode for Filter {
     fn name(&self) -> &'static str {
         match self.axis() {
             Axis::Cells => "FILTER_CELLS",
-            Axis::Genes => "FILTER_GENES",
+            Axis::Features => "FILTER_FEATURES",
         }
     }
 
     fn method(&self) -> &'static str {
         match self.axis() {
             Axis::Cells => "filter_cells",
-            Axis::Genes => "filter_genes",
+            Axis::Features => "filter_features",
         }
     }
 
@@ -74,17 +74,17 @@ impl LogicalNode for Filter {
 
     fn cell_scope(&self) -> CellScope {
         match &self.predicate {
-            Predicate::Genes(predicate) if !predicate.is_metadata_only() => CellScope::CrossCell,
+            Predicate::Features(predicate) if !predicate.is_metadata_only() => CellScope::CrossCell,
             // An outlier flag needs the medians over every cell first (task 6.22).
             Predicate::Cells(predicate) if holds_outlier(predicate.node()) => CellScope::CrossCell,
-            Predicate::Cells(_) | Predicate::Genes(_) => CellScope::PerCell,
+            Predicate::Cells(_) | Predicate::Features(_) => CellScope::PerCell,
         }
     }
 
     fn describe(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.predicate {
             Predicate::Cells(predicate) => write!(formatter, "{predicate}"),
-            Predicate::Genes(predicate) => write!(formatter, "{predicate}"),
+            Predicate::Features(predicate) => write!(formatter, "{predicate}"),
         }
     }
 }
@@ -101,7 +101,7 @@ impl Plan {
     /// This plan keeping only the cells where `predicate` is true (a new plan; `self`
     /// is unchanged). The predicate is resolved against this plan now (R6) and must be
     /// boolean. Which cells it keeps is known only when the plan runs; every stored
-    /// derived gene column read downstream is stale from here on (`CP-E301`).
+    /// derived feature column read downstream is stale from here on (`CP-E301`).
     ///
     /// # Errors
     /// Any error of [`Plan::resolve`] for `predicate`; `CP-E205` if the resolved
@@ -115,21 +115,21 @@ impl Plan {
         self.filter(Predicate::Cells(predicate))
     }
 
-    /// This plan keeping only the genes where `predicate` is true (a new plan; `self`
+    /// This plan keeping only the features where `predicate` is true (a new plan; `self`
     /// is unchanged). The predicate is resolved against this plan now (R6) and must be
-    /// boolean. Which genes it keeps is known only when the plan runs, but every
+    /// boolean. Which features it keeps is known only when the plan runs, but every
     /// stored derived cell column read downstream is stale from here on (`CP-E301`).
     ///
     /// # Errors
     /// Any error of [`Plan::resolve`] for `predicate`; `CP-E205` if the resolved
     /// predicate is not boolean; `CP-E216` if this plan ends in a sink.
-    pub fn filter_genes(
+    pub fn filter_features(
         self: &Arc<Self>,
-        predicate: &GeneExpr,
+        predicate: &FeatureExpr,
     ) -> Result<Arc<Self>, CytoplexError> {
-        self.check_open("filter_genes")?;
-        let predicate = self.boolean_predicate(predicate, "filter_genes", "gene")?;
-        self.filter(Predicate::Genes(predicate))
+        self.check_open("filter_features")?;
+        let predicate = self.boolean_predicate(predicate, "filter_features", "feature")?;
+        self.filter(Predicate::Features(predicate))
     }
 
     fn filter(self: &Arc<Self>, predicate: Predicate) -> Result<Arc<Self>, CytoplexError> {

@@ -4,7 +4,7 @@ Done when: a Python test cancels a run and the process stays usable.
 
 From Python the plans the executor runs are scans (and ``with_default_layer``), run by
 the private ``Atlas._execute`` (task 5.7's hook until 7.2/7.3's terminals). A store of
-400 000 cells x 2 000 genes (20 million entries, written by anndata, converted once per
+400 000 cells x 2 000 features (20 million entries, written by anndata, converted once per
 module) takes about 0.3 s on one thread on an M-series Mac, many times the 20 ms the
 calling thread waits between two looks at signals and progress, so a cancel lands
 while the run computes. Ctrl-C is simulated in the main thread both ways it can come:
@@ -29,7 +29,7 @@ from typing import Any
 import cytoplex
 import numpy as np
 import pytest
-from cytoplex import _cytoplex, gene_column
+from cytoplex import _cytoplex, feature_column
 
 # pandas, scipy and anndata ship without complete type information; strict pyright
 # sees their members as unknown.
@@ -40,16 +40,16 @@ pandas = pytest.importorskip("pandas")
 scipy_sparse = pytest.importorskip("scipy.sparse")
 
 N_CELLS = 400_000
-N_GENES = 2_000
+N_FEATURES = 2_000
 PER_CELL = 50
 
 
 @pytest.fixture(scope="module")
 def store(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """400 000 cells with 50 entries each, one gene per 40-gene stripe."""
+    """400 000 cells with 50 entries each, one feature per 40-feature stripe."""
     work = tmp_path_factory.mktemp("run_control")
     generator = np.random.default_rng(57)
-    stripe = N_GENES // PER_CELL
+    stripe = N_FEATURES // PER_CELL
     indices = (
         generator.integers(0, stripe, size=(N_CELLS, PER_CELL))
         + np.arange(PER_CELL) * stripe
@@ -60,12 +60,12 @@ def store(tmp_path_factory: pytest.TempPathFactory) -> Path:
             indices.ravel().astype(np.int32),
             np.arange(0, (N_CELLS + 1) * PER_CELL, PER_CELL, dtype=np.int64),
         ),
-        shape=(N_CELLS, N_GENES),
+        shape=(N_CELLS, N_FEATURES),
     )
     adata: Any = anndata.AnnData(
         X=matrix,
         obs=pandas.DataFrame(index=[f"c{cell}" for cell in range(N_CELLS)]),
-        var=pandas.DataFrame(index=[f"g{gene}" for gene in range(N_GENES)]),
+        var=pandas.DataFrame(index=[f"g{feature}" for feature in range(N_FEATURES)]),
     )
     source = work / "big.h5ad"
     adata.write_h5ad(source)
@@ -205,8 +205,8 @@ def test_arguments_and_unsupported_plans_are_coded(store: Path, tmp_path: Path) 
         atlas._execute(progress=3)  # pyright: ignore[reportArgumentType]
     assert raised.value.code == "CP-E215"
     assert "not callable" in str(raised.value)
-    # A gene filter runs since task 5.8 (every cell streams, over one gene).
-    filtered = atlas.filter(gene_column("feature_id") == "g1")
+    # A feature filter runs since task 5.8 (every cell streams, over one feature).
+    filtered = atlas.filter(feature_column("feature_id") == "g1")
     assert filtered._execute(threads=1) == N_CELLS
     # A sink writes its target since task 5.9 (built from plan JSON: Python has no sink
     # method yet), never over an existing one.

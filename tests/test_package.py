@@ -66,11 +66,11 @@ EXPECTED_ALL = [
     "concat",
     "convert",
     "feature",
+    "feature_col",  # alias of feature_column (7.11)
+    "feature_column",
+    "feature_embedding",
     "from_anndata",  # issue 24
     "from_json",
-    "gene_col",  # alias of gene_column (7.11)
-    "gene_column",
-    "gene_embedding",
     "gene_expression",
     "plan_json_schema",
     "scan",
@@ -79,12 +79,12 @@ EXPECTED_ALL = [
 
 EXPECTED_QC_ALL = [
     "cells_detected",
-    "gene_mean_counts",
-    "gene_total_counts",
-    "genes_detected",
+    "feature_mean_counts",
+    "feature_total_counts",
+    "features_detected",
     "is_outlier",
     "percent_counts_in",
-    "percent_counts_in_top_genes",
+    "percent_counts_in_top_features",
     "percent_dropout",
     "total_counts",
     "total_counts_in",

@@ -10,12 +10,12 @@ use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
 use crate::zarr_arrays::store_io;
 
-/// The `format_version` this cytoplex writes (format.md §3). 0.3 adds `from_cells` on gene
-/// columns (§8, issue #16).
+/// The `format_version` this cytoplex writes (format.md §3). 0.3 adds `from_cells` on
+/// feature columns (§8, issue #16).
 pub const FORMAT_VERSION: &str = "0.3";
 
 /// The `format_version` of task 10.4, which stores a layer's `indices` as `uint16` when the
-/// gene blocks are at most 65,536 wide (§4.2), as every later one does.
+/// feature blocks are at most 65,536 wide (§4.2), as every later one does.
 pub const FORMAT_VERSION_0_2: &str = "0.2";
 
 /// The first `format_version`: every layer's `indices` are `uint32` (format.md §4.2).
@@ -26,12 +26,12 @@ pub const FORMAT_VERSION_0_1: &str = "0.1";
 pub const SUPPORTED_FORMAT_VERSIONS: &[&str] =
     &[FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, FORMAT_VERSION];
 
-/// Widest gene block whose local indices a layer from 0.2 on stores as `uint16` (format.md
-/// §4.2): local indices run from 0 to `G - 1`.
+/// Widest feature block whose local indices a layer from 0.2 on stores as `uint16`
+/// (format.md §4.2): local indices run from 0 to `G - 1`.
 pub const MAX_U16_FEATURE_BLOCK_SIZE: u64 = 1 << 16;
 
 /// The dtype of a layer's `indices` in a store of `format_version` `version` whose
-/// gene blocks are `feature_block_size` wide (format.md §4.2): `uint16` from 0.2 on when
+/// feature blocks are `feature_block_size` wide (format.md §4.2): `uint16` from 0.2 on when
 /// every local index fits, else `uint32`.
 pub(crate) fn index_dtype(version: &str, feature_block_size: u64) -> zarrs::array::DataType {
     if version != FORMAT_VERSION_0_1 && feature_block_size <= MAX_U16_FEATURE_BLOCK_SIZE {

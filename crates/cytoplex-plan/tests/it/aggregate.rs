@@ -2,7 +2,7 @@
 //!
 //! Its aggregated schema (cell table, one layer, centroids, bounds), the cell bound from
 //! `metacells`, the build-time errors, the steps built on it (resolved against the new
-//! schema, genes removed below still removed), `explain` and the plan JSON across the
+//! schema, features removed below still removed), `explain` and the plan JSON across the
 //! aggregate, `rebase` onto a written store, `peek` refused and the staged estimate.
 //! Task 6.20: several `by` columns (`aggregate_by`): their schema, explain line, JSON
 //! and errors.
@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use cytoplex_core::{
-    Axis, BinaryOp, CellExpr, ColumnDtype, GeneExpr, GeneIds, LayerDtype, Literal,
+    Axis, BinaryOp, CellExpr, ColumnDtype, FeatureExpr, FeatureIds, LayerDtype, Literal,
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
@@ -47,8 +47,12 @@ const SCHEMA: &str = r#"{
 }"#;
 
 fn scan() -> Arc<Plan> {
-    let gene_ids = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
-    Plan::scan("cells.cpx", serde_json::from_str(SCHEMA).unwrap(), gene_ids)
+    let feature_ids = FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    Plan::scan(
+        "cells.cpx",
+        serde_json::from_str(SCHEMA).unwrap(),
+        feature_ids,
+    )
 }
 
 fn metacells(plan: &Arc<Plan>, n_metacells: u64) -> Arc<Plan> {
@@ -98,7 +102,7 @@ fn the_aggregated_schema_has_the_groups_as_cells() {
     assert_eq!(plan.default_layer(), Some("counts"));
     assert_eq!(plan.changes_axis(), Some(Axis::Cells));
     assert_eq!(plan.name(), "AGGREGATE");
-    assert_eq!(plan.genes(), scan().genes());
+    assert_eq!(plan.features(), scan().features());
     let mean = scan()
         .aggregate("plate", Some("counts"), AggregateHow::Mean)
         .unwrap();
@@ -120,7 +124,7 @@ fn metacells_bound_the_groups_and_keep_their_centroids() {
         .unwrap();
     let schema = plan.schema();
     assert_eq!(schema.n_cells, 2);
-    assert_eq!(schema.layers[0].nnz, 6, "at most groups x genes");
+    assert_eq!(schema.layers[0].nnz, 6, "at most groups x features");
     assert_eq!(schema.embeddings.len(), 1);
     assert_eq!(schema.embeddings[0].name, "metacells_centroids");
     assert_eq!(schema.embeddings[0].width, 2);
@@ -153,7 +157,7 @@ fn the_explain_line_shows_the_bound() {
     assert_eq!(
         lines[0],
         "AGGREGATE by=\"metacells\" \"counts\" how=sum keeps \"metacells_centroids\" \
-         (<= 2 cells x 3 genes)"
+         (<= 2 cells x 3 features)"
     );
     assert!(lines[1].starts_with("METACELLS"));
     assert!(lines[2].starts_with("SCAN"));
@@ -192,7 +196,7 @@ fn build_errors_are_coded() {
 #[test]
 fn steps_after_it_resolve_against_the_groups() {
     let plan = scan()
-        .select_genes(vec!["G1".to_owned(), "G3".to_owned()])
+        .select_features(vec!["G1".to_owned(), "G3".to_owned()])
         .unwrap()
         .aggregate("sample", Some("counts"), AggregateHow::Sum)
         .unwrap();
@@ -202,7 +206,7 @@ fn steps_after_it_resolve_against_the_groups() {
         "CP-E210"
     );
     plan.filter_cells(&gt("n_cells")).unwrap();
-    // A gene removed below stays removed (R9).
+    // A feature removed below stays removed (R9).
     let error = plan
         .resolve(&cytoplex_core::CellExpr::expression(
             Some("counts".to_owned()),
@@ -349,7 +353,7 @@ fn written_store() -> Arc<Plan> {
     Plan::scan(
         "aggregated.cpx",
         written,
-        GeneIds::new(["G1", "G2", "G3"].map(str::to_owned)),
+        FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned)),
     )
 }
 
@@ -469,21 +473,21 @@ fn a_limit_holds_the_aggregation() {
 }
 
 #[test]
-fn stored_derived_gene_columns_are_dropped() {
+fn stored_derived_feature_columns_are_dropped() {
     let mut schema: cytoplex_core::AtlasSchema = serde_json::from_str(SCHEMA).unwrap();
     let mut derived = cytoplex_core::ColumnSchema::new("n_detected", ColumnDtype::Int64);
     derived.lineage = Some(cytoplex_core::Lineage {
         layer: "counts".to_owned(),
         node: "n1".to_owned(),
     });
-    schema.genes.columns.push(derived);
-    let gene_ids = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
-    let plan = Plan::scan("cells.cpx", schema, gene_ids)
+    schema.features.columns.push(derived);
+    let feature_ids = FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    let plan = Plan::scan("cells.cpx", schema, feature_ids)
         .aggregate("sample", Some("counts"), AggregateHow::Sum)
         .unwrap();
     let names: Vec<&str> = plan
         .schema()
-        .genes
+        .features
         .columns
         .iter()
         .map(|column| column.name.as_str())
@@ -491,12 +495,12 @@ fn stored_derived_gene_columns_are_dropped() {
     assert_eq!(names, ["feature_id", "symbol"]);
     // The aggregation does not read it from its input either.
     let reads = plan.root().aggregated().unwrap().reads();
-    assert!(!reads.contains(&Member::GeneColumn("n_detected".to_owned())));
+    assert!(!reads.contains(&Member::FeatureColumn("n_detected".to_owned())));
 }
 
-/// The gene column names of `plan`'s schema.
-fn gene_columns(plan: &Plan) -> Vec<String> {
-    let columns = &plan.schema().genes.columns;
+/// The feature column names of `plan`'s schema.
+fn feature_columns(plan: &Plan) -> Vec<String> {
+    let columns = &plan.schema().features.columns;
     columns.iter().map(|column| column.name.clone()).collect()
 }
 
@@ -505,22 +509,22 @@ fn highly_variable_genes_columns_are_dropped() {
     // Issue #16: the columns of `highly_variable_genes` describe the cells the groups
     // replace, in a lazy plan and in a live collected atlas.
     let schema: cytoplex_core::AtlasSchema = serde_json::from_str(SCHEMA).unwrap();
-    let gene_ids = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
-    let hvg = Plan::scan("cells.cpx", schema, gene_ids.clone())
+    let feature_ids = FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    let hvg = Plan::scan("cells.cpx", schema, feature_ids.clone())
         .highly_variable_genes(Some("log1p"), HvgFlavor::Seurat, Some(2), None)
         .unwrap();
-    assert!(gene_columns(&hvg).contains(&"highly_variable".to_owned()));
-    let store = Plan::scan("collected.cpx", hvg.schema().clone(), gene_ids);
+    assert!(feature_columns(&hvg).contains(&"highly_variable".to_owned()));
+    let store = Plan::scan("collected.cpx", hvg.schema().clone(), feature_ids);
     let collected = hvg.collected(&store).unwrap();
     for input in [&hvg, &collected] {
         let plan = input
             .aggregate("sample", Some("counts"), AggregateHow::Sum)
             .unwrap();
-        assert_eq!(gene_columns(&plan), ["feature_id", "symbol"]);
-        // So `pca(genes="auto")` on the groups uses every gene (issue #73).
-        assert_eq!(plan.pca_auto_genes(), None);
+        assert_eq!(feature_columns(&plan), ["feature_id", "symbol"]);
+        // So `pca(features="auto")` on the groups uses every feature (issue #73).
+        assert_eq!(plan.pca_auto_features(), None);
         let reads = plan.root().aggregated().unwrap().reads();
-        assert!(!reads.contains(&Member::GeneColumn("highly_variable".to_owned())));
+        assert!(!reads.contains(&Member::FeatureColumn("highly_variable".to_owned())));
     }
     // The recorded plan of a store before format 0.3: its `collect` step has no marks.
     let sunk = collected.recorded().unwrap();
@@ -530,23 +534,26 @@ fn highly_variable_genes_columns_are_dropped() {
     let plan = old
         .aggregate("sample", Some("counts"), AggregateHow::Sum)
         .unwrap();
-    assert_eq!(gene_columns(&plan), ["feature_id", "symbol"]);
+    assert_eq!(feature_columns(&plan), ["feature_id", "symbol"]);
     // A column a later step wrote again is that step's and stays; the others go.
     let rewritten = hvg
-        .with_genes([("means".to_owned(), GeneExpr::column("symbol"))])
+        .with_features([("means".to_owned(), FeatureExpr::column("symbol"))])
         .unwrap()
         .aggregate("sample", Some("counts"), AggregateHow::Sum)
         .unwrap();
-    assert_eq!(gene_columns(&rewritten), ["feature_id", "symbol", "means"]);
+    assert_eq!(
+        feature_columns(&rewritten),
+        ["feature_id", "symbol", "means"]
+    );
     // Run again on the groups, they describe the groups and are kept by a second step.
     let again = Plan::scan(
         "cells.cpx",
         serde_json::from_str(SCHEMA).unwrap(),
-        GeneIds::new(["G1", "G2", "G3"].map(str::to_owned)),
+        FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned)),
     )
     .aggregate("sample", Some("counts"), AggregateHow::Sum)
     .unwrap()
     .highly_variable_genes(Some("counts"), HvgFlavor::SeuratV3, Some(2), None)
     .unwrap();
-    assert!(gene_columns(&again).contains(&"highly_variable".to_owned()));
+    assert!(feature_columns(&again).contains(&"highly_variable".to_owned()));
 }

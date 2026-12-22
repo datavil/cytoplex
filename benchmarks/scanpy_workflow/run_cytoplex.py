@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 import cytoplex as cp
-from cytoplex import cell_column, gene_column, qc
+from cytoplex import cell_column, feature_column, qc
 
 
 def _search(value: str) -> Literal["exact", "approximate"]:
@@ -55,12 +55,12 @@ def run(
     cp.convert(input_path, store_path, layer="counts")
     timings["convert"] = time.perf_counter() - start
 
-    mito = gene_column("symbol").str.starts_with("MT-")
+    mito = feature_column("symbol").str.starts_with("MT-")
     plan = (
         cp.scan(store_path)
         .with_default_layer("counts")
         .with_cells(
-            n_genes_by_counts=qc.genes_detected(),
+            n_genes_by_counts=qc.features_detected(),
             pct_counts_mt=qc.percent_counts_in(mito),
         )
         .filter(cell_column("n_genes_by_counts") >= 200)
@@ -69,7 +69,7 @@ def run(
         .normalize_total(1e4, into="normalized")
         .log1p(layer="normalized", into="log1p")
         .highly_variable_genes(layer="log1p", n_top_genes=2000)
-        .filter(gene_column("highly_variable"))
+        .filter(feature_column("highly_variable"))
         .pca(layer="log1p", into="X_pca", n_components=50, seed=0)
         .neighbors("X_pca", n_neighbors=15, search=search, seed=0)
         .leiden(seed=0, into="leiden")

@@ -1,15 +1,15 @@
 //! Task 3.7, the missing-value rules of R9 at the level of expressions and the resolver:
 //! missing metadata is null, tested with `is_null` / `is_not_null` and propagated by
 //! Polars' rules when an expression is lowered (a `NaN` that cytoplex writes is a value, not
-//! null, format.md §5.5; the `.h5ad` importer makes anndata's `NaN` null); a gene
+//! null, format.md §5.5; the `.h5ad` importer makes anndata's `NaN` null); a feature
 //! removed upstream is refused with `CP-E203` when the plan is built.
 //! The densify-to-0 rule is tested in cytoplex-store (`tests/it/missing_values.rs`), where
 //! `CellBlock` lives.
 #![allow(clippy::unwrap_used)]
 
 use cytoplex_core::{
-    AtlasSchema, BinaryOp, CellExpr, ExprDtype, GeneExpr, GeneIds, Literal, MAX_EXPR_DEPTH,
-    NullTest, RemovedGenes, Resolver, StrFunction,
+    AtlasSchema, BinaryOp, CellExpr, ExprDtype, FeatureExpr, FeatureIds, Literal, MAX_EXPR_DEPTH,
+    NullTest, RemovedFeatures, Resolver, StrFunction,
 };
 use cytoplex_error::CytoplexError;
 use polars::prelude::{
@@ -41,21 +41,21 @@ fn schema() -> AtlasSchema {
     serde_json::from_str(SCHEMA).unwrap()
 }
 
-fn genes() -> GeneIds {
-    GeneIds::new(["CD3E", "CD4", "MS4A1"].into_iter().map(str::to_owned))
+fn features() -> FeatureIds {
+    FeatureIds::new(["CD3E", "CD4", "MS4A1"].into_iter().map(str::to_owned))
 }
 
-/// `CD3E` and `CD4` removed by `select_genes`, `MS4A1` kept.
-fn removed() -> RemovedGenes {
-    let mut removed = RemovedGenes::new();
-    removed.insert(["CD3E".to_owned(), "CD4".to_owned()], "select_genes");
+/// `CD3E` and `CD4` removed by `select_features`, `MS4A1` kept.
+fn removed() -> RemovedFeatures {
+    let mut removed = RemovedFeatures::new();
+    removed.insert(["CD3E".to_owned(), "CD4".to_owned()], "select_features");
     removed
 }
 
 fn resolve(expr: &CellExpr, layer: Option<&str>) -> Result<CellExpr, CytoplexError> {
-    let (schema, genes, removed) = (schema(), genes(), removed());
-    Resolver::new(&schema, &genes, layer, "pbmc.cpx")
-        .with_removed_genes(&removed)
+    let (schema, features, removed) = (schema(), features(), removed());
+    Resolver::new(&schema, &features, layer, "pbmc.cpx")
+        .with_removed_features(&removed)
         .resolve(expr)
 }
 
@@ -163,10 +163,13 @@ fn null_tests_are_boolean_on_every_kind_and_written_as_python() {
         .str(StrFunction::StartsWith("a".to_owned()))
         .unwrap_err();
     assert_eq!(error.code(), "CP-E205");
-    let gene = GeneExpr::column("highly_variable")
+    let feature = FeatureExpr::column("highly_variable")
         .null_test(NullTest::IsNull)
         .unwrap();
-    assert_eq!(gene.to_string(), "gene_column('highly_variable').is_null()");
+    assert_eq!(
+        feature.to_string(),
+        "feature_column('highly_variable').is_null()"
+    );
 }
 
 #[test]
@@ -281,15 +284,18 @@ fn null_tests_resolve_with_their_input() {
     assert_eq!(error.code(), "CP-E210");
 }
 
-fn removed_gene(error: &CytoplexError) -> (&str, &str) {
+fn removed_feature(error: &CytoplexError) -> (&str, &str) {
     match error {
-        CytoplexError::RemovedGene { gene, removed_by } => (gene, removed_by),
+        CytoplexError::RemovedFeature {
+            feature,
+            removed_by,
+        } => (feature, removed_by),
         other => panic!("expected CP-E203, got {other}"),
     }
 }
 
 #[test]
-fn reading_a_removed_gene_raises_ky_e203() {
+fn reading_a_removed_feature_raises_ky_e203() {
     let reads = [
         CellExpr::expression(Some("log1p".to_owned()), "CD3E"),
         CellExpr::expression(None, "CD3E"),
@@ -308,67 +314,71 @@ fn reading_a_removed_gene_raises_ky_e203() {
     for read in reads {
         let error = resolve(&read, Some("log1p")).unwrap_err();
         assert_eq!(error.code(), "CP-E203", "{read}");
-        assert_eq!(removed_gene(&error), ("CD3E", "select_genes"), "{read}");
+        assert_eq!(
+            removed_feature(&error),
+            ("CD3E", "select_features"),
+            "{read}"
+        );
         let message = error.to_string();
         assert!(
-            message.contains("gene 'CD3E' was removed by 'select_genes'"),
+            message.contains("feature 'CD3E' was removed by 'select_features'"),
             "{message}"
         );
     }
-    // A kept gene reads as before.
+    // A kept feature reads as before.
     let kept = resolve(&CellExpr::feature("MS4A1").unwrap(), Some("log1p")).unwrap();
     assert_eq!(kept.to_string(), "gene_expression('MS4A1', layer='log1p')");
-    // An unknown gene is still unknown, not removed.
+    // An unknown feature is still unknown, not removed.
     let error = resolve(&CellExpr::expression(None, "NOPE"), Some("log1p")).unwrap_err();
     assert_eq!(error.code(), "CP-E210");
-    // A cell profile reads the remaining genes; removing some is not an error.
-    let profile = GeneExpr::profile(None, "AAAC-1");
-    let (schema, genes, removed) = (schema(), genes(), removed());
-    let resolver =
-        Resolver::new(&schema, &genes, Some("log1p"), "pbmc.cpx").with_removed_genes(&removed);
+    // A cell profile reads the remaining features; removing some is not an error.
+    let profile = FeatureExpr::profile(None, "AAAC-1");
+    let (schema, features, removed) = (schema(), features(), removed());
+    let resolver = Resolver::new(&schema, &features, Some("log1p"), "pbmc.cpx")
+        .with_removed_features(&removed);
     assert!(resolver.resolve(&profile).is_ok());
 }
 
 #[test]
-fn a_removed_gene_keeps_its_name_so_resolution_does_not_change() {
-    // `CD4` is a column and a removed gene: still ambiguous (CP-E201), as before the
-    // removal, so removing a gene never makes a short name mean something else.
+fn a_removed_feature_keeps_its_name_so_resolution_does_not_change() {
+    // `CD4` is a column and a removed feature: still ambiguous (CP-E201), as before the
+    // removal, so removing a feature never makes a short name mean something else.
     let error = resolve(&CellExpr::feature("CD4").unwrap(), Some("log1p")).unwrap_err();
     assert_eq!(error.code(), "CP-E201", "{error}");
     let column = resolve(&CellExpr::feature("meta:CD4").unwrap(), Some("log1p")).unwrap();
     assert_eq!(column.to_string(), "cell_column('CD4')");
-    // Without a default layer, a short removed gene asks for a layer first (CP-E211),
+    // Without a default layer, a short removed feature asks for a layer first (CP-E211),
     // as for any short gene name.
     let error = resolve(&CellExpr::feature("CD3E").unwrap(), None).unwrap_err();
     assert_eq!(error.code(), "CP-E211", "{error}");
 }
 
 #[test]
-fn removed_genes_keep_the_upstream_node() {
-    let mut removed = RemovedGenes::new();
+fn removed_features_keep_the_upstream_node() {
+    let mut removed = RemovedFeatures::new();
     assert!(removed.is_empty());
-    removed.insert(["CD3E".to_owned()], "select_genes");
-    removed.insert(["CD3E".to_owned(), "CD4".to_owned()], "filter_genes");
+    removed.insert(["CD3E".to_owned()], "select_features");
+    removed.insert(["CD3E".to_owned(), "CD4".to_owned()], "filter_features");
     assert_eq!(removed.len(), 2);
-    assert_eq!(removed.removed_by("CD3E"), Some("select_genes"));
-    assert_eq!(removed.removed_by("CD4"), Some("filter_genes"));
+    assert_eq!(removed.removed_by("CD3E"), Some("select_features"));
+    assert_eq!(removed.removed_by("CD4"), Some("filter_features"));
     assert_eq!(removed.removed_by("MS4A1"), None);
-    assert_eq!(format!("{removed:?}"), "RemovedGenes(2 genes)");
+    assert_eq!(format!("{removed:?}"), "RemovedFeatures(2 features)");
 }
 
 #[test]
-fn a_resolver_without_removed_genes_reads_every_gene() {
-    let (schema, genes) = (schema(), genes());
-    let resolver = Resolver::new(&schema, &genes, Some("log1p"), "pbmc.cpx");
+fn a_resolver_without_removed_features_reads_every_feature() {
+    let (schema, features) = (schema(), features());
+    let resolver = Resolver::new(&schema, &features, Some("log1p"), "pbmc.cpx");
     assert!(
         resolver
             .resolve(&CellExpr::expression(None, "CD3E"))
             .is_ok()
     );
-    let empty = RemovedGenes::new();
+    let empty = RemovedFeatures::new();
     assert!(
         resolver
-            .with_removed_genes(&empty)
+            .with_removed_features(&empty)
             .resolve(&CellExpr::expression(None, "CD3E"))
             .is_ok()
     );

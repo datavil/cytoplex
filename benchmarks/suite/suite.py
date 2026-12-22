@@ -55,7 +55,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SUITE = Path(__file__).resolve().parent
 WORKFLOW = ROOT / "benchmarks" / "scanpy_workflow"
 
-# Name -> synthetic cell count (make_data.py, 20,000 genes), or None for pbmc3k.
+# Name -> synthetic cell count (make_data.py, 20,000 features), or None for pbmc3k.
 SIZES: dict[str, int | None] = {
     "smoke": 500,
     "pbmc3k": None,
@@ -146,7 +146,7 @@ def prepare(size: str, data_dir: Path) -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        ``h5ad``, ``store`` (paths), ``shape`` (``n_cells``, ``n_genes``, ``nnz``)
+        ``h5ad``, ``store`` (paths), ``shape`` (``n_cells``, ``n_features``, ``nnz``)
         and ``convert_seconds`` (``None`` when the store was cached).
     """
     folder = data_dir / size
@@ -194,13 +194,13 @@ def _write_pbmc3k(path: Path) -> None:
 
 
 def _shape(h5ad: Path) -> dict[str, int]:
-    """Cells, genes and nonzeros of an ``.h5ad`` (read backed, the matrix not loaded)."""
+    """Cells, features and nonzeros of an ``.h5ad`` (read backed, the matrix not loaded)."""
     command = [
         sys.executable,
         "-c",
         (
             "import json, sys, anndata; a = anndata.read_h5ad(sys.argv[1], backed='r'); "
-            "print(json.dumps({'n_cells': a.n_obs, 'n_genes': a.n_vars, "
+            "print(json.dumps({'n_cells': a.n_obs, 'n_features': a.n_vars, "
             "'nnz': int(a.file['X']['data'].shape[0])}))"
         ),
         str(h5ad),

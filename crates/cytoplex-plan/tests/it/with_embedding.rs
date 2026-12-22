@@ -118,7 +118,7 @@ fn refuses_bad_values_and_names_when_built() {
         assert_eq!(code(&error), "CP-E215", "{error}");
         assert!(error.to_string().contains(part), "{error}");
     }
-    // The store's gene embedding `PCs` cannot become a cell embedding.
+    // The store's feature embedding `PCs` cannot become a cell embedding.
     let error = scan()
         .with_embedding(embedding(
             "PCs",
@@ -126,7 +126,7 @@ fn refuses_bad_values_and_names_when_built() {
             GivenValues::Float32(vec![0.0; N_CELLS]),
         ))
         .unwrap_err();
-    assert!(error.to_string().contains("gene embedding"), "{error}");
+    assert!(error.to_string().contains("feature embedding"), "{error}");
     let sunk = scan()
         .sink(cytoplex_plan::Sink::Zarr {
             path: "out.cpx".to_owned(),

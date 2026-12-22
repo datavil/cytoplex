@@ -1,4 +1,4 @@
-"""Issue 32: ``symbol=`` names the gene column an import takes the gene symbols from."""
+"""Issue 32: ``symbol=`` names the feature column an import takes the gene symbols from."""
 
 # pandas and anndata ship without complete type information.
 # pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
@@ -17,17 +17,17 @@ from cytoplex.errors import CytoplexError
 from polars.testing import assert_frame_equal
 from scipy.sparse import csr_matrix
 
-GENES = ["ENSG00000198851", "ENSG00000156738", "ENSG00000197971"]
+FEATURES = ["ENSG00000198851", "ENSG00000156738", "ENSG00000197971"]
 NAMES = ["CD3E", "MS4A1", "MBP"]
 
 
 def _adata(**columns: object) -> anndata.AnnData:
-    """Two cells with the counts 0 to 5 of ``GENES``, named as CELLxGENE does."""
+    """Two cells with the counts 0 to 5 of ``FEATURES``, named as CELLxGENE does."""
     return anndata.AnnData(
         csr_matrix(np.arange(6, dtype=np.float32).reshape(2, 3)),
         obs=pd.DataFrame(index=["a", "b"]),
         var=pd.DataFrame(
-            {"feature_name": NAMES, "length": [3, 1, 2], **columns}, index=GENES
+            {"feature_name": NAMES, "length": [3, 1, 2], **columns}, index=FEATURES
         ),
     )
 
@@ -53,22 +53,22 @@ OPENED: dict[str, Callable[[Path, Path], _cytoplex.Atlas]] = {
 
 
 @pytest.mark.parametrize("how", OPENED)
-def test_genes_are_found_by_the_named_column(tmp_path: Path, how: str) -> None:
+def test_features_are_found_by_the_named_column(tmp_path: Path, how: str) -> None:
     source = tmp_path / "a.h5ad"
     _adata().write_h5ad(source)
     atlas = OPENED[how](source, tmp_path / "a.cpx")
-    pulled = atlas.pull_genes(["MBP", "CD3E"], layer="counts", by="symbol")
+    pulled = atlas.pull_features(["MBP", "CD3E"], layer="counts", by="symbol")
     assert [column.to_list() for column in pulled.get_columns()[1:]] == [[2, 5], [0, 3]]
-    genes = atlas.genes.to_polars()
-    assert genes["symbol"].to_list() == NAMES
-    assert genes["feature_name"].to_list() == NAMES
+    features = atlas.genes.to_polars()
+    assert features["symbol"].to_list() == NAMES
+    assert features["feature_name"].to_list() == NAMES
     # One column at a time, and neither of the two, as the file or store is read.
     for names in (["symbol"], ["feature_name"], ["symbol", "feature_name"], ["length"]):
         assert_frame_equal(
-            atlas.genes.lazy().select(names).collect(), genes.select(names)
+            atlas.genes.lazy().select(names).collect(), features.select(names)
         )
-    kept = atlas.filter(cytoplex.gene_column("symbol") != "MBP").genes.to_polars()
-    assert_frame_equal(kept, genes.filter(pl.col("symbol") != "MBP"))
+    kept = atlas.filter(cytoplex.feature_column("symbol") != "MBP").genes.to_polars()
+    assert_frame_equal(kept, features.filter(pl.col("symbol") != "MBP"))
 
 
 def test_a_scanned_file_is_its_converted_store(tmp_path: Path) -> None:

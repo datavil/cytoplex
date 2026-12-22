@@ -1,6 +1,6 @@
 """Issue #66: ``pca()`` without ``n_components`` on small data.
 
-scanpy's default is 50 components, or one less than the smaller of cells and genes when
+scanpy's default is 50 components, or one less than the smaller of cells and features when
 that is 50 or less. The number is known only when the plan runs, so the steps after
 ``pca`` are checked too: the store written, the graph, and a component that is not there.
 """
@@ -11,19 +11,19 @@ from typing import Any
 import cytoplex
 import numpy as np
 import pytest
-from cytoplex import Atlas, cell_column, cell_embedding, gene_column
+from cytoplex import Atlas, cell_column, cell_embedding, feature_column
 
 ad = pytest.importorskip("anndata")
 sc = pytest.importorskip("scanpy")
 
 
 def _adata(n_cells: int, n_features: int) -> Any:
-    # Falling gene scales keep the variances apart: rounding mixes nearly equal ones.
+    # Falling feature scales keep the variances apart: rounding mixes nearly equal ones.
     scales = 5 * 0.95 ** np.arange(n_features)
     values = np.random.default_rng(0).standard_normal((n_cells, n_features)) * scales
     adata = ad.AnnData(values.astype(np.float32))
     adata.obs_names = [f"c{cell}" for cell in range(n_cells)]
-    adata.var_names = [f"G{gene}" for gene in range(n_features)]
+    adata.var_names = [f"G{feature}" for feature in range(n_features)]
     adata.obs["position"] = np.arange(n_cells)
     adata.obs["sample"] = [f"s{cell % 6}" for cell in range(n_cells)]
     adata.var["chosen"] = np.arange(n_features) < 12
@@ -51,11 +51,13 @@ def test_the_default_is_scanpys(tmp_path: Path, n_cells: int, n_features: int) -
     np.testing.assert_allclose(found * signs, expected, atol=1e-4)
 
 
-def test_the_default_counts_the_cells_and_genes_that_are_left(tmp_path: Path) -> None:
+def test_the_default_counts_the_cells_and_features_that_are_left(
+    tmp_path: Path,
+) -> None:
     atlas = _scan(_adata(80, 60), tmp_path)
     filtered = atlas.filter(cell_column("position") < 10)
     assert filtered.pca(seed=0).embedding("X_pca").to_numpy().shape == (10, 9)
-    chosen = atlas.pca(seed=0, genes=gene_column("chosen"))
+    chosen = atlas.pca(seed=0, features=feature_column("chosen"))
     assert chosen.embedding("X_pca").to_numpy().shape == (80, 11)
     samples = atlas.aggregate("sample", how="mean").pca(layer="x", seed=0)
     assert samples.embedding("X_pca").to_numpy().shape == (6, 5)

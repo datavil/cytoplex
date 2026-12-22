@@ -152,8 +152,8 @@ impl Plan {
     /// `block_size` outside `(0, 1]`, iterations of 0 or above
     /// [`HARMONY_MAX_ITERATIONS`], a tolerance that is negative or not finite, a `seed`
     /// above `2^32 - 1` (harmonypy's generator takes 32 bits), or an `into` that breaks
-    /// format.md §2.1, differs from an embedding of the plan only in case or names a gene
-    /// embedding; `CP-E216`
+    /// format.md §2.1, differs from an embedding of the plan only in case or names a
+    /// feature embedding; `CP-E216`
     /// if this plan ends in a sink.
     pub fn harmony_integrate(
         self: &Arc<Self>,
@@ -251,7 +251,7 @@ impl Plan {
                 METHOD,
                 "into",
                 &format!("'{}'", params.into),
-                "it names a gene embedding (such as pca's loadings); a cell embedding \
+                "it names a feature embedding (such as pca's loadings); a cell embedding \
                  cannot replace it",
                 "a new name, or the name of a cell embedding",
             ));

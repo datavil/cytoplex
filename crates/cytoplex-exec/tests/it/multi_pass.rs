@@ -26,9 +26,9 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use cytoplex_core::{GeneIds, Tiling};
+use cytoplex_core::{FeatureIds, Tiling};
 use cytoplex_exec::{
-    CellValues, ExecuteOptions, GeneMoments, NodeStatistics, Pipeline, PipelineBlock, Statistics,
+    CellValues, ExecuteOptions, FeatureMoments, NodeStatistics, Pipeline, PipelineBlock, Statistics,
 };
 use cytoplex_plan::{
     Explain, HvgFlavor, Member, OptimizeOptions, Output, PhysicalOptions, PhysicalPlan, Plan,
@@ -149,8 +149,9 @@ fn run(
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
 fn layer_output(plan: &Arc<Plan>, layer: &str) -> PhysicalPlan {
@@ -167,10 +168,10 @@ fn explained_statistics_passes(plan: &Plan, physical: &PhysicalPlan) -> Vec<(&'s
         .collect()
 }
 
-/// Cells, per-gene sums and per-gene sums of squares.
+/// Cells, per-feature sums and per-feature sums of squares.
 type Moments = (u64, Vec<f64>, Vec<f64>);
 
-/// Per-gene moments of `layer` over `blocks` by hand, each value through `transform`,
+/// Per-feature moments of `layer` over `blocks` by hand, each value through `transform`,
 /// summed as task 5.6 promises: each store cell block's cells in cell order (a leaf),
 /// then the leaves in the tree [`tree`] describes.
 fn moments_by_hand(
@@ -198,8 +199,8 @@ fn moments_by_hand(
             CellValues::F32(values) => values.iter().map(|&v| f64::from(v)).collect(),
             CellValues::U32(values) => values.iter().map(|&v| f64::from(v)).collect(),
         };
-        for (&gene, value) in layer.indices().iter().zip(values) {
-            let value = transform(gene as usize, value);
+        for (&feature, value) in layer.indices().iter().zip(values) {
+            let value = transform(feature as usize, value);
             // A first pass squares each value in float32, as scanpy's numba kernel
             // squares float32 data (task 6.3).
             let square = if float32 {
@@ -207,8 +208,8 @@ fn moments_by_hand(
             } else {
                 value * value
             };
-            sums[gene as usize] += value;
-            squares[gene as usize] += square;
+            sums[feature as usize] += value;
+            squares[feature as usize] += square;
         }
     }
     let leaves: Vec<_> = leaves.into_iter().map(|(_, leaf)| leaf).collect();
@@ -242,7 +243,7 @@ fn tree(leaves: &[Moments]) -> Moments {
     )
 }
 
-fn assert_moments(moments: &GeneMoments, by_hand: &(u64, Vec<f64>, Vec<f64>)) {
+fn assert_moments(moments: &FeatureMoments, by_hand: &(u64, Vec<f64>, Vec<f64>)) {
     assert_eq!(moments.n_cells(), by_hand.0);
     assert!(moments.sums() == by_hand.1.as_slice(), "sums differ");
     assert!(
@@ -340,19 +341,19 @@ fn hvg_on_fixtures_needs_exactly_the_passes_explain_reports() {
         ];
         for (case, input, flavor, hvg_layer) in cases {
             if flavor == HvgFlavor::CellRanger && name == "pbmc3k" {
-                // pbmc3k's genes seen in no cell give equal percentile edges, refused as
-                // scanpy (6.3); hvg_parity.rs runs it on the genes in >= 3 cells.
+                // pbmc3k's features seen in no cell give equal percentile edges, refused as
+                // scanpy (6.3); hvg_parity.rs runs it on the features in >= 3 cells.
                 continue;
             }
             let plan = input
                 .highly_variable_genes(Some(hvg_layer), flavor, Some(100), None)
                 .unwrap();
-            // An output of HVG's gene columns: no final pass.
+            // An output of HVG's feature columns: no final pass.
             let columns = Output::members(
                 &plan,
                 [
-                    Member::GeneColumn("highly_variable".to_owned()),
-                    Member::GeneColumn("means".to_owned()),
+                    Member::FeatureColumn("highly_variable".to_owned()),
+                    Member::FeatureColumn("means".to_owned()),
                 ],
             )
             .unwrap();
@@ -394,8 +395,8 @@ fn hvg_on_fixtures_needs_exactly_the_passes_explain_reports() {
                 let columns = Output::members(
                     &plan,
                     [
-                        Member::GeneColumn("highly_variable".to_owned()),
-                        Member::GeneColumn("means".to_owned()),
+                        Member::FeatureColumn("highly_variable".to_owned()),
+                        Member::FeatureColumn("means".to_owned()),
                     ],
                 )
                 .unwrap();
@@ -443,7 +444,7 @@ fn hvg_on_fixtures_needs_exactly_the_passes_explain_reports() {
                         &counts,
                         &layer,
                         n_features,
-                        |gene, value| value.min(clip[gene]),
+                        |feature, value| value.min(clip[feature]),
                         false,
                     );
                     assert_moments(clipped.moments(), &by_hand);
@@ -460,7 +461,7 @@ fn hvg_on_fixtures_needs_exactly_the_passes_explain_reports() {
                 }
             }
             let (_, on_four, _) = run(&physical, &storage, threads(4));
-            // Debug text: the gene columns hold NaN (6.3), which `==` never equals.
+            // Debug text: the feature columns hold NaN (6.3), which `==` never equals.
             assert_eq!(
                 format!("{on_four:?}"),
                 format!("{statistics:?}"),
@@ -488,7 +489,7 @@ fn hvg_on_fixtures_needs_exactly_the_passes_explain_reports() {
 // A small store: median `normalize_total` by hand.
 
 const N_CELLS: usize = 700;
-const N_GENES: usize = 200;
+const N_FEATURES: usize = 200;
 const ZERO_CELL: usize = 3;
 const TILING: Tiling = Tiling {
     cell_block_size: 64,
@@ -508,16 +509,16 @@ impl Lcg {
     }
 }
 
-/// The counts, one sparse row per cell: (gene, count) with increasing genes.
+/// The counts, one sparse row per cell: (feature, count) with increasing features.
 fn counts() -> Vec<Vec<(u32, u32)>> {
     let mut random = Lcg(11);
     (0..N_CELLS)
         .map(|cell| {
-            (0..N_GENES as u32)
-                .filter_map(|gene| {
+            (0..N_FEATURES as u32)
+                .filter_map(|feature| {
                     let draw = random.next();
                     (cell != ZERO_CELL && draw.is_multiple_of(7))
-                        .then_some((gene, 1 + (draw / 7 % 30) as u32))
+                        .then_some((feature, 1 + (draw / 7 % 30) as u32))
                 })
                 .collect()
         })
@@ -526,11 +527,13 @@ fn counts() -> Vec<Vec<(u32, u32)>> {
 
 fn write_store(target: &Path) {
     let rows = counts();
-    let gene_ids: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
+    let feature_ids: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect();
     let cell_ids: Vec<String> = (0..N_CELLS).map(|cell| format!("c{cell}")).collect();
-    let genes = DataFrame::new(
-        N_GENES,
-        vec![Series::new("feature_id".into(), gene_ids).into_column()],
+    let features = DataFrame::new(
+        N_FEATURES,
+        vec![Series::new("feature_id".into(), feature_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -543,18 +546,18 @@ fn write_store(target: &Path) {
         dtype: ValueDtype::U32,
         options: LayerWriteOptions::default(),
     }];
-    let mut writer = StoreWriter::create(target, &genes, &specs, TILING, false).unwrap();
+    let mut writer = StoreWriter::create(target, &features, &specs, TILING, false).unwrap();
     let mut indptr = vec![0_u64];
     let (mut indices, mut data) = (Vec::new(), Vec::new());
     for row in &rows {
-        for &(gene, count) in row {
-            indices.push(gene);
+        for &(feature, count) in row {
+            indices.push(feature);
             data.push(count);
         }
         indptr.push(indices.len() as u64);
     }
     writer
-        .push(&[CellBlock::from_u32(indptr, indices, data, N_GENES as u64).unwrap()])
+        .push(&[CellBlock::from_u32(indptr, indices, data, N_FEATURES as u64).unwrap()])
         .unwrap();
     writer.finish(&cells, None).unwrap();
 }
@@ -584,9 +587,9 @@ fn median_by_hand() -> (f64, Vec<Vec<(u32, u32)>>) {
             let divisor = *total as f32 / median as f32;
             let divisor = if divisor == 0.0 { 1.0 } else { divisor };
             row.iter()
-                .map(|&(gene, count)| {
+                .map(|&(feature, count)| {
                     let normalized = count as f32 / divisor;
-                    (gene, cytoplex_exec::log1p(normalized).to_bits())
+                    (feature, cytoplex_exec::log1p(normalized).to_bits())
                 })
                 .collect()
         })
@@ -594,7 +597,7 @@ fn median_by_hand() -> (f64, Vec<Vec<(u32, u32)>>) {
     (median, expected)
 }
 
-/// Every row of `layer` as (gene, value bits).
+/// Every row of `layer` as (feature, value bits).
 fn rows_of(blocks: &[PipelineBlock], layer: &str) -> Vec<Vec<(u32, u32)>> {
     let mut rows = Vec::new();
     for block in blocks {
@@ -608,7 +611,7 @@ fn rows_of(blocks: &[PipelineBlock], layer: &str) -> Vec<Vec<(u32, u32)>> {
                 layer.indices()[range.clone()]
                     .iter()
                     .zip(&values[range])
-                    .map(|(&gene, value)| (gene, value.to_bits()))
+                    .map(|(&feature, value)| (feature, value.to_bits()))
                     .collect(),
             );
         }
@@ -768,8 +771,8 @@ fn a_held_pca_reads_the_store_once_and_a_tight_limit_streams() {
     assert_eq!(limited.estimate().passes(), 2 + PCA_MAX_POWER_ITERATIONS);
     for n_threads in [1, 3] {
         let (_, statistics, reads) = run(&limited, &storage, threads(n_threads));
-        // Every pass but those after the basis spans the 200 genes streams again, and the
-        // first cells are read once more, for the layer's baseline (issue #29).
+        // Every pass but those after the basis spans the 200 features streams again, and
+        // the first cells are read once more, for the layer's baseline (issue #29).
         let (whole, sample) = passes_and_rest(&reads, &one_pass);
         assert!(whole > 1, "streamed under the limit");
         let once: u64 = one_pass.values().sum();

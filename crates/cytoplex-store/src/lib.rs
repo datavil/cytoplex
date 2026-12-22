@@ -6,7 +6,7 @@
 //! Does not: plan, optimize or compute anything; it only reads and writes tiles.
 //!
 //! So far: one whole tiled sparse layer, written by [`write_layer`] and read by
-//! [`read_layer`] (task 2.2, `docs/format.md` §4), and the cell and gene tables, written
+//! [`read_layer`] (task 2.2, `docs/format.md` §4), and the cell and feature tables, written
 //! by [`write_table`] and read by [`read_table`] (task 2.3, §5), and selected tiles of a
 //! layer, streamed as [`CellBlock`]s by [`LayerReader`] (task 2.4, §4.7, §4.8), and a
 //! whole store written atomically from a stream of CellBlocks by [`StoreWriter`] (task

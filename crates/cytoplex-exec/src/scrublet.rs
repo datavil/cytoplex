@@ -2,17 +2,17 @@
 //! counts held in memory.
 //!
 //! Does, for each batch (every cell without a `batch_key`), as scanpy's
-//! `_run_scrublet`: keep the genes with a positive count in at least 3 of the batch's
-//! cells, then the cells with a positive count in at least 3 of those genes (the cells
+//! `_run_scrublet`: keep the features with a positive count in at least 3 of the batch's
+//! cells, then the cells with a positive count in at least 3 of those features (the cells
 //! scored; the others get no score); `normalize_total` to the median total and
 //! `log1p` (cytoplex's steps of task 6.2); the `seurat` highly variable genes at scanpy's
 //! default cutoffs (task 6.3's code); simulate doublets as the sum of the counts of two
 //! cells (`floor(n_cells x sim_doublet_ratio)` distinct ordered pairs, a cell possibly
 //! paired with itself, as scanpy's `sample_comb`; drawn from the seed with SplitMix64,
 //! or given, [`Doublets::Given`]); `normalize_total` the cells' normalised values and the
-//! doublets' counts on those genes to 1e6 (`float32` steps); z-score both with the
+//! doublets' counts on those features to 1e6 (`float32` steps); z-score both with the
 //! cells' means and `ddof=1` standard deviations (`f64`, `fast_array_utils`' formula);
-//! a PCA of the cells (`n_prin_comps` components of the exact covariance: the genes'
+//! a PCA of the cells (`n_prin_comps` components of the exact covariance: the features'
 //! Gram matrix of the centred cells and its eigenvectors with faer on one thread,
 //! signed as scikit-learn's `svd_flip(u_based_decision=False)`), the cells and the
 //! doublets projected on it; the exact `k_adj - 1` nearest other rows of every cell and
@@ -40,13 +40,13 @@ use crate::elementwise::{cell_totals, normalize_divisor};
 use crate::hvg;
 use crate::kernels::{KernelValue, Kernels};
 use crate::run_control::RunControl;
-use crate::statistics::{GeneMoments, HighlyVariableGeneStatistics, HvgValues};
+use crate::statistics::{FeatureMoments, HighlyVariableGeneStatistics, HvgValues};
 use crate::umap_spectral::Draws;
 
 /// scanpy's `filter_genes(min_cells=3)` and `filter_cells(min_genes=3)` in
 /// `pp.scrublet`.
-const MIN_CELLS_PER_GENE: u64 = 3;
-const MIN_GENES_PER_CELL: u64 = 3;
+const MIN_CELLS_PER_FEATURE: u64 = 3;
+const MIN_FEATURES_PER_CELL: u64 = 3;
 /// The total `pp.scrublet` normalises cells and doublets to before the z-score.
 const TARGET_SUM: f64 = 1e6;
 /// The SplitMix64 stream the doublets' pairs are drawn from.
@@ -78,8 +78,8 @@ pub struct ScrubletBatch {
     pub parents: Vec<[u32; 2]>,
     /// The threshold; `None` when it was automatic and not found (no calls).
     pub threshold: Option<f64>,
-    /// The highly variable genes used, as positions in the input's genes.
-    pub genes: Vec<u32>,
+    /// The highly variable genes used, as positions in the input's features.
+    pub features: Vec<u32>,
     /// The neighbours the score counts, the row itself included (`k_adj`).
     pub n_neighbors: u64,
 }
@@ -96,7 +96,7 @@ pub struct ScrubletResult {
     pub batches: Vec<ScrubletBatch>,
 }
 
-/// Scrublet on the rows of `counts` (cells x genes), each batch of `labels` (one label
+/// Scrublet on the rows of `counts` (cells x features), each batch of `labels` (one label
 /// per row) on its own, as `params` asks (`params.score_into`, `predicted_into` are not
 /// read), with the doublets' parents from `doublets`.
 ///
@@ -227,15 +227,15 @@ impl Csr {
     }
 
     fn push(&mut self, entries: impl Iterator<Item = (u32, f32)>) {
-        for (gene, value) in entries {
-            self.indices.push(gene);
+        for (feature, value) in entries {
+            self.indices.push(feature);
             self.values.push(value);
         }
         self.indptr.push(self.indices.len() as u64);
     }
 
-    /// The rows `rows` restricted to the genes `remap` maps (old gene -> new gene),
-    /// over `n_features` new genes.
+    /// The rows `rows` restricted to the features `remap` maps (old feature -> new
+    /// feature), over `n_features` new features.
     fn select(&self, rows: &[usize], remap: &[Option<u32>], n_features: usize) -> Self {
         let mut out = Self {
             indptr: vec![0],
@@ -245,10 +245,9 @@ impl Csr {
         for &row in rows {
             let (indices, values) = self.row(row);
             out.push(
-                indices
-                    .iter()
-                    .zip(values)
-                    .filter_map(|(&gene, &value)| remap[gene as usize].map(|new| (new, value))),
+                indices.iter().zip(values).filter_map(|(&feature, &value)| {
+                    remap[feature as usize].map(|new| (new, value))
+                }),
             );
         }
         out
@@ -285,18 +284,18 @@ impl Csr {
     }
 
     /// Per column, the rows with a positive value.
-    fn positives_per_gene(&self) -> Vec<u64> {
+    fn positives_per_feature(&self) -> Vec<u64> {
         let mut counts = vec![0; self.n_features];
-        for (&gene, &value) in self.indices.iter().zip(&self.values) {
+        for (&feature, &value) in self.indices.iter().zip(&self.values) {
             if value > 0.0 {
-                counts[gene as usize] += 1;
+                counts[feature as usize] += 1;
             }
         }
         counts
     }
 }
 
-/// One batch: filters, normalisation, genes, doublets, embedding, neighbours, scores.
+/// One batch: filters, normalisation, features, doublets, embedding, neighbours, scores.
 /// A batch too small or flat for Scrublet: `batch_key`'s value, or the layer for all
 /// cells.
 fn unscorable(batch: Option<&str>, problem: &str, accepted: &str) -> CytoplexError {
@@ -315,17 +314,17 @@ fn score_batch(
     control: &RunControl,
 ) -> Result<ScrubletBatch, CytoplexError> {
     let kernels = Kernels::detected();
-    // filter_genes(min_cells=3), then filter_cells(min_genes=3) on the kept genes.
-    let gene_kept: Vec<bool> = batch
-        .positives_per_gene()
+    // filter_genes(min_cells=3), then filter_cells(min_genes=3) on the kept features.
+    let feature_kept: Vec<bool> = batch
+        .positives_per_feature()
         .iter()
-        .map(|&count| count >= MIN_CELLS_PER_GENE)
+        .map(|&count| count >= MIN_CELLS_PER_FEATURE)
         .collect();
     let mut remap = vec![None; batch.n_features];
-    let mut kept_genes = Vec::new();
-    for (gene, _) in gene_kept.iter().enumerate().filter(|(_, kept)| **kept) {
-        remap[gene] = Some(kept_genes.len() as u32);
-        kept_genes.push(gene as u32);
+    let mut kept_features = Vec::new();
+    for (feature, _) in feature_kept.iter().enumerate().filter(|(_, kept)| **kept) {
+        remap[feature] = Some(kept_features.len() as u32);
+        kept_features.push(feature as u32);
     }
     let cells: Vec<usize> = (0..batch.n_rows())
         .filter(|&row| {
@@ -333,9 +332,9 @@ fn score_batch(
             let detected = indices
                 .iter()
                 .zip(values)
-                .filter(|&(&gene, &value)| gene_kept[gene as usize] && value > 0.0)
+                .filter(|&(&feature, &value)| feature_kept[feature as usize] && value > 0.0)
                 .count() as u64;
-            detected >= MIN_GENES_PER_CELL
+            detected >= MIN_FEATURES_PER_CELL
         })
         .collect();
     let n_obs = cells.len();
@@ -343,30 +342,30 @@ fn score_batch(
         return Err(unscorable(
             batch_label,
             &format!(
-                "the batch has {n_obs} cells with at least {MIN_GENES_PER_CELL} genes seen in \
-                 {MIN_CELLS_PER_GENE} of its cells; Scrublet needs at least 2"
+                "the batch has {n_obs} cells with at least {MIN_FEATURES_PER_CELL} features seen in \
+                 {MIN_CELLS_PER_FEATURE} of its cells; Scrublet needs at least 2"
             ),
             "batches of cells with counts",
         ));
     }
-    let raw = batch.select(&cells, &remap, kept_genes.len());
+    let raw = batch.select(&cells, &remap, kept_features.len());
 
     // normalize_total (median), log1p, seurat HVGs.
     let normalized = raw.normalize_total(kernels, None);
     let mut logged = vec![0.0; normalized.values.len()];
     kernels.log1p(&normalized.values, &mut logged);
-    let highly_variable = seurat_genes(&normalized.with_values(logged), n_obs)?;
-    let mut hvg_remap = vec![None; kept_genes.len()];
-    let mut genes = Vec::new();
-    for (gene, _) in highly_variable.iter().enumerate().filter(|(_, hv)| **hv) {
-        hvg_remap[gene] = Some(genes.len() as u32);
-        genes.push(kept_genes[gene]);
+    let highly_variable = seurat_features(&normalized.with_values(logged), n_obs)?;
+    let mut hvg_remap = vec![None; kept_features.len()];
+    let mut features = Vec::new();
+    for (feature, _) in highly_variable.iter().enumerate().filter(|(_, hv)| **hv) {
+        hvg_remap[feature] = Some(features.len() as u32);
+        features.push(kept_features[feature]);
     }
-    let n_hvg = genes.len();
+    let n_hvg = features.len();
     if n_hvg == 0 {
         return Err(unscorable(
             batch_label,
-            "no gene of the batch passes scanpy's seurat cutoffs for highly variable genes",
+            "no feature of the batch passes scanpy's seurat cutoffs for highly variable genes",
             "batches with variable genes",
         ));
     }
@@ -459,7 +458,7 @@ fn score_batch(
         simulated_scores,
         parents,
         threshold,
-        genes,
+        features,
         n_neighbors: k_adj as u64,
     })
 }
@@ -467,18 +466,18 @@ fn score_batch(
 /// scanpy's `seurat` highly variable genes (default cutoffs, no `n_top_genes`) of the
 /// `log1p` values `logged` over `n_cells` cells: task 6.3's moments of `expm1` in
 /// `float32` and its flags.
-fn seurat_genes(logged: &Csr, n_cells: usize) -> Result<Vec<bool>, CytoplexError> {
-    let mut moments = GeneMoments::new(logged.n_features, false);
+fn seurat_features(logged: &Csr, n_cells: usize) -> Result<Vec<bool>, CytoplexError> {
+    let mut moments = FeatureMoments::new(logged.n_features, false);
     moments.n_cells = n_cells as u64;
-    for (&gene, &value) in logged.indices.iter().zip(&logged.values) {
-        let gene = gene as usize;
+    for (&feature, &value) in logged.indices.iter().zip(&logged.values) {
+        let feature = feature as usize;
         let value = f64::from(value);
         if value > 0.0 {
-            moments.positives[gene] += 1;
+            moments.positives[feature] += 1;
         }
         let transformed = value.exp_m1() as f32;
-        moments.sums[gene] += f64::from(transformed);
-        moments.sums_of_squares[gene] += f64::from(transformed * transformed);
+        moments.sums[feature] += f64::from(transformed);
+        moments.sums_of_squares[feature] += f64::from(transformed * transformed);
     }
     let statistics = HighlyVariableGeneStatistics {
         flavor: HvgFlavor::Seurat,
@@ -536,22 +535,22 @@ fn has_duplicate_rows(matrices: &[&Csr]) -> bool {
     false
 }
 
-/// The sum of two sparse rows (scipy's `e1 + e2` on `float32`), by increasing gene.
+/// The sum of two sparse rows (scipy's `e1 + e2` on `float32`), by increasing feature.
 fn add_rows(first: (&[u32], &[f32]), second: (&[u32], &[f32])) -> Vec<(u32, f32)> {
     let (mut left, mut right) = (0, 0);
     let mut out = Vec::with_capacity(first.0.len() + second.0.len());
     while left < first.0.len() || right < second.0.len() {
-        let left_gene = first.0.get(left).copied().unwrap_or(u32::MAX);
-        let right_gene = second.0.get(right).copied().unwrap_or(u32::MAX);
-        if left_gene == right_gene {
-            out.push((left_gene, first.1[left] + second.1[right]));
+        let left_feature = first.0.get(left).copied().unwrap_or(u32::MAX);
+        let right_feature = second.0.get(right).copied().unwrap_or(u32::MAX);
+        if left_feature == right_feature {
+            out.push((left_feature, first.1[left] + second.1[right]));
             left += 1;
             right += 1;
-        } else if left_gene < right_gene {
-            out.push((left_gene, first.1[left]));
+        } else if left_feature < right_feature {
+            out.push((left_feature, first.1[left]));
             left += 1;
         } else {
-            out.push((right_gene, second.1[right]));
+            out.push((right_feature, second.1[right]));
             right += 1;
         }
     }
@@ -614,17 +613,17 @@ fn check_count(n_obs: usize, n_sim: usize) -> Result<(), CytoplexError> {
     Ok(())
 }
 
-/// Each gene's mean and `1 / std` (`ddof=1`) over the rows, as `fast_array_utils`'
+/// Each feature's mean and `1 / std` (`ddof=1`) over the rows, as `fast_array_utils`'
 /// `mean_var(correction=1)` on `float32` data: `f64` sums of the values and their
 /// squares in row order, `var = (squares / n - mean^2) * (n / (n - 1))`.
 fn zscore_statistics(matrix: &Csr) -> (Vec<f64>, Vec<f64>) {
     let n_rows = matrix.n_rows();
     let mut sums = vec![0.0_f64; matrix.n_features];
     let mut squares = vec![0.0_f64; matrix.n_features];
-    for (&gene, &value) in matrix.indices.iter().zip(&matrix.values) {
+    for (&feature, &value) in matrix.indices.iter().zip(&matrix.values) {
         let value = f64::from(value);
-        sums[gene as usize] += value;
-        squares[gene as usize] += value * value;
+        sums[feature as usize] += value;
+        squares[feature as usize] += value * value;
     }
     let n = n_rows as f64;
     let means: Vec<f64> = sums.iter().map(|sum| sum / n).collect();
@@ -644,14 +643,14 @@ fn zscore_statistics(matrix: &Csr) -> (Vec<f64>, Vec<f64>) {
 
 /// The rows as a dense row-major `f64` matrix of z-scores `(x - mean) * inverse_std`.
 fn dense_zscore(matrix: &Csr, means: &[f64], inverse_stds: &[f64]) -> Mat<f64> {
-    let mut dense = Mat::from_fn(matrix.n_rows(), matrix.n_features, |_, gene| {
-        (0.0 - means[gene]) * inverse_stds[gene]
+    let mut dense = Mat::from_fn(matrix.n_rows(), matrix.n_features, |_, feature| {
+        (0.0 - means[feature]) * inverse_stds[feature]
     });
     for row in 0..matrix.n_rows() {
         let (indices, values) = matrix.row(row);
-        for (&gene, &value) in indices.iter().zip(values) {
-            let gene = gene as usize;
-            dense[(row, gene)] = (f64::from(value) - means[gene]) * inverse_stds[gene];
+        for (&feature, &value) in indices.iter().zip(values) {
+            let feature = feature as usize;
+            dense[(row, feature)] = (f64::from(value) - means[feature]) * inverse_stds[feature];
         }
     }
     dense
@@ -682,15 +681,15 @@ fn embed(
     }
     let mut means = vec![0.0; n_features];
     for row in 0..n_obs {
-        for (gene, mean) in means.iter_mut().enumerate() {
-            *mean += observed[(row, gene)];
+        for (feature, mean) in means.iter_mut().enumerate() {
+            *mean += observed[(row, feature)];
         }
     }
     for mean in &mut means {
         *mean /= n_obs as f64;
     }
-    let centred = Mat::from_fn(n_obs, n_features, |row, gene| {
-        observed[(row, gene)] - means[gene]
+    let centred = Mat::from_fn(n_obs, n_features, |row, feature| {
+        observed[(row, feature)] - means[feature]
     });
     let gram = centred.transpose() * &centred;
     let eigen = gram.self_adjoint_eigen(Side::Lower).map_err(|_| {
@@ -703,28 +702,28 @@ fn embed(
     })?;
     // faer sorts eigenvalues increasing: the largest are last.
     let vectors = eigen.U();
-    let mut axes = Mat::from_fn(n_features, n_components, |gene, component| {
-        vectors[(gene, n_features - 1 - component)]
+    let mut axes = Mat::from_fn(n_features, n_components, |feature, component| {
+        vectors[(feature, n_features - 1 - component)]
     });
     for component in 0..n_components {
         // svd_flip(u_based_decision=False): the largest absolute loading positive (the
         // first on ties).
         let mut largest = 0;
-        for gene in 1..n_features {
-            if axes[(gene, component)].abs() > axes[(largest, component)].abs() {
-                largest = gene;
+        for feature in 1..n_features {
+            if axes[(feature, component)].abs() > axes[(largest, component)].abs() {
+                largest = feature;
             }
         }
         if axes[(largest, component)] < 0.0 {
-            for gene in 0..n_features {
-                axes[(gene, component)] = -axes[(gene, component)];
+            for feature in 0..n_features {
+                axes[(feature, component)] = -axes[(feature, component)];
             }
         }
     }
     let offsets: Vec<f64> = (0..n_components)
         .map(|component| {
             (0..n_features)
-                .map(|gene| means[gene] * axes[(gene, component)])
+                .map(|feature| means[feature] * axes[(feature, component)])
                 .sum()
         })
         .collect();
@@ -862,7 +861,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_add_by_gene() {
+    fn rows_add_by_feature() {
         let sum = add_rows((&[0, 2, 5], &[1.0, 2.0, 3.0]), (&[2, 3], &[4.0, 5.0]));
         assert_eq!(sum, [(0, 1.0), (2, 6.0), (3, 5.0), (5, 3.0)]);
     }

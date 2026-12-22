@@ -1,5 +1,5 @@
-//! Combining stores (task 2.9): genes remapped onto the joined axis (also when a
-//! source's genes come out of order), layers joined with `uint32` + `float32` giving
+//! Combining stores (task 2.9): features remapped onto the joined axis (also when a
+//! source's features come out of order), layers joined with `uint32` + `float32` giving
 //! `float32` and a missing layer giving no values, cells in source order across
 //! several cell blocks, the label column, and the target check. Parity with
 //! `anndata.concat` is `tests/test_concat.py`; memory is `tests/concat_memory.rs`.
@@ -27,11 +27,11 @@ struct Layer<'a> {
     rows: Vec<Vec<f32>>,
 }
 
-/// Write a store with these cells, genes and layers (cell blocks of 2).
-fn write_store(path: &Path, cells: &[&str], genes: &[&str], layers: &[Layer<'_>]) {
-    let gene_table = DataFrame::new(
-        genes.len(),
-        vec![Series::new("feature_id".into(), genes).into_column()],
+/// Write a store with these cells, features and layers (cell blocks of 2).
+fn write_store(path: &Path, cells: &[&str], features: &[&str], layers: &[Layer<'_>]) {
+    let feature_table = DataFrame::new(
+        features.len(),
+        vec![Series::new("feature_id".into(), features).into_column()],
     )
     .unwrap();
     let specs: Vec<LayerSpec> = layers
@@ -42,7 +42,7 @@ fn write_store(path: &Path, cells: &[&str], genes: &[&str], layers: &[Layer<'_>]
             options: LayerWriteOptions::default(),
         })
         .collect();
-    let mut writer = StoreWriter::create(path, &gene_table, &specs, TILING, false).unwrap();
+    let mut writer = StoreWriter::create(path, &feature_table, &specs, TILING, false).unwrap();
     for row in 0..cells.len() {
         let blocks: Vec<CellBlock> = layers
             .iter()
@@ -51,10 +51,10 @@ fn write_store(path: &Path, cells: &[&str], genes: &[&str], layers: &[Layer<'_>]
                     .iter()
                     .enumerate()
                     .filter(|(_, value)| **value != 0.0)
-                    .map(|(gene, value)| (gene as u32, *value))
+                    .map(|(feature, value)| (feature as u32, *value))
                     .unzip();
                 let indptr = vec![0, indices.len() as u64];
-                let n_features = genes.len() as u64;
+                let n_features = features.len() as u64;
                 match layer.dtype {
                     ValueDtype::F32 => CellBlock::from_f32(indptr, indices, values, n_features),
                     ValueDtype::U32 => CellBlock::from_u32(
@@ -128,8 +128,8 @@ fn strings(frame: &DataFrame, name: &str) -> Vec<String> {
         .collect()
 }
 
-/// Store `a`: 5 cells (3 cell blocks), genes g3, g1, g2, layers `counts` (uint32) and
-/// `extra` (float32). Store `b`: 2 cells, genes g2, g4, layer `counts` (float32).
+/// Store `a`: 5 cells (3 cell blocks), features g3, g1, g2, layers `counts` (uint32) and
+/// `extra` (float32). Store `b`: 2 cells, features g2, g4, layer `counts` (float32).
 fn two_stores(folder: &Path) -> (PathBuf, PathBuf) {
     let a = folder.join("a.cpx");
     let rows: Vec<Vec<f32>> = (0..5)
@@ -181,14 +181,14 @@ fn options(join: Join) -> ConcatOptions {
 }
 
 #[test]
-fn outer_join_remaps_genes_and_layers() {
+fn outer_join_remaps_features_and_layers() {
     let folder = tempfile::tempdir().unwrap();
     let (a, b) = two_stores(folder.path());
     let target = folder.path().join("both.cpx");
     concat(&[a, b], &target, &options(Join::Outer)).unwrap();
 
-    let genes = read_table(&target, TableAxis::Genes).unwrap();
-    assert_eq!(strings(&genes, "feature_id"), ["g1", "g2", "g3", "g4"]);
+    let features = read_table(&target, TableAxis::Features).unwrap();
+    assert_eq!(strings(&features, "feature_id"), ["g1", "g2", "g3", "g4"]);
     let cells = read_table(&target, TableAxis::Cells).unwrap();
     assert_eq!(
         strings(&cells, "cell_id"),
@@ -199,7 +199,7 @@ fn outer_join_remaps_genes_and_layers() {
         ["a", "a", "a", "a", "a", "b", "b"]
     );
 
-    // a's genes g3, g1, g2 land at 2, 0, 1; b's g2, g4 at 1, 3.
+    // a's features g3, g1, g2 land at 2, 0, 1; b's g2, g4 at 1, 3.
     let (dtype, counts) = dense(&target, "counts");
     assert_eq!(dtype, ValueDtype::F32, "uint32 + float32 gives float32");
     let mut expected: Vec<Vec<f32>> = (0..5)
@@ -230,8 +230,8 @@ fn inner_join_keeps_first_order_and_common_layers() {
     };
     concat(&[b, a], &target, &options).unwrap();
 
-    let genes = read_table(&target, TableAxis::Genes).unwrap();
-    assert_eq!(strings(&genes, "feature_id"), ["g2"]);
+    let features = read_table(&target, TableAxis::Features).unwrap();
+    assert_eq!(strings(&features, "feature_id"), ["g2"]);
     let schema = read_atlas_schema(&target).unwrap();
     let layers: Vec<&str> = schema
         .layers
@@ -252,7 +252,7 @@ fn inner_join_keeps_first_order_and_common_layers() {
 }
 
 #[test]
-fn same_genes_keep_uint32() {
+fn same_features_keep_uint32() {
     let folder = tempfile::tempdir().unwrap();
     let (a, _) = two_stores(folder.path());
     let target = folder.path().join("twice.cpx");

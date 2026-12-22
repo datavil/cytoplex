@@ -1,4 +1,4 @@
-//! Reading the cell and gene tables in the cost estimate (task 5.10).
+//! Reading the cell and feature tables in the cost estimate (task 5.10).
 //!
 //! Does: tell which of the store's tables a plan's run reads, as the executor (tasks
 //! 5.8, 5.9) reads them, and the bytes they hold and take while read, from
@@ -7,10 +7,11 @@
 //! bound for the cell table, of which a run reads only the columns its steps use (issue
 //! 18; a sink reads them all once the stream has ended):
 //!
-//! - the cell table, for a cell filter, `take_cells`, `with_cells`, `join_cells`, a gene step over a
-//!   cell's profile (it finds the cell's position) and a sink;
-//! - the gene table (5.8's `Genes`), for a gene filter, `select_genes`, `with_genes`, `join_genes`,
-//!   a cell step reading one gene's values or a QC metric over a gene set, and a sink.
+//! - the cell table, for a cell filter, `take_cells`, `with_cells`, `join_cells`, a feature
+//!   step over a cell's profile (it finds the cell's position) and a sink;
+//! - the feature table (5.8's `Features`), for a feature filter, `select_features`,
+//!   `with_features`, `join_features`, a cell step reading one feature's values or a QC
+//!   metric over a feature set, and a sink.
 //!
 //! A column in memory (Polars) holds per value its width (`column_value_bytes`), a
 //! `String` [`ASSUMED_STRING_BYTES`] (a 16-byte view and its text, whose length
@@ -19,11 +20,12 @@
 //! `read_table`, columns in parallel) takes for a moment half again its largest
 //! column, or of all its `Enum` columns if more (they decode at once, each building
 //! its categories again; bug-hunter: 16 columns of 32 738 categories peaked at 2.2x
-//! what they hold), on top of what it then holds. Measured on pbmc3k's gene table (32 738 genes, `feature_id`,
+//! what they hold), on top of what it then holds. Measured on pbmc3k's feature table (32
+//! 738 features, `feature_id`,
 //! `symbol` with 32 738 categories): 6.2 MB held, 13.4 MB at most while read.
 //! Does not: count a sink's second read of the tables (the sink holds the run's
 //! frames and the kept positions; an upper bound is to count the tables once more, not
-//! done), the table a gene filter builds next to the one it replaces, or the columns a
+//! done), the table a feature filter builds next to the one it replaces, or the columns a
 //! block takes from the cell table (a block's rows).
 
 use cytoplex_core::{Axis, ColumnDtype, ExprNode, Source, TableSchema};
@@ -61,16 +63,16 @@ impl TableReads {
     /// The tables the optimized plan's `nodes` read (the scan's store's).
     pub(crate) fn new(nodes: &[OptimizedNode]) -> Self {
         let mut cells = false;
-        let mut genes = false;
+        let mut features = false;
         let mut store = None;
         for node in nodes {
             match node.operation() {
                 Operation::Scan { plan, .. } => store = Some(plan.root().schema()),
                 Operation::Fused { .. } => {}
                 Operation::Node(plan) => {
-                    let (reads_cells, reads_genes) = node_tables(plan);
+                    let (reads_cells, reads_features) = node_tables(plan);
                     cells |= reads_cells;
-                    genes |= reads_genes;
+                    features |= reads_features;
                 }
             }
         }
@@ -80,7 +82,7 @@ impl TableReads {
         let mut reads = Self::default();
         for (read, table, rows) in [
             (cells, &store.cells, store.n_cells),
-            (genes, &store.genes, store.n_features),
+            (features, &store.features, store.n_features),
         ] {
             if !read {
                 continue;
@@ -94,21 +96,21 @@ impl TableReads {
 }
 
 /// Whether the logical node `plan` makes the executor read the cell table and the
-/// gene table.
+/// feature table.
 fn node_tables(plan: &Plan) -> (bool, bool) {
     match plan {
         Plan::Filter(node) => match node.params().predicate() {
-            Predicate::Cells(predicate) => (true, reads_gene_values(predicate.node())),
-            Predicate::Genes(predicate) => (reads_profiles(predicate.node()), true),
+            Predicate::Cells(predicate) => (true, reads_feature_values(predicate.node())),
+            Predicate::Features(predicate) => (reads_profiles(predicate.node()), true),
         },
         Plan::WithColumns(node) => match node.params().columns() {
             Columns::Cells(columns) => (
                 true,
                 columns
                     .iter()
-                    .any(|(_, expr)| reads_gene_values(expr.node())),
+                    .any(|(_, expr)| reads_feature_values(expr.node())),
             ),
-            Columns::Genes(columns) => (
+            Columns::Features(columns) => (
                 columns.iter().any(|(_, expr)| reads_profiles(expr.node())),
                 true,
             ),
@@ -117,14 +119,20 @@ fn node_tables(plan: &Plan) -> (bool, bool) {
         // It finds each ID in the table.
         Plan::JoinTable(node) => match node.params().axis() {
             Axis::Cells => (true, false),
-            Axis::Genes => (false, true),
+            Axis::Features => (false, true),
         },
-        Plan::SelectGenes(_) => (false, true),
+        Plan::SelectFeatures(_) => (false, true),
         Plan::Sink(_) => (true, true),
-        // A `pca` over a gene set evaluates its predicate on the gene table.
+        // A `pca` over a feature set evaluates its predicate on the feature table.
         Plan::CrossCell(node) => (
             false,
-            matches!(node.params().op(), CrossCellOp::Pca { genes: Some(_), .. }),
+            matches!(
+                node.params().op(),
+                CrossCellOp::Pca {
+                    features: Some(_),
+                    ..
+                }
+            ),
         ),
         Plan::Scan(_)
         | Plan::WithDefaultLayer(_)
@@ -139,17 +147,17 @@ fn node_tables(plan: &Plan) -> (bool, bool) {
     }
 }
 
-/// Whether a cell expression finds a gene among the genes present: one gene's
-/// values, or a QC metric over a gene set.
-fn reads_gene_values(root: &ExprNode) -> bool {
+/// Whether a cell expression finds a feature among the features present: one feature's
+/// values, or a QC metric over a feature set.
+fn reads_feature_values(root: &ExprNode) -> bool {
     any_leaf(root, |source| match source {
         Source::Expression { .. } => true,
-        Source::Qc { metric, .. } => metric.genes().is_some(),
+        Source::Qc { metric, .. } => metric.features().is_some(),
         _ => false,
     })
 }
 
-/// Whether a gene expression finds a cell in the cell table: one cell's profile.
+/// Whether a feature expression finds a cell in the cell table: one cell's profile.
 fn reads_profiles(root: &ExprNode) -> bool {
     any_leaf(root, |source| matches!(source, Source::Profile { .. }))
 }

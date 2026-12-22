@@ -1,5 +1,5 @@
-"""Task 7.4: feature access (``pull``, ``select``, ``pull_genes``, ``features``,
-``cell_ids``, ``gene_ids``, ``count_cells``, ``count_genes``, ``metadata``).
+"""Task 7.4: feature access (``pull``, ``select``, ``pull_features``, ``features``,
+``cell_ids``, ``feature_ids``, ``count_cells``, ``count_features``, ``metadata``).
 
 The Done-when: every row of the AnnData migration table (``docs/anndata_migration.md``,
 for 10.5's docs site) runs both sides on pbmc3k and gives the same values, and cytoplex's
@@ -26,7 +26,7 @@ from cytoplex import (
     _cytoplex,
     cell_column,
     cell_embedding,
-    gene_column,
+    feature_column,
     gene_expression,
 )
 from cytoplex.errors import (
@@ -45,12 +45,12 @@ MIGRATION = Path(__file__).parents[1] / "docs" / "anndata_migration.md"
 METHODS = (
     "pull",
     "select",
-    "pull_genes",
+    "pull_features",
     "features",
     "cell_ids",
-    "gene_ids",
+    "feature_ids",
     "count_cells",
-    "count_genes",
+    "count_features",
     "metadata",
     "provenance",
     # Inspection (task 8.3).
@@ -60,7 +60,7 @@ METHODS = (
 
 
 def _store(folder: Path) -> Path:
-    """A 2-cell, 3-gene store with one ``counts`` layer (as ``tests/test_chain.py``)."""
+    """A 2-cell, 3-feature store with one ``counts`` layer (as ``tests/test_chain.py``)."""
     source = folder / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(
@@ -183,9 +183,9 @@ def test_migration_row(
 
 
 def test_migration_symbol_values_are_cd3e(migration: dict[str, Any]) -> None:
-    """The symbol rows read the gene the symbol names, not a neighbour."""
+    """The symbol rows read the feature the symbol names, not a neighbour."""
     atlas = migration["atlas"]
-    by_symbol = atlas.pull_genes(["CD3E"], by="symbol")["CD3E"]
+    by_symbol = atlas.pull_features(["CD3E"], by="symbol")["CD3E"]
     by_id = atlas.pull("ENSG00000198851")  # CD3E in GRCh38
     assert by_symbol.to_list() == by_id.to_list()
     assert by_symbol.sum() > 0
@@ -197,14 +197,14 @@ def test_migration_symbol_values_are_cd3e(migration: dict[str, Any]) -> None:
 def test_return_types(store: Path) -> None:
     atlas = cytoplex.scan(store).with_default_layer("counts")
     assert type(atlas.pull("ENSG01")) is pl.Series
-    assert type(atlas.pull(gene_column("symbol"))) is pl.Series
+    assert type(atlas.pull(feature_column("symbol"))) is pl.Series
     assert type(atlas.select("ENSG01")) is pl.DataFrame
-    assert type(atlas.pull_genes(["ENSG01"])) is pl.DataFrame
+    assert type(atlas.pull_features(["ENSG01"])) is pl.DataFrame
     assert type(atlas.features()) is pl.DataFrame
     assert type(atlas.cell_ids()) is pl.Series
-    assert type(atlas.gene_ids()) is pl.Series
+    assert type(atlas.feature_ids()) is pl.Series
     assert type(atlas.count_cells()) is int
-    assert type(atlas.count_genes()) is int
+    assert type(atlas.count_features()) is int
     assert type(atlas.metadata()) is dict
 
 
@@ -221,13 +221,13 @@ def test_values_names_and_dtypes(store: Path) -> None:
     expression = atlas.pull(gene_expression("ENSG02") + 1)
     assert expression.name == "gene_expression('ENSG02') + 1"
     assert expression.to_list() == [1.0, 8.0]
-    frame = atlas.pull_genes(["MS4A1", "CD4"], by="symbol")
+    frame = atlas.pull_features(["MS4A1", "CD4"], by="symbol")
     assert frame.columns == ["cell_id", "MS4A1", "CD4"]
     assert frame.schema["cell_id"] == pl.String
     assert frame.rows() == [("AAAC-1", 1, 0), ("AAAG-1", 0, 7)]
     assert atlas.cell_ids().name == "cell_id"
     assert atlas.pull("cell_id").to_list() == ["AAAC-1", "AAAG-1"]
-    assert atlas.gene_ids().name == "feature_id"
+    assert atlas.feature_ids().name == "feature_id"
 
 
 def test_select_orders_positional_then_named(store: Path) -> None:
@@ -251,12 +251,12 @@ def test_results_follow_the_plan(store: Path) -> None:
     )
     columns = atlas.with_cells(doubled=total_counts() * 2)
     assert columns.pull("doubled").to_list() == [12.0, 14.0]
-    selected = atlas.select_genes(["ENSG03", "ENSG01"])
-    assert selected.gene_ids().to_list() == ["ENSG03", "ENSG01"]
-    assert selected.pull(gene_column("symbol")).to_list() == ["MS4A1", "CD3E"]
-    filtered = atlas.filter(gene_column("symbol") != "CD4")
-    assert filtered.gene_ids().to_list() == ["ENSG01", "ENSG03"]
-    assert filtered.count_genes() == 2
+    selected = atlas.select_features(["ENSG03", "ENSG01"])
+    assert selected.feature_ids().to_list() == ["ENSG03", "ENSG01"]
+    assert selected.pull(feature_column("symbol")).to_list() == ["MS4A1", "CD3E"]
+    filtered = atlas.filter(feature_column("symbol") != "CD4")
+    assert filtered.feature_ids().to_list() == ["ENSG01", "ENSG03"]
+    assert filtered.count_features() == 2
 
 
 def test_no_cells_left(store: Path) -> None:
@@ -277,10 +277,10 @@ def test_counts_known_without_running(store: Path) -> None:
     def progress(done: int, total: int) -> None:
         calls.append((done, total))
 
-    atlas = cytoplex.scan(store).select_genes(["ENSG02"])
+    atlas = cytoplex.scan(store).select_features(["ENSG02"])
     assert atlas.count_cells(progress=progress) == 2
-    assert atlas.count_genes(progress=progress) == 1
-    assert atlas.gene_ids(progress=progress).to_list() == ["ENSG02"]
+    assert atlas.count_features(progress=progress) == 1
+    assert atlas.feature_ids(progress=progress).to_list() == ["ENSG02"]
     assert atlas.cell_ids(progress=progress).to_list() == ["AAAC-1", "AAAG-1"]
     assert calls == []
     filtered = atlas.filter(total_counts(layer="counts") >= 7)
@@ -316,9 +316,9 @@ def test_features_lists_full_names(store: Path) -> None:
     )
     frame = atlas.features()
     assert frame.columns == ["feature", "kind", "symbol"]
-    assert frame.filter(pl.col("kind") == "gene").height == 6
+    assert frame.filter(pl.col("kind") == "feature").height == 6
     assert "normalized:ENSG03" in frame["feature"].to_list()
-    selected = cytoplex.scan(store).select_genes(["ENSG02"]).features()
+    selected = cytoplex.scan(store).select_features(["ENSG02"]).features()
     assert selected["feature"].to_list() == ["meta:cell_id", "counts:ENSG02"]
     pca = cytoplex.scan(store).pca(layer="counts", into="X_pca", n_components=2, seed=0)
     components = pca.features().filter(pl.col("kind") == "embedding component")
@@ -348,15 +348,15 @@ def test_errors_are_coded(store: Path) -> None:
     atlas = cytoplex.scan(store).with_default_layer("counts")
     with pytest.raises(ResolutionError, match=r"CP-E210.*'CD3E \(gene symbol\)'"):
         atlas.pull("CD3")
-    # A unique symbol is a gene (docs/feature_names.md section 3).
+    # A unique symbol is a feature (docs/col_names.md section 3).
     by_symbol = cytoplex.gene_expression("CD3E", by="symbol")
     assert atlas.pull("CD3E").to_list() == atlas.pull(by_symbol).to_list()
     with pytest.raises(ResolutionError, match="CP-E211"):
         cytoplex.scan(store).pull("ENSG01")
     with pytest.raises(ResolutionError, match="CP-E210"):
-        atlas.pull_genes(["CD3"], by="symbol")
+        atlas.pull_features(["CD3"], by="symbol")
     with pytest.raises(ResolutionError, match="CP-E214"):
-        atlas.pull_genes(["CD3E"], by="name")  # pyright: ignore[reportArgumentType]
+        atlas.pull_features(["CD3E"], by="name")  # pyright: ignore[reportArgumentType]
     with pytest.raises(ExpressionError, match="CP-E205"):
         atlas.pull(1)  # pyright: ignore[reportArgumentType]
     with pytest.raises(ExpressionError, match="CP-E205.*select\\(name=expression\\)"):
@@ -367,9 +367,9 @@ def test_errors_are_coded(store: Path) -> None:
         (atlas.select, "no feature is given"),
         (lambda: atlas.select("ENSG01", "ENSG01"), "given twice"),
         (lambda: atlas.select(cell_id="ENSG01"), "'cell_id' is the ID column"),
-        (lambda: atlas.pull_genes([]), r"genes=\(\).*no feature is given"),
-        (lambda: atlas.pull_genes(["ENSG01", "ENSG01"]), "genes='ENSG01'"),
-        (lambda: atlas.pull_genes("ENSG01"), "CP-E215"),
+        (lambda: atlas.pull_features([]), r"features=\(\).*no feature is given"),
+        (lambda: atlas.pull_features(["ENSG01", "ENSG01"]), "features='ENSG01'"),
+        (lambda: atlas.pull_features("ENSG01"), "CP-E215"),
         (lambda: atlas.pull("ENSG01", threads=0), "threads"),
         (lambda: atlas.count_cells(threads=0), "threads"),
         (lambda: atlas.cell_ids(progress=1), "progress"),  # pyright: ignore[reportArgumentType]
@@ -433,7 +433,7 @@ def test_docstring_examples_run(tmp_path: Path, source: str) -> None:
             "scan": _cytoplex.scan,
             "store": _store(folder),
             "cell_column": cell_column,
-            "gene_column": gene_column,
+            "feature_column": feature_column,
             "gene_expression": gene_expression,
             "total_counts": cytoplex.qc.total_counts,
         }

@@ -65,7 +65,7 @@ pub fn validate_plan<'py>(py: Python<'py>, text: &str) -> PyResult<Vec<Bound<'py
 /// The JSON Schema (draft 2020-12) of the plan JSON this cytoplex writes and reads.
 ///
 /// It describes the shape of the text ``Atlas.to_json`` writes (version 1); a text can
-/// match it and still not build (an unknown layer, a gene filter reading a cell column).
+/// match it and still not build (an unknown layer, a feature filter reading a cell column).
 /// ``validate_plan`` checks both.
 ///
 /// Returns

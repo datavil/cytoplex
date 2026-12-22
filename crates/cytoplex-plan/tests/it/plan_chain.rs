@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, GeneIds};
+use cytoplex_core::{AtlasSchema, FeatureIds};
 use cytoplex_plan::Plan;
 
 const SCHEMA: &str = r#"{
@@ -27,9 +27,9 @@ fn schema() -> AtlasSchema {
 
 #[test]
 fn original_plan_unchanged_after_ten_chained_calls() {
-    let original = Plan::scan("pbmc.cpx", schema(), GeneIds::default());
+    let original = Plan::scan("pbmc.cpx", schema(), FeatureIds::default());
     let snapshot = original.to_string();
-    let reference = Plan::scan("pbmc.cpx", schema(), GeneIds::default());
+    let reference = Plan::scan("pbmc.cpx", schema(), FeatureIds::default());
 
     let mut plans = vec![Arc::clone(&original)];
     for step in 0..10 {
@@ -61,7 +61,7 @@ fn original_plan_unchanged_after_ten_chained_calls() {
 
 #[test]
 fn branches_share_the_input_and_do_not_affect_each_other() {
-    let base = Plan::scan("pbmc.cpx", schema(), GeneIds::default());
+    let base = Plan::scan("pbmc.cpx", schema(), FeatureIds::default());
     let left = base.with_default_layer("counts").unwrap();
     let right = base.with_default_layer("log1p").unwrap();
     assert_eq!(left.default_layer(), Some("counts"));
@@ -74,19 +74,19 @@ fn branches_share_the_input_and_do_not_affect_each_other() {
 
 #[test]
 fn display_lists_nodes_from_top_to_scan() {
-    let plan = Plan::scan("pbmc.cpx", schema(), GeneIds::default())
+    let plan = Plan::scan("pbmc.cpx", schema(), FeatureIds::default())
         .with_default_layer("log1p")
         .unwrap();
     assert_eq!(
         plan.to_string(),
-        "WITH_DEFAULT_LAYER \"log1p\"\nSCAN \"pbmc.cpx\" (2700 cells x 32738 genes)"
+        "WITH_DEFAULT_LAYER \"log1p\"\nSCAN \"pbmc.cpx\" (2700 cells x 32738 features)"
     );
     assert_eq!(plan.name(), "WITH_DEFAULT_LAYER");
 }
 
 #[test]
 fn unknown_layer_is_ky_e109_and_names_the_store() {
-    let plan = Plan::scan("pbmc.cpx", schema(), GeneIds::default());
+    let plan = Plan::scan("pbmc.cpx", schema(), FeatureIds::default());
     let error = plan.with_default_layer("Counts").unwrap_err();
     assert_eq!(error.code(), "CP-E109");
     let text = error.to_string();
@@ -101,8 +101,8 @@ fn long_chains_drop_compare_and_print_without_recursion() {
     std::thread::Builder::new()
         .stack_size(256 * 1024)
         .spawn(|| {
-            let mut left = Plan::scan("pbmc.cpx", schema(), GeneIds::default());
-            let mut right = Plan::scan("pbmc.cpx", schema(), GeneIds::default());
+            let mut left = Plan::scan("pbmc.cpx", schema(), FeatureIds::default());
+            let mut right = Plan::scan("pbmc.cpx", schema(), FeatureIds::default());
             for _ in 0..100_000 {
                 left = left.with_default_layer("counts").unwrap();
                 right = right.with_default_layer("counts").unwrap();

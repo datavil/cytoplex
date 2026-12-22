@@ -17,15 +17,15 @@
 //! ([`cytoplex_plan::PhysicalPlan::within_memory_limit`]).
 //! A run is cancelled and followed through its [`RunControl`] (task 5.7): it stops at
 //! its next block with `CP-E503`, and counts the cell rows it has computed.
-//! Filters, `select_genes`, `take_cells` and computed columns (task 5.8) run in the
+//! Filters, `select_features`, `take_cells` and computed columns (task 5.8) run in the
 //! stream: cell steps on every block (with per-cell QC metrics, [`CellQc`], task 6.1),
-//! gene steps once before the output's stream, leaving the genes present ([`Genes`]).
-//! A plan ending in a sink (task 5.9) is written by [`Pipeline::sink`]: its stream into
-//! cytoplex-store's `StoreWriter` (an `.h5ad` through a temporary store and `sink_h5ad`).
-//! Highly variable genes (task 6.3) take their moments from those passes (with
-//! batches, `seurat_v3`'s loess fit, [`loess_fitted`]) and write their gene columns
-//! into the gene table later steps read. `scale` (task 6.4) takes per-gene moments
-//! from one pass and z-scores the layer in its apply pass ([`ScaleStatistics`]).
+//! feature steps once before the output's stream, leaving the features present
+//! ([`Features`]). A plan ending in a sink (task 5.9) is written by [`Pipeline::sink`]: its
+//! stream into cytoplex-store's `StoreWriter` (an `.h5ad` through a temporary store and
+//! `sink_h5ad`). Highly variable genes (task 6.3) take their moments from those passes
+//! (with batches, `seurat_v3`'s loess fit, [`loess_fitted`]) and write their feature
+//! columns into the feature table later steps read. `scale` (task 6.4) takes per-feature
+//! moments from one pass and z-scores the layer in its apply pass ([`ScaleStatistics`]).
 //! `neighbors` (task 6.6) searches the embedding of the `pca` below it, exactly or
 //! by cluster blocks (task 12.11), and leaves its distance graph and its UMAP connectivities
 //! (task 6.7) as [`NeighborStatistics`] ([`nearest_neighbors`] runs the same search
@@ -56,8 +56,8 @@ mod connectivities;
 mod cross_cell;
 mod elementwise;
 mod expression;
-mod gene_qc;
-mod gene_steps;
+mod feature_qc;
+mod feature_steps;
 mod harmony;
 mod harmony_random;
 mod held_input;
@@ -107,7 +107,7 @@ pub use cluster_graph::CellGraph;
 pub use connectivities::{
     ConnectivityGraph, MIN_K_DIST_SCALE, SMOOTH_K_ITERATIONS, SMOOTH_K_TOLERANCE, connectivities,
 };
-pub use gene_steps::Genes;
+pub use feature_steps::Features;
 pub use harmony::{HarmonyResult, HarmonyStatistics, harmony};
 pub use kernels::{KernelValue, Kernels, SUM_LANES, combine_lanes, log1p};
 pub use leiden::{ClusterStatistics, Clustering, cluster, partition_quality};
@@ -118,14 +118,14 @@ pub use neighbors_clusters::{APPROXIMATE_PROBES, CLUSTER_ITERATIONS};
 pub use pca::PcaStatistics;
 pub use pipeline::{ExecuteOptions, Pipeline, scan_source};
 pub use pipeline_block::PipelineBlock;
-pub use qc::{CellQc, GeneSet, QcValues};
+pub use qc::{CellQc, FeatureSet, QcValues};
 pub use recipe::provenance_plan;
 pub use run_control::{Progress, RunControl};
 pub use scrublet::{Doublets, ScrubletBatch, ScrubletResult, scrublet};
 pub use scrublet_pass::ScrubletStatistics;
 pub use sink::check_sink_target;
 pub use statistics::{
-    BatchStatistics, ClippedMoments, GeneMoments, GivenEmbedding, HighlyVariableGeneStatistics,
+    BatchStatistics, ClippedMoments, FeatureMoments, GivenEmbedding, HighlyVariableGeneStatistics,
     HvgValues, NodeStatistics, ScaleStatistics, Statistics,
 };
 pub use umap::{UMAP_SMALL_GRAPH_CELLS, UmapLayout, UmapStatistics, find_ab_params, umap_layout};

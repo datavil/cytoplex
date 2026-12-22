@@ -52,7 +52,7 @@ fn table() -> impl Strategy<Value = TableSchema> {
 }
 
 fn axis() -> impl Strategy<Value = Axis> {
-    prop_oneof![Just(Axis::Cells), Just(Axis::Genes)]
+    prop_oneof![Just(Axis::Cells), Just(Axis::Features)]
 }
 
 fn float_dtype() -> impl Strategy<Value = FloatDtype> {
@@ -106,7 +106,7 @@ fn schema() -> impl Strategy<Value = AtlasSchema> {
         .prop_map(
             |(
                 (n_cells, n_features, cell_block_size, feature_block_size),
-                (cells, genes, layers),
+                (cells, features, layers),
                 (embeddings, graphs, modalities),
             )| AtlasSchema {
                 n_cells,
@@ -116,7 +116,7 @@ fn schema() -> impl Strategy<Value = AtlasSchema> {
                     feature_block_size,
                 },
                 cells,
-                genes,
+                features,
                 layers,
                 embeddings,
                 graphs,

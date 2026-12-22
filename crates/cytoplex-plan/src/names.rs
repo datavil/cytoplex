@@ -12,7 +12,7 @@ use cytoplex_core::{Axis, column_name_problem, member_name_problem};
 use cytoplex_error::CytoplexError;
 
 use crate::plan::Plan;
-use crate::select_genes::quoted;
+use crate::select_features::quoted;
 
 /// What format.md §2.1 accepts, for messages.
 const MEMBER_NAME_RULES: &str = "1 to 64 characters from A-Z a-z 0-9 _ . - that do not start \
@@ -37,12 +37,12 @@ impl MemberGroup {
 }
 
 /// Reserved column names no plan writes, per table: both ID column names in either
-/// table (format.md §5.2; the store writer refuses them too) and, in the gene table,
+/// table (format.md §5.2; the store writer refuses them too) and, in the feature table,
 /// the symbols the scan read for `by='symbol'` (task 3.9).
 pub(crate) fn reserved_columns(axis: Axis) -> &'static [&'static str] {
     match axis {
         Axis::Cells => &["cell_id", "feature_id"],
-        Axis::Genes => &["cell_id", "feature_id", "symbol"],
+        Axis::Features => &["cell_id", "feature_id", "symbol"],
     }
 }
 

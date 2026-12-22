@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use cytoplex_core::{
-    BinaryOp, CellExpr, ExprDtype, ExprNode, GeneExpr, Literal, Source, StrFunction, mixed_axes,
+    BinaryOp, CellExpr, ExprDtype, ExprNode, FeatureExpr, Literal, Source, StrFunction, mixed_axes,
 };
 use cytoplex_error::CytoplexError;
 use polars::prelude::{DataFrame, IntoLazy, NamedFrom, Series, col};
@@ -34,12 +34,12 @@ fn sources_carry_their_tag_and_dtype() {
         expression.to_string(),
         "gene_expression('CD3E', layer='log1p')"
     );
-    let profile = GeneExpr::profile(None, "AAAC-1");
+    let profile = FeatureExpr::profile(None, "AAAC-1");
     assert_eq!(profile.dtype(), ExprDtype::Numeric);
     assert_eq!(profile.to_string(), "cell_profile('AAAC-1')");
-    let embedding = GeneExpr::embedding("pca", 3);
+    let embedding = FeatureExpr::embedding("pca", 3);
     assert_eq!(embedding.dtype(), ExprDtype::Numeric);
-    assert_eq!(embedding.to_string(), "gene_embedding('pca', 3)");
+    assert_eq!(embedding.to_string(), "feature_embedding('pca', 3)");
     assert_eq!(
         CellExpr::embedding("umap", 0).to_string(),
         "cell_embedding('umap', 0)"
@@ -162,13 +162,13 @@ fn comparing_different_kinds_is_ky_e205_and_blames_the_literal() {
 #[test]
 fn mixed_axes_is_ky_e202_with_both_sides() {
     let cell = gt(&n_features(), 200);
-    let gene = GeneExpr::column("highly_variable");
-    let error = mixed_axes("&", &cell, &gene);
+    let feature = FeatureExpr::column("highly_variable");
+    let error = mixed_axes("&", &cell, &feature);
     assert_eq!(error.code(), "CP-E202");
     assert_eq!(
         error.to_string(),
-        "CP-E202: '&' mixes a cell expression (cell_column('n_features') > 200) with a gene \
-         expression (gene_column('highly_variable'))"
+        "CP-E202: '&' mixes a cell expression (cell_column('n_features') > 200) with a feature \
+         expression (feature_column('highly_variable'))"
     );
 }
 

@@ -34,7 +34,7 @@ def temporary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _adata() -> anndata.AnnData:
-    """6 cells x 4 genes: string, categorical, masked and float columns, two matrices."""
+    """6 cells x 4 features: string, categorical, masked and float columns, two matrices."""
     counts = np.random.default_rng(24).poisson(1.0, (6, 4)).astype(np.int64)
     obs = pd.DataFrame(
         {

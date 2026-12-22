@@ -9,7 +9,7 @@ build one yet), and every example runs as a doctest, from the text an agent read
 new method without an example fails here.
 
 Each example runs in a fresh folder, with the namespace ``llms.txt`` states: every name
-of ``cytoplex`` and ``cytoplex.qc``, ``store`` (2 cells x 3 genes, layer ``counts``) and
+of ``cytoplex`` and ``cytoplex.qc``, ``store`` (2 cells x 3 features, layer ``counts``) and
 ``store_with_members`` (the same, listing an embedding and a graph). Small stores keep
 the whole file under a few seconds.
 """
@@ -99,7 +99,7 @@ def test_every_entry_has_an_example() -> None:
 
 
 def _store(folder: Path) -> Path:
-    """The 2-cell, 3-gene store of the examples (as ``tests/test_atlas.py``)."""
+    """The 2-cell, 3-feature store of the examples (as ``tests/test_atlas.py``)."""
     source = folder / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(

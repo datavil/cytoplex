@@ -5,7 +5,7 @@
 //! `pca`'s embedding or loadings, a `umap` layout) or a graph ([`GraphSource`]: the
 //! store, a `neighbors` node's distances or connectivities), as `Pipeline::new`
 //! resolves them in plan order; give their rows keyed by store position ([`Rows`],
-//! [`KeyedGraph`]), so a step reads the row of each cell (or gene) it holds, a sink
+//! [`KeyedGraph`]), so a step reads the row of each cell (or feature) it holds, a sink
 //! writes the rows of the cells it keeps, and a graph is re-indexed to the cells a
 //! filter kept (the subgraph between them, as anndata subsets `obsp`); read the stored
 //! ones once per run ([`StoredMembers`]); and stream the cells a step sees
@@ -36,7 +36,7 @@ pub(crate) enum EmbeddingSource {
     Stored { name: String, axis: Axis },
     /// The cell embedding of the `pca` node at this index of the optimized plan.
     Pca { node: usize },
-    /// The gene loadings of the `pca` node at this index.
+    /// The feature loadings of the `pca` node at this index.
     Loadings { node: usize },
     /// The layout of the `umap` node at this index.
     Umap { node: usize },
@@ -53,7 +53,7 @@ impl EmbeddingSource {
     pub(crate) fn axis(&self) -> Axis {
         match self {
             Self::Stored { axis, .. } => *axis,
-            Self::Loadings { .. } => Axis::Genes,
+            Self::Loadings { .. } => Axis::Features,
             Self::Pca { .. }
             | Self::Umap { .. }
             | Self::Given { .. }
@@ -72,8 +72,8 @@ pub(crate) enum GraphSource {
     Neighbors { node: usize, distances: bool },
 }
 
-/// An embedding's rows: row `r` is store position `keys[r]` (a cell, or a gene for
-/// gene embeddings), `width` values a row.
+/// An embedding's rows: row `r` is store position `keys[r]` (a cell, or a feature for
+/// feature embeddings), `width` values a row.
 #[derive(Debug, Clone)]
 pub(crate) struct Rows {
     pub(crate) keys: Arc<Vec<u64>>,
@@ -110,7 +110,7 @@ impl Rows {
     }
 
     /// The rows of store positions `keys`, in that order; `CP-E126` naming `name` for a
-    /// position without a row (a step kept a cell or gene the producer never saw).
+    /// position without a row (a step kept a cell or feature the producer never saw).
     pub(crate) fn take(
         &self,
         keys: &[u64],
@@ -264,7 +264,7 @@ impl StoredMembers {
                 variance_ratio: pca.variance_ratio().to_vec(),
             })),
             (EmbeddingSource::Loadings { .. }, Some(NodeStatistics::Pca(pca))) => Rows::new(
-                Arc::clone(&pca.genes),
+                Arc::clone(&pca.features),
                 pca.n_components(),
                 FloatValues::F32(pca.loadings().to_vec()),
             ),

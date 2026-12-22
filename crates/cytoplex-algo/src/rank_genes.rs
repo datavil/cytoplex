@@ -3,14 +3,14 @@
 //! returning one Polars frame.
 //!
 //! Does: run a plan's output (the tested layer and the `groupby` cell column) through
-//! the executor and fold it in cell order: per group gene moments ([`GroupMoments`]) in
+//! the executor and fold it in cell order: per group feature moments ([`GroupMoments`]) in
 //! a first pass, which is all the t-test needs (its groups folded in parallel on the
 //! run's pool, each group's cells in order, so the bits never depend on threads); Wilcoxon
-//! also ranks each gene's values among the compared cells ([`RankEntries`]): in that
+//! also ranks each feature's values among the compared cells ([`RankEntries`]): in that
 //! same pass when all stored non-zero values fit in `max_rank_values`, otherwise in
-//! one more pass per range of genes that fits. Then each compared group's statistic,
+//! one more pass per range of features that fits. Then each compared group's statistic,
 //! log2 fold change (from the group and rest means, `expm1`, `+1e-9`), p-value,
-//! adjusted p-value (over all genes), genes ordered by statistic (descending), as
+//! adjusted p-value (over all features), features ordered by statistic (descending), as
 //! `sc.get.rank_genes_groups_df`.
 //! Groups: the `groupby` values as text, in scanpy's category order (an `Enum`'s
 //! categories, numbers by value, text sorted) or as listed in
@@ -70,7 +70,7 @@ impl DifferentialTest {
     }
 }
 
-/// How p-values are adjusted for testing every gene (scanpy's `corr_method`).
+/// How p-values are adjusted for testing every feature (scanpy's `corr_method`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PValueCorrection {
     /// Benjamini-Hochberg false discovery rate (`"benjamini-hochberg"`).
@@ -94,16 +94,16 @@ pub struct RankGenesGroups {
     pub groups: Option<Vec<String>>,
     /// The group every other is compared with; `None` compares with the rest.
     pub reference: Option<String>,
-    /// Keep the first this many genes of each group; `None` keeps every gene.
+    /// Keep the first this many features of each group; `None` keeps every feature.
     pub n_features: Option<NonZeroUsize>,
-    /// Order genes by the absolute statistic.
+    /// Order features by the absolute statistic.
     pub rankby_abs: bool,
     /// Wilcoxon only: correct the variance for ties.
     pub tie_correct: bool,
     /// The p-value adjustment.
     pub correction: PValueCorrection,
     /// Wilcoxon only: at most this many stored values are held at once for ranking;
-    /// more take one more pass over the plan per range of genes that fits.
+    /// more take one more pass over the plan per range of features that fits.
     pub max_rank_values: NonZeroUsize,
 }
 
@@ -141,11 +141,11 @@ fn invalid(parameter: &str, value: &str, problem: &str, accepted: &str) -> Cytop
     }
 }
 
-/// Rank the genes of each group of `parameters.groupby` in `plan`'s output by a
+/// Rank the features of each group of `parameters.groupby` in `plan`'s output by a
 /// differential expression test against the rest (or a reference group), as scanpy's
-/// `rank_genes_groups` then `rank_genes_groups_df`: one row per (group, gene), groups
-/// in order, each group's genes by statistic, descending (ties in gene order); columns
-/// [`RANK_GENES_COLUMNS`] (`String`, `String`, then `Float64`). The plan runs with
+/// `rank_genes_groups` then `rank_genes_groups_df`: one row per (group, feature), groups
+/// in order, each group's features by statistic, descending (ties in feature order);
+/// columns [`RANK_GENES_COLUMNS`] (`String`, `String`, then `Float64`). The plan runs with
 /// `physical` and `execute` once, or more for Wilcoxon over many values.
 ///
 /// # Errors
@@ -178,7 +178,7 @@ pub fn rank_genes_groups(
     let unmet = (0..selection.listed.as_ref().map_or(0, Vec::len)).collect();
     let mut run = Run {
         pipeline: Pipeline::new(&physical, 0)?,
-        plan_gene_ids: plan.genes().to_vec(),
+        plan_feature_ids: plan.features().to_vec(),
         execute,
         layer,
         store,
@@ -195,7 +195,7 @@ pub fn rank_genes_groups(
     };
     let mut first = run.first_pass(parameters)?;
     let groups = run.groups(&first, parameters)?;
-    let n_features = first.gene_ids.len();
+    let n_features = first.feature_ids.len();
     let n_cells = first.n_cells;
     let compared: Vec<usize> = (0..groups.order.len())
         .filter(|group| Some(*group) != groups.reference)
@@ -232,26 +232,26 @@ pub fn rank_genes_groups(
             PValueCorrection::BenjaminiHochberg => benjamini_hochberg(&p_values),
             PValueCorrection::Bonferroni => bonferroni(&p_values, n_features),
         };
-        let key = |gene: usize| {
+        let key = |feature: usize| {
             if parameters.rankby_abs {
-                statistic[gene].abs()
+                statistic[feature].abs()
             } else {
-                statistic[gene]
+                statistic[feature]
             }
         };
-        let mut genes: Vec<usize> = (0..n_features).collect();
-        genes.sort_by(|left, right| key(*right).total_cmp(&key(*left)));
+        let mut features: Vec<usize> = (0..n_features).collect();
+        features.sort_by(|left, right| key(*right).total_cmp(&key(*left)));
         let kept = parameters
             .n_features
             .map_or(n_features, |n| n.get().min(n_features));
         let label = &groups.labels[*group];
-        for gene in genes.into_iter().take(kept) {
+        for feature in features.into_iter().take(kept) {
             frame.group.push(label.clone());
-            frame.feature_id.push(first.gene_ids[gene].clone());
-            frame.statistic.push(statistic[gene]);
-            frame.log_fold_change.push(fold_changes[gene]);
-            frame.p_value.push(p_values[gene]);
-            frame.adjusted_p_value.push(adjusted[gene]);
+            frame.feature_id.push(first.feature_ids[feature].clone());
+            frame.statistic.push(statistic[feature]);
+            frame.log_fold_change.push(fold_changes[feature]);
+            frame.p_value.push(p_values[feature]);
+            frame.adjusted_p_value.push(adjusted[feature]);
         }
     }
     frame.finish()
@@ -302,7 +302,7 @@ impl Selection {
 
 /// What the first pass found.
 struct FirstPass {
-    gene_ids: Vec<String>,
+    feature_ids: Vec<String>,
     n_cells: u64,
     /// Moments by slot (a listed group's position, or a label's code).
     slots: Vec<GroupMoments>,
@@ -313,7 +313,7 @@ struct FirstPass {
 }
 
 impl FirstPass {
-    /// Stored non-zero values per gene over every cell.
+    /// Stored non-zero values per feature over every cell.
     fn nonzero(&self) -> Vec<u64> {
         let mut nonzero = self.remainder.nonzero().to_vec();
         for slot in &self.slots {
@@ -335,7 +335,7 @@ struct Groups {
     reference: Option<usize>,
 }
 
-/// One block's cells: each row's slot and its stored genes and values, straight from
+/// One block's cells: each row's slot and its stored features and values, straight from
 /// the block (no copy, task 12.9).
 struct BlockRows<'a> {
     /// The slot of each row ([`REMAINDER`] for no slot).
@@ -346,7 +346,7 @@ struct BlockRows<'a> {
 }
 
 impl<'a> BlockRows<'a> {
-    /// Row `row`'s genes and values.
+    /// Row `row`'s features and values.
     fn row(&self, row: usize) -> CellRow<'a> {
         let range = self.indptr[row] as usize..self.indptr[row + 1] as usize;
         let values = match self.data {
@@ -354,16 +354,16 @@ impl<'a> BlockRows<'a> {
             CellValues::U32(values) => CellValues::U32(&values[range.clone()]),
         };
         CellRow {
-            genes: &self.indices[range],
+            features: &self.indices[range],
             values,
         }
     }
 }
 
-/// One cell's stored genes and values.
+/// One cell's stored features and values.
 #[derive(Debug, Clone, Copy)]
 struct CellRow<'a> {
-    genes: &'a [u32],
+    features: &'a [u32],
     values: CellValues<'a>,
 }
 
@@ -371,34 +371,34 @@ impl CellRow<'_> {
     /// Fold the cell into a group's moments (each value widened to `f64`).
     fn add_to_moments(self, moments: &mut GroupMoments) {
         match self.values {
-            CellValues::F32(values) => moments.add_cell(row_entries(self.genes, values)),
-            CellValues::U32(values) => moments.add_cell(row_entries(self.genes, values)),
+            CellValues::F32(values) => moments.add_cell(row_entries(self.features, values)),
+            CellValues::U32(values) => moments.add_cell(row_entries(self.features, values)),
         }
     }
 
     /// Add the cell's values to Wilcoxon's values to rank, as slot `slot`.
     fn add_to_entries(self, slot: u32, entries: &mut RankEntries) {
         match self.values {
-            CellValues::F32(values) => entries.add_cell(slot, row_entries(self.genes, values)),
-            CellValues::U32(values) => entries.add_cell(slot, row_entries(self.genes, values)),
+            CellValues::F32(values) => entries.add_cell(slot, row_entries(self.features, values)),
+            CellValues::U32(values) => entries.add_cell(slot, row_entries(self.features, values)),
         }
     }
 }
 
-/// `(gene, value as f64)` of one cell's stored entries.
+/// `(feature, value as f64)` of one cell's stored entries.
 fn row_entries<'a, T: Copy + Into<f64>>(
-    genes: &'a [u32],
+    features: &'a [u32],
     values: &'a [T],
 ) -> impl Iterator<Item = (usize, f64)> + 'a {
-    genes
+    features
         .iter()
         .zip(values)
-        .map(|(gene, value)| (*gene as usize, (*value).into()))
+        .map(|(feature, value)| (*feature as usize, (*value).into()))
 }
 
 /// Fold one block's rows into their groups' moments, the groups in parallel on
 /// `thread_pool` (task 12.9). Each group folds its own rows in cell order, so every
-/// (group, gene) Welford chain sees the same values in the same order as one sequential
+/// (group, feature) Welford chain sees the same values in the same order as one sequential
 /// fold over the cells: the same bits on any number of threads (R11). `groups` are the
 /// slots' moments, the remainder last (it takes the rows of slot [`REMAINDER`]).
 fn fold_groups_parallel(
@@ -450,7 +450,7 @@ fn fold_groups_parallel(
 /// One call's run: the pipeline, and how labels become slots.
 struct Run<'a> {
     pipeline: Pipeline,
-    plan_gene_ids: Vec<String>,
+    plan_feature_ids: Vec<String>,
     execute: &'a ExecuteOptions,
     layer: String,
     store: String,
@@ -501,15 +501,15 @@ impl Run<'_> {
         }
     }
 
-    /// Stream the plan once: the gene IDs, then each block's rows (in cell order, with
+    /// Stream the plan once: the feature IDs, then each block's rows (in cell order, with
     /// their slots) handed to `fold` with the run's thread pool, and the number of cells.
     fn pass(
         &mut self,
         mut fold: impl FnMut(&[String], &rayon::ThreadPool, &BlockRows<'_>),
     ) -> Result<(Vec<String>, u64), CytoplexError> {
         let mut stream = self.pipeline.run(self.execute.clone())?;
-        let gene_ids: Vec<String> = match stream.genes() {
-            Some(genes) => genes
+        let feature_ids: Vec<String> = match stream.features() {
+            Some(features) => features
                 .table()
                 .column("feature_id")
                 .and_then(|column| column.str().cloned())
@@ -519,23 +519,23 @@ impl Run<'_> {
                         .collect()
                 })
                 .map_err(|error| self.corrupt(format!("features.parquet: {error}")))?,
-            // No gene steps: the plan's genes are exactly the stream's.
-            None => self.plan_gene_ids.clone(),
+            // No feature steps: the plan's features are exactly the stream's.
+            None => self.plan_feature_ids.clone(),
         };
         let thread_pool = Arc::clone(stream.thread_pool());
         let mut n_cells = 0;
         while let Some(block) = stream.next() {
             let block = block?;
-            n_cells += self.block(&block, &gene_ids, &thread_pool, &mut fold)?;
+            n_cells += self.block(&block, &feature_ids, &thread_pool, &mut fold)?;
             stream.recycle(block);
         }
-        Ok((gene_ids, n_cells))
+        Ok((feature_ids, n_cells))
     }
 
     fn block(
         &mut self,
         block: &PipelineBlock,
-        gene_ids: &[String],
+        feature_ids: &[String],
         thread_pool: &rayon::ThreadPool,
         fold: &mut impl FnMut(&[String], &rayon::ThreadPool, &BlockRows<'_>),
     ) -> Result<u64, CytoplexError> {
@@ -543,19 +543,19 @@ impl Run<'_> {
         let Some(layer) = block.layers.get(&self.layer) else {
             return Err(self.corrupt(format!("the stream does not carry layer '{}'", self.layer)));
         };
-        if layer.n_features() != gene_ids.len() as u64 {
+        if layer.n_features() != feature_ids.len() as u64 {
             return Err(self.corrupt(format!(
-                "a block of layer '{}' has {} genes, the stream's gene table {}",
+                "a block of layer '{}' has {} features, the stream's feature table {}",
                 self.layer,
                 layer.n_features(),
-                gene_ids.len()
+                feature_ids.len()
             )));
         }
         let mut slots = std::mem::take(&mut self.slots);
         slots.clear();
         slots.extend(labels.iter().map(|label| self.slot(label)));
         fold(
-            gene_ids,
+            feature_ids,
             thread_pool,
             &BlockRows {
                 slots: &slots,
@@ -584,8 +584,8 @@ impl Run<'_> {
         let mut remainder: Option<GroupMoments> = None;
         let mut entries: Option<RankEntries> = None;
         let mut order: Vec<u32> = Vec::new();
-        let (gene_ids, n_cells) = self.pass(|gene_ids, thread_pool, rows| {
-            let n_features = gene_ids.len();
+        let (feature_ids, n_cells) = self.pass(|feature_ids, thread_pool, rows| {
+            let n_features = feature_ids.len();
             let remainder = remainder.get_or_insert_with(|| {
                 if wilcoxon {
                     entries = Some(RankEntries::new(0, n_features, capacity));
@@ -615,7 +615,7 @@ impl Run<'_> {
                 }
             }
         })?;
-        let n_features = gene_ids.len();
+        let n_features = feature_ids.len();
         let listed = self.selection.listed.as_ref().map_or(0, Vec::len);
         while slots.len() < listed {
             slots.push(GroupMoments::new(kind, n_features));
@@ -624,7 +624,7 @@ impl Run<'_> {
             entries = Some(RankEntries::new(0, n_features, capacity));
         }
         Ok(FirstPass {
-            gene_ids,
+            feature_ids,
             n_cells,
             slots,
             remainder: remainder.unwrap_or_else(|| GroupMoments::new(kind, n_features)),
@@ -741,8 +741,8 @@ impl Run<'_> {
         })
     }
 
-    /// Wilcoxon's rank sums `[group][gene]` of every compared group (`compared` order
-    /// as in [`rank_genes_groups`]: groups but the reference), and each gene's tie
+    /// Wilcoxon's rank sums `[group][feature]` of every compared group (`compared` order
+    /// as in [`rank_genes_groups`]: groups but the reference), and each feature's tie
     /// coefficient per compared group: `(sums, ties)`.
     fn rank_sums(
         &mut self,
@@ -751,7 +751,7 @@ impl Run<'_> {
         groups: &Groups,
         parameters: &RankGenesGroups,
     ) -> Result<RankSumTable, CytoplexError> {
-        let n_features = first.gene_ids.len();
+        let n_features = first.feature_ids.len();
         let compared: Vec<usize> = (0..groups.order.len())
             .filter(|group| Some(*group) != groups.reference)
             .collect();
@@ -779,17 +779,17 @@ impl Run<'_> {
                 alone
             })
             .collect();
-        let mut rank = |start: usize, genes: Vec<Vec<(f64, u32)>>| {
+        let mut rank = |start: usize, features: Vec<Vec<(f64, u32)>>| {
             let mut scratch = Vec::new();
-            for (offset, mut values) in genes.into_iter().enumerate() {
-                let gene = start + offset;
+            for (offset, mut values) in features.into_iter().enumerate() {
+                let feature = start + offset;
                 match groups.reference {
                     None => {
                         let result =
                             rank_sums(&mut values, first.n_cells, &positions, &compared_counts);
                         for (position, sum) in result.sums.iter().enumerate() {
-                            table.sums[position][gene] = *sum;
-                            table.ties[position][gene] = result.tie;
+                            table.sums[position][feature] = *sum;
+                            table.ties[position][feature] = result.tie;
                         }
                     }
                     Some(reference) => {
@@ -809,19 +809,19 @@ impl Run<'_> {
                                 &alone[position],
                                 &[counts[*group]],
                             );
-                            table.sums[position][gene] = result.sums[0];
-                            table.ties[position][gene] = result.tie;
+                            table.sums[position][feature] = result.sums[0];
+                            table.ties[position][feature] = result.tie;
                         }
                     }
                 }
             }
         };
         if let Some(entries) = entries {
-            let (start, genes) = entries.into_genes();
-            rank(start, genes);
+            let (start, features) = entries.into_features();
+            rank(start, features);
             return Ok(table);
         }
-        // Too many values at once: one pass per range of genes that fits.
+        // Too many values at once: one pass per range of features that fits.
         let capacity = parameters.max_rank_values.get();
         let nonzero = first.nonzero();
         let mut start = 0;
@@ -847,22 +847,22 @@ impl Run<'_> {
                     self.corrupt("a later pass streamed more values than the first".to_owned())
                 );
             }
-            let (start_gene, genes) = entries.into_genes();
-            rank(start_gene, genes);
+            let (start_feature, features) = entries.into_features();
+            rank(start_feature, features);
             start = end;
         }
         Ok(table)
     }
 }
 
-/// Wilcoxon's rank sums and tie coefficients, `[compared group][gene]`.
+/// Wilcoxon's rank sums and tie coefficients, `[compared group][feature]`.
 struct RankSumTable {
     sums: Vec<Vec<f64>>,
     ties: Vec<Vec<f64>>,
 }
 
 /// Welch's t statistics and p-values of each compared group, `(statistic, p)` per
-/// gene, as scanpy's `_RankGenes.t_test`.
+/// feature, as scanpy's `_RankGenes.t_test`.
 fn t_test(
     statistics: &GroupStatistics,
     compared: &[usize],

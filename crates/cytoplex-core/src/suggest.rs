@@ -175,10 +175,10 @@ mod tests {
 
     #[test]
     fn top_three_best_first_ties_in_candidate_order() {
-        let genes = [
+        let features = [
             "CD34", "CD302", "CD38", "CD36", "CD3E", "CD3D", "CD3G", "CD3EAP", "CD37",
         ];
-        assert_eq!(suggest("CD3", genes), ["CD3E", "CD3D", "CD3G"]);
+        assert_eq!(suggest("CD3", features), ["CD3E", "CD3D", "CD3G"]);
         assert_eq!(suggest("count", ["log1p", "counts"]), ["counts"]);
         assert!(suggest("x", ["counts", "log1p"]).is_empty());
         assert!(suggest("CD3", []).is_empty());

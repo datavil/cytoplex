@@ -12,12 +12,12 @@
 //!
 //! ```text
 //! logical plan
-//!   node 1 FILTER_GENES gene_column('feature_type') == 'Gene Expression' <- node 0
-//!   node 0 SCAN "pbmc.cpx" (2 cells x 3 genes)
+//!   node 1 FILTER_FEATURES feature_column('feature_type') == 'Gene Expression' <- node 0
+//!   node 0 SCAN "pbmc.cpx" (2 cells x 3 features)
 //! optimized plan
-//!   output #1 reads [layer:counts, genes:feature_type, genes:symbol]
-//!   #1 FILTER_GENES gene_column('feature_type') == 'Gene Expression' <- #0 (node 1) [device=cpu passes=1 blocks=4096 cells]
-//!   #0 SCAN "pbmc.cpx" (2 cells x 3 genes) reads [layer:counts, genes:feature_type, genes:symbol] (node 0) [device=cpu passes=1 blocks=4096 cells]
+//!   output #1 reads [layer:counts, features:feature_type, features:symbol]
+//!   #1 FILTER_FEATURES feature_column('feature_type') == 'Gene Expression' <- #0 (node 1) [device=cpu passes=1 blocks=4096 cells]
+//!   #0 SCAN "pbmc.cpx" (2 cells x 3 features) reads [layer:counts, features:feature_type, features:symbol] (node 0) [device=cpu passes=1 blocks=4096 cells]
 //! ```
 //!
 //! A plan that asks for a device other than the CPU (`on`, task 9.1) gets one more
@@ -66,7 +66,7 @@ pub struct Explain {
 pub struct LogicalEntry {
     /// Its stable node ID (position from the scan).
     pub id: u64,
-    /// Its name (`FILTER_GENES`).
+    /// Its name (`FILTER_FEATURES`).
     pub name: &'static str,
     /// Its parameters, names resolved in full.
     pub parameters: String,
@@ -278,7 +278,7 @@ impl fmt::Display for Described<'_> {
     }
 }
 
-/// What `explain` warns about `node`, if anything: a centred `scale` stores every gene
+/// What `explain` warns about `node`, if anything: a centred `scale` stores every feature
 /// of every cell, where PCA would centre the sparse layer implicitly (task 6.4).
 fn note(node: &Plan) -> Option<String> {
     match node {
@@ -288,7 +288,7 @@ fn note(node: &Plan) -> Option<String> {
                 into,
                 ..
             } => Some(format!(
-                "densifies: zero_center=true stores every gene of every cell in {into:?} \
+                "densifies: zero_center=true stores every feature of every cell in {into:?} \
                  (see estimate()); for PCA, give pca the unscaled layer, which it centres \
                  implicitly"
             )),

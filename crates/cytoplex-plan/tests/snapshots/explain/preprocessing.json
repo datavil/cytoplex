@@ -12,7 +12,7 @@
       "name": "SCALE",
       "parameters": "\"logn\" -> \"scaled\" zero_center=true max_value=10",
       "input": 3,
-      "note": "densifies: zero_center=true stores every gene of every cell in \"scaled\" (see estimate()); for PCA, give pca the unscaled layer, which it centres implicitly"
+      "note": "densifies: zero_center=true stores every feature of every cell in \"scaled\" (see estimate()); for PCA, give pca the unscaled layer, which it centres implicitly"
     },
     {
       "id": 3,
@@ -38,7 +38,7 @@
     {
       "id": 0,
       "name": "SCAN",
-      "parameters": "\"synthetic.cpx\" (24 cells x 6 genes)",
+      "parameters": "\"synthetic.cpx\" (24 cells x 6 features)",
       "input": null,
       "note": null
     }
@@ -60,14 +60,14 @@
           "cells:batch",
           "cells:score",
           "cells:total_counts",
-          "genes:highly_variable",
-          "genes:highly_variable_nbatches",
-          "genes:highly_variable_rank",
-          "genes:mean",
-          "genes:means",
-          "genes:symbol",
-          "genes:variances",
-          "genes:variances_norm",
+          "features:highly_variable",
+          "features:highly_variable_nbatches",
+          "features:highly_variable_rank",
+          "features:mean",
+          "features:means",
+          "features:symbol",
+          "features:variances",
+          "features:variances_norm",
           "embedding:PCs",
           "embedding:X_new",
           "embedding:X_new_loadings",
@@ -161,15 +161,15 @@
       {
         "index": 0,
         "name": "SCAN",
-        "parameters": "\"synthetic.cpx\" (24 cells x 6 genes)",
+        "parameters": "\"synthetic.cpx\" (24 cells x 6 features)",
         "reads": [
           "layer:counts",
           "layer:log1p",
           "cells:batch",
           "cells:score",
           "cells:total_counts",
-          "genes:mean",
-          "genes:symbol",
+          "features:mean",
+          "features:symbol",
           "embedding:PCs",
           "embedding:X_pca",
           "graph:connectivities"

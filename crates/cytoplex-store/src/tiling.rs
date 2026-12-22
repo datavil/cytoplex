@@ -22,7 +22,7 @@ const SHARD_BYTES_LIMIT: u64 = 1 << 31;
 pub struct TileGrid {
     /// Number of cells.
     n_cells: u64,
-    /// Number of genes.
+    /// Number of features.
     n_features: u64,
     /// `C`.
     cell_block_size: u64,
@@ -67,7 +67,7 @@ impl TileGrid {
             "n_features",
             u128::from(n_features),
             U32_LIMIT,
-            "split the genes into several stores",
+            "split the features into several stores",
         )?;
         check_limit(
             "cell_block_size * feature_block_size",
@@ -99,7 +99,7 @@ impl TileGrid {
         self.n_cells
     }
 
-    /// Number of genes.
+    /// Number of features.
     pub fn n_features(&self) -> u64 {
         self.n_features
     }
@@ -109,7 +109,7 @@ impl TileGrid {
         self.cell_block_size
     }
 
-    /// `G`, genes per gene block.
+    /// `G`, features per feature block.
     pub fn feature_block_size(&self) -> u64 {
         self.feature_block_size
     }
@@ -136,7 +136,7 @@ impl TileGrid {
         self.cell_block_size.min(self.n_cells - start)
     }
 
-    /// Width of gene block `block`: `G`, except possibly for the last block.
+    /// Width of feature block `block`: `G`, except possibly for the last block.
     pub fn width(&self, block: u64) -> u64 {
         let start = block * self.feature_block_size;
         self.feature_block_size.min(self.n_features - start)
@@ -210,7 +210,7 @@ mod tests {
         assert!(error.to_string().contains("n_cells is 4294967296"));
         let error = TileGrid::new(1, 1 << 32, tiling(4, 4)).unwrap_err();
         assert!(error.to_string().contains("n_features"));
-        // 2^20 gene blocks of width 1 with C = 1023: 2^20 * 1024 * 4 = 2^32 bytes.
+        // 2^20 feature blocks of width 1 with C = 1023: 2^20 * 1024 * 4 = 2^32 bytes.
         let error = TileGrid::new(1, 1 << 20, tiling(1023, 1)).unwrap_err();
         assert!(error.to_string().contains("indptr shard"));
         let fits = TileGrid::new(1, 1 << 19, tiling(1023, 1)).unwrap();

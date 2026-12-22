@@ -1,13 +1,13 @@
-//! The node that adds cell or gene columns computed outside cytoplex, matched by ID:
-//! `join_cells` and `join_genes` (issue #21).
+//! The node that adds cell or feature columns computed outside cytoplex, matched by ID:
+//! `join_cells` and `join_features` (issue #21).
 //!
 //! Does: hold the joined frame by value (its IDs and its other columns), shared behind an
 //! `Arc` so plans built on it copy nothing. A left join: the axis does not change, a cell
-//! or gene whose ID the frame does not have gets null, and an ID the store does not have
+//! or feature whose ID the frame does not have gets null, and an ID the store does not have
 //! is ignored. Its output schema replaces a column of the same name in place and appends
 //! the others, as `with_cells` does, each without lineage. Per-cell: a value depends on
-//! the cell's own ID alone, so cell filters may move across the node. `join_genes`
-//! refuses a frame none of whose IDs the scanned store has (a plan holds the gene IDs).
+//! the cell's own ID alone, so cell filters may move across the node. `join_features`
+//! refuses a frame none of whose IDs the scanned store has (a plan holds the feature IDs).
 //! Does not: look a cell ID up (a plan holds none; the executor does, and refuses a frame
 //! without a match when the plan runs), or read a Python frame (cytoplex-py).
 
@@ -21,7 +21,7 @@ use cytoplex_error::CytoplexError;
 use crate::node::{CellScope, LogicalNode, Transform};
 use crate::plan::Plan;
 use crate::plan_schema::PlanSchema;
-use crate::select_genes::quoted;
+use crate::select_features::quoted;
 
 /// What a joined column may hold, for error messages.
 const ACCEPTED_DTYPES: &str = "columns of dtype Boolean, Int8 to Int64, UInt8 to UInt64, \
@@ -174,7 +174,7 @@ struct JoinedFrame {
     columns: Vec<JoinedColumn>,
 }
 
-/// The parameters of `join_cells` and `join_genes`: a frame given by value.
+/// The parameters of `join_cells` and `join_features`: a frame given by value.
 #[derive(Debug, Clone)]
 pub struct JoinTable {
     axis: Axis,
@@ -182,7 +182,7 @@ pub struct JoinTable {
 }
 
 impl JoinTable {
-    /// `columns`, whose `i`-th values belong to the cell or gene `ids[i]`. Checked by
+    /// `columns`, whose `i`-th values belong to the cell or feature `ids[i]`. Checked by
     /// [`Plan::join_table`].
     pub fn new(axis: Axis, ids: Vec<String>, columns: Vec<JoinedColumn>) -> Self {
         Self {
@@ -196,7 +196,7 @@ impl JoinTable {
         self.axis
     }
 
-    /// The frame's cell or gene IDs, in its order.
+    /// The frame's cell or feature IDs, in its order.
     pub fn ids(&self) -> &[String] {
         &self.frame.ids
     }
@@ -211,7 +211,7 @@ impl JoinTable {
     pub fn no_match(&self, known: Option<&str>) -> CytoplexError {
         let kind = match self.axis {
             Axis::Cells => "cell",
-            Axis::Genes => "gene",
+            Axis::Features => "feature",
         };
         let problem = match (self.frame.ids.first(), known) {
             (None, _) => "it has no row, so it matches nothing".to_owned(),
@@ -244,14 +244,14 @@ impl LogicalNode for JoinTable {
     fn name(&self) -> &'static str {
         match self.axis {
             Axis::Cells => "JOIN_CELLS",
-            Axis::Genes => "JOIN_GENES",
+            Axis::Features => "JOIN_FEATURES",
         }
     }
 
     fn method(&self) -> &'static str {
         match self.axis {
             Axis::Cells => "join_cells",
-            Axis::Genes => "join_genes",
+            Axis::Features => "join_features",
         }
     }
 
@@ -289,14 +289,14 @@ impl Transform for JoinTable {
 }
 
 impl Plan {
-    /// This plan with the columns of `params` added to its cell or gene table, or
+    /// This plan with the columns of `params` added to its cell or feature table, or
     /// replacing those of the same name, each row matched by ID (a left join).
     ///
     /// # Errors
     /// `CP-E215` for a frame without rows, without a column besides its IDs or with a
     /// repeated ID; for a column name that breaks format.md §5.6, is reserved or is
     /// repeated; for values that do not fit their dtype or the number of IDs; and for
-    /// gene IDs none of which the scanned store has. `CP-E216` if this plan ends in a
+    /// feature IDs none of which the scanned store has. `CP-E216` if this plan ends in a
     /// sink.
     pub fn join_table(self: &Arc<Self>, params: JoinTable) -> Result<Arc<Self>, CytoplexError> {
         let method = params.method();
@@ -349,8 +349,8 @@ impl Plan {
                 "a frame with one row per ID (such as frame.unique(subset=...))",
             ));
         }
-        if params.axis == Axis::Genes {
-            let known = self.state().gene_ids.ordered();
+        if params.axis == Axis::Features {
+            let known = self.state().feature_ids.ordered();
             if !known.iter().any(|id| seen.contains(id.as_str())) {
                 return Err(params.no_match(known.first().map(String::as_str)));
             }

@@ -14,9 +14,9 @@
 //! ([`Kernels::divide_rows`]); `log1p` is cytoplex's [`crate::log1p`] ([`Kernels::log1p`],
 //! correctly rounded where numpy's `float32` `log1p` may be 1 ulp off, deviations.md);
 //! both keep zeros at zero, so a block keeps its structure.
-//! Right before a gene selection (task 12.10, [`ElementwiseMaps::apply_then_select`]),
-//! the maps run on the genes the selection keeps only, `normalize_total` dividing by
-//! the totals of the whole rows: the same bits as mapping every gene and then selecting.
+//! Right before a feature selection (task 12.10, [`ElementwiseMaps::apply_then_select`]),
+//! the maps run on the features the selection keeps only, `normalize_total` dividing by
+//! the totals of the whole rows: the same bits as mapping every feature and then selecting.
 //! A median `normalize_total` runs here once its statistics pass found the median
 //! ([`ElementwiseMaps::with_median`], task 5.4).
 //! **On a GPU** (task 9.2, [`ElementwiseMaps::on_gpu`]): the same steps through the
@@ -35,7 +35,7 @@ use cytoplex_plan::{ElementwiseOp, MapElementwise};
 use cytoplex_store::{CellBlock, CellData, CellValues, ValueDtype};
 
 use crate::cell_block_pool::CellBlockPool;
-use crate::gene_steps::GeneSelection;
+use crate::feature_steps::FeatureSelection;
 use crate::kernels::{KernelValue, Kernels};
 use crate::pipeline_block::PipelineBlock;
 
@@ -110,7 +110,7 @@ impl ElementwiseMaps {
     }
 
     /// The divisors of the maps' `normalize_total`s on `block`'s whole rows, by map
-    /// position, when the maps may run on the genes of a gene selection that follows
+    /// position, when the maps may run on the features of a feature selection that follows
     /// them (task 12.10, [`ElementwiseMaps::apply_then_select`]): with the CPU kernels,
     /// every `normalize_total` reading a layer the block brings (not one an earlier map
     /// of the pass writes). `None` when they may not, or when an input layer is
@@ -141,18 +141,18 @@ impl ElementwiseMaps {
 
     /// The maps, then `selection`, on `block` (task 12.10), given
     /// [`ElementwiseMaps::divisors_before_selection`]: the block's layers are cut to
-    /// the selected genes first, then the maps run on the kept genes only, each
+    /// the selected features first, then the maps run on the kept features only, each
     /// `normalize_total` dividing by the divisors of its input's whole rows and each
     /// kept value going through the same division and `log1p`. So the bits are those
-    /// of the maps and then the selection, without mapping the genes the selection
+    /// of the maps and then the selection, without mapping the features the selection
     /// drops. `kept` are the layers the block keeps after both (a selection reads none).
     ///
     /// # Errors
-    /// As [`ElementwiseMaps::apply`] and [`GeneSelection::apply`].
+    /// As [`ElementwiseMaps::apply`] and [`FeatureSelection::apply`].
     pub(crate) fn apply_then_select(
         &self,
         mut block: PipelineBlock,
-        selection: &GeneSelection,
+        selection: &FeatureSelection,
         divisors: &[(usize, Vec<f32>)],
         pool: &CellBlockPool,
         store: &str,
@@ -181,7 +181,7 @@ impl ElementwiseMaps {
     }
 
     /// [`ElementwiseMaps::apply`], the maps at the positions in `divisors` dividing
-    /// each row by the divisor given (found before a gene selection) instead of their
+    /// each row by the divisor given (found before a feature selection) instead of their
     /// input's own totals.
     fn apply_with(
         &self,
@@ -456,8 +456,8 @@ mod tests {
     }
 
     #[test]
-    fn maps_before_a_gene_selection_give_the_bits_of_maps_then_selection() {
-        // Task 12.10: totals from the whole rows, then only the kept genes mapped.
+    fn maps_before_a_feature_selection_give_the_bits_of_maps_then_selection() {
+        // Task 12.10: totals from the whole rows, then only the kept features mapped.
         let counts = CellBlock::from_u32(
             vec![0, 3, 3, 6],
             vec![0, 2, 4, 1, 2, 3],
@@ -473,13 +473,13 @@ mod tests {
         };
         let every = BTreeSet::from(["counts", "norm", "log1p"].map(str::to_owned));
         let only_log1p = BTreeSet::from(["log1p".to_owned()]);
-        // Genes 2 and 4 kept in order, and 4, 1, 2 reordered.
+        // Features 2 and 4 kept in order, and 4, 1, 2 reordered.
         for (selected, kept) in [
             (vec![2_u32, 4], &every),
             (vec![2, 4], &only_log1p),
             (vec![4, 1, 2], &every),
         ] {
-            let selection = GeneSelection::new(&selected, 5);
+            let selection = FeatureSelection::new(&selected, 5);
             let maps = ElementwiseMaps::new(normalize_then_log1p(), Some(kept));
             let pool = CellBlockPool::new(8);
             let expected = maps.apply(block(), &pool, "store", kept).unwrap();
@@ -493,7 +493,10 @@ mod tests {
                 expected.layers.keys().collect::<Vec<_>>()
             );
             for (name, layer) in &expected.layers {
-                assert_eq!(&got.layers[name], layer, "layer {name}, genes {selected:?}");
+                assert_eq!(
+                    &got.layers[name], layer,
+                    "layer {name}, features {selected:?}"
+                );
             }
         }
         // A normalize_total of a layer the pass writes does not qualify.

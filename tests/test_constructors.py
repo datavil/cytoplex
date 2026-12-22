@@ -1,11 +1,11 @@
 """Task 3.4: the expression constructors.
 
-``cell_column``, ``gene_column``, ``gene_expression``, ``cell_profile``,
-``cell_embedding``, ``gene_embedding`` and ``feature``: the class, axis and dtype each
+``cell_column``, ``feature_column``, ``gene_expression``, ``cell_profile``,
+``cell_embedding``, ``feature_embedding`` and ``feature``: the class, axis and dtype each
 returns, explicit arguments (R7), the coded errors ``CP-E208`` and ``CP-E209``, and that
 ``repr`` is code that rebuilds the expression. ``feature`` only parses its name; the
 resolver is task 3.5. Doctests: ``tests/test_docstrings.py``. Rust tests:
-``crates/cytoplex-core/tests/it/feature_names.rs``.
+``crates/cytoplex-core/tests/it/col_names.rs``.
 """
 
 from collections.abc import Callable
@@ -19,8 +19,8 @@ from cytoplex import (
     cell_embedding,
     cell_profile,
     feature,
-    gene_column,
-    gene_embedding,
+    feature_column,
+    feature_embedding,
     gene_expression,
 )
 from cytoplex.dtypes import Numeric, Unknown
@@ -39,15 +39,19 @@ _CELL: list[tuple[Callable[[], Any], str, type]] = [
     (lambda: feature("meta:cluster"), "feature('meta:cluster')", Unknown),
 ]
 
-_GENE: list[tuple[Callable[[], Any], str, type]] = [
-    (lambda: gene_column("symbol"), "gene_column('symbol')", Unknown),
+_FEATURE: list[tuple[Callable[[], Any], str, type]] = [
+    (lambda: feature_column("symbol"), "feature_column('symbol')", Unknown),
     (lambda: cell_profile("AAAC-1"), "cell_profile('AAAC-1')", Numeric),
     (
         lambda: cell_profile("AAAC-1", layer="counts"),
         "cell_profile('AAAC-1', layer='counts')",
         Numeric,
     ),
-    (lambda: gene_embedding("loadings", 3), "gene_embedding('loadings', 3)", Numeric),
+    (
+        lambda: feature_embedding("loadings", 3),
+        "feature_embedding('loadings', 3)",
+        Numeric,
+    ),
 ]
 
 
@@ -59,15 +63,15 @@ def test_cell_constructors(build: Callable[[], Any], code: str, dtype: type) -> 
     assert isinstance(expression, _cytoplex.CellExpr)
 
 
-@pytest.mark.parametrize(("build", "code", "dtype"), _GENE)
-def test_gene_constructors(build: Callable[[], Any], code: str, dtype: type) -> None:
+@pytest.mark.parametrize(("build", "code", "dtype"), _FEATURE)
+def test_feature_constructors(build: Callable[[], Any], code: str, dtype: type) -> None:
     expression = build()
     assert repr(expression) == code
     assert expression.dtype is dtype
-    assert isinstance(expression, _cytoplex.GeneExpr)
+    assert isinstance(expression, _cytoplex.FeatureExpr)
 
 
-@pytest.mark.parametrize(("build", "code", "dtype"), _CELL + _GENE)
+@pytest.mark.parametrize(("build", "code", "dtype"), _CELL + _FEATURE)
 def test_repr_rebuilds_the_expression(
     build: Callable[[], Any], code: str, dtype: type
 ) -> None:
@@ -80,11 +84,11 @@ def test_repr_rebuilds_the_expression(
 def test_constructors_are_exported() -> None:
     for name in (
         "cell_column",
-        "gene_column",
+        "feature_column",
         "gene_expression",
         "cell_profile",
         "cell_embedding",
-        "gene_embedding",
+        "feature_embedding",
         "feature",
     ):
         assert name in cytoplex.__all__
@@ -112,7 +116,7 @@ def test_constructors_mix_axes_like_columns() -> None:
     assert raised.value.code == "CP-E202"
     mixed_feature: Any = feature("CD3E")
     with pytest.raises(cytoplex.AxisError):
-        _ = mixed_feature + gene_embedding("loadings", 0)
+        _ = mixed_feature + feature_embedding("loadings", 0)
 
 
 @pytest.mark.parametrize(
@@ -155,7 +159,7 @@ def test_feature_splits_at_the_first_colon() -> None:
         (object(), "an object"),
     ],
 )
-@pytest.mark.parametrize("constructor", [cell_embedding, gene_embedding])
+@pytest.mark.parametrize("constructor", [cell_embedding, feature_embedding])
 def test_embedding_component_is_ky_e209(
     constructor: Callable[..., Any], component: object, got: str
 ) -> None:

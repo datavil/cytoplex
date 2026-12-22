@@ -2,7 +2,7 @@
 
 What it does: :class:`SideBySide` holds one dataset as an AnnData and as an atlas; each
 step method runs scanpy's function on the first and cytoplex's on the second with the
-same parameters, then asserts that they agree within ``tolerances.toml`` (cell and gene
+same parameters, then asserts that they agree within ``tolerances.toml`` (cell and feature
 IDs in order, the matrix after the step, the columns it adds). Steps chain in any
 order, so a workflow is a list of calls and each of its steps is checked.
 
@@ -34,7 +34,7 @@ import numpy as np
 import polars
 import scanpy as sc
 from anndata import AnnData
-from cytoplex import _cytoplex, cell_column, gene_column, qc
+from cytoplex import _cytoplex, cell_column, feature_column, qc
 from fixtures.make_reference import (
     _rb_quality,  # pyright: ignore[reportPrivateUsage]
 )
@@ -122,42 +122,42 @@ class SideBySide:
         return to_dense(self.atlas.layer(self.layer).to_scipy())
 
     def check_matrix(self, *, relative: float = 0.0, absolute: float = 0.0) -> None:
-        """Assert the same cells, the same genes and the same matrix."""
+        """Assert the same cells, the same features and the same matrix."""
         assert self.atlas.cell_ids().to_list() == list(self.adata.obs_names)
-        assert self.atlas.gene_ids().to_list() == list(self.adata.var_names)
+        assert self.atlas.feature_ids().to_list() == list(self.adata.var_names)
         assert_close(
             self.matrix(), to_dense(self.adata.X), relative=relative, absolute=absolute
         )
 
     # Quality control and filters.
 
-    def check_quality_control(self, gene_set: str, top: tuple[int, ...]) -> None:
+    def check_quality_control(self, feature_set: str, top: tuple[int, ...]) -> None:
         """Compare ``calculate_qc_metrics`` of the current matrix, with the boolean
-        gene column ``gene_set`` and the ``top`` most expressed genes."""
+        feature column ``feature_set`` and the ``top`` most expressed features."""
         metrics = sc.pp.calculate_qc_metrics(
             self.adata,
-            qc_vars=[gene_set],
+            qc_vars=[feature_set],
             percent_top=list(top),
             log1p=True,
             inplace=False,
         )
         assert metrics is not None
-        cells, genes = metrics
-        flag = gene_column(gene_set)
+        cells, features = metrics
+        flag = feature_column(feature_set)
         obs = self.atlas.with_cells(
             total=qc.total_counts(),
-            detected=qc.genes_detected(),
+            detected=qc.features_detected(),
             in_set=qc.total_counts_in(flag),
             percent=qc.percent_counts_in(flag),
             log_total=qc.total_counts().log1p(),
-            **{f"top_{n}": qc.percent_counts_in_top_genes(n) for n in top},
+            **{f"top_{n}": qc.percent_counts_in_top_features(n) for n in top},
         ).cells.to_polars()
         values = tolerance("qc.values")
         for name, reference in {
             "total": "total_counts",
             "detected": "n_genes_by_counts",
-            "in_set": f"total_counts_{gene_set}",
-            "percent": f"pct_counts_{gene_set}",
+            "in_set": f"total_counts_{feature_set}",
+            "percent": f"pct_counts_{feature_set}",
             "log_total": "log1p_total_counts",
         }.items():
             assert_close(column(obs, name), cells[reference], relative=values)
@@ -165,11 +165,11 @@ class SideBySide:
             assert_close(
                 column(obs, f"top_{n}"),
                 cells[f"pct_counts_in_top_{n}_genes"],
-                relative=tolerance("qc.top_genes"),
+                relative=tolerance("qc.top_features"),
             )
-        var = self.atlas.with_genes(
-            total=qc.gene_total_counts(),
-            mean=qc.gene_mean_counts(),
+        var = self.atlas.with_features(
+            total=qc.feature_total_counts(),
+            mean=qc.feature_mean_counts(),
             detected=qc.cells_detected(),
             dropout=qc.percent_dropout(),
         ).genes.to_polars()
@@ -179,7 +179,7 @@ class SideBySide:
             "detected": "n_cells_by_counts",
             "dropout": "pct_dropout_by_counts",
         }.items():
-            assert_close(column(var, name), genes[reference], relative=values)
+            assert_close(column(var, name), features[reference], relative=values)
 
     def filter_cells(
         self, *, min_counts: float | None = None, min_genes: int | None = None
@@ -190,7 +190,7 @@ class SideBySide:
             self.atlas = self.atlas.filter(qc.total_counts() >= min_counts)
         if min_genes is not None:
             sc.pp.filter_cells(self.adata, min_genes=min_genes)
-            self.atlas = self.atlas.filter(qc.genes_detected() >= min_genes)
+            self.atlas = self.atlas.filter(qc.features_detected() >= min_genes)
 
     def filter_genes(
         self, *, min_counts: float | None = None, min_cells: int | None = None
@@ -198,7 +198,7 @@ class SideBySide:
         """``sc.pp.filter_genes`` with the one limit that is given."""
         if min_counts is not None:
             sc.pp.filter_genes(self.adata, min_counts=min_counts)  # pyright: ignore[reportArgumentType]
-            self.atlas = self.atlas.filter(qc.gene_total_counts() >= min_counts)
+            self.atlas = self.atlas.filter(qc.feature_total_counts() >= min_counts)
         if min_cells is not None:
             sc.pp.filter_genes(self.adata, min_cells=min_cells)
             self.atlas = self.atlas.filter(qc.cells_detected() >= min_cells)
@@ -209,9 +209,9 @@ class SideBySide:
         self.atlas = self.atlas.filter(cell_column(name) == value)
 
     def keep_highly_variable(self) -> None:
-        """Keep the genes flagged by the last :meth:`highly_variable_genes`."""
+        """Keep the features flagged by the last :meth:`highly_variable_genes`."""
         self.adata = self.adata[:, self.adata.var["highly_variable"]].copy()
-        self.atlas = self.atlas.filter(gene_column("highly_variable"))
+        self.atlas = self.atlas.filter(feature_column("highly_variable"))
 
     # Steps that make a matrix.
 
@@ -248,7 +248,7 @@ class SideBySide:
         )
         self.check_matrix(absolute=tolerance("scale.values"))
 
-    # Genes.
+    # Features.
 
     def highly_variable_genes(
         self,
@@ -268,7 +268,7 @@ class SideBySide:
             inplace=False,
         )
         assert reference is not None
-        # Without `n_top_genes`, scanpy returns the batched table sorted by gene ID.
+        # Without `n_top_genes`, scanpy returns the batched table sorted by feature ID.
         reference = reference.loc[self.adata.var_names]
         self.adata.var["highly_variable"] = reference["highly_variable"].to_numpy()
         self.atlas = self.atlas.highly_variable_genes(
@@ -277,16 +277,16 @@ class SideBySide:
             n_top_genes=n_top_genes,
             batch_key=batch_key,
         )
-        genes = self.atlas.genes.to_polars()
+        features = self.atlas.genes.to_polars()
         exact = ["highly_variable"]
         if batch_key is not None:
             exact.append("highly_variable_nbatches")
         for name in exact:
-            assert_close(column(genes, name), reference[name])
+            assert_close(column(features, name), reference[name])
         statistics = tolerance("hvg.statistics")
         for name in _HVG_COLUMNS[flavor]:
             assert_close(
-                column(genes, name),
+                column(features, name),
                 reference[name],
                 relative=statistics,
                 absolute=statistics if name.endswith("_norm") else 0.0,
@@ -297,9 +297,9 @@ class SideBySide:
     def pca(
         self, n_components: int, *, n_leading: int = 2, defaults: bool = False
     ) -> None:
-        """``sc.pp.pca`` of every gene of the current matrix, or with ``defaults`` of the
-        genes each side picks by default (scanpy's ``mask_var``, cytoplex's
-        ``genes="auto"``: ``highly_variable`` when it exists); both sides continue from
+        """``sc.pp.pca`` of every feature of the current matrix, or with ``defaults`` of the
+        features each side picks by default (scanpy's ``mask_var``, cytoplex's
+        ``features="auto"``: ``highly_variable`` when it exists); both sides continue from
         scanpy's embedding."""
         if defaults:
             sc.pp.pca(self.adata, n_comps=n_components)
@@ -313,7 +313,7 @@ class SideBySide:
                 into="own_pca",
                 n_components=n_components,
                 seed=0,
-                genes=None,
+                features=None,
             )
         embedding = to_dense(result.embedding("own_pca").to_numpy())
         loadings = to_dense(result.embedding("own_pca_loadings").to_numpy())
@@ -420,7 +420,7 @@ class SideBySide:
         groups: list[str] | None = None,
         tie_correct: bool = False,
     ) -> None:
-        """``sc.tl.rank_genes_groups`` of every gene, joined by group and gene (tied
+        """``sc.tl.rank_genes_groups`` of every feature, joined by group and feature (tied
         scores may come in another order).
 
         scanpy ranks cytoplex's matrix, which the step that made it compared with

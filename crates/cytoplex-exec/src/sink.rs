@@ -5,18 +5,19 @@
 //! when the pipeline is lowered: the members its output reads (every member for a
 //! `sink_zarr`, `sink_h5ad` or `collect()`; only the one a handle terminal reads for its
 //! temporary store, task 5.19, so the optimizer leaves out what feeds nothing else): the
-//! layers (name order, the dtype its schema declares), the cell and gene table columns
+//! layers (name order, the dtype its schema declares), the cell and feature table columns
 //! of its schema in schema order, the ID columns always
-//! (stored columns at the kept cells, `with_cells`/`with_genes` columns added or
+//! (stored columns at the kept cells, `with_cells`/`with_features` columns added or
 //! replacing stored ones), with lineage carried for stored derived columns still valid,
 //! and stale ones (those a read would refuse with `CP-E301`, task 3.8) dropped.
 //! [`Pipeline::sink`] drains the output's stream into 2.5's [`StoreWriter`] (each block
 //! pushed as it arrives, the blocks recycled) and finishes it with the cell table of
-//! the kept cells and the gene table of the genes present (5.8's [`crate::Genes`]). An
+//! the kept cells and the feature table of the features present (5.8's
+//! [`crate::Features`]). An
 //! `.h5ad` is drained the same way into [`H5adWriter`] (task 12.8: the plan's default
 //! layer as `X`, the content 2.7's export gives for the same store, with no store
 //! compressed and decoded in between); one whose positions might not fit int32
-//! ([`H5adWriter::fits`], from the scanned cells and the output's genes) is still
+//! ([`H5adWriter::fits`], from the scanned cells and the output's features) is still
 //! written as a store in a hidden temporary directory next to the target, exported by
 //! 2.7's [`cytoplex_store::sink_h5ad`] and deleted. Every write (the writer's pushes and
 //! finish, the `.h5ad` export) runs on the run's rayon pool, of the threads asked for
@@ -30,30 +31,30 @@
 //! Embeddings and graphs (task 5.11): every one the output reads is written, from the
 //! scanned store or from the statistics of the node that computed it (`pca`'s
 //! embedding and loadings, `umap`'s layout, `neighbors`' graphs), at the rows of the
-//! cells written (in their order) and of the genes present; a graph keeps the edges
+//! cells written (in their order) and of the features present; a graph keeps the edges
 //! between the cells written, re-indexed (anndata's `obsp` subset). The plan is
 //! recorded in `provenance.json` without its sink step (so the target path is not part
 //! of the store), with its seeds, the run's start and the seconds each node took (task
 //! 8.5: a node with its own passes or in-memory step, and the sink node for the
 //! output's stream and the writes). After a `collect()` the recorded plan also has the steps
 //! before it ([`Plan::recorded`], issue #26), and every node ID written to the store is that
-//! plan's: the ID here plus [`SinkSpec::id_offset`]. A column a `with_cells`/`with_genes` computes from
-//! one layer gets `lineage` naming that layer and the node, so a later plan can
-//! recompute it (`recipe.rs`): only when the sink writes that layer and no node between
-//! the column and the sink rewrites it or changes the other axis, and the table columns
-//! it reads (a QC gene set's gene columns included) reach the sink unchanged (the stored
-//! values then are what the recipe gives on the new store). A gene column computed from the
-//! cells that gets no `lineage` gets `from_cells` instead (issue #16).
-//! Does not: remote targets (the path is a local path), or count the tables,
-//! embeddings and graphs it holds in the estimate (5.10). Cluster labels (6.8) arrive
-//! as an `Enum` computed column and are written as one.
+//! plan's: the ID here plus [`SinkSpec::id_offset`]. A column a
+//! `with_cells`/`with_features` computes from one layer gets `lineage` naming that layer
+//! and the node, so a later plan can recompute it (`recipe.rs`): only when the sink writes
+//! that layer and no node between the column and the sink rewrites it or changes the other
+//! axis, and the table columns it reads (a QC feature set's feature columns included) reach
+//! the sink unchanged (the stored values then are what the recipe gives on the new store).
+//! A feature column computed from the cells that gets no `lineage` gets `from_cells`
+//! instead (issue #16). Does not: remote targets (the path is a local path), or count the
+//! tables, embeddings and graphs it holds in the estimate (5.10). Cluster labels (6.8)
+//! arrive as an `Enum` computed column and are written as one.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
-use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, GeneExpr, Lineage, Source};
+use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, FeatureExpr, Lineage, Source};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{Columns, Member, Members, Plan, Sink, Transform, all_members};
 use cytoplex_store::{
@@ -75,7 +76,7 @@ pub(crate) struct WrittenColumn {
     /// Lineage carried over from the scanned store (a stored derived column), or of a
     /// column the plan computes from one layer (task 5.11).
     pub(crate) lineage: Option<Lineage>,
-    /// A gene column computed from the cells that has no `lineage` to say so (format.md
+    /// A feature column computed from the cells that has no `lineage` to say so (format.md
     /// §8, issue #16).
     pub(crate) from_cells: bool,
     /// An `Enum` recorded as ordered in the scanned store.
@@ -96,7 +97,7 @@ pub(crate) struct SinkSpec {
     /// The layer an `.h5ad` stores as `X`: the plan's default layer, if it carries it.
     pub(crate) x_layer: Option<String>,
     pub(crate) cells: Vec<WrittenColumn>,
-    pub(crate) genes: Vec<WrittenColumn>,
+    pub(crate) features: Vec<WrittenColumn>,
     /// The embeddings and graphs, by name, with their sources (set by
     /// [`SinkSpec::set_members`]).
     pub(crate) embeddings: Vec<(String, Option<EmbeddingSource>)>,
@@ -155,15 +156,15 @@ impl SinkSpec {
             .map(str::to_owned);
         let mut cells = written_columns(plan, Axis::Cells, &layers, id_offset);
         cells.retain(|column| written(Member::column(Axis::Cells, column.name.clone())));
-        let mut genes = written_columns(plan, Axis::Genes, &layers, id_offset);
-        genes.retain(|column| written(Member::column(Axis::Genes, column.name.clone())));
+        let mut features = written_columns(plan, Axis::Features, &layers, id_offset);
+        features.retain(|column| written(Member::column(Axis::Features, column.name.clone())));
         Ok(Self {
             target: node.params().clone(),
             inputs: plan.inputs().map(str::to_owned).collect(),
             tiling: schema.tiling,
             x_layer,
             cells,
-            genes,
+            features,
             embeddings: schema
                 .embeddings
                 .iter()
@@ -219,8 +220,8 @@ fn written_columns(
                             Axis::Cells => plan
                                 .resolve(&CellExpr::column(column.name.clone()))
                                 .is_err(),
-                            Axis::Genes => plan
-                                .resolve(&GeneExpr::column(column.name.clone()))
+                            Axis::Features => plan
+                                .resolve(&FeatureExpr::column(column.name.clone()))
                                 .is_err(),
                         };
                     if stale {
@@ -241,7 +242,7 @@ fn written_columns(
             };
             Some(WrittenColumn {
                 name: column.name.clone(),
-                from_cells: axis == Axis::Genes && lineage.is_none() && column.describes_cells(),
+                from_cells: axis == Axis::Features && lineage.is_none() && column.describes_cells(),
                 lineage,
                 ordered: matches!(column.dtype, ColumnDtype::Enum { ordered: true, .. }),
                 dtype: column.dtype,
@@ -251,13 +252,13 @@ fn written_columns(
 }
 
 /// For a column `name` of `axis` the sink `plan` computes (the last `with_cells` or
-/// `with_genes` writing it), `Some` of its lineage: that node and the one layer its
-/// expression reads (gene values, QC metrics or profiles of it, besides table columns
+/// `with_features` writing it), `Some` of its lineage: that node and the one layer its
+/// expression reads (feature values, QC metrics or profiles of it, besides table columns
 /// and literals), when the sink writes that layer and no node between the column and
 /// the sink rewrites it or changes the other axis, and every table column it reads (its
-/// own axis's, and the gene columns of a QC gene set) reaches the sink as that node read
-/// it: no node from it on writes one (`with_columns`, a join, a clustering's `into`) and the
-/// sink keeps it. `Some(None)` otherwise. `None` when the plan does not compute the
+/// own axis's, and the feature columns of a QC feature set) reaches the sink as that node
+/// read it: no node from it on writes one (`with_columns`, a join, a clustering's `into`)
+/// and the sink keeps it. `Some(None)` otherwise. `None` when the plan does not compute the
 /// column.
 fn computed_lineage(
     plan: &Plan,
@@ -267,8 +268,8 @@ fn computed_lineage(
     id_offset: u64,
 ) -> Option<Option<Lineage>> {
     let other = match axis {
-        Axis::Cells => Axis::Genes,
-        Axis::Genes => Axis::Cells,
+        Axis::Cells => Axis::Features,
+        Axis::Features => Axis::Cells,
     };
     let mut unchanged = true;
     let mut rewritten: Vec<&str> = Vec::new();
@@ -282,10 +283,10 @@ fn computed_lineage(
                         .iter()
                         .map(|(column, _)| (Axis::Cells, column.clone())),
                 ),
-                Columns::Genes(columns) => written.extend(
+                Columns::Features(columns) => written.extend(
                     columns
                         .iter()
-                        .map(|(column, _)| (Axis::Genes, column.clone())),
+                        .map(|(column, _)| (Axis::Features, column.clone())),
                 ),
             },
             Plan::JoinTable(join) => written.extend(
@@ -314,7 +315,7 @@ fn computed_lineage(
                     .iter()
                     .find(|(column, _)| column == name)
                     .map(|(_, expr)| Arc::clone(expr.node())),
-                (Columns::Genes(columns), Axis::Genes) => columns
+                (Columns::Features(columns), Axis::Features) => columns
                     .iter()
                     .find(|(column, _)| column == name)
                     .map(|(_, expr)| Arc::clone(expr.node())),
@@ -353,7 +354,7 @@ fn computed_lineage(
 }
 
 /// The table columns `expression` (of `axis`) reads: its own axis's columns, and the
-/// gene columns of each QC metric's gene set.
+/// feature columns of each QC metric's feature set.
 fn table_reads(expression: &Arc<ExprNode>, axis: Axis) -> Vec<(Axis, String)> {
     let prepared = Prepared::new(expression);
     let mut reads: Vec<(Axis, String)> = prepared
@@ -363,13 +364,13 @@ fn table_reads(expression: &Arc<ExprNode>, axis: Axis) -> Vec<(Axis, String)> {
         .collect();
     for leaf in &prepared.leaves {
         if let Source::Qc { metric, .. } = leaf
-            && let Some(genes) = metric.genes()
+            && let Some(features) = metric.features()
         {
             reads.extend(
-                Prepared::new(genes.node())
+                Prepared::new(features.node())
                     .columns
                     .into_iter()
-                    .map(|column| (Axis::Genes, column)),
+                    .map(|column| (Axis::Features, column)),
             );
         }
     }
@@ -382,7 +383,7 @@ fn kept_at_sink(plan: &Plan, read: &(Axis, String)) -> bool {
     plan.output_schema().column(*axis, name).is_some()
         && match axis {
             Axis::Cells => plan.resolve(&CellExpr::column(name.clone())).is_ok(),
-            Axis::Genes => plan.resolve(&GeneExpr::column(name.clone())).is_ok(),
+            Axis::Features => plan.resolve(&FeatureExpr::column(name.clone())).is_ok(),
         }
 }
 
@@ -401,7 +402,7 @@ fn single_layer(expression: &Arc<ExprNode>) -> Option<String> {
             | Source::Profile {
                 layer: Some(layer), ..
             }
-            | Source::GeneQc {
+            | Source::FeatureQc {
                 layer: Some(layer), ..
             } => layer,
             _ => return None,
@@ -503,15 +504,21 @@ impl Pipeline {
         let mut stream = self.run_readers(readers, options)?;
         let streamed = Instant::now();
         let thread_pool = Arc::clone(stream.thread_pool());
-        let genes = match stream.genes() {
-            Some(genes) => genes.table().clone(),
-            None => self.source.table(TableAxis::Genes)?,
+        let features = match stream.features() {
+            Some(features) => features.table().clone(),
+            None => self.source.table(TableAxis::Features)?,
         };
-        let genes = select_columns(&genes, &spec.genes, None, TableAxis::Genes, &self.store)?;
+        let features = select_columns(
+            &features,
+            &spec.features,
+            None,
+            TableAxis::Features,
+            &self.store,
+        )?;
         let mut writer = thread_pool.install(|| {
             OutputWriter::create(
                 spec,
-                &genes,
+                &features,
                 target,
                 overwrite,
                 destination,
@@ -520,7 +527,7 @@ impl Pipeline {
         })?;
         for (axis, columns) in [
             (TableAxis::Cells, &spec.cells),
-            (TableAxis::Genes, &spec.genes),
+            (TableAxis::Features, &spec.features),
         ] {
             for column in columns {
                 if column.ordered {
@@ -576,12 +583,12 @@ impl Pipeline {
             pushed?;
         }
         // The stream has ended (its producer is joined): the rest runs on the pool.
-        let stream_genes = stream.genes();
+        let stream_features = stream.features();
         let statistics = stream.statistics();
         let timings = stream.timings();
         let n_cells = thread_pool.install(|| -> Result<u64, CytoplexError> {
             // Only the columns written, and of those only the stored ones (issue 49): a text
-            // column with a value per cell costs more to read than a gene table's run.
+            // column with a value per cell costs more to read than a feature table's run.
             let names: Vec<&str> = std::iter::once("cell_id")
                 .chain(spec.cells.iter().map(|column| column.name.as_str()))
                 .filter(|name| {
@@ -603,9 +610,9 @@ impl Pipeline {
                 &self.store,
             )?;
             let n_cells = cells.height() as u64;
-            let gene_positions: Vec<u64> = match stream_genes {
-                Some(genes) => genes.positions().to_vec(),
-                None => (0..genes.height() as u64).collect(),
+            let feature_positions: Vec<u64> = match stream_features {
+                Some(features) => features.positions().to_vec(),
+                None => (0..features.height() as u64).collect(),
             };
             let mut members = StoredMembers::new(&self.store);
             for (name, source) in &spec.embeddings {
@@ -613,7 +620,7 @@ impl Pipeline {
                 let rows = members.rows(source, statistics)?;
                 let keys = match source.axis() {
                     Axis::Cells => &written,
-                    Axis::Genes => &gene_positions,
+                    Axis::Features => &feature_positions,
                 };
                 writer.add_embedding(Embedding {
                     name: name.clone(),
@@ -683,21 +690,21 @@ enum OutputWriter {
 }
 
 impl OutputWriter {
-    /// Start writing `destination` at `target` with the gene table `genes`; an output
+    /// Start writing `destination` at `target` with the feature table `features`; an output
     /// of at most `max_cells` cells.
     fn create(
         spec: &SinkSpec,
-        genes: &DataFrame,
+        features: &DataFrame,
         target: &Path,
         overwrite: bool,
         destination: Destination,
         max_cells: u64,
     ) -> Result<Self, CytoplexError> {
-        let n_features = genes.height() as u64;
+        let n_features = features.height() as u64;
         match destination {
             Destination::Store => Ok(Self::Store(StoreWriter::create(
                 target,
-                genes,
+                features,
                 &spec.layers,
                 spec.tiling,
                 overwrite,
@@ -705,7 +712,7 @@ impl OutputWriter {
             Destination::H5ad if H5adWriter::fits(max_cells, n_features) => {
                 Ok(Self::H5ad(H5adWriter::create(
                     target,
-                    genes,
+                    features,
                     &spec.layers,
                     spec.x_layer.as_deref(),
                     max_cells,
@@ -728,7 +735,7 @@ impl OutputWriter {
                     })?;
                 let store = StoreWriter::create(
                     &scratch.path().join("store"),
-                    genes,
+                    features,
                     &spec.layers,
                     spec.tiling,
                     false,

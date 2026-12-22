@@ -45,7 +45,7 @@ pandas = pytest.importorskip("pandas")
 scipy_sparse = pytest.importorskip("scipy.sparse")
 
 N_CELLS = 40_000
-N_GENES = 2_000
+N_FEATURES = 2_000
 # The first cell block (4096 cells) is three times as full as the others.
 N_FULL = 4_096
 # Room on top of the least a terminal needs: for blocks of some hundred cells, so that a
@@ -230,7 +230,7 @@ def _write(target: Path, n_cells: int, n_full: int) -> None:
     for first in range(0, n_cells, N_FULL):
         rows = min(N_FULL, n_cells - first)
         per_cell = 600 if first < n_full else 200
-        stripe = N_GENES // per_cell
+        stripe = N_FEATURES // per_cell
         indices = (
             generator.integers(0, stripe, size=(rows, per_cell))
             + np.arange(per_cell) * stripe
@@ -239,17 +239,17 @@ def _write(target: Path, n_cells: int, n_full: int) -> None:
         indptr = np.arange(rows + 1) * per_cell
         blocks.append(
             scipy_sparse.csr_matrix(
-                (data, indices.ravel().astype(np.int32), indptr), (rows, N_GENES)
+                (data, indices.ravel().astype(np.int32), indptr), (rows, N_FEATURES)
             )
         )
     cells = pandas.DataFrame(
         {"group": pandas.Categorical([f"g{cell % 20}" for cell in range(n_cells)])},
         index=[f"c{cell}" for cell in range(n_cells)],
     )
-    genes = pandas.DataFrame(index=[f"G{gene}" for gene in range(N_GENES)])
+    features = pandas.DataFrame(index=[f"G{feature}" for feature in range(N_FEATURES)])
     source = target.with_suffix(".source.h5ad")
     adata = anndata.AnnData(
-        scipy_sparse.vstack(blocks, format="csr"), obs=cells, var=genes
+        scipy_sparse.vstack(blocks, format="csr"), obs=cells, var=features
     )
     adata.write_h5ad(source)
     cytoplex.convert(source, target, layer="counts")
@@ -405,7 +405,7 @@ def test_a_result_counts(store: Path) -> None:
         plan.filter(cytoplex.qc.total_counts(layer="log1p") > 1).count_cells
     )
     assert needed(plan.layer("log1p").to_scipy) > counted + 2 * layer
-    dense = N_CELLS * N_GENES * 4
+    dense = N_CELLS * N_FEATURES * 4
     to_dense = needed(partial(plan.layer("log1p").to_dense, max_bytes=dense))
     assert to_dense == needed(plan.layer("log1p").to_scipy) + dense
     assert needed(plan.to_anndata) > 3 * layer

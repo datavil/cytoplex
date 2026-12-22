@@ -2,9 +2,9 @@
 # tests/test_outlier_qc.py.
 #
 # What it does: reads, from the folder given as the only argument, each fixture's
-# counts (<fixture>.mtx, cells x genes), gene symbols (<fixture>_symbols.txt) and,
+# counts (<fixture>.mtx, cells x features), gene symbols (<fixture>_symbols.txt) and,
 # when present, batches (<fixture>_batches.txt); computes scuttle's per-cell QC
-# metrics (perCellQCMetrics with the MT- genes as the Mito subset and percent.top 20)
+# metrics (perCellQCMetrics with the MT- features as the Mito subset and percent.top 20)
 # and flags them with isOutlier (scater re-exports scuttle's), one batch per sample
 # when batches are given; writes <fixture>_flags.csv (one row per cell, NA kept) and
 # <fixture>_thresholds.csv (case, group, lower, higher) and versions.csv.
@@ -33,7 +33,7 @@ flag_fixture <- function(fixture) {
   # Each case: the metric, then isOutlier's arguments (cytoplex's test names the same).
   cases <- list(
     log1p_total_counts = list(log1p(metrics$sum), 5, "both"),
-    log1p_genes_detected = list(log1p(metrics$detected), 5, "both"),
+    log1p_features_detected = list(log1p(metrics$detected), 5, "both"),
     percent_top_20 = list(metrics$percent.top_20, 5, "both"),
     percent_mito_higher = list(metrics$subsets_Mito_percent, 3, "higher"),
     total_counts_lower = list(metrics$sum, 3, "lower")

@@ -25,13 +25,13 @@ otherwise.
 
 | Name | Data | Use |
 |---|---|---|
-| `smoke` | `make_data.py 500`: 500 cells x 20,000 genes | the full check (`--smoke`: cytoplex only, 1 thread, 1 repeat, no kernels, no baseline) |
-| `pbmc3k` | the pbmc3k fixture (`tests/fixtures`): 2,700 cells x 32,738 genes | regression check (default) |
+| `smoke` | `make_data.py 500`: 500 cells x 20,000 features | the full check (`--smoke`: cytoplex only, 1 thread, 1 repeat, no kernels, no baseline) |
+| `pbmc3k` | the pbmc3k fixture (`tests/fixtures`): 2,700 cells x 32,738 features | regression check (default) |
 | `10k` | `make_data.py 10000` | regression check (default) |
 | `50k` | `make_data.py 50000` (the 10.8 table in `performance.md`) | opt-in, about 10 minutes per thread count |
 | `100k` | `make_data.py 100000`, 142M nonzeros | opt-in, the larger size: scanpy's peak RSS should be about twice the 50k run's 3.9 GB, so it needs a 16 GB machine with little else running |
 
-`make_data.py` is seeded (8 clusters, about 7% nonzero, 13 `MT-` genes). Each size's
+`make_data.py` is seeded (8 clusters, about 7% nonzero, 13 `MT-` features). Each size's
 `.h5ad` and converted cytoplex store are made once under `--data-dir/<size>`; delete that
 folder to rebuild them. The convert time is recorded when it runs (`convert_seconds`)
 but is not a step, as in 10.8.

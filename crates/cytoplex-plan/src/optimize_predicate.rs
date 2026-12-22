@@ -6,15 +6,15 @@
 //! the same rows and values), changes no cells (a `take_cells` or another cell filter:
 //! keeps their order and their errors), writes nothing the predicate reads, and is
 //! read by the filter alone (a shared sub-plan stays whole for its other readers). A
-//! predicate that reads one gene's values or recomputes a derived column
-//! (`.recompute()`) also stops at a node that changes the genes: a filter on data may
-//! remove that gene (`CP-E203` when run), and a recomputed column sums over the genes
+//! predicate that reads one feature's values or recomputes a derived column
+//! (`.recompute()`) also stops at a node that changes the features: a filter on data may
+//! remove that feature (`CP-E203` when run), and a recomputed column sums over the features
 //! present (bug-hunter).
 //! Does not: stop below a cross-cell node (`scale`, `pca`, `normalize_total` to the
-//! median, ...: their statistics would change), move gene filters (their pushdown needs
-//! per-gene scopes: `normalize_total` sums over genes), or merge filters.
+//! median, ...: their statistics would change), move feature filters (their pushdown needs
+//! per-feature scopes: `normalize_total` sums over features), or merge filters.
 
-use crate::members::{Members, reads_genes};
+use crate::members::{Members, reads_features};
 use crate::node::CellScope;
 use crate::optimized_plan::{Operation, OptimizedNode, OptimizedPlan};
 use crate::plan::Plan;
@@ -35,13 +35,13 @@ pub(crate) fn push_down(mut plan: OptimizedPlan) -> OptimizedPlan {
     }
     // Lower filters first, so a higher one can then move down to it.
     for filter in 0..count {
-        let Some(reads_genes) = cell_filter(&plan.nodes[filter]) else {
+        let Some(reads_features) = cell_filter(&plan.nodes[filter]) else {
             continue;
         };
         let reads = plan.nodes[filter].reads();
         while let Some(below) = plan.nodes[filter].input {
             let only_reader = readers[below].len() == 1 && outputs_reading[below] == 0;
-            if !only_reader || !passes(&plan.nodes[below], &reads, reads_genes) {
+            if !only_reader || !passes(&plan.nodes[below], &reads, reads_features) {
                 break;
             }
             // Swap: the filter reads what `below` read, `below` reads the filter, and
@@ -74,7 +74,7 @@ pub(crate) fn push_down(mut plan: OptimizedPlan) -> OptimizedPlan {
     plan.compact()
 }
 
-/// `Some(whether it depends on the genes present)` for a cell filter, `None` otherwise.
+/// `Some(whether it depends on the features present)` for a cell filter, `None` otherwise.
 fn cell_filter(node: &OptimizedNode) -> Option<bool> {
     match &node.operation {
         Operation::Node(plan) => match &**plan {
@@ -84,7 +84,7 @@ fn cell_filter(node: &OptimizedNode) -> Option<bool> {
                 if filter.params().axis() == Axis::Cells
                     && plan.cell_scope() == CellScope::PerCell =>
             {
-                Some(reads_genes(plan))
+                Some(reads_features(plan))
             }
             _ => None,
         },
@@ -93,13 +93,13 @@ fn cell_filter(node: &OptimizedNode) -> Option<bool> {
 }
 
 /// Whether a cell filter reading `reads` can move below `node`.
-fn passes(node: &OptimizedNode, reads: &Members, reads_genes: bool) -> bool {
+fn passes(node: &OptimizedNode, reads: &Members, reads_features: bool) -> bool {
     if matches!(node.operation, Operation::Scan { .. }) || node.cell_scope() != CellScope::PerCell {
         return false;
     }
     match node.changes_axis() {
         Some(Axis::Cells) => return false,
-        Some(Axis::Genes) if reads_genes => return false,
+        Some(Axis::Features) if reads_features => return false,
         _ => {}
     }
     node.writes().is_disjoint(reads)

@@ -4,7 +4,7 @@
 //! Does: check `var_names` and the cell embedding names before reading anything, run
 //! the plan into a temporary `.h5ad` (5.9's sink, 2.7's export) and hand it to
 //! `cytoplex._anndata.read`, which reads it with anndata and applies scanpy's names: cell
-//! embeddings as `X_<name>` in `obsm`, and optionally a gene column as `var_names`.
+//! embeddings as `X_<name>` in `obsm`, and optionally a feature column as `var_names`.
 //! Does not: give `Atlas` any `obs`/`var` access (R4), keep the file after returning,
 //! or write anything cytoplex's stores do not hold (no `uns`: format v0 has none).
 
@@ -27,7 +27,7 @@ const OBSM_PREFIX: &str = "X_";
 /// Run `plan` and return its output as an `anndata.AnnData` (see `Atlas.to_anndata`).
 ///
 /// # Errors
-/// `CP-E215` for a `var_names` that is not a text gene column, `CP-E103` when two cell
+/// `CP-E215` for a `var_names` that is not a text feature column, `CP-E103` when two cell
 /// embeddings would get the same `obsm` key, those of the sink (`CP-E215`, `CP-E401`,
 /// `CP-E502`, `CP-E601`, a `KeyboardInterrupt`), `CP-E110` if the temporary folder
 /// cannot be created, and `ModuleNotFoundError` without anndata (checked first).
@@ -81,11 +81,11 @@ pub(crate) fn temporary_folder(py: Python<'_>, function: &str) -> PyResult<tempf
         })
 }
 
-/// `CP-E215` unless `column` is a `String` or `Enum` column of the plan's gene table.
+/// `CP-E215` unless `column` is a `String` or `Enum` column of the plan's feature table.
 fn check_var_names(plan: &Plan, column: &str) -> Result<(), CytoplexError> {
     let text_columns: Vec<&str> = plan
         .schema()
-        .genes
+        .features
         .columns
         .iter()
         .filter(|schema| matches!(schema.dtype, ColumnDtype::String | ColumnDtype::Enum { .. }))
@@ -96,16 +96,16 @@ fn check_var_names(plan: &Plan, column: &str) -> Result<(), CytoplexError> {
     }
     let problem = match plan
         .schema()
-        .genes
+        .features
         .columns
         .iter()
         .find(|schema| schema.name == column)
     {
         Some(schema) => format!(
-            "gene column '{column}' holds {}, not text",
+            "feature column '{column}' holds {}, not text",
             schema.dtype.name()
         ),
-        None => format!("the plan's gene table has no column '{column}'"),
+        None => format!("the plan's feature table has no column '{column}'"),
     };
     let accepted = text_columns
         .iter()
@@ -117,7 +117,7 @@ fn check_var_names(plan: &Plan, column: &str) -> Result<(), CytoplexError> {
         parameter: "var_names".to_owned(),
         value: format!("'{column}'"),
         problem,
-        accepted: format!("None or a text gene column: {accepted}"),
+        accepted: format!("None or a text feature column: {accepted}"),
     })
 }
 

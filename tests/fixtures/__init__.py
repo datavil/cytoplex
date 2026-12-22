@@ -3,7 +3,7 @@
 What it does: builds the reference datasets every parity test runs on, in memory, with
 numpy only:
 
-- ``synthetic``: a seeded generator (cells, genes, sparsity, batches, cell types, edge
+- ``synthetic``: a seeded generator (cells, features, sparsity, batches, cell types, edge
   cases), see :mod:`fixtures.synthetic`.
 - ``pbmc3k``: the 10x Genomics 3k PBMC dataset (the standard scanpy dataset), downloaded
   once into a gitignored cache and checked by SHA-256, see :mod:`fixtures.pbmc`.

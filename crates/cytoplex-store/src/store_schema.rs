@@ -40,7 +40,7 @@ pub(crate) struct StoreSchema {
     pub layers: Vec<SchemaLayer>,
     /// `Enum` columns with `ordered: true`.
     pub ordered: Vec<(TableAxis, String)>,
-    /// Gene columns computed from the cells: with `from_cells` or `lineage` (§8).
+    /// Feature columns computed from the cells: with `from_cells` or `lineage` (§8).
     pub from_cells: Vec<String>,
 }
 
@@ -53,7 +53,7 @@ pub(crate) struct StoreSchema {
 /// # Errors
 /// - `CP-E110` if the file cannot be read.
 /// - `CP-E122` if it is not JSON, a key is missing, unknown or of the wrong type, or it
-///   lists modalities with a bad or repeated name, or genes or layers beside them.
+///   lists modalities with a bad or repeated name, or features or layers beside them.
 /// - `CP-E104`/`CP-E105` (from [`TileGrid::new`]) if the tiling is invalid.
 pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
     let store_text = store.display().to_string();
@@ -88,7 +88,7 @@ pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
     }
     if let Some((_, name)) = schema.marked_cell_column() {
         return Err(corrupt(format!(
-            "its cell column '{name}' has from_cells, which only gene columns can have"
+            "its cell column '{name}' has from_cells, which only feature columns can have"
         )));
     }
     TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
@@ -99,7 +99,7 @@ pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
 /// become paths, so they are checked before any is opened.
 fn modalities_problem(schema: &AtlasSchema) -> Option<String> {
     if schema.n_features != 0 || !schema.layers.is_empty() {
-        return Some("it lists modalities, so it cannot have genes or layers itself".to_owned());
+        return Some("it lists modalities, so it cannot have features or layers itself".to_owned());
     }
     for (position, entry) in schema.modalities.iter().enumerate() {
         let name = &entry.name;
@@ -169,7 +169,7 @@ pub(crate) fn read_schema(store: &Path) -> Result<StoreSchema, CytoplexError> {
     let mut ordered = Vec::new();
     for (axis, table) in [
         (TableAxis::Cells, &schema.cells),
-        (TableAxis::Genes, &schema.genes),
+        (TableAxis::Features, &schema.features),
     ] {
         for column in &table.columns {
             if let ColumnDtype::Enum { ordered: true, .. } = column.dtype {
@@ -178,7 +178,7 @@ pub(crate) fn read_schema(store: &Path) -> Result<StoreSchema, CytoplexError> {
         }
     }
     let from_cells = schema
-        .genes
+        .features
         .columns
         .into_iter()
         .filter(ColumnSchema::describes_cells)
@@ -269,7 +269,7 @@ mod tests {
                     "\"graphs\": []",
                     "\"graphs\": [], \"modalities\": [{\"name\": \"adt\", \"same_cells\": true}]",
                 ),
-                "it lists modalities, so it cannot have genes or layers itself",
+                "it lists modalities, so it cannot have features or layers itself",
             ),
         ] {
             let (_dir, result) = write_schema(text);

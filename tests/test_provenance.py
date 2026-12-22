@@ -15,7 +15,7 @@ from typing import Any
 
 import cytoplex
 import pytest
-from cytoplex import _cytoplex, cell_column, gene_column
+from cytoplex import _cytoplex, cell_column, feature_column
 from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
 
@@ -196,7 +196,7 @@ def test_a_column_computed_after_an_aggregate_is_recomputed(tmp_path: Path) -> N
         .filter(cytoplex.qc.total_counts(layer="counts") > 5)
         .aggregate("batch", layer="counts")
         .with_cells(depth=cytoplex.qc.total_counts(layer="counts"))
-        .with_genes(seen=cytoplex.qc.cells_detected(layer="counts"))
+        .with_features(seen=cytoplex.qc.cells_detected(layer="counts"))
     )
     target = _assert_records(plan, tmp_path)
     schema = json.loads((target / "schema.json").read_text())
@@ -213,8 +213,10 @@ def test_a_column_computed_after_an_aggregate_is_recomputed(tmp_path: Path) -> N
     written = _cytoplex.scan(target)
     cells = written.with_cells(again=cell_column("depth").recompute()).cells.to_polars()
     assert cells["again"].to_list() == cells["depth"].to_list()
-    genes = written.with_genes(again=gene_column("seen").recompute()).genes.to_polars()
-    assert genes["again"].to_list() == genes["seen"].to_list()
+    features = written.with_features(
+        again=feature_column("seen").recompute()
+    ).genes.to_polars()
+    assert features["again"].to_list() == features["seen"].to_list()
 
 
 def test_a_recorded_sink_step_is_dropped(tmp_path: Path) -> None:

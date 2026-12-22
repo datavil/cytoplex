@@ -26,7 +26,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
-use cytoplex_core::{GeneIds, Tiling};
+use cytoplex_core::{FeatureIds, Tiling};
 use cytoplex_exec::{
     ExecuteOptions, NeighborGraph, NeighborStatistics, NodeStatistics, Pipeline, nearest_neighbors,
 };
@@ -38,7 +38,7 @@ use cytoplex_store::{ConvertOptions, TableAxis, convert, open_atlas_schema, read
 
 use crate::tolerances::tolerance;
 
-/// Writes `load_fixture(name)` as `.h5ad`, the filtered and HVG gene IDs, the
+/// Writes `load_fixture(name)` as `.h5ad`, the filtered and HVG feature IDs, the
 /// reference `X_pca` as `<f4` (`embedding`) and the reference `distances` graph
 /// (`indptr`, `indices` as `<u8`, `data` as `<f8`); prints `min_cells_per_gene
 /// target_sum n_pcs n_neighbors width`. Exits 77 without anndata.
@@ -346,8 +346,9 @@ fn exact_matches_scanpy_and_approximate_recall_on_fixtures() {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
 #[test]
@@ -373,7 +374,7 @@ fn pipeline_neighbors_on_cytoplexs_pca_match_scanpy() {
     let mut base = scan(&store);
     if fixture.min_cells > 0 {
         base = base
-            .select_genes(read_lines(&out.join("filtered")))
+            .select_features(read_lines(&out.join("filtered")))
             .unwrap();
     }
     let plan = base
@@ -381,7 +382,7 @@ fn pipeline_neighbors_on_cytoplexs_pca_match_scanpy() {
         .unwrap()
         .log1p(Some("normalized"), "log1p")
         .unwrap()
-        .select_genes(read_lines(&out.join("hvg")))
+        .select_features(read_lines(&out.join("hvg")))
         .unwrap()
         .pca(Some("log1p"), "X_pca", fixture.n_pcs, 0, None)
         .unwrap()

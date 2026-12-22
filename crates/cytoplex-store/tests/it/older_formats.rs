@@ -82,7 +82,7 @@ fn a_format_0_1_store_reads_as_its_source_converted_today() {
         read_atlas_schema(&old).unwrap(),
         read_atlas_schema(&new).unwrap()
     );
-    for axis in [TableAxis::Cells, TableAxis::Genes] {
+    for axis in [TableAxis::Cells, TableAxis::Features] {
         assert!(
             read_table(&old, axis)
                 .unwrap()
@@ -156,10 +156,10 @@ fn old_names_are_read_under_an_old_version_only() {
         )
         .unwrap();
     }
-    let old = read_table(store, TableAxis::Genes).unwrap();
+    let old = read_table(store, TableAxis::Features).unwrap();
     assert_eq!(old.get_column_names()[..2], ["feature_id", "symbol"]);
     assert_eq!(
-        read_atlas_schema(store).unwrap().genes.columns[0].name,
+        read_atlas_schema(store).unwrap().features.columns[0].name,
         "feature_id"
     );
 
@@ -183,14 +183,14 @@ fn old_names_are_read_under_an_old_version_only() {
     polars::prelude::ParquetWriter::new(file)
         .finish(&mut renamed)
         .unwrap();
-    let read = read_table(store, TableAxis::Genes).unwrap();
+    let read = read_table(store, TableAxis::Features).unwrap();
     assert_eq!(read.get_column_names()[..2], ["feature_id", "gene_id"]);
-    let ids = cytoplex_store::read_ids(store, TableAxis::Genes, 40).unwrap();
+    let ids = cytoplex_store::read_ids(store, TableAxis::Features, 40).unwrap();
     assert_eq!(
         Some(ids[0].as_str()),
         old.column("feature_id").unwrap().str().unwrap().get(0)
     );
-    let own = read_table_columns(store, TableAxis::Genes, &["gene_id"], 40).unwrap();
+    let own = read_table_columns(store, TableAxis::Features, &["gene_id"], 40).unwrap();
     assert_eq!(own.get_column_names(), ["gene_id"]);
     assert!(
         own.column("gene_id")

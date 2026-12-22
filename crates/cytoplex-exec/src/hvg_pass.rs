@@ -3,14 +3,14 @@
 //!
 //! Does: sum, per group of cells (every cell, or each batch: the `batch_key` cell
 //! column's value as text, read from the block's computed columns or the stored cell
-//! table at its rows) and per gene, the values (of `expm1(value)` for `seurat`) and
+//! table at its rows) and per feature, the values (of `expm1(value)` for `seurat`) and
 //! their squares as scanpy's numba kernel does on `float32` data (the value and its
 //! square in `float32`, summed in `f64`), the cells with a positive value, and for
 //! `seurat_v3` with batches Welford's moments of the stored values (scanpy's
 //! `aggregate`). `seurat_v3` checks its values are counts (non-negative integers), fits
 //! each group's loess after the first pass (`hvg.rs`) and sums `min(value, clip)` in
 //! the second. Leaves combine in a fixed tree in block order (`reduction.rs`, R11).
-//! Does not: rank or flag genes (see `hvg.rs`).
+//! Does not: rank or flag features (see `hvg.rs`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -24,7 +24,7 @@ use crate::hvg::{SeuratV3Fit, seurat_v3_fit};
 use crate::kernels::KernelValue;
 use crate::pipeline_block::PipelineBlock;
 use crate::statistics::{
-    BatchStatistics, ClippedMoments, GeneMoments, HighlyVariableGeneStatistics,
+    BatchStatistics, ClippedMoments, FeatureMoments, HighlyVariableGeneStatistics,
 };
 
 /// The group of every cell when there is no `batch_key`.
@@ -42,7 +42,7 @@ pub(crate) struct BatchColumn {
 /// One leaf of a pass (or several combined): moments per group, by label.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GroupPartial {
-    groups: BTreeMap<String, GeneMoments>,
+    groups: BTreeMap<String, FeatureMoments>,
     /// The first value that is not a count, for `seurat_v3`'s check.
     non_count: Option<f64>,
 }
@@ -71,11 +71,11 @@ pub(crate) struct HvgAccumulator {
     n_features: usize,
     batch: Option<BatchColumn>,
     /// The first pass's moments per group.
-    first: BTreeMap<String, GeneMoments>,
+    first: BTreeMap<String, FeatureMoments>,
     /// `seurat_v3`'s fit per group, after the first pass.
     fits: BTreeMap<String, SeuratV3Fit>,
     /// `seurat_v3`'s second pass's moments per group.
-    second: BTreeMap<String, GeneMoments>,
+    second: BTreeMap<String, FeatureMoments>,
 }
 
 impl HvgAccumulator {
@@ -112,15 +112,15 @@ impl HvgAccumulator {
         pass == 0 && self.flavor == HvgFlavor::SeuratV3 && self.batch.is_some()
     }
 
-    fn empty_moments(&self, pass: u32) -> GeneMoments {
-        GeneMoments::new(self.n_features, self.sequential(pass))
+    fn empty_moments(&self, pass: u32) -> FeatureMoments {
+        FeatureMoments::new(self.n_features, self.sequential(pass))
     }
 
     /// Add the rows of `layer` (the input layer of `block`) to `leaf`, a leaf of pass
     /// `pass`.
     ///
     /// # Errors
-    /// `CP-E117` if the block's genes are not the accumulator's; `CP-E215` for a null
+    /// `CP-E117` if the block's features are not the accumulator's; `CP-E215` for a null
     /// batch; `CP-E113` if the batch column cannot be read as text.
     pub(crate) fn fold(
         &self,
@@ -133,7 +133,7 @@ impl HvgAccumulator {
             return Err(CytoplexError::InvalidCellBlock {
                 context: "highly_variable_genes statistics pass".to_owned(),
                 problem: format!(
-                    "a statistics pass over {} genes got a block of {} genes",
+                    "a statistics pass over {} features got a block of {} features",
                     self.n_features,
                     layer.n_features()
                 ),
@@ -183,8 +183,8 @@ impl HvgAccumulator {
             moments.n_cells += (end - row) as u64;
             let entries = indptr[row] as usize..indptr[end] as usize;
             let clip = (pass == 1).then(|| self.fits.get(label).map(|fit| fit.clip.as_slice()));
-            for (&gene, raw) in indices[entries.clone()].iter().zip(&values[entries]) {
-                let gene = gene as usize;
+            for (&feature, raw) in indices[entries.clone()].iter().zip(&values[entries]) {
+                let feature = feature as usize;
                 // scanpy's data is `float32`: counts above 2^24 round as there.
                 let value32 = raw.to_f64() as f32;
                 let value = f64::from(value32);
@@ -197,23 +197,23 @@ impl HvgAccumulator {
                             leaf.non_count = Some(value);
                         }
                         if value > 0.0 {
-                            moments.positives[gene] += 1;
+                            moments.positives[feature] += 1;
                         }
                         let transformed = if expm1 {
                             value.exp_m1() as f32
                         } else {
                             value32
                         };
-                        moments.sums[gene] += f64::from(transformed);
-                        moments.sums_of_squares[gene] += f64::from(transformed * transformed);
+                        moments.sums[feature] += f64::from(transformed);
+                        moments.sums_of_squares[feature] += f64::from(transformed * transformed);
                         if let Some(welford) = &mut moments.welford {
-                            welford.add(gene, f64::from(transformed));
+                            welford.add(feature, f64::from(transformed));
                         }
                     }
                     Some(clip) => {
-                        let element = clip.map_or(f64::NAN, |clip| value.min(clip[gene]));
-                        moments.sums[gene] += element;
-                        moments.sums_of_squares[gene] += element * element;
+                        let element = clip.map_or(f64::NAN, |clip| value.min(clip[feature]));
+                        moments.sums[feature] += element;
+                        moments.sums_of_squares[feature] += element * element;
                     }
                 }
             }
@@ -277,14 +277,14 @@ impl HvgAccumulator {
         Ok(())
     }
 
-    /// The statistics of every pass (the gene columns not computed yet).
+    /// The statistics of every pass (the feature columns not computed yet).
     pub(crate) fn finish(mut self) -> HighlyVariableGeneStatistics {
         let mut clipped_of = |label: &str, fits: &mut BTreeMap<String, SeuratV3Fit>| {
             let fit = fits.remove(label)?;
             let moments = self
                 .second
                 .remove(label)
-                .unwrap_or_else(|| GeneMoments::new(self.n_features, false));
+                .unwrap_or_else(|| FeatureMoments::new(self.n_features, false));
             Some(ClippedMoments {
                 clip: fit.clip,
                 regularized_std: fit.regularized_std,
@@ -297,7 +297,7 @@ impl HvgAccumulator {
             let moments = self
                 .first
                 .remove(ALL_CELLS)
-                .unwrap_or_else(|| GeneMoments::new(self.n_features, false));
+                .unwrap_or_else(|| FeatureMoments::new(self.n_features, false));
             let clipped = clipped_of(ALL_CELLS, &mut fits);
             return HighlyVariableGeneStatistics {
                 flavor: self.flavor,
@@ -307,7 +307,7 @@ impl HvgAccumulator {
                 columns: Vec::new(),
             };
         }
-        let mut overall = GeneMoments::new(self.n_features, false);
+        let mut overall = FeatureMoments::new(self.n_features, false);
         let first = std::mem::take(&mut self.first);
         let batches = first
             .into_iter()

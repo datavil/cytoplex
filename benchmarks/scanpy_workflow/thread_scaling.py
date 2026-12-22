@@ -10,7 +10,7 @@ Three runs per thread count, from the converted counts store (``run_cytoplex.py`
 
 Prints one JSON line per run with seconds (median of ``--repeats``, after one warm-up
 run per plan) and the speedup over the first thread count, then whether the outputs
-(the HVG gene table, the cell table and each embedding) are bit-identical across
+(the HVG feature table, the cell table and each embedding) are bit-identical across
 thread counts. Nothing sets the blocks in flight: the run's default does.
 """
 

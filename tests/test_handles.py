@@ -9,7 +9,7 @@ are 7.3's, taken early. Rust tests: ``crates/cytoplex-plan/tests/it/handles.rs``
 ``crates/cytoplex-py/src/handles.rs``.
 
 No store cytoplex writes holds an embedding or a graph yet (the importers bring none), and
-``scan`` reads only ``schema.json`` and the gene IDs, so ``store_with_members`` lists an
+``scan`` reads only ``schema.json`` and the feature IDs, so ``store_with_members`` lists an
 embedding and a graph in ``schema.json`` without their arrays. That is enough for
 handles, which never open a member.
 """
@@ -70,7 +70,7 @@ def _allowed_public(name: str) -> bool:
 
 
 def _store(folder: Path) -> Path:
-    """A 2-cell, 3-gene store with one layer ``counts`` (as ``tests/test_atlas.py``)."""
+    """A 2-cell, 3-feature store with one layer ``counts`` (as ``tests/test_atlas.py``)."""
     source = folder / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(
@@ -147,7 +147,7 @@ def test_matrix(store: Path) -> None:
         "nnz": 3,
         "dense_bytes": 2 * 3 * 4,
     }
-    assert repr(matrix) == "<Matrix 'counts': 2 cells x 3 genes, nnz 3, uint32>"
+    assert repr(matrix) == "<Matrix 'counts': 2 cells x 3 features, nnz 3, uint32>"
 
 
 def test_embedding_and_graph(store_with_members: Path) -> None:
@@ -339,7 +339,7 @@ def _docstrings_runtime() -> list[tuple[str, str]]:
         found.append((name, cls.__doc__ or ""))
         for member in sorted(set(vars(cls)) - {"__doc__", "__module__", "__repr__"}):
             found.append((f"{name}.{member}", getattr(cls, member).__doc__ or ""))
-    for member in ("cells", "genes", "layer", "embedding", "graph", "modality"):
+    for member in ("cells", "features", "layer", "embedding", "graph", "modality"):
         found.append(
             (f"Atlas.{member}", getattr(_cytoplex.Atlas, member).__doc__ or "")
         )
@@ -349,7 +349,7 @@ def _docstrings_runtime() -> list[tuple[str, str]]:
 def _docstrings_stub() -> list[tuple[str, str]]:
     stub = Path(_cytoplex.__file__).with_name("_cytoplex.pyi")
     tree = ast.parse(stub.read_text(encoding="utf-8"))
-    accessors = {"cells", "genes", "layer", "embedding", "graph", "modality"}
+    accessors = {"cells", "features", "layer", "embedding", "graph", "modality"}
     found: list[tuple[str, str]] = []
     for node in tree.body:
         if not isinstance(node, ast.ClassDef) or node.name not in {*HANDLES, "Atlas"}:

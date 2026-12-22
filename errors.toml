@@ -31,7 +31,7 @@ docs_base = "https://github.com/datavil/cytoplex/blob/main/docs/errors.md"
 
 [classes.DuplicateIdError]
 base = "ValueError"
-doc = "Cell or gene IDs that must be unique are not."
+doc = "Cell or feature IDs that must be unique are not."
 
 [classes.ResolutionError]
 base = "ValueError"
@@ -39,7 +39,7 @@ doc = "A name or symbol does not resolve to exactly one feature."
 
 [classes.AxisError]
 base = "TypeError"
-doc = "An expression mixes the cells and genes axes (R5)."
+doc = "An expression mixes the cells and features axes (R5)."
 
 [classes.RemovedFeatureError]
 base = "ValueError"
@@ -113,7 +113,7 @@ summary = "IDs written to a store are not unique."
 message = "the {axis} table has {n_duplicated} IDs that occur more than once, first: {ids}"
 hint = "IDs on the {axis} axis must be unique (exact byte comparison); drop or rename the duplicates before writing, or import with on_duplicate_ids='suffix' to make them unique"
 fields = [
-    { name = "axis", type = "str", doc = "The axis, `cells` or `genes`.", example = "genes" },
+    { name = "axis", type = "str", doc = "The axis, `cells` or `features`.", example = "features" },
     { name = "n_duplicated", type = "int", doc = "How many distinct IDs occur more than once.", example = 12 },
     { name = "ids", type = "list[str]", doc = "The first duplicated IDs, in the order they repeat (at most 5).", example = ["ENSG01", "ENSG02"] },
 ]
@@ -177,10 +177,10 @@ variant = "InvalidSparseMatrix"
 class = "StoreInputError"
 summary = "A sparse matrix given to a store writer is not valid CSR of the stated shape."
 message = "invalid sparse matrix for layer '{layer}': {problem}"
-hint = "pass CSR with indptr of length n_cells + 1 starting at 0 and non-decreasing, and sorted, unique gene indices below n_features in each row (format.md section 4.3)"
+hint = "pass CSR with indptr of length n_cells + 1 starting at 0 and non-decreasing, and sorted, unique feature indices below n_features in each row (format.md section 4.3)"
 fields = [
     { name = "layer", type = "str", doc = "The layer being written.", example = "counts" },
-    { name = "problem", type = "str", doc = "What is wrong and where.", example = "row 4: gene index 7 follows 9; indices must be strictly increasing" },
+    { name = "problem", type = "str", doc = "What is wrong and where.", example = "row 4: feature index 7 follows 9; indices must be strictly increasing" },
 ]
 
 [[errors]]
@@ -239,11 +239,11 @@ fields = [
 code = "CP-E111"
 variant = "InvalidIds"
 class = "StoreInputError"
-summary = "The ID column of a cell or gene table holds null or empty IDs."
+summary = "The ID column of a cell or feature table holds null or empty IDs."
 message = "the {axis} table has {n_invalid} {problem} IDs, first at rows {rows}"
 hint = "every {axis} ID must be a non-null, non-empty string; fill or drop those rows before writing"
 fields = [
-    { name = "axis", type = "str", doc = "The axis, `cells` or `genes`.", example = "cells" },
+    { name = "axis", type = "str", doc = "The axis, `cells` or `features`.", example = "cells" },
     { name = "n_invalid", type = "int", doc = "How many IDs are invalid.", example = 2 },
     { name = "problem", type = "str", doc = "What is wrong with them: `null` or `empty`.", example = "null" },
     { name = "rows", type = "list[str]", doc = "The first rows (0-based) with such an ID (at most 5).", example = ["3", "17"] },
@@ -253,11 +253,11 @@ fields = [
 code = "CP-E112"
 variant = "InvalidTableColumn"
 class = "StoreInputError"
-summary = "A column of a cell or gene table breaks format.md section 5 (name, dtype or position)."
+summary = "A column of a cell or feature table breaks format.md section 5 (name, dtype or position)."
 message = "column '{column}' of the {axis} table {problem}"
 hint = "{accepted} (format.md section 5)"
 fields = [
-    { name = "axis", type = "str", doc = "The axis, `cells` or `genes`.", example = "cells" },
+    { name = "axis", type = "str", doc = "The axis, `cells` or `features`.", example = "cells" },
     { name = "column", type = "str", doc = "The column name.", example = "sample" },
     { name = "problem", type = "str", doc = "What is wrong.", example = "has dtype Categorical, which v0 stores do not allow" },
     { name = "accepted", type = "str", doc = "What would be accepted.", example = "cast it to String or to an Enum with fixed categories" },
@@ -267,7 +267,7 @@ fields = [
 code = "CP-E113"
 variant = "CorruptTable"
 class = "CorruptStoreError"
-summary = "A stored cell or gene table breaks format.md section 5."
+summary = "A stored cell or feature table breaks format.md section 5."
 message = "table '{path}' is corrupt: {problem}"
 hint = "the store breaks docs/format.md section 5; rewrite the table with cytoplex, or report a bug if cytoplex wrote it"
 fields = [
@@ -279,12 +279,12 @@ fields = [
 code = "CP-E114"
 variant = "InvalidSelection"
 class = "StoreInputError"
-summary = "A cell or gene selection given to the tile reader is out of range, unsorted or repeats a position."
+summary = "A cell or feature selection given to the tile reader is out of range, unsorted or repeats a position."
 message = "invalid {axis} selection: {problem}"
 hint = "select {axis} by sorted, unique table positions below {n_axis}; the plan canonicalises other orders and repeats (format.md section 4.8)"
 fields = [
-    { name = "axis", type = "str", doc = "The axis, `cells` or `genes`.", example = "genes" },
-    { name = "problem", type = "str", doc = "What is wrong and where in the selection.", example = "position 2 is gene 7, which does not follow gene 9" },
+    { name = "axis", type = "str", doc = "The axis, `cells` or `features`.", example = "features" },
+    { name = "problem", type = "str", doc = "What is wrong and where in the selection.", example = "position 2 is feature 7, which does not follow feature 9" },
     { name = "n_axis", type = "int", doc = "The axis length of the store.", example = 2000 },
 ]
 
@@ -319,10 +319,10 @@ variant = "InvalidCellBlock"
 class = "StoreInputError"
 summary = "A CellBlock is not valid CSR, or does not fit the store or layer it is written to (format.md sections 4.8 and 10.2)."
 message = "invalid CellBlock ({context}): {problem}"
-hint = "build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique gene positions below n_features in each row; a store writer also needs one block per layer, in layer order, over all genes of the store, with the layer's dtype and the same rows in every layer"
+hint = "build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique feature positions below n_features in each row; a store writer also needs one block per layer, in layer order, over all features of the store, with the layer's dtype and the same rows in every layer"
 fields = [
     { name = "context", type = "str", doc = "Where the block was given: the constructor, or the writer layer.", example = "StoreWriter.push, layer 'counts'" },
-    { name = "problem", type = "str", doc = "What is wrong and where (row, position).", example = "the block has 2000 genes but the store has 32738" },
+    { name = "problem", type = "str", doc = "What is wrong and where (row, position).", example = "the block has 2000 features but the store has 32738" },
 ]
 
 [[errors]]
@@ -341,11 +341,11 @@ fields = [
 code = "CP-E119"
 variant = "TableLength"
 class = "StoreInputError"
-summary = "A cell or gene table given to a store writer does not have one row per matrix row or column (format.md section 5.1)."
+summary = "A cell or feature table given to a store writer does not have one row per matrix row or column (format.md section 5.1)."
 message = "the {axis} table has {n_rows} rows, but the matrix has {n_axis} {axis}"
 hint = "pass one {axis} table row per matrix {axis} entry, in matrix order"
 fields = [
-    { name = "axis", type = "str", doc = "The axis, `cells` or `genes`.", example = "cells" },
+    { name = "axis", type = "str", doc = "The axis, `cells` or `features`.", example = "cells" },
     { name = "n_rows", type = "int", doc = "Rows in the table.", example = 2699 },
     { name = "n_axis", type = "int", doc = "Length of the matrix axis.", example = 2700 },
 ]
@@ -372,7 +372,7 @@ message = "invalid input '{path}' at {location}: {problem}"
 hint = "{advice}, then convert again"
 fields = [
     { name = "path", type = "str", doc = "The input path, or the member inside it.", example = "pbmc.h5ad:/X" },
-    { name = "location", type = "str", doc = "Where in the input: row, column, line or entry.", example = "cell 4, gene 17" },
+    { name = "location", type = "str", doc = "Where in the input: row, column, line or entry.", example = "cell 4, feature 17" },
     { name = "problem", type = "str", doc = "What is wrong.", example = "integer value -3 is negative" },
     { name = "advice", type = "str", doc = "How to fix it.", example = "integer matrices become uint32 layers; cast X to float32 in anndata before converting to keep negative values" },
 ]
@@ -514,44 +514,44 @@ message = "ambiguous name '{name}': it matches {candidates}"
 hint = "pass one full name instead, one of {candidates}; where two share a full name, use cell_column(...), gene_expression(..., layer=...) or cell_embedding(...)"
 fields = [
     { name = "name", type = "str", doc = "The name as written to feature(...).", example = "CD3E" },
-    { name = "candidates", type = "list[str]", doc = "The full names it matches (docs/feature_names.md), each followed by its kind when two are written alike.", example = ["meta:CD3E", "log1p:CD3E"] },
+    { name = "candidates", type = "list[str]", doc = "The full names it matches (docs/col_names.md), each followed by its kind when two are written alike.", example = ["meta:CD3E", "log1p:CD3E"] },
 ]
 
 [[errors]]
 code = "CP-E202"
 variant = "MixedAxes"
 class = "AxisError"
-summary = "A cell expression and a gene expression are combined."
-message = "'{operation}' mixes a cell expression ({cell_expression}) with a gene expression ({gene_expression})"
-hint = "combine expressions of one axis only: cell_column(...) with cell_column(...), gene_column(...) with gene_column(...)"
+summary = "A cell expression and a feature expression are combined."
+message = "'{operation}' mixes a cell expression ({cell_expression}) with a feature expression ({feature_expression})"
+hint = "combine expressions of one axis only: cell_column(...) with cell_column(...), feature_column(...) with feature_column(...)"
 fields = [
     { name = "operation", type = "str", doc = "The operator or method that combined them.", example = "&" },
     { name = "cell_expression", type = "str", doc = "The cell expression.", example = "cell_column('n_features') > 200" },
-    { name = "gene_expression", type = "str", doc = "The gene expression.", example = "gene_column('highly_variable')" },
+    { name = "feature_expression", type = "str", doc = "The feature expression.", example = "feature_column('highly_variable')" },
 ]
 
 [[errors]]
 code = "CP-E203"
-variant = "RemovedGene"
+variant = "RemovedFeature"
 class = "RemovedFeatureError"
-summary = "A gene removed by a filter is read later in the plan."
-message = "gene '{gene}' was removed by '{removed_by}' earlier in the plan"
-hint = "read '{gene}' before '{removed_by}', or change the filter to keep it"
+summary = "A feature removed by a filter is read later in the plan."
+message = "feature '{feature}' was removed by '{removed_by}' earlier in the plan"
+hint = "read '{feature}' before '{removed_by}', or change the filter to keep it"
 fields = [
-    { name = "gene", type = "str", doc = "The gene that was read.", example = "MALAT1" },
-    { name = "removed_by", type = "str", doc = "The plan node that removed it.", example = "filter_genes" },
+    { name = "feature", type = "str", doc = "The feature that was read.", example = "MALAT1" },
+    { name = "removed_by", type = "str", doc = "The plan node that removed it.", example = "filter_features" },
 ]
 
 [[errors]]
 code = "CP-E204"
 variant = "AmbiguousSymbol"
 class = "ResolutionError"
-summary = "A gene symbol matches more than one gene ID."
-message = "symbol '{symbol}' matches more than one gene: {gene_ids}"
-hint = "select the gene by ID with by='id', one of {gene_ids}"
+summary = "A gene symbol matches more than one feature ID."
+message = "symbol '{symbol}' matches more than one feature: {feature_ids}"
+hint = "select the feature by ID with by='id', one of {feature_ids}"
 fields = [
     { name = "symbol", type = "str", doc = "The symbol as written.", example = "TBCE" },
-    { name = "gene_ids", type = "list[str]", doc = "The gene IDs that carry this symbol.", example = ["ENSG00000284770", "ENSG00000285053"] },
+    { name = "feature_ids", type = "list[str]", doc = "The feature IDs that carry this symbol.", example = ["ENSG00000284770", "ENSG00000285053"] },
 ]
 
 [[errors]]
@@ -594,7 +594,7 @@ fields = [
 
 [[errors]]
 code = "CP-E208"
-variant = "FeatureNameSyntax"
+variant = "ColNameSyntax"
 class = "ResolutionError"
 summary = "A feature name cannot name any feature."
 message = "invalid feature name '{name}' in feature(...): {problem}"
@@ -622,22 +622,22 @@ fields = [
 code = "CP-E210"
 variant = "UnknownName"
 class = "ResolutionError"
-summary = "A name does not match any column, gene, cell, embedding component or feature of the plan."
+summary = "A name does not match any column, feature, cell, embedding component or feature of the plan."
 message = "unknown {kind} '{name}' in {expression}: {problem}{suggestions}"
-hint = "names are matched exactly, case included; check '{name}' against the store's schema, and read a gene by its symbol with gene_expression(symbol, by='symbol')"
+hint = "names are matched exactly, case included; check '{name}' against the store's schema, and read a feature by its symbol with gene_expression(symbol, by='symbol')"
 fields = [
-    { name = "kind", type = "str", doc = "What the name should name: `cell column`, `gene column`, `gene`, `gene symbol`, `cell`, `cell embedding`, `gene embedding`, `embedding component` or `feature`.", example = "feature" },
+    { name = "kind", type = "str", doc = "What the name should name: `cell column`, `feature column`, `feature`, `gene symbol`, `cell`, `cell embedding`, `feature embedding`, `embedding component` or `feature`.", example = "feature" },
     { name = "name", type = "str", doc = "The name as written.", example = "CD3" },
     { name = "expression", type = "str", doc = "The expression it was written in, as code.", example = "feature('CD3')" },
-    { name = "problem", type = "str", doc = "Why nothing matches.", example = "it is not a column of the cell table, a gene ID or a gene symbol" },
-    { name = "suggestions", type = "suggestions", doc = "Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a gene ID or a feature name reads `CD3E (gene symbol)`. Empty when none is close.", example = ["CD3E (gene symbol)", "CD3D (gene symbol)", "CD3G (gene symbol)"] },
+    { name = "problem", type = "str", doc = "Why nothing matches.", example = "it is not a column of the cell table, a feature ID or a gene symbol" },
+    { name = "suggestions", type = "suggestions", doc = "Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a feature ID or a feature name reads `CD3E (gene symbol)`. Empty when none is close.", example = ["CD3E (gene symbol)", "CD3D (gene symbol)", "CD3G (gene symbol)"] },
 ]
 
 [[errors]]
 code = "CP-E211"
 variant = "NoDefaultLayer"
 class = "ResolutionError"
-summary = "A gene or cell is read from the default layer, but the plan has none."
+summary = "A feature or cell is read from the default layer, but the plan has none."
 message = "{expression} reads the default layer, but the plan has none"
 hint = "set one with .with_default_layer(...) before resolving, or name the layer; the store has {layers}"
 fields = [
@@ -769,7 +769,7 @@ summary = "Atlas.shape is read after a filter, when only an upper bound of a siz
 message = "shape reads no data, but this plan filters its {axis}, so only an upper bound of {bound} {axis} is known before it runs"
 hint = "count them with {counter}(), which runs the plan, or read shape before the filter"
 fields = [
-    { name = "axis", type = "str", doc = "The axis whose size is not known: cells or genes.", example = "cells" },
+    { name = "axis", type = "str", doc = "The axis whose size is not known: cells or features.", example = "cells" },
     { name = "bound", type = "int", doc = "The upper bound the plan knows.", example = 2700 },
     { name = "counter", type = "str", doc = "The method that counts them.", example = "count_cells" },
 ]
@@ -783,7 +783,7 @@ message = "column '{column}' was computed before '{changed_by}' changed its inpu
 hint = "call .recompute() on '{column}' after '{changed_by}', or read it before that step"
 fields = [
     { name = "column", type = "str", doc = "The derived column.", example = "n_features" },
-    { name = "changed_by", type = "str", doc = "The plan node that changed its inputs.", example = "filter_genes" },
+    { name = "changed_by", type = "str", doc = "The plan node that changed its inputs.", example = "filter_features" },
 ]
 
 [[errors]]
@@ -795,7 +795,7 @@ message = "{expression} asks to recompute {kind} '{column}', but the store recor
 hint = "only derived columns written by cytoplex record their lineage (schema.json); read '{column}' as stored, or compute it again from the matrix"
 fields = [
     { name = "expression", type = "str", doc = "The expression, as code.", example = "cell_column('n_features').recompute()" },
-    { name = "kind", type = "str", doc = "`cell column` or `gene column`.", example = "cell column" },
+    { name = "kind", type = "str", doc = "`cell column` or `feature column`.", example = "cell column" },
     { name = "column", type = "str", doc = "The column.", example = "n_features" },
 ]
 
@@ -808,7 +808,7 @@ message = "{expression} asks to recompute {kind} '{column}', but {problem}"
 hint = "only stores written by a cytoplex sink hold the plan that computed a column (provenance.json); read '{column}' as stored, or compute it again from the matrix"
 fields = [
     { name = "expression", type = "str", doc = "The expression, as code.", example = "cell_column('n_features').recompute()" },
-    { name = "kind", type = "str", doc = "`cell column` or `gene column`.", example = "cell column" },
+    { name = "kind", type = "str", doc = "`cell column` or `feature column`.", example = "cell column" },
     { name = "column", type = "str", doc = "The column.", example = "n_features" },
     { name = "problem", type = "str", doc = "Why the recipe is missing.", example = "provenance.json records no plan (lineage names node 3)" },
 ]
@@ -831,7 +831,7 @@ variant = "MemoryLimit"
 class = "MemoryLimitError"
 summary = "A plan needs more memory than its limit, even with the smallest blocks."
 message = "the plan needs at least {required_bytes} bytes but memory_limit is {limit_bytes} bytes"
-hint = "raise memory_limit to at least {required_bytes} bytes, or select fewer cells or genes before this step"
+hint = "raise memory_limit to at least {required_bytes} bytes, or select fewer cells or features before this step"
 fields = [
     { name = "required_bytes", type = "int", doc = "The smallest peak memory the plan can run in, in bytes.", example = 6000000000 },
     { name = "limit_bytes", type = "int", doc = "The memory limit given, in bytes.", example = 4000000000 },
@@ -843,7 +843,7 @@ variant = "DenseTooLarge"
 class = "MemoryLimitError"
 summary = "A dense array is larger than the max_bytes its caller accepts (R8), or cannot be allocated."
 message = "'{method}' cannot allocate a dense {n_rows} x {n_columns} array of {required_bytes} bytes: {problem}"
-hint = "select fewer cells or genes first, take a sparse copy with to_scipy(), or raise max_bytes if the memory is there"
+hint = "select fewer cells or features first, take a sparse copy with to_scipy(), or raise max_bytes if the memory is there"
 fields = [
     { name = "method", type = "str", doc = "The terminal called, as Class.method.", example = "Matrix.to_dense" },
     { name = "n_rows", type = "int", doc = "Rows of the dense array.", example = 2700 },

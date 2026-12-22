@@ -1,12 +1,12 @@
-//! Task 6.13: per-gene QC metrics as gene expression leaves, and `log1p` on numeric
-//! expressions. `GeneExpr::qc` builds the leaves, `Display` writes the Python code, the
+//! Task 6.13: per-feature QC metrics as feature expression leaves, and `log1p` on numeric
+//! expressions. `FeatureExpr::qc` builds the leaves, `Display` writes the Python code, the
 //! resolver names the layer (R6) and refuses them on the cell axis, `log1p` accepts
 //! numbers only and lowers to Polars, and the JSON forms round-trip.
 #![allow(clippy::unwrap_used)]
 
 use cytoplex_core::{
-    AtlasSchema, BinaryOp, CellAxis, CellExpr, ExprJson, GeneAxis, GeneExpr, GeneIds, GeneQcMetric,
-    Literal, Operand, QcMetric, Resolver,
+    AtlasSchema, BinaryOp, CellAxis, CellExpr, ExprJson, FeatureAxis, FeatureExpr, FeatureIds,
+    FeatureQcMetric, Literal, Operand, QcMetric, Resolver,
 };
 use cytoplex_error::CytoplexError;
 use polars::prelude::{DataFrame, IntoLazy, NamedFrom, Series};
@@ -36,36 +36,39 @@ fn schema() -> AtlasSchema {
     .unwrap()
 }
 
-fn resolve_genes(expr: &GeneExpr, default_layer: Option<&str>) -> Result<GeneExpr, CytoplexError> {
+fn resolve_features(
+    expr: &FeatureExpr,
+    default_layer: Option<&str>,
+) -> Result<FeatureExpr, CytoplexError> {
     let schema = schema();
-    let genes = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
-    Resolver::new(&schema, &genes, default_layer, "pbmc.cpx").resolve(expr)
+    let features = FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    Resolver::new(&schema, &features, default_layer, "pbmc.cpx").resolve(expr)
 }
 
-fn qc(layer: Option<&str>, metric: GeneQcMetric) -> GeneExpr {
-    GeneExpr::qc(layer.map(str::to_owned), metric)
+fn qc(layer: Option<&str>, metric: FeatureQcMetric) -> FeatureExpr {
+    FeatureExpr::qc(layer.map(str::to_owned), metric)
 }
 
 #[test]
 fn display_writes_the_python_call() {
     let expected = [
         "cells_detected",
-        "gene_total_counts",
-        "gene_mean_counts",
+        "feature_total_counts",
+        "feature_mean_counts",
         "percent_dropout",
     ];
-    for (metric, function) in GeneQcMetric::ALL.into_iter().zip(expected) {
+    for (metric, function) in FeatureQcMetric::ALL.into_iter().zip(expected) {
         assert_eq!(metric.function(), function);
-        assert_eq!(GeneQcMetric::from_function(function), Some(metric));
+        assert_eq!(FeatureQcMetric::from_function(function), Some(metric));
         assert_eq!(qc(None, metric).to_string(), format!("{function}()"));
         assert_eq!(
             qc(Some("counts"), metric).to_string(),
             format!("{function}(layer='counts')")
         );
     }
-    assert_eq!(GeneQcMetric::from_function("total_counts"), None);
-    let filter = GeneExpr::binary(
-        Operand::Expr(qc(None, GeneQcMetric::CellsDetected)),
+    assert_eq!(FeatureQcMetric::from_function("total_counts"), None);
+    let filter = FeatureExpr::binary(
+        Operand::Expr(qc(None, FeatureQcMetric::CellsDetected)),
         BinaryOp::GtEq,
         Operand::Literal(Literal::Int(3)),
     )
@@ -76,28 +79,30 @@ fn display_writes_the_python_call() {
 
 #[test]
 fn the_resolver_names_the_layer() {
-    let resolved = resolve_genes(&qc(None, GeneQcMetric::MeanCounts), Some("counts")).unwrap();
-    assert_eq!(resolved.to_string(), "gene_mean_counts(layer='counts')");
-    let missing = resolve_genes(&qc(None, GeneQcMetric::CellsDetected), None).unwrap_err();
+    let resolved =
+        resolve_features(&qc(None, FeatureQcMetric::MeanCounts), Some("counts")).unwrap();
+    assert_eq!(resolved.to_string(), "feature_mean_counts(layer='counts')");
+    let missing = resolve_features(&qc(None, FeatureQcMetric::CellsDetected), None).unwrap_err();
     assert_eq!(missing.code(), "CP-E211");
-    let unknown = resolve_genes(&qc(Some("raw"), GeneQcMetric::TotalCounts), None).unwrap_err();
+    let unknown =
+        resolve_features(&qc(Some("raw"), FeatureQcMetric::TotalCounts), None).unwrap_err();
     assert_eq!(unknown.code(), "CP-E109");
     assert!(unknown.to_string().contains("raw"), "{unknown}");
 }
 
 #[test]
-fn gene_qc_is_refused_on_the_cell_axis() {
+fn feature_qc_is_refused_on_the_cell_axis() {
     // Only plan JSON can put the leaf on the other axis: the constructors are typed.
-    let text = r#"[{"op": "gene_qc", "metric": "cells_detected", "layer": null}]"#;
+    let text = r#"[{"op": "feature_qc", "metric": "cells_detected", "layer": null}]"#;
     let json: ExprJson = serde_json::from_str(text).unwrap();
     let error = json.to_expr::<CellAxis>("test").unwrap_err();
     assert_eq!(error.code(), "CP-E217");
-    assert!(error.to_string().contains("gene_qc"), "{error}");
+    assert!(error.to_string().contains("feature_qc"), "{error}");
     assert_eq!(
-        json.to_expr::<GeneAxis>("test").unwrap().to_string(),
+        json.to_expr::<FeatureAxis>("test").unwrap().to_string(),
         "cells_detected()"
     );
-    let unknown = r#"[{"op": "gene_qc", "metric": "total_counts", "layer": null}]"#;
+    let unknown = r#"[{"op": "feature_qc", "metric": "total_counts", "layer": null}]"#;
     assert!(serde_json::from_str::<ExprJson>(unknown).is_err());
 }
 
@@ -128,8 +133,8 @@ fn log1p_takes_numbers_only() {
     assert!(error.to_string().contains("log1p"), "{error}");
     // A string column is known only once resolved: refused then.
     let schema = schema();
-    let genes = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
-    let resolver = Resolver::new(&schema, &genes, None, "pbmc.cpx");
+    let features = FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    let resolver = Resolver::new(&schema, &features, None, "pbmc.cpx");
     let text = CellExpr::column("cell_id").log1p().unwrap();
     assert_eq!(resolver.resolve(&text).unwrap_err().code(), "CP-E205");
     let depth = CellExpr::column("depth").log1p().unwrap();
@@ -141,7 +146,7 @@ fn log1p_takes_numbers_only() {
 
 #[test]
 fn log1p_lowers_to_polars_as_numpy() {
-    let expr = GeneExpr::column("n_cells").log1p().unwrap();
+    let expr = FeatureExpr::column("n_cells").log1p().unwrap();
     assert!(expr.is_metadata_only());
     let frame = DataFrame::new(
         4,
@@ -173,13 +178,13 @@ fn log1p_lowers_to_polars_as_numpy() {
 
 #[test]
 fn leaves_and_log1p_round_trip_through_json() {
-    let mut exprs: Vec<GeneExpr> = GeneQcMetric::ALL
+    let mut exprs: Vec<FeatureExpr> = FeatureQcMetric::ALL
         .into_iter()
         .flat_map(|metric| [qc(None, metric), qc(Some("counts"), metric)])
         .collect();
-    exprs.push(qc(None, GeneQcMetric::TotalCounts).log1p().unwrap());
+    exprs.push(qc(None, FeatureQcMetric::TotalCounts).log1p().unwrap());
     exprs.push(
-        GeneExpr::column("n_cells")
+        FeatureExpr::column("n_cells")
             .log1p()
             .unwrap()
             .log1p()
@@ -189,18 +194,18 @@ fn leaves_and_log1p_round_trip_through_json() {
         let json = ExprJson::from_expr(&expr);
         let text = serde_json::to_string(&json).unwrap();
         let back: ExprJson = serde_json::from_str(&text).unwrap();
-        let rebuilt: GeneExpr = back.to_expr("test").unwrap();
+        let rebuilt: FeatureExpr = back.to_expr("test").unwrap();
         assert_eq!(rebuilt, expr, "{text}");
         assert_eq!(rebuilt.depth(), expr.depth());
     }
     let text = serde_json::to_string(&ExprJson::from_expr(
-        &qc(Some("counts"), GeneQcMetric::PercentDropout)
+        &qc(Some("counts"), FeatureQcMetric::PercentDropout)
             .log1p()
             .unwrap(),
     ))
     .unwrap();
     assert_eq!(
         text,
-        r#"[{"op":"gene_qc","metric":"percent_dropout","layer":"counts"},{"op":"log1p","input":0}]"#
+        r#"[{"op":"feature_qc","metric":"percent_dropout","layer":"counts"},{"op":"log1p","input":0}]"#
     );
 }

@@ -6,8 +6,8 @@ cytoplex draws no plots (decided by the user, Nov 13, 2026). Results go to
 
 - cell embeddings in `obsm` as `X_<name>` (`pca` becomes `X_pca`, `umap` becomes
   `X_umap`), where scanpy and cellestial look for them;
-- `var_names="symbol"` names the genes by symbol, as scanpy's `read_10x_h5` does
-  (repeated symbols made unique, gene IDs kept in the `feature_id` column), so genes are
+- `var_names="symbol"` names the features by symbol, as scanpy's `read_10x_h5` does
+  (repeated symbols made unique, feature IDs kept in the `feature_id` column), so features are
   plotted by symbol;
 - `Enum` columns (`leiden` labels, `concat`'s `sample`) are categoricals in their
   category order (`"0"`, `"1"`, ..., `"10"` for clusters);
@@ -20,7 +20,7 @@ cellestial).
 
 The examples below are one per plot of scanpy's
 [clustering tutorial](https://scanpy.scverse.org/en/stable/tutorials/basics/clustering.html):
-QC violins and scatter, UMAP coloured by sample, cluster and gene, and a marker
+QC violins and scatter, UMAP coloured by sample, cluster and feature, and a marker
 dotplot. `tests/test_plotting.py` runs them on two halves of the pbmc3k fixture and
 builds every plot. Each plot is a ggrust plot: `.show()` draws it in a notebook,
 `.to_svg(path)` or `.to_png(path)` saves it.
@@ -31,14 +31,14 @@ builds every plot. Each plot is a ggrust plot: `.show()` draws it in a notebook,
 >>> import cellestial as cl
 >>> import cytoplex as cp
 >>> from ggrust import aes
->>> from cytoplex import cell_column, gene_column, qc
+>>> from cytoplex import cell_column, feature_column, qc
 >>> cp.concat(["s1d1.cpx", "s1d3.cpx"], "samples.cpx", keys=["s1d1", "s1d3"])
->>> symbol = gene_column("symbol")
+>>> symbol = feature_column("symbol")
 >>> samples = (
 ...     cp.scan("samples.cpx")
 ...     .with_default_layer("counts")
 ...     .with_cells(
-...         n_genes_by_counts=qc.genes_detected(),
+...         n_genes_by_counts=qc.features_detected(),
 ...         total_counts=qc.total_counts(),
 ...         pct_counts_mt=qc.percent_counts_in(symbol.str.starts_with("MT-")),
 ...         pct_counts_ribo=qc.percent_counts_in(
@@ -81,7 +81,7 @@ color="pct_counts_mt")`.
 
 ## Clustering
 
-Filter, normalize, embed and cluster; then hand the result over once, with genes
+Filter, normalize, embed and cluster; then hand the result over once, with features
 named by symbol.
 
 ```python
@@ -119,13 +119,13 @@ scanpy: `sc.pl.umap(adata, color="leiden")`.
 
 ```
 
-## UMAP coloured by gene
+## UMAP coloured by feature
 
-scanpy: `sc.pl.umap(adata, color="CD14")`. The gene is named by symbol because of
+scanpy: `sc.pl.umap(adata, color="CD14")`. The feature is named by symbol because of
 `var_names="symbol"`; its values are `X`, the plan's default layer (`log1p`).
 
 ```python
->>> umap_gene = cl.umap(adata, key="CD14")
+>>> umap_feature = cl.umap(adata, key="CD14")
 
 ```
 

@@ -4,7 +4,7 @@
 //! anndata 0.13 layout (encodings as anndata's h5py writer, the ones the 2.6 importer
 //! reads): `obs` and `var` dataframes from the tables (`export_h5ad_table`), the chosen
 //! layer as `X` and every other layer under `layers/`, all as `csr_matrix` 0.1.0, the
-//! cell embeddings under `obsm` and the gene embeddings under `varm` (dense `array`
+//! cell embeddings under `obsm` and the feature embeddings under `varm` (dense `array`
 //! 0.2.0, rows x components, task 5.11), the graphs under `obsp` (`csr_matrix` 0.1.0),
 //! and empty `varp` and `uns`. Each layer is streamed one cell
 //! block at a time through the tile reader (R8): memory is the two tables and
@@ -67,7 +67,7 @@ impl Default for SinkH5adOptions {
 /// Export the store at `store` as an `.h5ad` file at `target`.
 ///
 /// `anndata.read_h5ad(target)` gives one `obs` row per cell (index `cell_id`), one
-/// `var` row per gene (index `feature_id`), the layer `options.x_layer` as `X` and the
+/// `var` row per feature (index `feature_id`), the layer `options.x_layer` as `X` and the
 /// other layers in `layers`, all as scipy CSR with the layer's dtype (`float32` or
 /// `uint32`). `Enum` columns become categoricals (category order and `ordered` kept),
 /// integer and boolean columns with nulls nullable arrays. Nothing exists at `target`
@@ -126,7 +126,7 @@ pub fn sink_h5ad_checked(
     check_outside_store(store, target)?;
     let file = AtomicFile::create(target, options.overwrite)?;
     let cells = read_table(store, TableAxis::Cells)?;
-    let genes = read_table(store, TableAxis::Genes)?;
+    let features = read_table(store, TableAxis::Features)?;
     let out = H5Out::create(file.path(), target)?;
     write_file(
         &out,
@@ -134,7 +134,7 @@ pub fn sink_h5ad_checked(
         &store_text,
         &schema,
         &cells,
-        &genes,
+        &features,
         options,
     )?;
     let H5Out { file: h5, target } = out;
@@ -171,7 +171,7 @@ fn write_file(
     store: &str,
     schema: &StoreSchema,
     cells: &polars::prelude::DataFrame,
-    genes: &polars::prelude::DataFrame,
+    features: &polars::prelude::DataFrame,
     options: &SinkH5adOptions,
 ) -> Result<(), CytoplexError> {
     out.encode("", &out.file, ("anndata", "0.1.0"))?;
@@ -193,9 +193,9 @@ fn write_file(
     write_table(
         out,
         "var",
-        TableAxis::Genes,
-        genes,
-        &ordered(TableAxis::Genes),
+        TableAxis::Features,
+        features,
+        &ordered(TableAxis::Features),
     )?;
     let x_layer = options.x_layer.as_deref();
     for layer in schema
@@ -250,7 +250,7 @@ pub(crate) fn write_embeddings_and_graphs(
     for embedding in embeddings {
         let group = match embedding.axis {
             Axis::Cells => "obsm",
-            Axis::Genes => "varm",
+            Axis::Features => "varm",
         };
         let member = format!("{group}/{}", embedding.name);
         let shape = (embedding.n_rows() as usize, embedding.width as usize);

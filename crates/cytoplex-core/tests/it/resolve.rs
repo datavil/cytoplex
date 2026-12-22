@@ -1,17 +1,18 @@
 //! Task 3.5: the feature resolver. Short and full names resolve by kind against the
 //! schema with no priority order (`CP-E201`), every constructor's names are checked
 //! (`CP-E210`, `CP-E211`, `CP-E109`), column kinds come from the schema and operations
-//! are checked again (`CP-E205`). The grammar is docs/feature_names.md.
+//! are checked again (`CP-E205`). The grammar is docs/col_names.md.
 #![allow(clippy::unwrap_used)]
 
 use cytoplex_core::{
-    AtlasSchema, BinaryOp, CellExpr, ColumnDtype, ColumnSchema, ExprDtype, ExprNode, GeneExpr,
-    GeneIds, Literal, Resolver, Source, StrFunction,
+    AtlasSchema, BinaryOp, CellExpr, ColumnDtype, ColumnSchema, ExprDtype, ExprNode, FeatureExpr,
+    FeatureIds, Literal, Resolver, Source, StrFunction,
 };
 use cytoplex_error::CytoplexError;
 
 /// A store with a layer named `meta`, a layer and an embedding both named `log1p`, a
-/// cell column `CD4` that is also a gene ID, and a gene `cluster` that is also a column.
+/// cell column `CD4` that is also a feature ID, and a feature `cluster` that is also a
+/// column.
 const SCHEMA: &str = r#"{
   "n_cells": 4,
   "n_features": 6,
@@ -45,8 +46,8 @@ fn schema() -> AtlasSchema {
     serde_json::from_str(SCHEMA).unwrap()
 }
 
-fn genes() -> GeneIds {
-    GeneIds::new(
+fn features() -> FeatureIds {
+    FeatureIds::new(
         ["CD3E", "CD4", "MS4A1", "cluster", "0", "a:b"]
             .into_iter()
             .map(str::to_owned),
@@ -55,13 +56,13 @@ fn genes() -> GeneIds {
 
 /// Resolve `expr` with default layer `layer`.
 fn resolve_cell(expr: &CellExpr, layer: Option<&str>) -> Result<CellExpr, CytoplexError> {
-    let (schema, genes) = (schema(), genes());
-    Resolver::new(&schema, &genes, layer, "pbmc.cpx").resolve(expr)
+    let (schema, features) = (schema(), features());
+    Resolver::new(&schema, &features, layer, "pbmc.cpx").resolve(expr)
 }
 
-fn resolve_gene(expr: &GeneExpr, layer: Option<&str>) -> Result<GeneExpr, CytoplexError> {
-    let (schema, genes) = (schema(), genes());
-    Resolver::new(&schema, &genes, layer, "pbmc.cpx").resolve(expr)
+fn resolve_feature(expr: &FeatureExpr, layer: Option<&str>) -> Result<FeatureExpr, CytoplexError> {
+    let (schema, features) = (schema(), features());
+    Resolver::new(&schema, &features, layer, "pbmc.cpx").resolve(expr)
 }
 
 fn feature(name: &str, layer: Option<&str>) -> Result<CellExpr, CytoplexError> {
@@ -73,7 +74,7 @@ fn resolved(name: &str) -> String {
 }
 
 #[test]
-fn short_names_resolve_to_a_column_or_a_gene_of_the_default_layer() {
+fn short_names_resolve_to_a_column_or_a_feature_of_the_default_layer() {
     assert_eq!(resolved("CD3E"), "gene_expression('CD3E', layer='log1p')");
     assert_eq!(resolved("n_features"), "cell_column('n_features')");
     assert_eq!(
@@ -90,12 +91,12 @@ fn full_names_resolve_by_kind() {
         "gene_expression('CD3E', layer='counts')"
     );
     assert_eq!(resolved("pca:2"), "cell_embedding('pca', 2)");
-    // A layer named `meta` holds gene `CD3E`; there is no column `CD3E`.
+    // A layer named `meta` holds feature `CD3E`; there is no column `CD3E`.
     assert_eq!(
         resolved("meta:CD3E"),
         "gene_expression('CD3E', layer='meta')"
     );
-    // `log1p` is a layer and an embedding; gene `1` does not exist, component 1 does.
+    // `log1p` is a layer and an embedding; feature `1` does not exist, component 1 does.
     assert_eq!(resolved("log1p:1"), "cell_embedding('log1p', 1)");
     // The name splits at the first ':'.
     assert_eq!(
@@ -112,7 +113,7 @@ fn resolved_kinds_come_from_the_schema() {
     assert_eq!(kind("meta:cell_id"), ExprDtype::String);
     assert_eq!(kind("is_doublet"), ExprDtype::Boolean);
     assert_eq!(kind("CD3E"), ExprDtype::Numeric);
-    let column = resolve_gene(&GeneExpr::column("highly_variable"), None).unwrap();
+    let column = resolve_feature(&FeatureExpr::column("highly_variable"), None).unwrap();
     assert_eq!(column.dtype(), ExprDtype::Boolean);
 }
 
@@ -125,33 +126,33 @@ fn ambiguous(error: CytoplexError) -> (String, Vec<String>) {
 
 #[test]
 fn two_matches_raise_ky_e201_listing_both() {
-    // Column `CD4` and gene `CD4`: no priority order.
+    // Column `CD4` and feature `CD4`: no priority order.
     let error = feature("CD4", Some("log1p")).unwrap_err();
     assert_eq!(error.code(), "CP-E201");
     assert!(
         error.to_string().contains("'meta:CD4', 'log1p:CD4'"),
         "{error}"
     );
-    // Column `cluster` and gene `cluster` of layer `meta` share the full name.
+    // Column `cluster` and feature `cluster` of layer `meta` share the full name.
     let (name, candidates) = ambiguous(feature("meta:cluster", Some("log1p")).unwrap_err());
     assert_eq!(name, "meta:cluster");
     assert_eq!(
         candidates,
-        ["meta:cluster (cell column)", "meta:cluster (gene)"]
+        ["meta:cluster (cell column)", "meta:cluster (feature)"]
     );
-    // Gene `0` of layer `log1p` and component 0 of embedding `log1p`.
+    // Feature `0` of layer `log1p` and component 0 of embedding `log1p`.
     let (_, candidates) = ambiguous(feature("log1p:0", None).unwrap_err());
     assert_eq!(
         candidates,
-        ["log1p:0 (gene)", "log1p:0 (embedding component)"]
+        ["log1p:0 (feature)", "log1p:0 (embedding component)"]
     );
-    // Short `cluster`: a column and a gene of the default layer.
+    // Short `cluster`: a column and a feature of the default layer.
     let (_, candidates) = ambiguous(feature("cluster", Some("counts")).unwrap_err());
     assert_eq!(candidates, ["meta:cluster", "counts:cluster"]);
 }
 
 #[test]
-fn short_gene_names_need_a_default_layer() {
+fn short_feature_names_need_a_default_layer() {
     let error = feature("CD3E", None).unwrap_err();
     assert_eq!(error.code(), "CP-E211");
     assert_eq!(
@@ -165,7 +166,7 @@ fn short_gene_names_need_a_default_layer() {
     );
     let error = resolve_cell(&CellExpr::expression(None, "CD3E"), None).unwrap_err();
     assert_eq!(error.code(), "CP-E211");
-    let error = resolve_gene(&GeneExpr::profile(None, "AAAC-1"), None).unwrap_err();
+    let error = resolve_feature(&FeatureExpr::profile(None, "AAAC-1"), None).unwrap_err();
     assert_eq!(error.code(), "CP-E211");
     // A full name needs no default layer.
     assert!(feature("counts:CD3E", None).is_ok());
@@ -173,7 +174,7 @@ fn short_gene_names_need_a_default_layer() {
 
 #[test]
 fn ambiguous_without_default_layer_marks_shared_full_names() {
-    // Column `CD4` (`meta:CD4`) and gene `CD4` in layer `meta` (`meta:CD4`) collide.
+    // Column `CD4` (`meta:CD4`) and feature `CD4` in layer `meta` (`meta:CD4`) collide.
     let (_, candidates) = ambiguous(feature("CD4", None).unwrap_err());
     assert_eq!(
         candidates,
@@ -181,7 +182,7 @@ fn ambiguous_without_default_layer_marks_shared_full_names() {
             "meta:CD4 (cell column)",
             "counts:CD4",
             "log1p:CD4",
-            "meta:CD4 (gene)"
+            "meta:CD4 (feature)"
         ]
     );
 }
@@ -205,11 +206,11 @@ fn unknown(error: &CytoplexError) -> (String, String, String, String) {
 }
 
 #[test]
-fn unknown_feature_names_say_why() {
+fn unknown_names_say_why() {
     let problem = |name: &str| unknown(&feature(name, Some("log1p")).unwrap_err()).3;
     assert_eq!(
         problem("CD3"),
-        "it is not a column of the cell table, a gene ID or a gene symbol"
+        "it is not a column of the cell table, a feature ID or a gene symbol"
     );
     assert_eq!(
         problem("pca"),
@@ -217,9 +218,9 @@ fn unknown_feature_names_say_why() {
     );
     assert_eq!(
         problem("meta:louvain"),
-        "the cell table has no column 'louvain'; layer 'meta' has no gene 'louvain'"
+        "the cell table has no column 'louvain'; layer 'meta' has no feature 'louvain'"
     );
-    assert_eq!(problem("counts:CD3"), "layer 'counts' has no gene 'CD3'");
+    assert_eq!(problem("counts:CD3"), "layer 'counts' has no feature 'CD3'");
     assert_eq!(problem("pca:3"), "embedding 'pca' has 3 components, 0 to 2");
     assert_eq!(
         problem("pca:01"),
@@ -238,33 +239,33 @@ fn unknown_feature_names_say_why() {
     assert_eq!(
         error.to_string(),
         "CP-E210: unknown feature 'CD3' in feature('CD3'): it is not a column of the cell \
-         table, a gene ID or a gene symbol; did you mean 'CD3E', 'CD4'?"
+         table, a feature ID or a gene symbol; did you mean 'CD3E', 'CD4'?"
     );
 }
 
 #[test]
 fn constructor_names_are_checked() {
-    let error = resolve_cell(&CellExpr::column("n_gene"), None).unwrap_err();
+    let error = resolve_cell(&CellExpr::column("n_feature"), None).unwrap_err();
     assert_eq!(
         unknown(&error),
         (
             "cell column".to_owned(),
-            "n_gene".to_owned(),
-            "cell_column('n_gene')".to_owned(),
+            "n_feature".to_owned(),
+            "cell_column('n_feature')".to_owned(),
             "the cell table has no column with this name".to_owned()
         )
     );
     let error = resolve_cell(&CellExpr::column(""), None).unwrap_err();
     assert_eq!(unknown(&error).0, "cell column");
-    let error = resolve_gene(&GeneExpr::column("n_features"), None).unwrap_err();
-    assert_eq!(unknown(&error).0, "gene column");
-    // Genes: unknown and empty IDs.
-    for gene in ["CD3", ""] {
-        let error = resolve_cell(&CellExpr::expression(None, gene), Some("log1p")).unwrap_err();
-        assert_eq!(unknown(&error).0, "gene");
+    let error = resolve_feature(&FeatureExpr::column("n_features"), None).unwrap_err();
+    assert_eq!(unknown(&error).0, "feature column");
+    // Features: unknown and empty IDs.
+    for feature in ["CD3", ""] {
+        let error = resolve_cell(&CellExpr::expression(None, feature), Some("log1p")).unwrap_err();
+        assert_eq!(unknown(&error).0, "feature");
     }
     // Cells: empty IDs.
-    let error = resolve_gene(&GeneExpr::profile(None, ""), Some("log1p")).unwrap_err();
+    let error = resolve_feature(&FeatureExpr::profile(None, ""), Some("log1p")).unwrap_err();
     assert_eq!(unknown(&error).0, "cell");
     // Layers named in full.
     let error =
@@ -273,7 +274,8 @@ fn constructor_names_are_checked() {
         error.to_string(),
         "CP-E109: no layer named 'raw' in the store at 'pbmc.cpx'"
     );
-    let error = resolve_gene(&GeneExpr::profile(Some(String::new()), "AAAC-1"), None).unwrap_err();
+    let error =
+        resolve_feature(&FeatureExpr::profile(Some(String::new()), "AAAC-1"), None).unwrap_err();
     assert_eq!(error.code(), "CP-E109");
     // Embeddings: missing, other axis, component out of range.
     let error = resolve_cell(&CellExpr::embedding("umap", 0), None).unwrap_err();
@@ -281,7 +283,7 @@ fn constructor_names_are_checked() {
     let error = resolve_cell(&CellExpr::embedding("loadings", 0), None).unwrap_err();
     assert_eq!(
         unknown(&error).3,
-        "'loadings' is a gene embedding; read it with gene_embedding('loadings', 0)"
+        "'loadings' is a feature embedding; read it with feature_embedding('loadings', 0)"
     );
     let error = resolve_cell(&CellExpr::embedding("pca", 3), None).unwrap_err();
     assert_eq!(
@@ -293,7 +295,7 @@ fn constructor_names_are_checked() {
             "'pca' has 3 components, 0 to 2".to_owned()
         )
     );
-    assert!(resolve_gene(&GeneExpr::embedding("loadings", 2), None).is_ok());
+    assert!(resolve_feature(&FeatureExpr::embedding("loadings", 2), None).is_ok());
 }
 
 #[test]
@@ -306,7 +308,7 @@ fn layers_are_written_in_full() {
             feature_id: "CD3E".to_owned()
         })
     );
-    let expr = resolve_gene(&GeneExpr::profile(None, "AAAC-1"), Some("log1p")).unwrap();
+    let expr = resolve_feature(&FeatureExpr::profile(None, "AAAC-1"), Some("log1p")).unwrap();
     assert_eq!(expr.to_string(), "cell_profile('AAAC-1', layer='log1p')");
     // An explicit layer wins over the default; it is not a short name.
     let expr = resolve_cell(
@@ -401,14 +403,14 @@ fn ordering_needs_an_ordered_categorical() {
     }
     // Columns a plan computes: labels without a category count and a copy of the IDs,
     // which a store holds as an unordered `Enum` (issue 4).
-    let (mut schema, genes) = (schema(), genes());
+    let (mut schema, features) = (schema(), features());
     for (name, dtype) in [
         ("leiden", ColumnDtype::LABELS),
         ("copied_id", ColumnDtype::String),
     ] {
         schema.cells.columns.push(ColumnSchema::new(name, dtype));
-        schema.genes.columns.push(ColumnSchema::new(name, dtype));
-        let resolver = Resolver::new(&schema, &genes, None, "pbmc.cpx");
+        schema.features.columns.push(ColumnSchema::new(name, dtype));
+        let resolver = Resolver::new(&schema, &features, None, "pbmc.cpx");
         let cells = CellExpr::binary(column(name), BinaryOp::Lt, literal()).unwrap();
         let error = resolver.resolve(&cells).unwrap_err();
         assert_eq!(error.code(), "CP-E205");
@@ -418,8 +420,9 @@ fn ordering_needs_an_ordered_categorical() {
             )),
             "{error}"
         );
-        let genes = GeneExpr::binary(GeneExpr::column(name), BinaryOp::Lt, literal()).unwrap();
-        assert_eq!(resolver.resolve(&genes).unwrap_err().code(), "CP-E205");
+        let features =
+            FeatureExpr::binary(FeatureExpr::column(name), BinaryOp::Lt, literal()).unwrap();
+        assert_eq!(resolver.resolve(&features).unwrap_err().code(), "CP-E205");
         let equal = CellExpr::binary(column(name), BinaryOp::Eq, literal()).unwrap();
         assert!(resolver.resolve(&equal).is_ok());
     }

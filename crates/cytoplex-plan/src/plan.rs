@@ -3,7 +3,7 @@
 //! Does: list the logical nodes (task 4.1: one variant each, one file each), build
 //! plans by wrapping an existing `Arc<Plan>` in a new node (the input is shared, never
 //! copied or changed: R2), walk a plan from a node to its scan, and answer what a
-//! node's output schema, default layer and removed genes are from the state cached
+//! node's output schema, default layer and removed features are from the state cached
 //! when it was built (so these answers do not walk the chain).
 //! Does not: serialize (`plan_json.rs`, 4.3), optimize (`optimize.rs`, 4.4) or execute
 //! plans. Build-time validation (4.2) happens in each step's builder as the plan grows:
@@ -28,7 +28,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use cytoplex_core::{Axis, Expr, ExprAxis, LayerSchema, RemovedGenes, Resolver};
+use cytoplex_core::{Axis, Expr, ExprAxis, LayerSchema, RemovedFeatures, Resolver};
 use cytoplex_error::CytoplexError;
 
 use crate::cluster::Cluster;
@@ -43,7 +43,7 @@ use crate::node::{CellScope, Input, LogicalNode, Node, NodeId, NodeState, Transf
 use crate::on_device::OnDevice;
 use crate::plan_schema::PlanSchema;
 use crate::scan::Scan;
-use crate::select_genes::SelectGenes;
+use crate::select_features::SelectFeatures;
 use crate::sink::Sink;
 use crate::take_cells::TakeCells;
 use crate::umap::Umap;
@@ -63,10 +63,10 @@ pub enum Plan {
     WithDefaultLayer(Node<WithDefaultLayer>),
     /// Set the device of the whole plan (`on`).
     OnDevice(Node<OnDevice>),
-    /// Keep the cells or the genes where a predicate is true.
+    /// Keep the cells or the features where a predicate is true.
     Filter(Node<Filter>),
-    /// Keep the genes named by ID.
-    SelectGenes(Node<SelectGenes>),
+    /// Keep the features named by ID.
+    SelectFeatures(Node<SelectFeatures>),
     /// Keep the cells named by ID.
     TakeCells(Node<TakeCells>),
     /// Map a layer value by value (`normalize_total`, `log1p`).
@@ -76,7 +76,7 @@ pub enum Plan {
     /// Add or replace table columns from expressions.
     WithColumns(Node<WithColumns>),
     /// Add or replace table columns given by value, matched by ID (`join_cells`,
-    /// `join_genes`, issue #21).
+    /// `join_features`, issue #21).
     JoinTable(Node<JoinTable>),
     /// Build the neighbour graphs of an embedding.
     Neighbors(Node<Neighbors>),
@@ -96,13 +96,13 @@ pub enum Plan {
 
 impl Plan {
     /// A plan that scans the store at `source`, whose schema is `schema` and whose
-    /// genes are `gene_ids`.
+    /// features are `feature_ids`.
     pub fn scan(
         source: impl Into<String>,
         schema: cytoplex_core::AtlasSchema,
-        gene_ids: cytoplex_core::GeneIds,
+        feature_ids: cytoplex_core::FeatureIds,
     ) -> Arc<Self> {
-        Self::scan_h5ad(source, schema, gene_ids, None)
+        Self::scan_h5ad(source, schema, feature_ids, None)
     }
 
     /// [`Plan::scan`] of the `.h5ad` file at `source`, read as `h5ad` says (task 2.10);
@@ -110,14 +110,14 @@ impl Plan {
     pub fn scan_h5ad(
         source: impl Into<String>,
         schema: cytoplex_core::AtlasSchema,
-        gene_ids: cytoplex_core::GeneIds,
+        feature_ids: cytoplex_core::FeatureIds,
         h5ad: Option<cytoplex_core::H5adScan>,
     ) -> Arc<Self> {
-        let scan = Scan::new(source, schema, gene_ids).with_h5ad(h5ad);
+        let scan = Scan::new(source, schema, feature_ids).with_h5ad(h5ad);
         let state = NodeState::root(
             scan.shared_source(),
             scan.output_schema(),
-            Arc::clone(scan.gene_ids()),
+            Arc::clone(scan.feature_ids()),
         );
         Arc::new(Self::Scan(Node::new(Input::none(), scan, state)))
     }
@@ -132,7 +132,7 @@ impl Plan {
             Self::WithDefaultLayer(node) => of(node),
             Self::OnDevice(node) => of(node),
             Self::Filter(node) => of(node),
-            Self::SelectGenes(node) => of(node),
+            Self::SelectFeatures(node) => of(node),
             Self::TakeCells(node) => of(node),
             Self::MapElementwise(node) => of(node),
             Self::CrossCell(node) => of(node),
@@ -154,7 +154,7 @@ impl Plan {
             Self::WithDefaultLayer(node) => &mut node.input,
             Self::OnDevice(node) => &mut node.input,
             Self::Filter(node) => &mut node.input,
-            Self::SelectGenes(node) => &mut node.input,
+            Self::SelectFeatures(node) => &mut node.input,
             Self::TakeCells(node) => &mut node.input,
             Self::MapElementwise(node) => &mut node.input,
             Self::CrossCell(node) => &mut node.input,
@@ -179,7 +179,9 @@ impl Plan {
             }
             (Self::OnDevice(left), Self::OnDevice(right)) => left.params() == right.params(),
             (Self::Filter(left), Self::Filter(right)) => left.params() == right.params(),
-            (Self::SelectGenes(left), Self::SelectGenes(right)) => left.params() == right.params(),
+            (Self::SelectFeatures(left), Self::SelectFeatures(right)) => {
+                left.params() == right.params()
+            }
             (Self::TakeCells(left), Self::TakeCells(right)) => left.params() == right.params(),
             (Self::MapElementwise(left), Self::MapElementwise(right)) => {
                 left.params() == right.params()
@@ -252,11 +254,11 @@ impl Plan {
         self.output_schema().atlas()
     }
 
-    /// The genes that may remain, in order: the store's, or a selection's
-    /// ([`Plan::select_genes`]). Exactly these when the gene count is known; after a
+    /// The features that may remain, in order: the store's, or a selection's
+    /// ([`Plan::select_features`]). Exactly these when the feature count is known; after a
     /// filter on data, an upper bound.
-    pub fn genes(&self) -> &[String] {
-        self.state().genes()
+    pub fn features(&self) -> &[String] {
+        self.state().features()
     }
 
     /// The default layer set nearest to this node, or `None` if no node sets one.
@@ -279,36 +281,36 @@ impl Plan {
         }
     }
 
-    /// The first node from the scan that changes the gene axis, as messages name it
-    /// (`filter_genes`, `select_genes`), or `None` if no node does. Stored derived
+    /// The first node from the scan that changes the feature axis, as messages name it
+    /// (`filter_features`, `select_features`), or `None` if no node does. Stored derived
     /// cell columns read after it are stale (`CP-E301`, task 3.8).
-    pub fn gene_axis_changed_by(&self) -> Option<&'static str> {
-        self.state().gene_axis_changed_by
+    pub fn feature_axis_changed_by(&self) -> Option<&'static str> {
+        self.state().feature_axis_changed_by
     }
 
     /// The first node from the scan that changes the cell axis (`filter_cells`,
-    /// `take_cells`), or `None`. Stored derived gene columns read after it are stale.
+    /// `take_cells`), or `None`. Stored derived feature columns read after it are stale.
     pub fn cell_axis_changed_by(&self) -> Option<&'static str> {
         self.state().cell_axis_changed_by
     }
 
-    /// The genes removed by nodes of this plan, each with the first node that removed
-    /// it, as known when the plan is built (R9): those a [`Plan::select_genes`] left
-    /// out. A filter on data removes genes known only when the plan runs.
-    pub fn removed_genes(&self) -> &RemovedGenes {
-        &self.state().removed_genes
+    /// The features removed by nodes of this plan, each with the first node that removed
+    /// it, as known when the plan is built (R9): those a [`Plan::select_features`] left
+    /// out. A filter on data removes features known only when the plan runs.
+    pub fn removed_features(&self) -> &RemovedFeatures {
+        &self.state().removed_features
     }
 
     /// `expr` with every name resolved against this plan (R6): its schema, its store's
-    /// gene IDs as read when the plan was built, and its default layer. The result
+    /// feature IDs as read when the plan was built, and its default layer. The result
     /// names everything in full (`feature('CD3E')` becomes
     /// `gene_expression('CD3E', layer='log1p')`), so it means the same thing whatever is
     /// added to the store or the plan later. See [`Resolver::resolve`].
     ///
-    /// A gene removed upstream ([`Plan::removed_genes`]) is refused with `CP-E203`. A
+    /// A feature removed upstream ([`Plan::removed_features`]) is refused with `CP-E203`. A
     /// stored derived column (lineage in `schema.json`) is refused with `CP-E301`,
     /// unless it is `.recompute()`d, when read after a node that changed the other
-    /// axis ([`Plan::gene_axis_changed_by`], [`Plan::cell_axis_changed_by`]) or wrote
+    /// axis ([`Plan::feature_axis_changed_by`], [`Plan::cell_axis_changed_by`]) or wrote
     /// its lineage layer again.
     ///
     /// # Errors
@@ -323,15 +325,15 @@ impl Plan {
         let state = self.state();
         let mut resolver = Resolver::new(
             state.schema.atlas(),
-            &state.gene_ids,
+            &state.feature_ids,
             state.default_layer.as_deref(),
             &state.source,
         )
-        .with_removed_genes(&state.removed_genes)
+        .with_removed_features(&state.removed_features)
         .with_rewritten_layers(&state.rewritten_layers)
         .with_chain_layer(state.chain_layer.as_deref());
-        if let Some(changed_by) = state.gene_axis_changed_by {
-            resolver = resolver.with_gene_axis_changed_by(changed_by);
+        if let Some(changed_by) = state.feature_axis_changed_by {
+            resolver = resolver.with_feature_axis_changed_by(changed_by);
         }
         if let Some(changed_by) = state.cell_axis_changed_by {
             resolver = resolver.with_cell_axis_changed_by(changed_by);
@@ -367,7 +369,7 @@ impl Plan {
         let schema = self.schema();
         let on_axis = |member_axis: Axis| match kind.split_once(' ') {
             Some(("cell", _)) => member_axis == Axis::Cells,
-            Some(("gene", _)) => member_axis == Axis::Genes,
+            Some(("feature", _)) => member_axis == Axis::Features,
             _ => true,
         };
         let names: Vec<&str> = match kind {
@@ -376,11 +378,11 @@ impl Plan {
                 .iter()
                 .map(|member| member.name.as_str())
                 .collect(),
-            "embedding" | "cell embedding" | "gene embedding" => (schema.embeddings.iter())
+            "embedding" | "cell embedding" | "feature embedding" => (schema.embeddings.iter())
                 .filter(|member| on_axis(member.axis))
                 .map(|member| member.name.as_str())
                 .collect(),
-            "graph" | "cell graph" | "gene graph" => (schema.graphs.iter())
+            "graph" | "cell graph" | "feature graph" => (schema.graphs.iter())
                 .filter(|member| on_axis(member.axis))
                 .map(|member| member.name.as_str())
                 .collect(),
@@ -395,8 +397,8 @@ impl Plan {
                 .iter()
                 .map(|column| column.name.as_str())
                 .collect(),
-            "gene column" => schema
-                .genes
+            "feature column" => schema
+                .features
                 .columns
                 .iter()
                 .map(|column| column.name.as_str())

@@ -1,9 +1,9 @@
-//! Task 8.2: every unknown column, gene, symbol, layer, embedding and `feature(...)`
+//! Task 8.2: every unknown column, feature, symbol, layer, embedding and `feature(...)`
 //! name gets up to three close matches of its kind (Jaro-Winkler, best first) in its
 //! `CP-E210` or `CP-E109` message, and none when nothing is close.
 #![allow(clippy::unwrap_used)]
 
-use cytoplex_core::{AtlasSchema, CellExpr, GeneExpr, GeneIds, RemovedGenes, Resolver};
+use cytoplex_core::{AtlasSchema, CellExpr, FeatureExpr, FeatureIds, RemovedFeatures, Resolver};
 use cytoplex_error::CytoplexError;
 
 const SCHEMA: &str = r#"{
@@ -31,9 +31,9 @@ const SCHEMA: &str = r#"{
   "graphs": []
 }"#;
 
-/// Genes in table order: `CD34` first (as on pbmc3k, chromosome 1), then the CD3
-/// complex, a gene without a symbol and one whose ID is a plain name.
-fn genes() -> GeneIds {
+/// Features in table order: `CD34` first (as on pbmc3k, chromosome 1), then the CD3
+/// complex, a feature without a symbol and one whose ID is a plain name.
+fn features() -> FeatureIds {
     let ids = [
         "ENSG01", "ENSG02", "ENSG03", "ENSG04", "ENSG05", "CD8A", "ENSG07",
     ];
@@ -46,15 +46,15 @@ fn genes() -> GeneIds {
         Some("CD8A"),
         Some("MS4A1"),
     ];
-    GeneIds::new(ids.map(str::to_owned)).with_symbols(symbols.map(|s| s.map(str::to_owned)))
+    FeatureIds::new(ids.map(str::to_owned)).with_symbols(symbols.map(|s| s.map(str::to_owned)))
 }
 
-fn error_of(expr: &CellExpr, removed: Option<&RemovedGenes>) -> CytoplexError {
+fn error_of(expr: &CellExpr, removed: Option<&RemovedFeatures>) -> CytoplexError {
     let schema: AtlasSchema = serde_json::from_str(SCHEMA).unwrap();
-    let genes = genes();
-    let mut resolver = Resolver::new(&schema, &genes, Some("log1p"), "pbmc.cpx");
+    let features = features();
+    let mut resolver = Resolver::new(&schema, &features, Some("log1p"), "pbmc.cpx");
     if let Some(removed) = removed {
-        resolver = resolver.with_removed_genes(removed);
+        resolver = resolver.with_removed_features(removed);
     }
     resolver.resolve(expr).unwrap_err()
 }
@@ -78,19 +78,19 @@ fn feature(name: &str) -> (&'static str, Vec<String>) {
 }
 
 #[test]
-fn a_short_name_gets_columns_gene_ids_and_labelled_symbols() {
+fn a_short_name_gets_columns_feature_ids_and_labelled_symbols() {
     let error = error_of(&CellExpr::feature("CD3").unwrap(), None);
     let symbols = ["CD3E", "CD3D", "CD3G"].map(|symbol| format!("{symbol} (gene symbol)"));
     assert_eq!(suggestions(&error), ("CP-E210", symbols.to_vec()));
     assert_eq!(
         error.to_string(),
         "CP-E210: unknown feature 'CD3' in feature('CD3'): it is not a column of the \
-         cell table, a gene ID or a gene symbol; did you mean 'CD3E (gene symbol)', 'CD3D (gene symbol)', \
+         cell table, a feature ID or a gene symbol; did you mean 'CD3E (gene symbol)', 'CD3D (gene symbol)', \
          'CD3G (gene symbol)'?"
     );
     assert!(error.hint().contains("by='symbol'"), "{}", error.hint());
     assert_eq!(feature("clustr"), ("CP-E210", vec!["cluster".to_owned()]));
-    // A symbol that is also a gene ID is offered once, as the ID.
+    // A symbol that is also a feature ID is offered once, as the ID.
     assert_eq!(feature("cd8a"), ("CP-E210", vec!["CD8A".to_owned()]));
 }
 
@@ -117,7 +117,7 @@ fn a_full_name_gets_names_under_its_prefix_or_the_closest_prefixes() {
 }
 
 #[test]
-fn columns_genes_and_symbols_get_their_own_kind() {
+fn columns_features_and_symbols_get_their_own_kind() {
     assert_eq!(
         of(&CellExpr::column("n_feature")),
         ("CP-E210", vec!["n_features".to_owned()])
@@ -134,9 +134,9 @@ fn columns_genes_and_symbols_get_their_own_kind() {
         )
     );
     let schema: AtlasSchema = serde_json::from_str(SCHEMA).unwrap();
-    let genes = genes();
-    let error = Resolver::new(&schema, &genes, Some("log1p"), "pbmc.cpx")
-        .resolve(&GeneExpr::column("highly_variabel"))
+    let features = features();
+    let error = Resolver::new(&schema, &features, Some("log1p"), "pbmc.cpx")
+        .resolve(&FeatureExpr::column("highly_variabel"))
         .unwrap_err();
     assert_eq!(
         suggestions(&error),
@@ -162,9 +162,9 @@ fn layers_and_embeddings_get_members_of_the_store() {
 }
 
 #[test]
-fn genes_removed_upstream_are_not_suggested() {
-    let mut removed = RemovedGenes::new();
-    removed.insert(["ENSG02".to_owned()], "select_genes");
+fn features_removed_upstream_are_not_suggested() {
+    let mut removed = RemovedFeatures::new();
+    removed.insert(["ENSG02".to_owned()], "select_features");
     let error = error_of(&CellExpr::expression_by_symbol(None, "CD3"), Some(&removed));
     assert_eq!(
         suggestions(&error),

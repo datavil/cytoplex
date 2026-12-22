@@ -27,7 +27,7 @@ from typing import Any
 import cytoplex
 import numpy as np
 import pytest
-from cytoplex import _cytoplex, cell_column, gene_column, qc
+from cytoplex import _cytoplex, cell_column, feature_column, qc
 from metacells_baseline import (
     BASELINE,
     STORE,
@@ -53,12 +53,12 @@ def pbmc3k(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 def _preprocessed(store: Path) -> _cytoplex.Atlas:
     """scanpy's tutorial steps up to a 50-component PCA."""
-    mito = gene_column("symbol").str.starts_with("MT-")
+    mito = feature_column("symbol").str.starts_with("MT-")
     return (
         _cytoplex.scan(store)
         .with_default_layer("counts")
         .with_cells(
-            n_genes_by_counts=qc.genes_detected(),
+            n_genes_by_counts=qc.features_detected(),
             pct_counts_mt=qc.percent_counts_in(mito),
         )
         .filter(cell_column("n_genes_by_counts") >= 200)
@@ -67,7 +67,7 @@ def _preprocessed(store: Path) -> _cytoplex.Atlas:
         .normalize_total(1e4, into="normalized")
         .log1p(layer="normalized", into="log1p")
         .highly_variable_genes(layer="log1p", n_top_genes=2000)
-        .filter(gene_column("highly_variable"))
+        .filter(feature_column("highly_variable"))
         .pca(layer="log1p", into="X_pca", n_components=50, seed=0)
     )
 

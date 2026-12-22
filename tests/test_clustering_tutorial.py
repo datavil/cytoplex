@@ -127,9 +127,9 @@ def test_notebook_runs_and_draws_every_plot(cytoplex_run: Path) -> None:
     run = json.loads((cytoplex_run / "run.json").read_text())
     assert run["total"] > 0
     result = anndata.read_h5ad(cytoplex_run / "cytoplex.h5ad")
-    # One plan over every kept gene (task 6.14): PCA on the highly variable genes
-    # (`genes=`), the ranking and the plots on all of them.
-    assert result.n_vars == len(run["kept_genes"]) > 2000
+    # One plan over every kept feature (task 6.14): PCA on the highly variable genes
+    # (`features=`), the ranking and the plots on all of them.
+    assert result.n_vars == len(run["kept_features"]) > 2000
     assert int(result.var["highly_variable"].sum()) == 2000
     assert {"X_pca", "X_umap"} <= set(result.obsm)
     ranked = pl.read_parquet(cytoplex_run / "ranked.parquet")
@@ -146,7 +146,7 @@ def test_matches_scanpys_run(
         anndata.read_h5ad(cytoplex_run / "cytoplex.h5ad"),
         anndata.read_h5ad(scanpy_reference),
         scanpy_gene_ids(samples["s1d1"]),
-        run["kept_genes"],
+        run["kept_features"],
         pl.read_parquet(cytoplex_run / "ranked.parquet"),
     )
     print(table(result))
@@ -156,7 +156,7 @@ def test_matches_scanpys_run(
     # cytoplex's Float64 percentages against scanpy's float32: one float32 rounding.
     qc_percent = tolerance("tutorial.qc_percent")
     assert max(result.qc_percent_error.values()) <= qc_percent, result.qc_percent_error
-    assert result.same_genes
+    assert result.same_features
     assert result.hvg_cytoplex == result.hvg_scanpy == result.hvg_common == 2000
     assert result.pca_variance_error <= tolerance("tutorial.pca_variance")
     for column, (_, _, ari) in result.leiden.items():

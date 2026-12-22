@@ -1,6 +1,6 @@
-//! Task 3.9: `read_symbols` reads only the gene `symbol` column (metadata, R1), one
-//! symbol per gene in table order with nulls kept; `read_ids` refuses duplicate IDs
-//! (the 3.5 open item: they would collapse silently in `GeneIds`).
+//! Task 3.9: `read_symbols` reads only the feature `symbol` column (metadata, R1), one
+//! symbol per feature in table order with nulls kept; `read_ids` refuses duplicate IDs
+//! (the 3.5 open item: they would collapse silently in `FeatureIds`).
 #![allow(clippy::unwrap_used)]
 
 use std::path::Path;
@@ -13,13 +13,13 @@ const TILING: Tiling = Tiling {
     feature_block_size: 2,
 };
 
-fn genes(symbols: Column) -> DataFrame {
+fn features(symbols: Column) -> DataFrame {
     let ids = Series::new("feature_id".into(), &["G1", "G2", "G3", "G4"]).into_column();
     DataFrame::new_infer_height(vec![ids, symbols]).unwrap()
 }
 
 fn write_foreign(store: &Path, mut frame: DataFrame) {
-    let file = std::fs::File::create(store.join(TableAxis::Genes.file_name())).unwrap();
+    let file = std::fs::File::create(store.join(TableAxis::Features.file_name())).unwrap();
     ParquetWriter::new(file).finish(&mut frame).unwrap();
 }
 
@@ -32,7 +32,13 @@ fn symbols_are_read_in_table_order_with_nulls_and_repeats() {
     )
     .into_column();
     // write_table stores the String column as an Enum (format.md §5.4).
-    write_table(store.path(), TableAxis::Genes, &genes(symbols), TILING).unwrap();
+    write_table(
+        store.path(),
+        TableAxis::Features,
+        &features(symbols),
+        TILING,
+    )
+    .unwrap();
     let read = read_symbols(store.path(), 4).unwrap();
     assert_eq!(
         read,
@@ -44,7 +50,13 @@ fn symbols_are_read_in_table_order_with_nulls_and_repeats() {
 fn a_bad_symbol_column_is_ky_e113_or_e110() {
     let store = tempfile::tempdir().unwrap();
     let symbols = Series::new("symbol".into(), &["A", "B", "C", "D"]).into_column();
-    write_table(store.path(), TableAxis::Genes, &genes(symbols), TILING).unwrap();
+    write_table(
+        store.path(),
+        TableAxis::Features,
+        &features(symbols),
+        TILING,
+    )
+    .unwrap();
     let error = read_symbols(store.path(), 5).unwrap_err();
     assert_eq!(error.code(), "CP-E113");
     assert!(
@@ -55,7 +67,7 @@ fn a_bad_symbol_column_is_ky_e113_or_e110() {
 
     let store = tempfile::tempdir().unwrap();
     let numbers = Series::new("symbol".into(), &[1_i64, 2, 3, 4]).into_column();
-    write_foreign(store.path(), genes(numbers));
+    write_foreign(store.path(), features(numbers));
     let error = read_symbols(store.path(), 4).unwrap_err();
     assert_eq!(error.code(), "CP-E113");
     assert!(
@@ -67,19 +79,19 @@ fn a_bad_symbol_column_is_ky_e113_or_e110() {
 
     let store = tempfile::tempdir().unwrap();
     let other = Series::new("name".into(), &["A", "B", "C", "D"]).into_column();
-    write_foreign(store.path(), genes(other));
+    write_foreign(store.path(), features(other));
     assert_eq!(read_symbols(store.path(), 4).unwrap_err().code(), "CP-E110");
 }
 
 #[test]
-fn duplicate_gene_ids_are_ky_e113() {
+fn duplicate_feature_ids_are_ky_e113() {
     let store = tempfile::tempdir().unwrap();
     let ids = Series::new("feature_id".into(), &["G1", "G2", "G1"]).into_column();
     write_foreign(
         store.path(),
         DataFrame::new_infer_height(vec![ids]).unwrap(),
     );
-    let error = read_ids(store.path(), TableAxis::Genes, 3).unwrap_err();
+    let error = read_ids(store.path(), TableAxis::Features, 3).unwrap_err();
     assert_eq!(error.code(), "CP-E113");
     assert!(
         error

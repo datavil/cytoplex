@@ -26,7 +26,7 @@ mod rank_genes;
 mod rank_genes_moments;
 mod rank_genes_wilcoxon;
 
-pub use cytoplex_exec::{CellQc, GeneSet, QcValues};
+pub use cytoplex_exec::{CellQc, FeatureSet, QcValues};
 pub use deseq2::{DESEQ2_COLUMNS, Deseq2, deseq2};
 pub use filter_by_expression::FilterByExpression;
 pub use rank_genes::{

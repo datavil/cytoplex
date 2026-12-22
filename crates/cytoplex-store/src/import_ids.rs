@@ -1,4 +1,4 @@
-//! Duplicate cell and gene IDs on import (task 2.6, format.md §5.2).
+//! Duplicate cell and feature IDs on import (task 2.6, format.md §5.2).
 //!
 //! Does: make repeated IDs unique ([`OnDuplicateIds::Suffix`]) exactly as anndata's
 //! `obs_names_make_unique` / `var_names_make_unique` do ([`make_unique`]).

@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 
 N_CELLS = 300
-N_GENES = 120
+N_FEATURES = 120
 
 
 def _write_synthetic(directory: Path) -> None:
@@ -40,22 +40,27 @@ def _write_synthetic(directory: Path) -> None:
     state = 12345
     entries: list[tuple[int, int, int]] = []
     for cell in range(N_CELLS):
-        for gene in range(N_GENES):
+        for feature in range(N_FEATURES):
             # A linear congruential generator: the same counts on every platform.
             state = (1103515245 * state + 12345) % 2**31
             if state % 3 == 0:
-                # Two cell groups that differ in their first 20 genes.
-                boost = 6 if (cell < N_CELLS // 2) == (gene < 20) else 1
-                entries.append((gene + 1, cell + 1, 1 + state % 5 * boost))
+                # Two cell groups that differ in their first 20 features.
+                boost = 6 if (cell < N_CELLS // 2) == (feature < 20) else 1
+                entries.append((feature + 1, cell + 1, 1 + state % 5 * boost))
     lines = [
         "%%MatrixMarket matrix coordinate integer general",
-        f"{N_GENES} {N_CELLS} {len(entries)}",
-        *(f"{gene} {cell} {count}" for gene, cell, count in entries),
+        f"{N_FEATURES} {N_CELLS} {len(entries)}",
+        *(f"{feature} {cell} {count}" for feature, cell, count in entries),
     ]
     (directory / "matrix.mtx").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    symbols = [f"MT-G{gene}" if gene < 3 else f"GENE{gene}" for gene in range(N_GENES)]
+    symbols = [
+        f"MT-G{feature}" if feature < 3 else f"GENE{feature}"
+        for feature in range(N_FEATURES)
+    ]
     (directory / "genes.tsv").write_text(
-        "".join(f"ENSG{gene:011d}\t{symbols[gene]}\n" for gene in range(N_GENES)),
+        "".join(
+            f"ENSG{feature:011d}\t{symbols[feature]}\n" for feature in range(N_FEATURES)
+        ),
         encoding="utf-8",
     )
     (directory / "barcodes.tsv").write_text(
@@ -81,30 +86,30 @@ def run(matrix_dir: Path, workdir: Path, synthetic: bool) -> int:
         The number of cells after the QC filter.
     """
     import cytoplex as cp
-    from cytoplex import cell_column, gene_column, qc
+    from cytoplex import cell_column, feature_column, qc
 
     store = workdir / "smoke.cpx"
     cp.convert(str(matrix_dir), str(store), layer="counts")
     atlas = cp.scan(str(store)).with_default_layer("counts")
-    min_genes, max_genes, n_top, n_components = (
-        (10, N_GENES + 1, 40, 5) if synthetic else (200, 2500, 2000, 50)
+    min_features, max_features, n_top, n_components = (
+        (10, N_FEATURES + 1, 40, 5) if synthetic else (200, 2500, 2000, 50)
     )
-    mito = gene_column("symbol").str.starts_with("MT-")
+    mito = feature_column("symbol").str.starts_with("MT-")
     plan = (
         atlas.with_cells(
-            n_genes_by_counts=qc.genes_detected(),
+            n_genes_by_counts=qc.features_detected(),
             pct_counts_mt=qc.percent_counts_in(mito),
         )
         .filter(
-            (cell_column("n_genes_by_counts") >= min_genes)
-            & (cell_column("n_genes_by_counts") < max_genes)
+            (cell_column("n_genes_by_counts") >= min_features)
+            & (cell_column("n_genes_by_counts") < max_features)
             & (cell_column("pct_counts_mt") < (100 if synthetic else 5))
         )
         .normalize_total(1e4)
         .log1p()
         .with_default_layer("log1p")
         .highly_variable_genes(n_top_genes=n_top)
-        .filter(gene_column("highly_variable"))
+        .filter(feature_column("highly_variable"))
         .pca(n_components=n_components, seed=0)
         .neighbors()
         .leiden(seed=0)
@@ -121,7 +126,7 @@ def run(matrix_dir: Path, workdir: Path, synthetic: bool) -> int:
         raise SystemExit("leiden does not label every kept cell")
     print(
         f"cytoplex {cp.__version__} from {Path(cp.__file__).parent}: {n_cells} cells, "
-        f"{result.count_genes()} genes, {clusters.n_unique()} Leiden clusters"
+        f"{result.count_features()} features, {clusters.n_unique()} Leiden clusters"
     )
     return n_cells
 

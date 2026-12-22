@@ -5,7 +5,7 @@
 //! or graph), so running it reads the store's tables and no matrix tile.
 //! Does not: run anything or cut the rows (the caller keeps the first `n` cells), or
 //! answer for a plan whose cell table needs data (`CP-E219`). The check is on what the
-//! optimized plan reads: a gene filter on data is refused although it changes no cell
+//! optimized plan reads: a feature filter on data is refused although it changes no cell
 //! column, since the optimizer keeps it.
 
 use std::sync::Arc;
@@ -20,9 +20,9 @@ use crate::plan::Plan;
 
 const CELL_ID: &str = "cell_id";
 
-/// Whether `member` is a column of the cell or gene table.
+/// Whether `member` is a column of the cell or feature table.
 fn is_table_column(member: &Member) -> bool {
-    matches!(member, Member::CellColumn(_) | Member::GeneColumn(_))
+    matches!(member, Member::CellColumn(_) | Member::FeatureColumn(_))
 }
 
 /// The plan method that built `node`, as error messages name it.

@@ -1,7 +1,7 @@
 //! Task 6.3: `seurat_v3`'s loess against `skmisc.loess` (what scanpy calls).
 //!
 //! Python writes seeded inputs (smooth curves with noise, heavily tied predictors as
-//! gene means of counts are, small and large `n`) and skmisc's fitted values
+//! feature means of counts are, small and large `n`) and skmisc's fitted values
 //! (`loess(x, y, span=0.3, degree=2)`); cytoplex's [`loess_fitted`] must give the same
 //! values to 1e-12 relative (measured about 1e-14). Skipped without skmisc (exit 77).
 

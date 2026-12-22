@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
-from cytoplex import cell_column, from_json, gene_column
+from cytoplex import cell_column, feature_column, from_json
 from cytoplex._cytoplex import Atlas
 from cytoplex.errors import ExpressionError
 from scipy.sparse import csr_matrix
@@ -46,9 +46,9 @@ def scanned(tmp_path_factory: pytest.TempPathFactory) -> Atlas:
         },
         index=[f"c{i:02d}" for i in range(N)],
     )
-    genes = pd.DataFrame(index=[f"g{i}" for i in range(3)])
+    features = pd.DataFrame(index=[f"g{i}" for i in range(3)])
     values = csr_matrix(np.ones((N, 3), dtype="float32"))
-    anndata.AnnData(values, obs=cells, var=genes).write_h5ad(directory / "a.h5ad")
+    anndata.AnnData(values, obs=cells, var=features).write_h5ad(directory / "a.h5ad")
     cytoplex.convert(directory / "a.h5ad", directory / "a.cpx")
     rows = np.stack([10.0 * group, np.arange(N) / N], axis=1).astype("float32")
     return (
@@ -145,11 +145,11 @@ def test_labels_compare_the_same_before_and_after_collect(
         assert kept == collected.filter(expression).cell_ids().to_list()
 
 
-def test_a_copied_gene_id_has_no_order(scanned: Atlas) -> None:
-    lazy = scanned.with_genes(copy=gene_column("feature_id"))
+def test_a_copied_feature_id_has_no_order(scanned: Atlas) -> None:
+    lazy = scanned.with_features(copy=feature_column("feature_id"))
     for atlas in (lazy, lazy.collect()):
-        _refused(lambda atlas=atlas: atlas.filter(gene_column("copy") < "g1"))
-        assert atlas.filter(gene_column("copy") == "g1").count_genes() == 1
+        _refused(lambda atlas=atlas: atlas.filter(feature_column("copy") < "g1"))
+        assert atlas.filter(feature_column("copy") == "g1").count_features() == 1
 
 
 def test_ids_and_ordered_categoricals_keep_their_order(scanned: Atlas) -> None:
@@ -157,7 +157,7 @@ def test_ids_and_ordered_categoricals_keep_their_order(scanned: Atlas) -> None:
     for atlas in (lazy, lazy.collect()):
         assert atlas.filter(cell_column("cell_id") < "c10").count_cells() == 10
         assert atlas.filter(cell_column("copy") < "hi").count_cells() == N // 2
-        assert atlas.filter(gene_column("feature_id") >= "g1").count_genes() == 2
+        assert atlas.filter(feature_column("feature_id") >= "g1").count_features() == 2
         _refused(lambda atlas=atlas: atlas.filter(cell_column("batch") < "y"))
 
 

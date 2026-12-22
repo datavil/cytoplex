@@ -4,21 +4,21 @@
 //! Does: hold the operation and its parameters, checked when built, with the input
 //! layer written in full (R6). Each one's output schema follows from its parameters:
 //! - `scale` writes layer `into` (`float32`); zero-centred it is dense, so its `nnz`
-//!   has the bound `n_cells x n_features` (a value equal to its gene's mean becomes 0,
+//!   has the bound `n_cells x n_features` (a value equal to its feature's mean becomes 0,
 //!   so never exact), otherwise it keeps the input's `nnz`. Writing a
 //!   layer that exists makes stored columns computed from it stale (`CP-E301`).
-//! - `highly_variable_genes` adds scanpy's gene columns for its flavour (replacing
+//! - `highly_variable_genes` adds scanpy's feature columns for its flavour (replacing
 //!   columns of the same name): `highly_variable`, `means`, `dispersions` and
 //!   `dispersions_norm` (`seurat`, `cell_ranger`), or `highly_variable`,
 //!   `highly_variable_rank`, `means`, `variances` and `variances_norm` (`seurat_v3`);
 //!   with a `batch_key` also `highly_variable_nbatches` and (not `seurat_v3`)
 //!   `highly_variable_intersection`.
-//! - `pca` adds the cell embedding `into` (`n_components` wide) and the gene embedding
-//!   `<into>_loadings` (scanpy's `varm['PCs']`), both `float32`. With `genes` (scanpy's
-//!   `mask_var`, task 6.14) the components are computed over the genes where that
-//!   boolean predicate on gene-table columns holds; the plan keeps every gene. The
-//!   binding's default, `genes="auto"`, is [`Plan::pca_auto_genes`], resolved when the
-//!   step is built (issue #73).
+//! - `pca` adds the cell embedding `into` (`n_components` wide) and the feature embedding
+//!   `<into>_loadings` (scanpy's `varm['PCs']`), both `float32`. With `features` (scanpy's
+//!   `mask_var`, task 6.14) the components are computed over the features where that
+//!   boolean predicate on feature-table columns holds; the plan keeps every feature. The
+//!   binding's default, `features="auto"`, is [`Plan::pca_auto_features`], resolved when
+//!   the step is built (issue #73).
 //! - `scrublet` adds the cell columns of its doublet scores (`Float64`) and calls
 //!   (`Boolean`), replacing columns of the same names (task 6.12, see `scrublet.rs`).
 //!
@@ -30,8 +30,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use cytoplex_core::{
-    Axis, CellExpr, ColumnDtype, ColumnSchema, EmbeddingSchema, ExprDtype, ExprNode, FloatDtype,
-    GeneExpr, LayerDtype, LayerSchema, Source,
+    Axis, CellExpr, ColumnDtype, ColumnSchema, EmbeddingSchema, ExprDtype, ExprNode, FeatureExpr,
+    FloatDtype, LayerDtype, LayerSchema, Source,
 };
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
@@ -69,13 +69,13 @@ impl HvgFlavor {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "op")]
 pub enum CrossCellOp {
-    /// Z-score each gene of `layer` into layer `into`.
+    /// Z-score each feature of `layer` into layer `into`.
     Scale {
         /// The input layer.
         layer: String,
         /// The output layer.
         into: String,
-        /// Whether to subtract each gene's mean (densifies).
+        /// Whether to subtract each feature's mean (densifies).
         zero_center: bool,
         /// Clip scaled values to at most this, if set.
         max_value: Option<f64>,
@@ -86,9 +86,9 @@ pub enum CrossCellOp {
         layer: String,
         /// The method.
         flavor: HvgFlavor,
-        /// How many genes to flag; `None` uses the flavour's cutoffs.
+        /// How many features to flag; `None` uses the flavour's cutoffs.
         n_top_genes: Option<u64>,
-        /// A cell column: genes are ranked per batch, then combined.
+        /// A cell column: features are ranked per batch, then combined.
         batch_key: Option<String>,
     },
     /// Principal components of `layer`.
@@ -98,18 +98,18 @@ pub enum CrossCellOp {
         /// The cell embedding written (scanpy's `X_pca`).
         into: String,
         /// The number of components; `None` for scanpy's default, which depends on the
-        /// cells and genes that reach the step ([`pca_components`]).
+        /// cells and features that reach the step ([`pca_components`]).
         n_components: Option<u64>,
         /// The random seed (R7: required, never global).
         seed: u64,
-        /// The genes the components are computed over (scanpy's `mask_var`): a
-        /// resolved boolean predicate on gene-table columns; `None` for every gene.
+        /// The features the components are computed over (scanpy's `mask_var`): a
+        /// resolved boolean predicate on feature-table columns; `None` for every feature.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
-            with = "gene_set_json"
+            with = "feature_set_json"
         )]
-        genes: Option<GeneExpr>,
+        features: Option<FeatureExpr>,
     },
     /// Doublet scores and calls of the counts in `layer` (Scrublet).
     Scrublet {
@@ -120,17 +120,17 @@ pub enum CrossCellOp {
     },
 }
 
-/// `pca`'s gene set as JSON: the expression's entries ([`ExprJson`]), as the plan JSON
+/// `pca`'s feature set as JSON: the expression's entries ([`ExprJson`]), as the plan JSON
 /// writes it.
-mod gene_set_json {
-    use cytoplex_core::{ExprJson, GeneExpr};
+mod feature_set_json {
+    use cytoplex_core::{ExprJson, FeatureExpr};
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
     pub(super) fn serialize<S: Serializer>(
-        genes: &Option<GeneExpr>,
+        features: &Option<FeatureExpr>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        genes
+        features
             .as_ref()
             .map(ExprJson::from_expr)
             .serialize(serializer)
@@ -138,9 +138,9 @@ mod gene_set_json {
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<Option<GeneExpr>, D::Error> {
+    ) -> Result<Option<FeatureExpr>, D::Error> {
         Option::<ExprJson>::deserialize(deserializer)?
-            .map(|genes| genes.to_expr("pca, genes").map_err(D::Error::custom))
+            .map(|features| features.to_expr("pca, features").map_err(D::Error::custom))
             .transpose()
     }
 }
@@ -162,7 +162,7 @@ impl CrossCell {
 /// `settings.N_PCS`).
 const PCA_DEFAULT_COMPONENTS: u64 = 50;
 
-/// The components a PCA computes where `limit` is the smaller of the cells and the genes
+/// The components a PCA computes where `limit` is the smaller of the cells and the features
 /// it is computed over: `n_components`, or scanpy's default, 50 or one less than `limit`
 /// if that is 50 or less (issue #66). At least 1, which scanpy refuses for a `limit` of 1.
 pub fn pca_components(n_components: Option<u64>, limit: u64) -> u64 {
@@ -173,23 +173,24 @@ pub fn pca_components(n_components: Option<u64>, limit: u64) -> u64 {
     })
 }
 
-/// The most cells or genes that can reach a step with input `schema`, whichever is fewer.
+/// The most cells or features that can reach a step with input `schema`, whichever is
+/// fewer.
 pub(crate) fn pca_limit(schema: &PlanSchema) -> u64 {
     schema
         .axis_len_bound(Axis::Cells)
-        .min(schema.axis_len_bound(Axis::Genes))
+        .min(schema.axis_len_bound(Axis::Features))
 }
 
-/// The name of the gene embedding a PCA into `into` writes its loadings to.
+/// The name of the feature embedding a PCA into `into` writes its loadings to.
 pub fn loadings_name(into: &str) -> String {
     format!("{into}_loadings")
 }
 
-/// The gene column `highly_variable_genes` flags the highly variable genes in, which
-/// `pca(genes="auto")` uses when the plan has it.
+/// The feature column `highly_variable_genes` flags the highly variable genes in, which
+/// `pca(features="auto")` uses when the plan has it.
 pub const HIGHLY_VARIABLE: &str = "highly_variable";
 
-/// The gene columns `highly_variable_genes` writes, in order, with their dtypes, each
+/// The feature columns `highly_variable_genes` writes, in order, with their dtypes, each
 /// marked as computed from the cells (`from_cells`, format.md §8, issue #16).
 pub fn hvg_columns(flavor: HvgFlavor, batched: bool) -> Vec<ColumnSchema> {
     let float = |name: &str| ColumnSchema::new(name, ColumnDtype::Float64);
@@ -290,7 +291,7 @@ impl LogicalNode for CrossCell {
                 into,
                 n_components,
                 seed,
-                genes,
+                features,
             } => {
                 write!(formatter, "{layer:?} -> {into:?} n_components=")?;
                 match n_components {
@@ -298,8 +299,8 @@ impl LogicalNode for CrossCell {
                     None => formatter.write_str("auto")?,
                 }
                 write!(formatter, " seed={seed}")?;
-                if let Some(genes) = genes {
-                    write!(formatter, " genes={genes}")?;
+                if let Some(features) = features {
+                    write!(formatter, " features={features}")?;
                 }
                 Ok(())
             }
@@ -320,8 +321,8 @@ impl Transform for CrossCell {
                 let (nnz, exact) = if *zero_center {
                     let bound = input
                         .axis_len_bound(Axis::Cells)
-                        .saturating_mul(input.axis_len_bound(Axis::Genes));
-                    // A bound: a value equal to its gene's mean scales to 0.
+                        .saturating_mul(input.axis_len_bound(Axis::Features));
+                    // A bound: a value equal to its feature's mean scales to 0.
                     (bound, false)
                 } else {
                     let source = SparseMember::Layer(layer.clone());
@@ -340,13 +341,13 @@ impl Transform for CrossCell {
             } => hvg_columns(*flavor, batch_key.is_some())
                 .into_iter()
                 .fold(input.clone(), |schema, column| {
-                    schema.with_column(Axis::Genes, column)
+                    schema.with_column(Axis::Features, column)
                 }),
             CrossCellOp::Pca {
                 into, n_components, ..
             } => {
-                // A bound for the default, as the cells and genes are: a filter, a gene
-                // set or an aggregate may leave fewer.
+                // A bound for the default, as the cells and features are: a filter, a
+                // feature set or an aggregate may leave fewer.
                 let width = pca_components(*n_components, pca_limit(input));
                 input
                     .clone()
@@ -358,7 +359,7 @@ impl Transform for CrossCell {
                     })
                     .with_embedding(EmbeddingSchema {
                         name: loadings_name(into),
-                        axis: Axis::Genes,
+                        axis: Axis::Features,
                         width,
                         dtype: FloatDtype::Float32,
                     })
@@ -392,7 +393,7 @@ impl Transform for CrossCell {
 }
 
 impl Plan {
-    /// This plan with each gene of `layer` (or the default layer) z-scored into layer
+    /// This plan with each feature of `layer` (or the default layer) z-scored into layer
     /// `into`: centred when `zero_center` (dense), then clipped to `max_value` if set.
     ///
     /// # Errors
@@ -422,7 +423,7 @@ impl Plan {
     }
 
     /// This plan with the highly variable genes of `layer` (or the default layer)
-    /// flagged in new gene columns (see the module doc for which).
+    /// flagged in new feature columns (see the module doc for which).
     ///
     /// # Errors
     /// `CP-E109` and `CP-E211` for the layer as [`Plan::scale`]; `CP-E215` for
@@ -443,7 +444,7 @@ impl Plan {
                 method,
                 "n_top_genes",
                 "0",
-                "no gene would be flagged",
+                "no feature would be flagged",
                 "a positive int, or None for the flavour's cutoffs",
             ));
         }
@@ -466,20 +467,21 @@ impl Plan {
     }
 
     /// This plan with `n_components` principal components of `layer` (or the default
-    /// layer) as the cell embedding `into`, and their loadings as the gene embedding
+    /// layer) as the cell embedding `into`, and their loadings as the feature embedding
     /// `<into>_loadings`. `None` components is [`pca_components`]' default for the cells
-    /// and genes that reach the step, known when the plan runs (issue #66). `seed` is required (R7). With `genes` (scanpy's `mask_var`)
-    /// the components are computed over the genes where it is true (false and null
-    /// leave a gene out), as `filter_genes(genes)` before the PCA would, but the plan
-    /// keeps every gene: a gene outside the set has loadings of 0. It is resolved
-    /// against this plan now (R6).
+    /// and features that reach the step, known when the plan runs (issue #66). `seed` is
+    /// required (R7). With `features` (scanpy's `mask_var`) the components are computed
+    /// over the features where it is true (false and null leave a feature out), as
+    /// `filter_features(features)` before the PCA would, but the plan keeps every feature:
+    /// a feature outside the set has loadings of 0. It is resolved against this plan now
+    /// (R6).
     ///
     /// # Errors
     /// `CP-E109` and `CP-E211` for the layer as [`Plan::scale`]; `CP-E215` for
     /// `n_components` of 0 or above the plan's bound of `min(n_cells, n_features)`, or an
     /// `into` such that `into` or `<into>_loadings` breaks format.md §2.1 or differs
     /// from an embedding of the plan only in case; any error of [`Plan::resolve`] for
-    /// `genes`, and `CP-E205` if it is not a boolean expression on gene-table columns
+    /// `features`, and `CP-E205` if it is not a boolean expression on feature-table columns
     /// alone; `CP-E216` if this plan ends in a sink.
     pub fn pca(
         self: &Arc<Self>,
@@ -487,30 +489,30 @@ impl Plan {
         into: &str,
         n_components: impl Into<Option<u64>>,
         seed: u64,
-        genes: Option<&GeneExpr>,
+        features: Option<&FeatureExpr>,
     ) -> Result<Arc<Self>, CytoplexError> {
         self.check_open("pca")?;
         let layer = self.input_layer("pca", layer)?;
-        let genes = match genes {
-            Some(genes) => {
-                let genes = self.resolve(genes)?;
-                if genes.dtype() != ExprDtype::Boolean || !genes.is_metadata_only() {
-                    let got = if genes.dtype() == ExprDtype::Boolean {
+        let features = match features {
+            Some(features) => {
+                let features = self.resolve(features)?;
+                if features.dtype() != ExprDtype::Boolean || !features.is_metadata_only() {
+                    let got = if features.dtype() == ExprDtype::Boolean {
                         "a boolean expression that reads matrix or embedding values".to_owned()
                     } else {
-                        format!("a {} expression", genes.dtype().name())
+                        format!("a {} expression", features.dtype().name())
                     };
                     return Err(CytoplexError::ExpressionOperand {
-                        operation: "pca(genes=...)".to_owned(),
-                        accepted: "a boolean expression on gene-table columns, such as \
-                                   gene_column('highly_variable') (store anything else as \
-                                   a gene column with with_genes first)"
+                        operation: "pca(features=...)".to_owned(),
+                        accepted: "a boolean expression on feature-table columns, such as \
+                                   feature_column('highly_variable') (store anything else as \
+                                   a feature column with with_features first)"
                             .to_owned(),
                         got,
-                        operand: genes.to_string(),
+                        operand: features.to_string(),
                     });
                 }
-                Some(genes)
+                Some(features)
             }
             None => None,
         };
@@ -525,7 +527,7 @@ impl Plan {
                 "a PCA needs at least one component".to_owned()
             } else {
                 format!(
-                    "the plan has at most {limit} cells or genes, the most components a PCA has"
+                    "the plan has at most {limit} cells or features, the most components a PCA has"
                 )
             };
             return Err(Self::invalid_argument(
@@ -541,22 +543,23 @@ impl Plan {
             into: into.to_owned(),
             n_components,
             seed,
-            genes,
+            features,
         })
     }
 
-    /// The genes `pca(genes="auto")` stands for on this plan, scanpy's default `mask_var`
-    /// (issue #73): `gene_column("highly_variable")` when the plan's gene table has that
-    /// column at this step, else `None` (every gene). Resolved when the step is built and
-    /// passed to [`Plan::pca`] as if typed, so `explain` and the plan JSON show it, and a
-    /// saved plan replays the same genes whatever the gene columns are then. A column of
-    /// a `highly_variable_genes` step that an `aggregate` left out is not found (#16).
-    pub fn pca_auto_genes(&self) -> Option<GeneExpr> {
-        let columns = &self.schema().genes.columns;
+    /// The features `pca(features="auto")` stands for on this plan, scanpy's default
+    /// `mask_var` (issue #73): `feature_column("highly_variable")` when the plan's feature
+    /// table has that column at this step, else `None` (every feature). Resolved when the
+    /// step is built and passed to [`Plan::pca`] as if typed, so `explain` and the plan
+    /// JSON show it, and a saved plan replays the same features whatever the feature
+    /// columns are then. A column of a `highly_variable_genes` step that an `aggregate`
+    /// left out is not found (#16).
+    pub fn pca_auto_features(&self) -> Option<FeatureExpr> {
+        let columns = &self.schema().features.columns;
         columns
             .iter()
             .any(|column| column.name == HIGHLY_VARIABLE)
-            .then(|| GeneExpr::column(HIGHLY_VARIABLE))
+            .then(|| FeatureExpr::column(HIGHLY_VARIABLE))
     }
 
     /// This plan with Scrublet's doublet scores and calls of the counts in `layer` (or

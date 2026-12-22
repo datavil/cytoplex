@@ -6,7 +6,7 @@
 //! anndata, exit code 77) run `scan -> normalize_total(into="normalized") ->
 //! log1p(into="log1p")`, with `target_sum=1e4` and with the median (scanpy's
 //! `target_sum=None`), as one fused pass, against the stored scanpy reference
-//! `normalize_log1p` (`tests/fixtures/make_reference.py`): per-cell and per-gene sums
+//! `normalize_log1p` (`tests/fixtures/make_reference.py`): per-cell and per-feature sums
 //! (`f64` sums of the `float32` values) to 1e-6 relative and the same `nnz` on both
 //! fixtures; on synthetic (the full CSR is stored) every value: `normalize_total`
 //! bit for bit (cytoplex divides in scanpy's `float32` steps), `log1p` to 1e-6 relative
@@ -21,7 +21,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
-use cytoplex_core::{GeneIds, Tiling};
+use cytoplex_core::{FeatureIds, Tiling};
 use cytoplex_exec::{ExecuteOptions, Pipeline};
 use cytoplex_plan::{Member, OptimizeOptions, Output, PhysicalOptions, Plan, physical_plan};
 use cytoplex_store::{CellValues, ConvertOptions, TableAxis, convert, open_atlas_schema, read_ids};
@@ -100,11 +100,12 @@ fn read_f32(path: &Path) -> Vec<f32> {
 
 pub(crate) fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
-/// One layer of the output as CSR: row pointer, gene indices, values.
+/// One layer of the output as CSR: row pointer, feature indices, values.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Csr {
     pub(crate) indptr: Vec<u64>,
@@ -125,10 +126,10 @@ impl Csr {
             .collect()
     }
 
-    fn gene_sums(&self, n_features: usize) -> Vec<f64> {
+    fn feature_sums(&self, n_features: usize) -> Vec<f64> {
         let mut sums = vec![0.0; n_features];
-        for (&gene, &value) in self.indices.iter().zip(&self.values) {
-            sums[gene as usize] += f64::from(value);
+        for (&feature, &value) in self.indices.iter().zip(&self.values) {
+            sums[feature as usize] += f64::from(value);
         }
         sums
     }
@@ -251,13 +252,13 @@ fn normalize_and_log1p_match_scanpy_on_fixtures() {
                     &csr.cell_sums(),
                     &read_f64(&file("cell_sum")),
                 );
-                let genes = assert_close(
-                    &format!("{what} gene sums"),
-                    &csr.gene_sums(n_features),
+                let features = assert_close(
+                    &format!("{what} feature sums"),
+                    &csr.feature_sums(n_features),
                     &read_f64(&file("gene_sum")),
                 );
                 let mut report = format!(
-                    "{what}: worst relative error {cells:e} (cell sums), {genes:e} (gene sums)"
+                    "{what}: worst relative error {cells:e} (cell sums), {features:e} (feature sums)"
                 );
                 // Every value where the full CSR is there.
                 if file("data").exists() {
@@ -269,7 +270,10 @@ fn normalize_and_log1p_match_scanpy_on_fixtures() {
                         "{what}: indptr"
                     );
                     assert!(
-                        csr.indices.iter().map(|&gene| i64::from(gene)).eq(indices),
+                        csr.indices
+                            .iter()
+                            .map(|&feature| i64::from(feature))
+                            .eq(indices),
                         "{what}: indices"
                     );
                     let scanpy: Vec<f64> = data.iter().map(|&value| f64::from(value)).collect();

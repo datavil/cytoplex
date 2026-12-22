@@ -3,9 +3,9 @@
 //!
 //! Does: hold, for each cross-cell node of the optimized plan that ran its statistics
 //! passes, what they gave: the median `normalize_total`'s target (the median of the
-//! positive cell totals) and `highly_variable_genes`' per-gene moments (sums and sums
+//! positive cell totals) and `highly_variable_genes`' per-feature moments (sums and sums
 //! of squares, `f64`, over every cell and, with a `batch_key`, over each batch), with
-//! `seurat_v3`'s clip fit and the clipped moments of its second pass, and the gene
+//! `seurat_v3`'s clip fit and the clipped moments of its second pass, and the feature
 //! columns task 6.3 computes from them ([`HvgValues`]). Means and variances follow
 //! scanpy's `fast_array_utils` `mean_var` (variance with `ddof=1`).
 //! Does not: compute anything itself (see `cross_cell.rs` and `hvg.rs`).
@@ -26,20 +26,20 @@ use crate::umap::UmapStatistics;
 
 pub use crate::scale::ScaleStatistics;
 
-/// Per-gene sums and sums of squares of a layer over a group of cells.
+/// Per-feature sums and sums of squares of a layer over a group of cells.
 #[derive(Debug, Clone, PartialEq)]
-pub struct GeneMoments {
+pub struct FeatureMoments {
     pub(crate) n_cells: u64,
     pub(crate) sums: Vec<f64>,
     pub(crate) sums_of_squares: Vec<f64>,
-    /// Cells with a positive value, per gene (scanpy's `filter_genes(min_cells=1)`).
+    /// Cells with a positive value, per feature (scanpy's `filter_genes(min_cells=1)`).
     pub(crate) positives: Vec<u64>,
     /// Welford's moments of the stored values, for `seurat_v3` with batches (scanpy's
     /// `aggregate(..., func=["mean", "var"])`); `None` otherwise.
     pub(crate) welford: Option<Welford>,
 }
 
-/// Welford's running moments of each gene's stored (non-zero) values.
+/// Welford's running moments of each feature's stored (non-zero) values.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Welford {
     pub(crate) counts: Vec<u64>,
@@ -56,43 +56,43 @@ impl Welford {
         }
     }
 
-    /// Add `value` to gene `gene` (scanpy's `mean_var_csr` loop).
-    pub(crate) fn add(&mut self, gene: usize, value: f64) {
-        let count = self.counts[gene] + 1;
-        self.counts[gene] = count;
-        let mean = self.means[gene];
+    /// Add `value` to feature `feature` (scanpy's `mean_var_csr` loop).
+    pub(crate) fn add(&mut self, feature: usize, value: f64) {
+        let count = self.counts[feature] + 1;
+        self.counts[feature] = count;
+        let mean = self.means[feature];
         let delta = value - mean;
         let mean = mean + delta / count as f64;
-        self.means[gene] = mean;
-        self.squared_deviations[gene] += delta * (value - mean);
+        self.means[feature] = mean;
+        self.squared_deviations[feature] += delta * (value - mean);
     }
 
     /// `self` (the cells before) and `right` combined (Chan et al.'s parallel update).
     fn combine(&mut self, right: &Self) {
-        for gene in 0..self.counts.len() {
-            let (left_count, right_count) = (self.counts[gene], right.counts[gene]);
+        for feature in 0..self.counts.len() {
+            let (left_count, right_count) = (self.counts[feature], right.counts[feature]);
             if right_count == 0 {
                 continue;
             }
             if left_count == 0 {
-                self.counts[gene] = right_count;
-                self.means[gene] = right.means[gene];
-                self.squared_deviations[gene] = right.squared_deviations[gene];
+                self.counts[feature] = right_count;
+                self.means[feature] = right.means[feature];
+                self.squared_deviations[feature] = right.squared_deviations[feature];
                 continue;
             }
             let count = left_count + right_count;
-            let delta = right.means[gene] - self.means[gene];
+            let delta = right.means[feature] - self.means[feature];
             let (left_n, right_n, n) = (left_count as f64, right_count as f64, count as f64);
-            self.means[gene] += delta * (right_n / n);
-            self.squared_deviations[gene] +=
-                right.squared_deviations[gene] + delta * delta * (left_n * right_n / n);
-            self.counts[gene] = count;
+            self.means[feature] += delta * (right_n / n);
+            self.squared_deviations[feature] +=
+                right.squared_deviations[feature] + delta * delta * (left_n * right_n / n);
+            self.counts[feature] = count;
         }
     }
 }
 
-impl GeneMoments {
-    /// Zero moments of `n_features` genes over no cells, with Welford's moments if
+impl FeatureMoments {
+    /// Zero moments of `n_features` features over no cells, with Welford's moments if
     /// `welford`.
     pub(crate) fn new(n_features: usize, welford: bool) -> Self {
         Self {
@@ -126,29 +126,29 @@ impl GeneMoments {
         self.n_cells
     }
 
-    /// Each gene's sum over the cells.
+    /// Each feature's sum over the cells.
     pub fn sums(&self) -> &[f64] {
         &self.sums
     }
 
-    /// Each gene's sum of squares over the cells (each value squared in `float32`, as
+    /// Each feature's sum of squares over the cells (each value squared in `float32`, as
     /// scanpy's numba kernel squares `float32` data, for the first pass).
     pub fn sums_of_squares(&self) -> &[f64] {
         &self.sums_of_squares
     }
 
-    /// Each gene's number of cells with a positive value.
+    /// Each feature's number of cells with a positive value.
     pub fn positives(&self) -> &[u64] {
         &self.positives
     }
 
-    /// Each gene's mean over the cells (NaN without cells).
+    /// Each feature's mean over the cells (NaN without cells).
     pub fn means(&self) -> Vec<f64> {
         let n = self.n_cells as f64;
         self.sums.iter().map(|sum| sum / n).collect()
     }
 
-    /// Each gene's variance over the cells with `ddof=1`, as `fast_array_utils`'
+    /// Each feature's variance over the cells with `ddof=1`, as `fast_array_utils`'
     /// `mean_var(correction=1)`: `(sum_of_squares / n - mean^2) * (n / (n - 1))`, not
     /// scaled for one cell, NaN without cells.
     pub fn variances(&self) -> Vec<f64> {
@@ -169,12 +169,12 @@ impl GeneMoments {
     }
 }
 
-/// What `highly_variable_genes`' statistics passes computed, and the gene columns
+/// What `highly_variable_genes`' statistics passes computed, and the feature columns
 /// computed from them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HighlyVariableGeneStatistics {
     pub(crate) flavor: HvgFlavor,
-    pub(crate) moments: GeneMoments,
+    pub(crate) moments: FeatureMoments,
     pub(crate) clipped: Option<ClippedMoments>,
     pub(crate) batches: Vec<BatchStatistics>,
     pub(crate) columns: Vec<(String, HvgValues)>,
@@ -184,7 +184,7 @@ pub struct HighlyVariableGeneStatistics {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BatchStatistics {
     pub(crate) label: String,
-    pub(crate) moments: GeneMoments,
+    pub(crate) moments: FeatureMoments,
     pub(crate) clipped: Option<ClippedMoments>,
 }
 
@@ -195,7 +195,7 @@ impl BatchStatistics {
     }
 
     /// The first pass's moments over the batch's cells.
-    pub fn moments(&self) -> &GeneMoments {
+    pub fn moments(&self) -> &FeatureMoments {
         &self.moments
     }
 
@@ -205,35 +205,35 @@ impl BatchStatistics {
     }
 }
 
-/// `seurat_v3`'s second pass: each gene's moments of `min(value, clip)`.
+/// `seurat_v3`'s second pass: each feature's moments of `min(value, clip)`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClippedMoments {
     pub(crate) clip: Vec<f64>,
     pub(crate) regularized_std: Vec<f64>,
     /// The means the fit used (`mean_var`'s, or Welford's with batches).
     pub(crate) means: Vec<f64>,
-    pub(crate) moments: GeneMoments,
+    pub(crate) moments: FeatureMoments,
 }
 
 impl ClippedMoments {
-    /// Each gene's clip value, from the first pass: `mean + sqrt(n) * reg_std`.
+    /// Each feature's clip value, from the first pass: `mean + sqrt(n) * reg_std`.
     pub fn clip(&self) -> &[f64] {
         &self.clip
     }
 
-    /// Each gene's regularized standard deviation, `sqrt(10^loess(log10 mean))`
-    /// (scanpy's `reg_std`; 1 for a gene of variance 0).
+    /// Each feature's regularized standard deviation, `sqrt(10^loess(log10 mean))`
+    /// (scanpy's `reg_std`; 1 for a feature of variance 0).
     pub fn regularized_std(&self) -> &[f64] {
         &self.regularized_std
     }
 
     /// The moments of the clipped values.
-    pub fn moments(&self) -> &GeneMoments {
+    pub fn moments(&self) -> &FeatureMoments {
         &self.moments
     }
 }
 
-/// The values of one gene column `highly_variable_genes` writes, one per gene.
+/// The values of one feature column `highly_variable_genes` writes, one per feature.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HvgValues {
     /// A `Boolean` column.
@@ -253,7 +253,7 @@ impl HighlyVariableGeneStatistics {
     /// The first pass over every cell: moments of `expm1(value)` for `seurat` (scanpy
     /// undoes the log first), of the values as they are for `cell_ranger` and
     /// `seurat_v3`. With batches, the batches' moments added in label order.
-    pub fn moments(&self) -> &GeneMoments {
+    pub fn moments(&self) -> &FeatureMoments {
         &self.moments
     }
 
@@ -268,13 +268,13 @@ impl HighlyVariableGeneStatistics {
         &self.batches
     }
 
-    /// The gene columns computed, in the order the plan's schema lists them
-    /// (`cytoplex_plan::hvg_columns`), one value per gene present.
+    /// The feature columns computed, in the order the plan's schema lists them
+    /// (`cytoplex_plan::hvg_columns`), one value per feature present.
     pub fn columns(&self) -> &[(String, HvgValues)] {
         &self.columns
     }
 
-    /// The gene column `name`, if computed.
+    /// The feature column `name`, if computed.
     pub fn column(&self, name: &str) -> Option<&HvgValues> {
         self.columns
             .iter()
@@ -291,7 +291,7 @@ pub enum NodeStatistics {
     MedianTotal(f64),
     /// `highly_variable_genes`.
     HighlyVariableGenes(Box<HighlyVariableGeneStatistics>),
-    /// `scale`: each gene's mean and standard deviation (task 6.4).
+    /// `scale`: each feature's mean and standard deviation (task 6.4).
     Scale(Box<ScaleStatistics>),
     /// `pca`: the embedding, loadings and variances (task 6.5).
     Pca(Box<PcaStatistics>),

@@ -63,8 +63,8 @@ impl Default for Scrublet {
 
 impl Scrublet {
     /// The two cell columns written: the score (`Float64`), then the call
-    /// (`Boolean`). A cell Scrublet does not score (fewer than 3 genes detected among
-    /// the genes seen in at least 3 cells of its batch) is null in both.
+    /// (`Boolean`). A cell Scrublet does not score (fewer than 3 features detected among
+    /// the features seen in at least 3 cells of its batch) is null in both.
     pub fn columns(&self) -> [ColumnSchema; 2] {
         [
             ColumnSchema::new(self.score_into.clone(), ColumnDtype::Float64),

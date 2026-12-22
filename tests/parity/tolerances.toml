@@ -26,12 +26,12 @@ task = "6.1"
 tests = [
     "crates/cytoplex-algo/tests/it/qc_parity.rs",
     "crates/cytoplex-exec/tests/it/filter_qc_parity.rs",
-    "crates/cytoplex-exec/tests/it/gene_qc_parity.rs",
+    "crates/cytoplex-exec/tests/it/feature_qc_parity.rs",
     "tests/test_qc.py",
 ]
 reason = "6.1's Done-when; scanpy sums float32 values in float32, cytoplex in float64 (deviations.md 'QC metric dtypes')."
 
-[qc.top_genes]
+[qc.top_features]
 value = 5e-5
 kind = "relative"
 task = "6.22"
@@ -88,7 +88,7 @@ value = 1e-12
 kind = "relative"
 task = "6.4"
 tests = ["crates/cytoplex-exec/tests/it/scale_parity.rs"]
-reason = "Gene means and stds on cytoplex's correctly rounded log1p: same float32 steps (measured identical bits); room for float64 rounding only."
+reason = "Feature means and stds on cytoplex's correctly rounded log1p: same float32 steps (measured identical bits); room for float64 rounding only."
 
 [scale.values_same_input]
 value = 1.0
@@ -392,7 +392,7 @@ value = 5.5
 kind = "floor"
 task = "10.7"
 tests = ["tests/test_clustering_tutorial.py"]
-reason = "Mean shared genes among each cluster's top 10 Wilcoxon markers; the clusterings differ slightly (measured 6.6 of 10)."
+reason = "Mean shared features among each cluster's top 10 Wilcoxon markers; the clusterings differ slightly (measured 6.6 of 10)."
 
 [readme.qc_percent]
 value = 1e-6

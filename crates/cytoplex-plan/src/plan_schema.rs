@@ -36,7 +36,7 @@ pub struct PlanSchema {
     atlas: AtlasSchema,
     /// The number of cells, when known without running the plan.
     n_cells: Option<u64>,
-    /// The number of genes, when known without running the plan.
+    /// The number of features, when known without running the plan.
     n_features: Option<u64>,
     /// The sparse members whose `nnz` in `atlas` is only an upper bound.
     bounded_nnz: BTreeSet<SparseMember>,
@@ -64,8 +64,8 @@ impl PlanSchema {
         self.n_cells
     }
 
-    /// The number of genes, or `None` when only the bound `atlas().n_features` is known
-    /// (after a filter on genes).
+    /// The number of features, or `None` when only the bound `atlas().n_features` is known
+    /// (after a filter on features).
     pub fn n_features(&self) -> Option<u64> {
         self.n_features
     }
@@ -74,7 +74,7 @@ impl PlanSchema {
     pub fn axis_len(&self, axis: Axis) -> Option<u64> {
         match axis {
             Axis::Cells => self.n_cells,
-            Axis::Genes => self.n_features,
+            Axis::Features => self.n_features,
         }
     }
 
@@ -82,7 +82,7 @@ impl PlanSchema {
     pub fn axis_len_bound(&self, axis: Axis) -> u64 {
         match axis {
             Axis::Cells => self.atlas.n_cells,
-            Axis::Genes => self.atlas.n_features,
+            Axis::Features => self.atlas.n_features,
         }
     }
 
@@ -106,7 +106,7 @@ impl PlanSchema {
     pub fn table(&self, axis: Axis) -> &TableSchema {
         match axis {
             Axis::Cells => &self.atlas.cells,
-            Axis::Genes => &self.atlas.genes,
+            Axis::Features => &self.atlas.features,
         }
     }
 
@@ -145,7 +145,7 @@ impl PlanSchema {
                 self.n_cells = exact;
                 self.atlas.n_cells = bound;
             }
-            Axis::Genes => {
+            Axis::Features => {
                 self.n_features = exact;
                 self.atlas.n_features = bound;
             }
@@ -166,7 +166,7 @@ impl PlanSchema {
     pub(crate) fn with_column(mut self, axis: Axis, column: ColumnSchema) -> Self {
         let table = match axis {
             Axis::Cells => &mut self.atlas.cells,
-            Axis::Genes => &mut self.atlas.genes,
+            Axis::Features => &mut self.atlas.features,
         };
         match table
             .columns

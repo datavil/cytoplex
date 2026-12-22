@@ -20,7 +20,7 @@
 //!
 //! Task 9.10 Done when: `with_cells(total_counts=...)` on a GPU equals the CPU column
 //! (counts: the same bits; `float32` layers: 1e-6 relative), and `explain()` shows the
-//! step's device. Checked per GPU: each QC metric (`total_counts`, `genes_detected`,
+//! step's device. Checked per GPU: each QC metric (`total_counts`, `features_detected`,
 //! `total_counts_in`, `percent_counts_in`) of [`CellQc`] on random blocks, counts with
 //! the CPU's bits, `float32` within 1e-6 (rows whose `float32` sum overflows, NaN,
 //! infinities and subnormals with the CPU's values); and on pbmc3k, a `with_cells` of every metric and
@@ -35,8 +35,8 @@ use std::time::Instant;
 
 use std::sync::Arc;
 
-use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneExpr, Literal, QcMetric, StrFunction};
-use cytoplex_exec::{CellQc, ExecuteOptions, GeneSet, Kernels, Pipeline, QcValues};
+use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, Literal, QcMetric, StrFunction};
+use cytoplex_exec::{CellQc, ExecuteOptions, FeatureSet, Kernels, Pipeline, QcValues};
 use cytoplex_gpu::{Backend, Cuda, Device, DeviceKernels, RowValues, Wgpu, probe};
 use cytoplex_plan::{
     DeviceRequest, Devices, Explain, Member, OptimizeOptions, Output, PhysicalOptions, Plan, Sink,
@@ -554,18 +554,23 @@ fn provenance_records_the_gpu_steps_of_an_auto_sink() {
     );
 }
 
-/// The four QC metrics (the gene-set ones over any gene set: [`CellQc::new`] takes it).
+/// The four QC metrics (the feature-set ones over any feature set: [`CellQc::new`] takes
+/// it).
 fn qc_metrics() -> [QcMetric; 4] {
-    let genes = || GeneExpr::column("mt");
+    let features = || FeatureExpr::column("mt");
     [
         QcMetric::TotalCounts,
-        QcMetric::GenesDetected,
-        QcMetric::TotalCountsIn { genes: genes() },
-        QcMetric::PercentCountsIn { genes: genes() },
+        QcMetric::FeaturesDetected,
+        QcMetric::TotalCountsIn {
+            features: features(),
+        },
+        QcMetric::PercentCountsIn {
+            features: features(),
+        },
     ]
 }
 
-/// A block of the rows `indptr` cuts from `data`, each row's genes `0, 1, ...`.
+/// A block of the rows `indptr` cuts from `data`, each row's features `0, 1, ...`.
 fn block(indptr: &[u64], data: CellData, n_features: u64) -> CellBlock {
     let indices: Vec<u32> = indptr
         .windows(2)
@@ -582,7 +587,7 @@ fn block(indptr: &[u64], data: CellData, n_features: u64) -> CellBlock {
 #[test]
 fn qc_metrics_on_the_gpu_match_the_cpu() {
     let n_features = 5000_u64;
-    let set = GeneSet::from_mask((0..n_features).map(|gene| gene % 3 == 0).collect());
+    let set = FeatureSet::from_mask((0..n_features).map(|feature| feature % 3 == 0).collect());
     for gpu in gpus() {
         let device = gpu.device();
         let (mut indptr, mut values, counts) = rows(11, 2000);
@@ -669,17 +674,17 @@ const QC_COLUMNS: [&str; 4] = [
     "pct_counts_mt",
 ];
 
-/// `with_cells` of every QC metric of `layer` (the gene set: symbols starting `MT-`),
+/// `with_cells` of every QC metric of `layer` (the feature set: symbols starting `MT-`),
 /// and a `filter_cells` on one, on `request`.
 fn qc_plan(store: &std::path::Path, layer: &str, request: DeviceRequest) -> Arc<Plan> {
     let qc = |metric| CellExpr::qc(Some(layer.to_owned()), metric).unwrap();
     let mitochondrial = || {
-        GeneExpr::column("symbol")
+        FeatureExpr::column("symbol")
             .str(StrFunction::StartsWith("MT-".to_owned()))
             .unwrap()
     };
     let detected = Expr::binary(
-        qc(QcMetric::GenesDetected),
+        qc(QcMetric::FeaturesDetected),
         BinaryOp::GtEq,
         Literal::Int(1000),
     )
@@ -687,17 +692,20 @@ fn qc_plan(store: &std::path::Path, layer: &str, request: DeviceRequest) -> Arc<
     scan(store)
         .with_cells([
             ("total_counts".to_owned(), qc(QcMetric::TotalCounts)),
-            ("n_genes_by_counts".to_owned(), qc(QcMetric::GenesDetected)),
+            (
+                "n_genes_by_counts".to_owned(),
+                qc(QcMetric::FeaturesDetected),
+            ),
             (
                 "total_counts_mt".to_owned(),
                 qc(QcMetric::TotalCountsIn {
-                    genes: mitochondrial(),
+                    features: mitochondrial(),
                 }),
             ),
             (
                 "pct_counts_mt".to_owned(),
                 qc(QcMetric::PercentCountsIn {
-                    genes: mitochondrial(),
+                    features: mitochondrial(),
                 }),
             ),
         ])

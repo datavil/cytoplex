@@ -1,7 +1,7 @@
 //! `AtlasSchema`: the typed model of what a store holds, read without the matrix
 //! (format.md §8).
 //!
-//! Does: describe the axis lengths, tiling, the cell and gene tables (columns), layers
+//! Does: describe the axis lengths, tiling, the cell and feature tables (columns), layers
 //! (name, dtype, nnz), embeddings (name, axis, width, dtype), graphs and modalities, and
 //! (de)serialize them as `schema.json` with serde: keys in spec order, unknown keys
 //! rejected. cytoplex-store writes and reads `schema.json` through these types only.
@@ -17,7 +17,7 @@ pub const DEFAULT_CELL_BLOCK_SIZE: u64 = 4096;
 /// Default `feature_block_size` (`G`), chosen by task 10.4's benchmark (format.md §4.1).
 pub const DEFAULT_FEATURE_BLOCK_SIZE: u64 = 1024;
 
-/// The tile sizes of a store: `C` cells by `G` genes per tile (format.md §4.1).
+/// The tile sizes of a store: `C` cells by `G` features per tile (format.md §4.1).
 ///
 /// The same for every layer of a store; recorded in `schema.json` `tiling` (§8).
 /// [`Tiling::default`] gives the sizes task 10.4 benchmarked and chose.
@@ -26,7 +26,7 @@ pub const DEFAULT_FEATURE_BLOCK_SIZE: u64 = 1024;
 pub struct Tiling {
     /// `C`: cells per cell block.
     pub cell_block_size: u64,
-    /// `G`: genes per gene block.
+    /// `G`: features per feature block.
     pub feature_block_size: u64,
 }
 
@@ -39,15 +39,14 @@ impl Default for Tiling {
     }
 }
 
-/// The two named axes (R4): rows are cells, columns are genes.
+/// The two named axes (R4): rows are cells, columns are features.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Axis {
     /// One entry per cell.
     Cells,
-    /// One entry per gene.
-    #[serde(rename = "features")]
-    Genes,
+    /// One entry per feature.
+    Features,
 }
 
 /// The value dtype of a layer, by its Zarr name (format.md §4.2).
@@ -70,7 +69,7 @@ pub enum FloatDtype {
     Float64,
 }
 
-/// The columns of the cell or the gene table, ID column first (format.md §5, §8).
+/// The columns of the cell or the feature table, ID column first (format.md §5, §8).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableSchema {
@@ -90,7 +89,7 @@ pub struct LayerSchema {
     pub nnz: u64,
 }
 
-/// A dense embedding of the cells or genes (format.md §6).
+/// A dense embedding of the cells or features (format.md §6).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EmbeddingSchema {
@@ -165,7 +164,7 @@ pub struct ModalitySchema {
 ///     n_features: 3,
 ///     tiling: Tiling::default(),
 ///     cells: TableSchema { columns: vec![ColumnSchema::new("cell_id", ColumnDtype::String)] },
-///     genes: TableSchema { columns: vec![ColumnSchema::new("feature_id", ColumnDtype::String)] },
+///     features: TableSchema { columns: vec![ColumnSchema::new("feature_id", ColumnDtype::String)] },
 ///     layers: vec![],
 ///     embeddings: vec![],
 ///     graphs: vec![],
@@ -180,15 +179,14 @@ pub struct ModalitySchema {
 pub struct AtlasSchema {
     /// Number of cells (matrix rows).
     pub n_cells: u64,
-    /// Number of genes (matrix columns).
+    /// Number of features (matrix columns).
     pub n_features: u64,
     /// Tile sizes, the same for every layer.
     pub tiling: Tiling,
     /// The cell table, one row per cell.
     pub cells: TableSchema,
-    /// The gene table, one row per gene.
-    #[serde(rename = "features")]
-    pub genes: TableSchema,
+    /// The feature table, one row per feature.
+    pub features: TableSchema,
     /// The tiled sparse layers.
     pub layers: Vec<LayerSchema>,
     /// The dense embeddings.
@@ -203,7 +201,7 @@ pub struct AtlasSchema {
 
 impl AtlasSchema {
     /// The position and name of the first cell column marked `from_cells`, which no store
-    /// has: the mark is for gene columns (format.md §8).
+    /// has: the mark is for feature columns (format.md §8).
     pub fn marked_cell_column(&self) -> Option<(usize, &str)> {
         let mut columns = self.cells.columns.iter().enumerate();
         columns

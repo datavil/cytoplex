@@ -1,7 +1,7 @@
 //! What each plan node reads and writes, by member: what the optimizer (task 4.4) must
 //! know to move a node or leave it out.
 //!
-//! Does: name the members of an atlas ([`Member`]: a layer, a cell or gene column, an
+//! Does: name the members of an atlas ([`Member`]: a layer, a cell or feature column, an
 //! embedding, a graph), list every member of a schema, and say which members a logical
 //! node reads (its input layer, the leaves of its expressions, the lineage layer of a
 //! recomputed column) and which it writes (`into`, the HVG columns, the PCA loadings,
@@ -36,8 +36,8 @@ pub enum Member {
     Layer(String),
     /// A column of the cell table.
     CellColumn(String),
-    /// A column of the gene table.
-    GeneColumn(String),
+    /// A column of the feature table.
+    FeatureColumn(String),
     /// An embedding (one group for both axes, format.md §2.1).
     Embedding(String),
     /// A graph.
@@ -49,19 +49,19 @@ impl Member {
     pub fn column(axis: Axis, name: impl Into<String>) -> Self {
         match axis {
             Axis::Cells => Self::CellColumn(name.into()),
-            Axis::Genes => Self::GeneColumn(name.into()),
+            Axis::Features => Self::FeatureColumn(name.into()),
         }
     }
 }
 
-/// `layer:counts`, `cells:batch`, `genes:highly_variable`, `embedding:X_pca`,
+/// `layer:counts`, `cells:batch`, `features:highly_variable`, `embedding:X_pca`,
 /// `graph:connectivities`.
 impl fmt::Display for Member {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (kind, name) = match self {
             Self::Layer(name) => ("layer", name),
             Self::CellColumn(name) => ("cells", name),
-            Self::GeneColumn(name) => ("genes", name),
+            Self::FeatureColumn(name) => ("features", name),
             Self::Embedding(name) => ("embedding", name),
             Self::Graph(name) => ("graph", name),
         };
@@ -85,12 +85,12 @@ pub fn all_members(schema: &AtlasSchema) -> Members {
         .iter()
         .filter(|column| column.name != CELL_ID)
         .map(|column| Member::CellColumn(column.name.clone()));
-    let genes = schema
-        .genes
+    let features = schema
+        .features
         .columns
         .iter()
         .filter(|column| column.name != FEATURE_ID)
-        .map(|column| Member::GeneColumn(column.name.clone()));
+        .map(|column| Member::FeatureColumn(column.name.clone()));
     let embeddings = schema
         .embeddings
         .iter()
@@ -101,7 +101,7 @@ pub fn all_members(schema: &AtlasSchema) -> Members {
         .map(|graph| Member::Graph(graph.name.clone()));
     layers
         .chain(cells)
-        .chain(genes)
+        .chain(features)
         .chain(embeddings)
         .chain(graphs)
         .collect()
@@ -116,8 +116,8 @@ pub(crate) fn has_member(schema: &AtlasSchema, member: &Member) -> bool {
             .columns
             .iter()
             .any(|column| column.name == *name),
-        Member::GeneColumn(name) => schema
-            .genes
+        Member::FeatureColumn(name) => schema
+            .features
             .columns
             .iter()
             .any(|column| column.name == *name),
@@ -141,12 +141,12 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
         Plan::Scan(_)
         | Plan::WithDefaultLayer(_)
         | Plan::OnDevice(_)
-        | Plan::SelectGenes(_)
+        | Plan::SelectFeatures(_)
         | Plan::TakeCells(_)
         | Plan::Sink(_) => {}
         Plan::Filter(node) => match node.params().predicate() {
             Predicate::Cells(predicate) => expr_reads(predicate, input, &mut reads),
-            Predicate::Genes(predicate) => expr_reads(predicate, input, &mut reads),
+            Predicate::Features(predicate) => expr_reads(predicate, input, &mut reads),
         },
         Plan::MapElementwise(node) => {
             reads.insert(Member::Layer(node.params().layer().to_owned()));
@@ -155,10 +155,12 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
             CrossCellOp::Scale { layer, .. } => {
                 reads.insert(Member::Layer(layer.clone()));
             }
-            CrossCellOp::Pca { layer, genes, .. } => {
+            CrossCellOp::Pca {
+                layer, features, ..
+            } => {
                 reads.insert(Member::Layer(layer.clone()));
-                if let Some(genes) = genes {
-                    expr_reads(genes, input, &mut reads);
+                if let Some(features) = features {
+                    expr_reads(features, input, &mut reads);
                 }
             }
             CrossCellOp::HighlyVariableGenes {
@@ -182,7 +184,7 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
                     expr_reads(expr, input, &mut reads);
                 }
             }
-            Columns::Genes(columns) => {
+            Columns::Features(columns) => {
                 for (_, expr) in columns {
                     expr_reads(expr, input, &mut reads);
                 }
@@ -218,7 +220,7 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
         Plan::WithDefaultLayer(_)
         | Plan::OnDevice(_)
         | Plan::Filter(_)
-        | Plan::SelectGenes(_)
+        | Plan::SelectFeatures(_)
         | Plan::TakeCells(_)
         | Plan::Sink(_) => {}
         Plan::MapElementwise(node) => {
@@ -232,7 +234,7 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
                 flavor, batch_key, ..
             } => {
                 for column in hvg_columns(*flavor, batch_key.is_some()) {
-                    writes.insert(Member::GeneColumn(column.name));
+                    writes.insert(Member::FeatureColumn(column.name));
                 }
             }
             CrossCellOp::Pca { into, .. } => {
@@ -253,11 +255,11 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
                         .map(|(name, _)| Member::CellColumn(name.clone())),
                 );
             }
-            Columns::Genes(columns) => {
+            Columns::Features(columns) => {
                 writes.extend(
                     columns
                         .iter()
-                        .map(|(name, _)| Member::GeneColumn(name.clone())),
+                        .map(|(name, _)| Member::FeatureColumn(name.clone())),
                 );
             }
         },
@@ -295,16 +297,16 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
     writes
 }
 
-/// Whether a filter's predicate depends on the genes present: it reads one gene's
-/// values (an error once a filter on data removed that gene, `CP-E203`) or recomputes
-/// a derived column (`.recompute()`, a sum over the genes present).
-pub(crate) fn reads_genes(plan: &Plan) -> bool {
+/// Whether a filter's predicate depends on the features present: it reads one feature's
+/// values (an error once a filter on data removed that feature, `CP-E203`) or recomputes
+/// a derived column (`.recompute()`, a sum over the features present).
+pub(crate) fn reads_features(plan: &Plan) -> bool {
     let Plan::Filter(node) = plan else {
         return false;
     };
     let root = match node.params().predicate() {
         Predicate::Cells(predicate) => predicate.node(),
-        Predicate::Genes(predicate) => predicate.node(),
+        Predicate::Features(predicate) => predicate.node(),
     };
     let mut found = false;
     for_each_leaf(root, &mut |source| {
@@ -333,7 +335,7 @@ fn expr_reads<A: ExprAxis>(expr: &Expr<A>, input: &PlanSchema, reads: &mut Membe
         | Source::Profile {
             layer: Some(layer), ..
         }
-        | Source::GeneQc {
+        | Source::FeatureQc {
             layer: Some(layer), ..
         } => {
             reads.insert(Member::Layer(layer.clone()));
@@ -341,14 +343,14 @@ fn expr_reads<A: ExprAxis>(expr: &Expr<A>, input: &PlanSchema, reads: &mut Membe
         Source::Embedding { name, .. } => {
             reads.insert(Member::Embedding(name.clone()));
         }
-        // A QC metric reads its layer and, for a gene set, the gene columns of its
+        // A QC metric reads its layer and, for a feature set, the feature columns of its
         // predicate (task 6.1).
         Source::Qc { layer, metric } => {
             if let Some(layer) = layer {
                 reads.insert(Member::Layer(layer.clone()));
             }
-            if let Some(genes) = metric.genes() {
-                expr_reads(genes, input, reads);
+            if let Some(features) = metric.features() {
+                expr_reads(features, input, reads);
             }
         }
         // An outlier flag reads its group column; its input's leaves are visited too.
@@ -370,7 +372,7 @@ fn expr_reads<A: ExprAxis>(expr: &Expr<A>, input: &PlanSchema, reads: &mut Membe
         // (R6); nothing else to read.
         Source::Expression { layer: None, .. }
         | Source::Profile { layer: None, .. }
-        | Source::GeneQc { layer: None, .. }
+        | Source::FeatureQc { layer: None, .. }
         | Source::GeneSymbol { .. }
         | Source::Feature { .. } => {}
     });

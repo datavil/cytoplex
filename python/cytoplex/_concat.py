@@ -32,7 +32,7 @@ def concat(
     cell block at a time; nothing exists at ``target`` unless the whole write succeeds.
     The result equals ``anndata.concat(adatas, label=label, keys=keys, join=join,
     merge="same")`` on the sources read by anndata, with the differences listed in
-    ``deviations.md``: gene columns equal in every source are kept (anndata's default
+    ``deviations.md``: feature columns equal in every source are kept (anndata's default
     ``merge=None`` keeps none), integer cell columns missing in a source hold nulls
     (anndata casts them to float with ``NaN``), and the importer's own differences
     (see ``cytoplex.convert``).
@@ -52,9 +52,9 @@ def concat(
         source names: the file or directory name without ``.h5ad``, ``.h5``,
         ``.mtx``, ``.mtx.gz``, ``.cpx`` or ``.zarr``.
     join : {"inner", "outer"}, default="inner"
-        Genes are matched by ``feature_id``. ``"inner"`` keeps the genes of every source,
-        in the first source's order; ``"outer"`` the genes of any source, sorted by ID
-        unless all sources have the same genes in the same order (as pandas). A gene
+        Features are matched by ``feature_id``. ``"inner"`` keeps the features of every source,
+        in the first source's order; ``"outer"`` the features of any source, sorted by ID
+        unless all sources have the same features in the same order (as pandas). A feature
         a source lacks has no values in its cells (zeros, R9). Layers and cell columns
         are joined the same way: a source without a layer gives no values, a source
         without a cell column nulls.
@@ -67,7 +67,7 @@ def concat(
         ``AnnData.obs_names_make_unique`` after ``anndata.concat``. Inputs apply it to
         their own repeated IDs too, as ``cytoplex.convert`` does.
     symbol : str or None, default=None
-        The gene column (``var``) that holds the gene symbols, such as
+        The feature column (``var``) that holds the gene symbols, such as
         ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
         column, which ``by="symbol"`` reads. ``None``: each input's own ``symbol`` column, if
         any. Stores keep their ``symbol`` column.
@@ -101,7 +101,7 @@ def concat(
 
     Notes
     -----
-    Memory: the cell and gene tables of every source and of the result, and one
+    Memory: the cell and feature tables of every source and of the result, and one
     cell block per layer of the source being read (plus an input's own buffers, as
     in ``cytoplex.convert``). ``uint32`` and ``float32`` layers of the same name give a
     ``float32`` layer. Embeddings and graphs of store sources are not carried over.
@@ -113,16 +113,16 @@ def concat(
     >>> import polars as pl
     >>> import cytoplex as cp
     >>> folder = Path(tempfile.mkdtemp())
-    >>> for name, genes in [("a", "ENSG01\\tCD3E\\nENSG02\\tCD4\\n"), ("b", "ENSG02\\tCD4\\n")]:
+    >>> for name, features in [("a", "ENSG01\\tCD3E\\nENSG02\\tCD4\\n"), ("b", "ENSG02\\tCD4\\n")]:
     ...     sample = folder / name
     ...     sample.mkdir()
-    ...     n_features = genes.count("\\n")
+    ...     n_features = features.count("\\n")
     ...     _ = (sample / "matrix.mtx").write_text(
     ...         "%%MatrixMarket matrix coordinate integer general\\n"
     ...         f"{n_features} 1 1\\n{n_features} 1 7\\n"
     ...     )
     ...     _ = (sample / "barcodes.tsv").write_text(f"{name}-AAAC-1\\n")
-    ...     _ = (sample / "genes.tsv").write_text(genes)
+    ...     _ = (sample / "genes.tsv").write_text(features)
     >>> cp.concat([folder / "a", folder / "b"], folder / "both.cpx", join="outer")
     >>> schema = json.loads((folder / "both.cpx" / "schema.json").read_text())
     >>> schema["n_cells"], schema["n_features"]

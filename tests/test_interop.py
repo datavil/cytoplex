@@ -10,7 +10,7 @@ values are copied once; after a cell filter the rows are those of the kept cells
 
 Parity, with the ``interop`` dependency group (scvi-tools, harmonypy) and scanpy:
 scvi-tools trained on cytoplex's export equals scvi-tools trained on scanpy's AnnData of
-the same cells and genes, bit for bit; Harmony on cytoplex's PCA is compared with Harmony
+the same cells and features, bit for bit; Harmony on cytoplex's PCA is compared with Harmony
 on scanpy's PCA (tolerances ``interop.*``: cytoplex's PCA differs from scanpy's in the
 trailing components, and Harmony carries that through). Those tests skip, visibly,
 without the group (``uv sync --group interop``).
@@ -29,39 +29,39 @@ from typing import Any, cast
 import cytoplex
 import numpy as np
 import pytest
-from cytoplex import _cytoplex, cell_column, gene_column, qc
+from cytoplex import _cytoplex, cell_column, feature_column, qc
 from cytoplex.errors import ExpressionError, PlanError
 from fixtures.pbmc import fetch_pbmc3k
 from numpy.typing import NDArray
 from parity import tolerance
 
 N_CELLS = 40
-N_GENES = 12
+N_FEATURES = 12
 NOTEBOOK = Path(__file__).parents[1] / "docs" / "tutorials" / "interop.py"
 
 
 @pytest.fixture
 def store(tmp_path: Path) -> Path:
-    """A 40-cell, 12-gene store, layer ``counts``, in two groups of cells."""
+    """A 40-cell, 12-feature store, layer ``counts``, in two groups of cells."""
     generator = np.random.default_rng(611)
-    counts = generator.poisson(3.0, size=(N_CELLS, N_GENES))
-    counts[: N_CELLS // 2, : N_GENES // 2] += 6
+    counts = generator.poisson(3.0, size=(N_CELLS, N_FEATURES))
+    counts[: N_CELLS // 2, : N_FEATURES // 2] += 6
     rows, columns = np.nonzero(counts)
     source = tmp_path / "source"
     source.mkdir()
     entries = "".join(
-        f"{gene + 1} {cell + 1} {counts[cell, gene]}\n"
-        for cell, gene in zip(rows, columns, strict=True)
+        f"{feature + 1} {cell + 1} {counts[cell, feature]}\n"
+        for cell, feature in zip(rows, columns, strict=True)
     )
     (source / "matrix.mtx").write_text(
         "%%MatrixMarket matrix coordinate integer general\n"
-        f"{N_GENES} {N_CELLS} {len(rows)}\n{entries}"
+        f"{N_FEATURES} {N_CELLS} {len(rows)}\n{entries}"
     )
     (source / "barcodes.tsv").write_text(
         "".join(f"C{cell:02d}-1\n" for cell in range(N_CELLS))
     )
     (source / "genes.tsv").write_text(
-        "".join(f"ENSG{gene:02d}\tG{gene}\n" for gene in range(N_GENES))
+        "".join(f"ENSG{feature:02d}\tG{feature}\n" for feature in range(N_FEATURES))
     )
     path = tmp_path / "atlas.cpx"
     cytoplex.convert(source, path, layer="counts")
@@ -259,7 +259,7 @@ def test_refuses_bad_names(store: Path) -> None:
     for name in ("a/b", ""):
         with pytest.raises(PlanError, match="CP-E215"):
             cytoplex.scan(store).with_embedding(name, values)
-    with pytest.raises(PlanError, match="CP-E215.*gene embedding"):
+    with pytest.raises(PlanError, match="CP-E215.*feature embedding"):
         _pca(store).with_embedding("X_pca_loadings", values)
 
 
@@ -326,7 +326,7 @@ def test_notebook_runs_scvi_and_stores_the_latent_space_back(
 
 @pytest.fixture(scope="module")
 def pbmc3k_pair(pbmc3k_folder: Path, tmp_path_factory: pytest.TempPathFactory) -> Any:
-    """cytoplex's plan of pbmc3k's 1200 ``seurat_v3`` genes, and scanpy's AnnData of them."""
+    """cytoplex's plan of pbmc3k's 1200 ``seurat_v3`` features, and scanpy's AnnData of them."""
     _interop()
     sc = pytest.importorskip("scanpy", reason="scanpy is not installed")
     from fixtures.interop import to_anndata
@@ -337,10 +337,10 @@ def pbmc3k_pair(pbmc3k_folder: Path, tmp_path_factory: pytest.TempPathFactory) -
     variable = (
         cytoplex.scan(path)
         .with_default_layer("counts")
-        .filter(qc.genes_detected() >= 200)
+        .filter(qc.features_detected() >= 200)
         .filter(qc.cells_detected() >= 3)
         .highly_variable_genes(n_top_genes=1200, flavor="seurat_v3")
-        .filter(gene_column("highly_variable"))
+        .filter(feature_column("highly_variable"))
     )
     reference = to_anndata(load_pbmc3k())
     sc.pp.filter_cells(reference, min_genes=200)

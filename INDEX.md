@@ -59,7 +59,7 @@ The dependencies run top to bottom: `cytoplex-py` → `cytoplex-exec` / `cytople
 |---|---|---|
 | `crates/cytoplex-error` | `CytoplexError`, generated from `errors.toml` | `lib.rs`, `registry.rs` |
 | `crates/cytoplex-store` | The Zarr store layout, tile reads and writes, importers and exporters | Importers: `import_h5ad.rs`, `import_10x.rs`, `import_mtx.rs`, `import_convert.rs`. Tiles: `tile_reader.rs`, `tile_encode.rs`, `tile_decode.rs`, `tiling.rs`. Writers: `store_writer.rs`, `h5ad_writer.rs` (12.8's streamed `.h5ad`), `export_h5ad*.rs`. Direct `.h5ad` scans (2.10): `atlas_source.rs`, `h5ad_source.rs`, `h5ad_layer.rs`, `h5_chunks.rs`, `h5_filters.rs`. Also `remote_store.rs`, `concat*.rs`, `store_version.rs` (formats 0.1 and 0.2) |
-| `crates/cytoplex-core` | The schema, expressions, name resolution and handles | `schema.rs`, `expr*.rs`, `resolve.rs`, `suggest.rs` (suggestions for misspelled names), `qc_metric.rs`, `gene_ids.rs` |
+| `crates/cytoplex-core` | The schema, expressions, name resolution and handles | `schema.rs`, `expr*.rs`, `resolve.rs`, `suggest.rs` (suggestions for misspelled names), `qc_metric.rs`, `feature_ids.rs` |
 | `crates/cytoplex-plan` | The logical plan, the optimizer, `explain`, `estimate` and plan JSON | `plan.rs`, `node.rs`, `optimize_*.rs` (predicate, projection, fusion, reuse), `physical_plan.rs`, `device_placement.rs`, `estimate*.rs`, `memory_limit.rs`, `result_memory.rs`, `explain.rs`, `plan_json.rs` with `plan_json.schema.json`, one file per step (`neighbors.rs`, `umap.rs`, `metacells.rs`, ...) |
 | `crates/cytoplex-exec` | The streaming CPU executor and the algorithm implementations | Engine: `pipeline*.rs`, `block_stream.rs`, `cell_block_pool.rs`, `held_input.rs`, `held_store.rs`, `run_control.rs`, `sink.rs`. Steps: `qc.rs`, `hvg*.rs`, `pca*.rs` (`pca/gpu.rs`), `neighbors*.rs`, `connectivities.rs`, `leiden.rs`, `umap*.rs`, `scale.rs`, `scrublet*.rs`, `metacells.rs`, `aggregate.rs`. SIMD kernels: `kernels/` |
 | `crates/cytoplex-algo` | Algorithms that work on small data in memory: `rank_genes_groups` (t-test and Wilcoxon) and distributions | `rank_genes*.rs`, `distributions.rs` |
@@ -99,8 +99,8 @@ optional), and M7 has not started.
 
 | Open task | What it is | Notes |
 |---|---|---|
-| 6.20–6.27 (M7) | Best-practice features: pseudobulk DE, Harmony, MAD-based outlier QC, Pearson residuals, deviance HVG, SoupX, gene-set scores, CellTypist | None started. 6.20, 6.21 and 6.22 have no open dependencies between them and can run in parallel |
-| 12.14 | Push gene selections down into the store read | Follows 10.4. Runs on a stored layer do it (issue 35); layers computed in the plan do not yet. Then choose the gene tile size `G` |
+| 6.20–6.27 (M7) | Best-practice features: pseudobulk DE, Harmony, MAD-based outlier QC, Pearson residuals, deviance HVG, SoupX, feature-set scores, CellTypist | None started. 6.20, 6.21 and 6.22 have no open dependencies between them and can run in parallel |
+| 12.14 | Push feature selections down into the store read | Follows 10.4. Runs on a stored layer do it (issue 35); layers computed in the plan do not yet. Then choose the feature tile size `G` |
 | 12.13 | PCA's held input kept on Metal | Optional and unscheduled. It costs peak memory |
 | 9.3, 9.4, 9.7, 9.11 | CUDA PCA, GPU neighbours, GPU CI, DLPack from the device | Deferred. The Mac comes first |
 | 10.6 | Release | The user's. Never push tags, release or publish to PyPI |

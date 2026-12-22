@@ -36,9 +36,9 @@ def atlas(tmp_path_factory: pytest.TempPathFactory) -> _cytoplex.Atlas:
         },
         index=[f"c{cell:02}" for cell in range(N_CELLS)],
     )
-    genes = pd.DataFrame(index=["g0", "g1", "g2"])
+    features = pd.DataFrame(index=["g0", "g1", "g2"])
     counts = np.random.default_rng(0).poisson(2.0, (N_CELLS, 3)).astype(np.float32)
-    anndata.AnnData(counts, obs=cells, var=genes).write_h5ad(folder / "cells.h5ad")
+    anndata.AnnData(counts, obs=cells, var=features).write_h5ad(folder / "cells.h5ad")
     cytoplex.convert(folder / "cells.h5ad", folder / "cells.cpx")
     return _cytoplex.scan(folder / "cells.cpx").with_default_layer("counts")
 

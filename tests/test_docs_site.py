@@ -197,7 +197,7 @@ def test_migration_check_rejects_wrong_calls(snippet: str) -> None:
 
 
 def _store(folder: Path) -> Path:
-    """A 3-cell, 3-gene store with a counts layer and gene symbols."""
+    """A 3-cell, 3-feature store with a counts layer and gene symbols."""
     source = folder / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(

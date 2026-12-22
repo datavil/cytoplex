@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use cytoplex_core::{GeneIds, Tiling};
+use cytoplex_core::{FeatureIds, Tiling};
 use cytoplex_exec::{
     CellBlock, Doublets, ExecuteOptions, NodeStatistics, Pipeline, ScrubletResult, scrublet,
 };
@@ -40,7 +40,7 @@ use crate::tolerances::tolerance;
 /// Writes `load_fixture(name)` as `.h5ad` and, as raw little-endian files, its counts
 /// (CSR: `indptr` `<u8`, `indices` `<u4`, `data` `<f4`), its batches (one per line)
 /// and the `scrublet` reference (floats `<f8`, ints `<u8`, booleans `u1`, a file per
-/// array with `/` as `.`); prints the number of genes and the reference's batch labels
+/// array with `/` as `.`); prints the number of features and the reference's batch labels
 /// per run (`run:label,label`). Exits 77 without anndata.
 const WRITE_FIXTURE: &str = "\
 import sys
@@ -293,8 +293,9 @@ fn scores_match_scanpy_given_its_doublets() {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
 /// The plan's scores and calls by store table position, read from the stream's blocks

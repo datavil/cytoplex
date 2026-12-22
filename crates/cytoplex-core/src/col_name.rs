@@ -4,7 +4,7 @@
 //! Does: split a name at its first `:` into a prefix and a name, and reject names that
 //! can never resolve (empty, empty prefix or name, a prefix no layer, embedding or
 //! `meta` can have) with `CP-E208`.
-//! Does not: look at the schema. Which feature a name means (a layer and gene, a table
+//! Does not: look at the schema. Which feature a name means (a layer and feature, a table
 //! column, an embedding component), and whether a short name is ambiguous (`CP-E201`),
 //! is task 3.5, the feature resolver.
 
@@ -17,9 +17,9 @@ use cytoplex_error::CytoplexError;
 /// Its `Display` is the text it was parsed from, so `parse(name.to_string())` gives the
 /// same name back.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum FeatureName {
+pub enum ColName {
     /// A name without a `:`, such as `CD3E` or `cluster`. Resolving it needs the schema
-    /// and, for genes, the plan's default layer (task 3.5).
+    /// and, for features, the plan's default layer (task 3.5).
     Short {
         /// The name as written.
         name: String,
@@ -34,14 +34,14 @@ pub enum FeatureName {
     },
 }
 
-impl FeatureName {
+impl ColName {
     /// Parse `text` as a short or full feature name.
     ///
     /// # Errors
     /// `CP-E208` if `text` is empty, has an empty part around its first `:`, or has a
     /// prefix that is not a valid store name (`[A-Za-z0-9_.-]+`, docs/format.md §2).
     pub fn parse(text: &str) -> Result<Self, CytoplexError> {
-        let invalid = |problem: String| CytoplexError::FeatureNameSyntax {
+        let invalid = |problem: String| CytoplexError::ColNameSyntax {
             name: text.to_owned(),
             problem,
         };
@@ -75,7 +75,7 @@ impl FeatureName {
     }
 }
 
-impl fmt::Display for FeatureName {
+impl fmt::Display for ColName {
     /// The text the name was parsed from.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

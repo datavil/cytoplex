@@ -45,7 +45,7 @@
     {
       "id": 0,
       "name": "SCAN",
-      "parameters": "\"synthetic.cpx\" (24 cells x 6 genes)",
+      "parameters": "\"synthetic.cpx\" (24 cells x 6 features)",
       "input": null,
       "note": null
     }
@@ -67,9 +67,9 @@
           "cells:leiden",
           "cells:score",
           "cells:total_counts",
-          "genes:highly_variable",
-          "genes:mean",
-          "genes:symbol",
+          "features:highly_variable",
+          "features:mean",
+          "features:symbol",
           "embedding:PCs",
           "embedding:X_new",
           "embedding:X_new_loadings",
@@ -184,16 +184,16 @@
       {
         "index": 0,
         "name": "SCAN",
-        "parameters": "\"synthetic.cpx\" (24 cells x 6 genes)",
+        "parameters": "\"synthetic.cpx\" (24 cells x 6 features)",
         "reads": [
           "layer:counts",
           "layer:log1p",
           "cells:batch",
           "cells:score",
           "cells:total_counts",
-          "genes:highly_variable",
-          "genes:mean",
-          "genes:symbol",
+          "features:highly_variable",
+          "features:mean",
+          "features:symbol",
           "embedding:PCs",
           "embedding:X_pca"
         ],

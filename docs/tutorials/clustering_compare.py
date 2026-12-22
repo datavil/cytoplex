@@ -43,7 +43,7 @@ LEIDEN = ("leiden", "leiden_res_0.02", "leiden_res_0.50", "leiden_res_2.00")
 # Trustworthiness needs all pairwise distances: score a seeded sample of cells.
 TRUSTWORTHINESS_CELLS = 3000
 TRUSTWORTHINESS_NEIGHBORS = (5, 15)
-# The clustering whose Wilcoxon ranking the tutorial reads, and the genes compared.
+# The clustering whose Wilcoxon ranking the tutorial reads, and the features compared.
 MARKER_GROUPS = "leiden_res_0.50"
 MARKER_TOP = 10
 
@@ -60,8 +60,8 @@ class Comparison(NamedTuple):
     qc_percent_error : dict of str to float
         Per percentage column: the largest difference relative to scanpy's value
         (cytoplex computes in ``float64``, scanpy in ``float32``).
-    same_genes : bool
-        Both kept the same genes after the filters (by gene ID), and cytoplex's clustered
+    same_features : bool
+        Both kept the same features after the filters (by feature ID), and cytoplex's clustered
         data and its Wilcoxon ranking hold every one of them (task 6.14).
     hvg_cytoplex, hvg_scanpy, hvg_common : int
         Highly variable genes of each, and of both.
@@ -77,15 +77,15 @@ class Comparison(NamedTuple):
         two doublet scores over the cells. (The share of cells called alike says
         little: calling no doublet at all would score 98.8%.)
     marker_overlap : dict of str to int
-        Per cytoplex ``leiden_res_0.50`` cluster: how many of its first 10 Wilcoxon genes
+        Per cytoplex ``leiden_res_0.50`` cluster: how many of its first 10 Wilcoxon features
         are among the first 10 of the scanpy cluster sharing most cells with it
-        (Jaccard); both rank every kept gene.
+        (Jaccard); both rank every kept feature.
     """
 
     same_cells: bool
     qc_counts_equal: dict[str, bool]
     qc_percent_error: dict[str, float]
-    same_genes: bool
+    same_features: bool
     hvg_cytoplex: int
     hvg_scanpy: int
     hvg_common: int
@@ -103,8 +103,8 @@ def _values(data: ad.AnnData, column: str) -> NDArray[np.float64]:
 def compare(
     cytoplex: ad.AnnData,
     scanpy: ad.AnnData,
-    gene_ids: dict[str, str],
-    kept_genes: list[str],
+    feature_ids: dict[str, str],
+    kept_features: list[str],
     ranked: pl.DataFrame,
 ) -> Comparison:
     """Measure cytoplex's tutorial result against scanpy's.
@@ -112,13 +112,13 @@ def compare(
     Parameters
     ----------
     cytoplex : anndata.AnnData
-        ``cytoplex.h5ad`` from ``clustering.py`` (every kept gene, ``var["gene_id"]``).
+        ``cytoplex.h5ad`` from ``clustering.py`` (every kept feature, ``var["feature_id"]``).
     scanpy : anndata.AnnData
-        scanpy's processed data from ``clustering_scanpy.py`` (every kept gene).
-    gene_ids : dict of str to str
-        scanpy's gene names (symbols made unique by ``read_10x_h5``) to gene IDs.
-    kept_genes : list of str
-        The gene IDs cytoplex kept after the filters (``run.json``'s ``kept_genes``).
+        scanpy's processed data from ``clustering_scanpy.py`` (every kept feature).
+    feature_ids : dict of str to str
+        scanpy's gene names (symbols made unique by ``read_10x_h5``) to feature IDs.
+    kept_features : list of str
+        The feature IDs cytoplex kept after the filters (``run.json``'s ``kept_features``).
     ranked : polars.DataFrame
         cytoplex's Wilcoxon ranking (``ranked.parquet``).
 
@@ -145,22 +145,22 @@ def compare(
             np.max(difference / np.maximum(np.abs(reference), 1e-30), initial=0.0)
         )
 
-    scanpy_genes = {gene_ids[name] for name in scanpy.var_names}
+    scanpy_features = {feature_ids[name] for name in scanpy.var_names}
     cytoplex_flags = np.asarray(cytoplex.var["highly_variable"], dtype=bool)
     hvg_cytoplex = set(
-        np.asarray(cytoplex.var["gene_id"], dtype=str)[cytoplex_flags].tolist()
+        np.asarray(cytoplex.var["feature_id"], dtype=str)[cytoplex_flags].tolist()
     )
     scanpy_flags = np.asarray(scanpy.var["highly_variable"], dtype=bool)
     hvg_scanpy = {
-        gene_ids[name]
+        feature_ids[name]
         for name in np.asarray(scanpy.var_names, dtype=str)[scanpy_flags].tolist()
     }
-    cytoplex_genes = np.asarray(cytoplex.var["gene_id"], dtype=str).tolist()
-    same_genes = (
-        set(kept_genes) == scanpy_genes
-        and len(kept_genes) == len(scanpy_genes)
-        and sorted(cytoplex_genes) == sorted(kept_genes)
-        and set(ranked["gene_id"].unique().to_list()) == scanpy_genes
+    cytoplex_features = np.asarray(cytoplex.var["feature_id"], dtype=str).tolist()
+    same_features = (
+        set(kept_features) == scanpy_features
+        and len(kept_features) == len(scanpy_features)
+        and sorted(cytoplex_features) == sorted(kept_features)
+        and set(ranked["feature_id"].unique().to_list()) == scanpy_features
     )
 
     cytoplex_variance = np.var(
@@ -224,8 +224,8 @@ def compare(
         }
         match = max(jaccard, key=lambda label: jaccard[label])
         scanpy_names = sc.get.rank_genes_groups_df(scanpy, group=match)["names"]
-        scanpy_top = [gene_ids[name] for name in scanpy_names[:MARKER_TOP]]
-        cytoplex_top = ranked.filter(pl.col("group") == group)["gene_id"].head(
+        scanpy_top = [feature_ids[name] for name in scanpy_names[:MARKER_TOP]]
+        cytoplex_top = ranked.filter(pl.col("group") == group)["feature_id"].head(
             MARKER_TOP
         )
         marker_overlap[group] = len(set(scanpy_top) & set(cytoplex_top.to_list()))
@@ -233,7 +233,7 @@ def compare(
         same_cells,
         counts_equal,
         percent_error,
-        same_genes,
+        same_features,
         len(hvg_cytoplex),
         len(hvg_scanpy),
         len(hvg_cytoplex & hvg_scanpy),
@@ -246,12 +246,12 @@ def compare(
 
 
 def scanpy_gene_ids(sample: Path) -> dict[str, str]:
-    """scanpy's gene names to gene IDs, as ``read_10x_h5`` and the tutorial name them.
+    """scanpy's gene names to feature IDs, as ``read_10x_h5`` and the tutorial name them.
 
     Parameters
     ----------
     sample : Path
-        One of the tutorial's 10x ``.h5`` files (both hold the same genes).
+        One of the tutorial's 10x ``.h5`` files (both hold the same features).
 
     Returns
     -------
@@ -279,7 +279,7 @@ def table(result: Comparison) -> str:
         f"{error:.1e} |"
         for column, error in result.qc_percent_error.items()
     ]
-    rows.append(f"| Genes kept (same IDs) | | | {result.same_genes} |")
+    rows.append(f"| Features kept (same IDs) | | | {result.same_features} |")
     rows.append(
         f"| Highly variable genes | {result.hvg_cytoplex} | {result.hvg_scanpy} | "
         f"{result.hvg_common} in common |"
@@ -303,7 +303,7 @@ def table(result: Comparison) -> str:
     )
     overlaps = list(result.marker_overlap.values())
     rows.append(
-        f"| Top {MARKER_TOP} Wilcoxon genes per `{MARKER_GROUPS}` cluster | | | "
+        f"| Top {MARKER_TOP} Wilcoxon features per `{MARKER_GROUPS}` cluster | | | "
         f"in common: {overlaps} (mean {np.mean(overlaps):.1f}) |"
     )
     return "\n".join(rows)
@@ -320,8 +320,8 @@ if __name__ == "__main__":
         ad.read_h5ad(folder / "cytoplex.h5ad"),
         ad.read_h5ad(sys.argv[2]),
         scanpy_gene_ids(Path(sys.argv[3])),
-        run["kept_genes"],
+        run["kept_features"],
         pl.read_parquet(folder / "ranked.parquet"),
     )
     print(table(measured))
-    print({key: value for key, value in run.items() if key != "kept_genes"})
+    print({key: value for key, value in run.items() if key != "kept_features"})

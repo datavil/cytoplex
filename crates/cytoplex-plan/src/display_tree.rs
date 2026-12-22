@@ -113,7 +113,7 @@ impl Plan {
                     size(schema.n_cells(), schema.axis_len_bound(Axis::Cells), "cell"),
                     size(
                         schema.n_features(),
-                        schema.axis_len_bound(Axis::Genes),
+                        schema.axis_len_bound(Axis::Features),
                         "feature"
                     ),
                 ),
@@ -195,7 +195,7 @@ impl Plan {
             let columns = if width == 1 { "column" } else { "columns" };
             let of_features = match embedding.axis {
                 Axis::Cells => "",
-                Axis::Genes => " (features)",
+                Axis::Features => " (features)",
             };
             entry(
                 Member::Embedding(embedding.name.clone()),
@@ -214,7 +214,7 @@ impl Plan {
             },
             Group {
                 title: "features",
-                entries: table(Axis::Genes, "feature_id"),
+                entries: table(Axis::Features, "feature_id"),
             },
             Group {
                 title: "layers",

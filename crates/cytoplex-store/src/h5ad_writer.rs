@@ -17,11 +17,11 @@
 //! The file is written next to the target and renamed into place only when complete
 //! (`atomic_file`), after the caller's last check.
 //! Does not: widen positions to int64. [`H5adWriter::fits`] says whether every
-//! position of an output of at most that many cells and genes fits int32; the executor
+//! position of an output of at most that many cells and features fits int32; the executor
 //! writes larger outputs through a store and 2.7's export, as before.
 //!
 //! Memory: per array a buffer of less than one chunk ([`H5AD_CHUNK_ENTRIES`] values at
-//! most), the gene table, and the embeddings and graphs (held whole until `finish`,
+//! most), the feature table, and the embeddings and graphs (held whole until `finish`,
 //! as the store writer holds them).
 
 use std::path::Path;
@@ -251,13 +251,13 @@ fn append_row<T: LayerValue + H5Type + Copy>(
             .iter()
             .zip(positions)
             .filter(|(value, _)| !value.is_zero());
-        for (&value, &gene) in kept {
+        for (&value, &feature) in kept {
             data.extend(out, std::iter::once(value))?;
-            indices.extend(out, std::iter::once(gene as i32))?;
+            indices.extend(out, std::iter::once(feature as i32))?;
         }
     } else {
         data.extend_from_slice(out, values)?;
-        indices.extend(out, positions.iter().map(|&gene| gene as i32))?;
+        indices.extend(out, positions.iter().map(|&feature| feature as i32))?;
     }
     // `fits` bounds every position and entry count by i32::MAX.
     indptr.extend(out, std::iter::once(indices.len() as i32))
@@ -269,7 +269,7 @@ fn append_row<T: LayerValue + H5Type + Copy>(
 /// dropping the writer, or any error, deletes its temporary file.
 pub struct H5adWriter {
     out: H5Out,
-    genes: DataFrame,
+    features: DataFrame,
     names: Vec<String>,
     dtypes: Vec<ValueDtype>,
     layers: Vec<CsrLayer>,
@@ -286,7 +286,7 @@ pub struct H5adWriter {
 
 impl H5adWriter {
     /// True when every CSR position of an output of at most `max_cells` cells and
-    /// `n_features` genes fits int32 (as 2.7's export decides from the final nnz): the
+    /// `n_features` features fits int32 (as 2.7's export decides from the final nnz): the
     /// nnz cannot pass `max_cells * n_features`. Only then can this writer be used.
     pub fn fits(max_cells: u64, n_features: u64) -> bool {
         n_features <= INT32_MAX
@@ -297,7 +297,7 @@ impl H5adWriter {
 
     /// Check the inputs and start writing an `.h5ad` file to `target`.
     ///
-    /// `genes` is the gene table (format.md §5; `var`), `layers` the layers in the
+    /// `features` is the feature table (format.md §5; `var`), `layers` the layers in the
     /// order [`H5adWriter::push`] takes their blocks (their write options are not
     /// used), `x_layer` the one written as `X` (`None`: no `X`, every layer under
     /// `layers/`), `max_cells` an upper bound on the rows pushed (sizes the chunks of
@@ -305,7 +305,7 @@ impl H5adWriter {
     /// existing file at `target` is replaced once the new one is complete.
     ///
     /// # Errors
-    /// - `CP-E111`, `CP-E112` or `CP-E101` if `genes` breaks format.md §5.
+    /// - `CP-E111`, `CP-E112` or `CP-E101` if `features` breaks format.md §5.
     /// - `CP-E102` for a bad layer name, `CP-E103` for two layers whose names differ
     ///   only in case, `CP-E109` if `x_layer` is not one of `layers`.
     /// - `CP-E105` if the output may not fit int32 positions ([`H5adWriter::fits`]).
@@ -313,7 +313,7 @@ impl H5adWriter {
     /// - `CP-E110` if the file system fails.
     pub fn create(
         target: &Path,
-        genes: &DataFrame,
+        features: &DataFrame,
         layers: &[LayerSpec],
         x_layer: Option<&str>,
         max_cells: u64,
@@ -321,7 +321,7 @@ impl H5adWriter {
     ) -> Result<Self, CytoplexError> {
         Self::create_chunked(
             target,
-            genes,
+            features,
             layers,
             x_layer,
             max_cells,
@@ -338,7 +338,7 @@ impl H5adWriter {
     /// Those of [`H5adWriter::create`].
     pub fn create_chunked(
         target: &Path,
-        genes: &DataFrame,
+        features: &DataFrame,
         layers: &[LayerSpec],
         x_layer: Option<&str>,
         max_cells: u64,
@@ -346,8 +346,8 @@ impl H5adWriter {
         chunk_entries: u64,
     ) -> Result<Self, CytoplexError> {
         let chunk_entries = chunk_entries.max(1);
-        check_table(TableAxis::Genes, genes, PlainStrings::Allowed)?;
-        let n_features = genes.height() as u64;
+        check_table(TableAxis::Features, features, PlainStrings::Allowed)?;
+        let n_features = features.height() as u64;
         for (position, layer) in layers.iter().enumerate() {
             validate_member_name("layer", &layer.name)?;
             if let Some(earlier) = layers[..position]
@@ -377,7 +377,7 @@ impl H5adWriter {
         }
         if !Self::fits(max_cells, n_features) {
             return Err(CytoplexError::LimitExceeded {
-                quantity: "cells x genes of an .h5ad written from a stream".to_owned(),
+                quantity: "cells x features of an .h5ad written from a stream".to_owned(),
                 value: max_cells.saturating_mul(n_features),
                 limit: INT32_MAX,
                 advice: "write it through a store and cytoplex_store::sink_h5ad".to_owned(),
@@ -426,7 +426,7 @@ impl H5adWriter {
         Ok(Self {
             out,
             file,
-            genes: genes.clone(),
+            features: features.clone(),
             names: layers.iter().map(|layer| layer.name.clone()).collect(),
             dtypes: layers.iter().map(|layer| layer.dtype).collect(),
             layers: layers_in_order,
@@ -457,7 +457,7 @@ impl H5adWriter {
     }
 
     /// Write the next rows, as [`crate::StoreWriter::push`]: `blocks[l]` for layer `l`
-    /// of [`H5adWriter::create`], over all genes, the same rows in every layer. Zeros
+    /// of [`H5adWriter::create`], over all features, the same rows in every layer. Zeros
     /// are dropped. Rows are written one after another on the calling thread (HDF5
     /// writes are serial), each row in every layer in turn.
     ///
@@ -472,7 +472,7 @@ impl H5adWriter {
             blocks,
             &self.names,
             &self.dtypes,
-            self.genes.height() as u64,
+            self.features.height() as u64,
         )?;
         let total = self.n_cells + n_rows;
         if total > self.max_cells {
@@ -530,12 +530,12 @@ impl H5adWriter {
                 n_axis: n_cells,
             });
         }
-        let n_features = self.genes.height() as u64;
+        let n_features = self.features.height() as u64;
         check_members(&self.embeddings, &self.graphs, n_cells, n_features)?;
         for (axis, name) in &self.ordered {
             let frame = match axis {
                 TableAxis::Cells => cells,
-                TableAxis::Genes => &self.genes,
+                TableAxis::Features => &self.features,
             };
             check_ordered(*axis, frame, name)?;
         }
@@ -557,9 +557,9 @@ impl H5adWriter {
         write_table(
             out,
             "var",
-            TableAxis::Genes,
-            &self.genes,
-            &ordered(TableAxis::Genes),
+            TableAxis::Features,
+            &self.features,
+            &ordered(TableAxis::Features),
         )?;
         for layer in std::mem::take(&mut self.layers) {
             layer.finish(out, n_cells, n_features)?;

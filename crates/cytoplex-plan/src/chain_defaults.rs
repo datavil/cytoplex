@@ -28,7 +28,7 @@ pub enum ChainStep {
     Log1p,
     /// `scale`, into the layer `scaled`.
     Scale,
-    /// `pca`, into the cell embedding `X_pca` (and the gene embedding `X_pca_loadings`).
+    /// `pca`, into the cell embedding `X_pca` (and the feature embedding `X_pca_loadings`).
     Pca,
     /// `umap`, into the cell embedding `X_umap`.
     Umap,
@@ -100,7 +100,7 @@ impl Plan {
     /// # Errors
     /// `CP-E216` when `into` is `None` and this plan ends in a sink; `CP-E220` when `into` is `None` and the plan already has a member of that kind
     /// with the default name, compared ignoring case (for `pca`, also its
-    /// `<into>_loadings` gene embedding).
+    /// `<into>_loadings` feature embedding).
     pub fn into_or_default(
         &self,
         step: ChainStep,

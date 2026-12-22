@@ -2,7 +2,7 @@
 
 Done when: adding a column named ``CD3E`` after a plan is built does not change that
 plan's output. The stores are ``.h5ad`` files converted with ``cytoplex.convert`` (they need
-anndata and skip without it); the grammar is ``docs/feature_names.md``. Every case is
+anndata and skip without it); the grammar is ``docs/col_names.md``. Every case is
 also covered without a store by ``crates/cytoplex-core/tests/it/resolve.rs`` and
 ``crates/cytoplex-plan/tests/it/resolve_in_plan.rs``.
 """
@@ -24,7 +24,7 @@ from cytoplex import _cytoplex, dtypes
 
 
 def _store(path: Path, *, cd3e_column: bool = False) -> Path:
-    """A 3-cell store with genes CD3E, CD4, MS4A1, layers counts and log1p, and cell
+    """A 3-cell store with features CD3E, CD4, MS4A1, layers counts and log1p, and cell
     columns ``n_features`` and ``cluster`` (and ``CD3E``). The importer does not bring
     ``obsm`` over yet, so embeddings are tested in Rust only."""
     anndata = pytest.importorskip("anndata")
@@ -99,12 +99,12 @@ def atlas(tmp_path: Path) -> _cytoplex.Atlas:
         (cytoplex.feature("meta:cluster") == "T", "cell_column('cluster') == 'T'"),
         (cytoplex.gene_expression("MS4A1"), "gene_expression('MS4A1', layer='counts')"),
         (cytoplex.cell_profile("AAAC-1"), "cell_profile('AAAC-1', layer='counts')"),
-        (cytoplex.gene_column("feature_id").str.ends_with("4"), None),
+        (cytoplex.feature_column("feature_id").str.ends_with("4"), None),
     ],
 )
 def test_resolves_to_full_names(
     atlas: _cytoplex.Atlas,
-    expression: _cytoplex.CellExpr[Any] | _cytoplex.GeneExpr[Any],
+    expression: _cytoplex.CellExpr[Any] | _cytoplex.FeatureExpr[Any],
     expected: str | None,
 ) -> None:
     resolved = atlas.resolve(expression)
@@ -126,7 +126,7 @@ def test_resolved_kinds_come_from_the_schema(atlas: _cytoplex.Atlas) -> None:
             "CP-E210",
             (
                 "unknown feature 'CD3' in feature('CD3'): it is not a column of the cell table, "
-                "a gene ID or a gene symbol"
+                "a feature ID or a gene symbol"
             ),
         ),
         (
@@ -138,11 +138,11 @@ def test_resolved_kinds_come_from_the_schema(atlas: _cytoplex.Atlas) -> None:
             ),
         ),
         (
-            cytoplex.gene_column("n_features"),
+            cytoplex.feature_column("n_features"),
             "CP-E210",
-            "unknown gene column 'n_features'",
+            "unknown feature column 'n_features'",
         ),
-        (cytoplex.gene_expression(""), "CP-E210", "unknown gene ''"),
+        (cytoplex.gene_expression(""), "CP-E210", "unknown feature ''"),
         (cytoplex.cell_profile(""), "CP-E210", "cell IDs are never empty"),
         (
             cytoplex.cell_embedding("X_umap", 0),
@@ -164,7 +164,7 @@ def test_resolved_kinds_come_from_the_schema(atlas: _cytoplex.Atlas) -> None:
 )
 def test_names_are_checked(
     atlas: _cytoplex.Atlas,
-    expression: _cytoplex.CellExpr[Any] | _cytoplex.GeneExpr[Any],
+    expression: _cytoplex.CellExpr[Any] | _cytoplex.FeatureExpr[Any],
     code: str,
     message: str,
 ) -> None:
@@ -173,7 +173,7 @@ def test_names_are_checked(
     assert message in _code(raised, code)
 
 
-def test_short_gene_names_need_a_default_layer(tmp_path: Path) -> None:
+def test_short_feature_names_need_a_default_layer(tmp_path: Path) -> None:
     atlas = _cytoplex.scan(_store(tmp_path / "pbmc.cpx"))
     with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.resolve(cytoplex.feature("CD3E"))
@@ -189,15 +189,15 @@ def test_short_gene_names_need_a_default_layer(tmp_path: Path) -> None:
 def test_resolve_rejects_other_objects(atlas: _cytoplex.Atlas) -> None:
     with pytest.raises(cytoplex.ExpressionError) as raised:
         atlas.resolve("CD3E")  # type: ignore[call-overload]  # pyright: ignore[reportCallIssue, reportArgumentType]
-    assert "'resolve' needs a CellExpr or a GeneExpr, got a str" in _code(
+    assert "'resolve' needs a CellExpr or a FeatureExpr, got a str" in _code(
         raised, "CP-E205"
     )
 
 
-def test_scan_reads_gene_ids_and_checks_them(tmp_path: Path) -> None:
+def test_scan_reads_feature_ids_and_checks_them(tmp_path: Path) -> None:
     store = _store(tmp_path / "pbmc.cpx")
-    genes = pl.read_parquet(store / "features.parquet")
-    genes.head(2).write_parquet(store / "features.parquet")
+    features = pl.read_parquet(store / "features.parquet")
+    features.head(2).write_parquet(store / "features.parquet")
     with pytest.raises(cytoplex.CorruptStoreError) as raised:
         _cytoplex.scan(store)
     assert "it has 2 rows, but schema.json says 3" in _code(raised, "CP-E113")
@@ -210,7 +210,7 @@ def test_resolve_names_the_wrong_type_with_its_article(atlas: _cytoplex.Atlas) -
 
 
 def test_select_takes_symbols_and_reads_the_latest_layer(tmp_path: Path) -> None:
-    """``select("leiden", "CST3")`` as in scanpy: a short name that is no column or gene ID
+    """``select("leiden", "CST3")`` as in scanpy: a short name that is no column or feature ID
     is a gene symbol, read from the layer the latest step wrote."""
     source = tmp_path / "mtx"
     source.mkdir()
@@ -235,7 +235,7 @@ def test_select_takes_symbols_and_reads_the_latest_layer(tmp_path: Path) -> None
     with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.resolve(cytoplex.feature("TBCE"))
     assert "ENSG02" in _code(raised, "CP-E204")
-    # Without a step that wrote a layer, a gene still needs one.
+    # Without a step that wrote a layer, a feature still needs one.
     with pytest.raises(cytoplex.ResolutionError) as raised:
         cytoplex.scan(store).select("CST3")
     _code(raised, "CP-E211")

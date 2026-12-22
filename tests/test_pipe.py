@@ -11,7 +11,7 @@ from cytoplex.errors import ExpressionError
 
 @pytest.fixture
 def atlas(tmp_path: Path) -> Atlas:
-    """A plan on a 2-cell, 3-gene store, layer ``counts``."""
+    """A plan on a 2-cell, 3-feature store, layer ``counts``."""
     source = tmp_path / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(

@@ -65,7 +65,7 @@ def test_backwards_compat_files(tmp_path: Path, version: str) -> None:
     assert (len(obs), len(var)) == (10, 20)
     assert (len(layers) == 0) == (version == "v0.11.4"), "that file holds no matrix"
     assert atlas.cell_ids().to_list() == obs.index.tolist()
-    assert atlas.gene_ids().to_list() == var.index.tolist()
+    assert atlas.feature_ids().to_list() == var.index.tolist()
     for frame, expected in (
         (atlas.cells.to_polars(), obs),
         (atlas.genes.to_polars(), var),
@@ -125,7 +125,7 @@ def test_write_indices_min(
 ) -> None:
     """anndata 0.13.4, ``tests/test_io_elementwise.py::test_write_indices_min``: sparse
     indices stored in the smallest unsigned dtype that holds the axis length (anndata's
-    larger cases have billions of genes or cells, too many for a table)."""
+    larger cases have billions of features or cells, too many for a table)."""
     import anndata
     import h5py
     from scipy.sparse import csc_matrix, csr_matrix
@@ -201,9 +201,9 @@ def test_write_x_none(tmp_path: Path) -> None:
 
 def test_concatenate_dense(tmp_path: Path) -> None:
     """anndata 0.13.4, ``tests/test_concatenate.py::test_concatenate_dense``: three
-    samples, two with their genes in another order, joined both ways.
+    samples, two with their features in another order, joined both ways.
 
-    A gene a sample lacks is 0, not NaN (R9), repeated cell IDs need ``"suffix"``, and
+    A feature a sample lacks is 0, not NaN (R9), repeated cell IDs need ``"suffix"``, and
     ``merge="first"`` and ``obsm`` have no counterpart (deviations.md).
     """
     import pandas as pd
@@ -211,7 +211,7 @@ def test_concatenate_dense(tmp_path: Path) -> None:
 
     matrix = np.array([[1, 2, 3], [4, 5, 6]])
     sources: list[Path] = []
-    for name, cells, genes in (
+    for name, cells, features in (
         ("one", ["s1", "s2"], ["a", "b", "c"]),
         ("two", ["s3", "s4"], ["d", "c", "b"]),
         ("three", ["s1", "s2"], ["d", "c", "b"]),
@@ -220,7 +220,7 @@ def test_concatenate_dense(tmp_path: Path) -> None:
         AnnData(
             matrix,
             obs=pd.DataFrame(index=cells),
-            var=pd.DataFrame(index=genes),
+            var=pd.DataFrame(index=features),
             layers={"Xs": matrix},
         ).write_h5ad(sources[-1])
     inner = [[2, 3], [5, 6], [3, 2], [6, 5], [3, 2], [6, 5]]
@@ -232,7 +232,7 @@ def test_concatenate_dense(tmp_path: Path) -> None:
         [0, 3, 2, 1],
         [0, 6, 5, 4],
     ]
-    for join, genes, expected in (
+    for join, features, expected in (
         ("inner", ["b", "c"], inner),
         ("outer", ["a", "b", "c", "d"], outer),
     ):
@@ -247,7 +247,7 @@ def test_concatenate_dense(tmp_path: Path) -> None:
             on_duplicate_ids="suffix",
         )
         atlas = cytoplex.scan(store)
-        assert atlas.gene_ids().to_list() == genes
+        assert atlas.feature_ids().to_list() == features
         assert atlas.cell_ids().to_list() == ["s1", "s2", "s3", "s4", "s1-1", "s2-1"]
         batches = atlas.cells.to_polars()["batch"]
         assert batches.dtype == pl.Enum(["a1", "a2", "a3"])

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::support;
 
-use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneExpr, Literal, QcMetric};
+use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, Literal, QcMetric};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{Member, Operation, OptimizeOptions, Output, Plan, optimize};
 use support::scan;
@@ -48,13 +48,13 @@ fn a_scan_reads_its_cell_columns_only() {
 #[test]
 fn metadata_steps_read_tables_only() {
     let doubled = Expr::binary(CellExpr::column("score"), BinaryOp::Mul, Literal::Int(2)).unwrap();
-    let variable = GeneExpr::column("highly_variable");
+    let variable = FeatureExpr::column("highly_variable");
     let plan = scan()
         .filter_cells(&high_score())
         .unwrap()
         .with_cells([("doubled".to_owned(), doubled)])
         .unwrap()
-        .filter_genes(&variable)
+        .filter_features(&variable)
         .unwrap()
         .take_cells(["c3".to_owned(), "c1".to_owned()])
         .unwrap();
@@ -62,7 +62,7 @@ fn metadata_steps_read_tables_only() {
     assert!(
         scan_reads(&output)
             .iter()
-            .all(|member| member.starts_with("cells:") || member.starts_with("genes:")),
+            .all(|member| member.starts_with("cells:") || member.starts_with("features:")),
         "{:?}",
         scan_reads(&output)
     );
@@ -70,7 +70,7 @@ fn metadata_steps_read_tables_only() {
 
 #[test]
 fn steps_the_cell_table_does_not_depend_on_are_left_out() {
-    // A layer map, a PCA and a gene filter on data change no cell column.
+    // A layer map, a PCA and a feature filter on data change no cell column.
     let plan = scan()
         .normalize_total(Some(1e4), Some("counts"), "norm")
         .unwrap()

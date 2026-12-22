@@ -1,4 +1,4 @@
-//! A whole layer in memory as plain CSR (cells are rows, genes are columns).
+//! A whole layer in memory as plain CSR (cells are rows, features are columns).
 //!
 //! Does: hold the matrix a layer writer takes and a layer reader returns, and check
 //! that it is valid CSR of its stated shape.
@@ -7,12 +7,12 @@
 
 use cytoplex_error::CytoplexError;
 
-/// A sparse `n_cells x n_features` matrix in CSR form, with global gene indices.
+/// A sparse `n_cells x n_features` matrix in CSR form, with global feature indices.
 ///
 /// Row `i` holds entries `indptr[i]..indptr[i + 1]` of `indices` and `data`. A valid
 /// matrix has `indptr.len() == n_cells + 1`, `indptr[0] == 0`, a non-decreasing
 /// `indptr` ending at `indices.len() == data.len()`, and in each row strictly
-/// increasing gene indices below `n_features`.
+/// increasing feature indices below `n_features`.
 ///
 /// Matrices returned by [`crate::read_layer`] are always valid and canonical: no
 /// stored zeros (format.md §4.6). A matrix given to [`crate::write_layer`] may hold
@@ -21,11 +21,11 @@ use cytoplex_error::CytoplexError;
 pub struct CsrMatrix<T> {
     /// Number of rows (cells).
     pub n_cells: u64,
-    /// Number of columns (genes).
+    /// Number of columns (features).
     pub n_features: u64,
     /// Row pointers, length `n_cells + 1`.
     pub indptr: Vec<u64>,
-    /// Gene index of each entry.
+    /// Feature index of each entry.
     pub indices: Vec<u32>,
     /// Value of each entry.
     pub data: Vec<T>,
@@ -84,21 +84,21 @@ impl<T> CsrMatrix<T> {
             let (start, end) = (bounds[0], bounds[1]);
             let row_indices = &self.indices[start as usize..end as usize];
             let mut previous: Option<u32> = None;
-            for &gene in row_indices {
-                if u64::from(gene) >= self.n_features {
+            for &feature in row_indices {
+                if u64::from(feature) >= self.n_features {
                     return Err(invalid(format!(
-                        "row {row}: gene index {gene} is not below n_features = {}",
+                        "row {row}: feature index {feature} is not below n_features = {}",
                         self.n_features
                     )));
                 }
                 if let Some(before) = previous
-                    && gene <= before
+                    && feature <= before
                 {
                     return Err(invalid(format!(
-                        "row {row}: gene index {gene} follows {before}; indices must be strictly increasing"
+                        "row {row}: feature index {feature} follows {before}; indices must be strictly increasing"
                     )));
                 }
-                previous = Some(gene);
+                previous = Some(feature);
             }
         }
         Ok(())

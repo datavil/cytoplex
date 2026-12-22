@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cytoplex_core::{GeneIds, Tiling};
+use cytoplex_core::{FeatureIds, Tiling};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::{ExecuteOptions, Pipeline, Progress, RunControl};
 use cytoplex_plan::{
@@ -33,18 +33,20 @@ use zarrs::storage::byte_range::ByteRangeIterator;
 use zarrs::storage::{MaybeBytesIterator, ReadableStorageTraits, StorageError, StoreKey};
 
 const N_CELLS: u64 = 2_048;
-const N_GENES: usize = 64;
+const N_FEATURES: usize = 64;
 const BLOCK_CELLS: u64 = 64;
 const N_BLOCKS: u64 = N_CELLS / BLOCK_CELLS;
 const IN_FLIGHT: u64 = 2;
 
-/// Cells `c` hold gene `g` with value `1 + (c + g) % 7` where `(c * 3 + g) % 5 == 0`.
+/// Cells `c` hold feature `g` with value `1 + (c + g) % 7` where `(c * 3 + g) % 5 == 0`.
 fn write_store(target: &Path) {
-    let gene_ids: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
+    let feature_ids: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect();
     let cell_ids: Vec<String> = (0..N_CELLS).map(|cell| format!("c{cell}")).collect();
-    let genes = DataFrame::new(
-        N_GENES,
-        vec![Series::new("feature_id".into(), gene_ids).into_column()],
+    let features = DataFrame::new(
+        N_FEATURES,
+        vec![Series::new("feature_id".into(), feature_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -57,19 +59,20 @@ fn write_store(target: &Path) {
         dtype: ValueDtype::U32,
         options: LayerWriteOptions::default(),
     }];
-    let mut writer = StoreWriter::create(target, &genes, &specs, Tiling::default(), false).unwrap();
+    let mut writer =
+        StoreWriter::create(target, &features, &specs, Tiling::default(), false).unwrap();
     let mut indptr = vec![0_u64];
     let (mut indices, mut data) = (Vec::new(), Vec::new());
     for cell in 0..N_CELLS {
-        for gene in 0..N_GENES as u64 {
-            if (cell * 3 + gene) % 5 == 0 {
-                indices.push(gene as u32);
-                data.push(1 + ((cell + gene) % 7) as u32);
+        for feature in 0..N_FEATURES as u64 {
+            if (cell * 3 + feature) % 5 == 0 {
+                indices.push(feature as u32);
+                data.push(1 + ((cell + feature) % 7) as u32);
             }
         }
         indptr.push(indices.len() as u64);
     }
-    let block = CellBlock::from_u32(indptr, indices, data, N_GENES as u64).unwrap();
+    let block = CellBlock::from_u32(indptr, indices, data, N_FEATURES as u64).unwrap();
     writer.push(&[block]).unwrap();
     writer.finish(&cells, None).unwrap();
 }
@@ -84,8 +87,9 @@ fn physical(store: &Path) -> PhysicalPlan {
 /// 12.10; 0 never).
 fn physical_holding(store: &Path, hold_store_bytes: u64) -> PhysicalPlan {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    let plan = Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    let plan = Plan::scan(store.display().to_string(), schema, feature_ids)
         .normalize_total(None, Some("counts"), "norm")
         .unwrap()
         .log1p(Some("norm"), "log1p")

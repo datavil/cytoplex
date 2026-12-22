@@ -34,8 +34,8 @@ pulp = { version = "0.22.3", features = ["x86-v4"] }
 # Filters, selections and computed columns (task 5.8) evaluate resolved expressions; the
 # per-cell QC metrics they compute (task 6.1) moved here from cytoplex-algo.
 cytoplex-core = { path = "../cytoplex-core" }
-# Expressions run on the cell and gene tables through Polars; same version as cytoplex-core,
-# the features cytoplex-algo used for the QC gene sets.
+# Expressions run on the cell and feature tables through Polars; same version as cytoplex-core,
+# the features cytoplex-algo used for the QC feature sets.
 polars = { version = "0.55.2", default-features = false, features = ["lazy", "strings", "dtype-categorical"] }
 # Sinks (task 5.9): an `.h5ad` too large for int32 positions goes through a temporary store next to the target (task 12.8).
 tempfile = "3.27.0"

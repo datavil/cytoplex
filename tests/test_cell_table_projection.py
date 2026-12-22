@@ -1,12 +1,12 @@
 """A run decodes only the cell columns its steps read (issue 18).
 
-``select``, ``pull``, ``pull_genes`` and the steps below them read the cell table's
+``select``, ``pull``, ``pull_features`` and the steps below them read the cell table's
 columns they use, never the whole table: one text column with a value per cell would
 otherwise dominate them. Checked without a clock: a copy of a store has the pages of two
 columns destroyed, so decoding either one fails. A read that does not use them gives what
 the intact store gives; the outputs that hold every column still fail.
 
-``cells.lazy()`` and ``genes.lazy()`` of a stored table read only the columns the query
+``cells.lazy()`` and ``features.lazy()`` of a stored table read only the columns the query
 on the lazy frame uses, when it is collected.
 """
 
@@ -31,7 +31,7 @@ from cytoplex import (
     _cytoplex,
     cell_column,
     cell_embedding,
-    gene_column,
+    feature_column,
     gene_expression,
     qc,
 )
@@ -74,8 +74,8 @@ def atlases(
         index=[f"c{i}" for i in range(N_CELLS)],
     )
     counts = csr_matrix(generator.poisson(1.0, (N_CELLS, 20)).astype(np.float32))
-    genes = pd.DataFrame(index=[f"g{i}" for i in range(20)])
-    anndata.AnnData(counts, obs=cells, var=genes).write_h5ad(directory / "a.h5ad")
+    features = pd.DataFrame(index=[f"g{i}" for i in range(20)])
+    anndata.AnnData(counts, obs=cells, var=features).write_h5ad(directory / "a.h5ad")
     cytoplex.convert(directory / "a.h5ad", directory / "intact.cpx")
     shutil.copytree(directory / "intact.cpx", directory / "broken.cpx")
     _break_columns(directory / "broken.cpx" / "cells.parquet", UNREAD)
@@ -99,7 +99,7 @@ READS: dict[str, Callable[[_cytoplex.Atlas], pl.DataFrame]] = {
     "select": lambda atlas: atlas.select("meta:group", "meta:score"),
     "pull": lambda atlas: atlas.pull("meta:group").to_frame(),
     "pull cell_id": lambda atlas: atlas.pull("cell_id").to_frame(),
-    "pull_genes": lambda atlas: atlas.pull_genes(["g0", "g3"]),
+    "pull_features": lambda atlas: atlas.pull_features(["g0", "g3"]),
     # Steps reading different columns: each gets its own, read once.
     "filters": lambda atlas: (
         atlas.filter(cell_column("group") == "a")
@@ -121,17 +121,17 @@ READS: dict[str, Callable[[_cytoplex.Atlas], pl.DataFrame]] = {
         atlas.highly_variable_genes(
             flavor="seurat_v3", n_top_genes=5, batch_key="group"
         )
-        .pull(gene_column("variances_norm"))
+        .pull(feature_column("variances_norm"))
         .to_frame()
     ),
     "harmony_integrate": _harmony,
     # Outputs without a cell column, through a temporary store (issue 49).
-    "genes": lambda atlas: atlas.with_genes(
-        m=qc.gene_mean_counts(layer="counts")
+    "features": lambda atlas: atlas.with_features(
+        m=qc.feature_mean_counts(layer="counts")
     ).genes.to_polars(),
     "layer": lambda atlas: pl.DataFrame(
         atlas.filter(cell_column("group") == "a")
-        .select_genes(["g0", "g3"])
+        .select_features(["g0", "g3"])
         .layer("counts")
         .to_scipy()
         .toarray()
@@ -215,7 +215,7 @@ def test_lazy_table_is_the_whole_table(
         assert caught.value.code == "CP-E110"
 
 
-def test_lazy_genes_read_the_columns_of_the_query(tmp_path: Path) -> None:
+def test_lazy_features_read_the_columns_of_the_query(tmp_path: Path) -> None:
     store, broken = tmp_path / "intact.cpx", tmp_path / "broken.cpx"
     _write_store(store, ["a", "b"], [1.0, 2.0])
     shutil.copytree(store, broken)
@@ -244,9 +244,9 @@ def _write_store(path: Path, groups: list[str], scores: list[float]) -> None:
         index=[f"c{i}" for i in range(len(groups))],
     )
     counts = csr_matrix(np.ones((len(groups), 2), dtype=np.float32))
-    genes = pd.DataFrame({"note": ["n0", "n1"]}, index=["g0", "g1"])
+    features = pd.DataFrame({"note": ["n0", "n1"]}, index=["g0", "g1"])
     h5ad = path.with_suffix(".h5ad")
-    anndata.AnnData(counts, obs=cells, var=genes).write_h5ad(h5ad)
+    anndata.AnnData(counts, obs=cells, var=features).write_h5ad(h5ad)
     cytoplex.convert(h5ad, path, overwrite=True)
 
 
@@ -315,8 +315,8 @@ def test_a_text_column_with_a_value_per_cell(tmp_path: Path) -> None:
         index=[f"c{i}" for i in range(n_cells)],
     )
     counts = csr_matrix(np.ones((n_cells, 1), np.float32))
-    genes = pd.DataFrame(index=["g0"])
-    anndata.AnnData(counts, obs=cells, var=genes).write_h5ad(tmp_path / "a.h5ad")
+    features = pd.DataFrame(index=["g0"])
+    anndata.AnnData(counts, obs=cells, var=features).write_h5ad(tmp_path / "a.h5ad")
     cytoplex.convert(tmp_path / "a.h5ad", tmp_path / "a.cpx")
     atlas = cytoplex.scan(tmp_path / "a.cpx")
     expected = pl.Series("joinid", names.tolist(), dtype=pl.Enum(sorted(names)))

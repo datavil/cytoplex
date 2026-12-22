@@ -8,10 +8,10 @@
 
 use crate::schema_column::ColumnDtype;
 
-/// The dtype kind of a [`crate::CellExpr`] or [`crate::GeneExpr`].
+/// The dtype kind of a [`crate::CellExpr`] or [`crate::FeatureExpr`].
 ///
 /// A kind, not a storage dtype: `Numeric` covers every integer and float width. A
-/// column named by `cell_column` / `gene_column` is `Unknown` until the plan resolves it
+/// column named by `cell_column` / `feature_column` is `Unknown` until the plan resolves it
 /// against the schema (task 3.5); every other source is `Numeric`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExprDtype {

@@ -12,15 +12,15 @@
 //! it does not keep the store alive). [`Plan::recorded`] is what a sink records of such a
 //! plan: one plan from the first scan, with a `COLLECT` root in the place of the temporary
 //! store. That root is a [`Scan`] of a store not written yet, as an aggregated atlas's is
-//! (task 6.19), but with the exact schema and genes of the store `collect()` wrote, and it
-//! starts a new chain as the live plan does (no default layer, the CPU, no genes removed).
-//! Only a replayed record has such a root: a run writes its store first and rebases the
-//! steps above onto it ([`Plan::rebase`]).
+//! (task 6.19), but with the exact schema and features of the store `collect()` wrote, and
+//! it starts a new chain as the live plan does (no default layer, the CPU, no features
+//! removed). Only a replayed record has such a root: a run writes its store first and
+//! rebases the steps above onto it ([`Plan::rebase`]).
 //! Does not: run anything (the Python binding stages it, as an aggregate).
 
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, Axis, ColumnSchema, GeneIds};
+use cytoplex_core::{AtlasSchema, Axis, ColumnSchema, FeatureIds};
 use cytoplex_error::CytoplexError;
 
 use crate::node::{Input, Node, NodeId, NodeState};
@@ -30,39 +30,44 @@ use crate::scan::Scan;
 
 impl Plan {
     /// The `COLLECT` root over this plan: the store a `collect()` of it writes, whose
-    /// schema is `schema` and whose genes are `gene_ids`.
+    /// schema is `schema` and whose features are `feature_ids`.
     ///
     /// # Errors
     /// `CP-E216` if this plan ends in a sink.
     pub(crate) fn collect_root(
         self: &Arc<Self>,
         schema: AtlasSchema,
-        gene_ids: GeneIds,
+        feature_ids: FeatureIds,
     ) -> Result<Arc<Self>, CytoplexError> {
         self.check_open("collect")?;
         let schema = self.marked_from_cells(schema);
         let input = self.state();
-        let scan = Scan::of_collect(input.source.to_string(), schema, gene_ids, Arc::clone(self));
+        let scan = Scan::of_collect(
+            input.source.to_string(),
+            schema,
+            feature_ids,
+            Arc::clone(self),
+        );
         let state = NodeState {
             id: NodeId(input.id.0 + 1),
             ..NodeState::root(
                 scan.shared_source(),
                 scan.output_schema(),
-                Arc::clone(scan.gene_ids()),
+                Arc::clone(scan.feature_ids()),
             )
         };
         Ok(Arc::new(Self::Scan(Node::new(Input::none(), scan, state))))
     }
 
-    /// `schema`, the store a `collect()` of this plan writes, with the gene columns this plan
-    /// computes from the cells marked `from_cells` (issue #16): a record written before
-    /// format 0.3 has no marks.
+    /// `schema`, the store a `collect()` of this plan writes, with the feature columns this
+    /// plan computes from the cells marked `from_cells` (issue #16): a record written
+    /// before format 0.3 has no marks.
     fn marked_from_cells(&self, mut schema: AtlasSchema) -> AtlasSchema {
-        for column in &mut schema.genes.columns {
+        for column in &mut schema.features.columns {
             column.from_cells |= column.lineage.is_none()
                 && self
                     .output_schema()
-                    .column(Axis::Genes, &column.name)
+                    .column(Axis::Features, &column.name)
                     .is_some_and(ColumnSchema::describes_cells);
         }
         schema
@@ -75,7 +80,7 @@ impl Plan {
     ) -> Result<Arc<Self>, CytoplexError> {
         self.collect_root(
             AtlasSchema::clone(store.schema()),
-            GeneIds::clone(store.gene_ids()),
+            FeatureIds::clone(store.feature_ids()),
         )
     }
 
@@ -91,7 +96,7 @@ impl Plan {
         let state = NodeState::root(
             scan.shared_source(),
             scan.output_schema(),
-            Arc::clone(scan.gene_ids()),
+            Arc::clone(scan.feature_ids()),
         );
         Ok(Arc::new(Self::Scan(Node::new(Input::none(), scan, state))))
     }

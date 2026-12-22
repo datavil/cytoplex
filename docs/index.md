@@ -38,7 +38,7 @@ from cytoplex import cell_col, qc
 atlas = (
     cp.scan("pbmc3k.cpx")
     .with_default_layer("counts")
-    .with_cells(n_features=qc.genes_detected())
+    .with_cells(n_features=qc.features_detected())
     .filter(cell_col("n_features") >= 200)
     .normalize_total(1e4)
     .log1p()
@@ -75,9 +75,9 @@ Every number, including where cytoplex loses, is in
 ## How it works
 
 A plan reads a store: one matrix per layer, cut into tiles, with the tables, embeddings and
-graphs of its cells and genes.
+graphs of its cells and features.
 
-![A plan (scan, normalize_total, log1p, pca) runs at collect. The store holds layers of cells by genes, cut into tiles and read block by block, with genes and cells tables, cell and gene embeddings, graphs, and the plan that made it.](images/layout/store-layout.svg){ width="822" }
+![A plan (scan, normalize_total, log1p, pca) runs at collect. The store holds layers of cells by features, cut into tiles and read block by block, with features and cells tables, cell and feature embeddings, graphs, and the plan that made it.](images/layout/store-layout.svg){ width="822" }
 
 ## Why cytoplex
 

@@ -1,4 +1,4 @@
-//! Check a cell or gene table against format.md §5.2, §5.3 and §5.6.
+//! Check a cell or feature table against format.md §5.2, §5.3 and §5.6.
 //!
 //! Does: check column names and positions, dtypes, and that IDs are non-null,
 //! non-empty and unique. Returns the input errors `CP-E101`, `CP-E111` and `CP-E112`;

@@ -1,7 +1,7 @@
 //! 10x Genomics `.h5` input (Cell Ranger feature-barcode matrices, task 2.6).
 //!
 //! Does: read the v3 layout (Cell Ranger >= 3: group `matrix` with `barcodes`,
-//! `features/{id,name,feature_type,genome,...}` and a genes x cells CSC matrix) and
+//! `features/{id,name,feature_type,genome,...}` and a features x cells CSC matrix) and
 //! the v2 layout (one group per genome with `barcodes`, `genes`, `gene_names`). The
 //! matrix is stored by cell, so it streams one cell block at a time. Counts are
 //! integers and become a `uint32` layer. Extra feature columns keep their own type; the
@@ -9,8 +9,8 @@
 //! probes, becomes `probe_gene_id` (issue 15, deviations.md), and its
 //! `filtered_barcodes` becomes a Boolean cell column (issue 67).
 //! Does not: filter features. `scanpy.read_10x_h5` keeps only "Gene Expression"
-//! features by default (`gex_only=True`) and indexes genes by symbol; cytoplex keeps every
-//! feature, with the feature ID as `feature_id` and the symbol in `symbol`
+//! features by default (`gex_only=True`) and indexes features by symbol; cytoplex keeps
+//! every feature, with the feature ID as `feature_id` and the symbol in `symbol`
 //! (deviations.md). v2 files with several genomes are refused (pick one with
 //! scanpy or h5py first).
 
@@ -27,7 +27,7 @@ use crate::import_h5_matrix::{CsrRows, SparseParts};
 /// Feature datasets that are not per-feature columns.
 const SKIPPED_FEATURES: [&str; 3] = ["id", "name", "_all_tag_keys"];
 
-/// The gene-table column of a file's own `gene_id` (decided by the user, issue 15).
+/// The feature-table column of a file's own `gene_id` (decided by the user, issue 15).
 const PROBE_GENE_ID: &str = "probe_gene_id";
 
 /// The per-barcode dataset of a probe matrix, and the cell column made from it: whether
@@ -37,7 +37,7 @@ const FILTERED_BARCODES: &str = "filtered_barcodes";
 /// Read a 10x `.h5` file; `layer` names its count matrix.
 pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, CytoplexError> {
     let accepted = "pass a 10x .h5 file from Cell Ranger (v2: one group per genome; v3: a group 'matrix' with 'features')";
-    let (group, gene_columns) = if file.exists("matrix/features") {
+    let (group, feature_columns) = if file.exists("matrix/features") {
         let mut columns = vec![
             ("feature_id".to_owned(), "matrix/features/id".to_owned()),
             ("symbol".to_owned(), "matrix/features/name".to_owned()),
@@ -127,8 +127,8 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
     let cells = DataFrame::new(n_barcodes, cell_columns)
         .map_err(|error| file.read_error(&barcodes_member, error))?;
 
-    let mut columns: Vec<Column> = Vec::with_capacity(gene_columns.len());
-    for (name, member) in gene_columns {
+    let mut columns: Vec<Column> = Vec::with_capacity(feature_columns.len());
+    for (name, member) in feature_columns {
         let dataset = file.dataset(&member, accepted)?;
         let length = length_1d(file, &member, &dataset)?;
         check_length(file, &member, length, n_features, "features")?;
@@ -148,7 +148,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
         };
         columns.push(series.into_column());
     }
-    let genes = DataFrame::new(n_features as usize, columns)
+    let features = DataFrame::new(n_features as usize, columns)
         .map_err(|error| file.read_error(&group, error))?;
 
     let data_member = format!("{group}/data");
@@ -158,7 +158,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
     Ok(Import {
         kind: "10x_h5",
         cells,
-        genes,
+        features,
         ordered: Vec::new(),
         layers: vec![ImportLayer {
             name: layer.to_owned(),
@@ -167,7 +167,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
     })
 }
 
-/// `CP-E120` if a feature column of the file takes a gene-table name that another one
+/// `CP-E120` if a feature column of the file takes a feature-table name that another one
 /// already has: `symbol` (made from `name`) or `probe_gene_id` (made from `gene_id`).
 fn check_names(file: &H5File, columns: &[(String, String)]) -> Result<(), CytoplexError> {
     for (position, (name, member)) in columns.iter().enumerate() {
@@ -182,7 +182,7 @@ fn check_names(file: &H5File, columns: &[(String, String)]) -> Result<(), Cytopl
         };
         return Err(file.unsupported(
             clashing,
-            &format!("the gene table already has a column '{name}', made from {source}"),
+            &format!("the feature table already has a column '{name}', made from {source}"),
             "rename this dataset in the file (h5py: file.move(old, new)), then convert again",
         ));
     }

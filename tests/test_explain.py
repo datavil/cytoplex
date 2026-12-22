@@ -2,7 +2,7 @@
 device and pass count of every optimized node, as text or (``format="json"``) a dict.
 
 From Python, the plans that can be built are scans, ``with_default_layer`` and
-``filter_genes`` (on gene metadata, or on ``cell_profile``, which needs a statistics
+``filter_features`` (on feature metadata, or on ``cell_profile``, which needs a statistics
 pass over all cells). Each optimized node line ends with its device and passes.
 Nothing is read: the store is deleted before ``explain()`` runs. Every node kind and
 rule is covered by the Rust tests (``crates/cytoplex-plan/tests/it/physical_plan.rs``), and the
@@ -15,12 +15,12 @@ from pathlib import Path
 
 import cytoplex
 import pytest
-from cytoplex import _cytoplex, cell_profile, gene_column
+from cytoplex import _cytoplex, cell_profile, feature_column
 
 
 @pytest.fixture
 def store(tmp_path: Path) -> Path:
-    """A 2-cell, 3-gene store with a ``feature_type`` gene column."""
+    """A 2-cell, 3-feature store with a ``feature_type`` feature column."""
     source = tmp_path / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(
@@ -52,7 +52,7 @@ def test_every_node_shows_device_and_passes(store: Path) -> None:
     plans = [
         atlas,
         atlas.with_default_layer("counts"),
-        atlas.filter(gene_column("feature_type") == "Gene Expression"),
+        atlas.filter(feature_column("feature_type") == "Gene Expression"),
         atlas.with_default_layer("counts").filter(cell_profile("AAAC-1") > 0),
     ]
     shutil.rmtree(store)  # explain() reads nothing
@@ -65,17 +65,17 @@ def test_every_node_shows_device_and_passes(store: Path) -> None:
 
 def test_passes_per_node(store: Path) -> None:
     atlas = _cytoplex.scan(store).with_default_layer("counts")
-    metadata = atlas.filter(gene_column("feature_type") == "Gene Expression")
+    metadata = atlas.filter(feature_column("feature_type") == "Gene Expression")
     profile = atlas.filter(cell_profile("AAAC-1") > 0)
     assert _node_lines(metadata) == [
         (
-            "#2 FILTER_GENES gene_column('feature_type') == 'Gene Expression' <- #1 (node 2)"
+            "#2 FILTER_FEATURES feature_column('feature_type') == 'Gene Expression' <- #1 (node 2)"
             " [device=cpu passes=1 blocks=4096 cells]"
         ),
         '#1 WITH_DEFAULT_LAYER "counts" <- #0 (node 1) [device=cpu passes=0 no data]',
         _node_lines(atlas)[-1],
     ]
-    # A gene filter on the data: a statistics pass over all cells, then the stream.
+    # A feature filter on the data: a statistics pass over all cells, then the stream.
     assert _node_lines(profile)[0].endswith(
         "[device=cpu passes=2 (statistics=1 apply=1) blocks=4096 cells]"
     )
@@ -84,7 +84,7 @@ def test_passes_per_node(store: Path) -> None:
 
 def test_explain_leaves_the_plan_unchanged(store: Path) -> None:
     atlas = _cytoplex.scan(store).filter(
-        gene_column("feature_type") == "Gene Expression"
+        feature_column("feature_type") == "Gene Expression"
     )
     before = atlas.to_json()
     assert atlas.explain() == atlas.explain()
@@ -100,22 +100,22 @@ def test_text_snapshot(store: Path) -> None:
     text = atlas.explain().replace(str(store), "<store>")
     assert text == (
         "logical plan\n"
-        "  node 2 FILTER_GENES cell_profile('AAAC-1', layer='counts') > 0 <- node 1\n"
+        "  node 2 FILTER_FEATURES cell_profile('AAAC-1', layer='counts') > 0 <- node 1\n"
         '  node 1 WITH_DEFAULT_LAYER "counts" <- node 0\n'
-        '  node 0 SCAN "<store>" (2 cells x 3 genes)\n'
+        '  node 0 SCAN "<store>" (2 cells x 3 features)\n'
         "optimized plan\n"
-        "  output #2 reads [layer:counts, genes:feature_type, genes:symbol]\n"
-        "  #2 FILTER_GENES cell_profile('AAAC-1', layer='counts') > 0 <- #1 (node 2)"
+        "  output #2 reads [layer:counts, features:feature_type, features:symbol]\n"
+        "  #2 FILTER_FEATURES cell_profile('AAAC-1', layer='counts') > 0 <- #1 (node 2)"
         " [device=cpu passes=2 (statistics=1 apply=1) blocks=4096 cells]\n"
         '  #1 WITH_DEFAULT_LAYER "counts" <- #0 (node 1) [device=cpu passes=0 no data]\n'
-        '  #0 SCAN "<store>" (2 cells x 3 genes) reads [layer:counts, genes:feature_type,'
-        " genes:symbol] (node 0) [device=cpu passes=1 blocks=4096 cells input held]"
+        '  #0 SCAN "<store>" (2 cells x 3 features) reads [layer:counts, features:feature_type,'
+        " features:symbol] (node 0) [device=cpu passes=1 blocks=4096 cells input held]"
     )
 
 
 def test_json_is_the_same_as_a_dict(store: Path) -> None:
     atlas = _cytoplex.scan(store).filter(
-        gene_column("feature_type") == "Gene Expression"
+        feature_column("feature_type") == "Gene Expression"
     )
     explained = atlas.explain(format="json")
     path = str(store)
@@ -123,15 +123,15 @@ def test_json_is_the_same_as_a_dict(store: Path) -> None:
         "logical": [
             {
                 "id": 1,
-                "name": "FILTER_GENES",
-                "parameters": "gene_column('feature_type') == 'Gene Expression'",
+                "name": "FILTER_FEATURES",
+                "parameters": "feature_column('feature_type') == 'Gene Expression'",
                 "input": 0,
                 "note": None,
             },
             {
                 "id": 0,
                 "name": "SCAN",
-                "parameters": f'"{path}" (2 cells x 3 genes)',
+                "parameters": f'"{path}" (2 cells x 3 features)',
                 "input": None,
                 "note": None,
             },
@@ -141,14 +141,18 @@ def test_json_is_the_same_as_a_dict(store: Path) -> None:
             "outputs": [
                 {
                     "node": 1,
-                    "reads": ["layer:counts", "genes:feature_type", "genes:symbol"],
+                    "reads": [
+                        "layer:counts",
+                        "features:feature_type",
+                        "features:symbol",
+                    ],
                 }
             ],
             "nodes": [
                 {
                     "index": 1,
-                    "name": "FILTER_GENES",
-                    "parameters": "gene_column('feature_type') == 'Gene Expression'",
+                    "name": "FILTER_FEATURES",
+                    "parameters": "feature_column('feature_type') == 'Gene Expression'",
                     "reads": None,
                     "input": 0,
                     "origin": [1],
@@ -166,8 +170,12 @@ def test_json_is_the_same_as_a_dict(store: Path) -> None:
                 {
                     "index": 0,
                     "name": "SCAN",
-                    "parameters": f'"{path}" (2 cells x 3 genes)',
-                    "reads": ["layer:counts", "genes:feature_type", "genes:symbol"],
+                    "parameters": f'"{path}" (2 cells x 3 features)',
+                    "reads": [
+                        "layer:counts",
+                        "features:feature_type",
+                        "features:symbol",
+                    ],
                     "input": None,
                     "origin": [0],
                     "device": "cpu",
@@ -210,7 +218,7 @@ def test_unknown_format_is_ky_e215(store: Path) -> None:
 def test_threads_show_the_runs_blocks(store: Path) -> None:
     """Task 5.14: ``threads`` shows a run's blocks, smaller on more than 2 threads."""
     atlas = _cytoplex.scan(store).filter(
-        gene_column("feature_type") == "Gene Expression"
+        feature_column("feature_type") == "Gene Expression"
     )
 
     def block_cells(threads: int | None) -> list[int | None]:

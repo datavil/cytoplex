@@ -25,7 +25,7 @@ from test_docs_site import _script  # pyright: ignore[reportPrivateUsage]
 # (owner, alias, original): owner is the class name, or "" for a module function.
 ALIASES = [
     ("", "cell_col", "cell_column"),
-    ("", "gene_col", "gene_column"),
+    ("", "feature_col", "feature_column"),
     ("Atlas", "agg", "aggregate"),
     ("Atlas", "hvg", "highly_variable_genes"),
 ]
@@ -104,7 +104,7 @@ def test_module_aliases_are_exported_next_to_the_originals() -> None:
     # `__all__` is sorted (ruff RUF022), which puts each alias just before its original.
     names = cytoplex.__all__
     assert names.index("cell_col") + 1 == names.index("cell_column")
-    assert names.index("gene_col") + 1 == names.index("gene_column")
+    assert names.index("feature_col") + 1 == names.index("feature_column")
 
 
 def test_llms_txt_lists_each_alias_right_after_its_original() -> None:
@@ -126,17 +126,17 @@ def test_column_aliases_build_the_same_expression() -> None:
         cytoplex.cell_column("n_features") > 200
     )
     assert repr(cytoplex.cell_col("n_features")) == "cell_column('n_features')"
-    assert repr(cytoplex.gene_col("symbol")) == "gene_column('symbol')"
+    assert repr(cytoplex.feature_col("symbol")) == "feature_column('symbol')"
     assert type(cytoplex.cell_col("a")) is type(cytoplex.cell_column("a"))
-    assert type(cytoplex.gene_col("a")) is type(cytoplex.gene_column("a"))
+    assert type(cytoplex.feature_col("a")) is type(cytoplex.feature_column("a"))
 
 
 def test_column_aliases_give_the_same_plan_and_result(store: Path) -> None:
     atlas = _cytoplex.scan(store)
-    by_alias = atlas.filter(cytoplex.gene_col("symbol") != "CD4").filter(
+    by_alias = atlas.filter(cytoplex.feature_col("symbol") != "CD4").filter(
         cytoplex.cell_col("cell_id") != "AAAG-1"
     )
-    by_name = atlas.filter(cytoplex.gene_column("symbol") != "CD4").filter(
+    by_name = atlas.filter(cytoplex.feature_column("symbol") != "CD4").filter(
         cytoplex.cell_column("cell_id") != "AAAG-1"
     )
     assert by_alias.to_json() == by_name.to_json()

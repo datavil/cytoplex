@@ -183,7 +183,7 @@ def _rebuild(
 
 
 class DuplicateIdError(CytoplexError, ValueError):
-    """Cell or gene IDs that must be unique are not.
+    """Cell or feature IDs that must be unique are not.
 
     Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 
@@ -194,7 +194,7 @@ class DuplicateIdError(CytoplexError, ValueError):
 
     Examples
     --------
-    >>> error = DuplicateIdError("CP-E101", axis="genes", n_duplicated=12, ids=["ENSG01", "ENSG02"])
+    >>> error = DuplicateIdError("CP-E101", axis="features", n_duplicated=12, ids=["ENSG01", "ENSG02"])
     >>> error.code
     'CP-E101'
     >>> isinstance(error, ValueError)
@@ -208,10 +208,10 @@ class ResolutionError(CytoplexError, ValueError):
     Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 
     - ``CP-E201``: A feature name matches more than one feature.
-    - ``CP-E204``: A gene symbol matches more than one gene ID.
+    - ``CP-E204``: A gene symbol matches more than one feature ID.
     - ``CP-E208``: A feature name cannot name any feature.
-    - ``CP-E210``: A name does not match any column, gene, cell, embedding component or feature of the plan.
-    - ``CP-E211``: A gene or cell is read from the default layer, but the plan has none.
+    - ``CP-E210``: A name does not match any column, feature, cell, embedding component or feature of the plan.
+    - ``CP-E211``: A feature or cell is read from the default layer, but the plan has none.
     - ``CP-E214``: An argument that picks how a name is looked up is given a value it does not accept.
 
     See `CytoplexError` for the parameters and attributes.
@@ -227,17 +227,17 @@ class ResolutionError(CytoplexError, ValueError):
 
 
 class AxisError(CytoplexError, TypeError):
-    """An expression mixes the cells and genes axes (R5).
+    """An expression mixes the cells and features axes (R5).
 
     Subclasses `CytoplexError` and `TypeError`. Raised with these codes:
 
-    - ``CP-E202``: A cell expression and a gene expression are combined.
+    - ``CP-E202``: A cell expression and a feature expression are combined.
 
     See `CytoplexError` for the parameters and attributes.
 
     Examples
     --------
-    >>> error = AxisError("CP-E202", operation="&", cell_expression="cell_column('n_features') > 200", gene_expression="gene_column('highly_variable')")
+    >>> error = AxisError("CP-E202", operation="&", cell_expression="cell_column('n_features') > 200", feature_expression="feature_column('highly_variable')")
     >>> error.code
     'CP-E202'
     >>> isinstance(error, TypeError)
@@ -250,13 +250,13 @@ class RemovedFeatureError(CytoplexError, ValueError):
 
     Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 
-    - ``CP-E203``: A gene removed by a filter is read later in the plan.
+    - ``CP-E203``: A feature removed by a filter is read later in the plan.
 
     See `CytoplexError` for the parameters and attributes.
 
     Examples
     --------
-    >>> error = RemovedFeatureError("CP-E203", gene="MALAT1", removed_by="filter_genes")
+    >>> error = RemovedFeatureError("CP-E203", feature="MALAT1", removed_by="filter_features")
     >>> error.code
     'CP-E203'
     >>> isinstance(error, ValueError)
@@ -275,7 +275,7 @@ class StaleColumnError(CytoplexError, ValueError):
 
     Examples
     --------
-    >>> error = StaleColumnError("CP-E301", column="n_features", changed_by="filter_genes")
+    >>> error = StaleColumnError("CP-E301", column="n_features", changed_by="filter_features")
     >>> error.code
     'CP-E301'
     >>> isinstance(error, ValueError)
@@ -356,12 +356,12 @@ class StoreInputError(CytoplexError, ValueError):
     - ``CP-E104``: A store writer parameter (tile or chunk size, compression level) is out of range.
     - ``CP-E105``: A size is above a limit of the store format (format.md section 4.5).
     - ``CP-E106``: A sparse matrix given to a store writer is not valid CSR of the stated shape.
-    - ``CP-E111``: The ID column of a cell or gene table holds null or empty IDs.
-    - ``CP-E112``: A column of a cell or gene table breaks format.md section 5 (name, dtype or position).
-    - ``CP-E114``: A cell or gene selection given to the tile reader is out of range, unsorted or repeats a position.
+    - ``CP-E111``: The ID column of a cell or feature table holds null or empty IDs.
+    - ``CP-E112``: A column of a cell or feature table breaks format.md section 5 (name, dtype or position).
+    - ``CP-E114``: A cell or feature selection given to the tile reader is out of range, unsorted or repeats a position.
     - ``CP-E117``: A CellBlock is not valid CSR, or does not fit the store or layer it is written to (format.md sections 4.8 and 10.2).
     - ``CP-E118``: A store writer's target path already exists (format.md section 10.1).
-    - ``CP-E119``: A cell or gene table given to a store writer does not have one row per matrix row or column (format.md section 5.1).
+    - ``CP-E119``: A cell or feature table given to a store writer does not have one row per matrix row or column (format.md section 5.1).
     - ``CP-E123``: An export's target path already exists (sink_h5ad, task 2.7).
     - ``CP-E124``: A store holds a name or value the export format cannot hold (sink_h5ad, task 2.7).
     - ``CP-E125``: A remote store URL or one of its storage options cannot be used to open an object store (task 2.8).
@@ -386,7 +386,7 @@ class CorruptStoreError(CytoplexError, ValueError):
     Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 
     - ``CP-E107``: A stored layer breaks the tiled sparse format (format.md section 4).
-    - ``CP-E113``: A stored cell or gene table breaks format.md section 5.
+    - ``CP-E113``: A stored cell or feature table breaks format.md section 5.
     - ``CP-E116``: A path is not a cytoplex store: its root zarr.json is missing or has no format_version (format.md section 3).
     - ``CP-E122``: A store's schema.json is missing, is not JSON, or breaks format.md section 8.
     - ``CP-E126``: A stored embedding or graph breaks the store format (format.md sections 6 and 7), or disagrees with schema.json.
@@ -648,7 +648,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E106": _Entry(
         class_name="StoreInputError",
         message="invalid sparse matrix for layer '{layer}': {problem}",
-        hint="pass CSR with indptr of length n_cells + 1 starting at 0 and non-decreasing, and sorted, unique gene indices below n_features in each row (format.md section 4.3)",
+        hint="pass CSR with indptr of length n_cells + 1 starting at 0 and non-decreasing, and sorted, unique feature indices below n_features in each row (format.md section 4.3)",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e106",
         fields=(
             _Field("layer", "str"),
@@ -768,7 +768,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E117": _Entry(
         class_name="StoreInputError",
         message="invalid CellBlock ({context}): {problem}",
-        hint="build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique gene positions below n_features in each row; a store writer also needs one block per layer, in layer order, over all genes of the store, with the layer's dtype and the same rows in every layer",
+        hint="build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique feature positions below n_features in each row; a store writer also needs one block per layer, in layer order, over all features of the store, with the layer's dtype and the same rows in every layer",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e117",
         fields=(
             _Field("context", "str"),
@@ -939,33 +939,33 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     ),
     "CP-E202": _Entry(
         class_name="AxisError",
-        message="'{operation}' mixes a cell expression ({cell_expression}) with a gene expression ({gene_expression})",
-        hint="combine expressions of one axis only: cell_column(...) with cell_column(...), gene_column(...) with gene_column(...)",
+        message="'{operation}' mixes a cell expression ({cell_expression}) with a feature expression ({feature_expression})",
+        hint="combine expressions of one axis only: cell_column(...) with cell_column(...), feature_column(...) with feature_column(...)",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e202",
         fields=(
             _Field("operation", "str"),
             _Field("cell_expression", "str"),
-            _Field("gene_expression", "str"),
+            _Field("feature_expression", "str"),
         ),
     ),
     "CP-E203": _Entry(
         class_name="RemovedFeatureError",
-        message="gene '{gene}' was removed by '{removed_by}' earlier in the plan",
-        hint="read '{gene}' before '{removed_by}', or change the filter to keep it",
+        message="feature '{feature}' was removed by '{removed_by}' earlier in the plan",
+        hint="read '{feature}' before '{removed_by}', or change the filter to keep it",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e203",
         fields=(
-            _Field("gene", "str"),
+            _Field("feature", "str"),
             _Field("removed_by", "str"),
         ),
     ),
     "CP-E204": _Entry(
         class_name="ResolutionError",
-        message="symbol '{symbol}' matches more than one gene: {gene_ids}",
-        hint="select the gene by ID with by='id', one of {gene_ids}",
+        message="symbol '{symbol}' matches more than one feature: {feature_ids}",
+        hint="select the feature by ID with by='id', one of {feature_ids}",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e204",
         fields=(
             _Field("symbol", "str"),
-            _Field("gene_ids", "list[str]"),
+            _Field("feature_ids", "list[str]"),
         ),
     ),
     "CP-E205": _Entry(
@@ -1023,7 +1023,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E210": _Entry(
         class_name="ResolutionError",
         message="unknown {kind} '{name}' in {expression}: {problem}{suggestions}",
-        hint="names are matched exactly, case included; check '{name}' against the store's schema, and read a gene by its symbol with gene_expression(symbol, by='symbol')",
+        hint="names are matched exactly, case included; check '{name}' against the store's schema, and read a feature by its symbol with gene_expression(symbol, by='symbol')",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e210",
         fields=(
             _Field("kind", "str"),
@@ -1198,7 +1198,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E401": _Entry(
         class_name="MemoryLimitError",
         message="the plan needs at least {required_bytes} bytes but memory_limit is {limit_bytes} bytes",
-        hint="raise memory_limit to at least {required_bytes} bytes, or select fewer cells or genes before this step",
+        hint="raise memory_limit to at least {required_bytes} bytes, or select fewer cells or features before this step",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e401",
         fields=(
             _Field("required_bytes", "int"),
@@ -1208,7 +1208,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E402": _Entry(
         class_name="MemoryLimitError",
         message="'{method}' cannot allocate a dense {n_rows} x {n_columns} array of {required_bytes} bytes: {problem}",
-        hint="select fewer cells or genes first, take a sparse copy with to_scipy(), or raise max_bytes if the memory is there",
+        hint="select fewer cells or features first, take a sparse copy with to_scipy(), or raise max_bytes if the memory is there",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e402",
         fields=(
             _Field("method", "str"),

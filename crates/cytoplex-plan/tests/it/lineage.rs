@@ -1,14 +1,14 @@
-//! Task 3.8 Done when: `n_features` read after `filter_genes` raises `CP-E301`.
+//! Task 3.8 Done when: `n_features` read after `filter_features` raises `CP-E301`.
 //!
 //! A stored derived cell column (its `schema.json` entry records `lineage`) was computed
-//! over every gene; after a node that changes the gene axis it is stale. The check runs
-//! when the plan is built (R6), whichever genes the filter keeps; `.recompute()` lets the
-//! read through, and needs the lineage (`CP-E302`).
+//! over every feature; after a node that changes the feature axis it is stale. The check
+//! runs when the plan is built (R6), whichever features the filter keeps; `.recompute()`
+//! lets the read through, and needs the lineage (`CP-E302`).
 #![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
 
-use cytoplex_core::{BinaryOp, CellExpr, ExprDtype, GeneExpr, GeneIds, Literal, Source};
+use cytoplex_core::{BinaryOp, CellExpr, ExprDtype, FeatureExpr, FeatureIds, Literal, Source};
 use cytoplex_plan::Plan;
 
 fn plan() -> Arc<Plan> {
@@ -40,12 +40,12 @@ fn plan() -> Arc<Plan> {
     Plan::scan(
         "pbmc.cpx",
         schema,
-        GeneIds::new(["CD3E", "CD4", "MS4A1"].map(str::to_owned)),
+        FeatureIds::new(["CD3E", "CD4", "MS4A1"].map(str::to_owned)),
     )
 }
 
-fn highly_variable() -> GeneExpr {
-    GeneExpr::column("highly_variable")
+fn highly_variable() -> FeatureExpr {
+    FeatureExpr::column("highly_variable")
 }
 
 fn n_features() -> CellExpr {
@@ -53,7 +53,7 @@ fn n_features() -> CellExpr {
 }
 
 #[test]
-fn n_genes_read_after_filter_genes_is_ky_e301() {
+fn n_features_read_after_filter_features_is_ky_e301() {
     let scan = plan();
     // Before the filter the stored column is current.
     assert_eq!(
@@ -61,12 +61,12 @@ fn n_genes_read_after_filter_genes_is_ky_e301() {
         ExprDtype::Numeric
     );
 
-    let filtered = scan.filter_genes(&highly_variable()).unwrap();
+    let filtered = scan.filter_features(&highly_variable()).unwrap();
     let error = filtered.resolve(&n_features()).unwrap_err();
     assert_eq!(error.code(), "CP-E301");
     assert_eq!(
         error.to_string(),
-        "CP-E301: column 'n_features' was computed before 'filter_genes' changed its inputs"
+        "CP-E301: column 'n_features' was computed before 'filter_features' changed its inputs"
     );
     // Inside a larger expression, and through `feature(...)`, too.
     let larger = CellExpr::binary(n_features(), BinaryOp::Gt, Literal::Int(200)).unwrap();
@@ -87,7 +87,7 @@ fn n_genes_read_after_filter_genes_is_ky_e301() {
 
 #[test]
 fn recompute_lets_the_read_through() {
-    let filtered = plan().filter_genes(&highly_variable()).unwrap();
+    let filtered = plan().filter_features(&highly_variable()).unwrap();
     let recomputed = n_features().recompute().unwrap();
     assert_eq!(
         recomputed.to_string(),
@@ -117,16 +117,17 @@ fn recompute_lets_the_read_through() {
 
 #[test]
 fn columns_without_lineage_are_not_stale() {
-    let filtered = plan().filter_genes(&highly_variable()).unwrap();
+    let filtered = plan().filter_features(&highly_variable()).unwrap();
     assert!(filtered.resolve(&CellExpr::column("batch")).is_ok());
     assert!(filtered.resolve(&CellExpr::column("cell_id")).is_ok());
-    // Gene table columns are per gene: a gene filter does not change a kept gene's value.
-    assert!(filtered.resolve(&GeneExpr::column("n_cells")).is_ok());
-    // A second gene filter on the first one resolves its predicate normally.
-    let twice = filtered.filter_genes(&highly_variable()).unwrap();
-    // The first gene filter is the one named.
-    assert_eq!(twice.gene_axis_changed_by(), Some("filter_genes"));
-    assert_eq!(plan().gene_axis_changed_by(), None);
+    // Feature table columns are per feature: a feature filter does not change a kept
+    // feature's value.
+    assert!(filtered.resolve(&FeatureExpr::column("n_cells")).is_ok());
+    // A second feature filter on the first one resolves its predicate normally.
+    let twice = filtered.filter_features(&highly_variable()).unwrap();
+    // The first feature filter is the one named.
+    assert_eq!(twice.feature_axis_changed_by(), Some("filter_features"));
+    assert_eq!(plan().feature_axis_changed_by(), None);
 }
 
 #[test]
@@ -142,7 +143,7 @@ fn recompute_needs_lineage_and_a_plain_column() {
          but the store records no lineage for it"
     );
     let missing = scan
-        .resolve(&CellExpr::column("n_gene").recompute().unwrap())
+        .resolve(&CellExpr::column("n_feature").recompute().unwrap())
         .unwrap_err();
     assert_eq!(missing.code(), "CP-E210");
 
@@ -154,15 +155,17 @@ fn recompute_needs_lineage_and_a_plain_column() {
         "CP-E213: '.recompute()' needs a plain column read such as \
          cell_column('n_features').recompute(), got cell_column('n_features') + 1"
     );
-    let profile = GeneExpr::profile(None, "AAAC-1").recompute().unwrap_err();
+    let profile = FeatureExpr::profile(None, "AAAC-1")
+        .recompute()
+        .unwrap_err();
     assert_eq!(profile.code(), "CP-E213");
     assert!(
         profile
             .to_string()
-            .contains("gene_column('n_cells').recompute()")
+            .contains("feature_column('n_cells').recompute()")
     );
-    // A gene column with lineage can be recomputed too.
-    let n_cells = GeneExpr::column("n_cells").recompute().unwrap();
+    // A feature column with lineage can be recomputed too.
+    let n_cells = FeatureExpr::column("n_cells").recompute().unwrap();
     assert_eq!(
         scan.resolve(&n_cells).unwrap().to_string(),
         n_cells.to_string()
@@ -170,36 +173,48 @@ fn recompute_needs_lineage_and_a_plain_column() {
 }
 
 #[test]
-fn filter_genes_resolves_its_predicate_and_needs_a_boolean() {
+fn filter_features_resolves_its_predicate_and_needs_a_boolean() {
     let scan = plan();
-    let filtered = scan.filter_genes(&highly_variable()).unwrap();
+    let filtered = scan.filter_features(&highly_variable()).unwrap();
     assert_eq!(
         filtered.to_string(),
-        "FILTER_GENES gene_column('highly_variable')\nSCAN \"pbmc.cpx\" (2 cells x 3 genes)"
+        "FILTER_FEATURES feature_column('highly_variable')\nSCAN \"pbmc.cpx\" (2 cells x 3 features)"
     );
     // Same predicate, same plan; another predicate, another plan.
-    assert_eq!(*filtered, *scan.filter_genes(&highly_variable()).unwrap());
+    assert_eq!(
+        *filtered,
+        *scan.filter_features(&highly_variable()).unwrap()
+    );
     let other = scan
-        .filter_genes(
-            &GeneExpr::binary(GeneExpr::column("n_cells"), BinaryOp::Gt, Literal::Int(0)).unwrap(),
+        .filter_features(
+            &FeatureExpr::binary(
+                FeatureExpr::column("n_cells"),
+                BinaryOp::Gt,
+                Literal::Int(0),
+            )
+            .unwrap(),
         )
         .unwrap();
     assert_ne!(*filtered, *other);
-    // Members and columns are kept, the gene count becomes a bound (task 4.1); no
-    // gene is known to be removed.
-    assert_eq!(filtered.schema().genes, scan.schema().genes);
+    // Members and columns are kept, the feature count becomes a bound (task 4.1); no
+    // feature is known to be removed.
+    assert_eq!(filtered.schema().features, scan.schema().features);
     assert_eq!(filtered.schema().n_features, scan.schema().n_features);
     assert_eq!(filtered.output_schema().n_features(), None);
-    assert!(filtered.removed_genes().is_empty());
+    assert!(filtered.removed_features().is_empty());
     assert_eq!(filtered.root().source(), "pbmc.cpx");
 
-    let error = scan.filter_genes(&GeneExpr::column("n_cells")).unwrap_err();
+    let error = scan
+        .filter_features(&FeatureExpr::column("n_cells"))
+        .unwrap_err();
     assert_eq!(error.code(), "CP-E205");
     assert_eq!(
         error.to_string(),
-        "CP-E205: 'filter_genes' needs a boolean gene expression, got a numeric expression: \
-         gene_column('n_cells')"
+        "CP-E205: 'filter_features' needs a boolean feature expression, got a numeric expression: \
+         feature_column('n_cells')"
     );
-    let unknown = scan.filter_genes(&GeneExpr::column("hvg")).unwrap_err();
+    let unknown = scan
+        .filter_features(&FeatureExpr::column("hvg"))
+        .unwrap_err();
     assert_eq!(unknown.code(), "CP-E210");
 }

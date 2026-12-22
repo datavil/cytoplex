@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Duration;
 
-use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneIds, Tiling};
+use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureIds, Tiling};
 use cytoplex_exec::{ExecuteOptions, Pipeline};
 use cytoplex_plan::{OptimizeOptions, Output, PhysicalOptions, Plan, Sink, physical_plan};
 use cytoplex_store::{
@@ -38,20 +38,22 @@ use cytoplex_store::{
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 
 const N_CELLS: u64 = 3_000;
-const N_GENES: usize = 300;
+const N_FEATURES: usize = 300;
 const BLOCK_CELLS: u64 = 256;
 const GLOBAL_THREADS: usize = 2;
 /// How long one sink may take before it counts as stuck on the global pool.
 const DEADLINE: Duration = Duration::from_secs(120);
 
-/// Cells `c` hold gene `g` with value `1 + (c + g) % 7` where `(c * 3 + g) % 5 == 0`,
-/// on tiles of 1024 cells x 128 genes (several gene tiles and cell blocks).
+/// Cells `c` hold feature `g` with value `1 + (c + g) % 7` where `(c * 3 + g) % 5 == 0`,
+/// on tiles of 1024 cells x 128 features (several feature tiles and cell blocks).
 fn write_store(target: &Path) {
-    let gene_ids: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
+    let feature_ids: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect();
     let cell_ids: Vec<String> = (0..N_CELLS).map(|cell| format!("c{cell}")).collect();
-    let genes = DataFrame::new(
-        N_GENES,
-        vec![Series::new("feature_id".into(), gene_ids).into_column()],
+    let features = DataFrame::new(
+        N_FEATURES,
+        vec![Series::new("feature_id".into(), feature_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -68,19 +70,19 @@ fn write_store(target: &Path) {
         cell_block_size: 1024,
         feature_block_size: 128,
     };
-    let mut writer = StoreWriter::create(target, &genes, &specs, tiling, false).unwrap();
+    let mut writer = StoreWriter::create(target, &features, &specs, tiling, false).unwrap();
     let mut indptr = vec![0_u64];
     let (mut indices, mut data) = (Vec::new(), Vec::new());
     for cell in 0..N_CELLS {
-        for gene in 0..N_GENES as u64 {
-            if (cell * 3 + gene) % 5 == 0 {
-                indices.push(gene as u32);
-                data.push(1 + ((cell + gene) % 7) as u32);
+        for feature in 0..N_FEATURES as u64 {
+            if (cell * 3 + feature) % 5 == 0 {
+                indices.push(feature as u32);
+                data.push(1 + ((cell + feature) % 7) as u32);
             }
         }
         indptr.push(indices.len() as u64);
     }
-    let block = CellBlock::from_u32(indptr, indices, data, N_GENES as u64).unwrap();
+    let block = CellBlock::from_u32(indptr, indices, data, N_FEATURES as u64).unwrap();
     writer.push(&[block]).unwrap();
     writer.finish(&cells, None).unwrap();
 }
@@ -89,10 +91,11 @@ fn write_store(target: &Path) {
 /// its PCA (`X_pca`, 4 components).
 fn plan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    let scan = Plan::scan(store.display().to_string(), schema, gene_ids);
-    let gene = |id: &str| CellExpr::expression(Some("counts".to_owned()), id);
-    let total = Expr::binary(gene("G0"), BinaryOp::Add, gene("G5")).unwrap();
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    let scan = Plan::scan(store.display().to_string(), schema, feature_ids);
+    let feature = |id: &str| CellExpr::expression(Some("counts".to_owned()), id);
+    let total = Expr::binary(feature("G0"), BinaryOp::Add, feature("G5")).unwrap();
     scan.with_cells([("total".to_owned(), total)])
         .unwrap()
         .log1p(Some("counts"), "log1p")

@@ -22,7 +22,7 @@ pub struct PipelineBlock {
     /// Table position in the store of the cell of each row, increasing.
     pub cells: Vec<u64>,
     /// The rows in each layer, by layer name; every block has `cells.len()` rows over
-    /// the same genes.
+    /// the same features.
     pub layers: BTreeMap<String, CellBlock>,
     /// The cell columns computed by the plan's `with_cells` steps (task 5.8), one row
     /// per row of the block; no columns (and `cells.len()` rows) without such steps. A

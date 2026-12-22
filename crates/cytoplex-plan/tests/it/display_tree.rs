@@ -5,7 +5,7 @@
 
 use crate::support;
 
-use cytoplex_core::{BinaryOp, CellExpr, ColumnDtype, ColumnSchema, Expr, GeneIds, Literal};
+use cytoplex_core::{BinaryOp, CellExpr, ColumnDtype, ColumnSchema, Expr, FeatureIds, Literal};
 use cytoplex_plan::{AggregateHow, Plan};
 use support::scan;
 
@@ -76,7 +76,11 @@ fn groups_without_entries_are_left_out() {
     schema.layers.clear();
     schema.embeddings.clear();
     schema.graphs.clear();
-    let plan = Plan::scan("empty.cpx", schema, GeneIds::new(support::gene_id_list()));
+    let plan = Plan::scan(
+        "empty.cpx",
+        schema,
+        FeatureIds::new(support::feature_id_list()),
+    );
     let text = plan.display_text();
     for group in ["layers", "embeddings", "graphs"] {
         assert!(!text.contains(group), "{text}");
@@ -91,7 +95,11 @@ fn a_long_list_keeps_its_ends_and_large_sizes_are_grouped() {
         .chain((1..30).map(|n| format!("c{n}")))
         .map(|name| ColumnSchema::new(name, ColumnDtype::Int8))
         .collect();
-    let plan = Plan::scan("wide.cpx", schema, GeneIds::new(support::gene_id_list()));
+    let plan = Plan::scan(
+        "wide.cpx",
+        schema,
+        FeatureIds::new(support::feature_id_list()),
+    );
     let text = plan.display_text();
     assert!(text.starts_with("Atlas  1,234,567 cells × 6 features\n"));
     let names: Vec<&str> = text
@@ -139,7 +147,11 @@ fn names_cannot_break_the_lines_or_the_html() {
     // may have any printable name.
     let mut schema = scan().schema().clone();
     schema.layers[1].name = "log\n<script>&".to_owned();
-    let plan = Plan::scan("odd.cpx", schema, GeneIds::new(support::gene_id_list()));
+    let plan = Plan::scan(
+        "odd.cpx",
+        schema,
+        FeatureIds::new(support::feature_id_list()),
+    );
     assert!(plan.display_text().contains("log\\n<script>&"));
     let html = plan.display_html();
     assert!(html.contains("log\\n&lt;script&gt;&amp;"), "{html}");

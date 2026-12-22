@@ -1,14 +1,14 @@
 //! The operators a stream runs on every block, in plan order (tasks 5.2, 5.8).
 //!
 //! Does: dispatch one block to per-cell maps (`normalize_total`, `log1p`, fused or
-//! not), a cell step (`filter_cells`, `take_cells`, `with_cells`) or a gene selection
-//! (the remap a `filter_genes`/`select_genes` step leaves for later blocks),
+//! not), a cell step (`filter_cells`, `take_cells`, `with_cells`) or a feature selection
+//! (the remap a `filter_features`/`select_features` step leaves for later blocks),
 //! `scale`'s apply pass (task 6.4), a clustering's labels (task 6.8) or Scrublet's
 //! columns (task 6.12); say
 //! whether an operator reads layers and which a block keeps after each operator
 //! ([`kept_layers`], task 5.16); give each new stream counters of its own and
 //! check them at the stream's end.
-//! Does not: compute statistics passes or gene steps (the pipeline does, before the
+//! Does not: compute statistics passes or feature steps (the pipeline does, before the
 //! output's stream).
 
 use std::collections::BTreeSet;
@@ -19,7 +19,7 @@ use crate::cell_block_pool::CellBlockPool;
 use crate::cell_steps::CellStep;
 use crate::cluster_labels::ClusterLabels;
 use crate::elementwise::ElementwiseMaps;
-use crate::gene_steps::GeneSelection;
+use crate::feature_steps::FeatureSelection;
 use crate::pipeline_block::PipelineBlock;
 use crate::scale::ScaleMap;
 use crate::scrublet_pass::DoubletColumns;
@@ -31,8 +31,8 @@ pub(crate) enum Operator {
     Maps(ElementwiseMaps),
     /// A cell filter, `take_cells` or `with_cells`.
     Cells(CellStep),
-    /// The genes kept by a gene filter or selection.
-    Genes(GeneSelection),
+    /// The features kept by a feature filter or selection.
+    Features(FeatureSelection),
     /// `scale`'s apply pass (task 6.4).
     Scale(ScaleMap),
     /// A clustering's labels as a computed cell column (task 6.8).
@@ -47,7 +47,7 @@ impl Operator {
     ///
     /// # Errors
     /// Those of the operator ([`ElementwiseMaps::apply`], [`CellStep::apply`],
-    /// [`GeneSelection::apply`]).
+    /// [`FeatureSelection::apply`]).
     pub(crate) fn apply(
         &self,
         block: PipelineBlock,
@@ -58,30 +58,30 @@ impl Operator {
         match self {
             Self::Maps(maps) => maps.apply(block, pool, store, kept),
             Self::Cells(step) => step.apply(block, pool),
-            Self::Genes(selection) => selection.apply(block, pool),
+            Self::Features(selection) => selection.apply(block, pool),
             Self::Scale(scale) => scale.apply(block, pool, store),
             Self::Labels(labels) => labels.apply(block),
             Self::Doublets(columns) => columns.apply(block),
         }
     }
 
-    /// Whether it needs the blocks' layers (a gene selection only remaps what is there).
+    /// Whether it needs the blocks' layers (a feature selection only remaps what is there).
     pub(crate) fn reads_layers(&self) -> bool {
         match self {
             Self::Maps(_) | Self::Scale(_) => true,
             Self::Cells(step) => step.reads_layers(),
-            Self::Genes(_) | Self::Labels(_) | Self::Doublets(_) => false,
+            Self::Features(_) | Self::Labels(_) | Self::Doublets(_) => false,
         }
     }
 
-    /// The layers it reads from a block (task 5.16). A gene selection remaps whatever
+    /// The layers it reads from a block (task 5.16). A feature selection remaps whatever
     /// layers a block carries and reads none of its own.
     pub(crate) fn read_layers(&self) -> Vec<&str> {
         match self {
             Self::Maps(maps) => maps.input_layers().collect(),
             Self::Cells(step) => step.layers(),
             Self::Scale(scale) => vec![scale.input_layer()],
-            Self::Genes(_) | Self::Labels(_) | Self::Doublets(_) => Vec::new(),
+            Self::Features(_) | Self::Labels(_) | Self::Doublets(_) => Vec::new(),
         }
     }
 
@@ -106,7 +106,7 @@ impl Operator {
 /// The layers a block keeps before the first of `operators` and after each of them: those
 /// a later operator reads or the stream outputs (`output`). One set more than
 /// operators; the stream drops (to its pool) every other layer as soon as it may, so a
-/// layer no later step reads is neither carried nor copied by a gene selection (task
+/// layer no later step reads is neither carried nor copied by a feature selection (task
 /// 5.16). The last set is `output`.
 pub(crate) fn kept_layers(
     operators: &[Operator],
@@ -122,32 +122,33 @@ pub(crate) fn kept_layers(
     kept
 }
 
-/// The genes (store positions) whose stored values a stream over `operators` giving the
-/// layers `output` can use, so the other gene blocks need no read (issue 35). `None` for
-/// every gene: an output layer no gene selection narrows, a map or `scale` (their checks
-/// and cell totals cover every gene), or a cell step over whole rows (a QC metric).
-pub(crate) fn read_genes(
+/// The features (store positions) whose stored values a stream over `operators` giving the
+/// layers `output` can use, so the other feature blocks need no read (issue 35). `None` for
+/// every feature: an output layer no feature selection narrows, a map or `scale` (their
+/// checks and cell totals cover every feature), or a cell step over whole rows (a QC
+/// metric).
+pub(crate) fn read_features(
     operators: &[Operator],
     output: &BTreeSet<String>,
 ) -> Option<BTreeSet<u32>> {
-    let mut genes = BTreeSet::new();
+    let mut features = BTreeSet::new();
     for operator in operators {
         match operator {
             Operator::Maps(_) | Operator::Scale(_) => return None,
             Operator::Cells(step) => {
-                if !step.add_genes(&mut genes) {
+                if !step.add_features(&mut features) {
                     return None;
                 }
             }
-            // Later steps and the output see the selected genes only.
-            Operator::Genes(selection) => {
-                genes.extend(selection.old_genes());
-                return Some(genes);
+            // Later steps and the output see the selected features only.
+            Operator::Features(selection) => {
+                features.extend(selection.old_features());
+                return Some(features);
             }
             Operator::Labels(_) | Operator::Doublets(_) => {}
         }
     }
-    output.is_empty().then_some(genes)
+    output.is_empty().then_some(features)
 }
 
 #[cfg(test)]

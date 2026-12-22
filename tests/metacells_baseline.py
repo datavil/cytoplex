@@ -18,7 +18,7 @@ digits of the PCA and the graphs' values, and so the UMAP layout; the neighbours
 Leiden labels did not change) and by issue #68 (arrays list their empty chunks: only the
 ``zarr.json`` of embeddings, graphs and the layers' ``indices`` and ``tile_offsets``) and
 by issue #16 (format 0.3: only the root ``zarr.json``, its version, and ``schema.json``,
-``from_cells`` on the gene columns of ``highly_variable_genes``) and by issue #74 (the
+``from_cells`` on the feature columns of ``highly_variable_genes``) and by issue #74 (the
 second axis is named ``features``: ``genes.parquet`` became ``features.parquet`` and the
 key names changed in ``schema.json``, ``provenance.json`` and the ``zarr.json`` of the
 loadings and the layers' ``indptr``);
@@ -73,7 +73,7 @@ def pipeline(store: Path) -> _cytoplex.Atlas:
         .normalize_total(1e4, into="normalized")
         .log1p(layer="normalized", into="log1p")
         .highly_variable_genes(layer="log1p", n_top_genes=1000)
-        .filter(cytoplex.gene_column("highly_variable"))
+        .filter(cytoplex.feature_column("highly_variable"))
         .pca(layer="log1p", into="X_pca", n_components=30, seed=0)
         .neighbors("X_pca", n_neighbors=15, seed=1)
         .leiden(into="leiden", seed=2)

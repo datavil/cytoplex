@@ -3,11 +3,11 @@
 //! Done when: explained variance matches scanpy to 1e-3 and subspace angles are small
 //! on fixtures. The synthetic and pbmc3k fixtures (written as `.h5ad` by
 //! `tests/fixtures`, converted here; skipped without anndata, exit code 77) run the
-//! stored scanpy reference `pca` (`tests/fixtures/make_reference.py`: genes seen in at
+//! stored scanpy reference `pca` (`tests/fixtures/make_reference.py`: features seen in at
 //! least `min_cells_per_gene` cells, `normalize_total(1e4) -> log1p`, the `seurat`
 //! HVGs, `pp.pca(n_comps, zero_center=True, svd_solver="arpack", random_state=0)` on
-//! the sparse matrix, implicitly centred). cytoplex runs the same steps (`select_genes`
-//! with the reference's genes) and `pca(n_components, seed=0)`.
+//! the sparse matrix, implicitly centred). cytoplex runs the same steps (`select_features`
+//! with the reference's features) and `pca(n_components, seed=0)`.
 //!
 //! scanpy's own PCA moves by up to 1e-3 between platforms (arpack in `float32` on a
 //! nearly flat spectrum, memory/fixture_references.md), so components are compared as
@@ -15,7 +15,7 @@
 //! the leading components by their largest principal angle, and each leading
 //! component (loadings and embedding column, signs included: both follow
 //! scikit-learn's `svd_flip` on the loadings) one by one.
-//! Measured: synthetic (100 genes, the basis spans them all) variances to 1.5e-6
+//! Measured: synthetic (100 features, the basis spans them all) variances to 1.5e-6
 //! relative, angles 4.3e-6 rad; pbmc3k variances and ratios to 1.3e-6 (the `float32`
 //! reference's own precision), the first 10 components' span within 9.4e-6 rad and each
 //! within 2.2e-5 of its column, all 50 within 1.7e-4 rad.
@@ -31,7 +31,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
-use cytoplex_core::{GeneIds, Tiling};
+use cytoplex_core::{FeatureIds, Tiling};
 use cytoplex_exec::{ExecuteOptions, NodeStatistics, PcaStatistics, Pipeline};
 use cytoplex_plan::{Member, OptimizeOptions, Output, PhysicalOptions, Plan, physical_plan};
 use cytoplex_store::{ConvertOptions, TableAxis, convert, open_atlas_schema, read_ids};
@@ -39,9 +39,9 @@ use faer::Mat;
 
 use crate::tolerances::tolerance;
 
-/// Writes `load_fixture(name)` as `.h5ad`; the filtered gene IDs, the HVG gene IDs and
-/// the reference's arrays as `<f8` (`variance`, `variance_ratio`, `components` genes x
-/// k and `embedding` cells x k, row-major); prints `min_cells_per_gene target_sum
+/// Writes `load_fixture(name)` as `.h5ad`; the filtered feature IDs, the HVG feature IDs
+/// and the reference's arrays as `<f8` (`variance`, `variance_ratio`, `components` features
+/// x k and `embedding` cells x k, row-major); prints `min_cells_per_gene target_sum
 /// n_comps`. Exits 77 without anndata.
 const WRITE_FIXTURE: &str = "\
 import sys
@@ -114,8 +114,9 @@ pub(crate) fn read_lines(path: &Path) -> Vec<String> {
 
 pub(crate) fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
 /// The PCA's statistics, and the cells the output stream gave; its input held in
@@ -230,7 +231,7 @@ fn pca_matches_scanpy_on_fixtures() {
         let mut base = scan(&store);
         if min_cells > 0 {
             base = base
-                .select_genes(read_lines(&reference.join("filtered")))
+                .select_features(read_lines(&reference.join("filtered")))
                 .unwrap();
         }
         let log1p = base
@@ -238,7 +239,7 @@ fn pca_matches_scanpy_on_fixtures() {
             .unwrap()
             .log1p(Some("normalized"), "log1p")
             .unwrap()
-            .select_genes(read_lines(&reference.join("hvg")))
+            .select_features(read_lines(&reference.join("hvg")))
             .unwrap();
         let plan = log1p.pca(Some("log1p"), "X_pca", n_comps, 0, None).unwrap();
         let (pca, streamed) = run(&plan, 1, None);
@@ -326,7 +327,7 @@ fn pca_matches_scanpy_on_fixtures() {
             1,
             None,
         );
-        // synthetic's 100 genes: the basis spans them all, so the result is exact and
+        // synthetic's 100 features: the basis spans them all, so the result is exact and
         // the seed changes nothing; pbmc3k's 2,000 are sketched.
         if name == "pbmc3k" {
             assert_ne!(

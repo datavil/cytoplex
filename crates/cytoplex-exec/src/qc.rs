@@ -1,33 +1,33 @@
 //! Per-cell QC metrics (task 6.1): computes a resolved [`QcMetric`] leaf on each
-//! streamed block, so the values always follow the rows and genes being read.
+//! streamed block, so the values always follow the rows and features being read.
 //!
-//! Does: turn a gene-set predicate into a mask over the store's genes
-//! ([`GeneSet::read`], a metadata read of `features.parquet`), and compute each cell's
-//! `total_counts`, `genes_detected`, `total_counts_in`, `percent_counts_in` or
-//! `percent_counts_in_top_genes` (task 6.22) from one layer's [`CellBlock`]
+//! Does: turn a feature-set predicate into a mask over the store's features
+//! ([`FeatureSet::read`], a metadata read of `features.parquet`), and compute each cell's
+//! `total_counts`, `features_detected`, `total_counts_in`, `percent_counts_in` or
+//! `percent_counts_in_top_features` (task 6.22) from one layer's [`CellBlock`]
 //! ([`CellQc::evaluate`]), as `scanpy.pp.calculate_qc_metrics` defines them per cell.
 //! A top-n share sums the row's n highest values in `f64`, highest first (so the bits
 //! depend only on the row's values), over the row's total; with n or fewer values,
 //! every value. Sums are `f64` through the 5.3 row-sum kernel (same bits on
-//! every ISA, R11); a gene-set sum is the same kernel over the row with the other genes'
-//! values set to zero, so a gene set of every gene gives the total's exact bits.
-//! On a GPU (task 9.10, [`CellQc::on_gpu`]) the row sums and nnz run through 9.2's
+//! every ISA, R11); a feature-set sum is the same kernel over the row with the other
+//! features' values set to zero, so a feature set of every feature gives the total's exact
+//! bits. On a GPU (task 9.10, [`CellQc::on_gpu`]) the row sums and nnz run through 9.2's
 //! kernels ([`DeviceKernels`]): counts give the CPU's bits (integer sums), `float32`
 //! sums are within about 1e-11 relative (a compensated `float32` pair); a row whose
 //! GPU sum is not finite (NaN, an infinity, or a pair that overflows `float32`), or is
 //! 0 while the row holds a nonzero value (subnormals a GPU flushed to zero, bug-hunter
-//! 9.10), is summed again on the CPU, so such rows keep the CPU's value. The gene-set mask, the
-//! percentage and everything after stay on the host.
+//! 9.10), is summed again on the CPU, so such rows keep the CPU's value. The feature-set
+//! mask, the percentage and everything after stay on the host.
 //! Lives in cytoplex-exec since task 5.8, which computes the metric inside the stream
-//! (`with_cells`, `filter_cells`) with the gene set taken over the genes present at that
-//! step; cytoplex-algo re-exports it.
+//! (`with_cells`, `filter_cells`) with the feature set taken over the features present at
+//! that step; cytoplex-algo re-exports it.
 //! Does not: pick the layer or check the predicate (the resolver does, at plan build),
-//! or compute scanpy's per-gene metrics or `log1p_` variants (deviations.md). The
+//! or compute scanpy's per-feature metrics or `log1p_` variants (deviations.md). The
 //! top-n selection runs on the host, also when the totals run on a GPU.
 
 use std::path::Path;
 
-use cytoplex_core::{GeneAxis, GeneExpr, QcMetric};
+use cytoplex_core::{FeatureAxis, FeatureExpr, QcMetric};
 use cytoplex_error::CytoplexError;
 use cytoplex_gpu::{DeviceKernels, RowValues};
 use cytoplex_store::{CellBlock, CellValues, TableAxis, read_table};
@@ -36,66 +36,72 @@ use polars::prelude::{ChunkExpandAtIndex, DataFrame, IntoLazy};
 use crate::compare_categories::compare_categories;
 use crate::kernels::{KernelValue, Kernels};
 
-/// The genes of a gene set: one flag per gene of the store, in table order.
+/// The features of a feature set: one flag per feature of the store, in table order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GeneSet {
+pub struct FeatureSet {
     mask: Vec<bool>,
 }
 
-impl GeneSet {
-    /// The genes whose flag in `mask` is set (one per gene, in table order).
+impl FeatureSet {
+    /// The features whose flag in `mask` is set (one per feature, in table order).
     pub fn from_mask(mask: Vec<bool>) -> Self {
         Self { mask }
     }
 
-    /// The genes of the store at `store` where the resolved metadata predicate
-    /// `genes` is true (null counts as false, as a filter keeps only true rows, R9).
+    /// The features of the store at `store` where the resolved metadata predicate
+    /// `features` is true (null counts as false, as a filter keeps only true rows, R9).
     /// Reads `features.parquet` only (R1).
     ///
     /// # Errors
-    /// - `CP-E110` or `CP-E113` if the gene table cannot be read
+    /// - `CP-E110` or `CP-E113` if the feature table cannot be read
     ///   ([`cytoplex_store::read_table`]).
-    /// - `CP-E113` if the predicate does not evaluate to one boolean per gene (an
+    /// - `CP-E113` if the predicate does not evaluate to one boolean per feature (an
     ///   unresolved predicate, or a table that changed since the plan was built).
-    pub fn read(store: &Path, genes: &GeneExpr) -> Result<Self, CytoplexError> {
-        let table = read_table(store, TableAxis::Genes)?;
+    pub fn read(store: &Path, features: &FeatureExpr) -> Result<Self, CytoplexError> {
+        let table = read_table(store, TableAxis::Features)?;
         let path = store.join("features.parquet").display().to_string();
-        Self::evaluate(&table, genes, &path)
+        Self::evaluate(&table, features, &path)
     }
 
-    /// The genes of the gene table `table` where `genes` is true; `path` names the
+    /// The features of the feature table `table` where `features` is true; `path` names the
     /// table in errors.
     ///
     /// # Errors
-    /// `CP-E205` if `genes` orders a categorical column against a label it does not have;
-    /// `CP-E113` if `genes` does not lower to Polars or does not give one boolean per
+    /// `CP-E205` if `features` orders a categorical column against a label it does not
+    /// have;
+    /// `CP-E113` if `features` does not lower to Polars or does not give one boolean per
     /// row of `table`.
     pub fn evaluate(
         table: &DataFrame,
-        genes: &GeneExpr,
+        features: &FeatureExpr,
         path: &str,
     ) -> Result<Self, CytoplexError> {
         let corrupt = |problem: String| CytoplexError::CorruptTable {
             path: path.to_owned(),
             problem,
         };
-        let predicate = genes.to_polars().ok_or_else(|| {
+        let predicate = features.to_polars().ok_or_else(|| {
             corrupt(format!(
-                "the gene set {genes} reads more than gene-table columns"
+                "the feature set {features} reads more than feature-table columns"
             ))
         })?;
-        let predicate = compare_categories::<GeneAxis>(genes.node(), predicate, table)?;
+        let predicate = compare_categories::<FeatureAxis>(features.node(), predicate, table)?;
         let frame = table
             .clone()
             .lazy()
-            .select([predicate.alias("genes")])
+            .select([predicate.alias("features")])
             .collect()
-            .map_err(|error| corrupt(format!("the gene set {genes} fails: {error}")))?;
+            .map_err(|error| corrupt(format!("the feature set {features} fails: {error}")))?;
         let flags = frame
-            .column("genes")
+            .column("features")
             .and_then(|column| column.bool())
-            .map_err(|error| corrupt(format!("the gene set {genes} is not boolean: {error}")))?;
-        // A gene set without a column (a literal) gives one value: it holds for every gene.
+            .map_err(|error| {
+                corrupt(format!(
+                    "the feature set {features} is not boolean: {error}"
+                ))
+            })?;
+        // A feature set without a column (a literal) gives one value: it holds for every
+        // feature.
         let flags = if flags.len() == 1 && table.height() != 1 {
             flags.new_from_index(0, table.height())
         } else {
@@ -103,7 +109,7 @@ impl GeneSet {
         };
         if flags.len() != table.height() {
             return Err(corrupt(format!(
-                "the gene set {genes} gives {} values for {} genes",
+                "the feature set {features} gives {} values for {} features",
                 flags.len(),
                 table.height()
             )));
@@ -113,17 +119,17 @@ impl GeneSet {
         ))
     }
 
-    /// One flag per gene of the store, in table order.
+    /// One flag per feature of the store, in table order.
     pub fn mask(&self) -> &[bool] {
         &self.mask
     }
 
-    /// The number of genes in the set.
+    /// The number of features in the set.
     pub fn len(&self) -> usize {
         self.mask.iter().filter(|&&flag| flag).count()
     }
 
-    /// Whether the set holds no gene.
+    /// Whether the set holds no feature.
     pub fn is_empty(&self) -> bool {
         !self.mask.contains(&true)
     }
@@ -134,18 +140,18 @@ impl GeneSet {
 pub enum QcValues {
     /// Sums and percentages (`total_counts`, `total_counts_in`, `percent_counts_in`).
     Float64(Vec<f64>),
-    /// Counts of genes (`genes_detected`).
+    /// Counts of features (`features_detected`).
     UInt32(Vec<u32>),
 }
 
-/// What [`CellQc::evaluate`] computes, with its gene set read.
+/// What [`CellQc::evaluate`] computes, with its feature set read.
 #[derive(Debug, Clone, PartialEq)]
 enum Computation {
     TotalCounts,
-    GenesDetected,
-    TotalCountsIn(GeneSet),
-    PercentCountsIn(GeneSet),
-    PercentCountsInTopGenes(usize),
+    FeaturesDetected,
+    TotalCountsIn(FeatureSet),
+    PercentCountsIn(FeatureSet),
+    PercentCountsInTopFeatures(usize),
 }
 
 /// A per-cell QC metric ready to compute on blocks of one layer.
@@ -160,34 +166,34 @@ pub struct CellQc {
 }
 
 impl CellQc {
-    /// `metric` (resolved), with the gene set of a gene-set metric read from the store
-    /// at `store` ([`GeneSet::read`]).
+    /// `metric` (resolved), with the feature set of a feature-set metric read from the
+    /// store at `store` ([`FeatureSet::read`]).
     ///
     /// # Errors
-    /// Those of [`GeneSet::read`].
+    /// Those of [`FeatureSet::read`].
     pub fn read(store: &Path, metric: &QcMetric) -> Result<Self, CytoplexError> {
-        let gene_set = metric
-            .genes()
-            .map(|genes| GeneSet::read(store, genes))
+        let feature_set = metric
+            .features()
+            .map(|features| FeatureSet::read(store, features))
             .transpose()?;
-        Ok(Self::new(metric, gene_set))
+        Ok(Self::new(metric, feature_set))
     }
 
-    /// `metric` with the gene set `gene_set` (used by the gene-set metrics, ignored by
-    /// the others; a gene-set metric without one has an empty set).
-    pub fn new(metric: &QcMetric, gene_set: Option<GeneSet>) -> Self {
-        let gene_set = || {
-            gene_set
+    /// `metric` with the feature set `feature_set` (used by the feature-set metrics,
+    /// ignored by the others; a feature-set metric without one has an empty set).
+    pub fn new(metric: &QcMetric, feature_set: Option<FeatureSet>) -> Self {
+        let feature_set = || {
+            feature_set
                 .clone()
-                .unwrap_or_else(|| GeneSet::from_mask(Vec::new()))
+                .unwrap_or_else(|| FeatureSet::from_mask(Vec::new()))
         };
         let computation = match metric {
             QcMetric::TotalCounts => Computation::TotalCounts,
-            QcMetric::GenesDetected => Computation::GenesDetected,
-            QcMetric::TotalCountsIn { .. } => Computation::TotalCountsIn(gene_set()),
-            QcMetric::PercentCountsIn { .. } => Computation::PercentCountsIn(gene_set()),
-            QcMetric::PercentCountsInTopGenes { n } => {
-                Computation::PercentCountsInTopGenes(usize::try_from(*n).unwrap_or(usize::MAX))
+            QcMetric::FeaturesDetected => Computation::FeaturesDetected,
+            QcMetric::TotalCountsIn { .. } => Computation::TotalCountsIn(feature_set()),
+            QcMetric::PercentCountsIn { .. } => Computation::PercentCountsIn(feature_set()),
+            QcMetric::PercentCountsInTopFeatures { n } => {
+                Computation::PercentCountsInTopFeatures(usize::try_from(*n).unwrap_or(usize::MAX))
             }
         };
         Self {
@@ -212,18 +218,18 @@ impl CellQc {
         Self { kernels, ..self }
     }
 
-    /// The metric of each row of `block`, in row order. The block's gene positions
-    /// index the gene set.
+    /// The metric of each row of `block`, in row order. The block's feature positions
+    /// index the feature set.
     ///
     /// # Errors
-    /// - `CP-E117` if a gene-set metric's set does not have one flag per gene of the
+    /// - `CP-E117` if a feature-set metric's set does not have one flag per feature of the
     ///   block.
     /// - `CP-E505` if a GPU kernel or copy fails (on a GPU).
     pub fn evaluate(&self, block: &CellBlock) -> Result<QcValues, CytoplexError> {
         let indptr = block.indptr();
         match &self.computation {
             Computation::TotalCounts => Ok(QcValues::Float64(self.sums(block, None)?)),
-            Computation::GenesDetected => {
+            Computation::FeaturesDetected => {
                 let mut counts = Vec::new();
                 match (block.data(), &self.gpu) {
                     (CellValues::F32(values), None) => {
@@ -247,12 +253,12 @@ impl CellQc {
                         .collect(),
                 ))
             }
-            Computation::TotalCountsIn(gene_set) => {
-                Ok(QcValues::Float64(self.sums(block, Some(gene_set))?))
+            Computation::TotalCountsIn(feature_set) => {
+                Ok(QcValues::Float64(self.sums(block, Some(feature_set))?))
             }
-            Computation::PercentCountsIn(gene_set) => {
+            Computation::PercentCountsIn(feature_set) => {
                 let totals = self.sums(block, None)?;
-                let in_set = self.sums(block, Some(gene_set))?;
+                let in_set = self.sums(block, Some(feature_set))?;
                 // scanpy: total_counts_<set> / total_counts * 100 (0 / 0 is NaN).
                 Ok(QcValues::Float64(
                     in_set
@@ -262,7 +268,7 @@ impl CellQc {
                         .collect(),
                 ))
             }
-            Computation::PercentCountsInTopGenes(n) => {
+            Computation::PercentCountsInTopFeatures(n) => {
                 let totals = self.sums(block, None)?;
                 let mut row = Vec::new();
                 let top = indptr.windows(2).map(|range| {
@@ -289,14 +295,14 @@ impl CellQc {
         }
     }
 
-    /// Each row's sum over every gene, or over the genes of `gene_set`.
+    /// Each row's sum over every feature, or over the features of `feature_set`.
     fn sums(
         &self,
         block: &CellBlock,
-        gene_set: Option<&GeneSet>,
+        feature_set: Option<&FeatureSet>,
     ) -> Result<Vec<f64>, CytoplexError> {
         let indptr = block.indptr();
-        match (block.data(), gene_set) {
+        match (block.data(), feature_set) {
             (CellValues::F32(values), None) => {
                 self.row_sums(indptr, values, RowValues::F32(values))
             }
@@ -361,32 +367,35 @@ fn top_sum(row: &mut [f64], n: usize) -> f64 {
     top.iter().sum()
 }
 
-/// `values` with every value of a gene outside `set` replaced by `zero`, so the row-sum
+/// `values` with every value of a feature outside `set` replaced by `zero`, so the row-sum
 /// kernel keeps each value's lane.
 fn masked<T: KernelValue>(
     block: &CellBlock,
     values: &[T],
-    set: &GeneSet,
+    set: &FeatureSet,
     zero: T,
 ) -> Result<Vec<T>, CytoplexError> {
     let n_features = block.n_features();
     if u64::try_from(set.mask.len()).ok() != Some(n_features) {
         return Err(CytoplexError::InvalidCellBlock {
-            context: "QC gene set".to_owned(),
+            context: "QC feature set".to_owned(),
             problem: format!(
-                "the block has {n_features} genes but the gene set has {} flags",
+                "the block has {n_features} features but the feature set has {} flags",
                 set.mask.len()
             ),
         });
     }
-    // Gene positions are below n_features (a checked CellBlock), so indexing is in range.
+    // Feature positions are below n_features (a checked CellBlock), so indexing is in
+    // range.
     Ok(values
         .iter()
         .zip(block.indices())
-        .map(
-            |(&value, &gene)| {
-                if set.mask[gene as usize] { value } else { zero }
-            },
-        )
+        .map(|(&value, &feature)| {
+            if set.mask[feature as usize] {
+                value
+            } else {
+                zero
+            }
+        })
         .collect())
 }

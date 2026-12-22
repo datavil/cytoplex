@@ -1,14 +1,14 @@
 logical plan
   node 5 PCA "scaled" -> "X_new" n_components=2 seed=0 <- node 4
-  node 4 SCALE "logn" -> "scaled" zero_center=true max_value=10 <- node 3 [densifies: zero_center=true stores every gene of every cell in "scaled" (see estimate()); for PCA, give pca the unscaled layer, which it centres implicitly]
+  node 4 SCALE "logn" -> "scaled" zero_center=true max_value=10 <- node 3 [densifies: zero_center=true stores every feature of every cell in "scaled" (see estimate()); for PCA, give pca the unscaled layer, which it centres implicitly]
   node 3 HIGHLY_VARIABLE_GENES "counts" flavor=seurat_v3 n_top_genes=3 batch_key="batch" <- node 2
   node 2 LOG1P "norm" -> "logn" <- node 1
   node 1 NORMALIZE_TOTAL "counts" -> "norm" target_sum=10000 <- node 0
-  node 0 SCAN "synthetic.cpx" (24 cells x 6 genes)
+  node 0 SCAN "synthetic.cpx" (24 cells x 6 features)
 optimized plan
-  output #4 reads [layer:counts, layer:log1p, layer:logn, layer:norm, layer:scaled, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:highly_variable_nbatches, genes:highly_variable_rank, genes:mean, genes:means, genes:symbol, genes:variances, genes:variances_norm, embedding:PCs, embedding:X_new, embedding:X_new_loadings, embedding:X_pca, graph:connectivities]
+  output #4 reads [layer:counts, layer:log1p, layer:logn, layer:norm, layer:scaled, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:highly_variable_nbatches, features:highly_variable_rank, features:mean, features:means, features:symbol, features:variances, features:variances_norm, embedding:PCs, embedding:X_new, embedding:X_new_loadings, embedding:X_pca, graph:connectivities]
   #4 PCA "scaled" -> "X_new" n_components=2 seed=0 <- #3 (node 5) [device=cpu passes<=32 (statistics<=32 apply=0) blocks=4096 cells input held]
   #3 SCALE "logn" -> "scaled" zero_center=true max_value=10 <- #2 (node 4) [device=cpu passes=2 (statistics=1 apply=1) blocks=4096 cells]
   #2 HIGHLY_VARIABLE_GENES "counts" flavor=seurat_v3 n_top_genes=3 batch_key="batch" <- #1 (node 3) [device=cpu passes=2 (statistics=2 apply=0) blocks=4096 cells input held]
   #1 FUSED_ELEMENTWISE [NORMALIZE_TOTAL "counts" -> "norm" target_sum=10000; LOG1P "norm" -> "logn"] keeps ["logn", "norm"] <- #0 (node 1, 2) [device=cpu passes=1 blocks=4096 cells]
-  #0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities] (node 0) [device=cpu passes=1 blocks=4096 cells input held]
+  #0 SCAN "synthetic.cpx" (24 cells x 6 features) reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities] (node 0) [device=cpu passes=1 blocks=4096 cells input held]

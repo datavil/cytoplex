@@ -14,8 +14,8 @@
 //! target = median of the positive totals as `np.median(counts[counts > 0])` on
 //! `float32` (NaN when there is none, as numpy). HVG: see `hvg_pass.rs` (what its
 //! passes sum: `seurat` and `cell_ranger` one pass, `seurat_v3` two) and `hvg.rs`
-//! (the gene columns, computed by the pipeline once the passes ended).
-//! `scale` (task 6.4): one pass of per-gene moments, then its apply pass (see
+//! (the feature columns, computed by the pipeline once the passes ended).
+//! `scale` (task 6.4): one pass of per-feature moments, then its apply pass (see
 //! `scale.rs`).
 //! `pca` (task 6.5): a sketch pass, the Krylov product passes and a projection pass
 //! (see `pca.rs`); a product pass after its basis stopped growing is skipped.
@@ -26,7 +26,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use cytoplex_core::GeneExpr;
+use cytoplex_core::FeatureExpr;
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{ElementwiseOp, HvgFlavor, MapElementwise, Scrublet};
 use cytoplex_store::{CellBlock, CellValues};
@@ -40,7 +40,7 @@ use crate::pca::{Baseline, PCA_PASSES, PcaAccumulator, PcaPartial};
 use crate::pipeline_block::PipelineBlock;
 use crate::scale::{ScaleMap, ScaleStatistics, fold_moments};
 use crate::scrublet_pass::{GatheredRows, ScrubletAccumulator};
-use crate::statistics::{GeneMoments, NodeStatistics};
+use crate::statistics::{FeatureMoments, NodeStatistics};
 
 /// A cross-cell node of the stream, with the statistics passes the physical plan
 /// gives it.
@@ -84,8 +84,8 @@ pub(crate) enum CrossCellKind {
         layer: String,
         n_components: Option<u64>,
         seed: u64,
-        /// The genes the components are computed over (task 6.14), if not all.
-        genes: Option<GeneExpr>,
+        /// The features the components are computed over (task 6.14), if not all.
+        features: Option<FeatureExpr>,
         /// The GPU its products run on (task 9.8), `None` on the CPU.
         gpu: Option<cytoplex_gpu::DeviceKernels>,
     },
@@ -141,28 +141,28 @@ impl CrossCellStage {
         }
     }
 
-    /// The gene set of a `pca` over some of the genes (task 6.14).
-    pub(crate) fn gene_set(&self) -> Option<&GeneExpr> {
+    /// The feature set of a `pca` over some of the features (task 6.14).
+    pub(crate) fn feature_set(&self) -> Option<&FeatureExpr> {
         match &self.kind {
-            CrossCellKind::Pca { genes, .. } => genes.as_ref(),
+            CrossCellKind::Pca { features, .. } => features.as_ref(),
             _ => None,
         }
     }
 
-    /// An empty accumulator for a stream of `n_features` genes; `cells` is the store's
-    /// cell table (`store` its path), which a `batch_key` is read from; `gene_set`
-    /// flags the genes of [`CrossCellStage::gene_set`] among the stream's.
+    /// An empty accumulator for a stream of `n_features` features; `cells` is the store's
+    /// cell table (`store` its path), which a `batch_key` is read from; `feature_set`
+    /// flags the features of [`CrossCellStage::feature_set`] among the stream's.
     pub(crate) fn accumulator(
         &self,
         n_features: usize,
         cells: Option<Arc<DataFrame>>,
         store: &str,
-        gene_set: Option<&[bool]>,
+        feature_set: Option<&[bool]>,
     ) -> Accumulator {
         match &self.kind {
             CrossCellKind::MedianNormalize { .. } => Accumulator::Totals(Vec::new()),
             CrossCellKind::Scale { .. } => {
-                Accumulator::Moments(Box::new(GeneMoments::new(n_features, false)))
+                Accumulator::Moments(Box::new(FeatureMoments::new(n_features, false)))
             }
             CrossCellKind::Pca {
                 layer,
@@ -175,7 +175,7 @@ impl CrossCellStage {
                 *n_components,
                 *seed,
                 n_features,
-                gene_set,
+                feature_set,
                 gpu.clone(),
             ))),
             CrossCellKind::HighlyVariableGenes {
@@ -192,7 +192,7 @@ impl CrossCellStage {
                         table,
                         store: store.to_owned(),
                     });
-                Accumulator::Genes(Box::new(HvgAccumulator::new(
+                Accumulator::Features(Box::new(HvgAccumulator::new(
                     layer, *flavor, n_features, batch,
                 )))
             }
@@ -213,7 +213,7 @@ impl CrossCellStage {
         }
     }
 
-    /// The node's statistics (for HVG without its gene columns, which need the gene
+    /// The node's statistics (for HVG without its feature columns, which need the feature
     /// table: see `hvg::columns`), and the operator of its apply pass if it has one.
     pub(crate) fn finish(&self, accumulator: Accumulator) -> (NodeStatistics, Option<Operator>) {
         match (accumulator, &self.kind) {
@@ -230,8 +230,8 @@ impl CrossCellStage {
                     Some(Operator::Maps(apply)),
                 )
             }
-            (Accumulator::Genes(genes), _) => (
-                NodeStatistics::HighlyVariableGenes(Box::new(genes.finish())),
+            (Accumulator::Features(features), _) => (
+                NodeStatistics::HighlyVariableGenes(Box::new(features.finish())),
                 None,
             ),
             (
@@ -273,9 +273,9 @@ pub(crate) enum Accumulator {
     /// The positive cell totals, in cell order.
     Totals(Vec<f64>),
     /// `highly_variable_genes`' moments and fits.
-    Genes(Box<HvgAccumulator>),
-    /// `scale`'s per-gene moments.
-    Moments(Box<GeneMoments>),
+    Features(Box<HvgAccumulator>),
+    /// `scale`'s per-feature moments.
+    Moments(Box<FeatureMoments>),
     /// `pca`'s sketch, basis and rows.
     Pca(Box<PcaAccumulator>),
     /// `scrublet`'s gathered rows.
@@ -288,10 +288,10 @@ pub(crate) enum Accumulator {
 pub(crate) enum Partial {
     /// The positive cell totals, in cell order.
     Totals(Vec<f64>),
-    /// Per-gene moments per group of cells.
+    /// Per-feature moments per group of cells.
     Groups(GroupPartial),
-    /// Per-gene moments of every cell (`scale`).
-    Moments(Box<GeneMoments>),
+    /// Per-feature moments of every cell (`scale`).
+    Moments(Box<FeatureMoments>),
     /// A leaf of a `pca` pass.
     Pca(Box<PcaPartial>),
     /// Gathered rows (`scrublet`).
@@ -300,7 +300,7 @@ pub(crate) enum Partial {
 
 impl Partial {
     /// `self` (the cells before) and `right` (the cells after) as one partial: totals
-    /// one after the other, moments added gene by gene.
+    /// one after the other, moments added feature by feature.
     pub(crate) fn combine(self, right: Self) -> Self {
         match (self, right) {
             (Self::Totals(mut left), Self::Totals(right)) => {
@@ -324,9 +324,9 @@ impl Accumulator {
     pub(crate) fn leaf(&self, pass: u32) -> Partial {
         match self {
             Self::Totals(_) => Partial::Totals(Vec::new()),
-            Self::Genes(genes) => Partial::Groups(genes.leaf()),
+            Self::Features(features) => Partial::Groups(features.leaf()),
             Self::Moments(moments) => {
-                Partial::Moments(Box::new(GeneMoments::new(moments.sums.len(), false)))
+                Partial::Moments(Box::new(FeatureMoments::new(moments.sums.len(), false)))
             }
             Self::Pca(pca) => Partial::Pca(Box::new(pca.leaf(pass))),
             Self::Rows(rows) => Partial::Rows(Box::new(rows.leaf())),
@@ -338,7 +338,7 @@ impl Accumulator {
     pub(crate) fn sequential(&self, pass: u32) -> bool {
         match self {
             Self::Totals(_) | Self::Moments(_) | Self::Pca(_) | Self::Rows(_) => false,
-            Self::Genes(genes) => genes.sequential(pass),
+            Self::Features(features) => features.sequential(pass),
         }
     }
 
@@ -347,7 +347,7 @@ impl Accumulator {
     pub(crate) fn skips(&self, pass: u32) -> bool {
         match self {
             Self::Pca(pca) => pca.skips(pass),
-            Self::Totals(_) | Self::Moments(_) | Self::Genes(_) | Self::Rows(_) => false,
+            Self::Totals(_) | Self::Moments(_) | Self::Features(_) | Self::Rows(_) => false,
         }
     }
 
@@ -355,7 +355,7 @@ impl Accumulator {
     /// `leaf`, a leaf of pass `pass` (0-based); a leaf's blocks come in cell order.
     ///
     /// # Errors
-    /// `CP-E117` if the block's genes are not the accumulator's (a stream that
+    /// `CP-E117` if the block's features are not the accumulator's (a stream that
     /// changed shape: a cytoplex bug, reported, never a panic); HVG's batch errors.
     pub(crate) fn fold(
         &self,
@@ -386,7 +386,9 @@ impl Accumulator {
                 );
                 Ok(())
             }
-            (Self::Genes(genes), Partial::Groups(groups)) => genes.fold(pass, groups, layer, block),
+            (Self::Features(features), Partial::Groups(groups)) => {
+                features.fold(pass, groups, layer, block)
+            }
             (Self::Moments(_), Partial::Moments(moments)) => fold_moments(moments, layer),
             (Self::Pca(pca), Partial::Pca(partial)) => pca.fold(partial, &[(layer, block)]),
             (Self::Rows(rows), Partial::Rows(partial)) => rows.fold(partial, layer, block),
@@ -453,13 +455,13 @@ impl Accumulator {
         match (self, reduced) {
             (Self::Totals(totals), Some(Partial::Totals(reduced))) => *totals = reduced,
             (Self::Totals(totals), None) => totals.clear(),
-            (Self::Genes(genes), Some(Partial::Groups(reduced))) => {
-                genes.end_pass(pass, Some(reduced))?;
+            (Self::Features(features), Some(Partial::Groups(reduced))) => {
+                features.end_pass(pass, Some(reduced))?;
             }
-            (Self::Genes(genes), None) => genes.end_pass(pass, None)?,
+            (Self::Features(features), None) => features.end_pass(pass, None)?,
             (Self::Moments(moments), Some(Partial::Moments(reduced))) => *moments = reduced,
             (Self::Moments(moments), None) => {
-                **moments = GeneMoments::new(moments.sums.len(), false);
+                **moments = FeatureMoments::new(moments.sums.len(), false);
             }
             (Self::Pca(pca), Some(Partial::Pca(reduced))) => pca.end_pass(pass, Some(*reduced))?,
             (Self::Pca(pca), None) => pca.end_pass(pass, None)?,
@@ -548,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn gene_moments_follow_mean_var() {
+    fn feature_moments_follow_mean_var() {
         // Cells: [1, 0] [3, 2]
         let block = CellBlock::from_u32(vec![0, 1, 3], vec![0, 0, 1], vec![1, 3, 2], 2).unwrap();
         let stage = CrossCellStage::new(0, 1, hvg(HvgFlavor::CellRanger));
@@ -569,20 +571,20 @@ mod tests {
 
     #[test]
     fn seurat_v3_clips_in_its_second_pass() {
-        // 8 cells, 25 genes: gene 0 is 1 in every cell (variance 0, so reg_std 1 and
-        // clip 1 + sqrt(8)); genes 1..25 vary, enough points for
+        // 8 cells, 25 features: feature 0 is 1 in every cell (variance 0, so reg_std 1 and
+        // clip 1 + sqrt(8)); features 1..25 vary, enough points for
         // the loess (skmisc refuses fewer).
         let (n_cells, n_features) = (8_u32, 25_u32);
         let (mut indptr, mut indices, mut values) = (vec![0], Vec::new(), Vec::new());
         for cell in 0..n_cells {
-            for gene in 0..n_features {
-                let value = if gene == 0 {
+            for feature in 0..n_features {
+                let value = if feature == 0 {
                     1
                 } else {
-                    (cell * gene + gene) % (gene + 3)
+                    (cell * feature + feature) % (feature + 3)
                 };
                 if value != 0 {
-                    indices.push(gene);
+                    indices.push(feature);
                     values.push(value);
                 }
             }

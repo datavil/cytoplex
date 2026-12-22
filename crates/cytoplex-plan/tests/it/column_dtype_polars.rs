@@ -2,7 +2,7 @@
 //! Polars infers for the same expression (4.1 Open (4)).
 #![allow(clippy::unwrap_used)]
 
-use cytoplex_core::{Axis, BinaryOp, CellExpr, ColumnDtype, GeneIds, Literal};
+use cytoplex_core::{Axis, BinaryOp, CellExpr, ColumnDtype, FeatureIds, Literal};
 use cytoplex_plan::{Plan, column_dtype};
 use polars::prelude::{DataFrame, DataType, IntoLazy, NamedFrom, Series};
 
@@ -54,7 +54,7 @@ fn plan() -> std::sync::Arc<Plan> {
     Plan::scan(
         "dtypes.cpx",
         serde_json::from_str(&schema).unwrap(),
-        GeneIds::new(["G1".to_owned()]),
+        FeatureIds::new(["G1".to_owned()]),
     )
 }
 

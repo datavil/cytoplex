@@ -2,7 +2,7 @@
 //!
 //! Does: for a plan rooted on an aggregate ([`cytoplex_plan::Aggregate`]), run the
 //! aggregate's input into a temporary store holding only what the aggregation reads
-//! (its layer, the column `by`, the centroids, the gene table; the input staged the
+//! (its layer, the column `by`, the centroids, the feature table; the input staged the
 //! same way first if it is aggregated too), aggregate that store into a second one
 //! (cytoplex-exec's `aggregate_store`, GIL released, Ctrl-C cancelling it as a run), delete
 //! the first, and replay the plan's steps above the aggregate onto the second

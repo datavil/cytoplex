@@ -1,11 +1,11 @@
 """Task 2.9 Done when: two fixtures combined equal ``anndata.concat``.
 
-Each fixture is split into two samples (cells in halves, overlapping gene subsets in
+Each fixture is split into two samples (cells in halves, overlapping feature subsets in
 different orders; the synthetic samples also differ in cell columns, categories and
-one gene column). ``cytoplex.concat`` combines them (one ``.h5ad`` input, one cytoplex store),
+one feature column). ``cytoplex.concat`` combines them (one ``.h5ad`` input, one cytoplex store),
 the result is exported with the private ``cytoplex._cytoplex.sink_h5ad`` and read back by
 anndata, and must equal ``anndata.concat([a, b], label="sample", keys=["a", "b"],
-join=join, merge="same")`` on the same two files: shape, cell and gene tables, ``X``
+join=join, merge="same")`` on the same two files: shape, cell and feature tables, ``X``
 and the layers. Differences are exactly the rows of ``deviations.md``. Skips where
 anndata has no wheels.
 
@@ -51,13 +51,13 @@ def _base(name: FixtureName) -> Any:
 
 def _samples(name: FixtureName, folder: Path) -> tuple[Path, Path]:
     """Write samples ``a.h5ad`` and ``b.h5ad`` of the fixture: halves of the cells,
-    genes without every 5th (a) or every 7th (b, in reverse order)."""
+    features without every 5th (a) or every 7th (b, in reverse order)."""
     base = _base(name)
     n_cells, n_features = base.shape
     half = n_cells // 2
-    genes = np.arange(n_features)
-    a = base[:half, genes[genes % 5 != 0]].copy()
-    b = base[half:, genes[genes % 7 != 0][::-1]].copy()
+    features = np.arange(n_features)
+    a = base[:half, features[features % 5 != 0]].copy()
+    b = base[half:, features[features % 7 != 0][::-1]].copy()
     if name == "synthetic":
         del b.obs["float32"]
         b.obs["only_b"] = np.arange(b.n_obs, dtype=np.int32)
@@ -132,11 +132,11 @@ def _assert_frames_equal(actual: Any, expected: Any) -> None:
 
 
 def _anndata_concat(adatas: list[Any], **arguments: Any) -> Any:
-    """``anndata.concat(..., merge="same")`` comparing gene columns by value.
+    """``anndata.concat(..., merge="same")`` comparing feature columns by value.
 
-    deviations.md "Gene columns kept by value": anndata compares categorical gene
+    deviations.md "Feature columns kept by value": anndata compares categorical feature
     columns with their categories, so samples whose categoricals hold the same values
-    but other categories lose the column; cytoplex keeps it. The gene categoricals are
+    but other categories lose the column; cytoplex keeps it. The feature categoricals are
     compared as text here.
     """
     copies = [adata.copy() for adata in adatas]
@@ -177,7 +177,7 @@ def test_concat_equals_anndata(tmp_path: Path, name: FixtureName, join: Join) ->
     expected = _anndata_concat([a, b], label="sample", keys=["a", "b"], join=join)
     _assert_combined_equal(_export(target, tmp_path), expected)
     if name == "synthetic":
-        # The test exercises what it claims: genes and columns differ by join.
+        # The test exercises what it claims: features and columns differ by join.
         if join == "outer":
             assert expected.n_vars > max(a.n_vars, b.n_vars)
         else:

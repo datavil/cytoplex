@@ -14,7 +14,7 @@ use crate::support;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneExpr, Literal};
+use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, Literal};
 use cytoplex_plan::{
     Cluster, ClusterMethod, HvgFlavor, Metric, NeighborSearch, Neighbors, PhysicalOptions, Plan,
     Sink,
@@ -25,7 +25,7 @@ fn gt_cell(expr: CellExpr, value: f64) -> CellExpr {
     Expr::binary(expr, BinaryOp::Gt, Literal::Float(value)).unwrap()
 }
 
-fn gt_gene(expr: GeneExpr, value: f64) -> GeneExpr {
+fn gt_feature(expr: FeatureExpr, value: f64) -> FeatureExpr {
     Expr::binary(expr, BinaryOp::Gt, Literal::Float(value)).unwrap()
 }
 
@@ -35,11 +35,12 @@ fn pipelines() -> Vec<(&'static str, Arc<Plan>)> {
     // 1. The scan alone.
     let scan_only = Arc::clone(&base);
     // 2. Quality control on metadata and data, with short names resolved: a default
-    // layer, a gene filter on a column, a cell filter reading a gene through `feature`.
+    // layer, a feature filter on a column, a cell filter reading a feature through
+    // `feature`.
     let qc = base
         .with_default_layer("counts")
         .unwrap()
-        .filter_genes(&gt_gene(GeneExpr::column("mean"), 0.5))
+        .filter_features(&gt_feature(FeatureExpr::column("mean"), 0.5))
         .unwrap()
         .filter_cells(&gt_cell(CellExpr::feature("G1").unwrap(), 0.0))
         .unwrap();
@@ -86,10 +87,10 @@ fn pipelines() -> Vec<(&'static str, Arc<Plan>)> {
             into: "leiden".to_owned(),
         })
         .unwrap();
-    // 5. A subset written out: genes and cells chosen by ID, columns computed from the
+    // 5. A subset written out: features and cells chosen by ID, columns computed from the
     // data and metadata, a sink (reads everything).
     let subset = base
-        .select_genes(["G3".to_owned(), "G1".to_owned()])
+        .select_features(["G3".to_owned(), "G1".to_owned()])
         .unwrap()
         .take_cells(["c2".to_owned(), "c1".to_owned()])
         .unwrap()
@@ -98,7 +99,7 @@ fn pipelines() -> Vec<(&'static str, Arc<Plan>)> {
             CellExpr::expression_by_symbol(Some("counts".to_owned()), "S1"),
         )])
         .unwrap()
-        .with_genes([("in_c1".to_owned(), GeneExpr::column("mean"))])
+        .with_features([("in_c1".to_owned(), FeatureExpr::column("mean"))])
         .unwrap()
         .sink(Sink::H5ad {
             path: "subset.h5ad".to_owned(),

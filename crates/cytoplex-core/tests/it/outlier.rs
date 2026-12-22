@@ -1,12 +1,12 @@
 //! Task 6.22: the outlier leaf (`CellExpr::is_outlier`) and the top-n QC metric
-//! (`percent_counts_in_top_genes`). `Display` writes the Python code, the resolver
+//! (`percent_counts_in_top_features`). `Display` writes the Python code, the resolver
 //! resolves the judged expression and checks the group column (R6), and the JSON form
 //! round-trips through the checked constructors.
 #![allow(clippy::unwrap_used)]
 
 use cytoplex_core::{
-    AtlasSchema, CellAxis, CellExpr, ExprDtype, ExprJson, GeneAxis, GeneIds, OutlierSide, QcMetric,
-    Resolver, holds_outlier,
+    AtlasSchema, CellAxis, CellExpr, ExprDtype, ExprJson, FeatureAxis, FeatureIds, OutlierSide,
+    QcMetric, Resolver, holds_outlier,
 };
 use cytoplex_error::CytoplexError;
 
@@ -35,12 +35,12 @@ fn schema() -> AtlasSchema {
 
 fn resolve(expr: &CellExpr) -> Result<CellExpr, CytoplexError> {
     let schema = schema();
-    let genes = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
-    Resolver::new(&schema, &genes, Some("counts"), "pbmc.cpx").resolve(expr)
+    let features = FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    Resolver::new(&schema, &features, Some("counts"), "pbmc.cpx").resolve(expr)
 }
 
 fn top(n: u64) -> CellExpr {
-    CellExpr::qc(None, QcMetric::PercentCountsInTopGenes { n }).unwrap()
+    CellExpr::qc(None, QcMetric::PercentCountsInTopFeatures { n }).unwrap()
 }
 
 fn total() -> CellExpr {
@@ -53,15 +53,15 @@ fn outlier(input: &CellExpr, by: Option<&str>, side: OutlierSide, constant: f64)
 
 #[test]
 fn leaves_display_as_their_python_constructors() {
-    assert_eq!(top(20).to_string(), "percent_counts_in_top_genes(20)");
+    assert_eq!(top(20).to_string(), "percent_counts_in_top_features(20)");
     assert_eq!(
         CellExpr::qc(
             Some("counts".to_owned()),
-            QcMetric::PercentCountsInTopGenes { n: 50 }
+            QcMetric::PercentCountsInTopFeatures { n: 50 }
         )
         .unwrap()
         .to_string(),
-        "percent_counts_in_top_genes(50, layer='counts')"
+        "percent_counts_in_top_features(50, layer='counts')"
     );
     let flag = outlier(
         &total().log1p().unwrap(),
@@ -78,7 +78,7 @@ fn leaves_display_as_their_python_constructors() {
     assert!(!flag.is_metadata_only());
     assert_eq!(
         outlier(&top(20), None, OutlierSide::Higher, 1.4826).to_string(),
-        "is_outlier(percent_counts_in_top_genes(20), 5.0, side='higher', constant=1.4826)"
+        "is_outlier(percent_counts_in_top_features(20), 5.0, side='higher', constant=1.4826)"
     );
 }
 
@@ -100,7 +100,7 @@ fn the_resolver_resolves_the_input_and_checks_the_group_column() {
     assert_eq!(error.code(), "CP-E205");
     assert!(error.to_string().contains("is_outlier"), "{error}");
     // n = 0 is refused when the leaf is built.
-    let error = CellExpr::qc(None, QcMetric::PercentCountsInTopGenes { n: 0 }).unwrap_err();
+    let error = CellExpr::qc(None, QcMetric::PercentCountsInTopFeatures { n: 0 }).unwrap_err();
     assert_eq!(error.code(), "CP-E215");
 }
 
@@ -110,7 +110,7 @@ fn leaves_round_trip_through_json() {
         top(1),
         CellExpr::qc(
             Some("counts".to_owned()),
-            QcMetric::PercentCountsInTopGenes { n: 500 },
+            QcMetric::PercentCountsInTopFeatures { n: 500 },
         )
         .unwrap(),
         outlier(
@@ -131,26 +131,26 @@ fn leaves_round_trip_through_json() {
     // Metrics without `n` write none, as before.
     let text = serde_json::to_string(&ExprJson::from_expr(&total())).unwrap();
     assert!(!text.contains("\"n\""), "{text}");
-    let refused = |text: &str, axis_genes: bool| {
+    let refused = |text: &str, axis_features: bool| {
         let json: ExprJson = serde_json::from_str(text).unwrap();
-        let error = if axis_genes {
-            json.to_expr::<GeneAxis>("test").map(|_| ()).unwrap_err()
+        let error = if axis_features {
+            json.to_expr::<FeatureAxis>("test").map(|_| ()).unwrap_err()
         } else {
             json.to_expr::<CellAxis>("test").map(|_| ()).unwrap_err()
         };
         error.code()
     };
-    // `n` must come with percent_counts_in_top_genes, and only with it.
+    // `n` must come with percent_counts_in_top_features, and only with it.
     assert_eq!(
         refused(
-            r#"[{"op": "qc", "metric": "percent_counts_in_top_genes", "layer": null, "genes": null}]"#,
+            r#"[{"op": "qc", "metric": "percent_counts_in_top_features", "layer": null, "features": null}]"#,
             false
         ),
         "CP-E217"
     );
     assert_eq!(
         refused(
-            r#"[{"op": "qc", "metric": "total_counts", "layer": null, "genes": null, "n": 3}]"#,
+            r#"[{"op": "qc", "metric": "total_counts", "layer": null, "features": null, "n": 3}]"#,
             false
         ),
         "CP-E217"

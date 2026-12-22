@@ -1,8 +1,8 @@
 //! Task 4.6: the cost estimate of plans, from the schema alone.
 //!
-//! A store of 10 000 cells x 2 048 genes (tiles of 4 096 x 1 024: 3 cell blocks, 2 gene
-//! blocks), one `uint32` layer of 2 000 000 entries. Checks the scan's bytes and memory
-//! by hand, the passes over the store (statistics passes re-stream from the scan, a
+//! A store of 10 000 cells x 2 048 features (tiles of 4 096 x 1 024: 3 cell blocks, 2
+//! feature blocks), one `uint32` layer of 2 000 000 entries. Checks the scan's bytes and
+//! memory by hand, the passes over the store (statistics passes re-stream from the scan, a
 //! shared sub-plan once, a final pass only for what is read from the stream), what
 //! nodes keep in memory, blocks in flight and blocks split to fewer cells (task 5.5), the
 //! executor's held block and pool (5.5), saturation and the text form. The fixture
@@ -12,7 +12,7 @@
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, CellExpr, GeneExpr, GeneIds};
+use cytoplex_core::{AtlasSchema, CellExpr, FeatureExpr, FeatureIds};
 use cytoplex_plan::{
     ASSUMED_CATEGORY_BYTES, ASSUMED_NNZ_CHUNK_SIZE, ASSUMED_NNZ_SHARD_SIZE, ASSUMED_STRING_BYTES,
     CostEstimate, DeviceRequest, H5AD_CHUNK_BYTES, HDF5_LIBRARY_BYTES, HELD_BLOCK_BYTES, HvgFlavor,
@@ -21,7 +21,7 @@ use cytoplex_plan::{
 };
 
 const N_CELLS: u64 = 10_000;
-const N_GENES: u64 = 2_048;
+const N_FEATURES: u64 = 2_048;
 
 fn schema_json(n_cells: u64, n_features: u64, nnz: u64) -> String {
     format!(
@@ -43,12 +43,14 @@ fn schema_json(n_cells: u64, n_features: u64, nnz: u64) -> String {
 
 fn scan_of(n_cells: u64, n_features: u64, nnz: u64) -> Arc<Plan> {
     let schema: AtlasSchema = serde_json::from_str(&schema_json(n_cells, n_features, nnz)).unwrap();
-    let genes: Vec<String> = (0..n_features).map(|gene| format!("G{gene}")).collect();
-    Plan::scan("estimate.cpx", schema, GeneIds::new(genes))
+    let features: Vec<String> = (0..n_features)
+        .map(|feature| format!("G{feature}"))
+        .collect();
+    Plan::scan("estimate.cpx", schema, FeatureIds::new(features))
 }
 
 fn scan() -> Arc<Plan> {
-    scan_of(N_CELLS, N_GENES, 2_000_000)
+    scan_of(N_CELLS, N_FEATURES, 2_000_000)
 }
 
 /// The store read on every pass (held inputs as the default holds them): the models
@@ -121,12 +123,12 @@ const fn zarr_writer(entries: u64) -> u64 {
 /// value, `score` 4 bytes a value.
 const CELL_TABLE: u64 = N_CELLS * 40 + N_CELLS * 4;
 
-/// The gene table in memory: `feature_id` at 40 bytes a value.
-const GENE_TABLE: u64 = N_GENES * 40;
+/// The feature table in memory: `feature_id` at 40 bytes a value.
+const FEATURE_TABLE: u64 = N_FEATURES * 40;
 
 /// What an `.h5ad` sink of `counts` holds (issue #2): a chunk of each array of the layer,
 /// the HDF5 library, and its copy of both tables.
-const H5AD_WRITER: u64 = 3 * H5AD_CHUNK_BYTES + HDF5_LIBRARY_BYTES + CELL_TABLE + GENE_TABLE;
+const H5AD_WRITER: u64 = 3 * H5AD_CHUNK_BYTES + HDF5_LIBRARY_BYTES + CELL_TABLE + FEATURE_TABLE;
 
 #[test]
 fn a_scan_read_whole() {
@@ -463,7 +465,7 @@ fn a_shared_sub_plan_makes_its_passes_once() {
         .pca(Some("normalized"), "X_pca", 10, 0, None)
         .unwrap();
     let outputs = [
-        Output::members(&hvg, [Member::GeneColumn("highly_variable".into())]).unwrap(),
+        Output::members(&hvg, [Member::FeatureColumn("highly_variable".into())]).unwrap(),
         Output::members(&pca, [Member::Embedding("X_pca".into())]).unwrap(),
     ];
     // Median 1 (once), seurat_v3 2, PCA 2 + its iterations; nothing read from the stream.
@@ -497,15 +499,17 @@ fn metadata_only_plans_read_no_matrix() {
 /// them holds a position and a label per cell (16 bytes), not a 4-byte code.
 #[test]
 fn computed_labels_hold_a_position_and_a_label_per_cell() {
-    let schema = schema_json(N_CELLS, N_GENES, 2_000_000).replace(
+    let schema = schema_json(N_CELLS, N_FEATURES, 2_000_000).replace(
         r#""embeddings": []"#,
         r#""embeddings": [{"name": "pca", "axis": "cells", "width": 3, "dtype": "float32"}]"#,
     );
-    let genes: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
+    let features: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect();
     let labelled = Plan::scan(
         "estimate.cpx",
         serde_json::from_str(&schema).unwrap(),
-        GeneIds::new(genes),
+        FeatureIds::new(features),
     )
     .metacells(Metacells {
         embedding: "pca".to_owned(),
@@ -558,9 +562,9 @@ fn nodes_writing_layers_hold_an_output_block() {
     // read at its own rows (task 5.21).
     const { assert!(HELD_BLOCK + 819_200 * 8 + 4_097 * 8 < SCAN_BLOCK) };
     assert_eq!(log1p, LAST_READ + 3 * HELD_BLOCK);
-    // Centred `scale` is dense: every gene of every row, with the joined block.
+    // Centred `scale` is dense: every feature of every row, with the joined block.
     let scaled = estimate_all(&scan().scale(Some("counts"), "scaled", true, None).unwrap());
-    let dense = 4_096 * N_GENES * 8 + 4_097 * 8;
+    let dense = 4_096 * N_FEATURES * 8 + 4_097 * 8;
     assert!(HELD_BLOCK + dense > SCAN_BLOCK);
     // While the last block (1 808 cells, task 5.21) is read: its tiles, the consumer's block of both layers (the
     // dense one at its capacity, 2^23 entries, is `dense`), the pool's other buffer (at
@@ -570,22 +574,22 @@ fn nodes_writing_layers_hold_an_output_block() {
         scaled.block_memory(),
         LAST_READ - HELD_BLOCK + dense + (HELD_BLOCK + dense) + dense
     );
-    // Its statistics: a mean and a variance per gene, and while its statistics pass
+    // Its statistics: a mean and a variance per feature, and while its statistics pass
     // runs, the same per leaf of its reduction (task 5.6): 2 blocks in flight and the
     // tree's subtrees over 3 blocks (log2(3) + 1 = 2).
-    assert_eq!(scaled.resident_memory() - 56, N_GENES * 16 * (1 + 2 + 2));
+    assert_eq!(scaled.resident_memory() - 56, N_FEATURES * 16 * (1 + 2 + 2));
 }
 
 #[test]
 fn a_layer_no_later_step_reads_is_not_carried() {
-    // Task 5.16: `log1p` of counts, then a gene filter (it copies the layers a block
+    // Task 5.16: `log1p` of counts, then a feature filter (it copies the layers a block
     // carries). An output reading only `log1p` drops `counts` after the map, so the
-    // gene filter copies one layer; reading both, it copies both.
+    // feature filter copies one layer; reading both, it copies both.
     let plan = scan()
         .log1p(Some("counts"), "log1p")
         .unwrap()
-        .filter_genes(
-            &GeneExpr::column("feature_id")
+        .filter_features(
+            &FeatureExpr::column("feature_id")
                 .str(cytoplex_core::StrFunction::StartsWith("G1".to_owned()))
                 .unwrap(),
         )
@@ -599,8 +603,8 @@ fn a_layer_no_later_step_reads_is_not_carried() {
     let log1p_only = reading(&["log1p"]);
     let both = reading(&["counts", "log1p"]);
     assert!(log1p_only < both, "{log1p_only} vs {both}");
-    // Per block in flight, at least the copy of `counts` the gene filter does not make.
-    let filtered_entries = 819_200 * 1_111 / N_GENES;
+    // Per block in flight, at least the copy of `counts` the feature filter does not make.
+    let filtered_entries = 819_200 * 1_111 / N_FEATURES;
     assert!(
         both - log1p_only >= 2 * filtered_entries,
         "{log1p_only} vs {both}"
@@ -613,17 +617,17 @@ fn in_memory_members_and_statistics_are_resident() {
     // Streamed, so nothing is held (task 5.12: `a_held_input_is_resident_and_saves_passes`).
     let pca_estimate =
         estimate_streamed(&[Output::members(&pca, [Member::Embedding("X_pca".into())]).unwrap()]);
-    let embeddings = N_CELLS * 50 * 4 + N_GENES * 50 * 4;
+    let embeddings = N_CELLS * 50 * 4 + N_FEATURES * 50 * 4;
     // Its Krylov basis at its widest (60 columns a block, at most 30 blocks), the four
     // blocks of the dense steps, the means, the covariance on the basis with its
     // eigendecomposition, and the embedding's rows in f64 with their cells and in f32; per leaf of a pass (2 blocks in flight and 2
-    // subtrees, as `scale` above) the sketch and the gene sums.
-    let columns = (50 + 10).min(N_GENES);
-    let basis = (columns * u64::from(PCA_MAX_POWER_ITERATIONS)).min(N_GENES);
-    let krylov = (N_GENES * (basis + 4 * columns + 1) + 6 * basis * basis) * 8
+    // subtrees, as `scale` above) the sketch and the feature sums.
+    let columns = (50 + 10).min(N_FEATURES);
+    let basis = (columns * u64::from(PCA_MAX_POWER_ITERATIONS)).min(N_FEATURES);
+    let krylov = (N_FEATURES * (basis + 4 * columns + 1) + 6 * basis * basis) * 8
         + N_CELLS * (50 + 1) * 8
         + N_CELLS * 50 * 4;
-    let leaves = N_GENES * (columns * 8 + 16) * (2 + 2);
+    let leaves = N_FEATURES * (columns * 8 + 16) * (2 + 2);
     assert_eq!(
         pca_estimate.resident_memory(),
         56 + embeddings + krylov + leaves
@@ -672,7 +676,7 @@ fn sinks_hold_their_buffers() {
     // The sink writes both tables.
     assert_eq!(
         zarr.resident_memory(),
-        base.resident_memory() + CELL_TABLE + GENE_TABLE
+        base.resident_memory() + CELL_TABLE + FEATURE_TABLE
     );
     assert_eq!(
         zarr.peak_memory(),
@@ -704,7 +708,7 @@ fn sinks_hold_their_buffers() {
 #[test]
 fn a_sink_holds_the_members_it_writes() {
     let mut schema: AtlasSchema =
-        serde_json::from_str(&schema_json(N_CELLS, N_GENES, 2_000_000)).unwrap();
+        serde_json::from_str(&schema_json(N_CELLS, N_FEATURES, 2_000_000)).unwrap();
     schema.embeddings = serde_json::from_str(
         r#"[{"name": "X_pca", "axis": "cells", "width": 50, "dtype": "float32"}]"#,
     )
@@ -713,8 +717,10 @@ fn a_sink_holds_the_members_it_writes() {
         r#"[{"name": "distances", "axis": "cells", "dtype": "float32", "nnz": 150000}]"#,
     )
     .unwrap();
-    let genes: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
-    let plan = Plan::scan("members.cpx", schema, GeneIds::new(genes));
+    let features: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect();
+    let plan = Plan::scan("members.cpx", schema, FeatureIds::new(features));
     let embedding = N_CELLS * 50 * 4;
     let graph = 150_000 * 8 + (N_CELLS + 1) * 8;
     let zarr = Sink::Zarr {
@@ -745,7 +751,7 @@ fn a_sink_holds_the_members_it_writes() {
 /// store, whose writer is held too.
 #[test]
 fn a_huge_h5ad_layer_holds_the_store_writer_too() {
-    let plan = scan_of(N_CELLS, N_GENES, 1 << 31)
+    let plan = scan_of(N_CELLS, N_FEATURES, 1 << 31)
         .sink(Sink::H5ad {
             path: "out.h5ad".to_owned(),
         })
@@ -840,7 +846,7 @@ fn results_are_priced_at_their_arrays() {
     assert_eq!(memory(Returned::Member(counts())), 3 * layer + RUN);
     assert_eq!(
         memory(Returned::Dense("counts".to_owned())),
-        3 * layer + N_CELLS * N_GENES * 4 + RUN
+        3 * layer + N_CELLS * N_FEATURES * 4 + RUN
     );
     // A batch and a cell block (4,096 cells), each at most the whole layer, however dense.
     let batches = |n_cells: u64, densest_block_percent: u64| {
@@ -867,8 +873,8 @@ fn results_are_priced_at_their_arrays() {
     );
     assert_eq!(memory(Returned::Table(Axis::Cells)), 3 * CELL_TABLE + RUN);
     assert_eq!(
-        memory(Returned::Columns(Axis::Genes, 2)),
-        3 * N_GENES * 3 * ASSUMED_STRING_BYTES + RUN
+        memory(Returned::Columns(Axis::Features, 2)),
+        3 * N_FEATURES * 3 * ASSUMED_STRING_BYTES + RUN
     );
     // Every member at once, and less often than the sum of its parts one by one.
     let whole = memory(Returned::AnnData);
@@ -923,7 +929,7 @@ fn assumed_chunk_sizes_are_the_writer_defaults() {
 fn steps_read_the_tables_they_need() {
     let scan_only = estimate_all(&scan());
     let resident = |plan: &Arc<Plan>| estimate_all(plan).resident_memory() - 56;
-    // A cell filter reads the cell table; a gene filter the gene table.
+    // A cell filter reads the cell table; a feature filter the feature table.
     let cells = scan()
         .filter_cells(
             &cytoplex_core::Expr::binary(
@@ -935,36 +941,36 @@ fn steps_read_the_tables_they_need() {
         )
         .unwrap();
     assert_eq!(resident(&cells), CELL_TABLE);
-    let genes = scan()
-        .filter_genes(
-            &GeneExpr::column("feature_id")
+    let features = scan()
+        .filter_features(
+            &FeatureExpr::column("feature_id")
                 .str(cytoplex_core::StrFunction::StartsWith("MT-".to_owned()))
                 .unwrap(),
         )
         .unwrap();
-    assert_eq!(resident(&genes), GENE_TABLE);
-    // `with_cells` reading one gene's values reads both; `take_cells` the cell table,
-    // `select_genes` the gene table; a sink both.
-    let gene_values = scan()
+    assert_eq!(resident(&features), FEATURE_TABLE);
+    // `with_cells` reading one feature's values reads both; `take_cells` the cell table,
+    // `select_features` the feature table; a sink both.
+    let feature_values = scan()
         .with_cells([(
             "g1".to_owned(),
             CellExpr::expression(Some("counts".to_owned()), "G1"),
         )])
         .unwrap();
     assert_eq!(
-        resident(&gene_values),
-        N_CELLS * 4 + CELL_TABLE + GENE_TABLE
+        resident(&feature_values),
+        N_CELLS * 4 + CELL_TABLE + FEATURE_TABLE
     );
     let taken = scan().take_cells(["c1".to_owned()]).unwrap();
     assert_eq!(resident(&taken), CELL_TABLE);
-    let selected = scan().select_genes(["G1".to_owned()]).unwrap();
-    assert_eq!(resident(&selected), GENE_TABLE);
+    let selected = scan().select_features(["G1".to_owned()]).unwrap();
+    assert_eq!(resident(&selected), FEATURE_TABLE);
     let sink = scan()
         .sink(Sink::Zarr {
             path: "out.cpx".to_owned(),
         })
         .unwrap();
-    assert_eq!(resident(&sink), CELL_TABLE + GENE_TABLE);
+    assert_eq!(resident(&sink), CELL_TABLE + FEATURE_TABLE);
     // A map reads no table.
     let log1p = scan().log1p(Some("counts"), "log1p").unwrap();
     assert_eq!(resident(&log1p), scan_only.resident_memory() - 56);
@@ -972,24 +978,26 @@ fn steps_read_the_tables_they_need() {
 
 #[test]
 fn an_enum_column_holds_its_categories() {
-    let json = schema_json(N_CELLS, N_GENES, 2_000_000).replace(
+    let json = schema_json(N_CELLS, N_FEATURES, 2_000_000).replace(
         r#"{"name": "feature_id", "dtype": "String"}"#,
         r#"{"name": "feature_id", "dtype": "String"},
     {"name": "symbol", "dtype": "Enum", "n_categories": 30000, "ordered": false}"#,
     );
     let schema: AtlasSchema = serde_json::from_str(&json).unwrap();
-    let genes: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
-    let plan = Plan::scan("estimate.cpx", schema, GeneIds::new(genes))
-        .filter_genes(
-            &GeneExpr::column("symbol")
+    let features: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect();
+    let plan = Plan::scan("estimate.cpx", schema, FeatureIds::new(features))
+        .filter_features(
+            &FeatureExpr::column("symbol")
                 .str(cytoplex_core::StrFunction::StartsWith("MT-".to_owned()))
                 .unwrap(),
         )
         .unwrap();
     let estimate = estimate_all(&plan);
-    // A 4-byte code per gene and 160 bytes per category, used or not.
-    let symbol = N_GENES * 4 + 30_000 * 160;
-    assert_eq!(estimate.resident_memory() - 56, GENE_TABLE + symbol);
+    // A 4-byte code per feature and 160 bytes per category, used or not.
+    let symbol = N_FEATURES * 4 + 30_000 * 160;
+    assert_eq!(estimate.resident_memory() - 56, FEATURE_TABLE + symbol);
     // A second Enum column: reading takes half again both, decoding at once.
     let json = json.replace(
         r#""ordered": false}"#,
@@ -997,17 +1005,19 @@ fn an_enum_column_holds_its_categories() {
     {"name": "name", "dtype": "Enum", "n_categories": 30000, "ordered": false}"#,
     );
     let schema: AtlasSchema = serde_json::from_str(&json).unwrap();
-    let genes: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
-    let two = Plan::scan("estimate.cpx", schema, GeneIds::new(genes))
-        .filter_genes(
-            &GeneExpr::column("symbol")
+    let features: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect();
+    let two = Plan::scan("estimate.cpx", schema, FeatureIds::new(features))
+        .filter_features(
+            &FeatureExpr::column("symbol")
                 .str(cytoplex_core::StrFunction::StartsWith("MT-".to_owned()))
                 .unwrap(),
         )
         .unwrap();
-    // Reading only the gene column: no layer streams, the table read is the blocks
+    // Reading only the feature column: no layer streams, the table read is the blocks
     // term.
-    let output = Output::members(&two, [Member::GeneColumn("symbol".into())]).unwrap();
+    let output = Output::members(&two, [Member::FeatureColumn("symbol".into())]).unwrap();
     let reading = physical_plan(&[output], OptimizeOptions::ALL, store_read_each_pass())
         .estimate()
         .block_memory();
@@ -1042,13 +1052,13 @@ fn a_filter_copies_the_blocks_it_rewrites() {
     assert!(2 * per_block > per_block + 2 * HELD_BLOCK);
     assert_eq!(estimate_all(&plan).block_memory(), 2 * per_block);
     // A second filter copies into the buffers the first gave back: no more memory.
-    let gene_filter = GeneExpr::column("feature_id")
+    let feature_filter = FeatureExpr::column("feature_id")
         .str(cytoplex_core::StrFunction::StartsWith("MT-".to_owned()))
         .unwrap();
     let twice = scan()
         .filter_cells(&predicate)
         .unwrap()
-        .filter_genes(&gene_filter)
+        .filter_features(&feature_filter)
         .unwrap()
         .log1p(Some("counts"), "log1p")
         .unwrap();
@@ -1060,7 +1070,7 @@ fn a_filter_copies_the_blocks_it_rewrites() {
     // first window allocated 8. While the last block is read (task 5.18: it takes 1
     // back, at its own 1 808 rows, task 5.21), the consumer holds 2 and the pool keeps
     // 5, more than while it computes.
-    let after = plan.filter_genes(&gene_filter).unwrap();
+    let after = plan.filter_features(&feature_filter).unwrap();
     assert!(LAST_READ + 5 * HELD_BLOCK > (per_block + copy) + 2 * HELD_BLOCK);
     assert_eq!(
         estimate_all(&after).block_memory(),

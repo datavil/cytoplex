@@ -1,11 +1,11 @@
-//! The executor's in-memory batch of CSR rows over the selected genes (plan 5.1,
+//! The executor's in-memory batch of CSR rows over the selected features (plan 5.1,
 //! format.md §4.8).
 //!
 //! Does: hold one block of rows as `indptr: u64`, `indices: u32` and `data: f32 | u32`
 //! in 64-byte aligned buffers ([`AlignedBuffer`]), read through slices; hand its
 //! buffers back ([`CellBlock::into_parts`]) and take filled ones
 //! ([`CellBlock::from_parts`]), so a pool (cytoplex-exec `CellBlockPool`, task 5.1) reuses
-//! them block after block; densify it, or one gene of it, with every absent entry 0 (R9,
+//! them block after block; densify it, or one feature of it, with every absent entry 0 (R9,
 //! task 3.7). Every dense read of layer values goes through these, so the rule lives in
 //! one place.
 //! Does not: pool buffers itself (cytoplex-exec does), or know which cells its rows are (the
@@ -128,7 +128,7 @@ impl CellData {
 pub struct CellBlockParts {
     /// Row pointers: `n_rows + 1` entries, starting at 0, ending at the nnz.
     pub indptr: AlignedBuffer<u64>,
-    /// Position in the gene selection of each entry.
+    /// Position in the feature selection of each entry.
     pub indices: AlignedBuffer<u32>,
     /// Value of each entry.
     pub data: CellData,
@@ -145,13 +145,13 @@ impl CellBlockParts {
     }
 }
 
-/// A batch of CSR rows over a gene selection (plan 5.1).
+/// A batch of CSR rows over a feature selection (plan 5.1).
 ///
 /// Its three buffers start on a 64-byte boundary ([`AlignedBuffer`]), and
 /// [`CellBlock::into_parts`] gives them back for reuse.
 ///
 /// Row `r` holds entries `indptr[r]..indptr[r + 1]` of `indices` and `data`. `indices`
-/// are positions in the gene selection (not table positions), strictly increasing
+/// are positions in the feature selection (not table positions), strictly increasing
 /// within each row and below [`CellBlock::n_features`] (format.md §4.8). An absent entry
 /// is 0 (R9). Blocks from the tile reader hold no zeros (format.md §4.6); a block built
 /// with [`CellBlock::from_f32`] or [`CellBlock::from_u32`] may (for example after a
@@ -262,7 +262,7 @@ impl CellBlock {
     }
 
     /// Build a block from filled buffers whose `indptr` and `indices` are a copy of
-    /// `like`'s (a value-by-value map of `like`, task 12.10), over `like`'s genes.
+    /// `like`'s (a value-by-value map of `like`, task 12.10), over `like`'s features.
     ///
     /// Checks the copy by comparing the buffers with `like`'s (a `memcmp`) and the
     /// number of values, instead of walking every row as [`CellBlock::from_parts`]
@@ -342,7 +342,7 @@ impl CellBlock {
         self.indptr.as_slice()
     }
 
-    /// Position in the gene selection of each entry.
+    /// Position in the feature selection of each entry.
     pub fn indices(&self) -> &[u32] {
         self.indices.as_slice()
     }
@@ -365,7 +365,7 @@ impl CellBlock {
         self.indptr.len().saturating_sub(1)
     }
 
-    /// Number of columns: the length of the gene selection.
+    /// Number of columns: the length of the feature selection.
     pub fn n_features(&self) -> u64 {
         self.n_features
     }
@@ -376,8 +376,8 @@ impl CellBlock {
     }
 
     /// The block as a dense row-major `n_rows x n_features` array: the value of row `r` and
-    /// gene position `g` is at `r * n_features + g`, and every entry the block does not store
-    /// is 0 (R9). Stored values, `NaN` included, are copied as they are.
+    /// feature position `g` is at `r * n_features + g`, and every entry the block does not
+    /// store is 0 (R9). Stored values, `NaN` included, are copied as they are.
     ///
     /// Allocates the whole array: callers bound its size first (R8; `to_dense(max_bytes=)`
     /// is task 7.3, block sizes are the physical plan's, task 4.5).
@@ -392,17 +392,17 @@ impl CellBlock {
         })
     }
 
-    /// The values of gene position `position` (in the gene selection) for every row, in
-    /// row order; a row that does not store the gene gives 0 (R9).
+    /// The values of feature position `position` (in the feature selection) for every row,
+    /// in row order; a row that does not store the feature gives 0 (R9).
     ///
     /// # Errors
     /// `CP-E117` if `position` is not below [`CellBlock::n_features`].
-    pub fn gene_values(&self, position: u32) -> Result<DenseValues, CytoplexError> {
+    pub fn feature_values(&self, position: u32) -> Result<DenseValues, CytoplexError> {
         if u64::from(position) >= self.n_features {
             return Err(CytoplexError::InvalidCellBlock {
-                context: "CellBlock::gene_values".to_owned(),
+                context: "CellBlock::feature_values".to_owned(),
                 problem: format!(
-                    "gene position {position} is not below n_features = {}",
+                    "feature position {position} is not below n_features = {}",
                     self.n_features
                 ),
             });
@@ -425,7 +425,7 @@ impl CellBlock {
         let too_large = |reason: &str| CytoplexError::InvalidCellBlock {
             context: "CellBlock::to_dense".to_owned(),
             problem: format!(
-                "{} rows x {} genes of {} bytes each {reason}; densify fewer rows or genes \
+                "{} rows x {} features of {} bytes each {reason}; densify fewer rows or features \
                  at a time",
                 self.n_rows(),
                 self.n_features,
@@ -449,17 +449,17 @@ impl CellBlock {
         for row in 0..self.n_rows() {
             let range = self.row_range(row);
             let start = row * n_features;
-            for (&gene, &value) in self.indices.as_slice()[range.clone()]
+            for (&feature, &value) in self.indices.as_slice()[range.clone()]
                 .iter()
                 .zip(&values[range])
             {
-                dense[start + gene as usize] = value;
+                dense[start + feature as usize] = value;
             }
         }
         Ok(dense)
     }
 
-    /// The value at gene `position` of each row, 0 where the row does not store it.
+    /// The value at feature `position` of each row, 0 where the row does not store it.
     fn gather<T: Copy + Default>(&self, values: &[T], position: u32) -> Vec<T> {
         (0..self.n_rows())
             .map(|row| {
@@ -515,15 +515,15 @@ fn check_parts(
     // indptr is non-decreasing and ends at indices.len(), so every bound is in range.
     for (row, bounds) in indptr.windows(2).enumerate() {
         let row_indices = &indices[bounds[0] as usize..bounds[1] as usize];
-        for (position, &gene) in row_indices.iter().enumerate() {
-            if u64::from(gene) >= n_features {
+        for (position, &feature) in row_indices.iter().enumerate() {
+            if u64::from(feature) >= n_features {
                 return invalid(format!(
-                    "row {row}: gene position {gene} is not below n_features = {n_features}"
+                    "row {row}: feature position {feature} is not below n_features = {n_features}"
                 ));
             }
-            if position > 0 && gene <= row_indices[position - 1] {
+            if position > 0 && feature <= row_indices[position - 1] {
                 return invalid(format!(
-                    "row {row}: gene position {gene} follows {}; positions must be strictly increasing",
+                    "row {row}: feature position {feature} follows {}; positions must be strictly increasing",
                     row_indices[position - 1]
                 ));
             }

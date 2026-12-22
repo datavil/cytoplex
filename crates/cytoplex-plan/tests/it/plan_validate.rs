@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneIds, Literal};
+use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureIds, Literal};
 use cytoplex_plan::{
     Cluster, ClusterMethod, Metric, NeighborSearch, Neighbors, PLAN_JSON_SCHEMA, Plan,
     PlanDiagnostic, Sink, validate_plan_json,
@@ -35,7 +35,7 @@ const SCHEMA: &str = r#"{
 /// Nodes: 0 scan, 1 with_default_layer, 2 filter_cells (`total > 1.0`: entries column,
 /// float, binary), 3 log1p, 4 pca, 5 neighbors, 6 leiden, 7 sink_zarr.
 fn plan() -> Arc<Plan> {
-    let ids = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    let ids = FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned));
     let predicate: CellExpr =
         Expr::binary(CellExpr::column("total"), BinaryOp::Gt, Literal::Float(1.0)).unwrap();
     Plan::scan("pbmc.cpx", serde_json::from_str(SCHEMA).unwrap(), ids)
@@ -331,11 +331,11 @@ fn deliberately_broken_plans_each_return_the_expected_diagnostic() {
         "/nodes/3/input",
     );
 
-    // 20. Gene IDs that do not match the scan's schema.
+    // 20. Feature IDs that do not match the scan's schema.
     assert_only(
-        &edited(|json| step(json, 0)["gene_ids"] = json!(["G1", "G2"])),
+        &edited(|json| step(json, 0)["feature_ids"] = json!(["G1", "G2"])),
         "CP-E217",
-        "/nodes/0/step/gene_ids",
+        "/nodes/0/step/feature_ids",
     );
 
     // 21. A layer listed twice in the scan's schema.
@@ -424,18 +424,18 @@ fn diagnostics_say_where_and_how_to_fix() {
 
 #[test]
 fn expression_errors_point_at_their_entry() {
-    // An entry of a QC metric's gene set, in a computed column.
+    // An entry of a QC metric's feature set, in a computed column.
     let scan = Plan::scan(
         "pbmc.cpx",
         serde_json::from_str(SCHEMA).unwrap(),
-        GeneIds::new(["G1", "G2", "G3"].map(str::to_owned)),
+        FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned)),
     );
-    let genes = cytoplex_core::GeneExpr::column("feature_id")
+    let features = cytoplex_core::FeatureExpr::column("feature_id")
         .str(cytoplex_core::StrFunction::StartsWith("MT-".to_owned()))
         .unwrap();
     let metric = CellExpr::qc(
         Some("counts".to_owned()),
-        cytoplex_core::QcMetric::PercentCountsIn { genes },
+        cytoplex_core::QcMetric::PercentCountsIn { features },
     )
     .unwrap();
     let plan = scan
@@ -449,11 +449,11 @@ fn expression_errors_point_at_their_entry() {
         .position(|entry| entry["op"] == "qc")
         .unwrap();
     // `starts_with` reads an entry written after it.
-    json["nodes"][1]["step"]["columns"][0]["expr"][qc]["genes"][1]["input"] = json!(9);
+    json["nodes"][1]["step"]["columns"][0]["expr"][qc]["features"][1]["input"] = json!(9);
     assert_only(
         &json.to_string(),
         "CP-E217",
-        &format!("/nodes/1/step/columns/0/expr/{qc}/genes/1"),
+        &format!("/nodes/1/step/columns/0/expr/{qc}/features/1"),
     );
 }
 

@@ -25,7 +25,7 @@ const TILING: Tiling = Tiling {
     cell_block_size: 2,
     feature_block_size: 1,
 };
-/// Two genes per block for RNA, more than the root's: `G` is each modality's own.
+/// Two features per block for RNA, more than the root's: `G` is each modality's own.
 const RNA_G: u64 = 2;
 const PROTEIN_G: u64 = 3;
 
@@ -42,8 +42,8 @@ fn table(id_column: &str, ids: &[&str]) -> DataFrame {
     .unwrap()
 }
 
-fn genes(prefix: &str, n: usize) -> DataFrame {
-    let ids: Vec<String> = (0..n).map(|gene| format!("{prefix}{gene}")).collect();
+fn features(prefix: &str, n: usize) -> DataFrame {
+    let ids: Vec<String> = (0..n).map(|feature| format!("{prefix}{feature}")).collect();
     DataFrame::new(n, vec![Series::new("feature_id".into(), ids).into_column()]).unwrap()
 }
 
@@ -108,7 +108,7 @@ fn joint_graph() -> Graph {
 }
 
 fn joint_writer(target: &Path) -> StoreWriter {
-    StoreWriter::create(target, &genes("g", 0), &[], TILING, false).unwrap()
+    StoreWriter::create(target, &features("g", 0), &[], TILING, false).unwrap()
 }
 
 /// Write one finished modality with the matrix `matrix` and an `X_pca` of its own.
@@ -119,9 +119,14 @@ fn write_modality(
     matrix: &CsrMatrix<u32>,
     feature_block_size: u64,
 ) {
-    let table_of_genes = genes(name, matrix.n_features as usize);
+    let table_of_features = features(name, matrix.n_features as usize);
     let mut writer = root
-        .modality(name, &table_of_genes, &counts_layer(), feature_block_size)
+        .modality(
+            name,
+            &table_of_features,
+            &counts_layer(),
+            feature_block_size,
+        )
         .unwrap();
     writer.push(&[block(matrix)]).unwrap();
     writer.add_embedding(embedding("X_pca", cells.len()));
@@ -219,7 +224,7 @@ fn modalities_and_the_joint_level_round_trip() {
     assert_eq!(read_counts(&protein.path).unwrap(), protein_matrix());
     assert_eq!(protein.schema.tiling.feature_block_size, PROTEIN_G);
     assert_eq!(
-        read_ids(&protein.path, TableAxis::Genes, 3).unwrap(),
+        read_ids(&protein.path, TableAxis::Features, 3).unwrap(),
         ["protein0", "protein1", "protein2"]
     );
     // One name at three levels, each over its own cells.
@@ -248,7 +253,7 @@ fn a_modality_has_the_bytes_of_a_store_of_its_own() {
         ..TILING
     };
     let mut writer =
-        StoreWriter::create(&alone, &genes("rna", 4), &counts_layer(), tiling, false).unwrap();
+        StoreWriter::create(&alone, &features("rna", 4), &counts_layer(), tiling, false).unwrap();
     writer.push(&[block(&rna_matrix())]).unwrap();
     writer.add_embedding(embedding("X_pca", 5));
     writer.finish(&table("cell_id", &RNA), None).unwrap();
@@ -341,7 +346,7 @@ fn a_store_without_modalities_has_no_trace_of_them() {
     let parent = tempfile::tempdir().unwrap();
     let target = parent.path().join("plain.cpx");
     let mut writer =
-        StoreWriter::create(&target, &genes("g", 4), &counts_layer(), TILING, false).unwrap();
+        StoreWriter::create(&target, &features("g", 4), &counts_layer(), TILING, false).unwrap();
     writer.push(&[block(&rna_matrix())]).unwrap();
     writer.finish(&table("cell_id", &RNA), None).unwrap();
     let names: Vec<String> = files(&target)
@@ -489,7 +494,7 @@ fn a_damaged_tree_is_refused() {
             }),
         ),
         (
-            "it cannot have genes or layers itself",
+            "it cannot have features or layers itself",
             damaged(|store| {
                 edit_json(&store.join(schema), |schema| {
                     schema["n_features"] = 3.into()
@@ -551,7 +556,7 @@ fn a_lost_chunk_of_a_modality_is_an_error_and_an_empty_one_is_not() {
     };
     let mut root = joint_writer(&target);
     let mut writer = root
-        .modality("rna", &genes("g", 2), &counts_layer(), 2)
+        .modality("rna", &features("g", 2), &counts_layer(), 2)
         .unwrap();
     writer.push(&[block(&matrix)]).unwrap();
     writer.add_embedding(zeros.clone());
@@ -601,7 +606,7 @@ fn an_unfinished_tree_leaves_nothing() {
         let mut root = joint_writer(&target);
         write_modality(&mut root, "rna", &RNA, &rna_matrix(), RNA_G);
         let mut protein = root
-            .modality("protein", &genes("p", 3), &counts_layer(), PROTEIN_G)
+            .modality("protein", &features("p", 3), &counts_layer(), PROTEIN_G)
             .unwrap();
         protein.push(&[block(&protein_matrix())]).unwrap();
         let mut open = None;
@@ -650,7 +655,7 @@ fn an_unfinished_tree_leaves_nothing() {
 fn a_modality_is_refused_where_it_cannot_be() {
     let parent = tempfile::tempdir().unwrap();
     let start = |root: &mut StoreWriter, name: &str| {
-        root.modality(name, &genes("g", 2), &counts_layer(), 1)
+        root.modality(name, &features("g", 2), &counts_layer(), 1)
             .err()
             .map(|error| error.code().to_owned())
     };
@@ -658,24 +663,24 @@ fn a_modality_is_refused_where_it_cannot_be() {
     assert_eq!(start(&mut root, "a/b").as_deref(), Some("CP-E102"));
     assert_eq!(start(&mut root, "..").as_deref(), Some("CP-E102"));
     assert_eq!(start(&mut root, "Zarr.json").as_deref(), Some("CP-E102"));
-    let mut rna = root.modality("rna", &genes("g", 0), &[], RNA_G).unwrap();
+    let mut rna = root.modality("rna", &features("g", 0), &[], RNA_G).unwrap();
     assert_eq!(start(&mut root, "RNA").as_deref(), Some("CP-E103"));
     assert_eq!(start(&mut rna, "nested").as_deref(), Some("CP-E104"));
-    let zero = root.modality("zero", &genes("g", 1), &[], 0);
+    let zero = root.modality("zero", &features("g", 1), &[], 0);
     assert_eq!(zero.err().unwrap().code(), "CP-E104");
 
-    let mut with_genes = StoreWriter::create(
+    let mut with_features = StoreWriter::create(
         &parent.path().join("b.cpx"),
-        &genes("g", 2),
+        &features("g", 2),
         &[],
         TILING,
         false,
     )
     .unwrap();
-    assert_eq!(start(&mut with_genes, "rna").as_deref(), Some("CP-E104"));
+    assert_eq!(start(&mut with_features, "rna").as_deref(), Some("CP-E104"));
     let mut with_layers = StoreWriter::create(
         &parent.path().join("c.cpx"),
-        &genes("g", 0),
+        &features("g", 0),
         &counts_layer(),
         TILING,
         false,
@@ -694,7 +699,7 @@ fn a_modality_is_never_written_in_place() {
             let error = check_target(&inside, overwrite).unwrap_err();
             assert_eq!(error.code(), "CP-E118", "{name}");
         }
-        let error = StoreWriter::create(&inside, &genes("g", 1), &[], TILING, true)
+        let error = StoreWriter::create(&inside, &features("g", 1), &[], TILING, true)
             .err()
             .unwrap();
         assert_eq!(error.code(), "CP-E118", "{name}");
@@ -711,9 +716,9 @@ fn a_modality_is_never_written_in_place() {
 #[test]
 fn a_tree_replaces_a_store_only_when_asked() {
     let (_parent, target) = cite();
-    let refused = StoreWriter::create(&target, &genes("g", 0), &[], TILING, false);
+    let refused = StoreWriter::create(&target, &features("g", 0), &[], TILING, false);
     assert_eq!(refused.err().unwrap().code(), "CP-E118");
-    let mut root = StoreWriter::create(&target, &genes("g", 0), &[], TILING, true).unwrap();
+    let mut root = StoreWriter::create(&target, &features("g", 0), &[], TILING, true).unwrap();
     write_modality(&mut root, "atac", &RNA, &rna_matrix(), 1);
     assert_eq!(
         MultimodalStore::open(&target).unwrap().modalities().len(),
@@ -736,7 +741,7 @@ fn the_source_names_its_member_only_when_given() {
         member: member.map(str::to_owned),
     };
     let mut root = joint_writer(&target);
-    let rna = root.modality("rna", &genes("g", 1), &[], 1).unwrap();
+    let rna = root.modality("rna", &features("g", 1), &[], 1).unwrap();
     rna.finish(&table("cell_id", &RNA), Some(&source(Some("mod/rna"))))
         .unwrap();
     root.finish(&table("cell_id", &RNA), Some(&source(None)))

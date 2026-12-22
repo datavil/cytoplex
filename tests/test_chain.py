@@ -19,11 +19,11 @@ import cytoplex
 import cytoplex.qc
 import polars as pl
 import pytest
-from cytoplex import _cytoplex, cell_column, gene_column
+from cytoplex import _cytoplex, cell_column, feature_column
 
 
 def _store(folder: Path) -> Path:
-    """A 2-cell, 3-gene store with one ``counts`` layer (as ``tests/test_atlas.py``)."""
+    """A 2-cell, 3-feature store with one ``counts`` layer (as ``tests/test_atlas.py``)."""
     source = folder / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(
@@ -51,10 +51,10 @@ def _chain(atlas: _cytoplex.Atlas) -> _cytoplex.Atlas:
     return (
         atlas.with_default_layer("counts")
         .with_cells(n_counts=cytoplex.qc.total_counts())
-        .with_genes(is_cd3e=gene_column("symbol") == "CD3E")
+        .with_features(is_cd3e=feature_column("symbol") == "CD3E")
         .filter(cell_column("n_counts") > 0)
-        .filter(gene_column("feature_type") == "Gene Expression")
-        .select_genes(["ENSG01", "ENSG02", "ENSG03"])
+        .filter(feature_column("feature_type") == "Gene Expression")
+        .select_features(["ENSG01", "ENSG02", "ENSG03"])
         .take_cells(["AAAC-1", "AAAG-1"])
         .normalize_total(1e4, into="normalized")
         .log1p(layer="normalized", into="log1p")
@@ -95,12 +95,12 @@ def test_chain_methods_read_nothing_and_leave_the_input_unchanged(store: Path) -
     )
 
 
-def test_filter_takes_cell_and_gene_predicates(store: Path) -> None:
+def test_filter_takes_cell_and_feature_predicates(store: Path) -> None:
     atlas = _cytoplex.scan(store)
     cells = atlas.filter(cytoplex.qc.total_counts(layer="counts") >= 6)
-    genes = atlas.filter(gene_column("symbol") == "CD4")
+    features = atlas.filter(feature_column("symbol") == "CD4")
     assert str(cells).splitlines()[0].startswith("FILTER_CELLS ")
-    assert str(genes).splitlines()[0].startswith("FILTER_GENES ")
+    assert str(features).splitlines()[0].startswith("FILTER_FEATURES ")
     for wrong in (1, "symbol", cell_column("cell_id")):
         with pytest.raises(cytoplex.ExpressionError) as raised:
             atlas.filter(wrong)  # pyright: ignore[reportCallIssue, reportArgumentType]
@@ -110,24 +110,24 @@ def test_filter_takes_cell_and_gene_predicates(store: Path) -> None:
 def test_selections_and_columns_are_checked_when_built(store: Path) -> None:
     atlas = _cytoplex.scan(store)
     with pytest.raises(cytoplex.ResolutionError) as raised:
-        atlas.select_genes(["ENSG04"])
+        atlas.select_features(["ENSG04"])
     assert raised.value.code == "CP-E210"
     assert "ENSG0" in str(raised.value)
     with pytest.raises(cytoplex.PlanError) as raised:
-        atlas.select_genes(["ENSG01", "ENSG01"])
+        atlas.select_features(["ENSG01", "ENSG01"])
     assert raised.value.code == "CP-E215"
     with pytest.raises(cytoplex.RemovedFeatureError) as raised:
-        atlas.select_genes(["ENSG01"]).select_genes(["ENSG02"])
+        atlas.select_features(["ENSG01"]).select_features(["ENSG02"])
     assert raised.value.code == "CP-E203"
     with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.take_cells([""])
     assert raised.value.code == "CP-E210"
     with pytest.raises(cytoplex.ExpressionError) as raised:
-        atlas.with_cells(n=gene_column("symbol"))  # pyright: ignore[reportArgumentType]
+        atlas.with_cells(n=feature_column("symbol"))  # pyright: ignore[reportArgumentType]
     assert raised.value.code == "CP-E205"
     assert "'with_cells' needs a CellExpr" in str(raised.value)
     with pytest.raises(cytoplex.ExpressionError) as raised:
-        atlas.with_genes(n=3)  # pyright: ignore[reportArgumentType]
+        atlas.with_features(n=3)  # pyright: ignore[reportArgumentType]
     assert raised.value.code == "CP-E205"
     with pytest.raises(cytoplex.PlanError) as raised:
         atlas.with_cells(cell_id=cell_column("cell_id"))
@@ -259,7 +259,7 @@ def test_sink_zarr_writes_the_plan_output(store: Path, tmp_path: Path) -> None:
     assert result is None
     assert calls[-1][0] == calls[-1][1] > 0
     written = _cytoplex.scan(target)
-    assert str(written).endswith("(1 cells x 3 genes)")
+    assert str(written).endswith("(1 cells x 3 features)")
     assert written.cells.names() == ["cell_id", "n_counts"]
     assert [layer["name"] for layer in written.cells.schema()["columns"]] == [
         "cell_id",
@@ -311,11 +311,11 @@ def test_collect_materializes_into_a_temporary_store(store: Path) -> None:
     collected = plan.collect(threads=1)
     lines = str(collected).splitlines()
     assert lines[0] == 'WITH_DEFAULT_LAYER "counts"'
-    assert lines[1].endswith('atlas.cpx" (1 cells x 3 genes)')
+    assert lines[1].endswith('atlas.cpx" (1 cells x 3 features)')
     folder = Path(lines[1].split('"')[1]).parent
     assert folder.is_dir()
     # Plans built on it keep the store alive; it goes with the last one.
-    derived = collected.select_genes(["ENSG01"])
+    derived = collected.select_features(["ENSG01"])
     del collected
     gc.collect()
     assert folder.is_dir()
@@ -342,10 +342,10 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
     """Runtime and stub docstrings of the methods 7.2 adds (and 7.3's ``sink_h5ad``)."""
     methods = (
         "filter",
-        "select_genes",
+        "select_features",
         "take_cells",
         "with_cells",
-        "with_genes",
+        "with_features",
         "with_embedding",
         "normalize_total",
         "log1p",
@@ -395,7 +395,7 @@ def test_docstring_examples_run(tmp_path: Path, source: str) -> None:
             "scan": _cytoplex.scan,
             "store": _store(folder),
             "cell_column": cell_column,
-            "gene_column": gene_column,
+            "feature_column": feature_column,
             "total_counts": cytoplex.qc.total_counts,
         }
         test = parser.get_doctest(docstring, globs, f"Atlas.{name}", None, 0)
@@ -410,9 +410,9 @@ def test_python_values_of_the_wrong_kind_are_coded(store: Path) -> None:
     atlas = _cytoplex.scan(store).with_default_layer("counts")
     pca = atlas.pca(into="p", n_components=1, seed=0)
     calls = [
-        lambda: atlas.select_genes("ENSG01"),
-        lambda: atlas.select_genes(None),  # pyright: ignore[reportArgumentType]
-        lambda: atlas.select_genes([1]),  # pyright: ignore[reportArgumentType]
+        lambda: atlas.select_features("ENSG01"),
+        lambda: atlas.select_features(None),  # pyright: ignore[reportArgumentType]
+        lambda: atlas.select_features([1]),  # pyright: ignore[reportArgumentType]
         lambda: atlas.take_cells("AAAC-1"),
         lambda: atlas.pca(into="p", n_components=2**70, seed=0),
         lambda: atlas.pca(into="p", n_components=True, seed=0),
@@ -432,7 +432,7 @@ def test_python_values_of_the_wrong_kind_are_coded(store: Path) -> None:
         lambda: atlas.collect(threads=2**70),
         lambda: atlas.collect(threads=1.0),  # pyright: ignore[reportArgumentType]
         lambda: atlas.with_cells(),
-        lambda: atlas.with_genes(),
+        lambda: atlas.with_features(),
         lambda: pca.neighbors("p", n_neighbors=2).leiden(seed=True, into="c"),
         lambda: pca.neighbors("p", n_neighbors=2).louvain(
             resolution=0, seed=0, into="c"

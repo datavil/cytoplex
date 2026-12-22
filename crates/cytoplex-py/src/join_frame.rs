@@ -1,4 +1,4 @@
-//! Read the Polars frame of `join_cells` and `join_genes` into the plan (issue #21).
+//! Read the Polars frame of `join_cells` and `join_features` into the plan (issue #21).
 //!
 //! Does: copy the ID column and every other column of a `polars.DataFrame` once, through
 //! Python values; hold text (`String`, `Categorical`) as an `Enum` of its distinct values
@@ -30,7 +30,7 @@ pub(crate) fn joined_frame(
 ) -> PyResult<JoinTable> {
     let method = match axis {
         Axis::Cells => "join_cells",
-        Axis::Genes => "join_genes",
+        Axis::Features => "join_features",
     };
     let refuse = |error: CytoplexError| to_py_err(py, &error);
     if !frame.is_instance(&py.import("polars")?.getattr("DataFrame")?)? {

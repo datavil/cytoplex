@@ -1,10 +1,10 @@
 //! Embeddings in a store (format.md §6): dense `float32`/`float64` arrays of one row per
-//! cell or per gene.
+//! cell or per feature.
 //!
 //! Does: [`Embedding`] holds one embedding in memory, row-major; [`read_embedding`]
 //! reads one whole from a local store and checks it against `schema.json`;
 //! `write_embedding` (the [`crate::StoreWriter`]'s) writes one as format.md §6 says:
-//! chunks of `C` (cells) or `G` (genes) rows and every component, `[bytes, zstd]`, not
+//! chunks of `C` (cells) or `G` (features) rows and every component, `[bytes, zstd]`, not
 //! sharded, all-zero chunks not stored but listed (`empty_chunks`).
 //! Does not: read part of an embedding (they are small next to the matrix: `n x width`
 //! values), or check what the values mean (`NaN` is a value, §6).
@@ -113,7 +113,7 @@ impl PcaVariance {
     }
 }
 
-/// One embedding: row `i` is cell (or gene) `i` of its store, `width` components a row.
+/// One embedding: row `i` is cell (or feature) `i` of its store, `width` components a row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Embedding {
     /// The embedding name (format.md §2.1).
@@ -148,7 +148,7 @@ impl Embedding {
 }
 
 /// Read embedding `name` of the local store at `store` whole, checked against its
-/// `schema.json` entry (axis, width, dtype, one row per cell or gene).
+/// `schema.json` entry (axis, width, dtype, one row per cell or feature).
 ///
 /// # Errors
 /// - `CP-E109` if the store's schema lists no embedding `name`.
@@ -200,7 +200,7 @@ pub fn read_embedding(store: &Path, name: &str) -> Result<Embedding, CytoplexErr
     }
     let rows = match entry.axis {
         Axis::Cells => schema.n_cells,
-        Axis::Genes => schema.n_features,
+        Axis::Features => schema.n_features,
     };
     if array.shape() != [rows, entry.width] {
         return Err(corrupt(format!(
@@ -275,7 +275,7 @@ pub(crate) fn write_embedding(
     attributes.insert("cytoplex".to_owned(), described);
     let row_name = match embedding.axis {
         Axis::Cells => "cell",
-        Axis::Genes => "feature",
+        Axis::Features => "feature",
     };
     let mut array: StoreArray =
         ArrayBuilder::new(vec![rows, width], vec![block_rows, width], data_type, fill)
@@ -325,7 +325,7 @@ fn store_rows<T: zarrs::array::Element + Copy>(
 pub(crate) fn axis_name(axis: Axis) -> &'static str {
     match axis {
         Axis::Cells => "cells",
-        Axis::Genes => "features",
+        Axis::Features => "features",
     }
 }
 

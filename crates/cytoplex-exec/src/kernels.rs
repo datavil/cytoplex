@@ -23,7 +23,7 @@
 //!   and is not the same function on every platform.
 //!
 //! A NaN stays a NaN, but its payload bits are not promised.
-//! Does not: per-gene (column) reductions (a scatter by gene index, task 5.4/6.x),
+//! Does not: per-feature (column) reductions (a scatter by feature index, task 5.4/6.x),
 //! choose float steps for parity with scanpy (the callers do, task 6.2), or check CSR structure: the
 //! callers pass a checked `CellBlock`'s `indptr` and values.
 

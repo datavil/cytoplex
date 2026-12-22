@@ -1,6 +1,6 @@
 //! Write a whole store from a stream of `CellBlock`s, atomically (format.md §10).
 //!
-//! Does: [`StoreWriter::create`] checks the gene table, tiling and layers and opens a
+//! Does: [`StoreWriter::create`] checks the feature table, tiling and layers and opens a
 //! temporary directory next to the target; [`StoreWriter::push`] takes one CellBlock per
 //! layer, the same rows in each, and writes the cell blocks they complete;
 //! [`StoreWriter::finish`] writes the rest in the order of format.md §10.2 (array
@@ -22,7 +22,7 @@
 //!
 //! Memory: per layer, fewer than `C` buffered rows, fewer than `S` unwritten entries and
 //! 8 bytes per tile between calls; during a push, a copy of the pushed rows and one
-//! `indptr` shard (see `layer_stream`). The gene table is held until `finish`.
+//! `indptr` shard (see `layer_stream`). The feature table is held until `finish`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -89,7 +89,7 @@ pub struct StoreWriter {
     modalities: Vec<String>,
     storage: Arc<FilesystemStore>,
     tiling: Tiling,
-    genes: DataFrame,
+    features: DataFrame,
     names: Vec<String>,
     dtypes: Vec<ValueDtype>,
     layers: Vec<LayerState>,
@@ -99,7 +99,8 @@ pub struct StoreWriter {
     ordered: Vec<(TableAxis, String)>,
     /// Lineage to record for derived columns in `schema.json` (format.md §8).
     lineage: Vec<(TableAxis, String, Lineage)>,
-    /// Gene columns to record as computed from the cells in `schema.json` (format.md §8).
+    /// Feature columns to record as computed from the cells in `schema.json` (format.md
+    /// §8).
     from_cells: Vec<String>,
     /// Embeddings and graphs to write at the end (format.md §6, §7).
     embeddings: Vec<Embedding>,
@@ -122,32 +123,32 @@ pub struct StoreWriter {
 impl StoreWriter {
     /// Check the inputs and start writing a store to `target` (format.md §10.1 step 1).
     ///
-    /// `genes` is the gene table (format.md §5); its rows fix the gene axis of every
-    /// layer before the first block (§10.2). `layers` lists the layers in the order
+    /// `features` is the feature table (format.md §5); its rows fix the feature axis of
+    /// every layer before the first block (§10.2). `layers` lists the layers in the order
     /// [`StoreWriter::push`] takes their blocks; it may be empty. `tiling` is the store's
     /// tile sizes (§4.1). With `overwrite`, an existing cytoplex store at `target` is
     /// replaced once the new one is complete; anything else at `target` is never
-    /// replaced. The gene table is cloned (Polars shares its buffers; no data copy).
+    /// replaced. The feature table is cloned (Polars shares its buffers; no data copy).
     ///
     /// # Errors
-    /// - `CP-E111`, `CP-E112` or `CP-E101` if `genes` breaks format.md §5.
+    /// - `CP-E111`, `CP-E112` or `CP-E101` if `features` breaks format.md §5.
     /// - `CP-E104` or `CP-E105` if `tiling` or a layer's options are out of range, or
-    ///   `genes` has more than `2^32 - 1` rows.
+    ///   `features` has more than `2^32 - 1` rows.
     /// - `CP-E102` for a bad layer name, `CP-E103` for two layers whose names differ
     ///   only in case.
     /// - `CP-E118` if `target` exists and may not be replaced.
     /// - `CP-E110` if the file system fails.
     pub fn create(
         target: &Path,
-        genes: &DataFrame,
+        features: &DataFrame,
         layers: &[LayerSpec],
         tiling: Tiling,
         overwrite: bool,
     ) -> Result<Self, CytoplexError> {
-        check_inputs(genes, layers, tiling)?;
+        check_inputs(features, layers, tiling)?;
         let dir = Arc::new(AtomicDir::create(target, overwrite)?);
         let path = dir.path().to_path_buf();
-        Self::start(dir, path, false, genes, layers, tiling)
+        Self::start(dir, path, false, features, layers, tiling)
     }
 
     /// Start writing at `path` in the temporary directory `dir`; the inputs are checked.
@@ -155,12 +156,12 @@ impl StoreWriter {
         dir: Arc<AtomicDir>,
         path: PathBuf,
         is_modality: bool,
-        genes: &DataFrame,
+        features: &DataFrame,
         layers: &[LayerSpec],
         tiling: Tiling,
     ) -> Result<Self, CytoplexError> {
         let started_at = SystemTime::now();
-        let n_features = genes.height() as u64;
+        let n_features = features.height() as u64;
         let storage = FilesystemStore::new(&path)
             .map(Arc::new)
             .map_err(|error| store_io("open store", &path.display().to_string(), error))?;
@@ -193,7 +194,7 @@ impl StoreWriter {
             modalities: Vec::new(),
             storage,
             tiling,
-            genes: genes.clone(),
+            features: features.clone(),
             names: layers.iter().map(|layer| layer.name.clone()).collect(),
             dtypes: layers.iter().map(|layer| layer.dtype).collect(),
             layers: streams,
@@ -218,36 +219,36 @@ impl StoreWriter {
     /// `modalities/<name>/` of this writer's temporary directory, so nothing exists at the
     /// target until this writer's `finish` renames the whole tree.
     ///
-    /// This writer is then the store's joint level: it has no genes and no layers, and the
-    /// cell table given to its `finish` holds every cell of every modality (see
+    /// This writer is then the store's joint level: it has no features and no layers, and
+    /// the cell table given to its `finish` holds every cell of every modality (see
     /// [`StoreWriter::joint_cell_ids`]). The modality uses this store's cell block size and
     /// its own `feature_block_size`. `schema.json` lists the modalities in the order started.
     ///
     /// # Errors
-    /// - `CP-E104` if this writer has genes or layers, or writes a modality itself; `CP-E102`
-    ///   or `CP-E103` for a bad or repeated modality name.
-    /// - Those of [`StoreWriter::create`] for `genes`, `layers` and the tile size.
+    /// - `CP-E104` if this writer has features or layers, or writes a modality itself;
+    ///   `CP-E102` or `CP-E103` for a bad or repeated modality name.
+    /// - Those of [`StoreWriter::create`] for `features`, `layers` and the tile size.
     pub fn modality(
         &mut self,
         name: &str,
-        genes: &DataFrame,
+        features: &DataFrame,
         layers: &[LayerSpec],
         feature_block_size: u64,
     ) -> Result<Self, CytoplexError> {
         self.check_usable()?;
-        if self.is_modality || self.genes.height() != 0 || !self.names.is_empty() {
+        if self.is_modality || self.features.height() != 0 || !self.names.is_empty() {
             return Err(CytoplexError::InvalidParameter {
                 parameter: format!("modality '{name}'"),
                 value: if self.is_modality {
                     "a modality of a modality".to_owned()
                 } else {
                     format!(
-                        "a modality of a store with {} genes and {} layers",
-                        self.genes.height(),
+                        "a modality of a store with {} features and {} layers",
+                        self.features.height(),
                         self.names.len()
                     )
                 },
-                accepted: "a modality of a store with no genes and no layers of its own \
+                accepted: "a modality of a store with no features and no layers of its own \
                            (format.md section 2.2)"
                     .to_owned(),
             });
@@ -268,13 +269,13 @@ impl StoreWriter {
             cell_block_size: self.tiling.cell_block_size,
             feature_block_size,
         };
-        check_inputs(genes, layers, tiling)?;
+        check_inputs(features, layers, tiling)?;
         let path = modality_path(&self.path, name);
         std::fs::create_dir_all(&path)
             .map_err(|error| store_io("create folder", &path.display().to_string(), error))?;
         // Listed from here on, so a modality that is never finished fails `finish`.
         self.modalities.push(name.to_owned());
-        Self::start(Arc::clone(&self.dir), path, true, genes, layers, tiling)
+        Self::start(Arc::clone(&self.dir), path, true, features, layers, tiling)
     }
 
     /// The cell IDs of this store's modalities in the order of its cell table (format.md
@@ -349,15 +350,15 @@ impl StoreWriter {
         self.lineage.push((axis, column.to_owned(), lineage));
     }
 
-    /// Record the gene column `column` as computed from the store's cells in `schema.json`
-    /// (`from_cells`, format.md §8, issue #16), so `aggregate()` leaves it out. A column
-    /// with lineage needs no mark. Checked by [`StoreWriter::finish`].
+    /// Record the feature column `column` as computed from the store's cells in
+    /// `schema.json` (`from_cells`, format.md §8, issue #16), so `aggregate()` leaves it
+    /// out. A column with lineage needs no mark. Checked by [`StoreWriter::finish`].
     pub fn mark_from_cells(&mut self, column: &str) {
         self.from_cells.push(column.to_owned());
     }
 
     /// Write `embedding` with the store (format.md §6): one row per cell of the store
-    /// (as many as the cell table given to `finish`) or per gene. Held until `finish`,
+    /// (as many as the cell table given to `finish`) or per feature. Held until `finish`,
     /// which checks it.
     pub fn add_embedding(&mut self, embedding: Embedding) {
         self.embeddings.push(embedding);
@@ -412,16 +413,16 @@ impl StoreWriter {
     }
 
     /// Write the next rows: `blocks[l]` holds them for layer `l` of
-    /// [`StoreWriter::create`], over all genes of the store, so its `indices` are gene
-    /// table positions. Blocks may have any number of rows, the same in every layer;
-    /// they are re-blocked into cell blocks of `C` rows (format.md §10.2). Zeros are
+    /// [`StoreWriter::create`], over all features of the store, so its `indices` are
+    /// feature table positions. Blocks may have any number of rows, the same in every
+    /// layer; they are re-blocked into cell blocks of `C` rows (format.md §10.2). Zeros are
     /// dropped (§4.6). Layers, and each shard's inner chunks, are written in parallel on
     /// the current rayon pool; the bytes do not depend on the thread count or on how rows
     /// are split into blocks (§10.3, R11). The blocks are read, not kept.
     ///
     /// # Errors
     /// - `CP-E117`, before writing anything, if the number of blocks is not the number of
-    ///   layers, or a block has another gene count, row count or dtype than it must.
+    ///   layers, or a block has another feature count, row count or dtype than it must.
     /// - `CP-E105` if the total row count would pass `2^32 - 1` (format.md §4.5).
     /// - `CP-E110` if a write fails, or an earlier one did; the writer is then unusable.
     pub fn push(&mut self, blocks: &[CellBlock]) -> Result<(), CytoplexError> {
@@ -431,7 +432,7 @@ impl StoreWriter {
             blocks,
             &self.names,
             &self.dtypes,
-            self.genes.height() as u64,
+            self.features.height() as u64,
         )?;
         let total = self.n_cells + n_rows;
         if total > u64::from(u32::MAX) {
@@ -479,7 +480,7 @@ impl StoreWriter {
     /// - `CP-E111`, `CP-E112` or `CP-E101` if `cells` breaks format.md §5.
     /// - `CP-E119` if `cells` does not have one row per pushed row.
     /// - `CP-E102` or `CP-E103` for a bad or repeated embedding or graph name, `CP-E104`
-    ///   for an embedding without one row per cell (gene) or width 0, or a graph that
+    ///   for an embedding without one row per cell (feature) or width 0, or a graph that
     ///   breaks format.md §7 over the store's cells.
     /// - `CP-E105` if `n_cells` is above `2^32 - 1`.
     /// - `CP-E112` if `cells` lacks a cell of a modality, `CP-E110` if a modality was not
@@ -521,7 +522,7 @@ impl StoreWriter {
                 n_axis: n_cells,
             });
         }
-        let n_features = self.genes.height() as u64;
+        let n_features = self.features.height() as u64;
         TileGrid::new(n_cells, n_features, self.tiling)?;
         check_members(&self.embeddings, &self.graphs, n_cells, n_features)?;
         let modalities = self.modality_entries(cells)?;
@@ -553,7 +554,7 @@ impl StoreWriter {
         for embedding in &self.embeddings {
             let block_rows = match embedding.axis {
                 Axis::Cells => self.tiling.cell_block_size,
-                Axis::Genes => self.tiling.feature_block_size,
+                Axis::Features => self.tiling.feature_block_size,
             };
             write_embedding(storage, embedding, block_rows, options.zstd_level)?;
         }
@@ -568,27 +569,27 @@ impl StoreWriter {
         }
         // ... the tables, provenance.json, schema.json, ...
         let store = self.path.clone();
-        let mut gene_columns =
-            write_table_columns(&store, TableAxis::Genes, &self.genes, self.tiling)?;
+        let mut feature_columns =
+            write_table_columns(&store, TableAxis::Features, &self.features, self.tiling)?;
         let mut cell_columns = write_table_columns(&store, TableAxis::Cells, cells, self.tiling)?;
         for (axis, name) in &self.ordered {
             let columns = match axis {
                 TableAxis::Cells => &mut cell_columns,
-                TableAxis::Genes => &mut gene_columns,
+                TableAxis::Features => &mut feature_columns,
             };
             set_ordered(*axis, columns, name)?;
         }
         for (axis, name, lineage) in &self.lineage {
             let columns = match axis {
                 TableAxis::Cells => &mut cell_columns,
-                TableAxis::Genes => &mut gene_columns,
+                TableAxis::Features => &mut feature_columns,
             };
             set_lineage(*axis, columns, name, lineage)?;
         }
         for name in &self.from_cells {
             table_column(
-                TableAxis::Genes,
-                &mut gene_columns,
+                TableAxis::Features,
+                &mut feature_columns,
                 name,
                 "be marked as computed from the cells",
             )?
@@ -609,7 +610,7 @@ impl StoreWriter {
             n_features,
             self.tiling,
             cell_columns,
-            gene_columns,
+            feature_columns,
             StoreMembers {
                 layers: summaries,
                 embeddings: self.embeddings.iter().map(Embedding::schema).collect(),
@@ -654,12 +655,12 @@ impl StoreWriter {
 
 /// Check what [`StoreWriter::create`] and [`StoreWriter::modality`] are given.
 fn check_inputs(
-    genes: &DataFrame,
+    features: &DataFrame,
     layers: &[LayerSpec],
     tiling: Tiling,
 ) -> Result<(), CytoplexError> {
-    check_table(TableAxis::Genes, genes, PlainStrings::Allowed)?;
-    TileGrid::new(0, genes.height() as u64, tiling)?;
+    check_table(TableAxis::Features, features, PlainStrings::Allowed)?;
+    TileGrid::new(0, features.height() as u64, tiling)?;
     for (position, layer) in layers.iter().enumerate() {
         validate_member_name("layer", &layer.name)?;
         layer.options.validate()?;
@@ -724,7 +725,7 @@ pub(crate) fn check_members(
     for embedding in embeddings {
         let (rows, axis) = match embedding.axis {
             Axis::Cells => (n_cells, "cell"),
-            Axis::Genes => (n_features, "gene"),
+            Axis::Features => (n_features, "feature"),
         };
         let values = embedding.values.len() as u64;
         if embedding.width == 0 || values != rows * embedding.width {
@@ -748,7 +749,7 @@ pub(crate) fn check_members(
 }
 
 /// Check one push of `context` (`StoreWriter::push`, ...) against the layers `names`
-/// of `dtypes` over `n_features` genes; its row count (0 without layers).
+/// of `dtypes` over `n_features` features; its row count (0 without layers).
 pub(crate) fn check_blocks(
     context: &str,
     blocks: &[CellBlock],
@@ -775,7 +776,7 @@ pub(crate) fn check_blocks(
             return invalid(
                 format!("{context}, layer '{name}'"),
                 format!(
-                    "the block has {} genes but the store has {n_features}",
+                    "the block has {} features but the store has {n_features}",
                     block.n_features()
                 ),
             );

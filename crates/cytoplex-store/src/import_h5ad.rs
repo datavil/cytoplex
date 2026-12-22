@@ -2,7 +2,7 @@
 //!
 //! Does: read `obs` and `var` (dataframe 0.2.0: `_index`, `column-order`; columns
 //! `array`, `string-array`, `categorical`, `nullable-integer`, `nullable-boolean`,
-//! `nullable-string-array`) into the cell and gene tables, and offer `X` and every
+//! `nullable-string-array`) into the cell and feature tables, and offer `X` and every
 //! `layers/*` member (dense `array`, `csr_matrix`, `csc_matrix`) as row sources.
 //! Does not: import `obsm`, `varm`, `obsp`, `varp`, `uns` or `raw` (format v0 gaps,
 //! deviations.md), or files written by anndata < 0.8 (no `encoding-type`).
@@ -96,8 +96,8 @@ pub(crate) fn read_h5ad<'a>(
     checked_encoding(file, "/", &file.file, OLD_ANNDATA)?;
     let mut ordered = Vec::new();
     let cells = read_dataframe(file, "obs", TableAxis::Cells, None, &mut ordered)?;
-    let genes = read_dataframe(file, "var", TableAxis::Genes, None, &mut ordered)?;
-    let shape = (cells.height() as u64, genes.height() as u64);
+    let features = read_dataframe(file, "var", TableAxis::Features, None, &mut ordered)?;
+    let shape = (cells.height() as u64, features.height() as u64);
     let mut layers = Vec::new();
     if file.exists("X") {
         layers.push(ImportLayer {
@@ -120,7 +120,7 @@ pub(crate) fn read_h5ad<'a>(
         }
     }
     if let Some(name) = raw_layer {
-        check_raw_genes(file, &genes)?;
+        check_raw_features(file, &features)?;
         layers.push(ImportLayer {
             name: name.to_owned(),
             source: matrix(file, RAW_MATRIX, shape, budget_bytes, block_rows)?,
@@ -129,17 +129,18 @@ pub(crate) fn read_h5ad<'a>(
     Ok(Import {
         kind: "h5ad",
         cells,
-        genes,
+        features,
         ordered,
         layers,
     })
 }
 
-/// `raw/X` can be a layer only if `raw` has the genes of `var` (`genes`), in their order.
+/// `raw/X` can be a layer only if `raw` has the features of `var` (`features`), in their
+/// order.
 ///
 /// # Errors
-/// `CP-E120` if the file has no `raw/X`, or `raw/var` has other genes.
-fn check_raw_genes(file: &H5File, genes: &DataFrame) -> Result<(), CytoplexError> {
+/// `CP-E120` if the file has no `raw/X`, or `raw/var` has other features.
+fn check_raw_features(file: &H5File, features: &DataFrame) -> Result<(), CytoplexError> {
     if !file.exists("raw") || !file.exists(RAW_MATRIX) {
         return Err(file.unsupported(
             RAW_MATRIX,
@@ -147,30 +148,30 @@ fn check_raw_genes(file: &H5File, genes: &DataFrame) -> Result<(), CytoplexError
             "leave raw_layer out; layer names the matrix X",
         ));
     }
-    // The gene IDs only, as written: before any suffix for repeated ones.
+    // The feature IDs only, as written: before any suffix for repeated ones.
     let raw = read_dataframe(
         file,
         "raw/var",
-        TableAxis::Genes,
+        TableAxis::Features,
         Some(&[]),
         &mut Vec::new(),
     )?;
-    let id = TableAxis::Genes.id_column();
+    let id = TableAxis::Features.id_column();
     let ids = |frame: &DataFrame| {
         frame
             .column(id)
             .cloned()
             .map_err(|error| file.read_error("raw/var", error))
     };
-    let (raw_ids, main_ids) = (ids(&raw)?, ids(genes)?);
+    let (raw_ids, main_ids) = (ids(&raw)?, ids(features)?);
     if raw_ids.equals_missing(&main_ids) {
         return Ok(());
     }
     let problem = if raw_ids.len() == main_ids.len() {
-        "raw has as many genes as X, but other ones or in another order".to_owned()
+        "raw has as many features as X, but other ones or in another order".to_owned()
     } else {
         format!(
-            "raw has {} genes and X has {}",
+            "raw has {} features and X has {}",
             raw_ids.len(),
             main_ids.len()
         )
@@ -178,7 +179,7 @@ fn check_raw_genes(file: &H5File, genes: &DataFrame) -> Result<(), CytoplexError
     Err(file.unsupported(
         "raw/var",
         &problem,
-        "leave raw_layer out; to import the raw values of X's genes, set \
+        "leave raw_layer out; to import the raw values of X's features, set \
          adata.layers['counts'] = adata.raw[:, adata.var_names].X in anndata and save the file",
     ))
 }

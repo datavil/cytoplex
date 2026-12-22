@@ -2,18 +2,18 @@
 //! (format.md §4.7, §4.8, §3 and §11 on open).
 //!
 //! Does: open a layer after checking the store's `format_version`, then for a cell and a
-//! gene selection read exactly the tiles in the product of the selected cell blocks and
-//! gene blocks (projection and predicate), check each tile, filter unselected rows and
-//! genes in memory, and yield one [`SelectedBlock`] per selected cell block, in cell
+//! feature selection read exactly the tiles in the product of the selected cell blocks and
+//! feature blocks (projection and predicate), check each tile, filter unselected rows and
+//! features in memory, and yield one [`SelectedBlock`] per selected cell block, in cell
 //! order, whatever the thread count (R11).
 //! [`LayerReader::cell_blocks_of_rows`] splits each cell block into blocks of at most a
 //! given number of selected rows, reading only those rows' entries of each tile (task
 //! 5.5's smaller blocks). A stream given [`BlockBuffers`] ([`CellBlocks::with_buffers`],
 //! cytoplex-exec's block pool) joins its blocks into buffers taken from them, so a stream
 //! whose consumer gives its blocks back allocates no new block buffers once they have
-//! grown (task 5.18). The tiles of adjacent gene blocks of a cell block are read together,
-//! one read per array, so each inner chunk is decoded once and each shard opened once
-//! (task 12.10).
+//! grown (task 5.18). The tiles of adjacent feature blocks of a cell block are read
+//! together, one read per array, so each inner chunk is decoded once and each shard opened
+//! once (task 12.10).
 //! Does not: resolve names, evaluate predicates, plan or choose a block size for a
 //! memory limit (tasks 3.x, 4.x, 5.5); it takes plain, canonical position selections.
 //! Never writes.
@@ -69,7 +69,7 @@ pub type FilesystemLayerReader = LayerReader<FilesystemStore>;
 enum Backing<S: ?Sized> {
     /// The tiles of a stored layer.
     Tiles(Box<OpenedLayer<S>>),
-    /// A matrix of an `.h5ad` file: each cell block is one tile over every gene.
+    /// A matrix of an `.h5ad` file: each cell block is one tile over every feature.
     H5ad(Box<H5adLayer>),
 }
 
@@ -81,11 +81,11 @@ pub struct SelectedBlock {
     pub cell_block: u64,
     /// Table position of the cell of each row, increasing.
     pub cells: Vec<u64>,
-    /// The rows over the selected genes.
+    /// The rows over the selected features.
     pub block: CellBlock,
 }
 
-/// The tiles of a run of adjacent gene blocks of one cell block, read together
+/// The tiles of a run of adjacent feature blocks of one cell block, read together
 /// (task 12.10): their `indptr` rows and the entries of the rows read, one read per
 /// array (format.md §4.3). A run's tiles are adjacent in `indices` and `data`
 /// (tile `b * n_feature_blocks + g`), so reading them at once decodes each inner chunk once
@@ -183,16 +183,16 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         &self.store
     }
 
-    /// Stream the `cells` x `genes` part of the layer, one [`SelectedBlock`] per cell
+    /// Stream the `cells` x `features` part of the layer, one [`SelectedBlock`] per cell
     /// block that holds a selected cell, in cell order.
     ///
     /// Reads exactly the tiles `(b, g)` with `b` a selected cell block and `g` a selected
-    /// gene block, skipping empty ones (format.md §4.7); 3 genes in one gene block read
-    /// one tile per selected cell block. CellBlock `indices` are positions in `genes`
-    /// (§4.8). Up to `blocks_in_flight` cell blocks are read at once, their tiles in
-    /// parallel on the current rayon pool; the output is the same on any thread count
-    /// (R11). An empty cell selection yields nothing; an empty gene selection yields
-    /// rows without entries and reads no tiles.
+    /// feature block, skipping empty ones (format.md §4.7); 3 features in one feature block
+    /// read one tile per selected cell block. CellBlock `indices` are positions in
+    /// `features` (§4.8). Up to `blocks_in_flight` cell blocks are read at once, their
+    /// tiles in parallel on the current rayon pool; the output is the same on any thread
+    /// count (R11). An empty cell selection yields nothing; an empty feature selection
+    /// yields rows without entries and reads no tiles.
     ///
     /// # Errors
     /// `CP-E114` before reading anything if a selection is out of range or not strictly
@@ -201,12 +201,12 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
     pub fn cell_blocks(
         &self,
         cells: &AxisSelection,
-        genes: &AxisSelection,
+        features: &AxisSelection,
         blocks_in_flight: NonZeroUsize,
     ) -> Result<CellBlocks<'_, S>, CytoplexError> {
         // A cell block never holds more than C selected rows: nothing is split.
         let max_rows = NonZeroU64::new(self.grid.cell_block_size()).unwrap_or(NonZeroU64::MIN);
-        self.cell_blocks_of_rows(cells, genes, max_rows, blocks_in_flight)
+        self.cell_blocks_of_rows(cells, features, max_rows, blocks_in_flight)
     }
 
     /// As [`LayerReader::cell_blocks`], but each cell block's selected rows come as
@@ -223,11 +223,11 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
     pub fn cell_blocks_of_rows(
         &self,
         cells: &AxisSelection,
-        genes: &AxisSelection,
+        features: &AxisSelection,
         max_rows: NonZeroU64,
         blocks_in_flight: NonZeroUsize,
     ) -> Result<CellBlocks<'_, S>, CytoplexError> {
-        self.cell_blocks_in_parts(cells, genes, max_rows, max_rows, blocks_in_flight)
+        self.cell_blocks_in_parts(cells, features, max_rows, max_rows, blocks_in_flight)
     }
 
     /// As [`LayerReader::cell_blocks_of_rows`] reading blocks of at most `max_rows`
@@ -242,7 +242,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
     pub fn cell_blocks_in_parts(
         &self,
         cells: &AxisSelection,
-        genes: &AxisSelection,
+        features: &AxisSelection,
         max_rows: NonZeroU64,
         part_rows: NonZeroU64,
         blocks_in_flight: NonZeroUsize,
@@ -265,17 +265,17 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
             Backing::Tiles(_) => grid.feature_block_size(),
             Backing::H5ad(_) => grid.n_features().max(1),
         };
-        let gene_picks = block_picks(
-            genes,
-            TableAxis::Genes,
+        let feature_picks = block_picks(
+            features,
+            TableAxis::Features,
             grid.n_features(),
             feature_block_size,
         )?;
-        let n_features = gene_picks.iter().map(BlockPick::len).sum();
+        let n_features = feature_picks.iter().map(BlockPick::len).sum();
         Ok(CellBlocks {
             reader: self,
             cell_picks,
-            gene_picks,
+            feature_picks,
             n_features,
             part_rows: usize::try_from(part_rows.get()).unwrap_or(usize::MAX),
             next: 0,
@@ -285,13 +285,13 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         })
     }
 
-    /// Read the selected rows of one cell pick over every selected gene block: its
+    /// Read the selected rows of one cell pick over every selected feature block: its
     /// tiles once, then its rows joined in parts of at most `part_rows` rows, the
     /// parts in parallel and in cell order (task 5.14; one part when it fits).
     fn read_parts(
         &self,
         (cell_pick, split): &(BlockPick, bool),
-        gene_picks: &[BlockPick],
+        feature_picks: &[BlockPick],
         n_features: u64,
         part_rows: usize,
         buffers: Option<&dyn BlockBuffers>,
@@ -302,7 +302,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         };
         let block = match dtype {
             ValueDtype::F32 => self
-                .read_parts_of::<f32>(cell_pick, *split, gene_picks, part_rows, buffers)
+                .read_parts_of::<f32>(cell_pick, *split, feature_picks, part_rows, buffers)
                 .map(|parts| {
                     parts
                         .into_iter()
@@ -313,7 +313,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
                         .collect::<Vec<_>>()
                 }),
             ValueDtype::U32 => self
-                .read_parts_of::<u32>(cell_pick, *split, gene_picks, part_rows, buffers)
+                .read_parts_of::<u32>(cell_pick, *split, feature_picks, part_rows, buffers)
                 .map(|parts| {
                     parts
                         .into_iter()
@@ -350,27 +350,27 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         &self,
         cell_pick: &BlockPick,
         split: bool,
-        gene_picks: &[BlockPick],
+        feature_picks: &[BlockPick],
         part_rows: usize,
         buffers: Option<&dyn BlockBuffers>,
     ) -> Result<Vec<JoinedPart<T>>, CytoplexError> {
         let (at, read) = match &self.layer {
             Backing::Tiles(layer) => {
-                let runs = self.tile_runs(layer, cell_pick, split, gene_picks);
-                // Collect every result in gene block order, then take the first error, so
-                // the error reported does not depend on the thread count (R11).
+                let runs = self.tile_runs(layer, cell_pick, split, feature_picks);
+                // Collect every result in feature block order, then take the first error,
+                // so the error reported does not depend on the thread count (R11).
                 let read = runs
                     .par_iter()
                     .map(|run| {
-                        self.read_run::<T>(layer, cell_pick, split, &gene_picks[run.clone()])
+                        self.read_run::<T>(layer, cell_pick, split, &feature_picks[run.clone()])
                     })
                     .collect::<Vec<_>>()
                     .into_iter()
                     .collect::<Result<Vec<_>, _>>()?;
-                (runs_at(gene_picks.len(), &runs), read)
+                (runs_at(feature_picks.len(), &runs), read)
             }
-            // No gene selected: rows without entries, nothing read.
-            Backing::H5ad(_) if gene_picks.is_empty() => (Vec::new(), Vec::new()),
+            // No feature selected: rows without entries, nothing read.
+            Backing::H5ad(_) if feature_picks.is_empty() => (Vec::new(), Vec::new()),
             Backing::H5ad(layer) => (
                 vec![Some((0, 0))],
                 vec![self.read_h5ad_rows::<T>(layer, cell_pick)?],
@@ -383,13 +383,13 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
             .par_chunks(part_rows.max(1))
             .map(|rows| {
                 let empty = empty_joined(buffers);
-                (rows.to_vec(), join_rows(rows, gene_picks, &tiles, empty))
+                (rows.to_vec(), join_rows(rows, feature_picks, &tiles, empty))
             })
             .collect())
     }
 
     /// The rows `cell_pick` spans of an `.h5ad` file's matrix, as a run of one tile over
-    /// every gene. `indptr` covers the cell block's rows up to the last one read.
+    /// every feature. `indptr` covers the cell block's rows up to the last one read.
     fn read_h5ad_rows<T: H5Value>(
         &self,
         layer: &H5adLayer,
@@ -409,8 +409,8 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         })
     }
 
-    /// The runs of `gene_picks` (as ranges of their positions) whose tiles in
-    /// `cell_pick`'s cell block are read together: adjacent gene blocks with non-empty
+    /// The runs of `feature_picks` (as ranges of their positions) whose tiles in
+    /// `cell_pick`'s cell block are read together: adjacent feature blocks with non-empty
     /// tiles, each tile within its size bound (format.md §4.5). A tile over its bound
     /// or of a `split` pick (whose rows read are not adjacent to the next tile's) is a
     /// run of its own; an empty tile is in none, so it is not read (format.md §4.7).
@@ -420,21 +420,21 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         layer: &OpenedLayer<S>,
         cell_pick: &BlockPick,
         split: bool,
-        gene_picks: &[BlockPick],
+        feature_picks: &[BlockPick],
     ) -> Vec<std::ops::Range<usize>> {
         let grid = &self.grid;
         let block = cell_pick.block;
         let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
         // Whether the last run may grow by the next adjacent tile.
         let mut open = false;
-        for (at, gene_pick) in gene_picks.iter().enumerate() {
-            let (start, end) = self.tile_entries(layer, block, gene_pick.block);
+        for (at, feature_pick) in feature_picks.iter().enumerate() {
+            let (start, end) = self.tile_entries(layer, block, feature_pick.block);
             if start == end {
                 open = false;
                 continue;
             }
-            let within = end - start <= grid.rows(block) * grid.width(gene_pick.block);
-            let adjacent = at > 0 && gene_picks[at - 1].block + 1 == gene_pick.block;
+            let within = end - start <= grid.rows(block) * grid.width(feature_pick.block);
+            let adjacent = at > 0 && feature_picks[at - 1].block + 1 == feature_pick.block;
             match runs.last_mut() {
                 Some(run) if open && within && adjacent && run.end == at => run.end = at + 1,
                 _ => runs.push(at..at + 1),
@@ -455,7 +455,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
     /// [`LayerReader::tile_runs`] (format.md §4.7), with `block` the cell pick's: their
     /// `indptr` rows in one read, then their entries in one read per array (only those
     /// of the local rows the pick spans if it is `split` from its cell block, which is
-    /// then the run's only tile). The tiles are checked in gene block order, each its
+    /// then the run's only tile). The tiles are checked in feature block order, each its
     /// `indptr` and then its rows, as reading them one by one did.
     fn read_run<T: LayerValue>(
         &self,
@@ -468,9 +468,9 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         let grid = &self.grid;
         let rows = grid.rows(block);
         // A run of more than one tile has every tile within its bound (tile_runs).
-        if let [gene_pick] = run {
-            let (start, end) = self.tile_entries(layer, block, gene_pick.block);
-            let width = grid.width(gene_pick.block);
+        if let [feature_pick] = run {
+            let (start, end) = self.tile_entries(layer, block, feature_pick.block);
+            let width = grid.width(feature_pick.block);
             // tile_offsets passed check_tile_offsets, so end >= start. Bound the tile
             // before allocating for it (format.md §4.5: tile nnz <= rows(b) * width(g)).
             if end - start > rows * width {
@@ -478,7 +478,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
                     layer: layer.name.clone(),
                     problem: format!(
                         "tile ({block}, {}): tile_offsets gives {} entries, more than its {rows} x {width} cells",
-                        gene_pick.block,
+                        feature_pick.block,
                         end - start
                     ),
                 });
@@ -542,9 +542,9 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
             (indices, data)
         };
         let mut tiles = Vec::with_capacity(run.len());
-        for (place, gene_pick) in run.iter().enumerate() {
-            let (start, end) = self.tile_entries(layer, block, gene_pick.block);
-            let tile_id = (block, gene_pick.block);
+        for (place, feature_pick) in run.iter().enumerate() {
+            let (start, end) = self.tile_entries(layer, block, feature_pick.block);
+            let tile_id = (block, feature_pick.block);
             let tile_indptr = &indptr[place * row_len..(place + 1) * row_len];
             check_tile_indptr(
                 &layer.name,
@@ -563,7 +563,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
                 tile_id,
                 tile_indptr,
                 first_row..last_row,
-                grid.width(gene_pick.block),
+                grid.width(feature_pick.block),
                 &indices[at..at + len],
             )?;
             tiles.push((at, first_entry));
@@ -597,7 +597,7 @@ impl LayerReader<FilesystemStore> {
     }
 }
 
-/// The run of each of `n_picks` gene picks and its place in the run, from
+/// The run of each of `n_picks` feature picks and its place in the run, from
 /// [`LayerReader::tile_runs`]'s `runs` (`None` for an empty tile).
 fn runs_at(n_picks: usize, runs: &[std::ops::Range<usize>]) -> Vec<Option<(usize, usize)>> {
     let mut at = vec![None; n_picks];
@@ -609,7 +609,7 @@ fn runs_at(n_picks: usize, runs: &[std::ops::Range<usize>]) -> Vec<Option<(usize
     at
 }
 
-/// The read tile of each gene pick (`None` for an empty tile), as views into the
+/// The read tile of each feature pick (`None` for an empty tile), as views into the
 /// `runs` read, placed by `at` ([`runs_at`]).
 fn run_tiles<'a, T>(
     at: &[Option<(usize, usize)>],
@@ -666,11 +666,11 @@ fn empty_joined<T: LayerValue>(buffers: Option<&dyn BlockBuffers>) -> Joined<T> 
 }
 
 /// Join `rows` (local rows of the tiles' cell block) from the read `tiles` into the
-/// `empty` buffers, in increasing gene block, entries of unselected genes dropped
+/// `empty` buffers, in increasing feature block, entries of unselected features dropped
 /// (format.md §4.8).
 fn join_rows<T: LayerValue>(
     rows: &[u32],
-    gene_picks: &[BlockPick],
+    feature_picks: &[BlockPick],
     tiles: &[Option<Tile<T>>],
     (mut indptr, mut indices, mut data): Joined<T>,
 ) -> Joined<T> {
@@ -680,14 +680,14 @@ fn join_rows<T: LayerValue>(
     indptr.push(0);
     for &row in rows {
         let row = row as usize;
-        for (gene_pick, tile) in gene_picks.iter().zip(tiles) {
+        for (feature_pick, tile) in feature_picks.iter().zip(tiles) {
             let Some(tile) = tile else { continue };
             // Rows of this pick lie in the span read: indptr[row] >= first_entry.
             let from = (tile.indptr[row] - tile.first_entry) as usize;
             let to = (tile.indptr[row + 1] - tile.first_entry) as usize;
             let (row_indices, row_data) = (&tile.indices[from..to], &tile.data[from..to]);
-            if let Some((low, high, shift)) = gene_pick.range_shift(row_indices) {
-                // A range of local positions (a whole gene block, say): its entries are
+            if let Some((low, high, shift)) = feature_pick.range_shift(row_indices) {
+                // A range of local positions (a whole feature block, say): its entries are
                 // one run of the row, each mapped to `local + shift` (task 12.10), the
                 // positions `position` gives, without a lookup per entry.
                 let at = indices.len();
@@ -699,7 +699,7 @@ fn join_rows<T: LayerValue>(
                 continue;
             }
             for (&local, &value) in row_indices.iter().zip(row_data) {
-                if let Some(position) = gene_pick.position(local) {
+                if let Some(position) = feature_pick.position(local) {
                     // position < selection length <= n_features <= 2^32 - 1.
                     indices.push(position as u32);
                     data.push(value);
@@ -802,7 +802,7 @@ pub struct CellBlocks<'a, S: ?Sized> {
     reader: &'a LayerReader<S>,
     /// Each cell pick, and whether it is a part split from its cell block.
     cell_picks: Vec<(BlockPick, bool)>,
-    gene_picks: Vec<BlockPick>,
+    feature_picks: Vec<BlockPick>,
     n_features: u64,
     /// Rows per part a read is cut into (task 5.14).
     part_rows: usize,
@@ -814,16 +814,21 @@ pub struct CellBlocks<'a, S: ?Sized> {
 }
 
 impl<'a, S: ?Sized> CellBlocks<'a, S> {
-    /// Read only the gene blocks that hold one of `genes` (store positions, issue 35):
-    /// the others give no entries. Every gene keeps its column, so a reader of `genes`
-    /// alone sees the same values. The rows of an `.h5ad` file are read whole either way.
+    /// Read only the feature blocks that hold one of `features` (store positions, issue
+    /// 35): the others give no entries. Every feature keeps its column, so a reader of
+    /// `features` alone sees the same values. The rows of an `.h5ad` file are read whole
+    /// either way.
     #[must_use]
-    pub fn only_gene_blocks_of(mut self, genes: &BTreeSet<u32>) -> Self {
+    pub fn only_feature_blocks_of(mut self, features: &BTreeSet<u32>) -> Self {
         let grid = self.reader.grid;
         if let Backing::Tiles(_) = &self.reader.layer {
             let width = grid.feature_block_size();
-            let blocks: BTreeSet<u64> = genes.iter().map(|&gene| u64::from(gene) / width).collect();
-            self.gene_picks.retain(|pick| blocks.contains(&pick.block));
+            let blocks: BTreeSet<u64> = features
+                .iter()
+                .map(|&feature| u64::from(feature) / width)
+                .collect();
+            self.feature_picks
+                .retain(|pick| blocks.contains(&pick.block));
         }
         self
     }
@@ -843,13 +848,14 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> Iterator for CellBlocks<'_, S>
     fn next(&mut self) -> Option<Self::Item> {
         if self.ready.is_empty() && self.next < self.cell_picks.len() {
             let end = (self.next + self.blocks_in_flight).min(self.cell_picks.len());
-            let (reader, gene_picks, n_features) = (self.reader, &self.gene_picks, self.n_features);
+            let (reader, feature_picks, n_features) =
+                (self.reader, &self.feature_picks, self.n_features);
             let (part_rows, buffers) = (self.part_rows, self.buffers);
             // An indexed parallel collect keeps cell order on any thread count (R11).
             let window: Vec<_> = self.cell_picks[self.next..end]
                 .par_iter()
                 .map(|cell_pick| {
-                    reader.read_parts(cell_pick, gene_picks, n_features, part_rows, buffers)
+                    reader.read_parts(cell_pick, feature_picks, n_features, part_rows, buffers)
                 })
                 .collect::<Vec<_>>()
                 .into_iter()

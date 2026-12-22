@@ -27,10 +27,10 @@
 //! `CP-E503` and the stream after it. Each computed block adds its cells to the run's
 //! progress.
 //! Operators are the per-cell maps, the cell steps (filters, `take_cells`,
-//! `with_cells`) and the gene selections of task 5.8; blocks a filter emptied are not
+//! `with_cells`) and the feature selections of task 5.8; blocks a filter emptied are not
 //! handed over, and a `take_cells` whose cells did not all reach it ends the stream
-//! with an error after its last block. The output's stream carries the genes present at
-//! its end ([`BlockStream::genes`]).
+//! with an error after its last block. The output's stream carries the features present at
+//! its end ([`BlockStream::features`]).
 //! Does not: cancel a window being computed when only dropped (it finishes, then
 //! stops), interrupt a tile read or kernel already started, or choose block sizes (the
 //! physical plan does, 5.5).
@@ -49,9 +49,9 @@ use zarrs::storage::ReadableStorageTraits;
 use polars::prelude::DataFrame;
 
 use crate::cell_block_pool::CellBlockPool;
-use crate::gene_steps::Genes;
+use crate::feature_steps::Features;
 use crate::held_store::HeldStore;
-use crate::operator::{Operator, read_genes};
+use crate::operator::{Operator, read_features};
 use crate::pipeline_block::PipelineBlock;
 use crate::run_control::RunControl;
 use crate::statistics::Statistics;
@@ -69,7 +69,7 @@ pub struct BlockStream {
     pool: Arc<CellBlockPool>,
     thread_pool: Arc<rayon::ThreadPool>,
     statistics: Statistics,
-    genes: Option<Genes>,
+    features: Option<Features>,
     /// Seconds each plan node took before the stream started, by plan node ID (task
     /// 8.5); kept apart from `statistics`, which are the same on every run (R11).
     timings: BTreeMap<u64, f64>,
@@ -133,7 +133,7 @@ impl BlockStream {
         source: StreamSource<S>,
         thread_pool: Arc<rayon::ThreadPool>,
         statistics: Statistics,
-        genes: Option<Genes>,
+        features: Option<Features>,
     ) -> Result<Self, CytoplexError>
     where
         S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
@@ -166,16 +166,16 @@ impl BlockStream {
             pool,
             thread_pool,
             statistics,
-            genes,
+            features,
             timings: BTreeMap::new(),
         })
     }
 
-    /// The genes the stream's blocks are over and their table, when the plan changes
-    /// them or computes gene columns (task 5.8); `None` when the blocks are over every
-    /// gene of the store, as stored.
-    pub fn genes(&self) -> Option<&Genes> {
-        self.genes.as_ref()
+    /// The features the stream's blocks are over and their table, when the plan changes
+    /// them or computes feature columns (task 5.8); `None` when the blocks are over every
+    /// feature of the store, as stored.
+    pub fn features(&self) -> Option<&Features> {
+        self.features.as_ref()
     }
 
     /// The statistics the cross-cell nodes below the output computed in their
@@ -328,8 +328,8 @@ impl<'a, S: ?Sized + ReadableStorageTraits + 'static> Windows<'a, S> {
         } else {
             &source.readers
         };
-        // Only the genes some step reads (issue 35).
-        let genes = read_genes(&source.operators, &source.output_layers);
+        // Only the features some step reads (issue 35).
+        let features = read_features(&source.operators, &source.output_layers);
         let streams = readers
             .iter()
             .map(|reader| {
@@ -344,8 +344,8 @@ impl<'a, S: ?Sized + ReadableStorageTraits + 'static> Windows<'a, S> {
                     // Reads take the pool's buffers, which get every block back: no
                     // new block buffers once they have grown (task 5.18).
                     .map(|stream| stream.with_buffers(pool))
-                    .map(|stream| match &genes {
-                        Some(genes) => stream.only_gene_blocks_of(genes),
+                    .map(|stream| match &features {
+                        Some(features) => stream.only_feature_blocks_of(features),
                         None => stream,
                     })
             })
@@ -396,59 +396,64 @@ impl<'a, S: ?Sized + ReadableStorageTraits + 'static> Windows<'a, S> {
         self.done = failure.is_some() || ended;
         let pool = self.pool;
         // Rayon over blocks; an indexed collect keeps cell order (R11).
-        let mut outputs: Vec<Item> = inputs
-            .into_par_iter()
-            .map(|input| {
-                source.control.check()?;
-                // Each layer goes back to the pool as soon as no later operator reads it
-                // and the output does not (task 5.16), not at the stream's end.
-                let (first, after) = source
-                    .kept
-                    .split_first()
-                    .unwrap_or((&source.output_layers, &[]));
-                let block = match input {
-                    Input::Read(block) => block,
-                    // Only the layers the first operator keeps are copied.
-                    Input::Held(held) => HeldStore::copy(held, first, pool),
-                };
-                // Progress counts the rows read, whatever filters keep.
-                let rows = block.cells.len() as u64;
-                let mut block = drop_unkept(block, first, pool);
-                let mut position = 0;
-                while let (Some(operator), Some(kept)) =
-                    (source.operators.get(position), after.get(position))
-                {
-                    // Per-cell maps right before a gene selection map only the genes it
-                    // keeps, with the same bits (task 12.10).
-                    if let (Operator::Maps(maps), Some(Operator::Genes(selection)), Some(kept)) = (
-                        operator,
-                        source.operators.get(position + 1),
-                        after.get(position + 1),
-                    ) && let Some(divisors) = maps.divisors_before_selection(&block)
+        let mut outputs: Vec<Item> =
+            inputs
+                .into_par_iter()
+                .map(|input| {
+                    source.control.check()?;
+                    // Each layer goes back to the pool as soon as no later operator reads it
+                    // and the output does not (task 5.16), not at the stream's end.
+                    let (first, after) = source
+                        .kept
+                        .split_first()
+                        .unwrap_or((&source.output_layers, &[]));
+                    let block = match input {
+                        Input::Read(block) => block,
+                        // Only the layers the first operator keeps are copied.
+                        Input::Held(held) => HeldStore::copy(held, first, pool),
+                    };
+                    // Progress counts the rows read, whatever filters keep.
+                    let rows = block.cells.len() as u64;
+                    let mut block = drop_unkept(block, first, pool);
+                    let mut position = 0;
+                    while let (Some(operator), Some(kept)) =
+                        (source.operators.get(position), after.get(position))
                     {
-                        let selected = maps.apply_then_select(
-                            block,
-                            selection,
-                            &divisors,
-                            pool,
-                            &source.store,
+                        // Per-cell maps right before a feature selection map only the features
+                        // it keeps, with the same bits (task 12.10).
+                        if let (
+                            Operator::Maps(maps),
+                            Some(Operator::Features(selection)),
+                            Some(kept),
+                        ) = (
+                            operator,
+                            source.operators.get(position + 1),
+                            after.get(position + 1),
+                        ) && let Some(divisors) = maps.divisors_before_selection(&block)
+                        {
+                            let selected = maps.apply_then_select(
+                                block,
+                                selection,
+                                &divisors,
+                                pool,
+                                &source.store,
+                                kept,
+                            )?;
+                            block = drop_unkept(selected, kept, pool);
+                            position += 2;
+                            continue;
+                        }
+                        block = drop_unkept(
+                            operator.apply(block, pool, &source.store, kept)?,
                             kept,
-                        )?;
-                        block = drop_unkept(selected, kept, pool);
-                        position += 2;
-                        continue;
+                            pool,
+                        );
+                        position += 1;
                     }
-                    block = drop_unkept(
-                        operator.apply(block, pool, &source.store, kept)?,
-                        kept,
-                        pool,
-                    );
-                    position += 1;
-                }
-                source.control.add_done(rows);
-                Ok(block)
-            })
-            .collect();
+                    source.control.add_done(rows);
+                    Ok(block)
+                })
+                .collect();
         let failed = failure.is_some() || outputs.iter().any(Result::is_err);
         outputs.extend(failure.map(Err));
         if ended && !failed {

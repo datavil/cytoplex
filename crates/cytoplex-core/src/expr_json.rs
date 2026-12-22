@@ -27,14 +27,14 @@ use cytoplex_error::CytoplexError;
 use serde::de::{self, Unexpected};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::col_name::ColName;
 use crate::expr::{
-    BinaryOp, CellAxis, CellExpr, Expr, ExprAxis, ExprNode, GeneAxis, Literal, NullTest, Operand,
-    StrFunction,
+    BinaryOp, CellAxis, CellExpr, Expr, ExprAxis, ExprNode, FeatureAxis, Literal, NullTest,
+    Operand, StrFunction,
 };
 use crate::expr_dtype::ExprDtype;
 use crate::expr_source::Source;
-use crate::feature_name::FeatureName;
-use crate::gene_qc_metric::GeneQcMetric;
+use crate::feature_qc_metric::FeatureQcMetric;
 use crate::outlier::OutlierSide;
 use crate::qc_metric::QcMetric;
 use crate::schema::Axis;
@@ -54,12 +54,12 @@ pub struct ExprJson(Vec<ExprEntry>);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ExprEntry {
-    /// `cell_column(name)` / `gene_column(name)`.
+    /// `cell_column(name)` / `feature_column(name)`.
     Column {
         /// The column name.
         name: String,
     },
-    /// `cell_column(name).recompute()` / `gene_column(name).recompute()`.
+    /// `cell_column(name).recompute()` / `feature_column(name).recompute()`.
     Recompute {
         /// The column name.
         name: String,
@@ -68,7 +68,7 @@ pub enum ExprEntry {
     GeneExpression {
         /// The layer; `null` is the plan's default layer (resolved plans name it).
         layer: Option<String>,
-        /// The gene ID.
+        /// The feature ID.
         feature_id: String,
     },
     /// `gene_expression(symbol, by='symbol', layer=layer)`, unresolved (cell axis only).
@@ -78,14 +78,14 @@ pub enum ExprEntry {
         /// The gene symbol.
         symbol: String,
     },
-    /// `cell_profile(cell_id, layer=layer)` (gene axis only).
+    /// `cell_profile(cell_id, layer=layer)` (feature axis only).
     CellProfile {
         /// The layer; `null` is the plan's default layer (resolved plans name it).
         layer: Option<String>,
         /// The cell ID.
         cell_id: String,
     },
-    /// `cell_embedding(name, component)` / `gene_embedding(name, component)`.
+    /// `cell_embedding(name, component)` / `feature_embedding(name, component)`.
     Embedding {
         /// The embedding name.
         name: String,
@@ -97,17 +97,18 @@ pub enum ExprEntry {
         /// The name as written (`CD3E`, `log1p:CD3E`).
         name: String,
     },
-    /// `total_counts(layer=layer)`, `genes_detected(...)`, `total_counts_in(genes, ...)`,
-    /// `percent_counts_in(genes, ...)` (cell axis only, task 6.1) or
-    /// `percent_counts_in_top_genes(n, ...)` (task 6.22).
+    /// `total_counts(layer=layer)`, `features_detected(...)`,
+    /// `total_counts_in(features, ...)`,
+    /// `percent_counts_in(features, ...)` (cell axis only, task 6.1) or
+    /// `percent_counts_in_top_features(n, ...)` (task 6.22).
     Qc {
         /// The metric's constructor name.
         metric: QcMetricName,
         /// The layer; `null` is the plan's default layer (resolved plans name it).
         layer: Option<String>,
-        /// The gene set, a gene expression (`null` for a metric without one).
-        genes: Option<ExprJson>,
-        /// `percent_counts_in_top_genes`' number of genes (absent for the others).
+        /// The feature set, a feature expression (`null` for a metric without one).
+        features: Option<ExprJson>,
+        /// `percent_counts_in_top_features`' number of features (absent for the others).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         n: Option<u64>,
     },
@@ -127,11 +128,11 @@ pub enum ExprEntry {
         #[serde(with = "float_text")]
         constant: f64,
     },
-    /// `cells_detected(layer=layer)`, `gene_total_counts(...)`, `gene_mean_counts(...)`
-    /// or `percent_dropout(...)` (gene axis only, task 6.13).
-    GeneQc {
+    /// `cells_detected(layer=layer)`, `feature_total_counts(...)`,
+    /// `feature_mean_counts(...)` or `percent_dropout(...)` (feature axis only, task 6.13).
+    FeatureQc {
         /// The metric, as its constructor's name.
-        metric: GeneQcMetric,
+        metric: FeatureQcMetric,
         /// The layer; `null` is the plan's default layer (resolved plans name it).
         layer: Option<String>,
     },
@@ -208,10 +209,10 @@ pub enum ExprEntry {
 #[allow(missing_docs)]
 pub enum QcMetricName {
     TotalCounts,
-    GenesDetected,
+    FeaturesDetected,
     TotalCountsIn,
     PercentCountsIn,
-    PercentCountsInTopGenes,
+    PercentCountsInTopFeatures,
 }
 
 /// A binary operator, written as its Python symbol.
@@ -353,18 +354,19 @@ impl ExprJson {
     }
 }
 
-/// The nodes of the expression nested in `entry` once expanded (a QC leaf's gene
+/// The nodes of the expression nested in `entry` once expanded (a QC leaf's feature
 /// set, task 6.1), so it counts against the outer expression's budget too.
 fn nested_size(entry: &ExprEntry) -> u64 {
-    let genes = match entry {
+    let features = match entry {
         ExprEntry::Qc {
-            genes: Some(genes), ..
-        } => genes,
+            features: Some(features),
+            ..
+        } => features,
         ExprEntry::IsOutlier { input, .. } => input,
         _ => return 0,
     };
-    let mut expanded: Vec<u64> = Vec::with_capacity(genes.0.len());
-    for entry in &genes.0 {
+    let mut expanded: Vec<u64> = Vec::with_capacity(features.0.len());
+    for entry in &features.0 {
         let size = operand_positions(entry)
             .into_iter()
             .fold(nested_size(entry).saturating_add(1), |size, operand| {
@@ -432,17 +434,17 @@ fn entry_of(node: &ExprNode, position: impl Fn(&Arc<ExprNode>) -> usize) -> Expr
             Source::Qc { layer, metric } => ExprEntry::Qc {
                 metric: match metric {
                     QcMetric::TotalCounts => QcMetricName::TotalCounts,
-                    QcMetric::GenesDetected => QcMetricName::GenesDetected,
+                    QcMetric::FeaturesDetected => QcMetricName::FeaturesDetected,
                     QcMetric::TotalCountsIn { .. } => QcMetricName::TotalCountsIn,
                     QcMetric::PercentCountsIn { .. } => QcMetricName::PercentCountsIn,
-                    QcMetric::PercentCountsInTopGenes { .. } => {
-                        QcMetricName::PercentCountsInTopGenes
+                    QcMetric::PercentCountsInTopFeatures { .. } => {
+                        QcMetricName::PercentCountsInTopFeatures
                     }
                 },
                 layer: layer.clone(),
-                genes: metric.genes().map(ExprJson::from_expr),
+                features: metric.features().map(ExprJson::from_expr),
                 n: match metric {
-                    QcMetric::PercentCountsInTopGenes { n } => Some(*n),
+                    QcMetric::PercentCountsInTopFeatures { n } => Some(*n),
                     _ => None,
                 },
             },
@@ -453,7 +455,7 @@ fn entry_of(node: &ExprNode, position: impl Fn(&Arc<ExprNode>) -> usize) -> Expr
                 side: outlier.side,
                 constant: outlier.constant,
             },
-            Source::GeneQc { layer, metric } => ExprEntry::GeneQc {
+            Source::FeatureQc { layer, metric } => ExprEntry::FeatureQc {
                 metric: *metric,
                 layer: layer.clone(),
             },
@@ -521,8 +523,8 @@ fn build_entry<A: ExprAxis>(
             return Ok(());
         }
         let (this, other) = match A::AXIS {
-            Axis::Cells => ("cell", "gene"),
-            Axis::Genes => ("gene", "cell"),
+            Axis::Cells => ("cell", "feature"),
+            Axis::Features => ("feature", "cell"),
         };
         Err(invalid(format!(
             "'{what}' makes a {other} expression, and this is a {this} expression"
@@ -558,7 +560,7 @@ fn build_entry<A: ExprAxis>(
             )
         }
         ExprEntry::CellProfile { layer, cell_id } => {
-            only_on(Axis::Genes, "cell_profile")?;
+            only_on(Axis::Features, "cell_profile")?;
             source(
                 Source::Profile {
                     layer: layer.clone(),
@@ -572,7 +574,7 @@ fn build_entry<A: ExprAxis>(
             only_on(Axis::Cells, "feature")?;
             source(
                 Source::Feature {
-                    name: FeatureName::parse(name)?,
+                    name: ColName::parse(name)?,
                 },
                 ExprDtype::Unknown,
             )
@@ -580,48 +582,53 @@ fn build_entry<A: ExprAxis>(
         ExprEntry::Qc {
             metric,
             layer,
-            genes,
+            features,
             n,
         } => {
             only_on(Axis::Cells, "qc")?;
-            let genes = genes
+            let features = features
                 .as_ref()
-                .map(|genes| {
-                    genes.to_expr::<GeneAxis>(&format!("{context} entry {position}, genes"))
+                .map(|features| {
+                    features
+                        .to_expr::<FeatureAxis>(&format!("{context} entry {position}, features"))
                 })
                 .transpose()?;
-            let needs_n = *metric == QcMetricName::PercentCountsInTopGenes;
+            let needs_n = *metric == QcMetricName::PercentCountsInTopFeatures;
             if needs_n != n.is_some() {
                 return Err(invalid(if needs_n {
-                    "'n' is missing, and percent_counts_in_top_genes needs it".to_owned()
+                    "'n' is missing, and percent_counts_in_top_features needs it".to_owned()
                 } else {
-                    "'n' is set, and only percent_counts_in_top_genes takes it".to_owned()
+                    "'n' is set, and only percent_counts_in_top_features takes it".to_owned()
                 }));
             }
-            let metric = match (metric, genes) {
-                (QcMetricName::PercentCountsInTopGenes, None) => {
-                    QcMetric::PercentCountsInTopGenes {
+            let metric = match (metric, features) {
+                (QcMetricName::PercentCountsInTopFeatures, None) => {
+                    QcMetric::PercentCountsInTopFeatures {
                         n: n.unwrap_or_default(),
                     }
                 }
                 (QcMetricName::TotalCounts, None) => QcMetric::TotalCounts,
-                (QcMetricName::GenesDetected, None) => QcMetric::GenesDetected,
-                (QcMetricName::TotalCountsIn, Some(genes)) => QcMetric::TotalCountsIn { genes },
-                (QcMetricName::PercentCountsIn, Some(genes)) => QcMetric::PercentCountsIn { genes },
+                (QcMetricName::FeaturesDetected, None) => QcMetric::FeaturesDetected,
+                (QcMetricName::TotalCountsIn, Some(features)) => {
+                    QcMetric::TotalCountsIn { features }
+                }
+                (QcMetricName::PercentCountsIn, Some(features)) => {
+                    QcMetric::PercentCountsIn { features }
+                }
                 (
                     QcMetricName::TotalCounts
-                    | QcMetricName::GenesDetected
-                    | QcMetricName::PercentCountsInTopGenes,
+                    | QcMetricName::FeaturesDetected
+                    | QcMetricName::PercentCountsInTopFeatures,
                     Some(_),
                 ) => {
                     return Err(invalid(
-                        "'genes' is set, and only total_counts_in and percent_counts_in take a gene set"
+                        "'features' is set, and only total_counts_in and percent_counts_in take a feature set"
                             .to_owned(),
                     ));
                 }
                 (QcMetricName::TotalCountsIn | QcMetricName::PercentCountsIn, None) => {
                     return Err(invalid(
-                        "'genes' is null, and total_counts_in and percent_counts_in need a gene set"
+                        "'features' is null, and total_counts_in and percent_counts_in need a feature set"
                             .to_owned(),
                     ));
                 }
@@ -651,10 +658,10 @@ fn build_entry<A: ExprAxis>(
                 expr.depth(),
             ))
         }
-        ExprEntry::GeneQc { metric, layer } => {
-            only_on(Axis::Genes, "gene_qc")?;
+        ExprEntry::FeatureQc { metric, layer } => {
+            only_on(Axis::Features, "feature_qc")?;
             source(
-                Source::GeneQc {
+                Source::FeatureQc {
                     layer: layer.clone(),
                     metric: *metric,
                 },

@@ -24,13 +24,13 @@ from cytoplex import _cytoplex
 from cytoplex.errors import MemoryLimitError
 from typing_extensions import CapsuleType
 
-# The cells x genes counts of the store below (Matrix Market is genes x cells).
+# The cells x features counts of the store below (Matrix Market is features x cells).
 COUNTS = np.array([[5, 0, 1], [0, 7, 0]], dtype=np.uint32)
 
 
 @pytest.fixture
 def store(tmp_path: Path) -> Path:
-    """A 2-cell, 3-gene store with one layer ``counts`` (as ``tests/test_terminals.py``)."""
+    """A 2-cell, 3-feature store with one layer ``counts`` (as ``tests/test_terminals.py``)."""
     source = tmp_path / "source"
     source.mkdir()
     (source / "matrix.mtx").write_text(

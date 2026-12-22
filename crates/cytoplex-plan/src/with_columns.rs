@@ -1,18 +1,18 @@
-//! The node that adds or replaces columns of the cell or the gene table, each
+//! The node that adds or replaces columns of the cell or the feature table, each
 //! computed from an expression (Polars' `with_columns`).
 //!
 //! Does: hold the named expressions, each resolved against the input when built (R6;
 //! an expression sees the input's columns, not its siblings', as in Polars). Names
 //! must be distinct, valid column names (format.md §5.6: non-empty, no `:`) and not
-//! reserved (`cell_id` and `feature_id` in either table, `symbol` in the gene table:
+//! reserved (`cell_id` and `feature_id` in either table, `symbol` in the feature table:
 //! `CP-E215`). Its output schema replaces a column of the same name in place and
 //! appends the others, each with no lineage (computed by this plan, so never stale)
-//! and the dtype [`column_dtype`] declares (Polars' own inference). A gene column whose
+//! and the dtype [`column_dtype`] declares (Polars' own inference). A feature column whose
 //! expression reads values of the cells is marked `from_cells` (format.md §8, issue #16).
 //! Changes no axis.
 //! Cell columns are
-//! per-cell; gene columns are cross-cell when they read more than gene metadata
-//! (`cell_profile`, gene embeddings), per-cell otherwise.
+//! per-cell; feature columns are cross-cell when they read more than feature metadata
+//! (`cell_profile`, feature embeddings), per-cell otherwise.
 //! Does not: evaluate anything (the executor, which casts each result to its declared
 //! dtype so data and schema agree).
 
@@ -22,8 +22,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use cytoplex_core::{
-    Axis, CellExpr, ColumnDtype, ColumnSchema, Expr, ExprAxis, ExprNode, FloatDtype, GeneExpr,
-    GeneQcMetric, LayerDtype, QcMetric, Source, holds_outlier,
+    Axis, CellExpr, ColumnDtype, ColumnSchema, Expr, ExprAxis, ExprNode, FeatureExpr,
+    FeatureQcMetric, FloatDtype, LayerDtype, QcMetric, Source, holds_outlier,
 };
 use cytoplex_error::CytoplexError;
 use polars::prelude::{DataFrame, DataType, IntoLazy, Series, col};
@@ -32,15 +32,15 @@ use crate::members::for_each_leaf;
 use crate::node::{CellScope, LogicalNode, Transform};
 use crate::plan::Plan;
 use crate::plan_schema::PlanSchema;
-use crate::select_genes::quoted;
+use crate::select_features::quoted;
 
 /// The named expressions of a [`WithColumns`], on one axis.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Columns {
     /// Cell table columns.
     Cells(Vec<(String, CellExpr)>),
-    /// Gene table columns.
-    Genes(Vec<(String, GeneExpr)>),
+    /// Feature table columns.
+    Features(Vec<(String, FeatureExpr)>),
 }
 
 /// Adds or replaces table columns computed from expressions.
@@ -59,7 +59,7 @@ impl WithColumns {
     pub fn axis(&self) -> Axis {
         match self.columns {
             Columns::Cells(_) => Axis::Cells,
-            Columns::Genes(_) => Axis::Genes,
+            Columns::Features(_) => Axis::Features,
         }
     }
 }
@@ -68,14 +68,14 @@ impl LogicalNode for WithColumns {
     fn name(&self) -> &'static str {
         match self.axis() {
             Axis::Cells => "WITH_CELLS",
-            Axis::Genes => "WITH_GENES",
+            Axis::Features => "WITH_FEATURES",
         }
     }
 
     fn method(&self) -> &'static str {
         match self.axis() {
             Axis::Cells => "with_cells",
-            Axis::Genes => "with_genes",
+            Axis::Features => "with_features",
         }
     }
 
@@ -85,7 +85,9 @@ impl LogicalNode for WithColumns {
 
     fn cell_scope(&self) -> CellScope {
         match &self.columns {
-            Columns::Genes(columns) if columns.iter().any(|(_, expr)| !expr.is_metadata_only()) => {
+            Columns::Features(columns)
+                if columns.iter().any(|(_, expr)| !expr.is_metadata_only()) =>
+            {
                 CellScope::CrossCell
             }
             // An outlier flag needs the medians over every cell first (task 6.22).
@@ -94,14 +96,14 @@ impl LogicalNode for WithColumns {
             {
                 CellScope::CrossCell
             }
-            Columns::Cells(_) | Columns::Genes(_) => CellScope::PerCell,
+            Columns::Cells(_) | Columns::Features(_) => CellScope::PerCell,
         }
     }
 
     fn describe(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.columns {
             Columns::Cells(columns) => write_columns(formatter, columns),
-            Columns::Genes(columns) => write_columns(formatter, columns),
+            Columns::Features(columns) => write_columns(formatter, columns),
         }
     }
 }
@@ -126,26 +128,26 @@ impl Transform for WithColumns {
             columns.iter().fold(schema, |schema, (name, expr)| {
                 let dtype = column_dtype(&input, A::AXIS, expr.node());
                 let mut column = ColumnSchema::new(name.clone(), dtype);
-                column.from_cells = A::AXIS == Axis::Genes && reads_cells(&input, expr.node());
+                column.from_cells = A::AXIS == Axis::Features && reads_cells(&input, expr.node());
                 schema.with_column(A::AXIS, column)
             })
         }
         match &self.columns {
             Columns::Cells(columns) => add(input.clone(), columns),
-            Columns::Genes(columns) => add(input.clone(), columns),
+            Columns::Features(columns) => add(input.clone(), columns),
         }
     }
 }
 
-/// Whether the gene expression `node` reads values computed from the cells: a layer, a gene
-/// embedding (only `pca` computes one), or a gene column that itself describes the cells.
-/// Gene metadata alone (`gene_column("chromosome") == "MT"`) does not.
+/// Whether the feature expression `node` reads values computed from the cells: a layer, a
+/// feature embedding (only `pca` computes one), or a feature column that itself describes
+/// the cells. Feature metadata alone (`feature_column("chromosome") == "MT"`) does not.
 fn reads_cells(schema: &PlanSchema, node: &ExprNode) -> bool {
     let mut found = false;
     for_each_leaf(node, &mut |source| {
         found |= match source {
             Source::Column { name } => schema
-                .column(Axis::Genes, name)
+                .column(Axis::Features, name)
                 .is_some_and(ColumnSchema::describes_cells),
             _ => true,
         };
@@ -159,11 +161,11 @@ fn reads_cells(schema: &PlanSchema, node: &ExprNode) -> bool {
 /// layer's (`float32` is `Float32`, `uint32` is `UInt32`), an embedding component its
 /// dtype. Any other expression gets the dtype Polars infers for it, asked of Polars
 /// itself with one empty stand-in column per leaf (`Enum` and `String` leaves stand in
-/// as `String`; `uint32` matrix reads, detected genes and detected cells as `Float64`, so arithmetic
-/// on counts does not wrap, task 5.8), so supertypes, literals that adapt or widen, and true division follow
-/// Polars exactly (`tests/it/column_dtype_polars.rs`). The executor casts each result to
-/// the declared dtype. `Float64` if Polars cannot say (resolution refuses such
-/// expressions first).
+/// as `String`; `uint32` matrix reads, detected features and detected cells as `Float64`,
+/// so arithmetic on counts does not wrap, task 5.8), so supertypes, literals that adapt or
+/// widen, and true division follow Polars exactly (`tests/it/column_dtype_polars.rs`). The
+/// executor casts each result to the declared dtype. `Float64` if Polars cannot say
+/// (resolution refuses such expressions first).
 pub fn column_dtype(schema: &PlanSchema, axis: Axis, node: &ExprNode) -> ColumnDtype {
     match node {
         ExprNode::Source(source) => source_dtype(schema, axis, source),
@@ -201,9 +203,10 @@ fn inferred_dtype(schema: &PlanSchema, axis: Axis, node: &ExprNode) -> Option<Co
     column_dtype_of(schema.get("out")?)
 }
 
-/// The dtype a leaf takes part in arithmetic with: a `uint32` matrix read (a gene's
-/// values or a gene's profile) and detected genes are `Float64`, so `counts - 10` does
-/// not wrap as Polars' `UInt32` would (user decision, Nov 12, 2026; deviations.md, task
+/// The dtype a leaf takes part in arithmetic with: a `uint32` matrix read (a feature's
+/// values or a feature's profile) and detected features are `Float64`, so `counts - 10`
+/// does not wrap as Polars' `UInt32` would (user decision, Nov 12, 2026; deviations.md,
+/// task
 /// 5.8). Table columns keep their dtype.
 fn arithmetic_dtype(source: &Source, dtype: ColumnDtype) -> ColumnDtype {
     match (source, dtype) {
@@ -211,7 +214,7 @@ fn arithmetic_dtype(source: &Source, dtype: ColumnDtype) -> ColumnDtype {
             Source::Expression { .. }
             | Source::Profile { .. }
             | Source::Qc { .. }
-            | Source::GeneQc { .. },
+            | Source::FeatureQc { .. },
             ColumnDtype::UInt32,
         ) => ColumnDtype::Float64,
         _ => dtype,
@@ -271,26 +274,26 @@ fn source_dtype(schema: &PlanSchema, axis: Axis, source: &Source) -> ColumnDtype
             Some(FloatDtype::Float64) => ColumnDtype::Float64,
             Some(FloatDtype::Float32) | None => ColumnDtype::Float32,
         },
-        // Counts and percentages in `f64` (scanpy: `float32`), detected genes as
+        // Counts and percentages in `f64` (scanpy: `float32`), detected features as
         // `UInt32` (scanpy: `int32`); deviations.md, task 6.1.
         Source::Qc { metric, .. } => match metric {
-            QcMetric::GenesDetected => ColumnDtype::UInt32,
+            QcMetric::FeaturesDetected => ColumnDtype::UInt32,
             QcMetric::TotalCounts
             | QcMetric::TotalCountsIn { .. }
             | QcMetric::PercentCountsIn { .. }
-            | QcMetric::PercentCountsInTopGenes { .. } => ColumnDtype::Float64,
+            | QcMetric::PercentCountsInTopFeatures { .. } => ColumnDtype::Float64,
         },
         // A flag, null for a null or `NaN` value (task 6.22).
         Source::Outlier(_) => ColumnDtype::Boolean,
         // As the per-cell metrics: detected cells as `UInt32` (scanpy: `int64`), sums,
         // means and percentages in `f64`; deviations.md, task 6.13.
-        Source::GeneQc { metric, .. } => match metric {
-            GeneQcMetric::CellsDetected => ColumnDtype::UInt32,
-            GeneQcMetric::TotalCounts | GeneQcMetric::MeanCounts | GeneQcMetric::PercentDropout => {
-                ColumnDtype::Float64
-            }
+        Source::FeatureQc { metric, .. } => match metric {
+            FeatureQcMetric::CellsDetected => ColumnDtype::UInt32,
+            FeatureQcMetric::TotalCounts
+            | FeatureQcMetric::MeanCounts
+            | FeatureQcMetric::PercentDropout => ColumnDtype::Float64,
         },
-        // Resolved expressions hold neither; a gene symbol reads a layer like a gene ID.
+        // Resolved expressions hold neither; a gene symbol reads a layer like a feature ID.
         Source::GeneSymbol { .. } | Source::Feature { .. } => ColumnDtype::Float32,
     }
 }
@@ -317,19 +320,19 @@ impl Plan {
         ))
     }
 
-    /// This plan with gene columns added or replaced; as [`Plan::with_cells`].
+    /// This plan with feature columns added or replaced; as [`Plan::with_cells`].
     ///
     /// # Errors
     /// As [`Plan::with_cells`].
-    pub fn with_genes(
+    pub fn with_features(
         self: &Arc<Self>,
-        columns: impl IntoIterator<Item = (String, GeneExpr)>,
+        columns: impl IntoIterator<Item = (String, FeatureExpr)>,
     ) -> Result<Arc<Self>, CytoplexError> {
-        self.check_open("with_genes")?;
-        let columns = self.resolve_columns("with_genes", columns)?;
+        self.check_open("with_features")?;
+        let columns = self.resolve_columns("with_features", columns)?;
         Ok(self.extend(
             WithColumns {
-                columns: Columns::Genes(columns),
+                columns: Columns::Features(columns),
             },
             Self::WithColumns,
         ))

@@ -1,9 +1,9 @@
 """Task 6.22: MAD outlier QC, cytoplex against scanpy plus the sc-best-practices function.
 
 One run of one side, timed from start to the per-cell table in memory: the QC metrics
-(total counts, genes detected, percent in the MT- genes and in the top 20 genes) and
+(total counts, features detected, percent in the MT- features and in the top 20 features) and
 four outlier flags as the sc-best-practices book computes them (log1p total counts,
-log1p genes detected and top-20 percent at 5 MADs, MT percent at 3 MADs). The cytoplex
+log1p features detected and top-20 percent at 5 MADs, MT percent at 3 MADs). The cytoplex
 side scans a store and runs one plan; the scanpy side reads an ``.h5ad`` (or a 10x
 folder), runs ``calculate_qc_metrics`` and the book's ``is_outlier``. Not part of the
 full check; time it with ``interleave.py`` (which also records CPU time and peak RSS). It
@@ -29,20 +29,20 @@ from numpy.typing import NDArray
 def run_cytoplex(store: Path, threads: int | None) -> int:
     """Cytoplex's plan; returns the number of cells any flag marks."""
     import cytoplex as cp
-    from cytoplex import gene_column, qc
+    from cytoplex import feature_column, qc
 
-    mito = gene_column("symbol").str.starts_with("MT-")
+    mito = feature_column("symbol").str.starts_with("MT-")
     cells = (
         cp.scan(store)
         .with_default_layer("counts")
         .with_cells(
             total_counts=qc.total_counts(),
-            n_genes_by_counts=qc.genes_detected(),
+            n_genes_by_counts=qc.features_detected(),
             pct_counts_mt=qc.percent_counts_in(mito),
-            pct_counts_in_top_20_genes=qc.percent_counts_in_top_genes(20),
+            pct_counts_in_top_20_genes=qc.percent_counts_in_top_features(20),
             outlier=qc.is_outlier(qc.total_counts().log1p(), 5)
-            | qc.is_outlier(qc.genes_detected().log1p(), 5)
-            | qc.is_outlier(qc.percent_counts_in_top_genes(20), 5),
+            | qc.is_outlier(qc.features_detected().log1p(), 5)
+            | qc.is_outlier(qc.percent_counts_in_top_features(20), 5),
             mt_outlier=qc.is_outlier(qc.percent_counts_in(mito), 3),
         )
         .cells.to_polars(threads=threads)

@@ -26,13 +26,13 @@ The first steps of scanpy's PBMC 3k tutorial, on the store converted above
 
 ```python
 import cytoplex as cp
-from cytoplex import cell_column, gene_column, qc
+from cytoplex import cell_column, feature_column, qc
 
 atlas = cp.scan("pbmc3k.cpx").with_default_layer("counts")
-mito = gene_column("symbol").str.starts_with("MT-")
+mito = feature_column("symbol").str.starts_with("MT-")
 hvg = (
     atlas.with_cells(
-        n_genes_by_counts=qc.genes_detected(),
+        n_genes_by_counts=qc.features_detected(),
         total_counts=qc.total_counts(),
         pct_counts_mt=qc.percent_counts_in(mito),
     )
@@ -44,7 +44,7 @@ hvg = (
     .normalize_total(1e4)  # writes the layer "normalized"
     .log1p()  # reads "normalized", writes "log1p"
     .highly_variable_genes(n_top_genes=2000)  # reads "log1p"
-    .filter(gene_column("highly_variable"))
+    .filter(feature_column("highly_variable"))
 )
 print(hvg.explain())  # the logical and optimized plans; nothing is read yet
 print(hvg.estimate())  # bytes read, peak memory and passes, before running
@@ -66,8 +66,8 @@ print(graph.estimate())
 ```
 
 The full names above are canonical. The most-typed ones have short aliases that build
-the same plan: `cytoplex.cell_col` and `cytoplex.gene_col` (as Polars' `pl.col`) for
-`cell_column` and `gene_column`, `Atlas.hvg` for `highly_variable_genes` and
+the same plan: `cytoplex.cell_col` and `cytoplex.feature_col` (as Polars' `pl.col`) for
+`cell_column` and `feature_column`, `Atlas.hvg` for `highly_variable_genes` and
 `Atlas.agg` (as Polars' `agg`) for `aggregate`.
 `explain()`, plan JSON and error messages always show the full name.
 
@@ -86,7 +86,7 @@ A smaller limit means smaller blocks and a slower run, never another result. A c
 cannot fit raises `CP-E401` before it reads the matrix, and says how much it needs. Two things
 cannot shrink: what a step holds whole (an embedding, a graph, PCA's working matrices), and
 the group of cells a store writes at a time (4,096 cells of every layer). After a filter on
-data, such as `total_counts > 500` or `highly_variable`, how many cells or genes are left is
+data, such as `total_counts > 500` or `highly_variable`, how many cells or features are left is
 only known once it has run, so what follows is counted as if it kept them all: `pca()` after
 such a filter can ask for several times what it ends up using.
 

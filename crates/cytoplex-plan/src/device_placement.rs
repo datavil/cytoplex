@@ -7,7 +7,7 @@
 //!
 //! 1. **Host steps run on the CPU**, whatever was asked: steps that move or select data
 //!    without arithmetic on the matrix (`scan`, `with_default_layer`, `on`,
-//!    `select_genes`, `take_cells`, a sink, a filter or computed column on metadata
+//!    `select_features`, `take_cells`, a sink, a filter or computed column on metadata
 //!    only). They have no device kernel to miss.
 //! 2. **`device="cpu"`** (and a plan without `on`): every step on the CPU.
 //! 3. **`device="auto"`**: each step on the first GPU found, in the order CUDA, then the
@@ -35,14 +35,14 @@
 //!    runs on the CPU (9.2).
 //! 6. **A cell filter or `with_cells` step is placed whole by its leaves** (task 9.10).
 //!    Its operations are the QC metrics its expressions read (`total_counts`,
-//!    `genes_detected`, `total_counts_in`, `percent_counts_in`), each a kernel of its own,
-//!    plus the step's method (`with_cells`, `filter_cells`; no GPU kernel) when another
-//!    leaf reads the matrix or an embedding (a gene's values) or is an outlier flag
-//!    (6.22); `percent_counts_in_top_genes` (6.22) has no GPU kernel either. So a step on a GPU
-//!    computes its QC leaves there (9.2's row sums and nnz); the rest of the step (table
-//!    columns, the arithmetic joining the leaves, the filter itself) is host work on
-//!    the values copied back, as for any step. A step reading only table columns is a
-//!    host step (rule 1).
+//!    `features_detected`, `total_counts_in`, `percent_counts_in`), each a kernel of its
+//!    own, plus the step's method (`with_cells`, `filter_cells`; no GPU kernel) when
+//!    another leaf reads the matrix or an embedding (a feature's values) or is an outlier
+//!    flag (6.22); `percent_counts_in_top_features` (6.22) has no GPU kernel either. So a
+//!    step on a GPU computes its QC leaves there (9.2's row sums and nnz); the rest of the
+//!    step (table columns, the arithmetic joining the leaves, the filter itself) is host
+//!    work on the values copied back, as for any step. A step reading only table columns is
+//!    a host step (rule 1).
 //! 7. **`pca` and exact `neighbors` run on a GPU through 9.8's CubeCL matrix kernels**
 //!    (wgpu and CUDA). Each GPU step's note says how its result compares with the
 //!    CPU's ([`Agreement`]): `within 1e-6 of cpu` for 9.2's maps and 9.10's QC metrics,
@@ -374,16 +374,16 @@ pub(crate) fn operations(node: &OptimizedNode) -> Vec<&'static str> {
                 Plan::Scan(_)
                 | Plan::WithDefaultLayer(_)
                 | Plan::OnDevice(_)
-                | Plan::SelectGenes(_)
+                | Plan::SelectFeatures(_)
                 | Plan::TakeCells(_)
                 | Plan::Sink(_) => true,
                 Plan::Filter(filter) => match filter.params().predicate() {
                     Predicate::Cells(predicate) => predicate.is_metadata_only(),
-                    Predicate::Genes(predicate) => predicate.is_metadata_only(),
+                    Predicate::Features(predicate) => predicate.is_metadata_only(),
                 },
                 Plan::WithColumns(with_columns) => match with_columns.params().columns() {
                     Columns::Cells(columns) => columns.iter().all(|(_, e)| e.is_metadata_only()),
-                    Columns::Genes(columns) => columns.iter().all(|(_, e)| e.is_metadata_only()),
+                    Columns::Features(columns) => columns.iter().all(|(_, e)| e.is_metadata_only()),
                 },
                 // Nothing to compute: their values are given.
                 Plan::WithEmbedding(_) | Plan::JoinTable(_) => true,
@@ -405,20 +405,20 @@ pub(crate) fn operations(node: &OptimizedNode) -> Vec<&'static str> {
 }
 
 /// The operations of a cell filter or `with_cells` step (task 9.10): the metric of each
-/// QC leaf (`total_counts`, `genes_detected`, `total_counts_in`, `percent_counts_in`),
+/// QC leaf (`total_counts`, `features_detected`, `total_counts_in`, `percent_counts_in`),
 /// then the step's own method (`filter_cells`, `with_cells`, which no GPU has a kernel
-/// for) if any other leaf reads more than the cell table (a gene's values, an embedding,
+/// for) if any other leaf reads more than the cell table (a feature's values, an embedding,
 /// a `.recompute()`), in first-read order without repeats. Empty when every leaf is a
 /// table column (a host step, rule 1). `None` for any other node.
 fn cell_step_operations(plan: &Plan) -> Option<Vec<&'static str>> {
     let roots: Vec<&ExprNode> = match plan {
         Plan::Filter(filter) => match filter.params().predicate() {
             Predicate::Cells(predicate) => vec![predicate.node()],
-            Predicate::Genes(_) => return None,
+            Predicate::Features(_) => return None,
         },
         Plan::WithColumns(with_columns) => match with_columns.params().columns() {
             Columns::Cells(columns) => columns.iter().map(|(_, expr)| &**expr.node()).collect(),
-            Columns::Genes(_) => return None,
+            Columns::Features(_) => return None,
         },
         _ => return None,
     };

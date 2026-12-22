@@ -8,7 +8,7 @@
 //! `dcsrch`/`dcstep` (Moré-Thuente, `ftol = 1e-3`, `gtol = 0.9`, `xtol = 0.1`, at most
 //! 20 evaluations, the step at most 1 on the first iteration), and scipy's stopping
 //! rules: the projected gradient within `pgtol = 1e-5`, or a relative reduction of the
-//! function within `factr * eps = 2.22e-9`. PyDESeq2 minimises each gene's dispersion
+//! function within `factr * eps = 2.22e-9`. PyDESeq2 minimises each feature's dispersion
 //! likelihood this way, and where the likelihood is flat (dispersions near
 //! `min_disp`) where it stops decides the estimate, so cytoplex follows it step by step
 //! rather than finding the exact minimum.

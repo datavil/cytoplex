@@ -1,4 +1,4 @@
-//! Cell and gene selections of the tile reader, split by block (format.md §4.7, §4.8).
+//! Cell and feature selections of the tile reader, split by block (format.md §4.7, §4.8).
 //!
 //! Does: hold a selection of table positions on one axis ([`AxisSelection`]), check it
 //! (in range, sorted, unique) and map it to the blocks it touches, with the selected
@@ -12,7 +12,7 @@ use cytoplex_error::CytoplexError;
 
 use crate::table_axis::TableAxis;
 
-/// The cells or genes the tile reader reads, as table positions (format.md §4.8).
+/// The cells or features the tile reader reads, as table positions (format.md §4.8).
 ///
 /// Positions are rows of `cells.parquet` or `features.parquet`, which are the matrix rows
 /// and columns (format.md §4.1). A selection is canonical: [`AxisSelection::Indices`]
@@ -288,15 +288,15 @@ mod tests {
 
     #[test]
     fn all_and_ranges_split_by_block() {
-        let all = block_picks(&AxisSelection::All, TableAxis::Genes, 7, 3).unwrap();
+        let all = block_picks(&AxisSelection::All, TableAxis::Features, 7, 3).unwrap();
         assert_eq!(
             all,
             vec![range(0, 0, 0, 3), range(1, 3, 0, 3), range(2, 6, 0, 1)]
         );
-        let part = block_picks(&AxisSelection::Range(2..5), TableAxis::Genes, 7, 3).unwrap();
+        let part = block_picks(&AxisSelection::Range(2..5), TableAxis::Features, 7, 3).unwrap();
         assert_eq!(part, vec![range(0, 0, 2, 3), range(1, 1, 0, 2)]);
         assert!(
-            block_picks(&AxisSelection::Range(4..4), TableAxis::Genes, 7, 3)
+            block_picks(&AxisSelection::Range(4..4), TableAxis::Features, 7, 3)
                 .unwrap()
                 .is_empty()
         );
@@ -311,7 +311,7 @@ mod tests {
     fn indices_group_by_block_with_positions() {
         let picks = block_picks(
             &AxisSelection::Indices(vec![1, 2, 7, 9]),
-            TableAxis::Genes,
+            TableAxis::Features,
             10,
             3,
         )
@@ -322,7 +322,7 @@ mod tests {
         assert_eq!((picks[1].block, picks[1].first_position), (2, 2));
         assert_eq!(picks[1].locals(), vec![1]);
         assert_eq!(picks[1].len(), 1);
-        // Gene 9 sits alone in block 3.
+        // Feature 9 sits alone in block 3.
         assert_eq!((picks[2].block, picks[2].first_position), (3, 3));
         assert_eq!(picks[2].locals(), vec![0]);
     }
@@ -331,7 +331,7 @@ mod tests {
     fn positions_map_back_to_the_selection() {
         let list = block_picks(
             &AxisSelection::Indices(vec![4, 5, 8]),
-            TableAxis::Genes,
+            TableAxis::Features,
             9,
             3,
         )
@@ -340,7 +340,7 @@ mod tests {
         assert_eq!(list[0].position(2), Some(1));
         assert_eq!(list[0].position(0), None);
         assert_eq!(list[1].position(2), Some(2));
-        let ranged = block_picks(&AxisSelection::Range(4..8), TableAxis::Genes, 9, 3).unwrap();
+        let ranged = block_picks(&AxisSelection::Range(4..8), TableAxis::Features, 9, 3).unwrap();
         assert_eq!(ranged[0].position(0), None);
         assert_eq!(ranged[0].position(1), Some(0));
         assert_eq!(ranged[1].position(1), Some(3));
@@ -373,7 +373,7 @@ mod tests {
     }
 
     fn problem(selection: AxisSelection, n: u64) -> String {
-        let error = block_picks(&selection, TableAxis::Genes, n, 3).unwrap_err();
+        let error = block_picks(&selection, TableAxis::Features, n, 3).unwrap_err();
         assert_eq!(error.code(), "CP-E114");
         error.to_string()
     }

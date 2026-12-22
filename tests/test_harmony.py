@@ -29,7 +29,7 @@ from typing import Any
 import cytoplex
 import numpy as np
 import pytest
-from cytoplex import _cytoplex, cell_column, gene_column, qc
+from cytoplex import _cytoplex, cell_column, feature_column, qc
 from fixtures.tutorial_samples import fetch_tutorial_samples
 from numpy.typing import NDArray
 from parity import tolerance
@@ -56,16 +56,16 @@ def samples(tmp_path_factory: pytest.TempPathFactory) -> _cytoplex.Atlas:
     )
     return (
         _cytoplex.scan(store)
-        .filter(gene_column("feature_type") == "Gene Expression")
+        .filter(feature_column("feature_type") == "Gene Expression")
         .with_default_layer("counts")
-        .with_cells(n_features=qc.genes_detected())
+        .with_cells(n_features=qc.features_detected())
         .filter(cell_column("n_features") >= 100)
         .filter(qc.cells_detected() >= 3)
         .normalize_total()
         .log1p()
         .with_default_layer("log1p")
         .highly_variable_genes(n_top_genes=2000, batch_key="sample")
-        .pca(n_components=50, seed=0, genes=gene_column("highly_variable"))
+        .pca(n_components=50, seed=0, features=feature_column("highly_variable"))
         .neighbors()
         .leiden(seed=0, resolution=0.5)
         .collect()
@@ -213,7 +213,7 @@ def test_arguments_are_coded(samples: _cytoplex.Atlas) -> None:
         ({"epsilon_harmony": -1e-3}, "epsilon_harmony"),
         ({"seed": 2**32}, "32-bit"),
         ({"into": "X pca"}, "into"),
-        ({"into": "X_pca_loadings"}, "gene embedding"),
+        ({"into": "X_pca_loadings"}, "feature embedding"),
     ]:
         arguments = {"seed": 0, **arguments}
         with pytest.raises(cytoplex.errors.PlanError, match=message) as raised:

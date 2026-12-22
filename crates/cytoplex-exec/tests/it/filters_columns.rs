@@ -1,21 +1,21 @@
-//! Task 5.8: the executor runs filters, `select_genes`, `take_cells` and computed
+//! Task 5.8: the executor runs filters, `select_features`, `take_cells` and computed
 //! columns.
 //!
 //! The 4.4 reference evaluator (`cytoplex-plan/tests/it/support.rs`, shared through `#[path]`)
-//! is the oracle: its seeded dataset is written as a real store (24 cells x 6 genes in
-//! 8 x 4 tiles, so 3 cell blocks and 2 gene blocks), random chains of the steps the
-//! executor runs (cell and gene filters over table columns, gene values and cell
-//! profiles, `select_genes`, `take_cells`, `with_cells`, `with_genes`, per-cell and
+//! is the oracle: its seeded dataset is written as a real store (24 cells x 6 features in
+//! 8 x 4 tiles, so 3 cell blocks and 2 feature blocks), random chains of the steps the
+//! executor runs (cell and feature filters over table columns, feature values and cell
+//! profiles, `select_features`, `take_cells`, `with_cells`, `with_features`, per-cell and
 //! median `normalize_total`, `log1p`, `with_default_layer`) are optimized with random
-//! rules and run by the executor, and every cell, gene, layer value and table column
+//! rules and run by the executor, and every cell, feature, layer value and table column
 //! must equal the reference's run of the logical plan (4.4 Open (1): the optimizer's
 //! rewrites checked against the real executor). Values are compared to 1e-5 relative
 //! (the executor computes in `float32`, the reference in `f64`); everything else
-//! exactly. A plan the reference cannot run (a cell or gene an earlier step removed)
+//! exactly. A plan the reference cannot run (a cell or feature an earlier step removed)
 //! must fail in the executor too (`CP-E210`). Each plan also runs at 4 threads with 3
 //! blocks in flight and blocks of 3 cells, with the same bits (R11).
 //!
-//! `uint32` gene values (the `counts` layer) take part in arithmetic as `Float64`, as
+//! `uint32` feature values (the `counts` layer) take part in arithmetic as `Float64`, as
 //! the reference reads every layer (user decision, Nov 12, 2026; deviations.md).
 //!
 //! Not covered here: per-cell QC leaves (the reference has none; `cytoplex-algo`'s `qc_parity.rs`
@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use cytoplex_core::{
-    BinaryOp, CellExpr, Expr, GeneExpr, GeneIds, GeneQcMetric, Literal, QcMetric, Tiling,
+    BinaryOp, CellExpr, Expr, FeatureExpr, FeatureIds, FeatureQcMetric, Literal, QcMetric, Tiling,
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::{CellBlock, CellValues, ExecuteOptions, Pipeline};
@@ -81,9 +81,9 @@ fn block(rows: &[Vec<f64>], dtype: ValueDtype) -> CellBlock {
     let mut indices = Vec::new();
     let mut values = Vec::new();
     for row in rows {
-        for (gene, value) in row.iter().enumerate() {
+        for (feature, value) in row.iter().enumerate() {
             if *value != 0.0 {
-                indices.push(gene as u32);
+                indices.push(feature as u32);
                 values.push(*value);
             }
         }
@@ -114,7 +114,7 @@ fn write_store(data: &Data, path: &Path) {
     };
     let mut writer = StoreWriter::create(
         path,
-        &data.genes,
+        &data.features,
         &[
             spec("counts", ValueDtype::U32),
             spec("log1p", ValueDtype::F32),
@@ -134,24 +134,24 @@ fn write_store(data: &Data, path: &Path) {
 
 fn scan(path: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(path).unwrap();
-    let ids = read_ids(path, TableAxis::Genes, schema.n_features).unwrap();
+    let ids = read_ids(path, TableAxis::Features, schema.n_features).unwrap();
     let symbols = read_symbols(path, schema.n_features).unwrap();
     Plan::scan(
         path.display().to_string(),
         schema,
-        GeneIds::new(ids).with_symbols(symbols),
+        FeatureIds::new(ids).with_symbols(symbols),
     )
 }
 
 // --- Running a plan in the executor -------------------------------------------------
 
 /// What the executor gives for an output reading everything: the cells (store
-/// positions), the cell and gene tables of the result, and each layer's dense rows.
+/// positions), the cell and feature tables of the result, and each layer's dense rows.
 #[derive(Debug)]
 struct Run {
     cells: Vec<u64>,
     cell_table: DataFrame,
-    gene_table: DataFrame,
+    feature_table: DataFrame,
     layers: BTreeMap<String, Vec<Vec<f64>>>,
     /// Every value, exactly, for comparing runs (R11).
     fingerprint: String,
@@ -211,17 +211,17 @@ fn execute(plan: &Arc<Plan>, how: How) -> Result<Run, CytoplexError> {
             cell_table.with_column(column.clone()).unwrap();
         }
     }
-    let gene_table = match stream.genes() {
-        Some(genes) => {
-            assert_eq!(genes.positions().len(), genes.table().height());
-            genes.table().clone()
+    let feature_table = match stream.features() {
+        Some(features) => {
+            assert_eq!(features.positions().len(), features.table().height());
+            features.table().clone()
         }
-        None => read_table(path, TableAxis::Genes).unwrap(),
+        None => read_table(path, TableAxis::Features).unwrap(),
     };
     let fingerprint = format!(
         "{cells:?}\n{}\n{}\n{:?}",
         frame_text(&cell_table),
-        frame_text(&gene_table),
+        frame_text(&feature_table),
         layers
             .iter()
             .map(|(name, rows)| (
@@ -236,7 +236,7 @@ fn execute(plan: &Arc<Plan>, how: How) -> Result<Run, CytoplexError> {
     Ok(Run {
         cells,
         cell_table,
-        gene_table,
+        feature_table,
         layers,
         fingerprint,
     })
@@ -266,8 +266,8 @@ fn dense(layer: &CellBlock) -> Vec<Vec<f64>> {
             let range = layer.indptr()[row] as usize..layer.indptr()[row + 1] as usize;
             let mut values = vec![0.0; n_features];
             for entry in range {
-                let gene = layer.indices()[entry] as usize;
-                values[gene] = match layer.data() {
+                let feature = layer.indices()[entry] as usize;
+                values[feature] = match layer.data() {
                     CellValues::F32(data) => f64::from(data[entry]),
                     CellValues::U32(data) => f64::from(data[entry]),
                 };
@@ -381,16 +381,16 @@ fn compare(run: &Run, reference: &Data) -> Result<(), String> {
             "cells: executor {executor_ids:?}, reference {reference_ids:?}"
         ));
     }
-    let executor_genes = support::ids(&run.gene_table, "feature_id");
-    let reference_genes = support::ids(&reference.genes, "feature_id");
-    if executor_genes != reference_genes {
+    let executor_features = support::ids(&run.feature_table, "feature_id");
+    let reference_features = support::ids(&reference.features, "feature_id");
+    if executor_features != reference_features {
         return Err(format!(
-            "genes: executor {executor_genes:?}, reference {reference_genes:?}"
+            "features: executor {executor_features:?}, reference {reference_features:?}"
         ));
     }
     for (frame, executor_frame, table) in [
         (&reference.cells, &run.cell_table, "cell"),
-        (&reference.genes, &run.gene_table, "gene"),
+        (&reference.features, &run.feature_table, "feature"),
     ] {
         for column in frame.columns() {
             let name = column.name().as_str();
@@ -513,11 +513,11 @@ fn cell_expr() -> impl Strategy<Value = CellExpr> {
     })
 }
 
-fn gene_expr() -> impl Strategy<Value = GeneExpr> {
+fn feature_expr() -> impl Strategy<Value = FeatureExpr> {
     prop_oneof![
-        Just(GeneExpr::column("highly_variable")),
+        Just(FeatureExpr::column("highly_variable")),
         (-1.0..3.0_f64).prop_map(|value| Expr::binary(
-            GeneExpr::column("mean"),
+            FeatureExpr::column("mean"),
             BinaryOp::Gt,
             Literal::Float(value)
         )
@@ -528,7 +528,7 @@ fn gene_expr() -> impl Strategy<Value = GeneExpr> {
         )
             .prop_map(|(cell_id, layer)| {
                 Expr::binary(
-                    GeneExpr::profile(Some(layer.to_owned()), cell_id),
+                    FeatureExpr::profile(Some(layer.to_owned()), cell_id),
                     BinaryOp::GtEq,
                     Literal::Float(1.0),
                 )
@@ -537,19 +537,20 @@ fn gene_expr() -> impl Strategy<Value = GeneExpr> {
     ]
 }
 
-/// A per-gene QC metric of a layer (task 6.13), half of them through `log1p`: computed
-/// as `with_genes` columns in the random chains. Filters on them are fixed cases
-/// (`gene_qc_filters_match_the_reference`): a random gene filter on data removes genes
-/// often enough that a later, overwritten (so never run, deviations.md "Unused steps")
-/// `with_cells` reading a removed gene fails in the reference only.
-fn gene_qc_expr() -> impl Strategy<Value = GeneExpr> {
+/// A per-feature QC metric of a layer (task 6.13), half of them through `log1p`: computed
+/// as `with_features` columns in the random chains. Filters on them are fixed cases
+/// (`feature_qc_filters_match_the_reference`): a random feature filter on data removes
+/// features often enough that a later, overwritten (so never run, deviations.md "Unused
+/// steps")
+/// `with_cells` reading a removed feature fails in the reference only.
+fn feature_qc_expr() -> impl Strategy<Value = FeatureExpr> {
     (
-        prop::sample::select(GeneQcMetric::ALL.to_vec()),
+        prop::sample::select(FeatureQcMetric::ALL.to_vec()),
         prop::sample::select(vec![None, Some("counts"), Some("log1p"), Some("a")]),
         any::<bool>(),
     )
         .prop_map(|(metric, layer, logged)| {
-            let expr = GeneExpr::qc(layer.map(str::to_owned), metric);
+            let expr = FeatureExpr::qc(layer.map(str::to_owned), metric);
             if logged { expr.log1p().unwrap() } else { expr }
         })
 }
@@ -580,13 +581,13 @@ fn literal() -> impl Strategy<Value = Literal> {
 enum Step {
     DefaultLayer(&'static str),
     FilterCells(CellExpr),
-    FilterGenes(GeneExpr),
-    SelectGenes(Vec<String>),
+    FilterFeatures(FeatureExpr),
+    SelectFeatures(Vec<String>),
     TakeCells(Vec<String>),
     NormalizeTotal(Option<f64>, &'static str, &'static str),
     Log1p(&'static str, &'static str),
     WithCells(&'static str, CellExpr),
-    WithGenes(&'static str, GeneExpr),
+    WithFeatures(&'static str, FeatureExpr),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -599,15 +600,15 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         1 => layers().prop_map(Step::DefaultLayer),
         4 => cell_expr().prop_map(Step::FilterCells),
-        2 => gene_expr().prop_map(Step::FilterGenes),
-        1 => ids(vec!["G0", "G1", "G2", "G3", "G5"]).prop_map(Step::SelectGenes),
+        2 => feature_expr().prop_map(Step::FilterFeatures),
+        1 => ids(vec!["G0", "G1", "G2", "G3", "G5"]).prop_map(Step::SelectFeatures),
         1 => ids(vec!["c0", "c2", "c5", "c9", "c3", "c17", "c23"]).prop_map(Step::TakeCells),
         3 => (proptest::option::of(1.0..1e4_f64), layers(), layers())
             .prop_map(|(sum, layer, into)| Step::NormalizeTotal(sum, layer, into)),
         3 => (layers(), layers()).prop_map(|(layer, into)| Step::Log1p(layer, into)),
         3 => (prop::sample::select(vec!["double", "score"]), cell_expr()).prop_map(|(name, expr)| Step::WithCells(name, expr)),
-        2 => (prop::sample::select(vec!["flag", "mean"]), gene_expr()).prop_map(|(name, expr)| Step::WithGenes(name, expr)),
-        2 => (prop::sample::select(vec!["detected", "dropout"]), gene_qc_expr()).prop_map(|(name, expr)| Step::WithGenes(name, expr)),
+        2 => (prop::sample::select(vec!["flag", "mean"]), feature_expr()).prop_map(|(name, expr)| Step::WithFeatures(name, expr)),
+        2 => (prop::sample::select(vec!["detected", "dropout"]), feature_qc_expr()).prop_map(|(name, expr)| Step::WithFeatures(name, expr)),
     ]
 }
 
@@ -615,13 +616,13 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Option<Arc<Plan>> {
     match step {
         Step::DefaultLayer(layer) => plan.with_default_layer(layer),
         Step::FilterCells(predicate) => plan.filter_cells(&predicate),
-        Step::FilterGenes(predicate) => plan.filter_genes(&predicate),
-        Step::SelectGenes(ids) => plan.select_genes(ids),
+        Step::FilterFeatures(predicate) => plan.filter_features(&predicate),
+        Step::SelectFeatures(ids) => plan.select_features(ids),
         Step::TakeCells(ids) => plan.take_cells(ids),
         Step::NormalizeTotal(sum, layer, into) => plan.normalize_total(sum, Some(layer), into),
         Step::Log1p(layer, into) => plan.log1p(Some(layer), into),
         Step::WithCells(name, expr) => plan.with_cells([(name.to_owned(), expr)]),
-        Step::WithGenes(name, expr) => plan.with_genes([(name.to_owned(), expr)]),
+        Step::WithFeatures(name, expr) => plan.with_features([(name.to_owned(), expr)]),
     }
     .ok()
 }
@@ -666,20 +667,20 @@ fn all_rules() -> How {
     }
 }
 
-/// A standard chain: filter cells on a stored column, keep three genes in a new order,
-/// compute a gene column from a cell's profile, normalize, log, compute a cell column
+/// A standard chain: filter cells on a stored column, keep three features in a new order,
+/// compute a feature column from a cell's profile, normalize, log, compute a cell column
 /// and filter on it.
 #[test]
 fn a_standard_chain_matches_the_reference() {
     let plan = scan(&fixture().path)
         .filter_cells(&Expr::binary(cell("score"), BinaryOp::Gt, Literal::Int(-2)).unwrap())
         .unwrap()
-        .select_genes(["G5".to_owned(), "G0".to_owned(), "G2".to_owned()])
+        .select_features(["G5".to_owned(), "G0".to_owned(), "G2".to_owned()])
         .unwrap()
-        .with_genes([(
+        .with_features([(
             "seen".to_owned(),
             Expr::binary(
-                GeneExpr::profile(Some("counts".to_owned()), "c1"),
+                FeatureExpr::profile(Some("counts".to_owned()), "c1"),
                 BinaryOp::Gt,
                 Literal::Int(0),
             )
@@ -707,9 +708,9 @@ fn a_standard_chain_matches_the_reference() {
         run.cells
     );
     assert_eq!(
-        support::ids(&run.gene_table, "feature_id"),
+        support::ids(&run.feature_table, "feature_id"),
         ["G5", "G0", "G2"],
-        "select_genes keeps its order"
+        "select_features keeps its order"
     );
     // The computed columns have the dtypes the plan declares.
     assert_eq!(
@@ -717,21 +718,21 @@ fn a_standard_chain_matches_the_reference() {
         &DataType::Float32
     );
     assert_eq!(
-        run.gene_table.column("seen").unwrap().dtype(),
+        run.feature_table.column("seen").unwrap().dtype(),
         &DataType::Boolean
     );
 }
 
 /// `uint32` counts are `Float64` in arithmetic (no wrapping below zero); a plain read
-/// keeps `UInt32`, a QC count of detected genes too.
-/// Task 6.13: gene filters and columns on per-gene QC metrics, over the cells present
+/// keeps `UInt32`, a QC count of detected features too.
+/// Task 6.13: feature filters and columns on per-feature QC metrics, over the cells present
 /// (after a cell filter and a `take_cells`), next to a cell's profile in the same
-/// step, under every combination of optimizer rules (a cell filter above the gene
+/// step, under every combination of optimizer rules (a cell filter above the feature
 /// step must stay above it: the metrics are over the cells below).
 #[test]
-fn gene_qc_filters_match_the_reference() {
-    let qc = |metric, layer: &str| GeneExpr::qc(Some(layer.to_owned()), metric);
-    let at_least = |expr: GeneExpr, value: f64| {
+fn feature_qc_filters_match_the_reference() {
+    let qc = |metric, layer: &str| FeatureExpr::qc(Some(layer.to_owned()), metric);
+    let at_least = |expr: FeatureExpr, value: f64| {
         Expr::binary(expr, BinaryOp::GtEq, Literal::Float(value)).unwrap()
     };
     let score =
@@ -740,50 +741,53 @@ fn gene_qc_filters_match_the_reference() {
     let detected = base
         .filter_cells(&score(-2))
         .unwrap()
-        .filter_genes(&at_least(qc(GeneQcMetric::CellsDetected, "counts"), 8.0))
+        .filter_features(&at_least(qc(FeatureQcMetric::CellsDetected, "counts"), 8.0))
         .unwrap()
         .filter_cells(&score(1))
         .unwrap();
     let taken = base
         .take_cells(["c0", "c2", "c5", "c9", "c3", "c17", "c23"].map(str::to_owned))
         .unwrap()
-        .with_genes([
+        .with_features([
             (
                 "detected".to_owned(),
-                qc(GeneQcMetric::CellsDetected, "counts"),
+                qc(FeatureQcMetric::CellsDetected, "counts"),
             ),
-            ("total".to_owned(), qc(GeneQcMetric::TotalCounts, "log1p")),
+            (
+                "total".to_owned(),
+                qc(FeatureQcMetric::TotalCounts, "log1p"),
+            ),
             (
                 "log_mean".to_owned(),
-                qc(GeneQcMetric::MeanCounts, "counts").log1p().unwrap(),
+                qc(FeatureQcMetric::MeanCounts, "counts").log1p().unwrap(),
             ),
             (
                 "dropout".to_owned(),
-                qc(GeneQcMetric::PercentDropout, "log1p"),
+                qc(FeatureQcMetric::PercentDropout, "log1p"),
             ),
         ])
         .unwrap()
-        .filter_genes(
+        .filter_features(
             &Expr::binary(
-                at_least(qc(GeneQcMetric::MeanCounts, "counts"), 0.5),
+                at_least(qc(FeatureQcMetric::MeanCounts, "counts"), 0.5),
                 BinaryOp::And,
-                at_least(GeneExpr::profile(Some("counts".to_owned()), "c9"), 0.0),
+                at_least(FeatureExpr::profile(Some("counts".to_owned()), "c9"), 0.0),
             )
             .unwrap(),
         )
         .unwrap()
         .filter_cells(&score(0))
         .unwrap();
-    // No cell left: no gene is detected, means and percentages are NaN, which is not
+    // No cell left: no feature is detected, means and percentages are NaN, which is not
     // below any number (Polars orders NaN above every number).
     let empty = base
         .filter_cells(&score(100))
         .unwrap()
-        .with_genes([("mean".to_owned(), qc(GeneQcMetric::MeanCounts, "counts"))])
+        .with_features([("mean".to_owned(), qc(FeatureQcMetric::MeanCounts, "counts"))])
         .unwrap()
-        .filter_genes(
+        .filter_features(
             &Expr::binary(
-                qc(GeneQcMetric::PercentDropout, "counts"),
+                qc(FeatureQcMetric::PercentDropout, "counts"),
                 BinaryOp::Lt,
                 Literal::Float(200.0),
             )
@@ -805,23 +809,23 @@ fn gene_qc_filters_match_the_reference() {
         }
     }
     let run = execute(&detected, all_rules()).unwrap();
-    let kept = support::ids(&run.gene_table, "feature_id");
+    let kept = support::ids(&run.feature_table, "feature_id");
     assert!(!kept.is_empty() && kept.len() < 6, "{kept:?}");
     let run = execute(&taken, all_rules()).unwrap();
     assert_eq!(
-        run.gene_table.column("detected").unwrap().dtype(),
+        run.feature_table.column("detected").unwrap().dtype(),
         &DataType::UInt32
     );
     for name in ["total", "log_mean", "dropout"] {
         assert_eq!(
-            run.gene_table.column(name).unwrap().dtype(),
+            run.feature_table.column(name).unwrap().dtype(),
             &DataType::Float64,
             "{name}"
         );
     }
     let run = execute(&empty, all_rules()).unwrap();
     assert!(run.cells.is_empty(), "{:?}", run.cells);
-    assert_eq!(run.gene_table.height(), 0);
+    assert_eq!(run.feature_table.height(), 0);
 }
 
 #[test]
@@ -837,7 +841,7 @@ fn uint32_arithmetic_does_not_wrap() {
             (
                 "detected".to_owned(),
                 Expr::binary(
-                    CellExpr::qc(Some("counts".to_owned()), QcMetric::GenesDetected).unwrap(),
+                    CellExpr::qc(Some("counts".to_owned()), QcMetric::FeaturesDetected).unwrap(),
                     BinaryOp::Sub,
                     Literal::Int(100),
                 )
@@ -845,7 +849,7 @@ fn uint32_arithmetic_does_not_wrap() {
             ),
             (
                 "n_features".to_owned(),
-                CellExpr::qc(Some("counts".to_owned()), QcMetric::GenesDetected).unwrap(),
+                CellExpr::qc(Some("counts".to_owned()), QcMetric::FeaturesDetected).unwrap(),
             ),
         ])
         .unwrap();
@@ -920,16 +924,16 @@ fn take_cells_order_and_missing_cells() {
     assert!(error.to_string().contains("removed"), "{error}");
 }
 
-/// A gene an earlier filter removed, read by `select_genes`, a cell expression or a
+/// A feature an earlier filter removed, read by `select_features`, a cell expression or a
 /// profile of a cell a filter removed: `CP-E210` naming it.
 #[test]
-fn removed_genes_and_cells_are_coded_errors() {
+fn removed_features_and_cells_are_coded_errors() {
     let base = scan(&fixture().path);
     let hvg = base
-        .filter_genes(&GeneExpr::column("highly_variable"))
+        .filter_features(&FeatureExpr::column("highly_variable"))
         .unwrap();
-    // G1 is not highly variable in the dataset (odd genes are false).
-    let selected = hvg.select_genes(["G1".to_owned()]).unwrap();
+    // G1 is not highly variable in the dataset (odd features are false).
+    let selected = hvg.select_features(["G1".to_owned()]).unwrap();
     let error = execute(&selected, all_rules()).unwrap_err();
     assert_eq!(error.code(), "CP-E210");
     assert!(error.to_string().contains("'G1'"), "{error}");
@@ -946,9 +950,9 @@ fn removed_genes_and_cells_are_coded_errors() {
     let profile = base
         .take_cells(["c2".to_owned()])
         .unwrap()
-        .filter_genes(
+        .filter_features(
             &Expr::binary(
-                GeneExpr::profile(Some("counts".to_owned()), "c5"),
+                FeatureExpr::profile(Some("counts".to_owned()), "c5"),
                 BinaryOp::Gt,
                 Literal::Int(0),
             )
@@ -1008,7 +1012,7 @@ fn one_row_blocks_give_the_same_bits() {
     }
 }
 
-/// A step reading a gene column `highly_variable_genes` writes reads the written one
+/// A step reading a feature column `highly_variable_genes` writes reads the written one
 /// (6.3), not the stored `highly_variable` of the same name; a new one like
 /// `dispersions_norm` is there too.
 #[test]
@@ -1021,8 +1025,8 @@ fn columns_hvg_writes_are_read_downstream() {
             None,
         )
         .unwrap();
-    let all_genes = execute(&hvg, all_rules()).unwrap().gene_table;
-    let flags: Vec<bool> = all_genes
+    let all_features = execute(&hvg, all_rules()).unwrap().feature_table;
+    let flags: Vec<bool> = all_features
         .column("highly_variable")
         .unwrap()
         .bool()
@@ -1030,7 +1034,7 @@ fn columns_hvg_writes_are_read_downstream() {
         .iter()
         .map(Option::unwrap)
         .collect();
-    let norms: Vec<f64> = all_genes
+    let norms: Vec<f64> = all_features
         .column("dispersions_norm")
         .unwrap()
         .f64()
@@ -1038,7 +1042,7 @@ fn columns_hvg_writes_are_read_downstream() {
         .iter()
         .map(|value| value.unwrap_or(f64::NAN))
         .collect();
-    let ids: Vec<String> = all_genes
+    let ids: Vec<String> = all_features
         .column("feature_id")
         .unwrap()
         .str()
@@ -1046,17 +1050,22 @@ fn columns_hvg_writes_are_read_downstream() {
         .iter()
         .map(|id| id.unwrap().to_owned())
         .collect();
-    // Six genes in 20 bins: each bin's dispersion is normalised to 1, ties are
-    // flagged together (as scanpy's `>=` cutoff), the unexpressed gene is not.
+    // Six features in 20 bins: each bin's dispersion is normalised to 1, ties are
+    // flagged together (as scanpy's `>=` cutoff), the unexpressed feature is not.
     assert!(flags.contains(&true) && flags.contains(&false), "{flags:?}");
     for column in ["highly_variable", "dispersions_norm"] {
         let predicate = match column {
-            "highly_variable" => GeneExpr::column(column),
-            _ => Expr::binary(GeneExpr::column(column), BinaryOp::Gt, Literal::Float(0.0)).unwrap(),
+            "highly_variable" => FeatureExpr::column(column),
+            _ => Expr::binary(
+                FeatureExpr::column(column),
+                BinaryOp::Gt,
+                Literal::Float(0.0),
+            )
+            .unwrap(),
         };
-        let kept = execute(&hvg.filter_genes(&predicate).unwrap(), all_rules())
+        let kept = execute(&hvg.filter_features(&predicate).unwrap(), all_rules())
             .unwrap()
-            .gene_table;
+            .feature_table;
         let kept: Vec<String> = kept
             .column("feature_id")
             .unwrap()
@@ -1068,11 +1077,11 @@ fn columns_hvg_writes_are_read_downstream() {
         let expected: Vec<String> = ids
             .iter()
             .enumerate()
-            .filter(|&(gene, _)| match column {
-                "highly_variable" => flags[gene],
+            .filter(|&(feature, _)| match column {
+                "highly_variable" => flags[feature],
                 // A NaN cytoplex writes compares as in Polars, above every number
                 // (deviations.md, `NaN` in float metadata).
-                _ => norms[gene] > 0.0 || norms[gene].is_nan(),
+                _ => norms[feature] > 0.0 || norms[feature].is_nan(),
             })
             .map(|(_, id)| id.clone())
             .collect();
@@ -1121,8 +1130,8 @@ fn cell_steps_read_a_layer_the_output_does_not_keep() {
         .log1p(Some("norm"), "out")
         .unwrap()
         .with_cells([(
-            "norm_genes".to_owned(),
-            CellExpr::qc(norm(), QcMetric::GenesDetected).unwrap(),
+            "norm_features".to_owned(),
+            CellExpr::qc(norm(), QcMetric::FeaturesDetected).unwrap(),
         )])
         .unwrap()
         .filter_cells(
@@ -1134,13 +1143,15 @@ fn cell_steps_read_a_layer_the_output_does_not_keep() {
             .unwrap(),
         )
         .unwrap()
-        .filter_cells(&Expr::binary(cell("norm_genes"), BinaryOp::GtEq, Literal::Int(2)).unwrap())
+        .filter_cells(
+            &Expr::binary(cell("norm_features"), BinaryOp::GtEq, Literal::Int(2)).unwrap(),
+        )
         .unwrap();
     let only_out = Output::members(
         &plan,
         [
             cytoplex_plan::Member::Layer("out".to_owned()),
-            cytoplex_plan::Member::CellColumn("norm_genes".to_owned()),
+            cytoplex_plan::Member::CellColumn("norm_features".to_owned()),
         ],
     )
     .unwrap();

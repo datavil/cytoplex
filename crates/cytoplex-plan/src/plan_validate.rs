@@ -11,7 +11,7 @@
 //! text has no diagnostics exactly when `from_json` reads it, and when it has, the
 //! first diagnostic has the code `from_json` raises.
 //! Does not: raise, or read a store. The schema checks the shape only; names, layers,
-//! expression kinds, IDs and inputs in order, and gene IDs against the scan's schema are
+//! expression kinds, IDs and inputs in order, and feature IDs against the scan's schema are
 //! the replay's.
 
 use std::sync::LazyLock;

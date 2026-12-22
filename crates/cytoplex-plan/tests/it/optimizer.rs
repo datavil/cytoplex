@@ -12,7 +12,7 @@ use crate::support;
 
 use std::sync::Arc;
 
-use cytoplex_core::{BinaryOp, CellExpr, Expr, GeneExpr, Literal};
+use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, Literal};
 use cytoplex_plan::{
     Cluster, ClusterMethod, HvgFlavor, Member, Metric, NeighborSearch, Neighbors, OptimizeOptions,
     OptimizedPlan, Output, Plan, Sink, all_members, optimize,
@@ -98,7 +98,7 @@ fn reuse() -> OptimizeOptions {
 }
 
 /// Every member of the store, as a scan with projection pushdown off reads it.
-const ALL: &str = "[layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]";
+const ALL: &str = "[layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]";
 
 // --- Predicate pushdown -----------------------------------------------------------
 
@@ -119,11 +119,11 @@ fn predicate_pushdown_moves_a_cell_filter_below_per_cell_nodes() {
         &optimized(&outputs, OptimizeOptions::NONE),
         &format!(
             r#"
-output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:double, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:double, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #3 FILTER_CELLS cell_column('batch') == 'b1' <- #2 (node 3)
 #2 WITH_CELLS "double" = cell_column('score') * 2 <- #1 (node 2)
 #1 LOG1P "counts" -> "logc" <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -131,11 +131,11 @@ output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:doubl
         &optimized(&outputs, predicate_pushdown()),
         &format!(
             r#"
-output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:double, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:double, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #3 WITH_CELLS "double" = cell_column('score') * 2 <- #2 (node 2)
 #2 LOG1P "counts" -> "logc" <- #1 (node 1)
 #1 FILTER_CELLS cell_column('batch') == 'b1' <- #0 (node 3)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -143,7 +143,7 @@ output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:doubl
 
 #[test]
 fn predicate_pushdown_stops_at_cross_cell_nodes() {
-    // `normalize_total` to the median total, `scale`, `pca`, `neighbors` and a gene
+    // `normalize_total` to the median total, `scale`, `pca`, `neighbors` and a feature
     // filter on a cell's profile all need every cell first.
     let median = scan()
         .normalize_total(None, Some("counts"), "norm")
@@ -156,11 +156,11 @@ fn predicate_pushdown_stops_at_cross_cell_nodes() {
         &optimized(&[Output::all(&median)], predicate_pushdown()),
         &format!(
             r#"
-output #3 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #3 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #3 LOG1P "norm" -> "logn" <- #2 (node 2)
 #2 FILTER_CELLS cell_column('score') > 0.0 <- #1 (node 3)
 #1 NORMALIZE_TOTAL "counts" -> "norm" target_sum=median <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -173,59 +173,59 @@ output #3 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch,
         &optimized(&[Output::all(&pca)], predicate_pushdown()),
         &format!(
             r#"
-output #2 reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_new, embedding:X_new_loadings, embedding:X_pca, graph:connectivities]
+output #2 reads [layer:counts, layer:log1p, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_new, embedding:X_new_loadings, embedding:X_pca, graph:connectivities]
 #2 FILTER_CELLS cell_column('score') > 0.0 <- #1 (node 2)
 #1 PCA "log1p" -> "X_new" n_components=2 seed=0 <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
     let profile = Expr::binary(
-        GeneExpr::profile(Some("counts".to_owned()), "c1"),
+        FeatureExpr::profile(Some("counts".to_owned()), "c1"),
         BinaryOp::Gt,
         Literal::Float(0.0),
     )
     .unwrap();
-    let gene_filter = scan()
-        .filter_genes(&profile)
+    let feature_filter = scan()
+        .filter_features(&profile)
         .unwrap()
         .filter_cells(&gt(cell("score"), 0.0))
         .unwrap();
     assert_snapshot(
-        &optimized(&[Output::all(&gene_filter)], predicate_pushdown()),
+        &optimized(&[Output::all(&feature_filter)], predicate_pushdown()),
         &format!(
             r#"
 output #2 reads {ALL}
 #2 FILTER_CELLS cell_column('score') > 0.0 <- #1 (node 2)
-#1 FILTER_GENES cell_profile('c1', layer='counts') > 0.0 <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#1 FILTER_FEATURES cell_profile('c1', layer='counts') > 0.0 <- #0 (node 1)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
-    // A per-gene QC metric is over the cells below it (task 6.13): a cell filter above
+    // A per-feature QC metric is over the cells below it (task 6.13): a cell filter above
     // stays above.
     let detected = Expr::binary(
-        GeneExpr::qc(
+        FeatureExpr::qc(
             Some("counts".to_owned()),
-            cytoplex_core::GeneQcMetric::CellsDetected,
+            cytoplex_core::FeatureQcMetric::CellsDetected,
         ),
         BinaryOp::GtEq,
         Literal::Int(3),
     )
     .unwrap();
-    let gene_filter = scan()
-        .filter_genes(&detected)
+    let feature_filter = scan()
+        .filter_features(&detected)
         .unwrap()
         .filter_cells(&gt(cell("score"), 0.0))
         .unwrap();
     assert_snapshot(
-        &optimized(&[Output::all(&gene_filter)], predicate_pushdown()),
+        &optimized(&[Output::all(&feature_filter)], predicate_pushdown()),
         &format!(
             r#"
 output #2 reads {ALL}
 #2 FILTER_CELLS cell_column('score') > 0.0 <- #1 (node 2)
-#1 FILTER_GENES cells_detected(layer='counts') >= 3 <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#1 FILTER_FEATURES cells_detected(layer='counts') >= 3 <- #0 (node 1)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -247,18 +247,18 @@ fn predicate_pushdown_stops_where_the_predicate_reads_what_a_node_writes() {
         &optimized(&[Output::all(&plan)], predicate_pushdown()),
         &format!(
             r#"
-output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #3 FILTER_CELLS gene_expression('G1', layer='logc') > 0.5 <- #2 (node 3)
 #2 LOG1P "counts" -> "logc" <- #1 (node 2)
 #1 WITH_DEFAULT_LAYER "counts" <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
 }
 
 #[test]
-fn predicate_pushdown_keeps_cell_order_and_gene_dependent_predicates() {
+fn predicate_pushdown_keeps_cell_order_and_feature_dependent_predicates() {
     // Below a `take_cells` the filter would drop a taken cell before it is taken.
     let taken = scan()
         .take_cells(["c5", "c1", "c4"].map(str::to_owned))
@@ -271,18 +271,18 @@ fn predicate_pushdown_keeps_cell_order_and_gene_dependent_predicates() {
         &optimized(&[Output::all(&taken)], predicate_pushdown()),
         &format!(
             r#"
-output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #3 LOG1P "counts" -> "logc" <- #2 (node 2)
 #2 FILTER_CELLS cell_column('score') > 0.0 <- #1 (node 3)
 #1 TAKE_CELLS ['c5', 'c1', 'c4'] <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
-    // A recomputed total sums over the genes present, so it stays above a selection;
-    // a gene's values stay above a gene filter, which may remove that gene.
+    // A recomputed total sums over the features present, so it stays above a selection;
+    // a feature's values stay above a feature filter, which may remove that feature.
     let recomputed = scan()
-        .select_genes(["G0", "G1", "G5"].map(str::to_owned))
+        .select_features(["G0", "G1", "G5"].map(str::to_owned))
         .unwrap()
         .log1p(Some("counts"), "logc")
         .unwrap()
@@ -292,17 +292,17 @@ output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score
         &optimized(&[Output::all(&recomputed)], predicate_pushdown()),
         &format!(
             r#"
-output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #3 LOG1P "counts" -> "logc" <- #2 (node 2)
 #2 FILTER_CELLS cell_column('total_counts').recompute() > 4.0 <- #1 (node 3)
-#1 SELECT_GENES ['G0', 'G1', 'G5'] <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#1 SELECT_FEATURES ['G0', 'G1', 'G5'] <- #0 (node 1)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
-    const ALL_LOGC: &str = "[layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]";
-    let gene_read = scan()
-        .filter_genes(&GeneExpr::column("highly_variable"))
+    const ALL_LOGC: &str = "[layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]";
+    let feature_read = scan()
+        .filter_features(&FeatureExpr::column("highly_variable"))
         .unwrap()
         .log1p(Some("counts"), "logc")
         .unwrap()
@@ -312,14 +312,14 @@ output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score
         ))
         .unwrap();
     assert_snapshot(
-        &optimized(&[Output::all(&gene_read)], predicate_pushdown()),
+        &optimized(&[Output::all(&feature_read)], predicate_pushdown()),
         &format!(
             r#"
 output #3 reads {ALL_LOGC}
 #3 LOG1P "counts" -> "logc" <- #2 (node 2)
 #2 FILTER_CELLS gene_expression('G1', layer='counts') > 0.0 <- #1 (node 3)
-#1 FILTER_GENES gene_column('highly_variable') <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#1 FILTER_FEATURES feature_column('highly_variable') <- #0 (node 1)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -348,7 +348,7 @@ output #3 reads [cells:double]
 #3 WITH_CELLS "double" = cell_column('score') * 2 <- #2 (node 3)
 #2 PCA "logc" -> "X_new" n_components=2 seed=0 <- #1 (node 2)
 #1 LOG1P "counts" -> "logc" <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -357,7 +357,7 @@ output #3 reads [cells:double]
         r#"
 output #1 reads [cells:double]
 #1 WITH_CELLS "double" = cell_column('score') * 2 <- #0 (node 3)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads [cells:score] (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads [cells:score] (node 0)
 "#,
     );
 }
@@ -377,11 +377,11 @@ fn projection_pushdown_keeps_what_a_sink_writes_and_every_filter() {
         &optimized(&[Output::all(&plan)], projection_pushdown()),
         &format!(
             r#"
-output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #3 SINK_ZARR "out.cpx" <- #2 (node 3)
 #2 FILTER_CELLS cell_embedding('X_pca', 0) > 0.0 <- #1 (node 2)
 #1 LOG1P "counts" -> "logc" <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -400,7 +400,7 @@ output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score
 output #2 reads [layer:x]
 #2 NORMALIZE_TOTAL "log1p" -> "x" target_sum=10 <- #1 (node 3)
 #1 FILTER_CELLS cell_column('score') > 0.0 <- #0 (node 2)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads [layer:log1p, cells:score] (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads [layer:log1p, cells:score] (node 0)
 "#,
     );
 }
@@ -426,10 +426,10 @@ fn fusion_runs_normalize_total_then_log1p_in_one_pass() {
         &optimized(&outputs, OptimizeOptions::NONE),
         &format!(
             r#"
-output #2 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #2 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #2 LOG1P "norm" -> "logn" <- #1 (node 2)
 #1 NORMALIZE_TOTAL "counts" -> "norm" target_sum=10000 <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -437,9 +437,9 @@ output #2 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch,
         &optimized(&outputs, fusion()),
         &format!(
             r#"
-output #1 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #1 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #1 FUSED_ELEMENTWISE [NORMALIZE_TOTAL "counts" -> "norm" target_sum=10000; LOG1P "norm" -> "logn"] keeps ["logn", "norm"] <- #0 (node 1, 2)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -455,7 +455,7 @@ output #1 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch,
         r#"
 output #1 reads [layer:logn]
 #1 FUSED_ELEMENTWISE [NORMALIZE_TOTAL "counts" -> "norm" target_sum=10000; LOG1P "norm" -> "logn"] keeps ["logn"] <- #0 (node 1, 2)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads [layer:counts] (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads [layer:counts] (node 0)
 "#,
     );
 }
@@ -471,9 +471,9 @@ fn fusion_lets_a_median_normalize_total_start_a_pass_only() {
         &optimized(&[Output::all(&median_first)], fusion()),
         &format!(
             r#"
-output #1 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #1 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #1 FUSED_ELEMENTWISE [NORMALIZE_TOTAL "counts" -> "norm" target_sum=median; LOG1P "norm" -> "logn"] keeps ["logn", "norm"] <- #0 (node 1, 2)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -486,10 +486,10 @@ output #1 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch,
         &optimized(&[Output::all(&median_second)], fusion()),
         &format!(
             r#"
-output #2 reads [layer:counts, layer:log1p, layer:logc, layer:norm, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #2 reads [layer:counts, layer:log1p, layer:logc, layer:norm, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #2 NORMALIZE_TOTAL "logc" -> "norm" target_sum=median <- #1 (node 2)
 #1 LOG1P "counts" -> "logc" <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -511,11 +511,11 @@ fn fusion_keeps_a_map_another_output_reads() {
         &optimized(&outputs, options),
         &format!(
             r#"
-output #1 reads [layer:counts, layer:log1p, layer:norm, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
-output #2 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #1 reads [layer:counts, layer:log1p, layer:norm, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #2 reads [layer:counts, layer:log1p, layer:logn, layer:norm, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #2 LOG1P "norm" -> "logn" <- #1 (node 2)
 #1 NORMALIZE_TOTAL "counts" -> "norm" target_sum=10000 <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -541,14 +541,14 @@ fn reuse_computes_a_shared_sub_plan_once() {
         &optimized(&outputs, OptimizeOptions::NONE),
         &format!(
             r#"
-output #2 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_new, embedding:X_new_loadings, embedding:X_pca, graph:connectivities]
-output #5 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, genes:dispersions, genes:dispersions_norm, genes:highly_variable, genes:highly_variable_intersection, genes:highly_variable_nbatches, genes:mean, genes:means, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #2 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_new, embedding:X_new_loadings, embedding:X_pca, graph:connectivities]
+output #5 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:dispersions, features:dispersions_norm, features:highly_variable, features:highly_variable_intersection, features:highly_variable_nbatches, features:mean, features:means, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #5 HIGHLY_VARIABLE_GENES "logc" flavor=seurat n_top_genes=2 batch_key="batch" <- #4 (node 2)
 #4 LOG1P "counts" -> "logc" <- #3 (node 1)
-#3 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#3 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 #2 PCA "logc" -> "X_new" n_components=2 seed=7 <- #1 (node 2)
 #1 LOG1P "counts" -> "logc" <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -556,12 +556,12 @@ output #5 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score
         &optimized(&outputs, reuse()),
         &format!(
             r#"
-output #2 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_new, embedding:X_new_loadings, embedding:X_pca, graph:connectivities]
-output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, genes:dispersions, genes:dispersions_norm, genes:highly_variable, genes:highly_variable_intersection, genes:highly_variable_nbatches, genes:mean, genes:means, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #2 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_new, embedding:X_new_loadings, embedding:X_pca, graph:connectivities]
+output #3 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:dispersions, features:dispersions_norm, features:highly_variable, features:highly_variable_intersection, features:highly_variable_nbatches, features:mean, features:means, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #3 HIGHLY_VARIABLE_GENES "logc" flavor=seurat n_top_genes=2 batch_key="batch" <- #1 (node 2)
 #2 PCA "logc" -> "X_new" n_components=2 seed=7 <- #1 (node 2)
 #1 LOG1P "counts" -> "logc" <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -585,14 +585,14 @@ fn reuse_does_not_merge_different_parameters_or_inputs() {
         &optimized(&outputs, reuse()),
         &format!(
             r#"
-output #1 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
-output #2 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
-output #4 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, genes:highly_variable, genes:mean, genes:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #1 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #2 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
+output #4 reads [layer:counts, layer:log1p, layer:logc, cells:batch, cells:score, cells:total_counts, features:highly_variable, features:mean, features:symbol, embedding:PCs, embedding:X_pca, graph:connectivities]
 #4 LOG1P "counts" -> "logc" <- #3 (node 2)
 #3 FILTER_CELLS cell_column('score') > 0.0 <- #0 (node 1)
 #2 LOG1P "log1p" -> "logc" <- #0 (node 1)
 #1 LOG1P "counts" -> "logc" <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -636,7 +636,7 @@ fn all_rules_on_a_standard_pipeline() {
             &clustered,
             [
                 Member::CellColumn("leiden".to_owned()),
-                Member::GeneColumn("highly_variable".to_owned()),
+                Member::FeatureColumn("highly_variable".to_owned()),
             ],
         )
         .unwrap(),
@@ -646,7 +646,7 @@ fn all_rules_on_a_standard_pipeline() {
         &format!(
             r#"
 output #3 reads [layer:logn]
-output #12 reads [cells:leiden, genes:highly_variable]
+output #12 reads [cells:leiden, features:highly_variable]
 #12 LEIDEN "connectivities" -> "leiden" resolution=1 seed=0 <- #11 (node 8)
 #11 NEIGHBORS "X_new" -> "distances", "connectivities" n_neighbors=15 metric=Euclidean search=Exact seed=0 <- #10 (node 7)
 #10 PCA "scaled" -> "X_new" n_components=2 seed=0 <- #9 (node 6)
@@ -655,11 +655,11 @@ output #12 reads [cells:leiden, genes:highly_variable]
 #7 FILTER_CELLS (cell_column('score') > -2.0) & (cell_column('batch') == 'b0') <- #6 (node 3)
 #6 LOG1P "norm" -> "logn" <- #5 (node 2)
 #5 NORMALIZE_TOTAL "counts" -> "norm" target_sum=10000 <- #4 (node 1)
-#4 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#4 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 #3 FILTER_CELLS (cell_column('score') > -2.0) & (cell_column('batch') == 'b0') <- #2 (node 3)
 #2 LOG1P "norm" -> "logn" <- #1 (node 2)
 #1 NORMALIZE_TOTAL "counts" -> "norm" target_sum=10000 <- #0 (node 1)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads {ALL} (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads {ALL} (node 0)
 "#
         ),
     );
@@ -667,7 +667,7 @@ output #12 reads [cells:leiden, genes:highly_variable]
         &optimized(&outputs, OptimizeOptions::ALL),
         r#"
 output #2 reads [layer:logn]
-output #7 reads [cells:leiden, genes:highly_variable]
+output #7 reads [cells:leiden, features:highly_variable]
 #7 LEIDEN "connectivities" -> "leiden" resolution=1 seed=0 <- #6 (node 8)
 #6 NEIGHBORS "X_new" -> "distances", "connectivities" n_neighbors=15 metric=Euclidean search=Exact seed=0 <- #5 (node 7)
 #5 PCA "scaled" -> "X_new" n_components=2 seed=0 <- #4 (node 6)
@@ -675,7 +675,7 @@ output #7 reads [cells:leiden, genes:highly_variable]
 #3 HIGHLY_VARIABLE_GENES "logn" flavor=cell_ranger n_top_genes=3 <- #2 (node 4)
 #2 FUSED_ELEMENTWISE [NORMALIZE_TOTAL "counts" -> "norm" target_sum=10000; LOG1P "norm" -> "logn"] keeps ["logn"] <- #1 (node 1, 2)
 #1 FILTER_CELLS (cell_column('score') > -2.0) & (cell_column('batch') == 'b0') <- #0 (node 3)
-#0 SCAN "synthetic.cpx" (24 cells x 6 genes) reads [layer:counts, cells:batch, cells:score] (node 0)
+#0 SCAN "synthetic.cpx" (24 cells x 6 features) reads [layer:counts, cells:batch, cells:score] (node 0)
 "#,
     );
 }
@@ -767,18 +767,18 @@ fn cell_expr() -> impl Strategy<Value = CellExpr> {
     })
 }
 
-fn gene_expr() -> impl Strategy<Value = GeneExpr> {
+fn feature_expr() -> impl Strategy<Value = FeatureExpr> {
     prop_oneof![
-        Just(GeneExpr::column("highly_variable")),
+        Just(FeatureExpr::column("highly_variable")),
         (-1.0..3.0_f64).prop_map(|value| Expr::binary(
-            GeneExpr::column("mean"),
+            FeatureExpr::column("mean"),
             BinaryOp::Gt,
             Literal::Float(value)
         )
         .unwrap()),
         prop::sample::select(vec!["c0", "c1", "c7"]).prop_map(|cell_id| {
             Expr::binary(
-                GeneExpr::profile(Some("counts".to_owned()), cell_id),
+                FeatureExpr::profile(Some("counts".to_owned()), cell_id),
                 BinaryOp::GtEq,
                 Literal::Float(1.0),
             )
@@ -814,8 +814,8 @@ fn literal() -> impl Strategy<Value = Literal> {
 enum Step {
     DefaultLayer(&'static str),
     FilterCells(CellExpr),
-    FilterGenes(GeneExpr),
-    SelectGenes(Vec<String>),
+    FilterFeatures(FeatureExpr),
+    SelectFeatures(Vec<String>),
     TakeCells(Vec<String>),
     NormalizeTotal(Option<f64>, &'static str, &'static str),
     Log1p(&'static str, &'static str),
@@ -823,7 +823,7 @@ enum Step {
     Hvg(HvgFlavor, Option<u64>, bool),
     Pca(u64, &'static str),
     WithCells(&'static str, CellExpr),
-    WithGenes(&'static str, GeneExpr),
+    WithFeatures(&'static str, FeatureExpr),
     Neighbors(&'static str, Option<u64>),
     Cluster(&'static str, &'static str),
     Sink,
@@ -839,8 +839,8 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         1 => layers().prop_map(Step::DefaultLayer),
         4 => cell_expr().prop_map(Step::FilterCells),
-        1 => gene_expr().prop_map(Step::FilterGenes),
-        1 => ids(vec!["G0", "G1", "G2", "G3", "G5"]).prop_map(Step::SelectGenes),
+        1 => feature_expr().prop_map(Step::FilterFeatures),
+        1 => ids(vec!["G0", "G1", "G2", "G3", "G5"]).prop_map(Step::SelectFeatures),
         1 => ids(vec!["c0", "c2", "c5", "c9", "c3"]).prop_map(Step::TakeCells),
         3 => (proptest::option::of(1.0..1e4_f64), layers(), layers())
             .prop_map(|(sum, layer, into)| Step::NormalizeTotal(sum, layer, into)),
@@ -855,7 +855,7 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(flavor, n, batch)| Step::Hvg(flavor, n, batch)),
         1 => (1..4_u64, prop::sample::select(vec!["X_pca", "X_new"])).prop_map(|(n, into)| Step::Pca(n, into)),
         2 => (prop::sample::select(vec!["double", "score"]), cell_expr()).prop_map(|(name, expr)| Step::WithCells(name, expr)),
-        1 => (prop::sample::select(vec!["flag", "mean"]), gene_expr()).prop_map(|(name, expr)| Step::WithGenes(name, expr)),
+        1 => (prop::sample::select(vec!["flag", "mean"]), feature_expr()).prop_map(|(name, expr)| Step::WithFeatures(name, expr)),
         1 => (prop::sample::select(vec!["X_pca", "X_new"]), proptest::option::of(1..3_u64))
             .prop_map(|(embedding, n)| Step::Neighbors(embedding, n)),
         1 => (prop::sample::select(vec!["connectivities", "distances"]), prop::sample::select(vec!["leiden", "batch"]))
@@ -868,8 +868,8 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Option<Arc<Plan>> {
     match step {
         Step::DefaultLayer(layer) => plan.with_default_layer(layer),
         Step::FilterCells(predicate) => plan.filter_cells(&predicate),
-        Step::FilterGenes(predicate) => plan.filter_genes(&predicate),
-        Step::SelectGenes(ids) => plan.select_genes(ids),
+        Step::FilterFeatures(predicate) => plan.filter_features(&predicate),
+        Step::SelectFeatures(ids) => plan.select_features(ids),
         Step::TakeCells(ids) => plan.take_cells(ids),
         Step::NormalizeTotal(sum, layer, into) => plan.normalize_total(sum, Some(layer), into),
         Step::Log1p(layer, into) => plan.log1p(Some(layer), into),
@@ -879,7 +879,7 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Option<Arc<Plan>> {
         }
         Step::Pca(n, into) => plan.pca(Some("counts"), into, n, 3, None),
         Step::WithCells(name, expr) => plan.with_cells([(name.to_owned(), expr)]),
-        Step::WithGenes(name, expr) => plan.with_genes([(name.to_owned(), expr)]),
+        Step::WithFeatures(name, expr) => plan.with_features([(name.to_owned(), expr)]),
         Step::Neighbors(embedding, n_components) => plan.neighbors(Neighbors {
             embedding: embedding.to_owned(),
             n_components,

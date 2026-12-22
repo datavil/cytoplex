@@ -1,10 +1,10 @@
-//! Write and read a cell or gene table as Parquet with Polars (format.md §5).
+//! Write and read a cell or feature table as Parquet with Polars (format.md §5).
 //!
 //! Does: [`write_table`] checks a table, turns every non-ID `String` column into an
 //! `Enum` and writes `cells.parquet` or `features.parquet` with the settings of §5.7;
 //! [`read_table`] reads one back and checks it, [`read_table_columns`] only some of its
 //! columns, [`read_table_layout`] only its schema; [`read_ids`] and [`read_symbols`] read
-//! only the ID column or the gene `symbol` column (metadata for plan build, tasks 3.5
+//! only the ID column or the feature `symbol` column (metadata for plan build, tasks 3.5
 //! and 3.9).
 //! Does not: check the row count against the matrix, write `schema.json` or write
 //! atomically (see `store_writer`, task 2.5), or import anndata tables (task 2.6). A
@@ -34,7 +34,8 @@ use crate::zarr_arrays::store_io;
 /// `String` column is stored as an `Enum` whose categories are its distinct non-null
 /// values in byte order (format.md §5.4), as anndata sorts the categories of string
 /// columns. `Enum` columns keep their categories, used or not, in order. Row groups
-/// hold one cell block (cells) or one gene block (genes) of `tiling` (format.md §5.7).
+/// hold one cell block (cells) or one feature block (features) of `tiling` (format.md
+/// §5.7).
 ///
 /// # Errors
 /// - `CP-E112` for a missing or misplaced ID column, or a bad column name or dtype.
@@ -66,7 +67,7 @@ pub(crate) fn write_table_columns(
             return Err(CytoplexError::InvalidParameter {
                 parameter: match axis {
                     TableAxis::Cells => "cell_block_size",
-                    TableAxis::Genes => "feature_block_size",
+                    TableAxis::Features => "feature_block_size",
                 }
                 .to_owned(),
                 value: "0".to_owned(),
@@ -446,12 +447,12 @@ fn problem_text(error: &CytoplexError) -> String {
     message.strip_prefix(&prefix).unwrap_or(&message).to_owned()
 }
 
-/// Read the `symbol` column of the gene table of the store at `store`, and only that
-/// column (task 3.9: `by='symbol'` resolves a symbol to its gene ID at plan build).
+/// Read the `symbol` column of the feature table of the store at `store`, and only that
+/// column (task 3.9: `by='symbol'` resolves a symbol to its feature ID at plan build).
 /// `n_rows` is `n_features` from `schema.json`. Call it only when `schema.json` lists a
 /// `symbol` column of dtype `Enum` (format.md §5.2: a string column, stored as `Enum`).
 ///
-/// Returns one symbol per gene in table order, `None` where it is null, a new vector
+/// Returns one symbol per feature in table order, `None` where it is null, a new vector
 /// the caller owns. Symbols need not be unique.
 ///
 /// # Errors
@@ -459,7 +460,7 @@ fn problem_text(error: &CytoplexError) -> String {
 /// - `CP-E113` if the column is not `Enum` or does not have `n_rows` rows.
 pub fn read_symbols(store: &Path, n_rows: u64) -> Result<Vec<Option<String>>, CytoplexError> {
     const SYMBOL: &str = "symbol";
-    let path = store.join(StoreNames::of_store(store).table_file(TableAxis::Genes));
+    let path = store.join(StoreNames::of_store(store).table_file(TableAxis::Features));
     let path_text = path.display().to_string();
     let corrupt = |problem: String| CytoplexError::CorruptTable {
         path: path_text.clone(),

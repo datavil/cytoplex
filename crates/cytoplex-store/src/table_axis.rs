@@ -5,13 +5,13 @@
 
 use crate::tiling::Tiling;
 
-/// Which metadata table: one row per cell or one row per gene (format.md §5.1).
+/// Which metadata table: one row per cell or one row per feature (format.md §5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TableAxis {
     /// `cells.parquet`, one row per matrix row.
     Cells,
     /// `features.parquet`, one row per matrix column.
-    Genes,
+    Features,
 }
 
 impl TableAxis {
@@ -19,7 +19,7 @@ impl TableAxis {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Cells => "cells",
-            Self::Genes => "features",
+            Self::Features => "features",
         }
     }
 
@@ -27,7 +27,7 @@ impl TableAxis {
     pub fn file_name(self) -> &'static str {
         match self {
             Self::Cells => "cells.parquet",
-            Self::Genes => "features.parquet",
+            Self::Features => "features.parquet",
         }
     }
 
@@ -35,16 +35,16 @@ impl TableAxis {
     pub fn id_column(self) -> &'static str {
         match self {
             Self::Cells => "cell_id",
-            Self::Genes => "feature_id",
+            Self::Features => "feature_id",
         }
     }
 
-    /// Rows per Parquet row group: one cell block for cells, one gene block for genes
+    /// Rows per Parquet row group: one cell block for cells, one feature block for features
     /// (format.md §5.7).
     pub fn row_group_size(self, tiling: Tiling) -> u64 {
         match self {
             Self::Cells => tiling.cell_block_size,
-            Self::Genes => tiling.feature_block_size,
+            Self::Features => tiling.feature_block_size,
         }
     }
 }

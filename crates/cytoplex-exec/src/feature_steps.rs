@@ -1,26 +1,26 @@
-//! Gene steps of a run (task 5.8): `filter_genes`, `select_genes`, `with_genes`
-//! and `join_genes` (issue #21),
+//! Feature steps of a run (task 5.8): `filter_features`, `select_features`, `with_features`
+//! and `join_features` (issue #21),
 //! computed once, in plan order, before the output's stream starts.
 //!
-//! Does: keep the genes present at each step of the stream and their table
-//! ([`Genes`]: the store's gene table at the kept genes, in their order, with the
-//! columns `with_genes` computed); evaluate a gene predicate or column over that table,
-//! with the profile of a cell (its values across the genes present) and the per-gene
-//! QC metrics (task 6.13, `gene_qc.rs`) collected by one pass over the stream below
-//! the step ([`collect_inputs`], the statistics pass the physical plan gives such a
-//! step); and turn a change of genes into a
-//! [`GeneSelection`], the operator that remaps every later block's genes (dropping
-//! the others, in the selection's order). `select_genes` keeps the order it lists
-//! (4.1 Open (2)); a filter keeps the table order. A gene embedding component (task
-//! 5.11, `PCs` loadings or a stored one) is each gene's value in that column, found by
-//! the gene's store position.
-//! Does not: check names (the plan did; a gene a filter removed is `CP-E210` here, at
+//! Does: keep the features present at each step of the stream and their table
+//! ([`Features`]: the store's feature table at the kept features, in their order, with the
+//! columns `with_features` computed); evaluate a feature predicate or column over that
+//! table, with the profile of a cell (its values across the features present) and the
+//! per-feature QC metrics (task 6.13, `feature_qc.rs`) collected by one pass over the
+//! stream below the step ([`collect_inputs`], the statistics pass the physical plan gives
+//! such a step); and turn a change of features into a
+//! [`FeatureSelection`], the operator that remaps every later block's features (dropping
+//! the others, in the selection's order). `select_features` keeps the order it lists
+//! (4.1 Open (2)); a filter keeps the table order. A feature embedding component (task
+//! 5.11, `PCs` loadings or a stored one) is each feature's value in that column, found by
+//! the feature's store position.
+//! Does not: check names (the plan did; a feature a filter removed is `CP-E210` here, at
 //! run time).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use cytoplex_core::{ColumnDtype, GeneAxis, Source};
+use cytoplex_core::{ColumnDtype, FeatureAxis, Source};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::JoinTable;
 use cytoplex_store::{AtlasSource, CellBlock, CellData, CellValues, TableAxis};
@@ -31,56 +31,56 @@ use crate::block_stream::StreamSource;
 use crate::cell_block_pool::CellBlockPool;
 use crate::cell_steps::embedding_values;
 use crate::expression::{Prepared, cast, mask};
-use crate::gene_qc::GeneCounts;
+use crate::feature_qc::FeatureCounts;
 use crate::join_table::JoinedColumns;
 use crate::pipeline_block::PipelineBlock;
 use crate::reduction::reduce_blocks;
 use crate::run_members::Rows;
 use crate::statistics::HvgValues;
 
-/// The genes present at a step of the stream, and their table.
+/// The features present at a step of the stream, and their table.
 #[derive(Debug, Clone)]
-pub struct Genes {
+pub struct Features {
     positions: Vec<u64>,
     table: DataFrame,
 }
 
-impl Genes {
-    /// Every gene of the scanned atlas, as stored.
+impl Features {
+    /// Every feature of the scanned atlas, as stored.
     ///
     /// # Errors
     /// As [`AtlasSource::table`].
     pub(crate) fn read(source: &AtlasSource) -> Result<Self, CytoplexError> {
-        let table = source.table(TableAxis::Genes)?;
+        let table = source.table(TableAxis::Features)?;
         Ok(Self {
             positions: (0..table.height() as u64).collect(),
             table,
         })
     }
 
-    /// The store position of each gene present, in the stream's gene order (a block's
-    /// gene position `j` is the store's gene `positions()[j]`).
+    /// The store position of each feature present, in the stream's feature order (a block's
+    /// feature position `j` is the store's feature `positions()[j]`).
     pub fn positions(&self) -> &[u64] {
         &self.positions
     }
 
-    /// The gene table of the genes present, in the stream's gene order: the stored
-    /// columns, with the columns `with_genes` steps computed added or replaced.
+    /// The feature table of the features present, in the stream's feature order: the stored
+    /// columns, with the columns `with_features` steps computed added or replaced.
     pub fn table(&self) -> &DataFrame {
         &self.table
     }
 
-    /// The number of genes present.
+    /// The number of features present.
     pub fn len(&self) -> usize {
         self.positions.len()
     }
 
-    /// Whether no gene is present.
+    /// Whether no feature is present.
     pub fn is_empty(&self) -> bool {
         self.positions.is_empty()
     }
 
-    /// The gene IDs of the genes present, in the stream's gene order.
+    /// The feature IDs of the features present, in the stream's feature order.
     ///
     /// # Errors
     /// `CP-E113` if the table has no string `feature_id` column.
@@ -97,10 +97,10 @@ impl Genes {
             .collect())
     }
 
-    /// Add (or replace) the gene columns `highly_variable_genes` computed (task 6.3).
+    /// Add (or replace) the feature columns `highly_variable_genes` computed (task 6.3).
     ///
     /// # Errors
-    /// `CP-E113` if a column does not have one value per gene present.
+    /// `CP-E113` if a column does not have one value per feature present.
     pub(crate) fn set_columns(
         &mut self,
         columns: &[(String, HvgValues)],
@@ -120,7 +120,7 @@ impl Genes {
         Ok(())
     }
 
-    /// The position among the genes present of the gene `feature_id`, if present.
+    /// The position among the features present of the feature `feature_id`, if present.
     pub(crate) fn position(&self, feature_id: &str) -> Option<u32> {
         let ids = self.table.column("feature_id").ok()?.str().ok()?;
         ids.iter()
@@ -138,8 +138,8 @@ impl Genes {
         Ok(())
     }
 
-    /// The columns of `join` for the genes present. All null when the frame's genes were
-    /// all removed by earlier steps: the plan checked them against the store's.
+    /// The columns of `join` for the features present. All null when the frame's features
+    /// were all removed by earlier steps: the plan checked them against the store's.
     fn joined(&self, join: &JoinTable, path: &str) -> Result<Vec<Series>, CytoplexError> {
         let ids = self
             .table
@@ -150,13 +150,13 @@ impl Genes {
         JoinedColumns::of_matches(join, &ids, path)?.at(&positions)
     }
 
-    /// Keep the genes at `selected` (positions among the genes present, in the new
+    /// Keep the features at `selected` (positions among the features present, in the new
     /// order); the operator that does it to blocks, or `None` when nothing changes.
     fn select(
         &mut self,
         selected: Vec<u32>,
         path: &str,
-    ) -> Result<Option<GeneSelection>, CytoplexError> {
+    ) -> Result<Option<FeatureSelection>, CytoplexError> {
         let unchanged = selected.len() == self.positions.len()
             && selected
                 .iter()
@@ -168,31 +168,31 @@ impl Genes {
         let indices = selected.iter().map(|old| *old as IdxSize).collect();
         self.table = self
             .table
-            .take(&IdxCa::from_vec("genes".into(), indices))
+            .take(&IdxCa::from_vec("features".into(), indices))
             .map_err(|error| corrupt(path, error.to_string()))?;
         let old_count = self.positions.len();
         self.positions = selected
             .iter()
             .map(|old| self.positions[*old as usize])
             .collect();
-        Ok(Some(GeneSelection::new(&selected, old_count)))
+        Ok(Some(FeatureSelection::new(&selected, old_count)))
     }
 }
 
-/// What a gene step does.
+/// What a feature step does.
 #[derive(Debug, Clone)]
-pub(crate) enum GeneStepKind {
-    /// `filter_genes`: keep the genes where it is true.
+pub(crate) enum FeatureStepKind {
+    /// `filter_features`: keep the features where it is true.
     Filter(Prepared),
-    /// `select_genes`: these gene IDs, in this order.
+    /// `select_features`: these feature IDs, in this order.
     Select(Vec<String>),
-    /// `with_genes`: each column's name, expression and declared dtype.
+    /// `with_features`: each column's name, expression and declared dtype.
     Columns(Vec<(String, Prepared, ColumnDtype)>),
-    /// `join_genes`: columns given by value, matched by gene ID.
+    /// `join_features`: columns given by value, matched by feature ID.
     Join(JoinTable),
 }
 
-impl GeneStepKind {
+impl FeatureStepKind {
     /// Its expressions.
     pub(crate) fn prepared(&self) -> Vec<&Prepared> {
         match self {
@@ -233,12 +233,12 @@ impl GeneStepKind {
         profiles
     }
 
-    /// The layers its per-gene QC metrics read (task 6.13), without repeats.
+    /// The layers its per-feature QC metrics read (task 6.13), without repeats.
     pub(crate) fn qc_layers(&self) -> Vec<String> {
         let prepared = self.prepared();
         let mut layers = Vec::new();
         for leaf in prepared.iter().flat_map(|prepared| &prepared.leaves) {
-            if let Source::GeneQc {
+            if let Source::FeatureQc {
                 layer: Some(layer), ..
             } = leaf
                 && !layers.contains(layer)
@@ -249,26 +249,26 @@ impl GeneStepKind {
         layers
     }
 
-    /// Run the step on `genes`, with the profiles of [`GeneStepKind::profiles`]
-    /// (`profiles[i]` the values of the `i`-th, one per gene present), the per-gene
-    /// QC counts of each layer of [`GeneStepKind::qc_layers`] and the rows of
-    /// the gene embeddings its leaves read (by name; task 5.11). Returns the operator
-    /// for later blocks if the genes change.
+    /// Run the step on `features`, with the profiles of [`FeatureStepKind::profiles`]
+    /// (`profiles[i]` the values of the `i`-th, one per feature present), the per-feature
+    /// QC counts of each layer of [`FeatureStepKind::qc_layers`] and the rows of
+    /// the feature embeddings its leaves read (by name; task 5.11). Returns the operator
+    /// for later blocks if the features change.
     ///
     /// # Errors
-    /// - `CP-E210` if `select_genes` lists a gene an earlier step removed.
+    /// - `CP-E210` if `select_features` lists a feature an earlier step removed.
     /// - `CP-E205` if an ordered column is compared with a label it does not have.
-    /// - `CP-E113` if an expression cannot be evaluated or cast over the gene table.
+    /// - `CP-E113` if an expression cannot be evaluated or cast over the feature table.
     pub(crate) fn apply(
         &self,
-        genes: &mut Genes,
+        features: &mut Features,
         profiles: &[((String, String), Series)],
-        counts: &[(String, GeneCounts)],
+        counts: &[(String, FeatureCounts)],
         embeddings: &[(String, Arc<Rows>)],
         store: &str,
-    ) -> Result<Option<GeneSelection>, CytoplexError> {
+    ) -> Result<Option<FeatureSelection>, CytoplexError> {
         let path = format!("{store}/features.parquet");
-        let evaluate = |prepared: &Prepared, genes: &Genes| {
+        let evaluate = |prepared: &Prepared, features: &Features| {
             let leaves = prepared
                 .leaves
                 .iter()
@@ -283,7 +283,7 @@ impl GeneStepKind {
                         })
                         .map(|(_, values)| values.clone())
                         .ok_or_else(|| corrupt(&path, format!("no profile of cell '{cell_id}'"))),
-                    Source::GeneQc {
+                    Source::FeatureQc {
                         layer: Some(layer),
                         metric,
                     } => counts
@@ -297,67 +297,73 @@ impl GeneStepKind {
                         .ok_or_else(|| corrupt(&path, format!("no rows of embedding '{name}'")))
                         .and_then(|(_, rows)| {
                             let component = usize::try_from(*component).unwrap_or(usize::MAX);
-                            embedding_values("gene_embedding", rows, component, &genes.positions)
+                            embedding_values(
+                                "feature_embedding",
+                                rows,
+                                component,
+                                &features.positions,
+                            )
                         }),
                     other => Err(corrupt(
                         &path,
-                        format!("unexpected gene expression leaf {other:?}"),
+                        format!("unexpected feature expression leaf {other:?}"),
                     )),
                 })
                 .collect::<Result<Vec<_>, CytoplexError>>()?;
-            let frame = genes
+            let frame = features
                 .table
                 .select(prepared.columns.iter().map(String::as_str))
                 .map_err(|error| corrupt(&path, error.to_string()))?;
             let frame = if frame.width() == 0 {
-                DataFrame::empty_with_height(genes.len())
+                DataFrame::empty_with_height(features.len())
             } else {
                 frame
             };
-            prepared.evaluate::<GeneAxis>(frame, leaves, &path)
+            prepared.evaluate::<FeatureAxis>(frame, leaves, &path)
         };
         match self {
             Self::Filter(predicate) => {
-                let keep = mask(&evaluate(predicate, genes)?, &path)?;
+                let keep = mask(&evaluate(predicate, features)?, &path)?;
                 let selected = keep
                     .iter()
                     .enumerate()
                     .filter(|(_, kept)| **kept)
                     .map(|(position, _)| position as u32)
                     .collect();
-                genes.select(selected, &path)
+                features.select(selected, &path)
             }
             Self::Select(ids) => {
                 let selected = ids
                     .iter()
                     .map(|id| {
-                        genes
+                        features
                             .position(id)
                             .ok_or_else(|| CytoplexError::UnknownName {
-                                kind: "gene".to_owned(),
+                                kind: "feature".to_owned(),
                                 name: id.clone(),
-                                expression: format!("select_genes([{} IDs])", ids.len()),
-                                problem: "an earlier step (a gene filter or selection) removed it"
-                                    .to_owned(),
+                                expression: format!("select_features([{} IDs])", ids.len()),
+                                problem:
+                                    "an earlier step (a feature filter or selection) removed it"
+                                        .to_owned(),
                                 suggestions: Box::default(),
                             })
                     })
                     .collect::<Result<Vec<_>, CytoplexError>>()?;
-                genes.select(selected, &path)
+                features.select(selected, &path)
             }
             Self::Columns(columns) => {
                 let values = columns
                     .iter()
                     .map(|(name, prepared, dtype)| {
-                        cast(evaluate(prepared, genes)?, name, dtype, &path)
+                        cast(evaluate(prepared, features)?, name, dtype, &path)
                     })
                     .collect::<Result<Vec<_>, CytoplexError>>()?;
-                genes.add_columns(values, &path)?;
+                features.add_columns(values, &path)?;
                 Ok(None)
             }
             Self::Join(join) => {
-                let values = genes.joined(join, &path)?;
-                genes.add_columns(values, &path)?;
+                let values = features.joined(join, &path)?;
+                features.add_columns(values, &path)?;
                 Ok(None)
             }
         }
@@ -371,22 +377,22 @@ fn corrupt(path: &str, problem: String) -> CytoplexError {
     }
 }
 
-/// What one pass over the stream below a gene step gives its expressions.
+/// What one pass over the stream below a feature step gives its expressions.
 #[derive(Debug, Clone)]
-pub(crate) struct GeneInputs {
-    /// The profile of each cell asked for, one value per gene present (absent entries
+pub(crate) struct FeatureInputs {
+    /// The profile of each cell asked for, one value per feature present (absent entries
     /// are 0, R9), in the layer's dtype; `None` for a cell the stream does not carry.
     pub(crate) profiles: Vec<Option<Series>>,
-    /// The per-gene counts of each layer asked for (task 6.13), over the stream's
+    /// The per-feature counts of each layer asked for (task 6.13), over the stream's
     /// cells.
-    pub(crate) counts: Vec<GeneCounts>,
+    pub(crate) counts: Vec<FeatureCounts>,
 }
 
-impl GeneInputs {
+impl FeatureInputs {
     fn empty(profiles: usize, layers: usize, n_features: usize) -> Self {
         Self {
             profiles: vec![None; profiles],
-            counts: vec![GeneCounts::empty(n_features); layers],
+            counts: vec![FeatureCounts::empty(n_features); layers],
         }
     }
 
@@ -409,31 +415,31 @@ impl GeneInputs {
     }
 }
 
-/// One pass over `source`'s stream for a gene step: the profile of each cell of
-/// `wanted` ((layer, store position)) and the per-gene QC counts of each layer of
-/// `qc_layers` over the `n_features` genes present, as a deterministic reduction (5.6:
+/// One pass over `source`'s stream for a feature step: the profile of each cell of
+/// `wanted` ((layer, store position)) and the per-feature QC counts of each layer of
+/// `qc_layers` over the `n_features` features present, as a deterministic reduction (5.6:
 /// the same bits on any thread count and block size).
 ///
 /// # Errors
 /// Any error of the stream; `CP-E109` if a block lacks a layer asked for and
-/// `CP-E117` if its genes are not the `n_features` present (cytoplex bugs, reported).
+/// `CP-E117` if its features are not the `n_features` present (cytoplex bugs, reported).
 pub(crate) fn collect_inputs<S>(
     source: &StreamSource<S>,
     thread_pool: &rayon::ThreadPool,
     wanted: &[(String, u64)],
     qc_layers: &[String],
     n_features: usize,
-) -> Result<GeneInputs, CytoplexError>
+) -> Result<FeatureInputs, CytoplexError>
 where
     S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
 {
-    let empty = || GeneInputs::empty(wanted.len(), qc_layers.len(), n_features);
+    let empty = || FeatureInputs::empty(wanted.len(), qc_layers.len(), n_features);
     let found = thread_pool.install(|| {
         reduce_blocks(
             source,
             false,
             empty,
-            |inputs: &mut GeneInputs, block| {
+            |inputs: &mut FeatureInputs, block| {
                 for (slot, (layer, cell)) in inputs.profiles.iter_mut().zip(wanted) {
                     if let Some(row) = block.cells.iter().position(|known| known == cell) {
                         *slot = Some(dense_row(layer_of(block, layer, &source.store)?, row));
@@ -444,7 +450,7 @@ where
                 }
                 Ok(())
             },
-            GeneInputs::combine,
+            FeatureInputs::combine,
         )
     })?;
     Ok(found.unwrap_or_else(empty))
@@ -467,7 +473,7 @@ fn layer_of<'a>(
         })
 }
 
-/// Row `row` of `block` as a dense series over its genes.
+/// Row `row` of `block` as a dense series over its features.
 fn dense_row(block: &CellBlock, row: usize) -> Series {
     let range = block.indptr()[row] as usize..block.indptr()[row + 1] as usize;
     let indices = &block.indices()[range.clone()];
@@ -492,19 +498,20 @@ fn dense_row(block: &CellBlock, row: usize) -> Series {
     }
 }
 
-/// Remaps the genes of every block: keeps the selected genes, at their new positions.
+/// Remaps the features of every block: keeps the selected features, at their new positions.
 #[derive(Debug, Clone)]
-pub(crate) struct GeneSelection {
-    /// The new position of each old gene; `u32::MAX` for a gene dropped.
+pub(crate) struct FeatureSelection {
+    /// The new position of each old feature; `u32::MAX` for a feature dropped.
     new_of_old: Arc<[u32]>,
     n_features: u64,
-    /// Whether the kept genes keep their relative order (no sort needed).
+    /// Whether the kept features keep their relative order (no sort needed).
     in_order: bool,
 }
 
-impl GeneSelection {
-    /// Keep the old genes `selected`, gene `selected[j]` becoming gene `j`; `old_count`
-    /// genes before. `selected` has no repeats (the plan refuses repeated IDs).
+impl FeatureSelection {
+    /// Keep the old features `selected`, feature `selected[j]` becoming feature `j`;
+    /// `old_count` features before. `selected` has no repeats (the plan refuses repeated
+    /// IDs).
     pub(crate) fn new(selected: &[u32], old_count: usize) -> Self {
         let mut new_of_old = vec![u32::MAX; old_count];
         for (new, old) in selected.iter().enumerate() {
@@ -517,8 +524,8 @@ impl GeneSelection {
         }
     }
 
-    /// The old genes it keeps, increasing.
-    pub(crate) fn old_genes(&self) -> impl Iterator<Item = u32> + '_ {
+    /// The old features it keeps, increasing.
+    pub(crate) fn old_features(&self) -> impl Iterator<Item = u32> + '_ {
         self.new_of_old
             .iter()
             .zip(0_u32..)
@@ -526,10 +533,10 @@ impl GeneSelection {
             .map(|(_, old)| old)
     }
 
-    /// `block` over the selected genes.
+    /// `block` over the selected features.
     ///
     /// # Errors
-    /// `CP-E117` if a layer's genes do not match the selection (a cytoplex bug).
+    /// `CP-E117` if a layer's features do not match the selection (a cytoplex bug).
     pub(crate) fn apply(
         &self,
         mut block: PipelineBlock,
@@ -547,9 +554,9 @@ impl GeneSelection {
     fn remap(&self, layer: &CellBlock, pool: &CellBlockPool) -> Result<CellBlock, CytoplexError> {
         if layer.n_features() != self.new_of_old.len() as u64 {
             return Err(CytoplexError::InvalidCellBlock {
-                context: "select genes".to_owned(),
+                context: "select features".to_owned(),
                 problem: format!(
-                    "a block of {} genes reaches a selection over {}",
+                    "a block of {} features reaches a selection over {}",
                     layer.n_features(),
                     self.new_of_old.len()
                 ),
@@ -592,7 +599,7 @@ impl GeneSelection {
     }
 }
 
-/// The layers a gene step's pass reads: its profiles' and its QC metrics'.
+/// The layers a feature step's pass reads: its profiles' and its QC metrics'.
 pub(crate) fn pass_layers(profiles: &[(String, String)], qc_layers: &[String]) -> BTreeSet<String> {
     profiles
         .iter()

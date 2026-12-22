@@ -41,9 +41,9 @@
         {"properties": {"step": {"properties": {"method": {
           "description": "Only the first node of a plan is a scan.",
           "enum": [
-            "with_default_layer", "on", "filter_cells", "filter_genes", "select_genes", "take_cells",
+            "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells",
             "normalize_total", "log1p", "scale", "highly_variable_genes", "pca", "with_cells",
-            "with_genes", "join_cells", "join_genes", "neighbors", "leiden", "louvain", "umap", "scrublet", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
+            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "scrublet", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
       ]
@@ -68,8 +68,8 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_default_layer"}}}, "then": {"$ref": "#/$defs/with_default_layer"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "on"}}}, "then": {"$ref": "#/$defs/on"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "filter_cells"}}}, "then": {"$ref": "#/$defs/filter"}},
-        {"if": {"required": ["method"], "properties": {"method": {"const": "filter_genes"}}}, "then": {"$ref": "#/$defs/filter"}},
-        {"if": {"required": ["method"], "properties": {"method": {"const": "select_genes"}}}, "then": {"$ref": "#/$defs/select_genes"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "filter_features"}}}, "then": {"$ref": "#/$defs/filter"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "select_features"}}}, "then": {"$ref": "#/$defs/select_features"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "take_cells"}}}, "then": {"$ref": "#/$defs/take_cells"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "normalize_total"}}}, "then": {"$ref": "#/$defs/normalize_total"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "log1p"}}}, "then": {"$ref": "#/$defs/log1p"}},
@@ -77,9 +77,9 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "highly_variable_genes"}}}, "then": {"$ref": "#/$defs/highly_variable_genes"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "pca"}}}, "then": {"$ref": "#/$defs/pca"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_cells"}}}, "then": {"$ref": "#/$defs/with_columns"}},
-        {"if": {"required": ["method"], "properties": {"method": {"const": "with_genes"}}}, "then": {"$ref": "#/$defs/with_columns"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "with_features"}}}, "then": {"$ref": "#/$defs/with_columns"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "join_cells"}}}, "then": {"$ref": "#/$defs/join_table"}},
-        {"if": {"required": ["method"], "properties": {"method": {"const": "join_genes"}}}, "then": {"$ref": "#/$defs/join_table"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "join_features"}}}, "then": {"$ref": "#/$defs/join_table"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "neighbors"}}}, "then": {"$ref": "#/$defs/neighbors"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "leiden"}}}, "then": {"$ref": "#/$defs/cluster"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "louvain"}}}, "then": {"$ref": "#/$defs/cluster"}},
@@ -97,15 +97,15 @@
 
     "scan": {
       "description": "scan: the store snapshot the plan was built on (no store is read).",
-      "required": ["source", "schema", "gene_ids"],
+      "required": ["source", "schema", "feature_ids"],
       "additionalProperties": false,
       "properties": {
         "method": true,
         "source": {"type": "string", "description": "The location of the store or .h5ad file."},
         "schema": {"$ref": "#/$defs/atlas_schema"},
-        "gene_ids": {"$ref": "#/$defs/strings", "description": "Every gene ID, in store order, unique; as many as schema.n_features."},
+        "feature_ids": {"$ref": "#/$defs/strings", "description": "Every feature ID, in store order, unique; as many as schema.n_features."},
         "symbols": {
-          "description": "One symbol per gene (null for none), or null when the store has no symbols.",
+          "description": "One symbol per feature (null for none), or null when the store has no symbols.",
           "type": ["array", "null"],
           "items": {"$ref": "#/$defs/string_or_null"}
         },
@@ -119,9 +119,9 @@
       "additionalProperties": false,
       "properties": {
         "layer": {"type": "string", "description": "The layer name of X."},
-        "on_duplicate_ids": {"enum": ["error", "suffix"], "description": "What happens to repeated cell or gene IDs, as in convert."},
+        "on_duplicate_ids": {"enum": ["error", "suffix"], "description": "What happens to repeated cell or feature IDs, as in convert."},
         "raw_layer": {"type": ["string", "null"], "description": "The layer name of raw/X, as in convert; without it raw is not read. cytoplex 0.2.0 refuses a plan with this key (CP-E217)."},
-        "symbol": {"type": ["string", "null"], "description": "The gene column read as symbol too, as in convert. cytoplex 0.2.0 refuses a plan with this key (CP-E217)."},
+        "symbol": {"type": ["string", "null"], "description": "The feature column read as symbol too, as in convert. cytoplex 0.2.0 refuses a plan with this key (CP-E217)."},
         "file": {
           "description": "The file as it was when scanned (task 2.11): a run on another version is refused (CP-E127). Without it nothing is checked.",
           "type": ["object", "null"],
@@ -146,15 +146,15 @@
       "properties": {"method": true, "device": {"type": "string", "description": "cpu, auto, cuda, wgpu or metal (others: CP-E215 when read)."}}
     },
     "filter": {
-      "description": "filter_cells (a cell expression) or filter_genes (a gene expression).",
+      "description": "filter_cells (a cell expression) or filter_features (a feature expression).",
       "required": ["predicate"],
       "additionalProperties": false,
       "properties": {"method": true, "predicate": {"$ref": "#/$defs/expression"}}
     },
-    "select_genes": {
-      "required": ["gene_ids"],
+    "select_features": {
+      "required": ["feature_ids"],
       "additionalProperties": false,
-      "properties": {"method": true, "gene_ids": {"$ref": "#/$defs/strings"}}
+      "properties": {"method": true, "feature_ids": {"$ref": "#/$defs/strings"}}
     },
     "take_cells": {
       "required": ["cell_ids"],
@@ -207,11 +207,11 @@
         "into": {"type": "string"},
         "n_components": {"$ref": "#/$defs/uint_or_null"},
         "seed": {"$ref": "#/$defs/uint"},
-        "genes": {"type": ["array", "null"], "items": {"$ref": "#/$defs/expr_entry"}, "description": "A gene expression selecting the genes the components are computed over (scanpy's mask_var); null or absent: every gene."}
+        "features": {"type": ["array", "null"], "items": {"$ref": "#/$defs/expr_entry"}, "description": "A feature expression selecting the features the components are computed over (scanpy's mask_var); null or absent: every feature."}
       }
     },
     "with_columns": {
-      "description": "with_cells (cell expressions) or with_genes (gene expressions).",
+      "description": "with_cells (cell expressions) or with_features (feature expressions).",
       "required": ["columns"],
       "additionalProperties": false,
       "properties": {
@@ -228,7 +228,7 @@
       }
     },
     "join_table": {
-      "description": "join_cells or join_genes: columns given by value, row i for the cell or gene ids[i] (issue #21).",
+      "description": "join_cells or join_features: columns given by value, row i for the cell or feature ids[i] (issue #21).",
       "required": ["ids", "columns"],
       "additionalProperties": false,
       "properties": {
@@ -347,14 +347,14 @@
     },
     "collect": {
       "description": "collect: the steps before it run into a temporary store, which the steps after it read (issue #26). It holds the snapshot of that store. Written by a sink after collect(); cytoplex 0.1.0 refuses a plan with this step (CP-E217).",
-      "required": ["schema", "gene_ids"],
+      "required": ["schema", "feature_ids"],
       "additionalProperties": false,
       "properties": {
         "method": true,
         "schema": {"$ref": "#/$defs/atlas_schema"},
-        "gene_ids": {"$ref": "#/$defs/strings", "description": "Every gene ID of the collected store, in its order, unique; as many as schema.n_features."},
+        "feature_ids": {"$ref": "#/$defs/strings", "description": "Every feature ID of the collected store, in its order, unique; as many as schema.n_features."},
         "symbols": {
-          "description": "One symbol per gene (null for none), or null when the store has no symbols.",
+          "description": "One symbol per feature (null for none), or null when the store has no symbols.",
           "type": ["array", "null"],
           "items": {"$ref": "#/$defs/string_or_null"}
         }
@@ -407,7 +407,7 @@
         "op": {
           "enum": [
             "column", "recompute", "gene_expression", "gene_symbol", "cell_profile", "embedding",
-            "feature", "qc", "is_outlier", "gene_qc", "boolean", "int", "float", "string", "binary", "not",
+            "feature", "qc", "is_outlier", "feature_qc", "boolean", "int", "float", "string", "binary", "not",
             "starts_with", "ends_with", "is_null", "is_not_null", "log1p"
           ]
         }
@@ -420,7 +420,7 @@
         {"if": {"required": ["op"], "properties": {"op": {"const": "embedding"}}}, "then": {"$ref": "#/$defs/entry_embedding"}},
         {"if": {"required": ["op"], "properties": {"op": {"const": "qc"}}}, "then": {"$ref": "#/$defs/entry_qc"}},
         {"if": {"required": ["op"], "properties": {"op": {"const": "is_outlier"}}}, "then": {"$ref": "#/$defs/entry_is_outlier"}},
-        {"if": {"required": ["op"], "properties": {"op": {"const": "gene_qc"}}}, "then": {"$ref": "#/$defs/entry_gene_qc"}},
+        {"if": {"required": ["op"], "properties": {"op": {"const": "feature_qc"}}}, "then": {"$ref": "#/$defs/entry_feature_qc"}},
         {"if": {"required": ["op"], "properties": {"op": {"const": "boolean"}}}, "then": {"$ref": "#/$defs/entry_boolean"}},
         {"if": {"required": ["op"], "properties": {"op": {"const": "int"}}}, "then": {"$ref": "#/$defs/entry_int"}},
         {"if": {"required": ["op"], "properties": {"op": {"const": "float"}}}, "then": {"$ref": "#/$defs/entry_float"}},
@@ -438,7 +438,7 @@
       "properties": {"op": true, "name": {"type": "string"}}
     },
     "entry_gene_expression": {
-      "description": "A gene's values in a layer (cell expressions only).",
+      "description": "A feature's values in a layer (cell expressions only).",
       "required": ["feature_id"],
       "additionalProperties": false,
       "properties": {"op": true, "layer": {"$ref": "#/$defs/string_or_null"}, "feature_id": {"type": "string"}}
@@ -449,7 +449,7 @@
       "properties": {"op": true, "layer": {"$ref": "#/$defs/string_or_null"}, "symbol": {"type": "string"}}
     },
     "entry_cell_profile": {
-      "description": "A cell's values in a layer (gene expressions only).",
+      "description": "A cell's values in a layer (feature expressions only).",
       "required": ["cell_id"],
       "additionalProperties": false,
       "properties": {"op": true, "layer": {"$ref": "#/$defs/string_or_null"}, "cell_id": {"type": "string"}}
@@ -460,14 +460,14 @@
       "properties": {"op": true, "name": {"type": "string"}, "component": {"$ref": "#/$defs/uint"}}
     },
     "entry_qc": {
-      "description": "A QC metric (cell expressions only); genes is a gene expression selecting the gene set, null for a metric without one; n is percent_counts_in_top_genes' number of genes, absent for the others.",
+      "description": "A QC metric (cell expressions only); features is a feature expression selecting the feature set, null for a metric without one; n is percent_counts_in_top_features' number of features, absent for the others.",
       "required": ["metric"],
       "additionalProperties": false,
       "properties": {
         "op": true,
-        "metric": {"enum": ["total_counts", "genes_detected", "total_counts_in", "percent_counts_in", "percent_counts_in_top_genes"]},
+        "metric": {"enum": ["total_counts", "features_detected", "total_counts_in", "percent_counts_in", "percent_counts_in_top_features"]},
         "layer": {"$ref": "#/$defs/string_or_null"},
-        "genes": {"type": ["array", "null"], "items": {"$ref": "#/$defs/expr_entry"}},
+        "features": {"type": ["array", "null"], "items": {"$ref": "#/$defs/expr_entry"}},
         "n": {"$ref": "#/$defs/uint"}
       }
     },
@@ -484,13 +484,13 @@
         "constant": {"$ref": "#/$defs/float_or_text"}
       }
     },
-    "entry_gene_qc": {
-      "description": "A per-gene QC metric over the cells present (gene expressions only).",
+    "entry_feature_qc": {
+      "description": "A per-feature QC metric over the cells present (feature expressions only).",
       "required": ["metric"],
       "additionalProperties": false,
       "properties": {
         "op": true,
-        "metric": {"enum": ["cells_detected", "gene_total_counts", "gene_mean_counts", "percent_dropout"]},
+        "metric": {"enum": ["cells_detected", "feature_total_counts", "feature_mean_counts", "percent_dropout"]},
         "layer": {"$ref": "#/$defs/string_or_null"}
       }
     },
@@ -631,7 +631,7 @@
         },
         "from_cells": {
           "const": true,
-          "description": "On a gene column only: its values were computed from the cells, so aggregate leaves it out."
+          "description": "On a feature column only: its values were computed from the cells, so aggregate leaves it out."
         }
       },
       "if": {"required": ["dtype"], "properties": {"dtype": {"const": "Enum"}}},

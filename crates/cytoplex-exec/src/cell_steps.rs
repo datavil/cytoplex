@@ -4,9 +4,9 @@
 //!
 //! Does: evaluate a resolved cell expression over a block's rows ([`CellStep::apply`]):
 //! the cell table columns it reads (the store's table at the block's rows, with the
-//! columns earlier `with_cells` steps computed for them in the block), a gene's values
+//! columns earlier `with_cells` steps computed for them in the block), a feature's values
 //! read from a layer of the block, and per-cell QC metrics (task 6.1) computed from a
-//! layer of the block over the genes present at that step. A filter keeps the rows
+//! layer of the block over the features present at that step. A filter keeps the rows
 //! where the predicate is true (null is false, R9); `take_cells` keeps the cells whose
 //! IDs it lists, in the stream's (store) order, and reports at the stream's end an ID
 //! an earlier step removed; `with_cells` adds or replaces the block's computed columns,
@@ -36,7 +36,7 @@ use crate::pipeline_block::PipelineBlock;
 use crate::qc::{CellQc, QcValues};
 use crate::run_members::Rows;
 
-/// One cell step, ready to run: its expressions' leaves resolved against the genes
+/// One cell step, ready to run: its expressions' leaves resolved against the features
 /// present at its place in the stream.
 #[derive(Debug, Clone)]
 pub(crate) struct CellStep {
@@ -76,8 +76,8 @@ pub(crate) struct Evaluation {
 /// How a block computes one leaf.
 #[derive(Debug, Clone)]
 pub(crate) enum CellLeaf {
-    /// A gene's values in a layer, at its position among the block's genes.
-    Gene { layer: String, position: u32 },
+    /// A feature's values in a layer, at its position among the block's features.
+    Feature { layer: String, position: u32 },
     /// A QC metric of a layer.
     Qc { layer: String, qc: Box<CellQc> },
     /// Component `component` of an embedding's rows (task 5.11).
@@ -111,12 +111,12 @@ impl Evaluation {
         }
     }
 
-    /// Add the genes its leaves read to `genes` (positions among the block's genes);
-    /// false if a leaf may read every gene of a layer.
-    fn add_genes(&self, genes: &mut BTreeSet<u32>) -> bool {
+    /// Add the features its leaves read to `features` (positions among the block's
+    /// features); false if a leaf may read every feature of a layer.
+    fn add_features(&self, features: &mut BTreeSet<u32>) -> bool {
         self.leaves.iter().all(|leaf| match leaf {
-            CellLeaf::Gene { position, .. } => {
-                genes.insert(*position);
+            CellLeaf::Feature { position, .. } => {
+                features.insert(*position);
                 true
             }
             CellLeaf::Embedding { .. } => true,
@@ -127,7 +127,7 @@ impl Evaluation {
     /// Whether its leaves read the blocks' layers.
     fn reads_layers(&self) -> bool {
         self.leaves.iter().any(|leaf| match leaf {
-            CellLeaf::Gene { .. } | CellLeaf::Qc { .. } => true,
+            CellLeaf::Feature { .. } | CellLeaf::Qc { .. } => true,
             CellLeaf::Embedding { .. } => false,
             CellLeaf::Outlier { input, .. } => input.reads_layers(),
         })
@@ -138,7 +138,7 @@ impl Evaluation {
         let mut layers = Vec::new();
         for leaf in &self.leaves {
             match leaf {
-                CellLeaf::Gene { layer, .. } | CellLeaf::Qc { layer, .. } => {
+                CellLeaf::Feature { layer, .. } | CellLeaf::Qc { layer, .. } => {
                     layers.push(layer.as_str());
                 }
                 CellLeaf::Embedding { .. } => {}
@@ -195,14 +195,15 @@ impl CellStep {
         }
     }
 
-    /// Add the genes it reads to `genes` (issue 35); false if it may read every gene.
-    pub(crate) fn add_genes(&self, genes: &mut BTreeSet<u32>) -> bool {
+    /// Add the features it reads to `features` (issue 35); false if it may read every
+    /// feature.
+    pub(crate) fn add_features(&self, features: &mut BTreeSet<u32>) -> bool {
         match &self.kind {
-            CellStepKind::Filter(predicate) => predicate.add_genes(genes),
+            CellStepKind::Filter(predicate) => predicate.add_features(features),
             CellStepKind::Take(_) | CellStepKind::Join(_) => true,
             CellStepKind::Columns(columns) => columns
                 .iter()
-                .all(|(_, evaluation, _)| evaluation.add_genes(genes)),
+                .all(|(_, evaluation, _)| evaluation.add_features(features)),
         }
     }
 
@@ -267,7 +268,7 @@ impl CellStep {
     /// - `CP-E109` if a leaf's layer is not in the block (a plan trimmed wrongly).
     /// - `CP-E205` if an ordered column is compared with a label it does not have.
     /// - `CP-E113` if an expression cannot be evaluated or cast over the cell table.
-    /// - `CP-E117` if a QC gene set does not match the block's genes.
+    /// - `CP-E117` if a QC feature set does not match the block's features.
     pub(crate) fn apply(
         &self,
         mut block: PipelineBlock,
@@ -394,10 +395,10 @@ impl CellStep {
                 })
         };
         Ok(match leaf {
-            CellLeaf::Gene {
+            CellLeaf::Feature {
                 layer: name,
                 position,
-            } => match layer(name)?.gene_values(*position)? {
+            } => match layer(name)?.feature_values(*position)? {
                 DenseValues::F32(values) => Series::new("".into(), values),
                 // `uint32` leaves are `Float64` for arithmetic, so `counts - 10` does
                 // not wrap (user decision, Nov 12, 2026; deviations.md, task 5.8). Exact:

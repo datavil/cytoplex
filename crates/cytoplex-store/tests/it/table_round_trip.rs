@@ -219,8 +219,8 @@ fn empty_tables_round_trip() {
     // No rows: every column keeps its dtype; a plain string column becomes an Enum
     // with no categories.
     let empty = every_dtype().head(Some(0));
-    for axis in [TableAxis::Cells, TableAxis::Genes] {
-        let renamed = if axis == TableAxis::Genes {
+    for axis in [TableAxis::Cells, TableAxis::Features] {
+        let renamed = if axis == TableAxis::Features {
             let mut frame = empty.clone();
             frame.rename("cell_id", "feature_id".into()).unwrap();
             frame
@@ -239,7 +239,7 @@ fn empty_tables_round_trip() {
         Series::new("feature_id".into(), &[] as &[&str]).into_column(),
     ])
     .unwrap();
-    round_trip(TableAxis::Genes, &ids_only);
+    round_trip(TableAxis::Features, &ids_only);
 }
 
 /// A Python interpreter with polars: `PYTHON`, else `python` on `PATH` (under
@@ -332,6 +332,6 @@ proptest! {
             Series::new("symbol".into(), &values).into_column(),
         ])
         .unwrap();
-        round_trip(TableAxis::Genes, &frame);
+        round_trip(TableAxis::Features, &frame);
     }
 }

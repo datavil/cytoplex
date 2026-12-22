@@ -1,4 +1,4 @@
-//! The columns of `join_cells` and `join_genes` in the plan JSON (issue #21).
+//! The columns of `join_cells` and `join_features` in the plan JSON (issue #21).
 //!
 //! Does: write a joined column as its name, its dtype (as `schema.json` names it), its
 //! categories if it is an `Enum`, and one value per ID: `null`, a boolean, a number

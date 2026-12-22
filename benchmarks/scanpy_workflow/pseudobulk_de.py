@@ -3,8 +3,8 @@ PyDESeq2 (task 6.20, performance.md "Pseudobulk differential expression").
 
 Three modes, each one process so ``interleave.py`` can time it and read its peak RSS:
 
-- ``make DIR N_PER_CONDITION N_GENES SEED``: a pseudobulk count matrix (samples x genes,
-  negative-binomial counts with a parametric dispersion trend, 10% of genes changed),
+- ``make DIR N_PER_CONDITION N_FEATURES SEED``: a pseudobulk count matrix (samples x features,
+  negative-binomial counts with a parametric dispersion trend, 10% of features changed),
   written as ``DIR/bulk.h5ad`` and converted to ``DIR/bulk.cpx``;
 - ``cytoplex DIR THREADS``: ``scan(...).differential_expression("condition", ...)``
   collected (edgeR's ``filterByExpr`` then the DESeq2 fit and Wald test);
@@ -31,7 +31,7 @@ import warnings
 from pathlib import Path
 
 
-def make(directory: Path, n_per_condition: int, n_genes: int, seed: int) -> None:
+def make(directory: Path, n_per_condition: int, n_features: int, seed: int) -> None:
     import anndata
     import cytoplex
     import numpy as np
@@ -39,10 +39,10 @@ def make(directory: Path, n_per_condition: int, n_genes: int, seed: int) -> None
 
     rng = np.random.default_rng(seed)
     n_samples = 2 * n_per_condition
-    means = np.exp(rng.normal(3.0, 2.0, n_genes))
+    means = np.exp(rng.normal(3.0, 2.0, n_features))
     dispersions = 0.05 + 2.0 / means
-    log_fold = np.zeros(n_genes)
-    changed = rng.choice(n_genes, n_genes // 10, replace=False)
+    log_fold = np.zeros(n_features)
+    changed = rng.choice(n_features, n_features // 10, replace=False)
     log_fold[changed] = rng.normal(0.0, 1.0, changed.size)
     condition = np.array(["ctrl"] * n_per_condition + ["stim"] * n_per_condition)
     size_factors = np.exp(rng.normal(0.0, 0.3, n_samples))
@@ -54,7 +54,7 @@ def make(directory: Path, n_per_condition: int, n_genes: int, seed: int) -> None
         {"condition": pd.Categorical(condition)},
         index=[f"s{index:03d}" for index in range(n_samples)],
     )
-    var = pd.DataFrame(index=[f"g{index}" for index in range(n_genes)])
+    var = pd.DataFrame(index=[f"g{index}" for index in range(n_features)])
     directory.mkdir(parents=True, exist_ok=True)
     anndata.AnnData(counts, obs=obs, var=var).write_h5ad(directory / "bulk.h5ad")
     cytoplex.convert(directory / "bulk.h5ad", directory / "bulk.cpx")
@@ -70,7 +70,7 @@ def run_cytoplex(directory: Path, threads: int) -> None:
         )
         .collect()
     )
-    print(frame.height, "genes tested")
+    print(frame.height, "features tested")
 
 
 def run_pydeseq2(directory: Path, threads: int) -> None:
@@ -95,7 +95,7 @@ def run_pydeseq2(directory: Path, threads: int) -> None:
             dds, contrast=["condition", "stim", "ctrl"], inference=inference, quiet=True
         )
         stats.summary()
-    print(stats.results_df.shape[0], "genes tested")
+    print(stats.results_df.shape[0], "features tested")
 
 
 def main() -> None:

@@ -8,12 +8,12 @@
 //!
 //! | Node | Statistics | Apply | Blocks |
 //! | --- | --- | --- | --- |
-//! | scan, `filter_cells`, `filter_genes` on metadata, `select_genes`, `take_cells`, `normalize_total(target_sum)`, `log1p`, `with_cells` reading the matrix, sink | 0 | 1 | cells |
-//! | `normalize_total` (median), `scale`, `filter_genes` reading the matrix, a fused pass starting with a median `normalize_total` | 1 | 1 | cells |
-//! | `highly_variable_genes` (`seurat`, `cell_ranger`), `with_genes` reading the matrix | 1 | 0 | cells |
+//! | scan, `filter_cells`, `filter_features` on metadata, `select_features`, `take_cells`, `normalize_total(target_sum)`, `log1p`, `with_cells` reading the matrix, sink | 0 | 1 | cells |
+//! | `normalize_total` (median), `scale`, `filter_features` reading the matrix, a fused pass starting with a median `normalize_total` | 1 | 1 | cells |
+//! | `highly_variable_genes` (`seurat`, `cell_ranger`), `with_features` reading the matrix | 1 | 0 | cells |
 //! | `highly_variable_genes` (`seurat_v3`: moments, then clipped variances) | 2 | 0 | cells |
 //! | `pca` (streamed randomized block Krylov: at most `2 +` [`PCA_MAX_POWER_ITERATIONS`]) | up to 32 | 0 | cells |
-//! | `with_cells`/`with_genes` on metadata only, `neighbors`, `leiden`/`louvain` | 0 | 0 | in memory |
+//! | `with_cells`/`with_features` on metadata only, `neighbors`, `leiden`/`louvain` | 0 | 0 | in memory |
 //! | `with_default_layer`, `on` | 0 | 0 | none (resolved at build) |
 //!
 //! A pass counts one read of the node's input stream for one read of its output: a
@@ -37,7 +37,7 @@
 //! through the nodes below, with the same bits (cytoplex-exec's `held_store.rs`). Under a
 //! memory limit it is held only if the plan fits with it at the blocks given.
 //! Blocks hold the store's cell block size (`C`, `schema.json` `tiling`) rows, or
-//! fewer with [`PhysicalOptions::max_block_cells`] (task 5.5), and every gene read.
+//! fewer with [`PhysicalOptions::max_block_cells`] (task 5.5), and every feature read.
 //! With more blocks in flight than [`PhysicalOptions::store_blocks_in_flight`] (a run on
 //! many threads, task 5.14), every scan's blocks shrink to `ceil(n x C / in flight)`
 //! cells, so the cells in flight stay those of `n` store cell blocks; the executor
@@ -70,9 +70,9 @@ use crate::plan::Plan;
 use crate::with_columns::Columns;
 
 /// The most power iterations of the streamed randomized PCA (task 6.5: a block Krylov
-/// method on the genes' side, Halko et al. 2011), so its passes are at most
-/// `2 + PCA_MAX_POWER_ITERATIONS`: one for the sketch `X^T Omega` (with the gene means for
-/// the implicit centring), one per iteration (the centred covariance times the newest
+/// method on the features' side, Halko et al. 2011), so its passes are at most
+/// `2 + PCA_MAX_POWER_ITERATIONS`: one for the sketch `X^T Omega` (with the feature means
+/// for the implicit centring), one per iteration (the centred covariance times the newest
 /// block, `X^T (X Q)`, which grows the basis), one for the embedding `(X - mu) V`. The
 /// run stops iterating once the components have settled (cytoplex-exec's `pca.rs`, issue
 /// #1), which only it can know: 6 to 20 iterations on the data measured there. The limit
@@ -197,7 +197,7 @@ impl PhysicalOptions {
 /// How a node meets the data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Blocks {
-    /// Streamed over blocks of at most this many cells, each with every gene read.
+    /// Streamed over blocks of at most this many cells, each with every feature read.
     Cells(u64),
     /// On a whole table, embedding or graph held in memory; no matrix blocks.
     InMemory,
@@ -459,7 +459,7 @@ fn execution(
             Plan::WithDefaultLayer(_) | Plan::OnDevice(_) => held(Blocks::None),
             // A cell filter with an outlier flag: one pass for its medians (task 6.22).
             Plan::Filter(_) => mapped(plan.cell_scope()),
-            Plan::SelectGenes(_) | Plan::TakeCells(_) | Plan::Sink(_) => streamed(0, true),
+            Plan::SelectFeatures(_) | Plan::TakeCells(_) | Plan::Sink(_) => streamed(0, true),
             Plan::MapElementwise(_) => mapped(plan.cell_scope()),
             Plan::CrossCell(cross_cell) => match cross_cell.params().op() {
                 CrossCellOp::Scale { .. } => streamed(1, true),
@@ -477,15 +477,15 @@ fn execution(
             Plan::WithColumns(with_columns) => {
                 let metadata_only = match with_columns.params().columns() {
                     Columns::Cells(columns) => columns.iter().all(|(_, e)| e.is_metadata_only()),
-                    Columns::Genes(columns) => columns.iter().all(|(_, e)| e.is_metadata_only()),
+                    Columns::Features(columns) => columns.iter().all(|(_, e)| e.is_metadata_only()),
                 };
                 match (metadata_only, with_columns.params().columns()) {
                     (true, _) => held(Blocks::InMemory),
                     // Per cell: computed as the cell's block streams by, after a pass
                     // for the medians of its outlier flags, if any (task 6.22).
                     (false, Columns::Cells(_)) => mapped(plan.cell_scope()),
-                    // Per gene: sums over all cells, then a gene table column.
-                    (false, Columns::Genes(_)) => streamed(1, false),
+                    // Per feature: sums over all cells, then a feature table column.
+                    (false, Columns::Features(_)) => streamed(1, false),
                 }
             }
             Plan::Neighbors(_)

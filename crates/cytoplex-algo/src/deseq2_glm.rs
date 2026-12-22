@@ -1,4 +1,4 @@
-//! The negative-binomial GLM of task 6.20's DESeq2 fit, one gene at a time.
+//! The negative-binomial GLM of task 6.20's DESeq2 fit, one feature at a time.
 //!
 //! Does: the design matrix ([`Design`]: samples x coefficients, its weighted Gram
 //! matrix, least squares, replicate counts), small dense linear algebra (LU solve,
@@ -256,7 +256,7 @@ pub(crate) fn dnb_nll(counts: &[f64], mu: &[f64], alpha: f64) -> f64 {
     -(inverse_alpha * inverse_alpha) * sum
 }
 
-/// One gene's GLM fit.
+/// One feature's GLM fit.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GlmFit {
     /// The coefficients (natural log scale).
@@ -279,8 +279,8 @@ pub(crate) struct GlmOptions {
 const MAX_BETA: f64 = 30.0;
 const MAX_ITERATIONS: usize = 250;
 
-/// PyDESeq2's `irls_solver` for one gene: `counts` (one per sample), the size factors,
-/// the design and the gene's dispersion.
+/// PyDESeq2's `irls_solver` for one feature: `counts` (one per sample), the size factors,
+/// the design and the feature's dispersion.
 pub(crate) fn irls(
     counts: &[f64],
     size_factors: &[f64],
@@ -493,7 +493,7 @@ fn bounded_fit(
     (beta, false)
 }
 
-/// PyDESeq2's `fit_lin_mu` for one gene: the least-squares fit of the normalised
+/// PyDESeq2's `fit_lin_mu` for one feature: the least-squares fit of the normalised
 /// counts on the design, times the size factors, floored at `min_mu`.
 pub(crate) fn linear_mu(
     counts: &[f64],

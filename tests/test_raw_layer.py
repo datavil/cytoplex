@@ -19,24 +19,24 @@ from cytoplex.errors import CytoplexError
 from scipy.sparse import csc_matrix, csr_matrix
 
 COUNTS = np.random.default_rng(34).poisson(0.6, (50, 7)).astype(np.float32)
-GENES = [f"g{number}" for number in range(7)]
+FEATURES = [f"g{number}" for number in range(7)]
 
 
 def _cells() -> pd.DataFrame:
     return pd.DataFrame(index=[f"c{number}" for number in range(50)])
 
 
-def _adata(raw_genes: list[str] | None = None) -> anndata.AnnData:
-    """Normalized values in ``X``, and the counts of ``raw_genes`` in ``raw``."""
-    raw_genes = GENES if raw_genes is None else raw_genes
+def _adata(raw_features: list[str] | None = None) -> anndata.AnnData:
+    """Normalized values in ``X``, and the counts of ``raw_features`` in ``raw``."""
+    raw_features = FEATURES if raw_features is None else raw_features
     obs = _cells()
     adata = anndata.AnnData(
-        csr_matrix(np.log1p(COUNTS)), obs=obs, var=pd.DataFrame(index=GENES)
+        csr_matrix(np.log1p(COUNTS)), obs=obs, var=pd.DataFrame(index=FEATURES)
     )
     adata.raw = anndata.AnnData(
-        csr_matrix(COUNTS[:, [GENES.index(gene) for gene in raw_genes]]),
+        csr_matrix(COUNTS[:, [FEATURES.index(feature) for feature in raw_features]]),
         obs=obs,
-        var=pd.DataFrame(index=raw_genes),
+        var=pd.DataFrame(index=raw_features),
     )
     return adata
 
@@ -97,9 +97,9 @@ def test_a_saved_plan_keeps_the_raw_layer(tmp_path: Path) -> None:
     assert "raw_layer" not in json.loads(plain.to_json())["nodes"][0]["step"]["h5ad"]
 
 
-def test_repeated_genes_are_suffixed_after_raw_is_matched(tmp_path: Path) -> None:
+def test_repeated_features_are_suffixed_after_raw_is_matched(tmp_path: Path) -> None:
     adata = _adata()
-    names = ["g0", "g0", *GENES[2:]]
+    names = ["g0", "g0", *FEATURES[2:]]
     adata.var_names = names
     adata.raw = anndata.AnnData(
         csr_matrix(COUNTS), obs=_cells(), var=pd.DataFrame(index=names)
@@ -114,10 +114,10 @@ def test_repeated_genes_are_suffixed_after_raw_is_matched(tmp_path: Path) -> Non
     np.testing.assert_array_equal(atlas.layer("counts").to_scipy().toarray(), COUNTS)
 
 
-def test_a_raw_stored_by_gene_is_converted_but_not_scanned(tmp_path: Path) -> None:
+def test_a_raw_stored_by_feature_is_converted_but_not_scanned(tmp_path: Path) -> None:
     adata = _adata()
     adata.raw = anndata.AnnData(
-        csc_matrix(COUNTS), obs=_cells(), var=pd.DataFrame(index=GENES)
+        csc_matrix(COUNTS), obs=_cells(), var=pd.DataFrame(index=FEATURES)
     )
     source = tmp_path / "a.h5ad"
     adata.write_h5ad(source)
@@ -142,15 +142,15 @@ def _refused(source: Path, target: Path, code: str, problem: str, layer: str) ->
 
 def test_a_raw_that_cannot_be_a_layer_is_refused(tmp_path: Path) -> None:
     source, target = tmp_path / "a.h5ad", tmp_path / "a.cpx"
-    _adata(GENES[:5]).write_h5ad(source)
-    _refused(source, target, "CP-E120", "raw has 5 genes and X has 7", "x")
+    _adata(FEATURES[:5]).write_h5ad(source)
+    _refused(source, target, "CP-E120", "raw has 5 features and X has 7", "x")
     # What the error advises.
-    wider = _adata(GENES[::-1])
+    wider = _adata(FEATURES[::-1])
     assert wider.raw is not None
     wider.layers["counts"] = cast(csr_matrix, wider.raw[:, wider.var_names].X)
     advised = cytoplex.from_anndata(wider, tmp_path / "advised.cpx", layer="lognorm")
     np.testing.assert_array_equal(advised.layer("counts").to_scipy().toarray(), COUNTS)
-    _adata(GENES[::-1]).write_h5ad(source)
+    _adata(FEATURES[::-1]).write_h5ad(source)
     _refused(source, target, "CP-E120", "in another order", "x")
     plain = _adata()
     del plain.raw

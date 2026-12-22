@@ -11,17 +11,17 @@ pub mod batches;
 pub mod chain;
 pub mod concat;
 pub mod convert;
+pub mod data_access;
 pub mod deseq2;
 pub mod errors;
 pub mod expr;
-pub mod feature_access;
 pub mod from_anndata;
 pub mod handles;
 pub mod handoff;
 pub mod join_frame;
 pub mod lazy_table;
 pub mod materialize;
-pub mod pca_genes;
+pub mod pca_features;
 pub mod plan_validate;
 pub mod qc;
 pub mod rank_genes;
@@ -40,9 +40,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 // stub's `__all__` lists every public name of the module.
 pyo3_stub_gen::module_variable!("cytoplex._cytoplex", "__version__", &str);
 pyo3_stub_gen::export_verbatim!("cytoplex._cytoplex", "CellExpr");
-pyo3_stub_gen::export_verbatim!("cytoplex._cytoplex", "GeneExpr");
+pyo3_stub_gen::export_verbatim!("cytoplex._cytoplex", "FeatureExpr");
 pyo3_stub_gen::export_verbatim!("cytoplex._cytoplex", "CellStringNamespace");
-pyo3_stub_gen::export_verbatim!("cytoplex._cytoplex", "GeneStringNamespace");
+pyo3_stub_gen::export_verbatim!("cytoplex._cytoplex", "FeatureStringNamespace");
 
 /// The compiled extension module, imported by Python as `cytoplex._cytoplex`.
 #[pymodule]
@@ -59,27 +59,30 @@ fn _cytoplex(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<handles::PyGraph>()?;
     module.add_class::<handles::PyModality>()?;
     module.add_class::<expr::PyCellExpr>()?;
-    module.add_class::<expr::PyGeneExpr>()?;
+    module.add_class::<expr::PyFeatureExpr>()?;
     module.add_class::<expr::PyCellStringNamespace>()?;
-    module.add_class::<expr::PyGeneStringNamespace>()?;
+    module.add_class::<expr::PyFeatureStringNamespace>()?;
     module.add_function(wrap_pyfunction!(expr::cell_column, module)?)?;
-    module.add_function(wrap_pyfunction!(expr::gene_column, module)?)?;
+    module.add_function(wrap_pyfunction!(expr::feature_column, module)?)?;
     module.add_function(wrap_pyfunction!(expr::cell_col, module)?)?;
-    module.add_function(wrap_pyfunction!(expr::gene_col, module)?)?;
+    module.add_function(wrap_pyfunction!(expr::feature_col, module)?)?;
     module.add_function(wrap_pyfunction!(expr::gene_expression, module)?)?;
     module.add_function(wrap_pyfunction!(expr::cell_profile, module)?)?;
     module.add_function(wrap_pyfunction!(expr::cell_embedding, module)?)?;
-    module.add_function(wrap_pyfunction!(expr::gene_embedding, module)?)?;
+    module.add_function(wrap_pyfunction!(expr::feature_embedding, module)?)?;
     module.add_function(wrap_pyfunction!(expr::feature, module)?)?;
     module.add_function(wrap_pyfunction!(qc::total_counts, module)?)?;
-    module.add_function(wrap_pyfunction!(qc::genes_detected, module)?)?;
+    module.add_function(wrap_pyfunction!(qc::features_detected, module)?)?;
     module.add_function(wrap_pyfunction!(qc::total_counts_in, module)?)?;
     module.add_function(wrap_pyfunction!(qc::percent_counts_in, module)?)?;
-    module.add_function(wrap_pyfunction!(qc::percent_counts_in_top_genes, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        qc::percent_counts_in_top_features,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(qc::is_outlier, module)?)?;
     module.add_function(wrap_pyfunction!(qc::cells_detected, module)?)?;
-    module.add_function(wrap_pyfunction!(qc::gene_total_counts, module)?)?;
-    module.add_function(wrap_pyfunction!(qc::gene_mean_counts, module)?)?;
+    module.add_function(wrap_pyfunction!(qc::feature_total_counts, module)?)?;
+    module.add_function(wrap_pyfunction!(qc::feature_mean_counts, module)?)?;
     module.add_function(wrap_pyfunction!(qc::percent_dropout, module)?)?;
     module.add_function(wrap_pyfunction!(convert::convert, module)?)?;
     module.add_function(wrap_pyfunction!(from_anndata::from_anndata, module)?)?;

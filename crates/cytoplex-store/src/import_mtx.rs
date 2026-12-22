@@ -2,7 +2,7 @@
 //!
 //! Does: find `matrix.mtx`, `barcodes.tsv` and `features.tsv` (v3) or `genes.tsv`
 //! (v2), each optionally gzipped, in a directory (or next to a given `.mtx` file), as
-//! `scanpy.read_10x_mtx` does. The matrix is genes x cells, coordinate format,
+//! `scanpy.read_10x_mtx` does. The matrix is features x cells, coordinate format,
 //! entries in any order; it is scanned whole by [`TransposedRows`]. `integer` and
 //! `pattern` matrices become `uint32` layers (pattern entries are 1), `real` ones
 //! `float32`.
@@ -207,13 +207,13 @@ fn read_header(path: &Path, reader: &mut dyn BufRead) -> Result<(Header, u64), C
     ))
 }
 
-/// The entries of a genes x cells Matrix Market file, re-read from disk on every scan.
+/// The entries of a features x cells Matrix Market file, re-read from disk on every scan.
 struct MtxEntries {
     path: PathBuf,
     header: Header,
 }
 
-const ENTRY_ADVICE: &str = "write one 'gene cell value' line per entry, 1-based, within the size line (Cell Ranger and scipy.io.mmwrite do)";
+const ENTRY_ADVICE: &str = "write one 'feature cell value' line per entry, 1-based, within the size line (Cell Ranger and scipy.io.mmwrite do)";
 
 impl EntryScan for MtxEntries {
     fn scan(
@@ -224,7 +224,7 @@ impl EntryScan for MtxEntries {
         let header = &self.header;
         let mut reader = open_text(path)?;
         let (_, mut number) = read_header(path, &mut *reader)?;
-        let (mut cells, mut genes, mut values) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut cells, mut features, mut values) = (Vec::new(), Vec::new(), Vec::new());
         let mut seen = 0_u64;
         let mut line = String::new();
         loop {
@@ -261,7 +261,7 @@ impl EntryScan for MtxEntries {
                         ))),
                     }
                 };
-            let gene = position(Some(first), header.n_rows, "gene")?;
+            let feature = position(Some(first), header.n_rows, "feature")?;
             let cell = position(words.next(), header.n_cols, "cell")?;
             let value = if header.pattern {
                 1.0
@@ -279,16 +279,16 @@ impl EntryScan for MtxEntries {
                 })?
             };
             cells.push(cell);
-            genes.push(gene);
+            features.push(feature);
             values.push(value);
             if cells.len() == READ_CHUNK {
                 visit(EntryChunk {
                     cells: &cells,
-                    genes: &genes,
+                    features: &features,
                     values: &values,
                 })?;
                 cells.clear();
-                genes.clear();
+                features.clear();
                 values.clear();
             }
         }
@@ -305,7 +305,7 @@ impl EntryScan for MtxEntries {
         }
         visit(EntryChunk {
             cells: &cells,
-            genes: &genes,
+            features: &features,
             values: &values,
         })
     }
@@ -326,7 +326,7 @@ pub(crate) fn read_mtx(
             path: path.display().to_string(),
             location: "the whole file".to_owned(),
             problem: format!(
-                "it lists {found} {what}, but the matrix has {expected} {axis} (10x matrices are genes x cells)"
+                "it lists {found} {what}, but the matrix has {expected} {axis} (10x matrices are features x cells)"
             ),
             advice: "pass the matrix.mtx with the barcodes.tsv and features.tsv written with it"
                 .to_owned(),
@@ -371,7 +371,7 @@ pub(crate) fn read_mtx(
             .collect();
         columns.push(Series::new((*name).into(), values).into_column());
     }
-    let genes = DataFrame::new(features.len(), columns)
+    let features = DataFrame::new(features.len(), columns)
         .map_err(|error| read_failed(&files.features, error))?;
     let dtype = header.dtype;
     let entries = MtxEntries {
@@ -392,7 +392,7 @@ pub(crate) fn read_mtx(
     Ok(Import {
         kind: "mtx",
         cells,
-        genes,
+        features,
         ordered: Vec::new(),
         layers: vec![ImportLayer {
             name: layer.to_owned(),

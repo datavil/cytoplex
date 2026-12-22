@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{BinaryOp, CellExpr, GeneIds, Literal};
+use cytoplex_core::{BinaryOp, CellExpr, FeatureIds, Literal};
 use cytoplex_plan::{AggregateHow, DeviceRequest, PhysicalOptions, Plan, validate_plan_json};
 use serde_json::{Value, json};
 
@@ -25,8 +25,8 @@ fn store(name: &str, n_cells: u64) -> Arc<Plan> {
         "layers": [{"name": "counts", "dtype": "uint32", "nnz": 10}],
         "embeddings": [], "graphs": []
     });
-    let gene_ids = GeneIds::new(["G1", "G2", "G3"].map(str::to_owned));
-    Plan::scan(name, serde_json::from_value(schema).unwrap(), gene_ids)
+    let feature_ids = FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned));
+    Plan::scan(name, serde_json::from_value(schema).unwrap(), feature_ids)
 }
 
 fn kept(plan: &Arc<Plan>) -> Arc<Plan> {
@@ -81,7 +81,11 @@ fn the_record_has_the_steps_of_both_sides() {
             ("log1p", 3)
         ]
     );
-    assert!(recorded.to_string().contains("COLLECT (4 cells x 3 genes)"));
+    assert!(
+        recorded
+            .to_string()
+            .contains("COLLECT (4 cells x 3 features)")
+    );
     let json = recorded.to_json();
     assert!(!json.contains("temporary.cpx"), "{json}");
     assert_eq!(validate_plan_json(&json), []);
@@ -124,7 +128,7 @@ fn collects_and_aggregates_nest() {
     let written = Plan::scan(
         "groups.cpx",
         group_schema.as_ref().clone(),
-        GeneIds::new(["G1", "G2", "G3"].map(str::to_owned)),
+        FeatureIds::new(["G1", "G2", "G3"].map(str::to_owned)),
     );
     let run = grouped.rebase(&written).unwrap();
     assert_eq!(run.id().0, 2);
@@ -188,16 +192,16 @@ fn a_broken_collect_step_is_refused() {
     };
     let cases = [
         (
-            edited(|step| step["gene_ids"] = json!(["G1", "G2"])),
-            "node 2 (collect): it lists 2 gene IDs",
+            edited(|step| step["feature_ids"] = json!(["G1", "G2"])),
+            "node 2 (collect): it lists 2 feature IDs",
         ),
         (
-            edited(|step| step["gene_ids"] = json!(["G1", "G1", "G3"])),
+            edited(|step| step["feature_ids"] = json!(["G1", "G1", "G3"])),
             "not unique",
         ),
         (
             edited(|step| step["symbols"] = json!(["TBCE"])),
-            "1 symbols for 3 genes",
+            "1 symbols for 3 features",
         ),
         (
             edited(|step| step["schema"]["tiling"]["feature_block_size"] = json!(0)),

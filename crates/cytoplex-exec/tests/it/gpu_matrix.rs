@@ -17,7 +17,7 @@
 //! all threads, with blocks of 37 cells and streamed instead of held (R11), and on a
 //! rerun; `neighbors` on the GPU, Euclidean and cosine, on the CPU's embedding (handed
 //! over with `with_embedding`), equal to the CPU's exact graph and connectivities;
-//! `explain()` shows each step's device and note. Large gene means (offsets up to 1e6
+//! `explain()` shows each step's device and note. Large feature means (offsets up to 1e6
 //! times the spread) stay within the tolerances of the CPU, and values outside 1e-10 to
 //! 1e10 are refused with `CP-E215` (bug-hunter). Scaled data and raw counts settle after
 //! about as many products as on the CPU, to its components (issue #1). One timing of each for the record
@@ -425,7 +425,7 @@ fn run_pca(
     (found, explained, started.elapsed().as_secs_f64())
 }
 
-/// 6.5's comparisons of `pca` with `reference` (variances, loadings genes x k and
+/// 6.5's comparisons of `pca` with `reference` (variances, loadings features x k and
 /// embedding cells x k), each asserted against its tolerance: `(variance, ratio,
 /// leading angle, all angle, loadings, embedding)`.
 fn compare_pca(
@@ -492,7 +492,7 @@ fn pca_on_the_gpu_matches_the_cpu_and_neighbors_equal_it_on_pbmc3k() {
     let mut base = scan(&store);
     if min_cells > 0 {
         base = base
-            .select_genes(read_lines(&reference.join("filtered")))
+            .select_features(read_lines(&reference.join("filtered")))
             .unwrap();
     }
     let plan = base
@@ -500,7 +500,7 @@ fn pca_on_the_gpu_matches_the_cpu_and_neighbors_equal_it_on_pbmc3k() {
         .unwrap()
         .log1p(Some("normalized"), "log1p")
         .unwrap()
-        .select_genes(read_lines(&reference.join("hvg")))
+        .select_features(read_lines(&reference.join("hvg")))
         .unwrap()
         .pca(Some("log1p"), "X_pca", n_comps, 0, None)
         .unwrap();
@@ -597,7 +597,7 @@ fn pca_on_the_gpu_settles_as_the_cpu_does_on_scaled_data_and_counts() {
         return;
     };
     let counts = scan(&store)
-        .select_genes(read_lines(&reference.join("hvg")))
+        .select_features(read_lines(&reference.join("hvg")))
         .unwrap();
     // Stored first: `scale` has no GPU kernel.
     let scaled_store = work.path().join("scaled.cpx");

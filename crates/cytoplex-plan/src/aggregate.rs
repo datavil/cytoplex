@@ -11,15 +11,16 @@
 //! layer, named as the layer summed, holds the sums (`sum`: the layer's dtype; `mean`:
 //! `float32`); when `by` is one column and the plan has the cell embedding
 //! `<by>_centroids` (what `metacells(into=by)` writes), it is carried over, one row per
-//! group. The gene axis and table stay, without the gene columns computed from the cells the
-//! groups replace: those with `lineage` or `from_cells` (format.md §8, issue #16). The cell count is an upper bound: the input's cells, or fewer when a
-//! column of `by` is the label of a `metacells` step below (`n_metacells` labels). Nodes built on it
-//! resolve names against that schema (R6) and keep the genes removed below (R9).
-//! [`Plan::rebase`] replays the steps above the aggregate onto the store the
-//! aggregation wrote, so the run never meets the virtual root; it keeps the node IDs and
-//! the plan JSON of the plan as built, which is what a sink records.
-//! Does not: run anything. The aggregation itself (the groups in category order, nulls
-//! left out, sums in `f64` in cell order per store cell block) is cytoplex-exec's
+//! group. The feature axis and table stay, without the feature columns computed from the
+//! cells the groups replace: those with `lineage` or `from_cells` (format.md §8, issue
+//! #16). The cell count is an upper bound: the input's cells, or fewer when a column of
+//! `by` is the label of a `metacells` step below (`n_metacells` labels). Nodes built on it
+//! resolve names against that schema (R6) and keep the features removed below (R9).
+//! [`Plan::rebase`] replays the steps above the aggregate onto the store the aggregation
+//! wrote, so the run never meets the virtual root; it keeps the node IDs and the plan JSON
+//! of the plan as built, which is what a sink records. Does not: run anything. The
+//! aggregation itself (the groups in category order, nulls left out, sums in `f64` in cell
+//! order per store cell block) is cytoplex-exec's
 //! `aggregate_store`, and staging it before a run (the input written to a temporary
 //! store, aggregated, the steps above rebased) is the Python binding's.
 
@@ -144,19 +145,20 @@ impl Aggregate {
     }
 
     /// What the aggregation reads of its input: the layer, the columns `by`, the
-    /// centroids and the gene table columns the aggregated atlas keeps
-    /// ([`kept_gene_columns`]).
+    /// centroids and the feature table columns the aggregated atlas keeps
+    /// ([`kept_feature_columns`]).
     pub fn reads(&self) -> Vec<Member> {
         let mut reads = vec![Member::Layer(self.layer.clone())];
         reads.extend(self.by.iter().cloned().map(Member::CellColumn));
         reads.extend(self.centroids.iter().cloned().map(Member::Embedding));
         reads.extend(
-            kept_gene_columns(&self.input).map(|column| Member::GeneColumn(column.name.clone())),
+            kept_feature_columns(&self.input)
+                .map(|column| Member::FeatureColumn(column.name.clone())),
         );
         reads
     }
 
-    /// The `explain` parameters: `"by" "layer" how=... (<= n cells x m genes)`.
+    /// The `explain` parameters: `"by" "layer" how=... (<= n cells x m features)`.
     pub(crate) fn describe(
         &self,
         formatter: &mut fmt::Formatter<'_>,
@@ -172,7 +174,7 @@ impl Aggregate {
         }
         write!(
             formatter,
-            " (<= {} cells x {} genes)",
+            " (<= {} cells x {} features)",
             schema.n_cells, schema.n_features
         )
     }
@@ -251,7 +253,7 @@ impl Plan {
         let mut output =
             PlanSchema::of_store(atlas.clone()).with_axis_changed(Axis::Cells, None, atlas.n_cells);
         if schema.n_features().is_none() {
-            output = output.with_axis_changed(Axis::Genes, None, atlas.n_features);
+            output = output.with_axis_changed(Axis::Features, None, atlas.n_features);
         }
         let origin = Aggregate {
             input: Arc::clone(self),
@@ -264,7 +266,7 @@ impl Plan {
         let scan = Scan::of_aggregate(
             self.state().source.to_string(),
             atlas,
-            cytoplex_core::GeneIds::clone(&self.state().gene_ids),
+            cytoplex_core::FeatureIds::clone(&self.state().feature_ids),
             origin,
         );
         Ok(Arc::new(Self::Scan(Node::new(Input::none(), scan, state))))
@@ -322,7 +324,7 @@ impl Plan {
     ///
     /// # Errors
     /// Any error a step's builder raises on the written store, such as `CP-E203` for a
-    /// gene a data-dependent filter below the aggregate removed.
+    /// feature a data-dependent filter below the aggregate removed.
     pub fn rebase(self: &Arc<Self>, store: &Arc<Self>) -> Result<Arc<Self>, CytoplexError> {
         if self.root().is_stored() {
             return Ok(Arc::clone(self));
@@ -438,12 +440,13 @@ fn groups_by(dtype: &ColumnDtype) -> bool {
     )
 }
 
-/// The gene columns an aggregation of `input` keeps: all but those computed from the cells
-/// the groups replace ([`ColumnSchema::describes_cells`], format.md §8, issue #16): the
-/// stored columns with `lineage` or `from_cells`, and those a `highly_variable_genes` or
-/// `with_genes` step of the plan computes from the cells.
-fn kept_gene_columns(input: &Plan) -> impl Iterator<Item = &ColumnSchema> {
-    let columns = &input.schema().genes.columns;
+/// The feature columns an aggregation of `input` keeps: all but those computed from the
+/// cells the groups replace ([`ColumnSchema::describes_cells`], format.md §8, issue #16):
+/// the stored columns with `lineage` or `from_cells`, and those a `highly_variable_genes`
+/// or
+/// `with_features` step of the plan computes from the cells.
+fn kept_feature_columns(input: &Plan) -> impl Iterator<Item = &ColumnSchema> {
+    let columns = &input.schema().features.columns;
     columns.iter().filter(|column| !column.describes_cells())
 }
 
@@ -487,8 +490,8 @@ fn aggregated_schema(
         n_features,
         tiling: schema.tiling,
         cells: TableSchema { columns: cells },
-        genes: TableSchema {
-            columns: kept_gene_columns(input).cloned().collect(),
+        features: TableSchema {
+            columns: kept_feature_columns(input).cloned().collect(),
         },
         layers: vec![LayerSchema {
             name: layer.to_owned(),

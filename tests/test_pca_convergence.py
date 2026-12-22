@@ -5,7 +5,7 @@ one) the variances, the span of the components and each cell's nearest neighbour
 the embedding are those of the exact PCA, within ``tests/parity/tolerances.toml``.
 With the fixed 9 products of before, 30 and 50 components of pbmc3k's scaled 2,000
 highly variable genes missed the span by 0.23 and 0.14 rad and shared 90% and 95% of
-the neighbours, and the log values of every gene missed them too. The exact PCA is
+the neighbours, and the log values of every feature missed them too. The exact PCA is
 LAPACK's eigendecomposition of the centred matrix's Gram matrix, in ``float64``.
 
 Also: a PCA that has not settled at the pass limit gives its result with a
@@ -22,7 +22,7 @@ import cytoplex
 import numpy as np
 import numpy.typing as npt
 import pytest
-from cytoplex import Atlas, gene_column
+from cytoplex import Atlas, feature_column
 from fixtures.pbmc import _MEMBER_PREFIX, fetch_pbmc3k  # pyright: ignore[reportPrivateUsage]
 from parity import tolerance
 
@@ -62,7 +62,7 @@ def _log1p(store: Path) -> Atlas:
 
 
 def _exact(values: Matrix) -> tuple[Matrix, Matrix, Matrix]:
-    """The variances, loadings (genes x components) and embedding of every component."""
+    """The variances, loadings (features x components) and embedding of every component."""
     centred = values - values.mean(axis=0)
     n_cells, n_features = centred.shape
     if n_features <= n_cells:
@@ -96,7 +96,7 @@ def _neighbors(embedding: Matrix) -> list[set[int]]:
     return [set(row) for row in nearest.tolist()]
 
 
-@pytest.mark.parametrize("data", ["scaled", "log1p of every gene"])
+@pytest.mark.parametrize("data", ["scaled", "log1p of every feature"])
 def test_the_components_are_the_exact_ones(pbmc3k: Path, data: str) -> None:
     if data == "scaled":
         # As scanpy's tutorials: the highly variable genes, scaled and clipped.
@@ -104,7 +104,7 @@ def test_the_components_are_the_exact_ones(pbmc3k: Path, data: str) -> None:
         plan = (
             _log1p(pbmc3k)
             .highly_variable_genes(layer="log1p", n_top_genes=N_TOP_GENES)
-            .filter(gene_column("highly_variable"))
+            .filter(feature_column("highly_variable"))
             .scale(layer="log1p", into=layer, max_value=10)
         )
     else:
@@ -144,7 +144,7 @@ def test_the_components_are_the_exact_ones(pbmc3k: Path, data: str) -> None:
 def test_a_pca_that_has_not_settled_warns_and_gives_its_result(tmp_path: Path) -> None:
     anndata: Any = pytest.importorskip("anndata")
     scipy_sparse: Any = pytest.importorskip("scipy.sparse")
-    # One gene per cell, their squares evenly spread: 2,000 variances without a gap.
+    # One feature per cell, their squares evenly spread: 2,000 variances without a gap.
     squares = np.linspace(1, 0.01, 2000)
     matrix = scipy_sparse.csr_matrix(np.diag(np.sqrt(squares)).astype(np.float32))
     source = tmp_path / "even.h5ad"

@@ -15,7 +15,7 @@ cytoplex-core = { path = "../cytoplex-core" }
 cytoplex-error = { path = "../cytoplex-error" }
 # The per-cell QC metrics (task 6.1) live in the executor, which computes them (task 5.8).
 cytoplex-exec = { path = "../cytoplex-exec" }
-# The gene table a QC gene set is evaluated on (task 6.1).
+# The feature table a QC feature set is evaluated on (task 6.1).
 cytoplex-store = { path = "../cytoplex-store" }
 # Differential expression (task 6.10) runs a plan's output through the executor.
 cytoplex-plan = { path = "../cytoplex-plan" }
@@ -24,7 +24,7 @@ cytoplex-plan = { path = "../cytoplex-plan" }
 rayon = "1.12.0"
 # erf, erfc and lgamma for the tests' p-values (task 6.10); the version already locked.
 libm = "0.2.16"
-# Evaluates a gene-set predicate on the gene table; same version as cytoplex-core.
+# Evaluates a feature-set predicate on the feature table; same version as cytoplex-core.
 polars = { version = "0.55.2", default-features = false, features = ["lazy", "strings", "dtype-categorical"] }
 
 [dev-dependencies]

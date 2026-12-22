@@ -3,7 +3,7 @@ an ``.h5ad`` written by cytoplex, read under scanpy's names, and one written for
 
 What it does: reads the temporary ``.h5ad`` the terminal wrote (2.7's export of the
 plan's output), renames the ``obsm`` keys as the Rust side decided (``pca`` to
-``X_pca``) and, if asked, names the genes by a text gene column, made unique as
+``X_pca``) and, if asked, names the features by a text feature column, made unique as
 ``AnnData.var_names_make_unique`` does. ``write`` writes what ``convert`` imports of an
 ``AnnData`` to the temporary ``.h5ad`` that ``from_anndata`` converts.
 
@@ -35,7 +35,7 @@ def read(
     obsm_keys : dict of str to str
         The new ``obsm`` key of each cell embedding (``{"pca": "X_pca"}``).
     var_names : str or None
-        A text gene column to name the genes by; ``None`` keeps the gene IDs.
+        A text feature column to name the features by; ``None`` keeps the feature IDs.
 
     Returns
     -------
@@ -64,13 +64,15 @@ def read(
     adata = anndata.read_h5ad(path)
     adata.obsm = {obsm_keys.get(key, key): adata.obsm[key] for key in adata.obsm}
     if var_names is not None and var_names != adata.var.index.name:
-        gene_ids = adata.var.index.astype(str)
+        feature_ids = adata.var.index.astype(str)
         values = adata.var[var_names]
         labels = [
             feature_id if pd.isna(value) else str(value)
-            for feature_id, value in zip(gene_ids, values, strict=True)
+            for feature_id, value in zip(feature_ids, values, strict=True)
         ]
-        adata.var.insert(0, str(adata.var.index.name or "feature_id"), list(gene_ids))
+        adata.var.insert(
+            0, str(adata.var.index.name or "feature_id"), list(feature_ids)
+        )
         # anndata warns on repeated names until they are made unique, just below,
         with warnings.catch_warnings():
             warnings.filterwarnings(

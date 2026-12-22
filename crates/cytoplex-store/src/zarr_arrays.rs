@@ -132,7 +132,7 @@ impl LayerArrays<'_> {
         self.build("tile_offsets", &mut builder, &["tile"])
     }
 
-    /// `indices`: `[nnz]`, chunked as [`LayerArrays::entries`], `uint16` when the gene
+    /// `indices`: `[nnz]`, chunked as [`LayerArrays::entries`], `uint16` when the feature
     /// blocks are at most 65,536 wide, else `uint32` (format.md §4.2, this cytoplex's
     /// `FORMAT_VERSION`). Write it with [`store_index_1d`] or [`store_index_shard`].
     pub(crate) fn indices(&self) -> Result<StoreArray, CytoplexError> {
@@ -223,7 +223,7 @@ pub(crate) fn store_1d<T: Element + Copy>(
     Ok(())
 }
 
-/// Local gene indices (each below its gene block's width) at the width of the
+/// Local feature indices (each below its feature block's width) at the width of the
 /// `indices` array: `None` for `uint32`, else the `u16` values (format.md §4.2).
 fn narrowed(array: &StoreArray, indices: &[u32]) -> Option<Vec<u16>> {
     (*array.data_type() == DataType::UInt16).then(|| {
@@ -552,7 +552,7 @@ mod tests {
 
     #[test]
     fn indptr_shards_match_the_serial_encoder() {
-        // `indptr`-like: shards [1, gene blocks, C + 1], inner chunks [1, 1, C + 1].
+        // `indptr`-like: shards [1, feature blocks, C + 1], inner chunks [1, 1, C + 1].
         let row = 33_usize;
         let feature_blocks = 5_usize;
         let shards = vec![

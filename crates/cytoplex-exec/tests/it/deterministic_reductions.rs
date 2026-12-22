@@ -25,8 +25,8 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cytoplex_core::{GeneIds, Tiling};
-use cytoplex_exec::{CellValues, ExecuteOptions, GeneMoments, NodeStatistics, Pipeline};
+use cytoplex_core::{FeatureIds, Tiling};
+use cytoplex_exec::{CellValues, ExecuteOptions, FeatureMoments, NodeStatistics, Pipeline};
 use cytoplex_plan::{
     HvgFlavor, Member, OptimizeOptions, Output, PhysicalOptions, PhysicalPlan, Plan, physical_plan,
 };
@@ -103,11 +103,12 @@ fn all_threads() -> usize {
 
 fn scan(store: &Path) -> Arc<Plan> {
     let schema = open_atlas_schema(store).unwrap();
-    let gene_ids = GeneIds::new(read_ids(store, TableAxis::Genes, schema.n_features).unwrap());
-    Plan::scan(store.display().to_string(), schema, gene_ids)
+    let feature_ids =
+        FeatureIds::new(read_ids(store, TableAxis::Features, schema.n_features).unwrap());
+    Plan::scan(store.display().to_string(), schema, feature_ids)
 }
 
-/// The plans of every statistics pass the executor runs, by name: HVG gene columns
+/// The plans of every statistics pass the executor runs, by name: HVG feature columns
 /// (statistics only; `cell_ranger` on the wide-ranging store, `seurat_v3` on counts) and a layer after a median
 /// `normalize_total`.
 fn cases(base: &Arc<Plan>, layer: &str) -> Vec<(&'static str, Output)> {
@@ -120,7 +121,7 @@ fn cases(base: &Arc<Plan>, layer: &str) -> Vec<(&'static str, Output)> {
         let plan = input
             .highly_variable_genes(Some(hvg_layer), flavor, Some(50), None)
             .unwrap();
-        Output::members(&plan, [Member::GeneColumn("highly_variable".to_owned())]).unwrap()
+        Output::members(&plan, [Member::FeatureColumn("highly_variable".to_owned())]).unwrap()
     };
     let mut cases = vec![
         (
@@ -133,7 +134,7 @@ fn cases(base: &Arc<Plan>, layer: &str) -> Vec<(&'static str, Output)> {
         ),
     ];
     // 6.3's refusals: seurat_v3 refuses non-counts (the wide-ranging store's `values`),
-    // cell_ranger refuses equal percentile edges (the fixtures' many genes seen in no
+    // cell_ranger refuses equal percentile edges (the fixtures' many features seen in no
     // cell, as scanpy); each runs where its columns can be computed.
     if layer == "values" {
         cases.push(("cell_ranger", hvg(base, layer, HvgFlavor::CellRanger)));
@@ -143,7 +144,7 @@ fn cases(base: &Arc<Plan>, layer: &str) -> Vec<(&'static str, Output)> {
     cases
 }
 
-fn moments_bits(moments: &GeneMoments, hasher: &mut DefaultHasher) {
+fn moments_bits(moments: &FeatureMoments, hasher: &mut DefaultHasher) {
     moments.n_cells().hash(hasher);
     for value in moments.sums().iter().chain(moments.sums_of_squares()) {
         value.to_bits().hash(hasher);
@@ -151,7 +152,7 @@ fn moments_bits(moments: &GeneMoments, hasher: &mut DefaultHasher) {
 }
 
 /// Run `output` and fingerprint every bit of its statistics and of its rows (cell,
-/// genes, value bits; the same however the rows are split into blocks), with the
+/// features, value bits; the same however the rows are split into blocks), with the
 /// number of statistics values seen.
 fn fingerprint(store: &Path, output: &Output, options: RunOptions) -> (u64, usize) {
     let physical_options = PhysicalOptions {
@@ -333,7 +334,7 @@ fn reductions_on_fixtures_are_bit_identical_at_1_4_and_all_threads() {
 }
 
 const N_CELLS: usize = 700;
-const N_GENES: usize = 200;
+const N_FEATURES: usize = 200;
 const TILING: Tiling = Tiling {
     cell_block_size: 64,
     feature_block_size: 128,
@@ -358,22 +359,24 @@ fn write_store(target: &Path) {
     let mut indptr = vec![0_u64];
     let (mut indices, mut data) = (Vec::new(), Vec::new());
     for _ in 0..N_CELLS {
-        for gene in 0..N_GENES as u32 {
+        for feature in 0..N_FEATURES as u32 {
             let draw = random.next();
             if draw.is_multiple_of(4) {
                 let exponent = (draw / 4 % 14) as i32 - 6;
                 let mantissa = 1.0 + (draw / 64 % 1000) as f32 / 1000.0;
-                indices.push(gene);
+                indices.push(feature);
                 data.push(mantissa * 10_f32.powi(exponent));
             }
         }
         indptr.push(indices.len() as u64);
     }
-    let gene_ids: Vec<String> = (0..N_GENES).map(|gene| format!("G{gene}")).collect();
+    let feature_ids: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("G{feature}"))
+        .collect();
     let cell_ids: Vec<String> = (0..N_CELLS).map(|cell| format!("c{cell}")).collect();
-    let genes = DataFrame::new(
-        N_GENES,
-        vec![Series::new("feature_id".into(), gene_ids).into_column()],
+    let features = DataFrame::new(
+        N_FEATURES,
+        vec![Series::new("feature_id".into(), feature_ids).into_column()],
     )
     .unwrap();
     let cells = DataFrame::new(
@@ -386,9 +389,9 @@ fn write_store(target: &Path) {
         dtype: ValueDtype::F32,
         options: LayerWriteOptions::default(),
     }];
-    let mut writer = StoreWriter::create(target, &genes, &specs, TILING, false).unwrap();
+    let mut writer = StoreWriter::create(target, &features, &specs, TILING, false).unwrap();
     writer
-        .push(&[CellBlock::from_f32(indptr, indices, data, N_GENES as u64).unwrap()])
+        .push(&[CellBlock::from_f32(indptr, indices, data, N_FEATURES as u64).unwrap()])
         .unwrap();
     writer.finish(&cells, None).unwrap();
 }
@@ -425,7 +428,7 @@ fn the_wide_ranging_store_tells_summation_orders_apart() {
         .highly_variable_genes(Some("values"), HvgFlavor::CellRanger, Some(50), None)
         .unwrap();
     let output =
-        Output::members(&plan, [Member::GeneColumn("highly_variable".to_owned())]).unwrap();
+        Output::members(&plan, [Member::FeatureColumn("highly_variable".to_owned())]).unwrap();
     let physical = physical_plan(
         std::slice::from_ref(&output),
         OptimizeOptions::ALL,
@@ -440,7 +443,7 @@ fn the_wide_ranging_store_tells_summation_orders_apart() {
         panic!("expected HVG statistics")
     };
     let tree_sums = hvg.moments().sums().to_vec();
-    let mut sequential = vec![0.0_f64; N_GENES];
+    let mut sequential = vec![0.0_f64; N_FEATURES];
     let scan_output = Output::members(&base, [Member::Layer("values".to_owned())]).unwrap();
     let scan_physical = physical_plan(
         std::slice::from_ref(&scan_output),
@@ -457,8 +460,8 @@ fn the_wide_ranging_store_tells_summation_orders_apart() {
         let CellValues::F32(values) = layer.data() else {
             panic!("a float32 layer")
         };
-        for (&gene, &value) in layer.indices().iter().zip(values) {
-            sequential[gene as usize] += f64::from(value);
+        for (&feature, &value) in layer.indices().iter().zip(values) {
+            sequential[feature as usize] += f64::from(value);
         }
     }
     let differing = tree_sums
@@ -467,8 +470,8 @@ fn the_wide_ranging_store_tells_summation_orders_apart() {
         .filter(|(tree, sequential)| tree.to_bits() != sequential.to_bits())
         .count();
     assert!(
-        differing > N_GENES / 10,
-        "only {differing} of {N_GENES} sums depend on the order"
+        differing > N_FEATURES / 10,
+        "only {differing} of {N_FEATURES} sums depend on the order"
     );
 }
 

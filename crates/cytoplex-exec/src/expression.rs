@@ -1,12 +1,12 @@
 //! Evaluating resolved expressions in the executor (task 5.8): the predicates of
-//! filters and the columns of `with_cells`/`with_genes`.
+//! filters and the columns of `with_cells`/`with_features`.
 //!
 //! Does: run a resolved expression tree through Polars over a frame holding the table
-//! columns it reads, with every other leaf (a gene's values in a block, a QC metric, a
-//! cell's profile, a per-gene QC metric) given as a column of values computed beforehand; turn a boolean
-//! result into a row mask (null is false, R9); cast a column to its declared dtype
-//! (task 4.1: the plan declares it, the executor casts).
-//! Does not: compute the leaves (the cell and gene steps do), or check names and
+//! columns it reads, with every other leaf (a feature's values in a block, a QC metric, a
+//! cell's profile, a per-feature QC metric) given as a column of values computed
+//! beforehand; turn a boolean result into a row mask (null is false, R9); cast a column to
+//! its declared dtype (task 4.1: the plan declares it, the executor casts).
+//! Does not: compute the leaves (the cell and feature steps do), or check names and
 //! dtypes (the resolver did, when the plan was built).
 
 use std::sync::Arc;

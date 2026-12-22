@@ -185,7 +185,7 @@ impl Plan {
     /// # Errors
     /// `CP-E215` for a width of 0, values that do not fill whole rows, a value that is
     /// not finite, a row count other than this plan's cells when that is known without
-    /// running it, a `name` of a gene embedding, or a `name` that breaks format.md §2.1
+    /// running it, a `name` of a feature embedding, or a `name` that breaks format.md §2.1
     /// or differs from an embedding of the plan only in case; `CP-E216` if this plan ends in a sink.
     pub fn with_embedding(
         self: &Arc<Self>,
@@ -207,7 +207,7 @@ impl Plan {
                 METHOD,
                 "name",
                 &format!("'{}'", params.name),
-                "it names a gene embedding (such as pca's loadings); a cell embedding \
+                "it names a feature embedding (such as pca's loadings); a cell embedding \
                  cannot replace it",
                 "a new name, or the name of a cell embedding",
             ));

@@ -3,7 +3,7 @@
 Values against anndata for every fixture and input format are checked by the Rust test
 ``crates/cytoplex-store/tests/it/import_parity.rs`` (it reads the store with the tile reader).
 These tests cover the Python surface: the doctest, ``on_duplicate_ids``, 0-cell and
-0-gene inputs, and the coded error of each failure. Tests that write ``.h5ad`` files
+0-feature inputs, and the coded error of each failure. Tests that write ``.h5ad`` files
 need anndata or h5py and skip without them.
 """
 
@@ -29,21 +29,21 @@ def _mtx_dir(
     folder: Path,
     entries: list[tuple[int, int, str]],
     barcodes: list[str],
-    gene_ids: list[str],
+    feature_ids: list[str],
     field: str = "integer",
     gzipped: bool = False,
 ) -> Path:
-    """Write a 10x matrix directory (genes x cells, 1-based entries)."""
+    """Write a 10x matrix directory (features x cells, 1-based entries)."""
     folder.mkdir(parents=True, exist_ok=True)
     lines = [f"%%MatrixMarket matrix coordinate {field} general", "% a comment"]
-    lines.append(f"{len(gene_ids)} {len(barcodes)} {len(entries)}")
-    lines += [f"{gene} {cell} {value}" for gene, cell, value in entries]
+    lines.append(f"{len(feature_ids)} {len(barcodes)} {len(entries)}")
+    lines += [f"{feature} {cell} {value}" for feature, cell, value in entries]
     texts = {
         "matrix.mtx": "\n".join(lines) + "\n",
         "barcodes.tsv": "".join(f"{barcode}\n" for barcode in barcodes),
         "features.tsv": "".join(
             f"{feature_id}\tSYM{position}\tGene Expression\n"
-            for position, feature_id in enumerate(gene_ids)
+            for position, feature_id in enumerate(feature_ids)
         ),
     }
     for name, text in texts.items():
@@ -85,9 +85,9 @@ def test_mtx_values_tables_and_layer_name(tmp_path: Path) -> None:
     schema = _schema(store)
     # The repeated (1, 1) entry is summed and the explicit 0 dropped, as scipy does.
     assert schema["layers"] == [{"name": "raw", "dtype": "uint32", "nnz": 2}]
-    genes = pl.read_parquet(store / "features.parquet")
-    assert genes.columns == ["feature_id", "symbol", "feature_type"]
-    assert genes["feature_id"].to_list() == ["g1", "g2", "g3"]
+    features = pl.read_parquet(store / "features.parquet")
+    assert features.columns == ["feature_id", "symbol", "feature_type"]
+    assert features["feature_id"].to_list() == ["g1", "g2", "g3"]
     provenance = json.loads((store / "provenance.json").read_text())
     assert provenance["source"]["kind"] == "mtx"
 
@@ -108,10 +108,10 @@ def test_duplicate_ids_suffix_matches_anndata(tmp_path: Path) -> None:
     store = tmp_path / "out.cpx"
     cytoplex.convert(source, store, on_duplicate_ids="suffix")
     cell_ids = pl.read_parquet(store / "cells.parquet")["cell_id"].to_list()
-    gene_ids = pl.read_parquet(store / "features.parquet")["feature_id"].to_list()
+    feature_ids = pl.read_parquet(store / "features.parquet")["feature_id"].to_list()
     # anndata.utils.make_index_unique gives exactly these (checked below if installed).
     assert cell_ids == ["a", "a-2", "b", "a-1", "a-3"]
-    assert gene_ids == ["g", "g-1"]
+    assert feature_ids == ["g", "g-1"]
     anndata_utils = pytest.importorskip("anndata.utils")
     import pandas as pd
 
@@ -122,8 +122,8 @@ def test_duplicate_ids_suffix_matches_anndata(tmp_path: Path) -> None:
 @pytest.mark.parametrize(("n_cells", "n_features"), [(0, 3), (2, 0), (0, 0)])
 def test_empty_mtx_inputs(tmp_path: Path, n_cells: int, n_features: int) -> None:
     barcodes = [f"c{position}" for position in range(n_cells)]
-    gene_ids = [f"g{position}" for position in range(n_features)]
-    source = _mtx_dir(tmp_path / "in", [], barcodes, gene_ids)
+    feature_ids = [f"g{position}" for position in range(n_features)]
+    source = _mtx_dir(tmp_path / "in", [], barcodes, feature_ids)
     store = tmp_path / "out.cpx"
     cytoplex.convert(source, store)
     schema = _schema(store)
@@ -165,7 +165,7 @@ def test_overwrite_and_existing_target(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("entries", "field", "location"),
     [
-        ([(1, 1, "-3")], "integer", "cell 0, gene 0"),
+        ([(1, 1, "-3")], "integer", "cell 0, feature 0"),
         ([(1, 1, "2.5")], "integer", "line 4"),
         ([(4, 1, "1")], "integer", "line 4"),
         ([(1, 1, "x")], "real", "line 4"),
@@ -288,8 +288,8 @@ def test_invalid_h5ad_values(tmp_path: Path) -> None:
         dataset.attrs["encoding-version"] = "0.2.0"
 
     cases = [
-        (negative_integers, "cell 0, gene 2"),
-        (beyond_float32, "cell 0, gene 2"),
+        (negative_integers, "cell 0, feature 2"),
+        (beyond_float32, "cell 0, feature 2"),
         (index_out_of_range, "cell 0, entry 0"),
         (wrong_shape, "[3, 2]"),
     ]
@@ -301,7 +301,7 @@ def test_invalid_h5ad_values(tmp_path: Path) -> None:
     assert not (tmp_path / "out.cpx").exists()
 
 
-def test_h5ad_duplicate_gene_ids(tmp_path: Path) -> None:
+def test_h5ad_duplicate_feature_ids(tmp_path: Path) -> None:
     anndata = pytest.importorskip("anndata")
     import pandas as pd
 
@@ -316,9 +316,11 @@ def test_h5ad_duplicate_gene_ids(tmp_path: Path) -> None:
         cytoplex.convert(path, tmp_path / "out.cpx")
     assert "features" in _error(raised, "CP-E101")
     cytoplex.convert(path, tmp_path / "out.cpx", on_duplicate_ids="suffix")
-    gene_ids = pl.read_parquet(tmp_path / "out.cpx" / "features.parquet")["feature_id"]
+    feature_ids = pl.read_parquet(tmp_path / "out.cpx" / "features.parquet")[
+        "feature_id"
+    ]
     adata.var_names_make_unique()
-    assert gene_ids.to_list() == list(adata.var_names)
+    assert feature_ids.to_list() == list(adata.var_names)
 
 
 def test_invalid_utf8_ids(tmp_path: Path) -> None:
@@ -385,7 +387,7 @@ def test_repeated_boolean_entries_stay_true(tmp_path: Path, form: str) -> None:
 
 
 def _tenx_h5(path: Path, data: Any = None, **features: Any) -> Path:
-    """A 10x v3 ``.h5`` of 3 cells x 2 genes, with extra ``matrix/features`` columns."""
+    """A 10x v3 ``.h5`` of 3 cells x 2 features, with extra ``matrix/features`` columns."""
     h5py = pytest.importorskip("h5py")
     with h5py.File(path, "w") as file:
         matrix = file.create_group("matrix")
@@ -420,23 +422,23 @@ def test_10x_feature_columns_keep_their_type(
     # Issue #15: any extra feature column that is not text was CP-E120.
     source = _tenx_h5(tmp_path / "in.h5", extra=values)
     cytoplex.convert(source, tmp_path / "out.cpx")
-    genes = cytoplex.scan(tmp_path / "out.cpx").genes.to_polars()
-    assert genes["extra"].dtype == dtype
-    assert genes["extra"].to_list() == values.tolist()
+    features = cytoplex.scan(tmp_path / "out.cpx").genes.to_polars()
+    assert features["extra"].dtype == dtype
+    assert features["extra"].to_list() == values.tolist()
 
 
 def test_10x_gene_id_column_becomes_probe_gene_id(tmp_path: Path) -> None:
     # Issue #15: the file's own gene_id column was CP-E110, "could not read input".
     source = _tenx_h5(tmp_path / "in.h5", gene_id=np.array([b"ENSG1", b"ENSG1"]))
     cytoplex.convert(source, tmp_path / "out.cpx")
-    genes = cytoplex.scan(tmp_path / "out.cpx").genes.to_polars()
-    assert genes["feature_id"].to_list() == ["ENSG1|CD3E|a", "ENSG1|CD3E|b"]
-    assert genes["probe_gene_id"].to_list() == ["ENSG1", "ENSG1"]
+    features = cytoplex.scan(tmp_path / "out.cpx").genes.to_polars()
+    assert features["feature_id"].to_list() == ["ENSG1|CD3E|a", "ENSG1|CD3E|b"]
+    assert features["probe_gene_id"].to_list() == ["ENSG1", "ENSG1"]
     # Without a gene_id of its own, a file may use the name probe_gene_id.
     source = _tenx_h5(tmp_path / "own.h5", probe_gene_id=np.array([b"P1", b"P2"]))
     cytoplex.convert(source, tmp_path / "own.cpx")
-    genes = cytoplex.scan(tmp_path / "own.cpx").genes.to_polars()
-    assert genes["probe_gene_id"].to_list() == ["P1", "P2"]
+    features = cytoplex.scan(tmp_path / "own.cpx").genes.to_polars()
+    assert features["probe_gene_id"].to_list() == ["P1", "P2"]
 
 
 @pytest.mark.parametrize(

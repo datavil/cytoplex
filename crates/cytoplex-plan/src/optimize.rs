@@ -104,7 +104,7 @@ impl Output {
             let (kind, name) = match missing {
                 Member::Layer(name) => ("layer", name),
                 Member::CellColumn(name) => ("cell column", name),
-                Member::GeneColumn(name) => ("gene column", name),
+                Member::FeatureColumn(name) => ("feature column", name),
                 Member::Embedding(name) => ("embedding", name),
                 Member::Graph(name) => ("graph", name),
             };

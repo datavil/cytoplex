@@ -5,20 +5,20 @@
 //! today (the scan's layers, `with_default_layer`, per-cell `normalize_total`/`log1p`
 //! maps, alone or fused, the cross-cell nodes of task 5.4: a median
 //! `normalize_total`, alone or first in a fused pass, and `highly_variable_genes`
-//! (with or without batches; its gene columns join the gene table, task 6.3) and
+//! (with or without batches; its feature columns join the feature table, task 6.3) and
 //! `scale` (its apply pass writes the scaled layer, task 6.4), `pca` (its embedding,
 //! loadings and variances are statistics, task 6.5), and
-//! the steps of task 5.8: cell and gene filters, `select_genes`, `take_cells`,
-//! `with_cells` and `with_genes`), `join_cells` and `join_genes` (issue #21), `neighbors` on the embedding of a `pca` below it
-//! (task 6.6: searched once that node's passes are done, in memory, its graph a
-//! statistic), `leiden`/`louvain` on a graph of a `neighbors` node below (task 6.8:
-//! clustered once that graph is built, in memory, its labels a computed cell column on
-//! every block after it), and refuse the rest with `CP-E601` naming the task
-//! that adds it, before anything is read. Cell steps run on every block
-//! (`cell_steps.rs`); gene steps run once, in plan order, between the statistics
-//! passes (`gene_steps.rs`: a step reading a cell's profile streams the store once to
-//! collect it), and leave a gene selection for the blocks after them. The cell and
-//! gene tables are read (from the scan's local store) only when a step needs them.
+//! the steps of task 5.8: cell and feature filters, `select_features`, `take_cells`,
+//! `with_cells` and `with_features`), `join_cells` and `join_features` (issue #21),
+//! `neighbors` on the embedding of a `pca` below it (task 6.6: searched once that node's
+//! passes are done, in memory, its graph a statistic), `leiden`/`louvain` on a graph of a
+//! `neighbors` node below (task 6.8: clustered once that graph is built, in memory, its
+//! labels a computed cell column on every block after it), and refuse the rest with
+//! `CP-E601` naming the task that adds it, before anything is read. Cell steps run on every
+//! block (`cell_steps.rs`); feature steps run once, in plan order, between the statistics
+//! passes (`feature_steps.rs`: a step reading a cell's profile streams the store once to
+//! collect it), and leave a feature selection for the blocks after them. The cell and
+//! feature tables are read (from the scan's local store) only when a step needs them.
 //! [`Pipeline::run`] opens the scan's layers once, runs every
 //! cross-cell node's statistics passes in plan order (each pass streams the node's
 //! input again from the scan, through the stages below it; exactly the passes the
@@ -64,7 +64,7 @@ use crate::connectivities::{self, ConnectivityGraph};
 use crate::cross_cell::{Accumulator, CrossCellKind, CrossCellStage, starts_with_median};
 use crate::elementwise::ElementwiseMaps;
 use crate::expression::Prepared;
-use crate::gene_steps::{GeneStepKind, Genes, collect_inputs, pass_layers};
+use crate::feature_steps::{FeatureStepKind, Features, collect_inputs, pass_layers};
 use crate::harmony::{self, HarmonyStatistics};
 use crate::held_input::{HeldInput, stream_baseline};
 use crate::held_store::HeldStore;
@@ -76,7 +76,7 @@ use crate::metacells::{self, MetacellStatistics};
 use crate::neighbors::{self, NeighborStatistics};
 use crate::operator::{Operator, kept_layers};
 use crate::outlier::{self, OutlierGroups, gathered_column};
-use crate::qc::{CellQc, GeneSet};
+use crate::qc::{CellQc, FeatureSet};
 use crate::recipe::Recipes;
 use crate::reduction::reduce_pass;
 use crate::run_control::RunControl;
@@ -124,9 +124,9 @@ pub(crate) enum Stage {
     /// A cell filter, `take_cells`, `with_cells` or `join_cells`, run on every block (task 5.8).
     /// A cell step, with the GPU its QC leaves run on (task 9.10), `None` for the CPU.
     Cells(CellStage, Option<DeviceKernels>),
-    /// A gene filter, `select_genes`, `with_genes` or `join_genes`, run once with the statistics
-    /// passes the physical plan gives it (task 5.8).
-    Genes { kind: GeneStepKind, passes: u32 },
+    /// A feature filter, `select_features`, `with_features` or `join_features`, run once
+    /// with the statistics passes the physical plan gives it (task 5.8).
+    Features { kind: FeatureStepKind, passes: u32 },
     /// `neighbors` (tasks 6.6, 6.7), searched and weighted in memory once its embedding
     /// is computed.
     Neighbors(NeighborStage),
@@ -233,7 +233,7 @@ impl Stage {
     }
 }
 
-/// A cell step as the plan gives it, before its leaves are resolved against the genes
+/// A cell step as the plan gives it, before its leaves are resolved against the features
 /// present at its place.
 #[derive(Debug, Clone)]
 pub(crate) enum CellStage {
@@ -562,7 +562,7 @@ impl Pipeline {
             Stage::CrossCell(cross_cell) => passes
                 .saturating_add(u64::from(cross_cell.passes))
                 .saturating_add(u64::from(self.held.contains(&cross_cell.node))),
-            Stage::Genes { passes: more, .. } => passes.saturating_add(u64::from(*more)),
+            Stage::Features { passes: more, .. } => passes.saturating_add(u64::from(*more)),
         });
         // The held store (task 12.10) is read in a pass of its own, when this output
         // passes over the store's layers more than once (the plan's count covers all
@@ -625,7 +625,7 @@ impl Pipeline {
             None
         };
 
-        // The stages below each cross-cell node or gene step run as operators in its
+        // The stages below each cross-cell node or feature step run as operators in its
         // statistics passes.
         let mut operators = Vec::new();
         let mut statistics = Statistics::default();
@@ -724,13 +724,13 @@ impl Pipeline {
                     )?));
                     continue;
                 }
-                Stage::Genes { kind, passes } => {
+                Stage::Features { kind, passes } => {
                     let profiles = kind.profiles();
                     let qc_layers = kind.qc_layers();
                     let mut values = Vec::new();
                     let mut counts = Vec::new();
                     if profiles.is_empty() && qc_layers.is_empty() {
-                        // A pass the plan counts that this step does not need (a gene
+                        // A pass the plan counts that this step does not need (a feature
                         // embedding leaf is read in memory): counted as done.
                         control.add_done(self.grid.n_cells().saturating_mul(u64::from(*passes)));
                     } else {
@@ -739,11 +739,11 @@ impl Pipeline {
                             .map(|(layer, cell_id)| {
                                 Ok((
                                     layer.clone(),
-                                    tables.cell_position(cell_id, "a gene step's profile")?,
+                                    tables.cell_position(cell_id, "a feature step's profile")?,
                                 ))
                             })
                             .collect::<Result<Vec<_>, CytoplexError>>()?;
-                        let n_features = tables.genes()?.len();
+                        let n_features = tables.features()?.len();
                         let found = collect_inputs(
                             &source(
                                 Arc::clone(&readers),
@@ -776,11 +776,11 @@ impl Pipeline {
                         }
                     }
                     let embeddings = self.embedding_rows(position, &mut members, &statistics)?;
-                    let genes = tables.genes()?;
+                    let features = tables.features()?;
                     if let Some(selection) =
-                        kind.apply(genes, &values, &counts, &embeddings, &self.store)?
+                        kind.apply(features, &values, &counts, &embeddings, &self.store)?
                     {
-                        operators.push(Operator::Genes(selection));
+                        operators.push(Operator::Features(selection));
                     }
                     continue;
                 }
@@ -974,12 +974,12 @@ impl Pipeline {
                 Some(batch_key) => Some(tables.cells(&["cell_id", batch_key])?),
                 None => None,
             };
-            // The genes a `pca` over a gene set uses, among the genes present here (as
-            // a QC metric's gene set, task 6.14).
-            let gene_set = match cross_cell.gene_set() {
-                Some(genes) => Some(GeneSet::evaluate(
-                    tables.genes()?.table(),
-                    genes,
+            // The features a `pca` over a feature set uses, among the features present here
+            // (as a QC metric's feature set, task 6.14).
+            let feature_set = match cross_cell.feature_set() {
+                Some(features) => Some(FeatureSet::evaluate(
+                    tables.features()?.table(),
+                    features,
                     &format!("{}/features.parquet", self.store),
                 )?),
                 None => None,
@@ -988,7 +988,7 @@ impl Pipeline {
                 n_features,
                 cells,
                 &self.store,
-                gene_set.as_ref().map(GeneSet::mask),
+                feature_set.as_ref().map(FeatureSet::mask),
             );
             let input = BTreeSet::from([cross_cell.input_layer().to_owned()]);
             // The input read once and held for every pass (task 5.12), if the physical
@@ -1003,7 +1003,7 @@ impl Pipeline {
             } else {
                 None
             };
-            // A layer almost without zeros is read as differences from each gene's most
+            // A layer almost without zeros is read as differences from each feature's most
             // frequent value (issue #29), the same one whether it is held or streamed.
             let baseline = match &held {
                 Some(held) => held.baseline().cloned(),
@@ -1057,8 +1057,8 @@ impl Pipeline {
             }
             let (mut node_statistics, apply) = cross_cell.finish(accumulator);
             if let NodeStatistics::Pca(pca) = &mut node_statistics {
-                // The genes its loadings' rows are (task 5.11).
-                pca.genes = Arc::new(tables.gene_positions());
+                // The features its loadings' rows are (task 5.11).
+                pca.features = Arc::new(tables.feature_positions());
                 if let Some(warning) = pca.warning(cross_cell.input_layer()) {
                     control.warn(warning);
                 }
@@ -1068,11 +1068,11 @@ impl Pipeline {
                 CrossCellKind::HighlyVariableGenes { n_top_genes, .. },
             ) = (&mut node_statistics, &cross_cell.kind)
             {
-                // The gene columns (task 6.3), in the gene table later steps read.
-                let genes = tables.genes()?;
-                let ids = genes.ids(&self.store)?;
+                // The feature columns (task 6.3), in the feature table later steps read.
+                let features = tables.features()?;
+                let ids = features.ids(&self.store)?;
                 hvg.columns = hvg::columns(hvg, *n_top_genes, &ids)?;
-                genes.set_columns(&hvg.columns, &self.store)?;
+                features.set_columns(&hvg.columns, &self.store)?;
             }
             statistics.nodes.insert(cross_cell.node, node_statistics);
             operators.extend(apply);
@@ -1096,7 +1096,7 @@ impl Pipeline {
             source(readers, &operators, self.output_layers.clone(), &held_store),
             thread_pool,
             statistics,
-            tables.into_genes(),
+            tables.into_features(),
         )?;
         stream.set_timings(timings);
         Ok(stream)
@@ -1206,13 +1206,13 @@ impl GpuKernels {
                 // Task 9.10: a cell step whose leaves are QC metrics and table columns.
                 Plan::Filter(filter) => match filter.params().predicate() {
                     Predicate::Cells(predicate) => qc_leaves_only(predicate.node()),
-                    Predicate::Genes(_) => false,
+                    Predicate::Features(_) => false,
                 },
                 Plan::WithColumns(with_columns) => match with_columns.params().columns() {
                     Columns::Cells(columns) => {
                         columns.iter().all(|(_, expr)| qc_leaves_only(expr.node()))
                     }
-                    Columns::Genes(_) => false,
+                    Columns::Features(_) => false,
                 },
                 // Task 9.8: `pca`'s products and exact neighbours' candidates.
                 Plan::CrossCell(node) => matches!(node.params().op(), CrossCellOp::Pca { .. }),
@@ -1327,14 +1327,14 @@ fn lower_node(
                 layer,
                 n_components,
                 seed,
-                genes,
+                features,
                 ..
             } => {
                 let kind = CrossCellKind::Pca {
                     layer: layer.clone(),
                     n_components: *n_components,
                     seed: *seed,
-                    genes: genes.clone(),
+                    features: features.clone(),
                     gpu,
                 };
                 Ok(Some(Stage::CrossCell(CrossCellStage::new(
@@ -1395,13 +1395,13 @@ fn lower_node(
             Predicate::Cells(predicate) => {
                 Stage::Cells(CellStage::Filter(Prepared::new(predicate.node())), gpu)
             }
-            Predicate::Genes(predicate) => Stage::Genes {
-                kind: GeneStepKind::Filter(Prepared::new(predicate.node())),
+            Predicate::Features(predicate) => Stage::Features {
+                kind: FeatureStepKind::Filter(Prepared::new(predicate.node())),
                 passes,
             },
         })),
-        Plan::SelectGenes(node) => Ok(Some(Stage::Genes {
-            kind: GeneStepKind::Select(node.params().gene_ids().to_vec()),
+        Plan::SelectFeatures(node) => Ok(Some(Stage::Features {
+            kind: FeatureStepKind::Select(node.params().feature_ids().to_vec()),
             passes,
         })),
         Plan::TakeCells(node) => Ok(Some(Stage::Cells(
@@ -1412,8 +1412,8 @@ fn lower_node(
             let join = node.params().clone();
             Ok(Some(match join.axis() {
                 Axis::Cells => Stage::Cells(CellStage::Join(join), None),
-                Axis::Genes => Stage::Genes {
-                    kind: GeneStepKind::Join(join),
+                Axis::Features => Stage::Features {
+                    kind: FeatureStepKind::Join(join),
                     passes,
                 },
             }))
@@ -1448,15 +1448,15 @@ fn lower_node(
                     ),
                     gpu,
                 ),
-                Columns::Genes(columns) => Stage::Genes {
-                    kind: GeneStepKind::Columns(
+                Columns::Features(columns) => Stage::Features {
+                    kind: FeatureStepKind::Columns(
                         columns
                             .iter()
                             .map(|(name, expr)| {
                                 Ok((
                                     name.clone(),
                                     Prepared::new(expr.node()),
-                                    dtype(Axis::Genes, name)?,
+                                    dtype(Axis::Features, name)?,
                                 ))
                             })
                             .collect::<Result<_, CytoplexError>>()?,
@@ -1471,11 +1471,11 @@ fn lower_node(
     }
 }
 
-/// Every leaf of a cell step is one the stream computes (table columns, a gene's
+/// Every leaf of a cell step is one the stream computes (table columns, a feature's
 /// values, a QC metric of a named layer, an embedding component), and every leaf of a
-/// gene step one the run computes (table columns, a cell's profile or a per-gene QC
+/// feature step one the run computes (table columns, a cell's profile or a per-feature QC
 /// metric in a named layer,
-/// a gene embedding component). A resolved plan holds nothing else (R6), so another
+/// a feature embedding component). A resolved plan holds nothing else (R6), so another
 /// leaf means a plan not built by cytoplex: `CP-E215`.
 fn check_leaves(stages: &[Stage]) -> Result<(), CytoplexError> {
     for stage in stages {
@@ -1486,7 +1486,7 @@ fn check_leaves(stages: &[Stage]) -> Result<(), CytoplexError> {
                 true,
                 "with_cells",
             ),
-            Stage::Genes { kind, .. } => (kind.prepared(), false, "a gene step"),
+            Stage::Features { kind, .. } => (kind.prepared(), false, "a feature step"),
             _ => continue,
         };
         for leaf in prepared
@@ -1500,7 +1500,7 @@ fn check_leaves(stages: &[Stage]) -> Result<(), CytoplexError> {
                 Source::Expression { layer, .. } | Source::Qc { layer, .. } => {
                     cells && layer.is_some() && is_block_leaf(leaf)
                 }
-                Source::Profile { layer, .. } | Source::GeneQc { layer, .. } => {
+                Source::Profile { layer, .. } | Source::FeatureQc { layer, .. } => {
                     !cells && layer.is_some()
                 }
                 _ => false,
@@ -1519,7 +1519,7 @@ fn check_leaves(stages: &[Stage]) -> Result<(), CytoplexError> {
     Ok(())
 }
 
-/// Replace every `.recompute()` leaf of the cell and gene steps by the expression that
+/// Replace every `.recompute()` leaf of the cell and feature steps by the expression that
 /// computed the column ([`Recipes`]).
 fn substitute_recipes(
     stages: &mut [Stage],
@@ -1544,9 +1544,9 @@ fn substitute_recipes(
                     substitute(prepared, Axis::Cells)?;
                 }
             }
-            Stage::Genes { kind, .. } => {
+            Stage::Features { kind, .. } => {
                 for prepared in kind.prepared_mut() {
-                    substitute(prepared, Axis::Genes)?;
+                    substitute(prepared, Axis::Features)?;
                 }
             }
             _ => {}
@@ -1555,8 +1555,8 @@ fn substitute_recipes(
     Ok(())
 }
 
-/// The cell and gene tables of a run, read when a step first needs them (the cell
-/// table only the columns the steps read), and the genes present at the step being
+/// The cell and feature tables of a run, read when a step first needs them (the cell
+/// table only the columns the steps read), and the features present at the step being
 /// lowered.
 struct RunTables {
     store: String,
@@ -1565,7 +1565,7 @@ struct RunTables {
     n_features: u64,
     /// The cell columns read so far; steps lowered earlier keep the frame they got.
     cells: Option<Arc<DataFrame>>,
-    genes: Option<Genes>,
+    features: Option<Features>,
 }
 
 impl RunTables {
@@ -1576,15 +1576,15 @@ impl RunTables {
             n_cells,
             n_features,
             cells: None,
-            genes: None,
+            features: None,
         }
     }
 
-    /// The number of genes present.
+    /// The number of features present.
     fn n_features(&self) -> u64 {
-        self.genes
+        self.features
             .as_ref()
-            .map_or(self.n_features, |genes| genes.len() as u64)
+            .map_or(self.n_features, |features| features.len() as u64)
     }
 
     /// The cell table with at least its columns `names`, reading those not read yet
@@ -1620,24 +1620,24 @@ impl RunTables {
         Ok(cells)
     }
 
-    fn genes(&mut self) -> Result<&mut Genes, CytoplexError> {
-        if self.genes.is_none() {
-            self.genes = Some(Genes::read(&self.source)?);
+    fn features(&mut self) -> Result<&mut Features, CytoplexError> {
+        if self.features.is_none() {
+            self.features = Some(Features::read(&self.source)?);
         }
-        match self.genes.as_mut() {
-            Some(genes) => Ok(genes),
+        match self.features.as_mut() {
+            Some(features) => Ok(features),
             None => unreachable!("set above"),
         }
     }
 
-    fn into_genes(self) -> Option<Genes> {
-        self.genes
+    fn into_features(self) -> Option<Features> {
+        self.features
     }
 
-    /// The store positions of the genes present, in their order.
-    fn gene_positions(&self) -> Vec<u64> {
-        match &self.genes {
-            Some(genes) => genes.positions().to_vec(),
+    /// The store positions of the features present, in their order.
+    fn feature_positions(&self) -> Vec<u64> {
+        match &self.features {
+            Some(features) => features.positions().to_vec(),
             None => (0..self.n_features).collect(),
         }
     }
@@ -1687,7 +1687,7 @@ impl RunTables {
         Ok(self.cell_positions(&[id.to_owned()], expression)?[0])
     }
 
-    /// `stage` with its leaves resolved against the genes present, its embedding
+    /// `stage` with its leaves resolved against the features present, its embedding
     /// leaves reading `embeddings` (by name), its QC leaves computed on `gpu` (`None`:
     /// the CPU).
     fn cell_step(
@@ -1797,17 +1797,17 @@ impl RunTables {
                     layer: Some(layer),
                     feature_id,
                 } => {
-                    let position = self.genes()?.position(feature_id).ok_or_else(|| {
+                    let position = self.features()?.position(feature_id).ok_or_else(|| {
                         CytoplexError::UnknownName {
-                            kind: "gene".to_owned(),
+                            kind: "feature".to_owned(),
                             name: feature_id.clone(),
                             expression: format!("expression({feature_id:?}, layer={layer:?})"),
-                            problem: "an earlier step (a gene filter or selection) removed it"
+                            problem: "an earlier step (a feature filter or selection) removed it"
                                 .to_owned(),
                             suggestions: Box::default(),
                         }
                     })?;
-                    Ok(CellLeaf::Gene {
+                    Ok(CellLeaf::Feature {
                         layer: layer.clone(),
                         position,
                     })
@@ -1816,18 +1816,18 @@ impl RunTables {
                     layer: Some(layer),
                     metric,
                 } => {
-                    // The gene set over the genes present at this step (6.1 Open).
-                    let gene_set = match metric.genes() {
-                        Some(genes) => Some(GeneSet::evaluate(
-                            self.genes()?.table(),
-                            genes,
+                    // The feature set over the features present at this step (6.1 Open).
+                    let feature_set = match metric.features() {
+                        Some(features) => Some(FeatureSet::evaluate(
+                            self.features()?.table(),
+                            features,
                             &format!("{store}/features.parquet"),
                         )?),
                         None => None,
                     };
                     Ok(CellLeaf::Qc {
                         layer: layer.clone(),
-                        qc: Box::new(CellQc::new(metric, gene_set).on_gpu(gpu.cloned())),
+                        qc: Box::new(CellQc::new(metric, feature_set).on_gpu(gpu.cloned())),
                     })
                 }
                 Source::Embedding { name, component } => {
@@ -2043,7 +2043,7 @@ fn resolve_members(
                 let corrected = EmbeddingSource::Harmony { node: stage.node };
                 embeddings.insert(stage.params.into.clone(), (corrected, false));
             }
-            Stage::Maps(_) | Stage::Cells(..) | Stage::Genes { .. } => {}
+            Stage::Maps(_) | Stage::Cells(..) | Stage::Features { .. } => {}
         }
     }
     Ok(ResolvedMembers {
@@ -2073,7 +2073,7 @@ impl Pipeline {
             Stage::Cells(CellStage::Columns(columns), _) => {
                 columns.iter().map(|(_, prepared, _)| prepared).collect()
             }
-            Stage::Genes { kind, .. } => kind.prepared(),
+            Stage::Features { kind, .. } => kind.prepared(),
             _ => Vec::new(),
         };
         let mut found: Vec<(String, Arc<Rows>)> = Vec::new();

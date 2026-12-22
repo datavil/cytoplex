@@ -1,12 +1,12 @@
-"""Task 6.14: ``pca(genes=...)``, scanpy's ``mask_var``.
+"""Task 6.14: ``pca(features=...)``, scanpy's ``mask_var``.
 
-Done when: ``pca(genes=gene_column("highly_variable"))`` gives the same embedding as
-``filter(gene_column("highly_variable")).pca(...)`` bit for bit, with the plan keeping
-every gene. Checked on pbmc3k (1000 highly variable genes: more than the Krylov basis
+Done when: ``pca(features=feature_column("highly_variable"))`` gives the same embedding as
+``filter(feature_column("highly_variable")).pca(...)`` bit for bit, with the plan keeping
+every feature. Checked on pbmc3k (1000 highly variable genes: more than the Krylov basis
 holds, so the result is sketched and any difference in the order of the sums would
 show), with the flags computed by ``highly_variable_genes`` in the same plan: the
 embedding's bytes, the loadings (the filter's rows in the set, zeros outside, as
-scanpy's ``varm['PCs']``), and that a later ``rank_genes_groups`` ranks every gene.
+scanpy's ``varm['PCs']``), and that a later ``rank_genes_groups`` ranks every feature.
 The clustering tutorial's run against scanpy is ``tests/test_clustering_tutorial.py``.
 """
 
@@ -16,7 +16,7 @@ from pathlib import Path
 import cytoplex
 import numpy as np
 import pytest
-from cytoplex import _cytoplex, cell_column, gene_column
+from cytoplex import _cytoplex, cell_column, feature_column
 from fixtures.pbmc import _MEMBER_PREFIX, fetch_pbmc3k  # pyright: ignore[reportPrivateUsage]
 
 N_TOP_GENES = 1000
@@ -50,54 +50,56 @@ def _preprocessed(store: Path) -> _cytoplex.Atlas:
     )
 
 
-def test_a_gene_set_gives_the_filters_embedding_and_keeps_every_gene(
+def test_a_feature_set_gives_the_filters_embedding_and_keeps_every_feature(
     pbmc3k: Path,
 ) -> None:
     base = _preprocessed(pbmc3k)
-    highly_variable = gene_column("highly_variable")
+    highly_variable = feature_column("highly_variable")
     masked = base.pca(
-        into="pca", n_components=N_COMPONENTS, seed=0, genes=highly_variable
+        into="pca", n_components=N_COMPONENTS, seed=0, features=highly_variable
     )
     filtered = base.filter(highly_variable).pca(
-        into="pca", n_components=N_COMPONENTS, seed=0, genes=None
+        into="pca", n_components=N_COMPONENTS, seed=0, features=None
     )
-    assert "genes=gene_column('highly_variable')" in str(masked)
+    assert "features=feature_column('highly_variable')" in str(masked)
 
     embedding = masked.embedding("pca").to_numpy()
     expected = filtered.embedding("pca").to_numpy()
     assert embedding.shape == expected.shape == (2700, N_COMPONENTS)
     assert embedding.tobytes() == expected.tobytes()
 
-    # The plan keeps every gene; the filtered one only the set.
+    # The plan keeps every feature; the filtered one only the set.
     flags = masked.pull(highly_variable).to_numpy()
     assert flags.sum() == N_TOP_GENES
-    assert len(masked.gene_ids()) == len(flags) == 32738
-    assert len(filtered.gene_ids()) == N_TOP_GENES
+    assert len(masked.feature_ids()) == len(flags) == 32738
+    assert len(filtered.feature_ids()) == N_TOP_GENES
     loadings = masked.embedding("pca_loadings").to_numpy()
     assert loadings.shape == (32738, N_COMPONENTS)
     assert not loadings[~flags].any()
     expected_loadings = filtered.embedding("pca_loadings").to_numpy()
     assert loadings[flags].tobytes() == expected_loadings.tobytes()
-    # The default, genes="auto", is the same set (issue #73); None is every gene.
+    # The default, features="auto", is the same set (issue #73); None is every feature.
     auto = base.pca(into="pca", n_components=N_COMPONENTS, seed=0)
     assert str(auto) == str(masked)
-    assert "genes=gene_column('highly_variable')" in auto.explain()
+    assert "features=feature_column('highly_variable')" in auto.explain()
     assert auto.embedding("pca").to_numpy().tobytes() == embedding.tobytes()
-    every = base.pca(into="pca", n_components=N_COMPONENTS, seed=0, genes=None)
-    assert " genes=" not in str(every).splitlines()[0]
+    every = base.pca(into="pca", n_components=N_COMPONENTS, seed=0, features=None)
+    assert " features=" not in str(every).splitlines()[0]
     assert not np.array_equal(every.embedding("pca").to_numpy(), embedding)
 
 
-def test_marker_ranking_after_a_gene_set_pca_sees_every_gene(pbmc3k: Path) -> None:
+def test_marker_ranking_after_a_feature_set_pca_sees_every_feature(
+    pbmc3k: Path,
+) -> None:
     # One plan (the clustering tutorial's shape): the components from the highly
-    # variable genes, the Wilcoxon ranking over all the genes.
+    # variable genes, the Wilcoxon ranking over all the features.
     clustered = (
         _preprocessed(pbmc3k)
         .pca(
             into="pca",
             n_components=20,
             seed=0,
-            genes=gene_column("highly_variable"),
+            features=feature_column("highly_variable"),
         )
         .neighbors("pca")
         .leiden(into="leiden", seed=0)
@@ -107,30 +109,32 @@ def test_marker_ranking_after_a_gene_set_pca_sees_every_gene(pbmc3k: Path) -> No
     assert ranked["group"].n_unique() >= 2
 
 
-def test_gene_set_arguments_are_coded(pbmc3k: Path) -> None:
+def test_feature_set_arguments_are_coded(pbmc3k: Path) -> None:
     base = _preprocessed(pbmc3k)
     cases: list[object] = [
         "highly_variable",
         cell_column("cell_id") == "x",
-        gene_column("means"),
+        feature_column("means"),
         cytoplex.cell_profile("AAACATACAACCAC-1") > 0,
     ]
-    for genes in cases:
+    for features in cases:
         with pytest.raises(cytoplex.ExpressionError) as raised:
-            base.pca(into="pca", seed=0, genes=genes)  # pyright: ignore[reportArgumentType]
-        assert raised.value.code == "CP-E205", genes
+            base.pca(into="pca", seed=0, features=features)  # pyright: ignore[reportArgumentType]
+        assert raised.value.code == "CP-E205", features
         assert "pca" in str(raised.value)
     # "auto" takes the column as it is: one that is not boolean is refused.
-    numeric = base.with_genes(highly_variable=gene_column("means"))
+    numeric = base.with_features(highly_variable=feature_column("means"))
     with pytest.raises(cytoplex.ExpressionError) as not_boolean:
         numeric.pca(into="pca", seed=0)
     assert not_boolean.value.code == "CP-E205"
     with pytest.raises(cytoplex.ResolutionError) as unknown:
-        base.pca(into="pca", seed=0, genes=gene_column("hvg"))
+        base.pca(into="pca", seed=0, features=feature_column("hvg"))
     assert unknown.value.code == "CP-E210"
     # An empty set is known only when the plan runs.
-    empty = base.pca(into="pca", seed=0, genes=gene_column("feature_id") == "none")
+    empty = base.pca(
+        into="pca", seed=0, features=feature_column("feature_id") == "none"
+    )
     with pytest.raises(cytoplex.PlanError) as none:
         empty.embedding("pca").to_numpy()
     assert none.value.code == "CP-E215"
-    assert "true for none of the genes reaching pca" in str(none.value)
+    assert "true for none of the features reaching pca" in str(none.value)

@@ -1,14 +1,14 @@
 //! Matrices inside HDF5 inputs, read by cell rows (task 2.6).
 //!
 //! Does: [`CsrRows`] reads row-compressed matrices (anndata `csr_matrix`, and 10x
-//! matrices, which are genes x cells stored by cell) one cell block at a time;
+//! matrices, which are features x cells stored by cell) one cell block at a time;
 //! [`DenseRows`] reads dense 2-d arrays in row slabs; [`CscEntries`] scans
 //! column-compressed matrices (anndata `csc_matrix`) for [`TransposedRows`].
 //! Does not: interpret encodings or shapes (the format modules do).
 //!
 //! Memory: `CsrRows` holds one cell block's entries (16 bytes each); `DenseRows` one
 //! slab of at most `budget_bytes` (8 bytes per value, at least one row); `CscEntries`
-//! its `indptr` (8 bytes per gene) and one chunk of `READ_CHUNK` entries.
+//! its `indptr` (8 bytes per feature) and one chunk of `READ_CHUNK` entries.
 //!
 //! [`TransposedRows`]: crate::import_transpose::TransposedRows
 
@@ -205,10 +205,10 @@ impl RowSource for CsrRows<'_> {
             let (from, to) = (pair[0] as usize - first, pair[1] as usize - first);
             self.entries.clear();
             for position in from..to {
-                let gene = check_index(file, parts, indices[position], || {
+                let feature = check_index(file, parts, indices[position], || {
                     format!("cell {}, entry {}", start + row as u64, first + position)
                 })?;
-                self.entries.push((gene, data[position]));
+                self.entries.push((feature, data[position]));
             }
             builder.push_row(&mut self.entries)?;
         }
@@ -216,7 +216,7 @@ impl RowSource for CsrRows<'_> {
     }
 }
 
-/// Cell rows of a dense 2-d `cells x genes` dataset.
+/// Cell rows of a dense 2-d `cells x features` dataset.
 pub(crate) struct DenseRows<'a> {
     file: &'a H5File,
     member: String,
@@ -289,7 +289,7 @@ impl RowSource for DenseRows<'_> {
                         .iter()
                         .enumerate()
                         .filter(|(_, value)| **value != 0.0)
-                        .map(|(gene, &value)| (gene as u32, value)),
+                        .map(|(feature, &value)| (feature as u32, value)),
                 );
                 builder.push_row(&mut self.entries)?;
             }
@@ -299,7 +299,7 @@ impl RowSource for DenseRows<'_> {
     }
 }
 
-/// The entries of a matrix stored by gene (`csc_matrix`), in storage order.
+/// The entries of a matrix stored by feature (`csc_matrix`), in storage order.
 pub(crate) struct CscEntries<'a> {
     file: &'a H5File,
     parts: SparseParts,
@@ -307,7 +307,7 @@ pub(crate) struct CscEntries<'a> {
 }
 
 impl<'a> CscEntries<'a> {
-    /// Read and check `indptr` (genes on the compressed axis).
+    /// Read and check `indptr` (features on the compressed axis).
     pub(crate) fn new(file: &'a H5File, parts: SparseParts) -> Result<Self, CytoplexError> {
         let indptr = read_all::<i64>(file, &parts.member, &parts.indptr)?;
         check_indptr(file, &parts, 0, &indptr)?;
@@ -326,29 +326,29 @@ impl EntryScan for CscEntries<'_> {
     ) -> Result<(), CytoplexError> {
         let (file, parts) = (self.file, &self.parts);
         let end = self.indptr.last().copied().unwrap_or(0) as usize;
-        let mut gene = 0_usize;
+        let mut feature = 0_usize;
         let mut start = 0_usize;
-        let (mut cells, mut genes) = (Vec::new(), Vec::new());
+        let (mut cells, mut features) = (Vec::new(), Vec::new());
         while start < end {
             let stop = (start + READ_CHUNK).min(end);
             let indices = read_slice::<i64>(file, &parts.member, &parts.indices, start..stop)?;
             let values = read_values(file, &parts.member, &parts.data, parts.boolean, start..stop)?;
             cells.clear();
-            genes.clear();
+            features.clear();
             for (offset, &index) in indices.iter().enumerate() {
                 let position = start + offset;
-                while self.indptr[gene + 1] as usize <= position {
-                    gene += 1;
+                while self.indptr[feature + 1] as usize <= position {
+                    feature += 1;
                 }
                 let cell = check_index(file, parts, index, || {
-                    format!("gene {gene}, entry {position}")
+                    format!("feature {feature}, entry {position}")
                 })?;
                 cells.push(cell);
-                genes.push(gene as u32);
+                features.push(feature as u32);
             }
             visit(EntryChunk {
                 cells: &cells,
-                genes: &genes,
+                features: &features,
                 values: &values,
             })?;
             start = stop;

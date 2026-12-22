@@ -25,7 +25,7 @@ use polars::prelude::{
 use zarrs::filesystem::FilesystemStore;
 
 pub(crate) const N_CELLS: u64 = 23;
-pub(crate) const N_GENES: u64 = 7;
+pub(crate) const N_FEATURES: u64 = 7;
 pub(crate) const TILING: Tiling = Tiling {
     cell_block_size: 4,
     feature_block_size: 3,
@@ -110,14 +110,16 @@ pub(crate) fn cell_table(extra: Option<Column>) -> DataFrame {
     DataFrame::new(N_CELLS as usize, columns).unwrap()
 }
 
-pub(crate) fn gene_table() -> DataFrame {
-    let ids: Vec<String> = (0..N_GENES).map(|gene| format!("ENSG{gene:02}")).collect();
+pub(crate) fn feature_table() -> DataFrame {
+    let ids: Vec<String> = (0..N_FEATURES)
+        .map(|feature| format!("ENSG{feature:02}"))
+        .collect();
     let symbols: Vec<Option<&str>> = ["CD3E", "CD4", "MS4A1", "CD3E", "LYZ", "NKG7", "GNLY"]
         .into_iter()
         .map(Some)
         .collect();
     DataFrame::new(
-        N_GENES as usize,
+        N_FEATURES as usize,
         vec![
             Series::new("feature_id".into(), ids).into_column(),
             enum_column(
@@ -132,9 +134,9 @@ pub(crate) fn gene_table() -> DataFrame {
 
 /// Row `row` of the test matrix: deterministic, some rows empty.
 pub(crate) fn row_entries(row: u64) -> Vec<(u32, u32)> {
-    (0..N_GENES)
-        .filter(|gene| (row * 3 + gene * 5).is_multiple_of(4) && row % 7 != 3)
-        .map(|gene| (gene as u32, (row * 10 + gene + 1) as u32))
+    (0..N_FEATURES)
+        .filter(|feature| (row * 3 + feature * 5).is_multiple_of(4) && row % 7 != 3)
+        .map(|feature| (feature as u32, (row * 10 + feature + 1) as u32))
         .collect()
 }
 
@@ -153,7 +155,7 @@ pub(crate) fn write_store(target: &Path, cells: &DataFrame) {
             options: LayerWriteOptions::default(),
         },
     ];
-    let mut writer = StoreWriter::create(target, &gene_table(), &specs, TILING, false).unwrap();
+    let mut writer = StoreWriter::create(target, &feature_table(), &specs, TILING, false).unwrap();
     writer.mark_ordered(TableAxis::Cells, "stage");
     let mut start = 0;
     for batch in [5, 1, 9, 8] {
@@ -161,8 +163,8 @@ pub(crate) fn write_store(target: &Path, cells: &DataFrame) {
         let mut indptr = vec![0_u64];
         let (mut indices, mut counts, mut scaled) = (Vec::new(), Vec::new(), Vec::new());
         for row in &rows {
-            for &(gene, value) in row {
-                indices.push(gene);
+            for &(feature, value) in row {
+                indices.push(feature);
                 counts.push(value);
                 scaled.push(value as f32 / 8.0 - 3.0);
             }
@@ -170,8 +172,8 @@ pub(crate) fn write_store(target: &Path, cells: &DataFrame) {
         }
         writer
             .push(&[
-                CellBlock::from_u32(indptr.clone(), indices.clone(), counts, N_GENES).unwrap(),
-                CellBlock::from_f32(indptr, indices, scaled, N_GENES).unwrap(),
+                CellBlock::from_u32(indptr.clone(), indices.clone(), counts, N_FEATURES).unwrap(),
+                CellBlock::from_f32(indptr, indices, scaled, N_FEATURES).unwrap(),
             ])
             .unwrap();
         start += batch;
@@ -294,7 +296,7 @@ fn store_round_trips_through_h5ad_and_the_importer() {
             "{layer}"
         );
     }
-    for axis in [TableAxis::Cells, TableAxis::Genes] {
+    for axis in [TableAxis::Cells, TableAxis::Features] {
         assert_frames_equal(
             &read_table(&store, axis).unwrap(),
             &read_table(&back, axis).unwrap(),
@@ -409,7 +411,7 @@ fn encodings_match_anndata() {
 
     let x = file.group("X").unwrap();
     let shape: Vec<i64> = x.attr("shape").unwrap().read_raw().unwrap();
-    assert_eq!(shape, [N_CELLS as i64, N_GENES as i64]);
+    assert_eq!(shape, [N_CELLS as i64, N_FEATURES as i64]);
     assert_eq!(
         file.dataset("X/indices").unwrap().dtype().unwrap().size(),
         4
@@ -470,7 +472,7 @@ fn without_x_every_layer_goes_to_layers() {
 fn empty_store_exports() {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("in.cpx");
-    let genes = DataFrame::new(
+    let features = DataFrame::new(
         0,
         vec![Series::new("feature_id".into(), Vec::<String>::new()).into_column()],
     )
@@ -480,7 +482,7 @@ fn empty_store_exports() {
         dtype: ValueDtype::U32,
         options: LayerWriteOptions::default(),
     }];
-    let writer = StoreWriter::create(&store, &genes, &specs, TILING, false).unwrap();
+    let writer = StoreWriter::create(&store, &features, &specs, TILING, false).unwrap();
     let cells = DataFrame::new(
         0,
         vec![Series::new("cell_id".into(), Vec::<String>::new()).into_column()],

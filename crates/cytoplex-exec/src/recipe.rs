@@ -2,13 +2,13 @@
 //! column, from the plan that wrote the store.
 //!
 //! Does: a cytoplex sink records the plan JSON that wrote a store in its `provenance.json`
-//! (format.md §9) and, for a column a `with_cells`/`with_genes` computed from one layer,
+//! (format.md §9) and, for a column a `with_cells`/`with_features` computed from one layer,
 //! `lineage` naming that layer and the node (format.md §8). [`Recipes`] reads that plan
 //! back (`Plan::from_json`, no store read) and finds the expression of the node named
 //! by a column's lineage; [`Recipes::substitute`] replaces each `.recompute()` leaf of
 //! an expression with that expression, so the step computes the column again from the
-//! layer as it is at that step, over the cells and genes present there (a QC metric
-//! over the genes a filter kept). The expression was resolved when the writing plan was
+//! layer as it is at that step, over the cells and features present there (a QC metric
+//! over the features a filter kept). The expression was resolved when the writing plan was
 //! built (R6) and computes the same dtype the plan declared for the column, so a store
 //! read without filters recomputes exactly the stored values. [`provenance_plan`]
 //! rebuilds the whole plan that wrote a store (task 8.5).
@@ -131,12 +131,12 @@ impl<'a> Recipes<'a> {
     fn recipe(&mut self, name: &str, axis: Axis) -> Result<Arc<ExprNode>, CytoplexError> {
         let (kind, function) = match axis {
             Axis::Cells => ("cell column", "cell_column"),
-            Axis::Genes => ("gene column", "gene_column"),
+            Axis::Features => ("feature column", "feature_column"),
         };
         let expression = format!("{function}('{name}').recompute()");
         let table = match axis {
             Axis::Cells => &self.schema.cells,
-            Axis::Genes => &self.schema.genes,
+            Axis::Features => &self.schema.features,
         };
         let Some(lineage) = table
             .columns
@@ -176,10 +176,10 @@ impl<'a> Recipes<'a> {
                     .iter()
                     .find(|(column, _)| column == name)
                     .map(|(_, expr)| Arc::clone(expr.node())),
-                Columns::Genes(_) => None,
+                Columns::Features(_) => None,
             },
-            (Some(Plan::WithColumns(node)), Axis::Genes) => match node.params().columns() {
-                Columns::Genes(columns) => columns
+            (Some(Plan::WithColumns(node)), Axis::Features) => match node.params().columns() {
+                Columns::Features(columns) => columns
                     .iter()
                     .find(|(column, _)| column == name)
                     .map(|(_, expr)| Arc::clone(expr.node())),

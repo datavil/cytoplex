@@ -2,16 +2,16 @@
 //! CubeCL matrix kernels, the rest on the host as on the CPU.
 //!
 //! Does: per fold (a group of blocks, or one part of a split cell block), the group's
-//! rows of the genes computed over as one CSR copy (`f32` values, positions among those
-//! genes), then by pass:
+//! rows of the features computed over as one CSR copy (`f32` values, positions among those
+//! features), then by pass:
 //! - the sketch: `Omega`'s rows drawn on the host (as the CPU's, rounded to `f32`; its
 //!   column sums from the rounded values, so the centring matches), and `X^T [Omega 1]`
-//!   on the GPU (the sketch and, from the column of ones, the gene sums);
+//!   on the GPU (the sketch and, from the column of ones, the feature sums);
 //! - a product: each row's centred projection `w = x Q - mu^T Q` on the GPU (`X Q`,
 //!   `Q` as `f32` pairs and exact products, so the centring cancels without losing
 //!   the rows' precision when means are large), rounded to `f32` and summed on the host
 //!   in row order, then `X^T W` on the GPU;
-//! - the last pass: each row's `(x - mu) V` on the GPU, and each gene's centred squares
+//! - the last pass: each row's `(x - mu) V` on the GPU, and each feature's centred squares
 //!   on the host in `f64` (the CPU's loop: the same bits).
 //!
 //! A nonzero value outside 1e-10 to 1e10 in magnitude is refused (`CP-E215`): its
@@ -24,7 +24,7 @@
 //! so the result is within the PCA parity tolerances of the CPU's, not equal
 //! (deviations.md).
 //! Does not: the Rayleigh-Ritz step, the basis or the variances (`pca.rs`, `f64` on the
-//! host: genes x `l`, small), or run without a GPU (`pca.rs` dispatches here only when
+//! host: features x `l`, small), or run without a GPU (`pca.rs` dispatches here only when
 //! the step was placed on one).
 
 use cytoplex_error::CytoplexError;
@@ -38,10 +38,10 @@ use crate::pipeline_block::PipelineBlock;
 /// The operation the GPU's errors name.
 const OPERATION: &str = "pca";
 
-/// A fold's rows of the genes computed over, in cell order, as the kernels read them.
+/// A fold's rows of the features computed over, in cell order, as the kernels read them.
 struct GroupRows {
     indptr: Vec<u32>,
-    /// Each value's position among the genes computed over.
+    /// Each value's position among the features computed over.
     columns: Vec<u32>,
     values: Vec<f32>,
     /// The values as the CPU reads them (`f64`, a count exactly).
@@ -68,8 +68,8 @@ fn offset(gpu: &DeviceKernels, value: usize) -> Result<u32, CytoplexError> {
     })
 }
 
-/// The rows of `group` (blocks of `pca`'s stream genes, checked by the caller) of the
-/// genes `pca` computes over.
+/// The rows of `group` (blocks of `pca`'s stream features, checked by the caller) of the
+/// features `pca` computes over.
 fn group_rows(
     pca: &PcaAccumulator,
     gpu: &DeviceKernels,
@@ -88,13 +88,13 @@ fn group_rows(
         let indices = layer.indices();
         for (row, bounds) in indptr.windows(2).enumerate() {
             for entry in bounds[0] as usize..bounds[1] as usize {
-                let gene = indices[entry];
+                let feature = indices[entry];
                 let position = match subset {
-                    Some(subset) => match subset[gene as usize] {
+                    Some(subset) => match subset[feature as usize] {
                         u32::MAX => continue,
                         position => position,
                     },
-                    None => gene,
+                    None => feature,
                 };
                 let exact = match layer.data() {
                     CellValues::F32(values) => f64::from(values[entry]),
@@ -162,7 +162,7 @@ pub(super) fn fold(
             sketch,
         } => {
             let width = pca.width;
-            // [Omega 1]: each row's Omega (rounded to f32) and a 1 for the gene sums.
+            // [Omega 1]: each row's Omega (rounded to f32) and a 1 for the feature sums.
             let mut dense = vec![1.0_f32; n_rows * (width + 1)];
             let mut omega = vec![0.0; width];
             for (cell, row) in rows.cells.iter().zip(dense.chunks_mut(width + 1)) {
@@ -204,11 +204,11 @@ pub(super) fn fold(
                 gpu.sparse_dense(&sparse, &loadings.values, width, &starts, OPERATION)?;
             cells.extend_from_slice(&rows.cells);
             embedding.extend(projected);
-            // Each gene's centred squares in row order, as the CPU adds them.
-            for (&gene, &value) in rows.columns.iter().zip(&rows.exact) {
-                let centred = value - pca.means[gene as usize];
-                squares[gene as usize] += centred * centred;
-                stored[gene as usize] += 1;
+            // Each feature's centred squares in row order, as the CPU adds them.
+            for (&feature, &value) in rows.columns.iter().zip(&rows.exact) {
+                let centred = value - pca.means[feature as usize];
+                squares[feature as usize] += centred * centred;
+                stored[feature as usize] += 1;
             }
             Ok(())
         }
@@ -219,7 +219,7 @@ pub(super) fn fold(
 }
 
 /// An empty GPU leaf of the sketch pass: `n_features x (width + 1)` pairs (the sketch and
-/// the gene sums).
+/// the feature sums).
 pub(super) fn sketch_leaf(n_features: usize, width: usize) -> PcaPartial {
     PcaPartial::GpuSketch {
         n_cells: 0,
@@ -237,7 +237,7 @@ pub(super) fn product_leaf(block: &Dense) -> PcaPartial {
 }
 
 /// The CPU leaf a GPU leaf stands for: its pairs as `f64` (the sketch's last column
-/// split off as the gene sums). Other leaves as they are.
+/// split off as the feature sums). Other leaves as they are.
 pub(super) fn settle(partial: PcaPartial) -> PcaPartial {
     match partial {
         PcaPartial::GpuSketch {

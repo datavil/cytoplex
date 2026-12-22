@@ -9,7 +9,7 @@
 //! ```text
 //! cargo run --release -p cytoplex-store --example tile_study -- convert SRC DST C G K S LEVEL [THREADS]
 //! cargo run --release -p cytoplex-store --example tile_study -- codec STORE LAYER K
-//! cargo run --release -p cytoplex-store --example tile_study -- lookup STORE LAYER N_GENES THREADS
+//! cargo run --release -p cytoplex-store --example tile_study -- lookup STORE LAYER N_FEATURES THREADS
 //! ```
 
 // A benchmark tool run by hand: bad arguments or I/O panic with a message, as tests do
@@ -37,13 +37,13 @@ fn main() {
     }
 }
 
-/// `lookup STORE LAYER N_GENES THREADS`: every cell's values of `N_GENES` genes spread
-/// over the table (gene 517, then every `n_features / N_GENES`), read through the tile
-/// reader with the gene selection pushed into the read; prints the seconds of the
-/// open plus the read, and the entries read.
+/// `lookup STORE LAYER N_FEATURES THREADS`: every cell's values of `N_FEATURES` features
+/// spread over the table (feature 517, then every `n_features / N_FEATURES`), read through
+/// the tile reader with the feature selection pushed into the read; prints the seconds of
+/// the open plus the read, and the entries read.
 fn lookup_command(arguments: &[String]) {
     let [store, layer, count, threads] = arguments else {
-        panic!("lookup STORE LAYER N_GENES THREADS");
+        panic!("lookup STORE LAYER N_FEATURES THREADS");
     };
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(usize::try_from(number(threads)).expect("threads"))
@@ -57,7 +57,7 @@ fn lookup_command(arguments: &[String]) {
     let storage = Arc::new(FilesystemStore::new(store).expect("store"));
     let reader = cytoplex_store::LayerReader::open(storage, store, layer, grid).expect("open");
     let step = (schema.n_features / count).max(1);
-    let genes: Vec<u64> = (0..count)
+    let features: Vec<u64> = (0..count)
         .map(|i| 517 + i * step)
         .filter(|g| *g < schema.n_features)
         .collect();
@@ -67,7 +67,7 @@ fn lookup_command(arguments: &[String]) {
         reader
             .cell_blocks(
                 &cytoplex_store::AxisSelection::All,
-                &cytoplex_store::AxisSelection::Indices(genes),
+                &cytoplex_store::AxisSelection::Indices(features),
                 in_flight,
             )
             .expect("read")

@@ -9,8 +9,8 @@
     },
     {
       "id": 4,
-      "name": "WITH_GENES",
-      "parameters": "\"in_c1\" = gene_column('mean')",
+      "name": "WITH_FEATURES",
+      "parameters": "\"in_c1\" = feature_column('mean')",
       "input": 3,
       "note": null
     },
@@ -30,7 +30,7 @@
     },
     {
       "id": 1,
-      "name": "SELECT_GENES",
+      "name": "SELECT_FEATURES",
       "parameters": "['G3', 'G1']",
       "input": 0,
       "note": null
@@ -38,7 +38,7 @@
     {
       "id": 0,
       "name": "SCAN",
-      "parameters": "\"synthetic.cpx\" (24 cells x 6 genes)",
+      "parameters": "\"synthetic.cpx\" (24 cells x 6 features)",
       "input": null,
       "note": null
     }
@@ -58,10 +58,10 @@
           "cells:g1",
           "cells:score",
           "cells:total_counts",
-          "genes:highly_variable",
-          "genes:in_c1",
-          "genes:mean",
-          "genes:symbol",
+          "features:highly_variable",
+          "features:in_c1",
+          "features:mean",
+          "features:symbol",
           "embedding:PCs",
           "embedding:X_pca",
           "graph:connectivities"
@@ -91,8 +91,8 @@
       },
       {
         "index": 4,
-        "name": "WITH_GENES",
-        "parameters": "\"in_c1\" = gene_column('mean')",
+        "name": "WITH_FEATURES",
+        "parameters": "\"in_c1\" = feature_column('mean')",
         "reads": null,
         "input": 3,
         "origin": [
@@ -151,7 +151,7 @@
       },
       {
         "index": 1,
-        "name": "SELECT_GENES",
+        "name": "SELECT_FEATURES",
         "parameters": "['G3', 'G1']",
         "reads": null,
         "input": 0,
@@ -172,16 +172,16 @@
       {
         "index": 0,
         "name": "SCAN",
-        "parameters": "\"synthetic.cpx\" (24 cells x 6 genes)",
+        "parameters": "\"synthetic.cpx\" (24 cells x 6 features)",
         "reads": [
           "layer:counts",
           "layer:log1p",
           "cells:batch",
           "cells:score",
           "cells:total_counts",
-          "genes:highly_variable",
-          "genes:mean",
-          "genes:symbol",
+          "features:highly_variable",
+          "features:mean",
+          "features:symbol",
           "embedding:PCs",
           "embedding:X_pca",
           "graph:connectivities"

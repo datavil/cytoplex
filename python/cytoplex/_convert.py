@@ -28,9 +28,9 @@ def convert(
     unless the whole import succeeds. Values equal what ``anndata.read_h5ad``,
     ``scanpy.read_10x_h5(gex_only=False)`` and
     ``scanpy.read_10x_mtx(var_names="gene_ids", gex_only=False)`` read, with the
-    differences listed in ``deviations.md``: every feature is kept, genes are keyed by
+    differences listed in ``deviations.md``: every feature is kept, features are keyed by
     their ID (symbols go to the ``symbol`` column; in a 10x probe matrix the ID is the
-    probe's, the file's ``feature_id`` goes to ``probe_gene_id``, and its
+    probe's, the file's ``gene_id`` goes to ``probe_gene_id``, and its
     ``filtered_barcodes`` becomes a boolean cell column), string columns become
     categoricals, integer and boolean (0 and 1) matrices become ``uint32`` layers and
     float matrices ``float32``. Missing ``obs``/``var`` values become null: categorical
@@ -53,14 +53,14 @@ def convert(
     raw_layer : str or None, default=None
         For an ``.h5ad`` file only: layer name of ``raw.X``. Files with a normalized ``X``,
         such as CELLxGENE's, keep the counts there: ``layer="lognorm",
-        raw_layer="counts"``. ``raw`` must have the genes of ``X`` in the same order.
+        raw_layer="counts"``. ``raw`` must have the features of ``X`` in the same order.
         ``None``: ``raw`` is not imported.
     on_duplicate_ids : {"error", "suffix"}, default="error"
-        Repeated cell or gene IDs: ``"error"`` refuses the input before any matrix is
+        Repeated cell or feature IDs: ``"error"`` refuses the input before any matrix is
         read; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
         ``AnnData.obs_names_make_unique`` does.
     symbol : str or None, default=None
-        The gene column (``var``) that holds the gene symbols, such as
+        The feature column (``var``) that holds the gene symbols, such as
         ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
         column, which ``by="symbol"`` reads. ``None``: the input's own ``symbol`` column, if
         any (10x inputs have one).
@@ -79,7 +79,7 @@ def convert(
         ``CP-E101``: repeated IDs with ``on_duplicate_ids="error"``.
     InputFileError
         ``CP-E120``: an unknown file kind, encoding or dtype, or a ``raw_layer`` for an
-        input without ``raw`` or whose ``raw`` has other genes than ``X``; ``CP-E121``: invalid
+        input without ``raw`` or whose ``raw`` has other features than ``X``; ``CP-E121``: invalid
         input values or structure, such as a negative count in an integer matrix.
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` that already has a
@@ -92,7 +92,7 @@ def convert(
 
     Notes
     -----
-    Memory: the cell and gene tables, one cell block per layer and, for matrices not
+    Memory: the cell and feature tables, one cell block per layer and, for matrices not
     stored by cell (CSC ``X``, Matrix Market), up to 256 MiB of entries per layer;
     such inputs are read ``1 + entries / 256 MiB`` times instead of being loaded whole.
     Dense ``X`` is read in slabs of at most 256 MiB.

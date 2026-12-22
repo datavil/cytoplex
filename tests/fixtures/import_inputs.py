@@ -138,14 +138,14 @@ def _expected(
     layers: dict[str, Any],
     cell_ids: Any,
     cells: Any,
-    gene_ids: Any,
-    genes: Any,
+    feature_ids: Any,
+    features: Any,
 ) -> None:
     directory.mkdir(parents=True)
     schema = {
         "cells": _write_table(directory, "cells.parquet", "cell_id", cell_ids, cells),
         "features": _write_table(
-            directory, "features.parquet", "feature_id", gene_ids, genes
+            directory, "features.parquet", "feature_id", feature_ids, features
         ),
         "layers": [
             _write_layer(directory, name, matrix) for name, matrix in layers.items()
@@ -234,7 +234,7 @@ def _tenx_cases(dataset: Dataset, out: Path) -> list[dict[str, Any]]:
     n_cells, n_features = dataset.n_cells, dataset.n_genes
     counts = dataset.data.astype(np.int32)
     barcodes = _fixed_strings(dataset.cells["cell_id"])
-    gene_ids = _fixed_strings(dataset.genes["gene_id"])
+    feature_ids = _fixed_strings(dataset.genes["gene_id"])
     symbols = _fixed_strings(dataset.genes["symbol"])
     gzip_options: dict[str, Any] = {"compression": "gzip", "compression_opts": 4}
     for version in ("v2", "v3"):
@@ -250,7 +250,7 @@ def _tenx_cases(dataset: Dataset, out: Path) -> list[dict[str, Any]]:
             )
             if version == "v3":
                 features = group.create_group("features")
-                features.create_dataset("id", data=gene_ids, **gzip_options)
+                features.create_dataset("id", data=feature_ids, **gzip_options)
                 features.create_dataset("name", data=symbols, **gzip_options)
                 kinds = np.full(n_features, b"Gene Expression", dtype="S16")
                 kinds[-2:] = b"Antibody Capture"
@@ -262,7 +262,7 @@ def _tenx_cases(dataset: Dataset, out: Path) -> list[dict[str, Any]]:
                     "_all_tag_keys", data=np.array([b"genome"], dtype="S6")
                 )
             else:
-                group.create_dataset("genes", data=gene_ids)
+                group.create_dataset("genes", data=feature_ids)
                 group.create_dataset("gene_names", data=symbols)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")

@@ -36,7 +36,7 @@ def prepare(directory: Path) -> None:
     import anndata
     import cytoplex
     import scipy.sparse
-    from cytoplex import cell_column, gene_column, qc
+    from cytoplex import cell_column, feature_column, qc
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
     from fixtures.tutorial_samples import fetch_tutorial_samples
@@ -53,16 +53,16 @@ def prepare(directory: Path) -> None:
         )
     held = (
         cytoplex.scan(store)
-        .filter(gene_column("feature_type") == "Gene Expression")
+        .filter(feature_column("feature_type") == "Gene Expression")
         .with_default_layer("counts")
-        .with_cells(n_genes=qc.genes_detected())
-        .filter(cell_column("n_genes") >= 100)
+        .with_cells(n_features=qc.features_detected())
+        .filter(cell_column("n_features") >= 100)
         .filter(qc.cells_detected() >= 3)
         .normalize_total()
         .log1p()
         .with_default_layer("log1p")
         .highly_variable_genes(n_top_genes=2000, batch_key="sample")
-        .pca(n_components=50, seed=0, genes=gene_column("highly_variable"))
+        .pca(n_components=50, seed=0, features=feature_column("highly_variable"))
         .collect()
     )
     pca = held.embedding("X_pca").to_numpy()
