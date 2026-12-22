@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
+import pandas as pd
 import polars
 import scanpy as sc
 from anndata import AnnData
@@ -39,6 +40,10 @@ from fixtures.make_reference import (
     _rb_quality,  # pyright: ignore[reportPrivateUsage]
 )
 from numpy.typing import NDArray
+from scanpy.preprocessing._highly_variable_genes import (
+    _get_disp_stats,  # pyright: ignore[reportPrivateUsage]
+    _get_mean_bins,  # pyright: ignore[reportPrivateUsage]
+)
 from scipy.linalg import subspace_angles
 from scipy.sparse import csr_matrix, issparse
 
@@ -79,6 +84,79 @@ def assert_close(
         rtol=relative,
         atol=absolute,
     )
+
+
+def hvg_has_one_answer(
+    adata: AnnData, flavor: HvgFlavor, n_top_genes: int | None, batch_key: str | None
+) -> tuple[bool, bool]:
+    """Whether the normalised columns of ``sc.pp.highly_variable_genes``, and its flags,
+    are more than rounding.
+
+    A normalised dispersion is ``(value - average) / deviation`` within a bin of features
+    (of one batch). Where a bin's dispersions are all equal that is 0/0, and rounding
+    makes it NaN or an infinity of either sign (scanpy changes its own answer between
+    ``float32`` and ``float64`` input). The flags follow it, and they are also open where
+    features tie at the cutoff (``deviations.md``).
+    """
+    near = tolerance("hvg.statistics")
+    parts = [adata]
+    if batch_key is not None:
+        labels = adata.obs[batch_key]
+        parts = [adata[labels == label].copy() for label in np.unique(labels)]
+    normalized = flags = True
+    for part in parts:
+        if batch_key is not None:
+            part = part[:, to_dense(part.X).any(axis=0)].copy()
+        table = sc.pp.highly_variable_genes(
+            part, flavor=flavor, n_top_genes=n_top_genes, inplace=False
+        )
+        assert table is not None
+        if flavor == "seurat_v3":
+            values = table["variances_norm"].to_numpy()
+        else:
+            means = pd.Series(table["means"].to_numpy(), index=table.index)
+            table["mean_bin"] = _get_mean_bins(means, flavor, 20)
+            spread = _get_disp_stats(table, flavor)
+            _, position, sizes = np.unique(
+                table["mean_bin"].astype(str).to_numpy(dtype=str),
+                return_inverse=True,
+                return_counts=True,
+            )
+            shared = sizes[position] > 1
+            deviation = spread["dev"].to_numpy(dtype=np.float64)
+            level = np.abs(table["dispersions"].to_numpy(dtype=np.float64))
+            normalized &= not (shared & (deviation <= near * level)).any()
+            values = table["dispersions_norm"].to_numpy()
+        if n_top_genes is not None:
+            ranked = np.sort(values[~np.isnan(values)])[::-1]
+            if flavor == "seurat_v3" and batch_key is not None:
+                # The median of the ranks: a tie anywhere above the cutoff moves it.
+                ties = np.diff(ranked[: n_top_genes + 1])
+            else:
+                ties = np.diff(ranked[max(n_top_genes - 2, 0) : n_top_genes + 1])
+            flags &= not (np.abs(ties) <= near).any()
+    if batch_key is not None and n_top_genes is not None and flags:
+        table = sc.pp.highly_variable_genes(
+            adata,
+            flavor=flavor,
+            n_top_genes=n_top_genes,
+            batch_key=batch_key,
+            inplace=False,
+        )
+        assert table is not None
+        if n_top_genes < len(table):
+            last = (
+                "highly_variable_rank" if flavor == "seurat_v3" else "dispersions_norm"
+            )
+            order = ["highly_variable_nbatches", last]
+            ranks = pd.DataFrame(table[order]).fillna(-1.0)
+            ranks = ranks.sort_values(by=order, ascending=False)
+            pair = ranks.to_numpy(dtype=np.float64)[n_top_genes - 1 : n_top_genes + 1]
+            if flavor == "seurat_v3":
+                flags = np.unique(table[last].dropna()).size == table[last].count()
+            else:
+                flags = not (np.abs(pair[0] - pair[1]) <= near).all()
+    return normalized, normalized and flags
 
 
 class SideBySide:
@@ -257,8 +335,14 @@ class SideBySide:
         batch_key: str | None = None,
         *,
         layer: str | None = None,
-    ) -> None:
-        """``sc.pp.highly_variable_genes`` on the current matrix, or on ``counts``."""
+        generated: bool = False,
+    ) -> bool:
+        """``sc.pp.highly_variable_genes`` on the current matrix, or on ``counts``.
+
+        On ``generated`` data scanpy's own answer can be rounding: a value that moves when
+        scanpy gets the same matrix as ``float64`` (a variance far below the square of
+        its mean) is left out, and so are the columns :func:`hvg_has_one_answer` names.
+        Returns whether the flags were compared."""
         reference = sc.pp.highly_variable_genes(
             self.adata,
             layer=layer,
@@ -270,6 +354,32 @@ class SideBySide:
         assert reference is not None
         # Without `n_top_genes`, scanpy returns the batched table sorted by feature ID.
         reference = reference.loc[self.adata.var_names]
+        check_normalized = check_flags = True
+        steady = {
+            name: np.ones(self.adata.n_vars, dtype=bool)
+            for name in _HVG_COLUMNS[flavor]
+        }
+        if generated:
+            check_normalized, check_flags = hvg_has_one_answer(
+                self.adata, flavor, n_top_genes, batch_key
+            )
+            wide = self.adata.copy()
+            wide.X = wide.X.astype(np.float64)  # pyright: ignore[reportOptionalMemberAccess, reportAttributeAccessIssue]
+            other = sc.pp.highly_variable_genes(
+                wide,
+                flavor=flavor,
+                n_top_genes=n_top_genes,
+                batch_key=batch_key,
+                inplace=False,
+            )
+            assert other is not None
+            other = other.loc[self.adata.var_names]
+            flag = "highly_variable"
+            check_flags &= bool((other[flag] == reference[flag]).all())
+            for name in steady:
+                one, two = (table[name].to_numpy(float) for table in (reference, other))
+                limit = tolerance("hvg.statistics") / 2
+                steady[name] = np.isclose(one, two, limit, limit / 10, equal_nan=True)
         self.adata.var["highly_variable"] = reference["highly_variable"].to_numpy()
         self.atlas = self.atlas.highly_variable_genes(
             layer=layer or self.layer,
@@ -281,26 +391,39 @@ class SideBySide:
         exact = ["highly_variable"]
         if batch_key is not None:
             exact.append("highly_variable_nbatches")
-        for name in exact:
+        for name in exact if check_flags else ():
             assert_close(column(features, name), reference[name])
         statistics = tolerance("hvg.statistics")
         for name in _HVG_COLUMNS[flavor]:
+            if name.endswith("_norm") and not check_normalized:
+                continue
+            keep = steady[name]
             assert_close(
-                column(features, name),
-                reference[name],
+                column(features, name)[keep],
+                reference[name].to_numpy()[keep],
                 relative=statistics,
                 absolute=statistics if name.endswith("_norm") else 0.0,
             )
+        return check_flags
 
     # Embedding, graph, clusters.
 
     def pca(
-        self, n_components: int, *, n_leading: int = 2, defaults: bool = False
+        self,
+        n_components: int,
+        *,
+        n_leading: int = 2,
+        defaults: bool = False,
+        up_to_sign: bool = False,
     ) -> None:
         """``sc.pp.pca`` of every feature of the current matrix, or with ``defaults`` of the
         features each side picks by default (scanpy's ``mask_var``, cytoplex's
         ``features="auto"``: ``highly_variable`` when it exists); both sides continue from
-        scanpy's embedding."""
+        scanpy's embedding.
+
+        The first ``n_leading`` components (0 for none) are compared one by one, with
+        ``up_to_sign`` whatever their signs: two loadings of one size and opposite signs
+        leave the sign rule of both sides a tie."""
         if defaults:
             sc.pp.pca(self.adata, n_comps=n_components)
             result = self.atlas.pca(
@@ -323,6 +446,8 @@ class SideBySide:
             (n_leading, tolerance("pca.leading_angle")),
             (n_components, tolerance("pca.all_angle")),
         ):
+            if columns == 0:
+                continue
             angle = subspace_angles(loadings[:, :columns], axes[:, :columns]).max()
             assert angle <= limit, f"first {columns} components: {angle} rad"
         assert_close(
@@ -330,12 +455,15 @@ class SideBySide:
             self.adata.uns["pca"]["variance"],
             relative=tolerance("pca.variance"),
         )
+        if up_to_sign:
+            signs = np.where((loadings * axes).sum(axis=0) < 0, -1.0, 1.0)
+            loadings, embedding = loadings * signs, embedding * signs
         assert_close(
             loadings[:, :n_leading],
             axes[:, :n_leading],
             absolute=tolerance("pca.loadings"),
         )
-        scale = np.abs(expected[:, :n_leading]).max()
+        scale = np.abs(expected[:, :n_leading]).max(initial=0.0) or 1.0
         assert_close(
             embedding[:, :n_leading] / scale,
             expected[:, :n_leading] / scale,
@@ -377,6 +505,48 @@ class SideBySide:
             to_dense(self.adata.obsp["connectivities"]),
             absolute=tolerance("connectivities.search_weights"),
         )
+
+    def exact_neighbors(
+        self,
+        embedding: NDArray[np.float32],
+        n_neighbors: int,
+        metric: Literal["euclidean", "cosine"],
+    ) -> bool:
+        """The neighbours of any ``embedding`` against every distance scipy computes, in
+        ``float64``; and, where no cell ties at its last neighbour or sits on another cell,
+        :meth:`neighbors` against scanpy. Returns whether scanpy was compared too."""
+        from scipy.spatial.distance import cdist
+
+        self.adata.obsm["X_pca"] = embedding
+        self.atlas = self.atlas.with_embedding("X_pca", embedding)
+        graph = self.atlas.neighbors("X_pca", n_neighbors=n_neighbors, metric=metric)
+        found = graph.graph("distances").to_scipy().tocsr()
+        exact = cdist(
+            embedding.astype(np.float64), embedding.astype(np.float64), metric
+        )
+        np.fill_diagonal(exact, np.inf)
+        ranked = np.sort(exact, axis=1)
+        assert (np.diff(found.indptr) == n_neighbors - 1).all()
+        rows = np.repeat(np.arange(len(exact)), n_neighbors - 1)
+        limits = {
+            "relative": tolerance("neighbors.distance"),
+            "absolute": tolerance("neighbors.distance_floor"),
+        }
+        # Each neighbour is at its distance, and they are the nearest ones.
+        assert_close(found.data, exact[rows, found.indices], **limits)
+        ours = np.sort(found.data.reshape(len(exact), -1), axis=1)
+        assert_close(ours, ranked[:, : n_neighbors - 1], **limits)
+        # scanpy's distances carry the rounding of float32 squares: |x|^2 - 2xy + |y|^2.
+        size = np.square(embedding.astype(np.float64)).sum(axis=1).max()
+        noise = 1e-5 * (size if metric == "euclidean" else 1.0)
+        power = 2 if metric == "euclidean" else 1
+        last, following = ranked[:, n_neighbors - 2], ranked[:, n_neighbors - 1]
+        if (following**power - last**power < noise).any() or (
+            ranked[:, 0] ** power < 100 * noise
+        ).any():
+            return False
+        self.neighbors(n_neighbors, metric)
+        return True
 
     def leiden(self, resolution: float, n_seeds: int = 3) -> None:
         """``sc.tl.leiden``: the worst quality of cytoplex's partitions against the

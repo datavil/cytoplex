@@ -26,83 +26,22 @@ other cases (``CYTOPLEX_PROPERTY_SCALE=20 uv run pytest tests/test_properties.py
 
 import gzip
 import itertools
-import os
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 import cytoplex
 import cytoplex.qc
 import numpy as np
 import pytest
 from cytoplex import _cytoplex, feature_column
-from hypothesis import HealthCheck, event, given, seed, settings
+from hypothesis import event, given
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
 from numpy.typing import NDArray
 from polars.testing import assert_frame_equal
-
-_T = TypeVar("_T")
-_F = TypeVar("_F", bound=Callable[..., None])
-
-
-def _positive(name: str, default: int) -> int:
-    """A positive integer from the environment variable ``name``, else ``default``."""
-    text = os.environ.get(name)
-    if text is None:
-        return default
-    if not text.strip().isdigit() or int(text) <= 0:
-        raise ValueError(f"{name} must be a positive integer, got {text!r}")
-    return int(text)
-
-
-def _property(base_examples: int) -> Callable[[_F], _F]:
-    """Settings of a property: ``base_examples`` times ``CYTOPLEX_PROPERTY_SCALE`` cases,
-    derandomized unless ``CYTOPLEX_PROPERTY_SEED`` is set (then seeded with it), no example
-    database (nothing written into the repo), no deadline (a run's time varies)."""
-
-    def decorate(test: _F) -> _F:
-        configured = settings(
-            max_examples=base_examples * _positive("CYTOPLEX_PROPERTY_SCALE", 1),
-            derandomize="CYTOPLEX_PROPERTY_SEED" not in os.environ,
-            database=None,
-            deadline=None,
-            suppress_health_check=[HealthCheck.too_slow],
-        )(test)
-        if "CYTOPLEX_PROPERTY_SEED" in os.environ:
-            configured = seed(_positive("CYTOPLEX_PROPERTY_SEED", 1))(configured)
-        return configured
-
-    return decorate
-
-
-_CODE = re.compile(r"CP-E\d{3}")
-
-
-def _attempt(action: Callable[[], _T]) -> _T | None:
-    """Run ``action``; return ``None`` if it raised a coded ``CytoplexError`` (R10).
-
-    Any other exception (a ``TypeError`` from the bindings, a Rust panic, which PyO3
-    raises as a ``BaseException``) fails the test.
-    """
-    try:
-        return action()
-    except (KeyboardInterrupt, SystemExit):
-        raise
-    # A Rust panic reaches Python as PyO3's PanicException, a BaseException.
-    except BaseException as error:  # noqa: BLE001
-        if not isinstance(error, cytoplex.CytoplexError):
-            pytest.fail(
-                f"uncoded error {type(error).__module__}.{type(error).__name__}: {error}"
-            )
-        assert _CODE.fullmatch(error.code), error.code
-        assert error.code in str(error), str(error)
-        assert error.hint, f"{error.code} has no hint"
-        event(f"coded error {error.code}")
-        return None
-
+from property_settings import attempt, positive, property_cases
 
 # Stores -------------------------------------------------------------------------------
 
@@ -219,7 +158,7 @@ def _eager_log1p(
     return np.log1p(values / divisor[:, None]).astype(np.float32)
 
 
-@_property(base_examples=25)
+@property_cases(base_examples=25)
 @given(
     counts=_counts(),
     target_sum=st.sampled_from([None, 1.0, 1e4]),
@@ -329,21 +268,21 @@ def _feature_metric(data: st.DataObject, chain: _Chain) -> _cytoplex.FeatureExpr
 def _with_cells(data: st.DataObject, chain: _Chain) -> _Chain | None:
     name = data.draw(st.sampled_from(("metric_a", "metric_b")), label="name")
     metric = _cell_metric(data, chain)
-    atlas = _attempt(lambda: chain.atlas.with_cells(**{name: metric}))
+    atlas = attempt(lambda: chain.atlas.with_cells(**{name: metric}))
     columns = tuple(dict.fromkeys((*chain.cell_columns, name)))
     return atlas and chain.add(atlas, f"with_cells({name})", cell_columns=columns)
 
 
 def _with_features(data: st.DataObject, chain: _Chain) -> _Chain | None:
     metric = _feature_metric(data, chain)
-    atlas = _attempt(lambda: chain.atlas.with_features(feature_metric=metric))
+    atlas = attempt(lambda: chain.atlas.with_features(feature_metric=metric))
     return atlas and chain.add(atlas, "with_features")
 
 
 def _filter_cells(data: st.DataObject, chain: _Chain) -> _Chain | None:
     threshold = data.draw(st.sampled_from((0.0, 1.0, 20.0, 1e9)), label="threshold")
     metric = _cell_metric(data, chain)
-    atlas = _attempt(lambda: chain.atlas.filter(metric >= threshold))
+    atlas = attempt(lambda: chain.atlas.filter(metric >= threshold))
     return atlas and chain.add(atlas, f"filter(cells >= {threshold})")
 
 
@@ -353,7 +292,7 @@ def _filter_features(data: st.DataObject, chain: _Chain) -> _Chain | None:
     else:
         threshold = data.draw(st.sampled_from((0.0, 1.0, 3.0, 1e9)), label="threshold")
         predicate = _feature_metric(data, chain) >= threshold
-    atlas = _attempt(lambda: chain.atlas.filter(predicate))
+    atlas = attempt(lambda: chain.atlas.filter(predicate))
     return atlas and chain.add(atlas, "filter(features)")
 
 
@@ -365,7 +304,7 @@ def _select_features(data: st.DataObject, chain: _Chain) -> _Chain | None:
         ),
         label="feature ids",
     )
-    atlas = _attempt(lambda: chain.atlas.select_features(ids))
+    atlas = attempt(lambda: chain.atlas.select_features(ids))
     return atlas and chain.add(atlas, f"select_features({len(ids)})")
 
 
@@ -376,7 +315,7 @@ def _take_cells(data: st.DataObject, chain: _Chain) -> _Chain | None:
         ),
         label="cell ids",
     )
-    atlas = _attempt(lambda: chain.atlas.take_cells(ids))
+    atlas = attempt(lambda: chain.atlas.take_cells(ids))
     return atlas and chain.add(atlas, f"take_cells({len(ids)})")
 
 
@@ -384,9 +323,7 @@ def _normalize_total(data: st.DataObject, chain: _Chain) -> _Chain | None:
     target = data.draw(st.sampled_from((None, 1.0, 1e4)), label="target_sum")
     layer = _layer(data, chain)
     into, layers = _into(data, chain)
-    atlas = _attempt(
-        lambda: chain.atlas.normalize_total(target, layer=layer, into=into)
-    )
+    atlas = attempt(lambda: chain.atlas.normalize_total(target, layer=layer, into=into))
     return atlas and chain.add(
         atlas, f"normalize_total({layer}->{into})", layers=layers
     )
@@ -395,7 +332,7 @@ def _normalize_total(data: st.DataObject, chain: _Chain) -> _Chain | None:
 def _log1p(data: st.DataObject, chain: _Chain) -> _Chain | None:
     layer = _layer(data, chain)
     into, layers = _into(data, chain)
-    atlas = _attempt(lambda: chain.atlas.log1p(layer=layer, into=into))
+    atlas = attempt(lambda: chain.atlas.log1p(layer=layer, into=into))
     return atlas and chain.add(atlas, f"log1p({layer}->{into})", layers=layers)
 
 
@@ -404,7 +341,7 @@ def _scale(data: st.DataObject, chain: _Chain) -> _Chain | None:
     into, layers = _into(data, chain)
     zero_center = data.draw(st.booleans(), label="zero_center")
     max_value = data.draw(st.sampled_from((None, 0.5, 10.0)), label="max_value")
-    atlas = _attempt(
+    atlas = attempt(
         lambda: chain.atlas.scale(
             layer=layer, into=into, zero_center=zero_center, max_value=max_value
         )
@@ -421,7 +358,7 @@ def _highly_variable_features(data: st.DataObject, chain: _Chain) -> _Chain | No
         st.one_of(st.none(), st.integers(1, _N_FEATURES + 2)), label="n_top"
     )
     batch_key = data.draw(st.sampled_from((None, *chain.labels)), label="batch_key")
-    atlas = _attempt(
+    atlas = attempt(
         lambda: chain.atlas.highly_variable_genes(
             layer=layer, flavor=flavor, n_top_genes=n_top_genes, batch_key=batch_key
         )
@@ -438,7 +375,7 @@ def _pca(data: st.DataObject, chain: _Chain) -> _Chain | None:
         if chain.has_hvg and data.draw(st.booleans())
         else None
     )
-    atlas = _attempt(
+    atlas = attempt(
         lambda: chain.atlas.pca(
             layer=layer, into=into, n_components=n_components, seed=7, features=features
         )
@@ -464,7 +401,7 @@ def _neighbors(data: st.DataObject, chain: _Chain) -> _Chain | None:
     metric = data.draw(st.sampled_from(("euclidean", "cosine")), label="metric")
     search = data.draw(st.sampled_from(("exact", "approximate")), label="search")
     into = data.draw(st.sampled_from((None, "knn")), label="into")
-    atlas = _attempt(
+    atlas = attempt(
         lambda: chain.atlas.neighbors(
             embedding,
             n_neighbors=n_neighbors,
@@ -488,7 +425,7 @@ def _cluster(data: st.DataObject, chain: _Chain) -> _Chain | None:
     into = data.draw(st.sampled_from(("cluster_a", "cluster_b")), label="into")
     method = data.draw(st.sampled_from(("leiden", "louvain")), label="method")
     cluster = chain.atlas.leiden if method == "leiden" else chain.atlas.louvain
-    atlas = _attempt(
+    atlas = attempt(
         lambda: cluster(graph=graph, resolution=resolution, seed=5, into=into)
     )
     labels = tuple(dict.fromkeys((*chain.labels, into)))
@@ -501,7 +438,7 @@ def _umap(data: st.DataObject, chain: _Chain) -> _Chain | None:
     graph = data.draw(st.sampled_from(chain.graphs), label="graph")
     n_epochs = data.draw(st.integers(1, 20), label="n_epochs")
     init = data.draw(st.sampled_from(("spectral", "random")), label="init")
-    atlas = _attempt(
+    atlas = attempt(
         lambda: chain.atlas.umap(
             graph=graph, into="umap", n_epochs=n_epochs, init=init, seed=11
         )
@@ -518,7 +455,7 @@ def _scrublet(data: st.DataObject, chain: _Chain) -> _Chain | None:
     n_neighbors = data.draw(
         st.one_of(st.none(), st.integers(2, 8)), label="n_neighbors"
     )
-    atlas = _attempt(
+    atlas = attempt(
         lambda: chain.atlas.scrublet(
             layer=layer, n_prin_comps=n_prin_comps, n_neighbors=n_neighbors, seed=13
         )
@@ -548,14 +485,14 @@ _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
 def _plan_terminals(chain: _Chain) -> None:
     """Every terminal that reads no matrix: explain, estimate, schema, JSON round trip."""
     atlas = chain.atlas
-    _attempt(lambda: atlas.explain())
-    _attempt(lambda: atlas.explain(format="json"))
-    _attempt(lambda: atlas.estimate())
-    _attempt(lambda: atlas.schema())
-    _attempt(lambda: atlas.peek(3))
-    text = _attempt(atlas.to_json)
+    attempt(lambda: atlas.explain())
+    attempt(lambda: atlas.explain(format="json"))
+    attempt(lambda: atlas.estimate())
+    attempt(lambda: atlas.schema())
+    attempt(lambda: atlas.peek(3))
+    text = attempt(atlas.to_json)
     if text is not None:
-        rebuilt = _attempt(lambda: cytoplex.from_json(text))
+        rebuilt = attempt(lambda: cytoplex.from_json(text))
         assert rebuilt is not None, "a plan's own JSON must load"
         assert rebuilt.to_json() == text
 
@@ -582,7 +519,7 @@ _STAGES: tuple[tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...], ...
 )
 
 
-@_property(base_examples=40)
+@property_cases(base_examples=40)
 @given(data=st.data(), threads=st.integers(2, 4))
 def test_random_chains_never_crash(
     chain_store: Path,
@@ -609,14 +546,14 @@ def test_random_chains_never_crash(
         event(f"step {step.__name__.strip('_')}")
     _plan_terminals(chain)
     event(f"{len(chain.steps)} steps built")
-    single = _attempt(lambda: chain.atlas.collect(threads=1))
+    single = attempt(lambda: chain.atlas.collect(threads=1))
     if single is None:
         return
     event("collected")
     memory_limit = data.draw(
         st.sampled_from((None, "1GB", 10_000)), label="memory_limit"
     )
-    many = _attempt(
+    many = attempt(
         lambda: chain.atlas.collect(memory_limit=memory_limit, threads=threads)
     )
     if many is not None:
@@ -627,14 +564,14 @@ def test_random_chains_never_crash(
     if chain.labels:
         groupby = data.draw(st.sampled_from(chain.labels), label="groupby")
         method = data.draw(st.sampled_from(("t-test", "wilcoxon")), label="method")
-        ranking = _attempt(
+        ranking = attempt(
             lambda: chain.atlas.rank_genes_groups(groupby, method=method, threads=1)
         )
-        if ranking is not None and _attempt(ranking.collect) is not None:
+        if ranking is not None and attempt(ranking.collect) is not None:
             event("ranked")
     if chain.cell_columns:
         column = data.draw(st.sampled_from(chain.cell_columns), label="pulled")
-        pulled = _attempt(lambda: chain.atlas.pull(column, threads=1))
+        pulled = attempt(lambda: chain.atlas.pull(column, threads=1))
         if pulled is not None:
             other = chain.atlas.pull(column, threads=threads)
             assert pulled.equals(other, check_dtypes=True, check_names=True), column
@@ -645,12 +582,12 @@ def test_random_chains_never_crash(
 def test_settings_read_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """``CYTOPLEX_PROPERTY_SCALE`` must be a positive integer: a typo fails loudly."""
     monkeypatch.setenv("CYTOPLEX_PROPERTY_SCALE", "3")
-    assert _positive("CYTOPLEX_PROPERTY_SCALE", 1) == 3
+    assert positive("CYTOPLEX_PROPERTY_SCALE", 1) == 3
     monkeypatch.setenv("CYTOPLEX_PROPERTY_SCALE", "0")
     with pytest.raises(ValueError, match="positive integer"):
-        _positive("CYTOPLEX_PROPERTY_SCALE", 1)
+        positive("CYTOPLEX_PROPERTY_SCALE", 1)
     monkeypatch.delenv("CYTOPLEX_PROPERTY_SCALE")
-    assert _positive("CYTOPLEX_PROPERTY_SCALE", 1) == 1
+    assert positive("CYTOPLEX_PROPERTY_SCALE", 1) == 1
 
 
 def test_t_test_ranking_without_features_does_not_panic(chain_store: Path) -> None:
