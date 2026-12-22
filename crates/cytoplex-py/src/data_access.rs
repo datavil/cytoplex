@@ -726,12 +726,15 @@ pub fn provenance<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'py, PyAn
     }
     let path = Path::new(source).join("provenance.json");
     let text = py
-        .detach(|| std::fs::read_to_string(&path))
-        .map_err(|error| {
+        .detach(|| {
+            let bytes = cytoplex_store::read_store_file(Path::new(source), "provenance.json")?;
+            String::from_utf8(bytes).map_err(|error| error.to_string())
+        })
+        .map_err(|detail| {
             let error = CytoplexError::StoreIo {
                 operation: "read provenance.json".to_owned(),
                 path: path.display().to_string(),
-                detail: error.to_string(),
+                detail,
             };
             to_py_err(py, &error)
         })?;

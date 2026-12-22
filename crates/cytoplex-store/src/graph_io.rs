@@ -22,6 +22,7 @@ use crate::embedding_io::FloatValues;
 use crate::empty_chunks::{find_lost, mark_all};
 use crate::layer_open::read_all;
 use crate::store_schema::read_atlas_schema;
+use crate::store_storage::StoreStorage;
 use crate::write_options::LayerWriteOptions;
 use crate::zarr_arrays::{
     StoreArray, TILE_OFFSETS_CHUNK, sharding, store_1d, store_group, store_io, store_metadata,
@@ -145,9 +146,7 @@ pub fn read_graph(store: &Path, name: &str) -> Result<Graph, CytoplexError> {
         name: name.to_owned(),
         problem,
     };
-    let storage = Arc::new(
-        FilesystemStore::new(store).map_err(|error| store_io("open store", &store_text, error))?,
-    );
+    let storage = Arc::new(StoreStorage::open(store)?);
     let path = format!("/graphs/{name}");
     let group = Group::open(storage.clone(), &path)
         .map_err(|error| corrupt(format!("cannot open the group: {error}")))?;

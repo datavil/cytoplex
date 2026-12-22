@@ -261,13 +261,13 @@ fn read_plan(store: &str) -> StoredPlan {
         );
     }
     let path = Path::new(store).join("provenance.json");
-    let text = match std::fs::read_to_string(&path) {
+    let text = match cytoplex_store::read_store_file(Path::new(store), "provenance.json") {
         Ok(text) => text,
         Err(error) => {
             return StoredPlan::Missing(format!("{} cannot be read ({error})", path.display()));
         }
     };
-    let provenance: serde_json::Value = match serde_json::from_str(&text) {
+    let provenance: serde_json::Value = match serde_json::from_slice(&text) {
         Ok(provenance) => provenance,
         Err(error) => {
             return StoredPlan::Missing(format!("{} is not JSON ({error})", path.display()));

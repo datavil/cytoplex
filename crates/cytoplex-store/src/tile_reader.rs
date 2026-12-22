@@ -28,7 +28,6 @@ use cytoplex_error::CytoplexError;
 use rayon::prelude::*;
 use zarrs::array::Array;
 use zarrs::array_subset::ArraySubset;
-use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::ReadableStorageTraits;
 
 use crate::aligned_buffer::AlignedBuffer;
@@ -36,6 +35,7 @@ use crate::cell_block::{CellBlock, CellBlockParts, CellData};
 use crate::h5ad_layer::{H5Value, H5adLayer};
 use crate::layer_open::{OpenedLayer, ValueDtype, open_layer};
 use crate::selection::{AxisSelection, BlockPick, block_picks};
+use crate::store_storage::StoreStorage;
 use crate::store_version::check_format_version;
 use crate::table_axis::TableAxis;
 use crate::tile_decode::{check_tile_indptr, check_tile_rows};
@@ -63,7 +63,7 @@ pub struct LayerReader<S: ?Sized> {
 }
 
 /// A [`LayerReader`] of a local store or an `.h5ad` file.
-pub type FilesystemLayerReader = LayerReader<FilesystemStore>;
+pub type FilesystemLayerReader = LayerReader<StoreStorage>;
 
 /// Where a [`LayerReader`]'s rows come from.
 enum Backing<S: ?Sized> {
@@ -577,7 +577,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
     }
 }
 
-impl LayerReader<FilesystemStore> {
+impl LayerReader<StoreStorage> {
     /// Open layer `layer` of the `.h5ad` file at `path`, read with `options` (see
     /// `h5ad_layer`). The storage type is only a placeholder: the file has no storage.
     ///

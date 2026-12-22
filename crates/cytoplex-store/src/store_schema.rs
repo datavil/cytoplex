@@ -13,11 +13,11 @@ use std::path::Path;
 
 use cytoplex_core::{AtlasSchema, ColumnDtype, ColumnSchema, member_name_problem};
 use cytoplex_error::CytoplexError;
-use zarrs::filesystem::FilesystemStore;
 
 use crate::layer_open::ValueDtype;
 use crate::modalities::modality_path;
 use crate::old_names::StoreNames;
+use crate::store_storage::StoreStorage;
 use crate::store_version::check_format_version;
 use crate::table_axis::TableAxis;
 use crate::tiling::TileGrid;
@@ -61,13 +61,11 @@ pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
         store: store_text.clone(),
         problem,
     };
-    let bytes =
-        std::fs::read(store.join("schema.json")).map_err(|error| CytoplexError::StoreIo {
-            operation: "read schema.json of".to_owned(),
-            path: store_text.clone(),
-            detail: error.to_string(),
-        })?;
-    let names = StoreNames::of_store(store);
+    let storage = StoreStorage::open(store)?;
+    let bytes = storage
+        .read("schema.json")
+        .map_err(|error| store_io("read schema.json of", &store_text, error))?;
+    let names = StoreNames::of_storage(&storage);
     let parsed = match names {
         StoreNames::Features => serde_json::from_slice(&bytes),
         StoreNames::Genes => serde_json::from_slice(&bytes)
@@ -141,8 +139,7 @@ fn check_one_modality(store: &Path, schema: &AtlasSchema) -> Result<(), Cytoplex
 /// - As [`read_atlas_schema`] otherwise.
 pub fn open_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
     let store_text = store.display().to_string();
-    let storage =
-        FilesystemStore::new(store).map_err(|error| store_io("open store", &store_text, error))?;
+    let storage = StoreStorage::open(store)?;
     check_format_version(&storage, &store_text)?;
     let schema = read_atlas_schema(store)?;
     check_one_modality(store, &schema)?;

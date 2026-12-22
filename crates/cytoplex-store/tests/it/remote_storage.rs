@@ -3,7 +3,10 @@
 
 #![allow(clippy::unwrap_used)]
 
-use crate::backends::{Backend, backends, storage};
+use std::sync::{Arc, Mutex};
+
+use crate::backends::{Backend, Served, backends, open_http, serve_http, storage};
+use crate::zip_files::{folder_entries, zip};
 use zarrs::storage::byte_range::ByteRange;
 use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
@@ -64,4 +67,24 @@ fn many_ranges_come_back_in_order() {
             assert_eq!(storage.size_key(&key).unwrap(), Some(3000));
         }
     }
+}
+
+/// A one-file store replaced on the server while it is read: an error, never bytes of the new
+/// file at the positions of the old one. A modality in it opens at its own URL.
+#[test]
+fn a_replaced_file_is_an_error_and_a_modality_has_a_url() {
+    let (_parent, folder) = crate::modalities::cite();
+    let bytes = Arc::new(Mutex::new(zip(&folder_entries(&folder), false)));
+    let url = serve_http(Served::Object(bytes.clone()));
+    let key = StoreKey::new("schema.json").unwrap();
+    let (root, rna) = (open_http(&url), open_http(&format!("{url}/modalities/rna")));
+    for (storage, folder) in [
+        (&root, folder.clone()),
+        (&rna, folder.join("modalities/rna")),
+    ] {
+        let expected = std::fs::read(folder.join("schema.json")).unwrap();
+        assert_eq!(storage.get(&key).unwrap().unwrap(), expected);
+    }
+    bytes.lock().unwrap().insert(0, 0);
+    assert!(root.get(&key).is_err());
 }

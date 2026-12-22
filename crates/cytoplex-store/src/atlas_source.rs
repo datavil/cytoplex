@@ -15,7 +15,6 @@ use std::sync::Arc;
 use cytoplex_core::{AtlasSchema, FileStamp, H5adScan, SYMBOL_COLUMN};
 use cytoplex_error::CytoplexError;
 use polars::prelude::{Column, DataFrame, DataType};
-use zarrs::filesystem::FilesystemStore;
 
 use crate::cell_block::CellValues;
 use crate::csr::CsrMatrix;
@@ -24,6 +23,7 @@ use crate::h5ad_source::{h5ad_schema, h5ad_table, is_h5ad};
 use crate::layer_io::read_layer;
 use crate::selection::AxisSelection;
 use crate::store_schema::open_atlas_schema;
+use crate::store_storage::{StorePlace, StoreStorage};
 use crate::table_axis::TableAxis;
 use crate::table_io::{read_ids, read_symbols, read_table, read_table_column, read_table_columns};
 use crate::tile_reader::LayerReader;
@@ -100,13 +100,14 @@ impl AtlasSource {
     }
 
     /// Which version of the atlas is at the path now, read from no data: the stamp of the
-    /// store's `schema.json`, which every write of a store replaces, or of the `.h5ad` file.
+    /// store's `schema.json` or one file, which every write of a store replaces, or of the
+    /// `.h5ad` file.
     ///
     /// # Errors
     /// `CP-E110` if there is none.
     pub fn stamp(&self) -> Result<FileStamp, CytoplexError> {
         match &self.h5ad {
-            None => path_stamp(&self.path.join("schema.json")),
+            None => path_stamp(&StorePlace::of(&self.path).stamped()),
             Some(_) => path_stamp(&self.path),
         }
     }
@@ -227,11 +228,10 @@ impl AtlasSource {
         &self,
         layer: &str,
         grid: TileGrid,
-    ) -> Result<LayerReader<FilesystemStore>, CytoplexError> {
+    ) -> Result<LayerReader<StoreStorage>, CytoplexError> {
         match &self.h5ad {
             None => {
-                let storage = FilesystemStore::new(&self.path)
-                    .map_err(|error| store_io("open store", &self.text(), error))?;
+                let storage = StoreStorage::open(&self.path)?;
                 LayerReader::open(Arc::new(storage), &self.text(), layer, grid)
             }
             Some(options) => self.unchanged(options, || {

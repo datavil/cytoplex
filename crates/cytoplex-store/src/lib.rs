@@ -56,10 +56,12 @@ mod layer_stream;
 mod modalities;
 mod names;
 mod old_names;
+mod positioned;
 mod remote_store;
 mod selection;
 mod store_json;
 mod store_schema;
+mod store_storage;
 mod store_version;
 mod store_writer;
 mod table_axis;
@@ -73,6 +75,7 @@ mod tiling;
 mod value;
 mod write_options;
 mod zarr_arrays;
+mod zip_index;
 
 pub use aligned_buffer::{AlignedBuffer, BUFFER_ALIGNMENT};
 pub use atlas_source::AtlasSource;
@@ -99,6 +102,7 @@ pub use remote_store::RemoteStorage;
 pub use selection::AxisSelection;
 pub use store_json::ImportSource;
 pub use store_schema::{open_atlas_schema, read_atlas_schema};
+pub use store_storage::{StoreStorage, canonical_store_path, read_store_file};
 pub use store_version::{
     FORMAT_VERSION, FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, MAX_U16_FEATURE_BLOCK_SIZE,
     SUPPORTED_FORMAT_VERSIONS, check_format_version,

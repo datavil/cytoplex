@@ -60,7 +60,7 @@ use cytoplex_plan::{Columns, Member, Members, Plan, Sink, Transform, all_members
 use cytoplex_store::{
     CellBlock, CommitCheck, Embedding, Graph, H5adWriter, LayerReader, LayerSpec,
     LayerWriteOptions, SinkH5adOptions, StoreWriter, TableAxis, Tiling, ValueDtype,
-    sink_h5ad_checked,
+    canonical_store_path, sink_h5ad_checked,
 };
 use polars::prelude::{Column, DataFrame, DataType, IdxCa, IdxSize, NamedFrom, Series};
 use zarrs::storage::ReadableStorageTraits;
@@ -936,9 +936,7 @@ fn check_target<'a>(
         }
     };
     let holds = |resolved: &Path, input: &str| {
-        Path::new(input)
-            .canonicalize()
-            .is_ok_and(|input| resolved.starts_with(input))
+        canonical_store_path(Path::new(input)).is_ok_and(|input| resolved.starts_with(input))
     };
     if resolved.is_some_and(|resolved| inputs.iter().any(|input| holds(&resolved, input))) {
         return Err(exists(
@@ -952,9 +950,7 @@ fn check_target<'a>(
         // Replacing a store deletes what it holds, a modality the plan reads included.
         let held = target.canonicalize().is_ok_and(|target| {
             inputs.iter().any(|input| {
-                Path::new(input)
-                    .canonicalize()
-                    .is_ok_and(|input| input.starts_with(&target))
+                canonical_store_path(Path::new(input)).is_ok_and(|input| input.starts_with(&target))
             })
         });
         if held {

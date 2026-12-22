@@ -25,17 +25,19 @@ use crate::import_ids::suffix_ids;
 use crate::import_symbols::add_symbols;
 use crate::names::validate_member_name;
 use crate::store_json::{StoreMembers, atlas_schema};
+use crate::store_storage::starts_as_zip;
 use crate::table_axis::TableAxis;
 use crate::table_check::{PlainStrings, check_table};
 use crate::table_columns::table_columns;
 use crate::table_io::encode_strings;
 use crate::tiling::{TileGrid, Tiling};
 
-/// Whether `path` names an `.h5ad` file rather than a store (which is a directory).
+/// Whether `path` names an `.h5ad` file rather than a store (a folder, or a file that is a zip).
 pub fn is_h5ad(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("h5ad"))
         && !path.is_dir()
+        && !starts_as_zip(path)
 }
 
 /// The schema of the store `convert` would write for the file at `path` with the same

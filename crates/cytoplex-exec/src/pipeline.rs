@@ -53,9 +53,8 @@ use cytoplex_plan::{
     Metric, NeighborSearch, Neighbors, Operation, PhysicalPlan, Plan, Predicate, Scan, Umap,
     WithEmbedding, centroids_name, loadings_name,
 };
-use cytoplex_store::{AtlasSource, FloatValues, LayerReader, TableAxis, TileGrid};
+use cytoplex_store::{AtlasSource, FloatValues, LayerReader, StoreStorage, TableAxis, TileGrid};
 use polars::prelude::DataFrame;
-use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::ReadableStorageTraits;
 
 use crate::block_stream::{BlockStream, StreamSource};
@@ -491,7 +490,7 @@ impl Pipeline {
 
     /// A reader per scanned layer of the local store, or `.h5ad` file, at the scan's
     /// source.
-    pub(crate) fn local_readers(&self) -> Result<Vec<LayerReader<FilesystemStore>>, CytoplexError> {
+    pub(crate) fn local_readers(&self) -> Result<Vec<LayerReader<StoreStorage>>, CytoplexError> {
         self.layers
             .iter()
             .map(|layer| self.source.layer_reader(layer, self.grid))

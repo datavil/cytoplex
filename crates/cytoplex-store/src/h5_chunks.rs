@@ -27,6 +27,7 @@ use hdf5_metno::types::{FloatSize, IntSize, TypeDescriptor};
 use rayon::prelude::*;
 
 use crate::h5_filters::{ChunkFilter, decode};
+use crate::positioned::read_exact_at;
 
 /// Bytes per read of values stored as they are: adjacent pieces are joined up to this.
 const READ_BYTES: usize = 1 << 22;
@@ -73,23 +74,8 @@ impl RawFile {
         same_stamp(&self.path, self.stamp, stamp(&metadata))
     }
 
-    #[cfg(unix)]
     fn read_at(&self, buffer: &mut [u8], offset: u64) -> std::io::Result<()> {
-        std::os::unix::fs::FileExt::read_exact_at(&self.file, buffer, offset)
-    }
-
-    #[cfg(windows)]
-    fn read_at(&self, mut buffer: &mut [u8], mut offset: u64) -> std::io::Result<()> {
-        while !buffer.is_empty() {
-            match std::os::windows::fs::FileExt::seek_read(&self.file, buffer, offset)? {
-                0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
-                read => {
-                    buffer = &mut buffer[read..];
-                    offset += read as u64;
-                }
-            }
-        }
-        Ok(())
+        read_exact_at(&self.file, buffer, offset)
     }
 }
 

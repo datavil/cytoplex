@@ -37,11 +37,10 @@ use cytoplex_plan::{
 };
 use cytoplex_store::{
     AtlasSource, AxisSelection, CellBlock, CellValues, Embedding, FloatValues, LayerReader,
-    LayerSpec, LayerWriteOptions, StoreWriter, TableAxis, TileGrid, ValueDtype, read_embedding,
-    read_table,
+    LayerSpec, LayerWriteOptions, StoreStorage, StoreWriter, TableAxis, TileGrid, ValueDtype,
+    read_embedding, read_table,
 };
 use polars::prelude::{Column, DataFrame, DataType, IdxCa, IdxSize, IntoColumn, NamedFrom, Series};
-use zarrs::filesystem::FilesystemStore;
 
 use crate::pipeline::ExecuteOptions;
 
@@ -257,13 +256,7 @@ pub fn aggregate_store(
             threads: options.threads.get() as u64,
             problem: error.to_string(),
         })?;
-    let storage = FilesystemStore::new(source)
-        .map(Arc::new)
-        .map_err(|error| CytoplexError::StoreIo {
-            operation: "open store".to_owned(),
-            path: store.clone(),
-            detail: error.to_string(),
-        })?;
+    let storage = Arc::new(StoreStorage::open(source)?);
     let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
     let reader = LayerReader::open(storage, &store, aggregate.layer(), grid)?;
     let in_flight = match limit {

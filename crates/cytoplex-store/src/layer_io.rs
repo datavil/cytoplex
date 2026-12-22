@@ -15,11 +15,13 @@ use cytoplex_error::CytoplexError;
 use zarrs::array::DataType;
 use zarrs::array_subset::ArraySubset;
 use zarrs::filesystem::FilesystemStore;
+use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
 use crate::csr::CsrMatrix;
 use crate::empty_chunks::mark_all;
 use crate::layer_open::{LAYER_KIND, open_layer, read_all, read_all_indices};
 use crate::names::{find_case_insensitive, validate_member_name};
+use crate::store_storage::StoreStorage;
 use crate::store_version::check_format_version;
 use crate::tile_decode::decode_cell_block;
 use crate::tile_encode::{RowSlice, TiledEntries, encode_cell_block};
@@ -149,11 +151,16 @@ pub fn read_layer<T: LayerValue>(
 ) -> Result<CsrMatrix<T>, CytoplexError> {
     validate_member_name("layer", name)?;
     let grid = TileGrid::new(n_cells, n_features, tiling)?;
-    let storage = open_storage(store)?;
+    let storage = Arc::new(StoreStorage::open(store)?);
     let store_text = store.display().to_string();
     // A store with a root group has a version, which fixes the indices dtype; a layer
     // written alone (`write_layer`) has none, and any dtype valid for its grid reads.
-    let version = if store.join("zarr.json").is_file() {
+    let root = StoreKey::new("zarr.json").map_err(|error| store_io("read", "zarr.json", error))?;
+    let has_root = storage
+        .size_key(&root)
+        .map_err(|error| store_io("read", "zarr.json", error))?
+        .is_some();
+    let version = if has_root {
         Some(check_format_version(&*storage, &store_text)?)
     } else {
         None

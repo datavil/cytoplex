@@ -6,12 +6,15 @@
 //! every other generic reader read a remote store exactly like a local one. Every read
 //! is a ranged GET (a suffix range for a shard index), and the ranges of one call run
 //! concurrently on a tokio runtime the storage owns (no global state, R7).
-//! Does not: write, list or cache; open local paths (use `FilesystemStore`); or support
+//! A one-file store (format.md §14) is read in place too: the first read looks for the
+//! folder's root `zarr.json`, and without one reads the list of contents of the object at the
+//! URL itself. Every later read asks for that version of the object only.
+//! Does not: write, list or cache; open local paths (use `StoreStorage`); or support
 //! Azure and other backends.
 //!
 //! [`LayerReader`]: crate::LayerReader
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use cytoplex_error::CytoplexError;
 use futures::{StreamExt, TryStreamExt, stream};
@@ -19,14 +22,19 @@ use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey};
 use object_store::gcp::{GoogleCloudStorageBuilder, GoogleConfigKey};
 use object_store::http::HttpBuilder;
 use object_store::path::Path;
-use object_store::prefix::PrefixStore;
 use object_store::{
     ClientConfigKey, GetOptions, GetRange, ObjectStore, ObjectStoreExt, ObjectStoreScheme,
 };
 use tokio::runtime::Runtime;
 use url::Url;
 use zarrs::storage::byte_range::{ByteRange, ByteRangeIterator};
-use zarrs::storage::{Bytes, MaybeBytesIterator, ReadableStorageTraits, StorageError, StoreKey};
+use zarrs::storage::{
+    Bytes, MaybeBytes, MaybeBytesIterator, ReadableStorageTraits, StorageError, StoreKey,
+};
+
+use crate::modalities::MODALITIES;
+use crate::store_storage::{check_crc, place_range};
+use crate::zip_index::{ReadAt, ZipIndex, ZipProblem};
 
 /// Worker threads of the runtime that drives a remote store's requests. They only poll
 /// sockets; the calling (rayon) threads wait on their own reads, so reads of different
@@ -45,9 +53,50 @@ const REQUESTS_IN_FLIGHT: usize = 32;
 ///
 /// [`LayerReader::open`]: crate::LayerReader::open
 pub struct RemoteStorage {
+    /// The bucket or host.
     store: Arc<dyn ObjectStore>,
+    /// The path of the URL in it.
+    prefix: Path,
     /// Always `Some` until dropped; `Drop` takes it to shut it down without blocking.
     runtime: Option<Runtime>,
+    /// The one-file store at the URL, or `None` for a folder, once a read found out.
+    file: OnceLock<Option<RemoteFile>>,
+    /// Held while a read finds out, so the others wait for it.
+    finding: Mutex<()>,
+}
+
+/// A one-file store at a URL, or one that holds the modality at the URL.
+struct RemoteFile {
+    /// The path of the object.
+    path: Path,
+    /// Before every key: empty, or `modalities/<name>/`.
+    inside: String,
+    index: ZipIndex,
+    /// The version of the object the index is of, if the server names it.
+    version: Option<String>,
+}
+
+/// One version of the object at `path`.
+struct RemoteObject<'a> {
+    storage: &'a RemoteStorage,
+    path: &'a Path,
+    version: Option<&'a str>,
+}
+
+impl ReadAt for RemoteObject<'_> {
+    fn read_at(&self, offset: u64, len: u64) -> Result<Bytes, String> {
+        let range = ByteRange::FromStart(offset, Some(len));
+        let read = RemoteStorage::read_range(&*self.storage.store, self.path, range, self.version);
+        match self
+            .storage
+            .block_on(read)
+            .map_err(|error| error.to_string())?
+        {
+            Ok(Some(bytes)) => Ok(bytes),
+            Ok(None) => Err("the file is gone".to_owned()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
 }
 
 impl Drop for RemoteStorage {
@@ -70,7 +119,7 @@ impl RemoteStorage {
     /// Open the store at `url` for reading.
     ///
     /// `url` is `s3://bucket/path/to/store.cpx`, `gs://bucket/path/to/store.cpx`, or an
-    /// `http://` or `https://` URL of the store's root directory (an `https://` URL of
+    /// `http://` or `https://` URL of the store's root directory or its one file (an `https://` URL of
     /// an S3 or GCS host opens that backend). `options` are `object_store` config keys
     /// and values for that backend (for S3 `aws_access_key_id`, `aws_secret_access_key`,
     /// `aws_region`, `aws_endpoint`; for GCS `google_service_account`; for all of them
@@ -158,11 +207,6 @@ impl RemoteStorage {
             }
             _ => return Err(unsupported()),
         };
-        let store: Arc<dyn ObjectStore> = if prefix.as_ref().is_empty() {
-            store
-        } else {
-            Arc::new(PrefixStore::new(store, prefix))
-        };
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(RUNTIME_WORKERS)
             .thread_name("cytoplex-remote")
@@ -177,15 +221,107 @@ impl RemoteStorage {
             })?;
         Ok(Self {
             store,
+            prefix,
             runtime: Some(runtime),
+            file: OnceLock::new(),
+            finding: Mutex::new(()),
         })
     }
 
-    /// Read one range of the object at `path`; `Ok(None)` if there is no such object.
+    /// The one-file store at the URL, or `None` for a folder. The first call asks for the
+    /// folder's root `zarr.json`, and then for the object at the URL itself.
+    fn file(&self) -> Result<Option<&RemoteFile>, StorageError> {
+        if let Some(file) = self.file.get() {
+            return Ok(file.as_ref());
+        }
+        let _finding = self.finding.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(file) = self.file.get() {
+            return Ok(file.as_ref());
+        }
+        let found = self.find_file()?;
+        Ok(self.file.get_or_init(|| found).as_ref())
+    }
+
+    /// What [`RemoteStorage::file`] keeps.
+    fn find_file(&self) -> Result<Option<RemoteFile>, StorageError> {
+        let failed = |error: object_store::Error| StorageError::Other(error.to_string());
+        let first = ByteRange::FromStart(0, Some(1));
+        let root = self.prefix.clone().join("zarr.json");
+        match self.block_on(Self::read_range(&*self.store, &root, first, None))? {
+            Ok(Some(_)) => return Ok(None),
+            Ok(None) => {}
+            Err(error) if is_absent(&error) => {}
+            Err(error) => return Err(failed(error)),
+        }
+        let mut object = None;
+        for (path, inside) in self.file_places() {
+            match self.block_on(self.store.head(&path))? {
+                Ok(meta) => {
+                    object = Some((path, inside, meta));
+                    break;
+                }
+                Err(error) if is_absent(&error) => {}
+                Err(error) => return Err(failed(error)),
+            }
+        }
+        // Neither form is there: read as a folder, the reader says what it misses.
+        let Some((path, inside, meta)) = object else {
+            return Ok(None);
+        };
+        // A weak tag names no exact bytes, and `If-Match` never matches one.
+        let version = meta.e_tag.filter(|tag| !tag.starts_with("W/"));
+        let object = RemoteObject {
+            storage: self,
+            path: &path,
+            version: version.as_deref(),
+        };
+        let index = ZipIndex::read(&object, meta.size).map_err(|problem| {
+            StorageError::Other(match problem {
+                ZipProblem::Io(error) => error,
+                ZipProblem::NotAStore(problem) => problem,
+            })
+        })?;
+        Ok(Some(RemoteFile {
+            path,
+            inside,
+            index,
+            version,
+        }))
+    }
+
+    /// The objects that may be the one-file store, each with the path of the store inside
+    /// it: the one at the URL, and for `<file>/modalities/<name>` the file.
+    fn file_places(&self) -> Vec<(Path, String)> {
+        let parts: Vec<_> = self.prefix.parts().collect();
+        let mut places = Vec::new();
+        if !parts.is_empty() {
+            places.push((self.prefix.clone(), String::new()));
+        }
+        if let [file @ .., group, name] = parts.as_slice()
+            && !file.is_empty()
+            && group.as_ref() == MODALITIES
+        {
+            let inside = format!("{MODALITIES}/{}/", name.as_ref());
+            places.push((file.iter().cloned().collect(), inside));
+        }
+        places
+    }
+
+    /// The object path of a store key in a folder. Zarr keys are already path text: parse,
+    /// do not encode, or a `%` in a key would be encoded twice.
+    fn object_path(&self, key: &StoreKey) -> Result<Path, StorageError> {
+        Path::parse(format!("{}/{key}", self.prefix)).map_err(|error| {
+            StorageError::Other(format!("key {key} is not an object path: {error}"))
+        })
+    }
+
+    /// Read one range of the object at `path`, only of its `version` if one is given;
+    /// `Ok(None)` if there is no such object.
     async fn read_range(
         store: &dyn ObjectStore,
         path: &Path,
         range: ByteRange,
+        version: Option<&str>,
     ) -> Result<Option<Bytes>, object_store::Error> {
         let (range, expected) = match range {
             // object_store rejects an empty range; it reads nothing anyway.
@@ -208,6 +344,7 @@ impl RemoteStorage {
         };
         let options = GetOptions {
             range: Some(range),
+            if_match: version.map(str::to_owned),
             ..GetOptions::default()
         };
         let bytes = match store.get_opts(path, options).await {
@@ -244,21 +381,58 @@ impl RemoteStorage {
     }
 }
 
-/// The object path of a store key. Zarr keys are already path text: parse, do not
-/// encode, or a `%` in a key would be encoded twice.
-fn object_path(key: &StoreKey) -> Result<Path, StorageError> {
-    Path::parse(key.as_str())
-        .map_err(|error| StorageError::Other(format!("key {key} is not an object path: {error}")))
+/// Whether `error` says that nothing (one may read) is there. S3 answers a missing key with
+/// "access denied" to those who may not list the bucket.
+fn is_absent(error: &object_store::Error) -> bool {
+    use object_store::Error::{NotFound, PermissionDenied, Unauthenticated};
+    matches!(
+        error,
+        NotFound { .. } | PermissionDenied { .. } | Unauthenticated { .. }
+    )
 }
 
 impl ReadableStorageTraits for RemoteStorage {
+    fn get(&self, key: &StoreKey) -> Result<MaybeBytes, StorageError> {
+        let bytes = self.get_partial(key, ByteRange::FromStart(0, None))?;
+        if let (Some(bytes), Some(file)) = (&bytes, self.file()?)
+            && let name = format!("{}{key}", file.inside)
+            && let Some(entry) = file.index.entry(&name)
+        {
+            check_crc(&name, entry, bytes)?;
+        }
+        Ok(bytes)
+    }
+
     fn get_partial_many<'a>(
         &'a self,
         key: &StoreKey,
         byte_ranges: ByteRangeIterator<'a>,
     ) -> Result<MaybeBytesIterator<'a>, StorageError> {
-        let path = object_path(key)?;
-        let ranges: Vec<ByteRange> = byte_ranges.collect();
+        let mut path = self.object_path(key)?;
+        let mut ranges: Vec<ByteRange> = byte_ranges.collect();
+        let mut version = None;
+        let file = self.file()?;
+        if let Some(file) = file {
+            let name = format!("{}{key}", file.inside);
+            let Some(entry) = file.index.entry(&name) else {
+                return Ok(None);
+            };
+            path = file.path.clone();
+            version = file.version.as_deref();
+            let object = RemoteObject {
+                storage: self,
+                path: &file.path,
+                version,
+            };
+            let start = file
+                .index
+                .data_start(&object, &name, entry)
+                .map_err(StorageError::Other)?;
+            for range in &mut ranges {
+                let (at, len) = place_range(&name, start, entry.size, *range)?;
+                *range = ByteRange::FromStart(at, Some(len));
+            }
+        }
         // Empty ranges send no request, so they cannot tell a missing key: ask first.
         let all_empty = ranges.iter().all(|range| {
             matches!(
@@ -266,13 +440,13 @@ impl ReadableStorageTraits for RemoteStorage {
                 ByteRange::FromStart(_, Some(0)) | ByteRange::Suffix(0)
             )
         });
-        if all_empty && self.size_key(key)?.is_none() {
+        if all_empty && file.is_none() && self.size_key(key)?.is_none() {
             return Ok(None);
         }
         let store = &*self.store;
         // `buffered` keeps the ranges' order and caps the requests in flight.
         let reads = stream::iter(ranges)
-            .map(|range| Self::read_range(store, &path, range))
+            .map(|range| Self::read_range(store, &path, range, version))
             .buffered(REQUESTS_IN_FLIGHT)
             .try_collect::<Vec<_>>();
         let results = self
@@ -289,7 +463,13 @@ impl ReadableStorageTraits for RemoteStorage {
     }
 
     fn size_key(&self, key: &StoreKey) -> Result<Option<u64>, StorageError> {
-        let path = object_path(key)?;
+        if let Some(file) = self.file()? {
+            return Ok(file
+                .index
+                .entry(&format!("{}{key}", file.inside))
+                .map(|entry| entry.size));
+        }
+        let path = self.object_path(key)?;
         match self.block_on(self.store.head(&path))? {
             Ok(meta) => Ok(Some(meta.size)),
             Err(object_store::Error::NotFound { .. }) => Ok(None),

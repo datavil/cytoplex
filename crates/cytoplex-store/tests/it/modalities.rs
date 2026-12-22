@@ -145,7 +145,7 @@ fn write_cite(target: &Path) {
     root.finish(&table("cell_id", &ROOT), None).unwrap();
 }
 
-fn cite() -> (tempfile::TempDir, PathBuf) {
+pub fn cite() -> (tempfile::TempDir, PathBuf) {
     let parent = tempfile::tempdir().unwrap();
     let target = parent.path().join("cite.cpx");
     write_cite(&target);

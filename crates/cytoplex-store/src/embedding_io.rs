@@ -22,6 +22,7 @@ use crate::empty_chunks::{find_lost, mark_all};
 use crate::layer_open::read_all;
 use crate::old_names::StoreNames;
 use crate::store_schema::read_atlas_schema;
+use crate::store_storage::StoreStorage;
 use crate::zarr_arrays::{StoreArray, store_chunk, store_io, store_metadata};
 
 /// Values of an embedding or of a graph's edges, in their stored dtype.
@@ -182,9 +183,7 @@ pub fn read_embedding(store: &Path, name: &str) -> Result<Embedding, CytoplexErr
         name: name.to_owned(),
         problem,
     };
-    let storage = Arc::new(
-        FilesystemStore::new(store).map_err(|error| store_io("open store", &store_text, error))?,
-    );
+    let storage = Arc::new(StoreStorage::open(store)?);
     let path = format!("/embeddings/{name}");
     let array = Array::open(storage, &path)
         .map_err(|error| corrupt(format!("cannot open the array: {error}")))?;
@@ -192,7 +191,7 @@ pub fn read_embedding(store: &Path, name: &str) -> Result<Embedding, CytoplexErr
     let axis = attributes
         .and_then(|cytoplex| cytoplex.get("axis"))
         .and_then(|axis| axis.as_str());
-    let expected = StoreNames::of_store(store).axis_attribute(entry.axis);
+    let expected = StoreNames::of_storage(&*array.storage()).axis_attribute(entry.axis);
     if axis != Some(expected) {
         return Err(corrupt(format!(
             "attributes.cytoplex.axis is {axis:?}, but schema.json gives \"{expected}\""

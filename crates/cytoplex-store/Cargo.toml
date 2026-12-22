@@ -29,6 +29,11 @@ object_store = { version = "0.13.2", default-features = false, features = ["aws"
 tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "net", "time"] }
 futures = "0.3.34"
 url = "2.5.8"
+# One-file stores (issue 75): the checksum of a zip entry, and mapping a table inside the zip
+# as Polars maps a file. The versions polars already uses, so one copy.
+crc32fast = "1.5.4"
+memmap2 = "0.9.12"
+polars-utils = { version = "0.55.2", default-features = false, features = ["mmap"] }
 
 [dev-dependencies]
 # Peak heap of a concat, in its own test binary (tests/concat_memory.rs, task 2.9).

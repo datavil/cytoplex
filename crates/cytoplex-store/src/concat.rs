@@ -20,7 +20,6 @@ use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 use polars::prelude::DataFrame;
-use zarrs::filesystem::FilesystemStore;
 
 use crate::aligned_buffer::AlignedBuffer;
 use crate::cell_block::{CellBlock, CellBlockParts, CellData, CellValues};
@@ -38,12 +37,12 @@ use crate::import_symbols::add_symbols;
 use crate::layer_open::ValueDtype;
 use crate::selection::AxisSelection;
 use crate::store_schema::read_schema;
+use crate::store_storage::{StorePlace, StoreStorage, canonical_store_path, is_store_file};
 use crate::store_writer::{LayerSpec, StoreWriter};
 use crate::table_axis::TableAxis;
 use crate::table_check::{PlainStrings, check_table};
 use crate::table_io::read_table;
 use crate::tile_reader::LayerReader;
-use crate::zarr_arrays::store_io;
 
 /// Options of [`concat`]; the importer settings (layer name of an input's main matrix,
 /// tiling, chunking, memory budget) are those of [`ConvertOptions`].
@@ -101,7 +100,7 @@ struct Source<'a> {
 /// `target` unless the whole write succeeds), as
 /// `anndata.concat(sources, label=label, keys=keys, join=join)`.
 ///
-/// Each source is a cytoplex store (a directory with a root `zarr.json`) or an input
+/// Each source is a cytoplex store (a folder with a root `zarr.json`, or one file) or an input
 /// [`crate::convert`] reads. Cells come in source order; the cell table holds the
 /// sources' columns (see `concat_tables`) and `label`, an `Enum` of `keys`. Features are
 /// matched by `feature_id`.
@@ -273,7 +272,7 @@ fn check_target(sources: &[PathBuf], target: &Path) -> Result<(), CytoplexError>
     // The target itself, if it exists (a symlink resolves to what it replaces).
     let target = target.canonicalize().unwrap_or(target);
     for source in sources {
-        if let Ok(source) = source.canonicalize()
+        if let Ok(source) = canonical_store_path(source)
             && (target.starts_with(&source) || source.starts_with(&target))
         {
             return Err(CytoplexError::StoreExists {
@@ -290,7 +289,11 @@ fn check_target(sources: &[PathBuf], target: &Path) -> Result<(), CytoplexError>
 
 /// Open a source: a cytoplex store or an importer input.
 fn open(source: &Path) -> Result<Opened, CytoplexError> {
-    if source.is_dir() && source.join("zarr.json").is_file() {
+    let is_store = match StorePlace::of(source) {
+        StorePlace::Folder(folder) => folder.join("zarr.json").is_file(),
+        StorePlace::File(file, _) => is_store_file(&file),
+    };
+    if is_store {
         return Ok(Opened::Store(source.to_path_buf()));
     }
     Ok(match input_kind(source)? {
@@ -344,9 +347,7 @@ fn read_source<'a>(
 /// A cytoplex store as a source: its tables and a tile reader per layer.
 fn read_store<'a>(store: &Path) -> Result<Source<'a>, CytoplexError> {
     let store_text = store.display().to_string();
-    let storage = Arc::new(
-        FilesystemStore::new(store).map_err(|error| store_io("open store", &store_text, error))?,
-    );
+    let storage = Arc::new(StoreStorage::open(store)?);
     let schema = read_schema(store)?;
     let cells = read_table(store, TableAxis::Cells)?;
     let features = read_table(store, TableAxis::Features)?;
@@ -601,7 +602,7 @@ fn empty_block(n_rows: u64, n_features: u64, dtype: ValueDtype) -> CellBlock {
 
 /// One layer of a cytoplex store, read by rows.
 struct StoreRows {
-    reader: LayerReader<FilesystemStore>,
+    reader: LayerReader<StoreStorage>,
     dtype: ValueDtype,
 }
 

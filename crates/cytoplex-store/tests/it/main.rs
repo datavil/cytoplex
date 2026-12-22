@@ -7,6 +7,7 @@
 mod property_cases;
 
 mod backends;
+mod zip_files;
 
 mod atlas_schema;
 mod concat;
@@ -20,6 +21,7 @@ mod members;
 mod missing_values;
 mod modalities;
 mod older_formats;
+mod one_file_read;
 mod remote_storage;
 mod round_trip;
 mod store_writer;

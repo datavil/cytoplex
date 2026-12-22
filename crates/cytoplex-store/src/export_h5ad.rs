@@ -21,7 +21,6 @@ use std::sync::Arc;
 use cytoplex_core::Axis;
 use cytoplex_error::CytoplexError;
 use hdf5_metno::{Dataset, H5Type};
-use zarrs::filesystem::FilesystemStore;
 
 use crate::atomic_file::AtomicFile;
 use crate::cell_block::CellValues;
@@ -33,11 +32,11 @@ use crate::graph_io::{Graph, read_graph};
 use crate::layer_open::ValueDtype;
 use crate::selection::AxisSelection;
 use crate::store_schema::{SchemaLayer, StoreSchema, read_atlas_schema, read_schema};
+use crate::store_storage::StoreStorage;
 use crate::store_version::check_format_version;
 use crate::table_axis::TableAxis;
 use crate::table_io::read_table;
 use crate::tile_reader::LayerReader;
-use crate::zarr_arrays::store_io;
 
 /// Default of [`SinkH5adOptions::blocks_in_flight`].
 pub const DEFAULT_EXPORT_BLOCKS_IN_FLIGHT: usize = 2;
@@ -103,9 +102,7 @@ pub fn sink_h5ad_checked(
     before_commit: CommitCheck<'_>,
 ) -> Result<(), CytoplexError> {
     let store_text = store.display().to_string();
-    let storage = Arc::new(
-        FilesystemStore::new(store).map_err(|error| store_io("open store", &store_text, error))?,
-    );
+    let storage = Arc::new(StoreStorage::open(store)?);
     check_format_version(&*storage, &store_text)?;
     let schema = read_schema(store)?;
     if let Some(name) = &options.x_layer
@@ -167,7 +164,7 @@ fn check_outside_store(store: &Path, target: &Path) -> Result<(), CytoplexError>
 /// Write every member of the file.
 fn write_file(
     out: &H5Out,
-    storage: &Arc<FilesystemStore>,
+    storage: &Arc<StoreStorage>,
     store: &str,
     schema: &StoreSchema,
     cells: &polars::prelude::DataFrame,
@@ -338,7 +335,7 @@ impl CsrOut<'_> {
 fn write_layer(
     out: &H5Out,
     member: &str,
-    storage: &Arc<FilesystemStore>,
+    storage: &Arc<StoreStorage>,
     store: &str,
     schema: &StoreSchema,
     layer: &SchemaLayer,

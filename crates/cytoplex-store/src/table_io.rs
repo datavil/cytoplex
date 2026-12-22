@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::fs::File;
+use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -22,6 +23,7 @@ use polars::prelude::{
 };
 
 use crate::old_names::StoreNames;
+use crate::store_storage::{MappedFile, StoreStorage};
 use crate::table_axis::TableAxis;
 use crate::table_check::{PlainStrings, check_column, check_id_column, check_table};
 use crate::table_columns::{ColumnSchema, table_columns};
@@ -145,8 +147,8 @@ fn own_categories(mut block: DataFrame) -> PolarsResult<DataFrame> {
 /// of all its categories: pbmc3k's `symbol` (32 738 categories, 32 row groups) peaked
 /// at about 50 MB to hold 5 MB. By columns it peaks at about 1.5 times what it holds
 /// (task 5.10).
-fn table_reader(file: File) -> ParquetReader<File> {
-    ParquetReader::new(file).read_parallel(ParallelStrategy::Columns)
+fn table_reader(file: &MappedFile) -> ParquetReader<Cursor<MappedFile>> {
+    ParquetReader::new(file.reader()).read_parallel(ParallelStrategy::Columns)
 }
 
 /// The columns `names` (all for `None`) of the table `file`, in table order, as stored.
@@ -154,10 +156,10 @@ fn table_reader(file: File) -> ParquetReader<File> {
 /// For an `Enum`, Polars builds a lookup of all categories for every row group, which a
 /// text column with a value per row makes quadratic (issue 33). An `Enum` of more
 /// categories than a row group has rows is therefore read as text, and cast once.
-fn read_frame(file: &File, names: Option<Vec<String>>) -> PolarsResult<DataFrame> {
-    let mut reader = table_reader(file.try_clone()?).with_columns(names.clone());
+fn read_frame(file: &MappedFile, names: Option<Vec<String>>) -> PolarsResult<DataFrame> {
+    let mut reader = table_reader(file).with_columns(names.clone());
     let metadata = reader.get_metadata()?.clone();
-    let layout = table_reader(file.try_clone()?)
+    let layout = table_reader(file)
         .with_columns(names)
         .with_slice(Some((0, 0)))
         .finish()?;
@@ -181,7 +183,7 @@ fn read_frame(file: &File, names: Option<Vec<String>>) -> PolarsResult<DataFrame
     // Without the Arrow schema in the footer, a dictionary of text is a text column.
     let mut plain = metadata.as_ref().clone();
     plain.key_value_metadata = None;
-    let mut text = table_reader(file.try_clone()?).with_columns(Some(names_of(&wide)));
+    let mut text = table_reader(file).with_columns(Some(names_of(&wide)));
     text.set_metadata(Arc::new(plain));
     let text = text.finish()?;
     let stored = match narrow.is_empty() {
@@ -235,12 +237,15 @@ fn read_checked(
     axis: TableAxis,
     slice: Option<(usize, usize)>,
 ) -> Result<DataFrame, CytoplexError> {
-    let names = StoreNames::of_store(store);
+    let storage = StoreStorage::open(store)?;
+    let names = StoreNames::of_storage(&storage);
     let path = store.join(names.table_file(axis));
     let path_text = path.display().to_string();
-    let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
+    let file = storage
+        .map(names.table_file(axis))
+        .map_err(|error| store_io("open table", &path_text, error))?;
     let frame = match slice {
-        Some(_) => table_reader(file).with_slice(slice).finish(),
+        Some(_) => table_reader(&file).with_slice(slice).finish(),
         None => read_frame(&file, None),
     }
     .and_then(|frame| current_columns(frame, names, axis))
@@ -265,15 +270,18 @@ fn read_checked(
 /// - `CP-E113` if the ID column is not `String`, holds a null or a duplicate, or does
 ///   not have `n_rows` rows (format.md §5.1, §5.2).
 pub fn read_ids(store: &Path, axis: TableAxis, n_rows: u64) -> Result<Vec<String>, CytoplexError> {
-    let names = StoreNames::of_store(store);
+    let storage = StoreStorage::open(store)?;
+    let names = StoreNames::of_storage(&storage);
     let path = store.join(names.table_file(axis));
     let path_text = path.display().to_string();
     let corrupt = |problem: String| CytoplexError::CorruptTable {
         path: path_text.clone(),
         problem,
     };
-    let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
-    let frame = table_reader(file)
+    let file = storage
+        .map(names.table_file(axis))
+        .map_err(|error| store_io("open table", &path_text, error))?;
+    let frame = table_reader(&file)
         .with_columns(Some(vec![
             names.swap_column(axis, axis.id_column()).to_owned(),
         ]))
@@ -330,14 +338,17 @@ pub fn read_table_column(
     name: &str,
     n_rows: u64,
 ) -> Result<Column, CytoplexError> {
-    let names = StoreNames::of_store(store);
+    let storage = StoreStorage::open(store)?;
+    let names = StoreNames::of_storage(&storage);
     let path = store.join(names.table_file(axis));
     let path_text = path.display().to_string();
     let corrupt = |problem: String| CytoplexError::CorruptTable {
         path: path_text.clone(),
         problem,
     };
-    let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
+    let file = storage
+        .map(names.table_file(axis))
+        .map_err(|error| store_io("open table", &path_text, error))?;
     let stored = names.swap_column(axis, name).to_owned();
     let mut frame = read_frame(&file, Some(vec![stored]))
         .and_then(|frame| current_columns(frame, names, axis))
@@ -385,7 +396,8 @@ pub fn read_table_columns(
     names: &[&str],
     n_rows: u64,
 ) -> Result<DataFrame, CytoplexError> {
-    let store_names = StoreNames::of_store(store);
+    let storage = StoreStorage::open(store)?;
+    let store_names = StoreNames::of_storage(&storage);
     let path = store.join(store_names.table_file(axis));
     let path_text = path.display().to_string();
     let corrupt = |problem: String| CytoplexError::CorruptTable {
@@ -393,8 +405,10 @@ pub fn read_table_columns(
         problem,
     };
     let read_error = |error: PolarsError| store_io("read table", &path_text, error);
-    let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
-    let mut reader = table_reader(file.try_clone().map_err(|error| read_error(error.into()))?);
+    let file = storage
+        .map(store_names.table_file(axis))
+        .map_err(|error| store_io("open table", &path_text, error))?;
+    let mut reader = table_reader(&file);
     let stored_rows = reader.num_rows().map_err(read_error)?;
     if u64::try_from(stored_rows).ok() != Some(n_rows) {
         return Err(corrupt(format!(
@@ -460,13 +474,17 @@ fn problem_text(error: &CytoplexError) -> String {
 /// - `CP-E113` if the column is not `Enum` or does not have `n_rows` rows.
 pub fn read_symbols(store: &Path, n_rows: u64) -> Result<Vec<Option<String>>, CytoplexError> {
     const SYMBOL: &str = "symbol";
-    let path = store.join(StoreNames::of_store(store).table_file(TableAxis::Features));
+    let storage = StoreStorage::open(store)?;
+    let names = StoreNames::of_storage(&storage);
+    let path = store.join(names.table_file(TableAxis::Features));
     let path_text = path.display().to_string();
     let corrupt = |problem: String| CytoplexError::CorruptTable {
         path: path_text.clone(),
         problem,
     };
-    let file = File::open(&path).map_err(|error| store_io("open table", &path_text, error))?;
+    let file = storage
+        .map(names.table_file(TableAxis::Features))
+        .map_err(|error| store_io("open table", &path_text, error))?;
     let frame = read_frame(&file, Some(vec![SYMBOL.to_owned()]))
         .map_err(|error| store_io("read table", &path_text, error))?;
     let column = frame

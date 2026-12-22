@@ -1734,14 +1734,17 @@ name = "cytoplex-store"
 version = "0.3.0"
 dependencies = [
  "bytemuck",
+ "crc32fast",
  "cytoplex-core",
  "cytoplex-error",
  "flate2",
  "futures",
  "hdf5-metno",
+ "memmap2",
  "object_store",
  "peak_alloc",
  "polars",
+ "polars-utils",
  "proptest",
  "rayon",
  "serde",

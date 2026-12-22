@@ -17,7 +17,7 @@ cell blocks it touches.
 
 | Term | Meaning |
 | --- | --- |
-| store | A directory (or object-store prefix) laid out as in §2. It is a Zarr v3 hierarchy plus a few non-Zarr files. |
+| store | The files of §2: a Zarr v3 hierarchy plus a few non-Zarr files. They lie in a folder (or under an object-store prefix), or in one file, an uncompressed zip (§14). Both are named `<name>.cpx` and hold the same files with the same bytes. |
 | cell, feature | The two named axes (R4). Cells are rows of every layer, features are columns. |
 | `n_cells`, `n_features` | Axis lengths, recorded in `schema.json` (§8). |
 | `C`, `G` | `cell_block_size` and `feature_block_size` (§4.1). Same for every layer of a store. |
@@ -80,6 +80,7 @@ are registered by the task that implements the check, not by this spec.
     <modality>/              a complete store, laid out as this one            one or more
 ```
 
+- In a one-file store these are the names of the zip's entries (§14).
 - Each Zarr array directory holds its own `zarr.json` and its chunk keys (`c/...`) as
   the Zarr v3 spec defines. They are not repeated above.
 - The three groups `layers`, `embeddings` and `graphs` MUST exist, even when empty.
@@ -692,6 +693,9 @@ cannot be replayed to the same store.
    store aside to `<parent>/.<target name>.cpx-old-<random>`, renames the new one in,
    then deletes the old one (never rename onto an existing directory: Windows refuses,
    POSIX only allows it when empty). 2.5 implements this.
+   A **one-file store** (§14) is written the same way: a temporary file of that name instead
+   of a directory, fsynced and renamed. Where the target is a file too, the rename replaces
+   it in one step; nothing is renamed aside unless the old or the new store is a folder.
 4. On any failure it removes the temporary directory (best effort). A leftover
    `.cpx-tmp-` directory never has a target name, is never a valid store, and is safe
    to delete.
@@ -707,8 +711,9 @@ cannot be replayed to the same store.
    copy.
 
 Implemented by `cytoplex_store::StoreWriter` (2.5). If the target exists, it fails with
-`CP-E118`; with overwrite it replaces only a cytoplex store (a directory whose root
-`zarr.json` has `attributes.cytoplex.format_version`), never another file or directory.
+`CP-E118`; with overwrite it replaces only a cytoplex store (a folder or a
+one-file store, in either form, whose root `zarr.json` has
+`attributes.cytoplex.format_version`), never another file or directory.
 Writes to one target from two processes at once are safe (each has its own temporary
 directory) but only the first rename succeeds. A symbolic link at the target is not
 followed: overwrite replaces the link itself with the new store and leaves what it
@@ -872,3 +877,43 @@ Semantic differences are rows in [deviations.md](../deviations.md).
 - **`n_cells <= 2^32 - 1`.** Set by `u32` graph indices and Polars' default index. Raise
   it in a later version if an atlas needs more.
 - **Dense layers, `varp`, `uns`.** Not in v0; each needs a minor version.
+
+## 14. A store in one file
+
+A store MAY be one file instead of a folder (issue 75, decided by the user, Dec 2026). The
+file is a zip that is **not compressed**: its chunks and tables already are. It has the name
+a folder would have, `<name>.cpx`, and it is no new `format_version`: it came with 0.3, and a
+store of any version may be put in one file.
+
+- **Entries.** One for each file of §2, named by its path from the store's root with `/`
+  between the parts (`zarr.json`, `layers/counts/data/c/0`), with the same bytes as in a
+  folder. The root `zarr.json` is at the top of the zip, not in a folder. A modality (§2.2)
+  is not a zip of its own: its entries start with `modalities/<modality>/`. There are no
+  entries for folders, and readers ignore any.
+- **No compression, no encryption, no links.** Every entry is stored (method 0), so readers
+  read it in place, at its position in the file. A reader MUST refuse a zip with a
+  compressed or encrypted entry, a link, a name that comes twice, entries that overlap, or
+  the store inside one more folder, and SHOULD say how to make it right: unzip it and pack
+  the folder with `cytoplex.pack`.
+- **64-bit sizes** (zip64) are used where a size or position reaches 2^32 - 1 or there are
+  65,535 entries or more, and for tables, whose size is not known when they are started.
+  Readers MUST read them.
+- **Order.** The list of contents at the end of the file names the `.json` files first, then
+  the others, each in byte order. The entries themselves lie in the order they were written
+  (§10.2). While several layers are written at once they take turns, shard by shard, so the
+  order does not depend on the number of threads. `cytoplex.pack` puts the entries in the
+  order of the list.
+- **Determinism** (§10.3). Entries are dated 1980-01-01 00:00 and have the permissions
+  `0644`, so a file has the same bytes whenever and wherever it is written, apart from `run`
+  in `provenance.json` and what follows from its length.
+- **Checksums.** Each entry has the CRC-32 every zip has. Readers check it when they read a
+  whole entry. Parts of a shard are checked as in a folder (§4.4).
+- **Reading.** A reader opens the file once, reads its list, and keeps the file open. A store
+  that is replaced meanwhile (§10.1) still reads as it was. Over a network every request
+  names the version of the object it began with, where the server gives one, so a replaced
+  object is an error and never a mix of two stores.
+- **Changing.** A one-file store is never changed in place. Adding a file to it with a zip
+  tool is not supported.
+
+`unzip`, Python's `zipfile` and other zip tools read such a file. What they unpack is the
+folder form of the store.

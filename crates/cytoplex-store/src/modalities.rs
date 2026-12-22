@@ -16,13 +16,12 @@ use std::path::{Path, PathBuf};
 
 use cytoplex_core::AtlasSchema;
 use cytoplex_error::CytoplexError;
-use zarrs::filesystem::FilesystemStore;
 
 use crate::store_schema::read_atlas_schema;
+use crate::store_storage::{StorePlace, StoreStorage};
 use crate::store_version::{FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, check_format_version};
 use crate::table_axis::TableAxis;
 use crate::table_io::read_ids;
-use crate::zarr_arrays::store_io;
 
 /// The group that holds the modalities (format.md §2).
 pub(crate) const MODALITIES: &str = "modalities";
@@ -40,7 +39,8 @@ pub(crate) fn modality_path(store: &Path, name: &str) -> PathBuf {
 pub struct StoredModality {
     /// Its name (format.md §2.1).
     pub name: String,
-    /// Its folder, a complete store that every reader of this crate opens.
+    /// Its folder, a complete store that every reader of this crate opens; in a one-file store
+    /// a path inside the file, which they open too.
     pub path: PathBuf,
     /// Whether its cells are exactly the root's, in the same order (format.md §8).
     pub same_cells: bool,
@@ -208,14 +208,13 @@ impl MultimodalStore {
 /// The `format_version` of the local store at `store`, checked as [`check_format_version`].
 fn store_version(store: &Path) -> Result<String, CytoplexError> {
     let store_text = store.display().to_string();
-    if !store.is_dir() {
+    if matches!(StorePlace::of(store), StorePlace::Folder(folder) if !folder.is_dir()) {
         return Err(CytoplexError::NotAStore {
             store: store_text,
             problem: "no such folder".to_owned(),
         });
     }
-    let storage =
-        FilesystemStore::new(store).map_err(|error| store_io("open store", &store_text, error))?;
+    let storage = StoreStorage::open(store)?;
     check_format_version(&storage, &store_text)
 }
 

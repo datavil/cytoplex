@@ -6,10 +6,8 @@
 //! Does not: write old names (every writer writes the current format), or check the
 //! version (see `store_version`).
 
-use std::path::Path;
-
 use serde_json::{Map, Value};
-use zarrs::filesystem::FilesystemStore;
+use zarrs::storage::ReadableStorageTraits;
 
 use cytoplex_core::Axis;
 
@@ -31,12 +29,10 @@ pub(crate) enum StoreNames {
 }
 
 impl StoreNames {
-    /// The names of the local store at `store`. Today's when its version cannot be read:
+    /// The names of the store in `storage`. Today's when its version cannot be read:
     /// opening a store checks the version, and the callers here report what they miss.
-    pub(crate) fn of_store(store: &Path) -> Self {
-        let version = FilesystemStore::new(store)
-            .ok()
-            .and_then(|storage| check_format_version(&storage, "").ok());
+    pub(crate) fn of_storage(storage: &impl ReadableStorageTraits) -> Self {
+        let version = check_format_version(storage, "").ok();
         match version.as_deref() {
             Some(FORMAT_VERSION_0_1 | FORMAT_VERSION_0_2) => Self::Genes,
             _ => Self::Features,

@@ -1,4 +1,5 @@
-//! Storage backends the reader test suite runs on (task 2.8): the local filesystem,
+//! Storage backends the reader test suite runs on (task 2.8), each with the store as a
+//! folder and as one file (issue 75): the local filesystem,
 //! HTTP (an in-process server with byte-range support, always on), and S3 (a MinIO or
 //! other S3-compatible server, only when `CYTOPLEX_TEST_S3_ENDPOINT` is set).
 //!
@@ -14,17 +15,19 @@
 // Test helpers may unwrap (clippy.toml allows it in tests).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
-use cytoplex_store::RemoteStorage;
+use cytoplex_store::{RemoteStorage, StoreStorage};
 use object_store::ObjectStoreExt;
 use object_store::aws::AmazonS3Builder;
 use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::ReadableStorageTraits;
+
+use crate::zip_files::{folder_entries, zip};
 
 /// Any readable storage.
 pub type Storage = dyn ReadableStorageTraits;
@@ -34,17 +37,28 @@ pub type Storage = dyn ReadableStorageTraits;
 pub enum Backend {
     /// `FilesystemStore` on the directory.
     Local,
+    /// `StoreStorage` on a one-file store.
+    LocalFile,
     /// `RemoteStorage` over HTTP from an in-process server.
     Http,
+    /// As `Http`, for a one-file store.
+    HttpFile,
     /// `RemoteStorage` over S3 (MinIO), when configured.
     S3,
+    /// As `S3`, for a one-file store.
+    S3File,
 }
 
 /// The backends to run: S3 only when `CYTOPLEX_TEST_S3_ENDPOINT` is set.
 pub fn backends() -> Vec<Backend> {
-    let mut backends = vec![Backend::Local, Backend::Http];
+    let mut backends = vec![
+        Backend::Local,
+        Backend::LocalFile,
+        Backend::Http,
+        Backend::HttpFile,
+    ];
     if std::env::var_os("CYTOPLEX_TEST_S3_ENDPOINT").is_some() {
-        backends.push(Backend::S3);
+        backends.extend([Backend::S3, Backend::S3File]);
     } else if std::env::var_os("CYTOPLEX_TEST_REQUIRE_S3").is_some() {
         panic!("CYTOPLEX_TEST_REQUIRE_S3 is set but CYTOPLEX_TEST_S3_ENDPOINT is not");
     }
@@ -55,11 +69,28 @@ pub fn backends() -> Vec<Backend> {
 pub fn storage(backend: Backend, dir: &Path) -> Arc<Storage> {
     match backend {
         Backend::Local => Arc::new(FilesystemStore::new(dir).unwrap()),
-        Backend::Http => {
-            let url = serve_http(dir.to_owned());
-            Arc::new(RemoteStorage::open(&url, [("allow_http", "true")]).unwrap())
+        Backend::LocalFile => {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), zip(&folder_entries(dir), false)).unwrap();
+            // The open store keeps reading the file after it is deleted here.
+            Arc::new(StoreStorage::open(file.path()).unwrap())
         }
-        Backend::S3 => Arc::new(upload_s3(dir)),
+        Backend::Http => Arc::new(open_http(&serve_http(Served::Folder(dir.to_owned())))),
+        Backend::HttpFile => {
+            let bytes = zip(&folder_entries(dir), false);
+            let served = Served::Object(Arc::new(Mutex::new(bytes)));
+            Arc::new(open_http(&serve_http(served)))
+        }
+        Backend::S3 => {
+            let objects = folder_entries(dir)
+                .into_iter()
+                .map(|entry| (format!("/{}", entry.name), entry.bytes));
+            Arc::new(upload_s3(objects.collect()))
+        }
+        Backend::S3File => {
+            let bytes = zip(&folder_entries(dir), false);
+            Arc::new(upload_s3(vec![(String::new(), bytes)]))
+        }
     }
 }
 
@@ -67,8 +98,13 @@ fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"))
 }
 
-/// Upload every file under `dir` to a fresh prefix and open it.
-fn upload_s3(dir: &Path) -> RemoteStorage {
+/// The store at the URL that [`serve_http`] gave.
+pub fn open_http(url: &str) -> RemoteStorage {
+    RemoteStorage::open(url, [("allow_http", "true")]).unwrap()
+}
+
+/// Upload objects, by what follows a fresh prefix, and open the store at it.
+fn upload_s3(objects: Vec<(String, Vec<u8>)>) -> RemoteStorage {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let endpoint = env("CYTOPLEX_TEST_S3_ENDPOINT");
     let bucket = env("CYTOPLEX_TEST_S3_BUCKET");
@@ -97,18 +133,10 @@ fn upload_s3(dir: &Path) -> RemoteStorage {
         .build()
         .unwrap();
     runtime.block_on(async {
-        for file in files(dir) {
-            let key = file
-                .strip_prefix(dir)
-                .unwrap()
-                .components()
-                .map(|part| part.as_os_str().to_str().unwrap())
-                .collect::<Vec<_>>()
-                .join("/");
-            let bytes = std::fs::read(&file).unwrap();
+        for (key, bytes) in objects {
             store
                 .put(
-                    &object_store::path::Path::from(format!("{prefix}/{key}")),
+                    &object_store::path::Path::from(format!("{prefix}{key}")),
                     bytes.into(),
                 )
                 .await
@@ -128,22 +156,37 @@ fn upload_s3(dir: &Path) -> RemoteStorage {
     .unwrap()
 }
 
-fn files(dir: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            found.extend(files(&path));
-        } else {
-            found.push(path);
+/// What the HTTP server gives out, as it is at each request.
+#[derive(Clone)]
+pub enum Served {
+    /// The files of a store folder.
+    Folder(PathBuf),
+    /// One object, with a strong version tag.
+    Object(Arc<Mutex<Vec<u8>>>),
+}
+
+impl Served {
+    /// The bytes behind `/some/dir/store.cpx{rest}`.
+    fn bytes(&self, rest: &str) -> Option<Vec<u8>> {
+        match self {
+            Self::Object(bytes) => rest.is_empty().then(|| bytes.lock().unwrap().clone()),
+            Self::Folder(root) => {
+                let relative = rest.strip_prefix('/')?;
+                if relative
+                    .split('/')
+                    .any(|part| part == ".." || part.is_empty())
+                {
+                    return None;
+                }
+                std::fs::read(root.join(relative)).ok()
+            }
         }
     }
-    found
 }
 
 /// Serve `root` over HTTP on a free local port (GET and HEAD, with single byte
 /// ranges) until the test process ends. Returns the store URL.
-fn serve_http(root: PathBuf) -> String {
+pub fn serve_http(root: Served) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -159,7 +202,7 @@ fn serve_http(root: PathBuf) -> String {
 }
 
 /// Answer the requests on one connection, keeping it alive between them.
-fn handle(connection: TcpStream, root: &Path) -> std::io::Result<()> {
+fn handle(connection: TcpStream, root: &Served) -> std::io::Result<()> {
     let mut reader = BufReader::new(connection.try_clone()?);
     let mut writer = connection;
     loop {
@@ -171,6 +214,7 @@ fn handle(connection: TcpStream, root: &Path) -> std::io::Result<()> {
         let method = parts.next().unwrap_or_default().to_owned();
         let target = parts.next().unwrap_or_default().to_owned();
         let mut range = None;
+        let mut wanted = None;
         loop {
             let mut header = String::new();
             reader.read_line(&mut header)?;
@@ -178,43 +222,43 @@ fn handle(connection: TcpStream, root: &Path) -> std::io::Result<()> {
             if header.is_empty() {
                 break;
             }
-            if let Some((name, value)) = header.split_once(':')
-                && name.eq_ignore_ascii_case("range")
-            {
-                range = Some(value.trim().to_owned());
+            if let Some((name, value)) = header.split_once(':') {
+                if name.eq_ignore_ascii_case("range") {
+                    range = Some(value.trim().to_owned());
+                } else if name.eq_ignore_ascii_case("if-match") {
+                    wanted = Some(value.trim().to_owned());
+                }
             }
         }
-        respond(&mut writer, root, &method, &target, range.as_deref())?;
+        let found = target
+            .strip_prefix("/some/dir/store.cpx")
+            .and_then(|rest| root.bytes(rest));
+        respond(&mut writer, &method, found, wanted, range.as_deref())?;
     }
 }
 
 fn respond(
     writer: &mut TcpStream,
-    root: &Path,
     method: &str,
-    target: &str,
+    found: Option<Vec<u8>>,
+    wanted: Option<String>,
     range: Option<&str>,
 ) -> std::io::Result<()> {
     let status = |writer: &mut TcpStream, code: &str| {
         write!(writer, "HTTP/1.1 {code}\r\ncontent-length: 0\r\n\r\n")
     };
-    let Some(relative) = target.strip_prefix("/some/dir/store.cpx/") else {
+    let Some(found) = found else {
         return status(writer, "404 Not Found");
     };
-    if relative
-        .split('/')
-        .any(|part| part == ".." || part.is_empty())
-    {
-        return status(writer, "404 Not Found");
+    let tag = format!("\"{:x}\"", {
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&found, &mut hasher);
+        std::hash::Hasher::finish(&hasher)
+    });
+    if wanted.is_some_and(|wanted| wanted != tag) {
+        return status(writer, "412 Precondition Failed");
     }
-    let path = root.join(relative);
-    let Ok(mut file) = std::fs::File::open(&path) else {
-        return status(writer, "404 Not Found");
-    };
-    if !path.is_file() {
-        return status(writer, "404 Not Found");
-    }
-    let size = file.metadata()?.len();
+    let size = found.len() as u64;
     let (start, end, partial) = match range.and_then(|range| range.strip_prefix("bytes=")) {
         None => (0, size, false),
         Some(spec) => {
@@ -248,13 +292,10 @@ fn respond(
     }
     write!(
         writer,
-        "content-length: {length}\r\naccept-ranges: bytes\r\n\r\n"
+        "content-length: {length}\r\netag: {tag}\r\naccept-ranges: bytes\r\n\r\n"
     )?;
     if method == "GET" {
-        let mut body = vec![0; length as usize];
-        file.seek(SeekFrom::Start(start))?;
-        file.read_exact(&mut body)?;
-        writer.write_all(&body)?;
+        writer.write_all(&found[start as usize..end as usize])?;
     }
     writer.flush()
 }
