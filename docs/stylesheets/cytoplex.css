@@ -172,6 +172,53 @@
   }
 }
 
+/* How-to cards: two columns only where a snippet fits; the output is attached under its
+   snippet, without a copy button. */
+.md-typeset .grid.cards.how-to {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media screen and (min-width: 76.25em) {
+  .md-typeset .grid.cards.how-to {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.md-typeset .how-to h3 {
+  margin: 0 0 0.6em;
+  font-size: 0.95rem;
+}
+
+.md-typeset .how-to pre > code {
+  font-size: 0.76em;
+}
+
+.md-typeset .how-to p {
+  font-size: 0.8rem;
+}
+
+.md-typeset .how-to .language-python:has(+ .language-text) pre {
+  margin-bottom: 0;
+}
+
+.md-typeset .how-to .language-python + .language-text {
+  margin-top: 0;
+}
+
+.md-typeset .how-to .language-python + .language-text pre {
+  margin-top: 0;
+  border-left: 3px solid var(--md-typeset-a-color);
+}
+
+.md-typeset .how-to .language-text pre > code {
+  line-height: 1.3;
+}
+
+.md-typeset .how-to .language-text .md-code__nav,
+.md-typeset .how-to .language-text .md-clipboard {
+  display: none;
+}
+
 /* API overview: full-width tables, names on one line. */
 .md-typeset .md-typeset__table {
   display: block;

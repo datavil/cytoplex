@@ -19,6 +19,9 @@ has the details. Chained methods then build a plan and read nothing. Only the te
 `sink_*`, `pull`, `select`, `to_*`) run it. Every method returns a new plan; layers,
 seeds, devices and memory limits are arguments, never global settings.
 
+For one small task, such as getting a column or filtering cells, see [How to](how-to.md): short
+snippets to copy.
+
 ## A first pipeline
 
 The first steps of scanpy's PBMC 3k tutorial, on the store converted above

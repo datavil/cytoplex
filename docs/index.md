@@ -25,6 +25,7 @@ hide: [navigation, toc]
 </div>
 
 [:lucide-rocket: Get started](guide/getting-started.md){ .md-button .md-button--primary }
+[:lucide-circle-help: How to](guide/how-to.md){ .md-button }
 [:lucide-book-open: Tutorials](tutorials/clustering.md){ .md-button }
 
 </div>

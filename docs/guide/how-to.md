@@ -1,0 +1,910 @@
+---
+hide: [toc]
+---
+
+# How to
+
+Short answers to everyday questions. Copy a snippet, change the names, run it. The box
+under a snippet is what it shows, as in a notebook; in a script, put `print(...)` around
+the last line.
+
+[Look at an atlas](#look-at-an-atlas) ·
+[Get data out](#get-data-out) ·
+[Filter](#filter) ·
+[Add and change](#add-and-change) ·
+[Count and summarize](#count-and-summarize) ·
+[Save, open and convert](#save-open-and-convert)
+
+## Start here
+
+An **atlas** is cytoplex's counterpart of scanpy's `adata`: cells (rows) by features
+(columns, usually genes), with a table for each. To open your own file, see
+[Save, open and convert](#save-open-and-convert).
+
+Every snippet below uses this small atlas of 9 cells and 6 genes. Run it once; it needs
+no download, only `pip install "cytoplex[plot]"`, which brings anndata (Python 3.11 or
+newer).
+
+```python
+import anndata as ad
+import cytoplex as cp
+import numpy as np
+import pandas as pd
+import polars as pl
+
+symbols = ["CD3E", "CST3", "LYZ", "MS4A1", "MT-CO1", "MT-ND1"]
+counts = np.array(
+    [
+        [5, 0, 0, 0, 2, 1],
+        [4, 0, 1, 0, 1, 0],
+        [6, 1, 0, 0, 0, 1],
+        [3, 0, 1, 0, 5, 4],
+        [0, 8, 9, 0, 1, 1],
+        [0, 6, 7, 0, 2, 0],
+        [1, 9, 8, 0, 1, 1],
+        [0, 1, 0, 7, 1, 0],
+        [0, 0, 0, 5, 1, 1],
+    ]
+)
+cells = pd.DataFrame(
+    {
+        "leiden": ["0", "0", "0", "0", "1", "1", "1", "2", "2"],
+        "n_genes": (counts > 0).sum(axis=1),
+        "total_counts": counts.sum(axis=1),
+    },
+    index=[f"cell{number}" for number in range(1, 10)],
+)
+genes = pd.DataFrame(
+    {"symbol": symbols, "total_counts": counts.sum(axis=0)},
+    index=[f"ENSG0{number}" for number in range(1, 7)],
+)
+umap = np.array(
+    [[1, 5], [2, 5], [1, 6], [2, 6], [7, 1], [8, 1], [7, 2], [4, 9], [5, 9]],
+    dtype=np.float32,
+)
+adata = ad.AnnData(counts, cells, genes)
+
+atlas = (
+    cp.from_anndata(adata, "small.cpx", overwrite=True)  # adata.X becomes "counts"
+    .with_embedding("X_umap", umap)
+    .normalize_total(1e4, layer="counts")
+    .log1p()  # writes the layer "log1p"
+    .with_default_layer("log1p")  # what a gene name reads
+)
+```
+
+!!! tip "Two things to know"
+
+    - **Nothing is computed until you ask for a result.** `filter`, `log1p` and the like
+      only note down a step. `select`, `pull`, `count_cells`, `collect`, `to_...` and
+      `sink_...` do the work.
+    - **An atlas never changes.** Every step gives back a new one, so keep it:
+      `atlas = atlas.filter(...)`. There is no `inplace` and no `.copy()`.
+
+## Look at an atlas
+
+<div class="grid cards how-to" markdown>
+
+-   ### What is in my atlas?
+
+    ```python
+    atlas
+    ```
+
+    ```text
+    Atlas  9 cells × 6 features
+    ├─ cells
+    │  ├─ cell_id       String
+    │  ├─ leiden        Enum
+    │  ├─ n_genes       Int64
+    │  └─ total_counts  Int64
+    ├─ features
+    │  ├─ feature_id    String
+    │  ├─ symbol        Enum
+    │  └─ total_counts  Int64
+    ├─ layers
+    │  ├─ counts        uint32
+    │  ├─ normalized    float32    planned
+    │  └─ log1p         float32    default, planned
+    ├─ embeddings
+    │  └─ X_umap        2 columns  planned
+    └─ plan  scan → with_embedding → normalize_total → log1p → with_default_layer
+    ```
+
+    Like showing `adata`. No data is read for this.
+
+-   ### How many cells and features?
+
+    ```python
+    atlas.shape
+    ```
+
+    ```text
+    (9, 6)
+    ```
+
+    Cells first, as `adata.shape`. After a filter use `count_cells()` and
+    `count_features()`: the size is then only known by running it.
+
+-   ### Which columns do the tables have?
+
+    ```python
+    atlas.cells.columns
+    ```
+
+    ```text
+    ['cell_id', 'leiden', 'n_genes', 'total_counts']
+    ```
+
+    ```python
+    atlas.features.columns
+    ```
+
+    ```text
+    ['feature_id', 'symbol', 'total_counts']
+    ```
+
+    These are `adata.obs.columns` and `adata.var.columns`.
+
+-   ### What do the first cells look like?
+
+    ```python
+    atlas.peek(3)
+    ```
+
+    ```text
+    shape: (3, 4)
+    ┌─────────┬────────┬─────────┬──────────────┐
+    │ cell_id ┆ leiden ┆ n_genes ┆ total_counts │
+    │ ---     ┆ ---    ┆ ---     ┆ ---          │
+    │ str     ┆ enum   ┆ i64     ┆ i64          │
+    ╞═════════╪════════╪═════════╪══════════════╡
+    │ cell1   ┆ 0      ┆ 3       ┆ 8            │
+    │ cell2   ┆ 0      ┆ 3       ┆ 6            │
+    │ cell3   ┆ 0      ┆ 3       ┆ 8            │
+    └─────────┴────────┴─────────┴──────────────┘
+    ```
+
+    Like `adata.obs.head(3)`.
+
+-   ### Which layers and embeddings are there?
+
+    ```python
+    atlas.layers
+    ```
+
+    ```text
+    ['counts', 'normalized', 'log1p']
+    ```
+
+    ```python
+    atlas.embeddings
+    ```
+
+    ```text
+    ['X_umap']
+    ```
+
+    A layer is one version of the matrix: raw counts, normalized, and so on. An
+    embedding is a set of coordinates per cell, such as a UMAP.
+
+-   ### Which names can I ask for?
+
+    ```python
+    atlas.names().filter(pl.col("symbol") == "CST3")
+    ```
+
+    ```text
+    shape: (3, 3)
+    ┌───────────────────┬──────┬────────┐
+    │ name              ┆ kind ┆ symbol │
+    │ ---               ┆ ---  ┆ ---    │
+    │ str               ┆ str  ┆ str    │
+    ╞═══════════════════╪══════╪════════╡
+    │ counts:ENSG02     ┆ gene ┆ CST3   │
+    │ normalized:ENSG02 ┆ gene ┆ CST3   │
+    │ log1p:ENSG02      ┆ gene ┆ CST3   │
+    └───────────────────┴──────┴────────┘
+    ```
+
+    `atlas.names()` lists every name that `pull` and `select` take, with its layer in
+    front. For a gene you can type just the symbol, `CST3`.
+
+</div>
+
+## Get data out
+
+Tables come back as [Polars](https://docs.pola.rs/) frames. If you prefer pandas, add
+`.to_pandas()` (it needs pandas and pyarrow installed).
+
+<div class="grid cards how-to" markdown>
+
+-   ### Get a cell column
+
+    ```python
+    atlas.pull("leiden")
+    ```
+
+    ```text
+    shape: (9,)
+    Series: 'leiden' [enum]
+    [
+        "0"
+        "0"
+        "0"
+        "0"
+        "1"
+        "1"
+        "1"
+        "2"
+        "2"
+    ]
+    ```
+
+    Like `adata.obs["leiden"]`.
+
+-   ### Get a feature column
+
+    ```python
+    atlas.pull(cp.feature_column("symbol"))
+    ```
+
+    ```text
+    shape: (6,)
+    Series: 'feature_column('symbol')' [enum]
+    [
+        "CD3E"
+        "CST3"
+        "LYZ"
+        "MS4A1"
+        "MT-CO1"
+        "MT-ND1"
+    ]
+    ```
+
+    Like `adata.var["symbol"]`. A plain name in `pull` looks among the cells, so say that
+    you want a feature column.
+
+-   ### Get the expression of one gene
+
+    ```python
+    atlas.pull("CST3")
+    ```
+
+    ```text
+    shape: (9,)
+    Series: 'CST3' [f32]
+    [
+        0.0
+        0.0
+        7.131699
+        0.0
+        8.34558
+        8.2943
+        8.412055
+        7.014015
+        0.0
+    ]
+    ```
+
+    These are log-normalized values, because the atlas above has
+    `with_default_layer("log1p")`. An unknown name gives an error with close matches.
+
+-   ### Get several things as one table
+
+    ```python
+    atlas.select("leiden", "n_genes", "CST3", "LYZ")
+    ```
+
+    ```text
+    shape: (9, 5)
+    ┌─────────┬────────┬─────────┬──────────┬──────────┐
+    │ cell_id ┆ leiden ┆ n_genes ┆ CST3     ┆ LYZ      │
+    │ ---     ┆ ---    ┆ ---     ┆ ---      ┆ ---      │
+    │ str     ┆ enum   ┆ i64     ┆ f32      ┆ f32      │
+    ╞═════════╪════════╪═════════╪══════════╪══════════╡
+    │ cell1   ┆ 0      ┆ 3       ┆ 0.0      ┆ 0.0      │
+    │ cell2   ┆ 0      ┆ 3       ┆ 0.0      ┆ 7.419181 │
+    │ cell3   ┆ 0      ┆ 3       ┆ 7.131699 ┆ 0.0      │
+    │ cell4   ┆ 0      ┆ 4       ┆ 0.0      ┆ 6.64669  │
+    │ cell5   ┆ 1      ┆ 4       ┆ 8.34558  ┆ 8.463337 │
+    │ cell6   ┆ 1      ┆ 3       ┆ 8.2943   ┆ 8.448415 │
+    │ cell7   ┆ 1      ┆ 5       ┆ 8.412055 ┆ 8.294299 │
+    │ cell8   ┆ 2      ┆ 3       ┆ 7.014015 ┆ 0.0      │
+    │ cell9   ┆ 2      ┆ 3       ┆ 0.0      ┆ 0.0      │
+    └─────────┴────────┴─────────┴──────────┴──────────┘
+    ```
+
+    Mix cell columns and genes freely, as with `sc.get.obs_df`. `cell_id` always comes
+    first.
+
+-   ### Get a UMAP with a gene, ready to plot
+
+    ```python
+    atlas.select("CST3", x="X_umap:0", y="X_umap:1")
+    ```
+
+    ```text
+    shape: (9, 4)
+    ┌─────────┬──────────┬─────┬─────┐
+    │ cell_id ┆ CST3     ┆ x   ┆ y   │
+    │ ---     ┆ ---      ┆ --- ┆ --- │
+    │ str     ┆ f32      ┆ f32 ┆ f32 │
+    ╞═════════╪══════════╪═════╪═════╡
+    │ cell1   ┆ 0.0      ┆ 1.0 ┆ 5.0 │
+    │ cell2   ┆ 0.0      ┆ 2.0 ┆ 5.0 │
+    │ cell3   ┆ 7.131699 ┆ 1.0 ┆ 6.0 │
+    │ cell4   ┆ 0.0      ┆ 2.0 ┆ 6.0 │
+    │ cell5   ┆ 8.34558  ┆ 7.0 ┆ 1.0 │
+    │ cell6   ┆ 8.2943   ┆ 8.0 ┆ 1.0 │
+    │ cell7   ┆ 8.412055 ┆ 7.0 ┆ 2.0 │
+    │ cell8   ┆ 7.014015 ┆ 4.0 ┆ 9.0 │
+    │ cell9   ┆ 0.0      ┆ 5.0 ┆ 9.0 │
+    └─────────┴──────────┴─────┴─────┘
+    ```
+
+    `X_umap:0` is the first UMAP axis. Writing `x=` names the column. For finished plots
+    see [Plotting](../plotting.md).
+
+-   ### Get the raw counts of a gene
+
+    ```python
+    raw = cp.col("CST3", layer="counts")
+    atlas.select("CST3", raw=raw)
+    ```
+
+    ```text
+    shape: (9, 3)
+    ┌─────────┬──────────┬─────┐
+    │ cell_id ┆ CST3     ┆ raw │
+    │ ---     ┆ ---      ┆ --- │
+    │ str     ┆ f32      ┆ u32 │
+    ╞═════════╪══════════╪═════╡
+    │ cell1   ┆ 0.0      ┆ 0   │
+    │ cell2   ┆ 0.0      ┆ 0   │
+    │ cell3   ┆ 7.131699 ┆ 1   │
+    │ cell4   ┆ 0.0      ┆ 0   │
+    │ cell5   ┆ 8.34558  ┆ 8   │
+    │ cell6   ┆ 8.2943   ┆ 6   │
+    │ cell7   ┆ 8.412055 ┆ 9   │
+    │ cell8   ┆ 7.014015 ┆ 1   │
+    │ cell9   ┆ 0.0      ┆ 0   │
+    └─────────┴──────────┴─────┘
+    ```
+
+    `layer=` picks the version of the matrix to read.
+
+-   ### Get the cell or feature IDs
+
+    ```python
+    atlas.cell_ids().head(3).to_list()
+    ```
+
+    ```text
+    ['cell1', 'cell2', 'cell3']
+    ```
+
+    ```python
+    atlas.feature_ids().head(3).to_list()
+    ```
+
+    ```text
+    ['ENSG01', 'ENSG02', 'ENSG03']
+    ```
+
+    Like `adata.obs_names` and `adata.var_names`.
+
+-   ### Get a whole table
+
+    ```python
+    atlas.features.to_polars()
+    ```
+
+    ```text
+    shape: (6, 3)
+    ┌────────────┬────────┬──────────────┐
+    │ feature_id ┆ symbol ┆ total_counts │
+    │ ---        ┆ ---    ┆ ---          │
+    │ str        ┆ enum   ┆ i64          │
+    ╞════════════╪════════╪══════════════╡
+    │ ENSG01     ┆ CD3E   ┆ 19           │
+    │ ENSG02     ┆ CST3   ┆ 25           │
+    │ ENSG03     ┆ LYZ    ┆ 26           │
+    │ ENSG04     ┆ MS4A1  ┆ 12           │
+    │ ENSG05     ┆ MT-CO1 ┆ 14           │
+    │ ENSG06     ┆ MT-ND1 ┆ 9            │
+    └────────────┴────────┴──────────────┘
+    ```
+
+    This is `adata.var`. Use `atlas.cells.to_polars()` for `adata.obs`.
+
+-   ### Get a layer as a matrix
+
+    ```python
+    matrix = atlas.layer("counts").to_scipy()
+    matrix[:3].toarray()
+    ```
+
+    ```text
+    array([[5, 0, 0, 0, 2, 1],
+           [4, 0, 1, 0, 1, 0],
+           [6, 1, 0, 0, 0, 1]], dtype=uint32)
+    ```
+
+    A SciPy sparse matrix, like `adata.layers["counts"]`. It holds the whole layer in
+    memory, so filter first if the data is large.
+
+-   ### Get an embedding as an array
+
+    ```python
+    atlas.embedding("X_umap").to_numpy()[:3]
+    ```
+
+    ```text
+    array([[1., 5.],
+           [2., 5.],
+           [1., 6.]], dtype=float32)
+    ```
+
+    Like `adata.obsm["X_umap"]`. Rows are in the order of `cell_ids()`.
+
+</div>
+
+## Filter
+
+Say what to **keep**. `cp.col("name")` stands for a column or a gene, as `pl.col` does in
+Polars.
+
+<div class="grid cards how-to" markdown>
+
+-   ### Keep cells by a column
+
+    ```python
+    kept = atlas.filter(cp.col("n_genes") >= 4)
+    kept.cell_ids().to_list()
+    ```
+
+    ```text
+    ['cell4', 'cell5', 'cell7']
+    ```
+
+    Like `adata[adata.obs["n_genes"] >= 4]`. `atlas` still has all its cells; the filtered
+    one is `kept`.
+
+-   ### Keep cells by several conditions
+
+    ```python
+    kept = atlas.filter(
+        (cp.col("leiden") == "1")
+        & (cp.col("n_genes") >= 4)
+    )
+    kept.cell_ids().to_list()
+    ```
+
+    ```text
+    ['cell5', 'cell7']
+    ```
+
+    `&` is and, `|` is or, `~` is not. As in pandas, each condition needs its own
+    parentheses.
+
+-   ### Keep some clusters
+
+    ```python
+    kept = atlas.filter(
+        (cp.col("leiden") == "1")
+        | (cp.col("leiden") == "2")
+    )
+    kept.count_cells()
+    ```
+
+    ```text
+    5
+    ```
+
+    Cluster labels are text, so write `"1"` and not `1`.
+
+-   ### Keep cells that express a gene
+
+    ```python
+    kept = atlas.filter(cp.col("MS4A1") > 0)
+    kept.select("leiden", "MS4A1")
+    ```
+
+    ```text
+    shape: (2, 3)
+    ┌─────────┬────────┬──────────┐
+    │ cell_id ┆ leiden ┆ MS4A1    │
+    │ ---     ┆ ---    ┆ ---      │
+    │ str     ┆ enum   ┆ f32      │
+    ╞═════════╪════════╪══════════╡
+    │ cell8   ┆ 2      ┆ 8.959154 │
+    │ cell9   ┆ 2      ┆ 8.874008 │
+    └─────────┴────────┴──────────┘
+    ```
+
+    A gene works like any column. These are the log-normalized values; write
+    `cp.col("MS4A1", layer="counts")` for raw counts.
+
+-   ### Keep a list of cells
+
+    ```python
+    kept = atlas.take_cells(["cell8", "cell2"])
+    kept.cell_ids().to_list()
+    ```
+
+    ```text
+    ['cell2', 'cell8']
+    ```
+
+    The cells stay in the order of the atlas, not of your list.
+
+-   ### Keep a list of genes
+
+    ```python
+    kept = atlas.select_features(["ENSG03", "ENSG02"])
+    kept.pull(cp.feature_column("symbol")).to_list()
+    ```
+
+    ```text
+    ['LYZ', 'CST3']
+    ```
+
+    Like `adata[:, ["ENSG03", "ENSG02"]]`. This takes feature IDs, not symbols, and keeps
+    the order of your list.
+
+-   ### Remove genes by the start of their symbol
+
+    ```python
+    mito = cp.col("symbol").str.starts_with("MT-")
+    kept = atlas.filter(~mito)
+    kept.pull(cp.feature_column("symbol")).to_list()
+    ```
+
+    ```text
+    ['CD3E', 'CST3', 'LYZ', 'MS4A1']
+    ```
+
+    `symbol` is a feature column, so this filters features. Leave out `~` to keep only the
+    mitochondrial genes.
+
+-   ### Filter when both tables have the column
+
+    ```python
+    kept = atlas.filter(
+        cp.col("total_counts") >= 14, axis="features"
+    )
+    kept.pull(cp.feature_column("symbol")).to_list()
+    ```
+
+    ```text
+    ['CD3E', 'CST3', 'LYZ', 'MT-CO1']
+    ```
+
+    Cells and features both have `total_counts` here, as after scanpy's QC. Without
+    `axis=` you get an error that asks which one you mean; `axis="cells"` is the other.
+
+</div>
+
+## Add and change
+
+<div class="grid cards how-to" markdown>
+
+-   ### Add a computed column
+
+    ```python
+    ratio = cp.col("total_counts") / cp.col("n_genes")
+    more = atlas.with_cells(mean_count=ratio)
+    more.select("total_counts", "mean_count").head(3)
+    ```
+
+    ```text
+    shape: (3, 3)
+    ┌─────────┬──────────────┬────────────┐
+    │ cell_id ┆ total_counts ┆ mean_count │
+    │ ---     ┆ ---          ┆ ---        │
+    │ str     ┆ i64          ┆ f64        │
+    ╞═════════╪══════════════╪════════════╡
+    │ cell1   ┆ 8            ┆ 2.666667   │
+    │ cell2   ┆ 6            ┆ 2.0        │
+    │ cell3   ┆ 8            ┆ 2.666667   │
+    └─────────┴──────────────┴────────────┘
+    ```
+
+    Like `adata.obs["mean_count"] = ...`. For a feature column use `with_features`.
+
+-   ### Add the percentage of mitochondrial counts
+
+    ```python
+    symbol = cp.feature_column("symbol")
+    mito = symbol.str.starts_with("MT-")
+    percent = cp.qc.percent_counts_in(mito, layer="counts")
+    more = atlas.with_cells(pct_mt=percent)
+    more.select("pct_mt").head(3)
+    ```
+
+    ```text
+    shape: (3, 2)
+    ┌─────────┬───────────┐
+    │ cell_id ┆ pct_mt    │
+    │ ---     ┆ ---       │
+    │ str     ┆ f64       │
+    ╞═════════╪═══════════╡
+    │ cell1   ┆ 37.5      │
+    │ cell2   ┆ 16.666667 │
+    │ cell3   ┆ 12.5      │
+    └─────────┴───────────┘
+    ```
+
+    `cp.qc` has the other quality measures too; see [QC metrics](../migration.md#quality-control-and-filtering).
+
+-   ### Add columns from another table
+
+    ```python
+    table = pl.DataFrame(
+        {"barcode": ["cell9"], "doublet": [True]}
+    )
+    more = atlas.join_cells(table, on="barcode")
+    more.select("doublet").tail(3)
+    ```
+
+    ```text
+    shape: (3, 2)
+    ┌─────────┬─────────┐
+    │ cell_id ┆ doublet │
+    │ ---     ┆ ---     │
+    │ str     ┆ bool    │
+    ╞═════════╪═════════╡
+    │ cell7   ┆ null    │
+    │ cell8   ┆ null    │
+    │ cell9   ┆ true    │
+    └─────────┴─────────┘
+    ```
+
+    `on` is the column of your table that holds the cell IDs. Cells missing from the table
+    get `null`. Read a CSV file with `pl.read_csv`.
+
+-   ### Give the clusters names
+
+    ```python
+    names = {"0": "T cell", "1": "Mono", "2": "B cell"}
+    label = pl.col("cell_type").cast(str).replace(names)
+    table = atlas.select(cell_type="leiden")
+    table = table.with_columns(label)
+    named = atlas.join_cells(table, on="cell_id")
+    named.select("leiden", "cell_type").tail(3)
+    ```
+
+    ```text
+    shape: (3, 3)
+    ┌─────────┬────────┬───────────┐
+    │ cell_id ┆ leiden ┆ cell_type │
+    │ ---     ┆ ---    ┆ ---       │
+    │ str     ┆ enum   ┆ enum      │
+    ╞═════════╪════════╪═══════════╡
+    │ cell7   ┆ 1      ┆ Mono      │
+    │ cell8   ┆ 2      ┆ B cell    │
+    │ cell9   ┆ 2      ┆ B cell    │
+    └─────────┴────────┴───────────┘
+    ```
+
+    Like `adata.obs["leiden"].map(names)`. Take the labels out, rename them with Polars,
+    and join them back.
+
+</div>
+
+## Count and summarize
+
+Take out the columns you need with `select`, then summarize them with Polars. Inside a
+Polars frame write `pl.col`; on an atlas write `cp.col`.
+
+<div class="grid cards how-to" markdown>
+
+-   ### Count the cells per cluster
+
+    ```python
+    atlas.pull("leiden").value_counts(sort=True)
+    ```
+
+    ```text
+    shape: (3, 2)
+    ┌────────┬───────┐
+    │ leiden ┆ count │
+    │ ---    ┆ ---   │
+    │ enum   ┆ u32   │
+    ╞════════╪═══════╡
+    │ 0      ┆ 4     │
+    │ 1      ┆ 3     │
+    │ 2      ┆ 2     │
+    └────────┴───────┘
+    ```
+
+    Like `adata.obs["leiden"].value_counts()`.
+
+-   ### Mean expression of a gene per cluster
+
+    ```python
+    frame = atlas.select("leiden", "CST3", "LYZ")
+    groups = frame.group_by("leiden")
+    groups.agg(pl.mean("CST3", "LYZ")).sort("leiden")
+    ```
+
+    ```text
+    shape: (3, 3)
+    ┌────────┬──────────┬──────────┐
+    │ leiden ┆ CST3     ┆ LYZ      │
+    │ ---    ┆ ---      ┆ ---      │
+    │ enum   ┆ f32      ┆ f32      │
+    ╞════════╪══════════╪══════════╡
+    │ 0      ┆ 1.782925 ┆ 3.516468 │
+    │ 1      ┆ 8.350645 ┆ 8.402017 │
+    │ 2      ┆ 3.507008 ┆ 0.0      │
+    └────────┴──────────┴──────────┘
+    ```
+
+    As with `groupby` in pandas. Without `sort`, Polars gives the groups in any order.
+
+-   ### Mean expression of every gene per cluster
+
+    ```python
+    means = atlas.aggregate("leiden", how="mean")
+    means.select("n_cells", "CST3", "MS4A1")
+    ```
+
+    ```text
+    shape: (3, 4)
+    ┌─────────┬─────────┬──────────┬──────────┐
+    │ cell_id ┆ n_cells ┆ CST3     ┆ MS4A1    │
+    │ ---     ┆ ---     ┆ ---      ┆ ---      │
+    │ str     ┆ i64     ┆ f32      ┆ f32      │
+    ╞═════════╪═════════╪══════════╪══════════╡
+    │ 0       ┆ 4       ┆ 1.782925 ┆ 0.0      │
+    │ 1       ┆ 3       ┆ 8.350645 ┆ 0.0      │
+    │ 2       ┆ 2       ┆ 3.507008 ┆ 8.916581 │
+    └─────────┴─────────┴──────────┴──────────┘
+    ```
+
+    The result is a new atlas with one row per cluster. For pseudobulk, sum the counts:
+    `how="sum", layer="counts"`.
+
+-   ### Share of cells that express a gene
+
+    ```python
+    frame = atlas.select("leiden", "CST3")
+    groups = frame.group_by("leiden")
+    share = (pl.col("CST3") > 0).mean()
+    groups.agg(share).sort("leiden")
+    ```
+
+    ```text
+    shape: (3, 2)
+    ┌────────┬──────┐
+    │ leiden ┆ CST3 │
+    │ ---    ┆ ---  │
+    │ enum   ┆ f64  │
+    ╞════════╪══════╡
+    │ 0      ┆ 0.25 │
+    │ 1      ┆ 1.0  │
+    │ 2      ┆ 0.5  │
+    └────────┴──────┘
+    ```
+
+    1.0 means every cell of the cluster has at least one count.
+
+</div>
+
+## Save, open and convert
+
+<div class="grid cards how-to" markdown>
+
+-   ### Keep the result instead of computing it again
+
+    ```python
+    done = atlas.collect()
+    done.select("CST3").head(2)
+    ```
+
+    ```text
+    shape: (2, 2)
+    ┌─────────┬──────┐
+    │ cell_id ┆ CST3 │
+    │ ---     ┆ ---  │
+    │ str     ┆ f32  │
+    ╞═════════╪══════╡
+    │ cell1   ┆ 0.0  │
+    │ cell2   ┆ 0.0  │
+    └─────────┴──────┘
+    ```
+
+    Each `select` or `pull` runs the steps again. After slow steps such as `pca` or `umap`,
+    `collect()` runs them once and gives an atlas that holds the results.
+
+-   ### Save an atlas and open it again
+
+    ```python
+    atlas.sink_zarr("result.cpx", overwrite=True)
+    again = cp.scan("result.cpx")
+    again = again.with_default_layer("log1p")
+    again.select("leiden", "CST3").head(2)
+    ```
+
+    ```text
+    shape: (2, 3)
+    ┌─────────┬────────┬──────┐
+    │ cell_id ┆ leiden ┆ CST3 │
+    │ ---     ┆ ---    ┆ ---  │
+    │ str     ┆ enum   ┆ f32  │
+    ╞═════════╪════════╪══════╡
+    │ cell1   ┆ 0      ┆ 0.0  │
+    │ cell2   ┆ 0      ┆ 0.0  │
+    └─────────┴────────┴──────┘
+    ```
+
+    `.cpx` is cytoplex's own format. After opening, `with_default_layer` says which layer
+    gene names read.
+
+-   ### Save and open an `.h5ad` file
+
+    ```python
+    atlas.sink_h5ad("result.h5ad", overwrite=True)
+    again = cp.scan("result.h5ad", layer="log1p")
+    again.layers
+    ```
+
+    ```text
+    ['counts', 'log1p', 'normalized']
+    ```
+
+    Like `adata.write_h5ad` and `sc.read_h5ad`. `layer=` is your name for what
+    the file holds as `X`. `scan` reads tables and layers, not embeddings.
+
+-   ### Open 10x data
+
+    ```python
+    folder = "filtered_feature_bc_matrix"
+    cp.convert(folder, "sample.cpx", overwrite=True)
+    sample = cp.scan("sample.cpx")
+    sample = sample.with_default_layer("counts")
+    ```
+
+    Give `convert` the Cell Ranger folder or the `.h5` file. It writes a `.cpx` once; from
+    then on, start with `scan`.
+
+-   ### Go on in scanpy
+
+    ```python
+    result = atlas.to_anndata(var_names="symbol")
+    result.var_names.to_list()
+    ```
+
+    ```text
+    ['CD3E', 'CST3', 'LYZ', 'MS4A1', 'MT-CO1', 'MT-ND1']
+    ```
+
+    A normal `AnnData` in memory. `var_names="symbol"` names the genes by symbol, so that
+    `sc.pl.umap(result, color="CST3")` works.
+
+-   ### Come from scanpy
+
+    ```python
+    imported = cp.from_anndata(
+        adata, "imported.cpx", overwrite=True
+    )
+    imported.layers
+    ```
+
+    ```text
+    ['counts']
+    ```
+
+    What is in `adata.X` becomes the layer `counts`; `layer=` gives it another name. Add an
+    embedding with `with_embedding`, as at the top of this page.
+
+</div>
+
+## Next
+
+- [Getting started](getting-started.md): a first pipeline, from counts to markers.
+- [Moving from scanpy](../migration.md): every common scanpy call and its counterpart.
+- [Feature names](../feature_names.md): the full rules for what a name can mean.
+- [Clustering tutorial](../tutorials/clustering.md): a whole analysis on real data.
