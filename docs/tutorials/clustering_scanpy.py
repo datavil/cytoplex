@@ -99,7 +99,11 @@ def run(samples: Mapping[str, Path]) -> tuple[ad.AnnData, dict[str, float]]:
         )
     lap("leiden")
 
-    sc.tl.rank_genes_groups(adata, groupby="leiden_res_0.50", method="wilcoxon")
+    # `tie_correct=True` is cytoplex's default (and scanpy 2's), not the tutorial's: with it
+    # both sides run the same test.
+    sc.tl.rank_genes_groups(
+        adata, groupby="leiden_res_0.50", method="wilcoxon", tie_correct=True
+    )
     lap("rank genes groups")
     return adata, timings
 

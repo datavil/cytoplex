@@ -134,3 +134,25 @@ def test_pts_adds_the_shares_of_expressing_cells(atlas: _cytoplex.Atlas) -> None
                 detected[groups == group].mean(),
                 detected[others].mean(),
             ]
+
+
+def test_the_defaults_and_the_arguments_of_scanpy_1(atlas: _cytoplex.Atlas) -> None:
+    """Issue 82: scanpy 2's defaults (Wilcoxon, ties corrected, expression averaged)."""
+    default = atlas.rank_genes_groups("few").collect()
+    assert default.equals(
+        atlas.rank_genes_groups(
+            "few", method="wilcoxon", tie_correct=True, mean_in_log_space=False
+        ).collect()
+    )
+    uncorrected = atlas.rank_genes_groups("few", tie_correct=False).collect()
+    assert not default["p_value"].equals(uncorrected["p_value"])
+    in_log_space = atlas.rank_genes_groups("few", mean_in_log_space=True).collect()
+    assert not default["log_fold_change"].equals(in_log_space["log_fold_change"])
+    assert default.drop("log_fold_change").equals(in_log_space.drop("log_fold_change"))
+    # The t-test has no ties to correct: the argument changes nothing, given or not.
+    t_test = atlas.rank_genes_groups("few", method="t-test").collect()
+    for tie_correct in (False, True):
+        given = atlas.rank_genes_groups(
+            "few", method="t-test", tie_correct=tie_correct
+        ).collect()
+        assert t_test.equals(given)

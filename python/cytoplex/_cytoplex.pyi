@@ -2851,14 +2851,14 @@ class Atlas:
         groupby: builtins.str,
         /,
         *,
-        method: typing.Literal["t-test", "wilcoxon"] = "t-test",
+        method: typing.Literal["t-test", "wilcoxon"] = "wilcoxon",
         layer: builtins.str | None = None,
         groups: collections.abc.Sequence[builtins.str] | None = None,
         reference: builtins.str | None = None,
         n_features: builtins.int | None = None,
         rankby_abs: builtins.bool = False,
-        tie_correct: builtins.bool = False,
-        mean_in_log_space: builtins.bool = True,
+        tie_correct: builtins.bool = True,
+        mean_in_log_space: builtins.bool = False,
         pts: builtins.bool = False,
         correction: typing.Literal[
             "benjamini-hochberg", "bonferroni"
@@ -2876,13 +2876,16 @@ class Atlas:
         features by statistic, descending (ties in feature order). Cells with a null label
         are in no group and in every rest.
 
+        The defaults are those of scanpy 2 and closest to Seurat's. scanpy 1's are
+        ``method="t-test", tie_correct=False, mean_in_log_space=True``.
+
         Parameters
         ----------
         groupby : str
             The cell column whose values are the groups (stored, or added by
             ``with_cells``).
-        method : {"t-test", "wilcoxon"}, default="t-test"
-            Welch's t-test, or Wilcoxon's rank-sum test (normal approximation).
+        method : {"t-test", "wilcoxon"}, default="wilcoxon"
+            Wilcoxon's rank-sum test (normal approximation), or Welch's t-test.
         layer : str or None, default=None
             The layer tested (log data, as scanpy expects); ``None`` for the layer the latest ``normalize_total``,
             ``log1p`` or ``scale`` of the plan wrote, else the default layer.
@@ -2895,13 +2898,15 @@ class Atlas:
             Keep the first this many features of each group; ``None`` keeps every feature.
         rankby_abs : bool, default=False
             Order features by the absolute statistic.
-        tie_correct : bool, default=False
-            Wilcoxon only: correct the variance for ties.
-        mean_in_log_space : bool, default=True
-            How the log fold change averages. ``True`` averages the log values, then turns
-            the averages into expression; ``False`` turns each value into expression
-            (``expm1``) and averages that, as Seurat does. It changes only
-            ``log_fold_change``, never the test.
+        tie_correct : bool, default=True
+            Wilcoxon only (the t-test has no ranks and ignores it): correct the variance for
+            ties, as Seurat does. Most values of a gene are tied zeros, and without the
+            correction the p-values are too large.
+        mean_in_log_space : bool, default=False
+            How the log fold change averages. ``False`` turns each value into expression
+            (``expm1``) and averages that, as Seurat does; ``True`` averages the log values,
+            then turns the averages into expression. It changes only ``log_fold_change``,
+            never the test.
         pts : bool, default=False
             Add ``fraction_in_group`` and ``fraction_in_reference``: the share (0 to 1) of
             cells whose value is not zero, in the group and in the ``reference`` (or the

@@ -124,6 +124,9 @@ def child(task: str, threads: int, paths: list[str]) -> dict[str, Any]:
                 "leiden",
                 method=method,  # pyright: ignore[reportArgumentType]
                 layer="log1p",
+                # scanpy 1's defaults, which the `scanpy_rank` arm runs.
+                tie_correct=False,
+                mean_in_log_space=True,
                 threads=threads,
             )
             .collect()

@@ -302,7 +302,7 @@ def test_results(tmp_path: Path, method: Literal["t-test", "wilcoxon"]) -> None:
     and scores (the first 7 for Wilcoxon, as there)."""
     frame = (
         _atlas(tmp_path, _marker_counts(), {"group": ["0"] * 10 + ["1"] * 90})
-        .rank_genes_groups("group", method=method, n_features=20)
+        .rank_genes_groups("group", method=method, n_features=20, tie_correct=False)
         .collect()
     )
     n = 7 if method == "wilcoxon" else 20

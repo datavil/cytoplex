@@ -119,8 +119,8 @@ pub struct RankGenesGroups {
 }
 
 impl RankGenesGroups {
-    /// Test every group of `groupby` against the rest with `method`, scanpy's
-    /// defaults otherwise.
+    /// Test every group of `groupby` against the rest with `method`, with the defaults of
+    /// scanpy 2 otherwise (ties corrected, expression averaged; deviations.md).
     pub fn new(groupby: impl Into<String>, method: DifferentialTest) -> Self {
         Self {
             groupby: groupby.into(),
@@ -130,8 +130,8 @@ impl RankGenesGroups {
             reference: None,
             n_features: None,
             rankby_abs: false,
-            tie_correct: false,
-            mean_in_log_space: true,
+            tie_correct: true,
+            mean_in_log_space: false,
             pts: false,
             correction: PValueCorrection::BenjaminiHochberg,
             max_rank_values: DEFAULT_MAX_RANK_VALUES,

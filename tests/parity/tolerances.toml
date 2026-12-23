@@ -448,7 +448,7 @@ value = 5.5
 kind = "floor"
 task = "10.7"
 tests = ["tests/test_clustering_tutorial.py"]
-reason = "Mean shared features among each cluster's top 10 Wilcoxon markers; the clusterings differ slightly (measured 6.6 of 10)."
+reason = "Mean shared features among each cluster's top 10 Wilcoxon markers; both sides correct for ties; the clusterings differ slightly (measured 7.1 of 10)."
 
 [readme.qc_percent]
 value = 1e-6

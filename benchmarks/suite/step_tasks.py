@@ -492,7 +492,13 @@ def _rank(method: Any) -> Arm:
             .normalize_total(1e4, into="normalized")
             .log1p(layer="normalized", into="log1p")
             .rank_genes_groups(
-                "cluster", method=method, layer="log1p", threads=call.threads
+                "cluster",
+                method=method,
+                layer="log1p",
+                # scanpy 1's defaults, which `_rank_scanpy` runs.
+                tie_correct=False,
+                mean_in_log_space=True,
+                threads=call.threads,
             )
             .collect()
         )
