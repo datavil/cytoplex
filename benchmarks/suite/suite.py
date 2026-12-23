@@ -756,7 +756,10 @@ def main() -> int:
         threads=threads,
         rounds=arguments.rounds,
         data_dir=data_dir,
-        keep_free=int(arguments.keep_free_gb * shapes.GIGABYTE),
+        # The smoke run writes a few MB, and must pass on a small disk such as CI's.
+        keep_free=0
+        if arguments.smoke
+        else int(arguments.keep_free_gb * shapes.GIGABYTE),
         timeout=arguments.timeout,
         limits=not arguments.no_limits,
         keep_opt_in=arguments.keep_million,

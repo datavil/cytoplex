@@ -3282,6 +3282,26 @@ The estimate counted the held layers, so a `memory_limit` was kept: a tight one 
 them. A call that also reads a gene (`select("X_pca:0", "CD3E")`) does pass twice, and
 still holds the layers without a limit.
 
+## Disk syncs of temporary stores: not worth skipping
+
+`to_numpy`, `to_scipy`, `cells.to_polars` and `collect` write a temporary store and delete it later, yet
+sync it to disk as `sink_zarr` does. A build with the syncs switched off, against the normal one, in
+alternating order (Dec 23, 2026, Apple M4 Pro, load 6 to 10; medians in ms). Warm: the fastest of 5
+calls after a first one, 7 processes; the 102k rows are the first call of a process, 6 of each.
+
+| call | with syncs | without |
+|---|---|---|
+| `cells.to_polars()` after a `pca`, pbmc3k | 14 | 7 |
+| `layer("n").to_scipy()`, pbmc3k | 59 | 52 |
+| `pca(...).embedding("X_pca").to_numpy()`, pbmc3k | 165 | 157 |
+| `collect()`, pbmc3k | 221 | 202 |
+| `collect()`, 102k cells | 1,670 | 1,632 |
+| `layer("n").to_scipy()`, 102k cells | 1,798 | 1,768 |
+
+At most 20 ms on pbmc3k and 2% at 102k cells, the same with another program writing to the disk all the
+time, so the writer keeps its one, durable way to finish a store. What makes a first `to_numpy` slow is the
+first call of a process (270 ms against 165 ms), which `select` pays too without a temporary store.
+
 ## A store in one file against a folder (issue #75)
 
 `benchmarks/scanpy_workflow/one_file.py`, interleaved with `interleave.py`; 100,000 cells x
