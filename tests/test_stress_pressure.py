@@ -33,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from collections import Counter
 from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
@@ -106,6 +107,14 @@ def _version_at(target: Path) -> int:
     return version
 
 
+def _remove(store: Path) -> None:
+    """Delete a store: one file or a folder."""
+    if store.is_dir():
+        shutil.rmtree(store)
+    else:
+        store.unlink()
+
+
 def _leftovers(folder: Path) -> list[str]:
     return sorted(path.name for path in folder.iterdir() if ".cpx-" in path.name)
 
@@ -115,6 +124,9 @@ def _leftovers(folder: Path) -> list[str]:
 WRITES: dict[str, Callable[[Path, Path], object]] = {
     "store.cpx": lambda source, target: cytoplex.scan(source).sink_zarr(
         target, overwrite=True
+    ),
+    "folder.cpx": lambda source, target: cytoplex.scan(source).sink_zarr(
+        target, layout="folder", overwrite=True
     ),
     "file.h5ad": lambda source, target: cytoplex.scan(source).sink_h5ad(
         target, overwrite=True
@@ -161,6 +173,7 @@ def test_cancelled_at_any_moment(
 
 
 def _kill_during_writes(old: Path, new: Path, target: Path, delay: float) -> None:
+    """Kill a process that writes to ``target``, whose name is one of ``WRITES``."""
     child = subprocess.Popen(
         [sys.executable, __file__, "write", str(old), str(new), str(target)],
         stdout=subprocess.PIPE,
@@ -176,16 +189,19 @@ def _kill_during_writes(old: Path, new: Path, target: Path, delay: float) -> Non
         child.wait()
 
 
-def test_killed_at_any_moment(versions: tuple[Path, Path], tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["store.cpx", "folder.cpx"])
+def test_killed_at_any_moment(
+    versions: tuple[Path, Path], tmp_path: Path, name: str
+) -> None:
     old, new = versions
-    target = tmp_path / "store.cpx"
+    target = tmp_path / name
     outcomes: Counter[str] = Counter()
     for delay in _rng().uniform(0, 0.3, 2 * SCALE):
         _kill_during_writes(old, new, target, delay)
         # A first write that was killed leaves nothing or a whole store.
         for fresh in tmp_path.glob("fresh*.cpx"):
             assert _version_at(fresh) in (1, 2)
-            shutil.rmtree(fresh)
+            _remove(fresh)
         aside = [path for path in tmp_path.iterdir() if ".cpx-old-" in path.name]
         if target.exists():
             assert _version_at(target) in (1, 2)
@@ -199,11 +215,11 @@ def test_killed_at_any_moment(versions: tuple[Path, Path], tmp_path: Path) -> No
         else:
             outcomes["not written yet"] += 1
         for path in aside:
-            shutil.rmtree(path)
+            _remove(path)
         # The next write works and removes what the killed one left.
-        WRITES["store.cpx"](new, target)
+        WRITES[name](new, target)
         assert _version_at(target) == 2
-        assert [n for n in _leftovers(tmp_path) if n.startswith(".store.cpx")] == []
+        assert [n for n in _leftovers(tmp_path) if n.startswith(f".{name}")] == []
     print(dict(outcomes))
 
 
@@ -328,7 +344,8 @@ def test_a_full_disk(versions: tuple[Path, Path], name: str) -> None:
 
 @pytest.fixture(scope="module")
 def analysed(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A small store with layers, tables, an embedding, its loadings and two graphs."""
+    """A small store with layers, tables, an embedding, its loadings and two graphs, as a
+    folder: its files are damaged one by one. ``one_file`` is the same store in one."""
     folder = tmp_path_factory.mktemp("analysed")
     rng = np.random.default_rng(1)
     cells = pandas.DataFrame(
@@ -344,8 +361,14 @@ def analysed(tmp_path_factory: pytest.TempPathFactory) -> Path:
     atlas = cytoplex.scan(folder / "source.cpx").with_default_layer("counts")
     atlas = atlas.log1p(layer="counts", into="log")
     atlas = atlas.pca(layer="log", n_components=4, seed=0).neighbors(n_neighbors=5)
-    atlas.sink_zarr(folder / "store.cpx")
+    atlas.sink_zarr(folder / "store.cpx", layout="folder")
     return folder / "store.cpx"
+
+
+@pytest.fixture(scope="module")
+def one_file(analysed: Path) -> Path:
+    cytoplex.pack(analysed, analysed.with_name("one.cpx"))
+    return analysed.with_name("one.cpx")
 
 
 def _everything(store: Path) -> dict[str, bytes]:
@@ -378,7 +401,9 @@ def _bytes(matrix: Any) -> bytes:
 
 
 def _files(store: Path) -> list[Path]:
-    return sorted(p.relative_to(store) for p in store.rglob("*") if p.is_file())
+    files = sorted(p.relative_to(store) for p in store.rglob("*") if p.is_file())
+    assert files, "not a store folder"
+    return files
 
 
 def _holds_values(file: Path) -> bool:
@@ -434,6 +459,38 @@ def test_a_changed_byte_never_crashes(analysed: Path) -> None:
                 found = attempt(lambda: _everything(analysed))
             if found is not None and not _holds_values(file):
                 assert found == expected, file
+
+
+def test_a_cut_or_extended_one_file_store(one_file: Path) -> None:
+    expected, content = _everything(one_file), one_file.read_bytes()
+    cuts = [0, 1, 21, len(content) - 1, *_rng().integers(0, len(content), 20 * SCALE)]
+    for damage in [content + b"\0", content * 2, *(content[: int(c)] for c in cuts)]:
+        with _damaged(one_file, damage):
+            found = attempt(lambda: _everything(one_file))
+        assert found is None or found == expected, len(damage)
+        if len(damage) < len(content):
+            assert found is None, f"cut to {len(damage)} bytes and nothing said so"
+
+
+def test_a_changed_byte_in_a_one_file_store(one_file: Path) -> None:
+    """In the list of contents and the headers before the entries: no wrong value, but
+    for the checksums and dates, which reading does not use. Anywhere: no crash."""
+    expected, rng = _everything(one_file), _rng()
+    content = one_file.read_bytes()
+    with zipfile.ZipFile(one_file) as store:
+        start = store.start_dir
+        headers = [entry.header_offset for entry in store.infolist()]
+    listed = [int(p) for p in rng.integers(start, len(content), 60 * SCALE)]
+    headed = [at + int(rng.integers(30)) for at in headers]
+    for position in listed + headed:
+        changed = bytearray(content)
+        changed[position] ^= int(rng.integers(1, 256))
+        with _damaged(one_file, bytes(changed)):
+            found = attempt(lambda: _everything(one_file))
+        assert found is None or found == expected, position
+    for _ in range(20 * SCALE):
+        with _damaged(one_file, _changed(content, rng)):
+            attempt(lambda: _everything(one_file))
 
 
 @pytest.mark.parametrize("table", ["cells", "features"])
@@ -591,13 +648,14 @@ def test_a_large_run_stays_within_its_limit(
 
 def _write_until_killed(old: str, new: str, target: str) -> None:
     print("writing", flush=True)
+    layout = "folder" if Path(target).name == "folder.cpx" else "file"
     sources = [cytoplex.scan(old), cytoplex.scan(new)]
     number = os.getpid() * 1000
     while True:
         number += 1
         source: Atlas = sources[number % 2]
-        source.sink_zarr(target, overwrite=True)
-        source.sink_zarr(Path(target).with_name(f"fresh{number}.cpx"))
+        source.sink_zarr(target, layout=layout, overwrite=True)
+        source.sink_zarr(Path(target).with_name(f"fresh{number}.cpx"), layout=layout)
 
 
 def _fail_h5ad(source: str, target: str, at_most: str, times: str) -> None:
