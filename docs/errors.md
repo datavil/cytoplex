@@ -237,7 +237,7 @@ A path is not a cytoplex store: its root zarr.json is missing or has no format_v
 
 - Class: `CorruptStoreError`
 - Message: `'{store}' is not a cytoplex store: {problem}`
-- Hint: `check the path; a cytoplex store has a root zarr.json with attributes.cytoplex.format_version, written last, so an interrupted write leaves none`
+- Hint: `check the path; a cytoplex store has a root zarr.json with attributes.cytoplex.format_version, written last, so an interrupted write leaves none. scan also reads .h5ad files and the .zarr folders anndata >= 0.8 writes (their root has encoding-type 'anndata')`
 - Fields:
     - `store` (str): The store path. Example: `pbmc.cpx`.
     - `problem` (str): What is missing or wrong. Example: `no root zarr.json`.

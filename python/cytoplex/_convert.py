@@ -1,4 +1,4 @@
-"""``cytoplex.convert``: import an ``.h5ad``, 10x ``.h5`` or Matrix Market input (task 2.6).
+"""``cytoplex.convert``: import an ``.h5ad``, AnnData ``.zarr``, 10x ``.h5`` or Matrix Market input.
 
 What it does: checks nothing itself; passes the arguments to the Rust importer
 (``cytoplex_store::convert``), which streams the input into a new store.
@@ -38,7 +38,7 @@ def convert(
     code ``-1``, masked nullable entries, and ``NaN`` in a float column (anndata has no
     nullable float). A ``NaN`` in a matrix stays a value.
 
-    In an ``.h5ad`` file, a text column named ``cell_id`` in ``obs`` or ``feature_id`` in
+    In an AnnData, a text column named ``cell_id`` in ``obs`` or ``feature_id`` in
     ``var`` holds the IDs, as ``Atlas.to_anndata(var_names="symbol")`` writes them; the index
     does otherwise. An index with a name of its own is then kept as a column.
 
@@ -46,7 +46,9 @@ def convert(
     ----------
     source : str or os.PathLike[str]
         One of: an ``.h5ad`` file written by anndata >= 0.8 (``X`` dense, CSR or CSC;
-        ``layers`` and ``obs``/``var`` columns are imported too); a 10x ``.h5`` file from
+        ``layers`` and ``obs``/``var`` columns are imported too); the Zarr folder (v2 or v3)
+        ``AnnData.write_zarr`` of anndata >= 0.8 writes, read as an ``.h5ad`` file is and
+        told by its content, whatever its name; a 10x ``.h5`` file from
         Cell Ranger (v2 or v3); a 10x matrix directory holding ``matrix.mtx``,
         ``barcodes.tsv`` and ``features.tsv`` or ``genes.tsv`` (each optionally
         gzipped), or the ``.mtx`` file in it.
@@ -54,11 +56,12 @@ def convert(
         Path of the new store.
     layer : str or None, default=None
         Layer name of the main matrix (``X``, or the 10x counts). ``None``: the name
-        ``sink_h5ad`` or ``to_anndata`` recorded for ``X`` in an ``.h5ad``, else
+        ``sink_h5ad`` or ``to_anndata`` recorded for ``X`` in an AnnData, else
         ``"counts"``. The record is of the export: after changing ``X``, name what it holds
         now. ``.h5ad`` layers keep their own names.
     raw_layer : str or None, default=None
-        For an ``.h5ad`` file only: layer name of ``raw.X``. Files with a normalized ``X``,
+        For an ``.h5ad`` file or AnnData ``.zarr`` folder only: layer name of ``raw.X``.
+        Files with a normalized ``X``,
         such as CELLxGENE's, keep the counts there: ``layer="lognorm",
         raw_layer="counts"``. ``raw`` must have the features of ``X`` in the same order.
         ``None``: ``raw`` is not imported.
@@ -90,7 +93,8 @@ def convert(
     DuplicateIdError
         ``CP-E101``: repeated IDs with ``on_duplicate_ids="error"``.
     InputFileError
-        ``CP-E120``: an unknown file kind, encoding or dtype, or a ``raw_layer`` for an
+        ``CP-E120``: an unknown kind of file or folder, encoding,
+        dtype or Zarr codec, or a ``raw_layer`` for an
         input without ``raw`` or whose ``raw`` has other features than ``X``; ``CP-E121``: invalid
         input values or structure, such as a negative count in an integer matrix.
     StoreInputError
@@ -99,7 +103,8 @@ def convert(
         ``layer="X"``), ``CP-E104`` for a bad
         ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
         ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
-        ``CP-E118`` if ``target`` exists and may not be replaced.
+        ``CP-E118`` if ``target`` exists and may not be replaced, or lies in the ``.zarr``
+        folder read.
     StoreIOError
         ``CP-E110``: ``source`` is missing or unreadable, or the store cannot be written.
 
@@ -108,7 +113,8 @@ def convert(
     Memory: the cell and feature tables, one cell block per layer and, for matrices not
     stored by cell (CSC ``X``, Matrix Market), up to 256 MiB of entries per layer;
     such inputs are read ``1 + entries / 256 MiB`` times instead of being loaded whole.
-    Dense ``X`` is read in slabs of at most 256 MiB.
+    Dense ``X`` is read in slabs of at most 256 MiB. The chunks of a ``.zarr`` folder are
+    decoded whole, some at a time.
 
     Examples
     --------

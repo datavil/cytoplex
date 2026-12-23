@@ -1,4 +1,6 @@
-//! `.h5ad` input (anndata >= 0.8 on-disk format, task 2.6, format.md §12).
+//! AnnData input: `.h5ad` files and `.zarr` folders (anndata >= 0.8 on-disk format, task
+//! 2.6, issue 76, format.md §12). Both hold the same groups, arrays and attributes, which
+//! `import_file` reads from either.
 //!
 //! Does: read `obs` and `var` (dataframe 0.2.0: `_index`, `column-order`; columns
 //! `array`, `string-array`, `categorical`, `nullable-integer`, `nullable-boolean`,
@@ -17,8 +19,6 @@
 
 use cytoplex_core::member_name_problem;
 use cytoplex_error::CytoplexError;
-use hdf5_metno::types::TypeDescriptor;
-use hdf5_metno::{Dataset, Location};
 use polars::prelude::{
     ChunkApply, Column, DataFrame, DataType, FrozenCategories, IdxCa, IntoColumn, IntoSeries,
     NamedFrom, Series,
@@ -26,9 +26,10 @@ use polars::prelude::{
 
 use crate::export_h5ad::X_LAYER_KEY;
 use crate::import_convert::{DEFAULT_MAIN_LAYER, Import, ImportLayer};
-use crate::import_h5::{
-    H5File, attr_bool, attr_string, attr_strings, attr_u64s, descriptor, is_float64, length_1d,
-    matrix_dtype, numeric_series, read_all, read_strings, scalar_string,
+use crate::import_file::{
+    Attributed, ElementKind, InputArray, InputFile, InputGroup, attr_bool, attr_string,
+    attr_strings, attr_u64s, element_kind, is_float64, length_1d, matrix_dtype, numeric_series,
+    read_all, read_strings, scalar_string,
 };
 use crate::import_h5_matrix::{CscEntries, CsrRows, DenseRows, SparseParts};
 use crate::import_rows::RowSource;
@@ -37,10 +38,10 @@ use crate::table_axis::TableAxis;
 
 /// What to do with a file anndata < 0.8 wrote.
 const OLD_ANNDATA: &str =
-    "read the file with anndata >= 0.8 and save it again with write_h5ad, then convert it";
+    "read it with anndata >= 0.8 and save it again with write_h5ad or write_zarr, then convert it";
 
 /// The `(encoding-type, encoding-version)` of a member, if it has them.
-fn encoding(location: &Location) -> Option<(String, String)> {
+fn encoding(location: &impl Attributed) -> Option<(String, String)> {
     let kind = attr_string(location, "encoding-type")?;
     let version = attr_string(location, "encoding-version").unwrap_or_default();
     Some((kind, version))
@@ -61,9 +62,9 @@ fn known_version(kind: &str) -> Option<&'static str> {
 /// # Errors
 /// `CP-E120` if it has no encoding, or an unknown type or version.
 fn checked_encoding(
-    file: &H5File,
+    file: &InputFile,
     member: &str,
-    location: &Location,
+    location: &impl Attributed,
     accepted: &str,
 ) -> Result<String, CytoplexError> {
     let Some((kind, version)) = encoding(location) else {
@@ -92,30 +93,30 @@ pub(crate) const RAW_MATRIX: &str = "raw/X";
 
 /// The layer name the export that wrote the file recorded for `X` ([`X_LAYER_KEY`]). `None`
 /// for a file without the record, or with one that is no layer name: it is ignored.
-fn recorded_x_layer(file: &H5File) -> Option<String> {
-    let dataset = file.file.dataset(&format!("uns/{X_LAYER_KEY}")).ok()?;
-    scalar_string(&dataset).filter(|name| member_name_problem(name).is_none())
+fn recorded_x_layer(file: &InputFile) -> Option<String> {
+    let array = file.find_array(&format!("uns/{X_LAYER_KEY}")).ok()??;
+    scalar_string(&array).filter(|name| member_name_problem(name).is_none())
 }
 
 /// The layer name of `X`: `given`, else the one the file records, else
 /// [`DEFAULT_MAIN_LAYER`].
-pub(crate) fn x_layer_name(file: &H5File, given: Option<&str>) -> String {
+pub(crate) fn x_layer_name(file: &InputFile, given: Option<&str>) -> String {
     given
         .map(str::to_owned)
         .or_else(|| recorded_x_layer(file))
         .unwrap_or_else(|| DEFAULT_MAIN_LAYER.to_owned())
 }
 
-/// Read an `.h5ad` file: tables now, matrices as row sources; `raw/X` as the last layer
+/// Read an AnnData input: tables now, matrices as row sources; `raw/X` as the last layer
 /// if `raw_layer` names it.
 pub(crate) fn read_h5ad<'a>(
-    file: &'a H5File,
+    file: &'a InputFile,
     x_layer: Option<&str>,
     raw_layer: Option<&str>,
     budget_bytes: u64,
     block_rows: u64,
 ) -> Result<Import<'a>, CytoplexError> {
-    checked_encoding(file, "/", &file.file, OLD_ANNDATA)?;
+    checked_encoding(file, "/", &file.group("/", OLD_ANNDATA)?, OLD_ANNDATA)?;
     let mut ordered = Vec::new();
     let cells = read_dataframe(file, "obs", TableAxis::Cells, None, &mut ordered)?;
     let features = read_dataframe(file, "var", TableAxis::Features, None, &mut ordered)?;
@@ -134,10 +135,7 @@ pub(crate) fn read_h5ad<'a>(
     if file.exists("layers") {
         let group = file.group("layers", "store layers as a dict group")?;
         checked_encoding(file, "layers", &group, "store layers as a dict group")?;
-        let names = group
-            .member_names()
-            .map_err(|error| file.read_error("layers", error))?;
-        for name in names {
+        for name in file.member_names("layers")? {
             let member = format!("layers/{name}");
             layers.push(ImportLayer {
                 name,
@@ -153,7 +151,11 @@ pub(crate) fn read_h5ad<'a>(
         });
     }
     Ok(Import {
-        kind: "h5ad",
+        kind: if file.hdf5().is_some() {
+            "h5ad"
+        } else {
+            "anndata_zarr"
+        },
         cells,
         features,
         ordered,
@@ -166,7 +168,7 @@ pub(crate) fn read_h5ad<'a>(
 ///
 /// # Errors
 /// `CP-E120` if the file has no `raw/X`, or `raw/var` has other features.
-fn check_raw_features(file: &H5File) -> Result<(), CytoplexError> {
+fn check_raw_features(file: &InputFile) -> Result<(), CytoplexError> {
     if !file.exists("raw") || !file.exists(RAW_MATRIX) {
         return Err(file.unsupported(
             RAW_MATRIX,
@@ -198,7 +200,7 @@ fn check_raw_features(file: &H5File) -> Result<(), CytoplexError> {
 }
 
 /// The index of the dataframe group `member`.
-fn index_values(file: &H5File, member: &str) -> Result<Vec<Option<String>>, CytoplexError> {
+fn index_values(file: &InputFile, member: &str) -> Result<Vec<Option<String>>, CytoplexError> {
     let group = file.group(member, "store obs and var as anndata dataframes")?;
     string_element(
         file,
@@ -207,14 +209,14 @@ fn index_values(file: &H5File, member: &str) -> Result<Vec<Option<String>>, Cyto
 }
 
 /// The name of the member that holds the index of a dataframe group.
-fn index_name(file: &H5File, member: &str, group: &Location) -> Result<String, CytoplexError> {
+fn index_name(file: &InputFile, member: &str, group: &InputGroup) -> Result<String, CytoplexError> {
     attr_string(group, "_index")
         .ok_or_else(|| file.unsupported(member, "it has no _index attribute", OLD_ANNDATA))
 }
 
 /// A matrix member (`X`, a layer or `raw/X`) as a row source.
 pub(crate) fn matrix<'a>(
-    file: &'a H5File,
+    file: &'a InputFile,
     member: &str,
     shape: (u64, u64),
     budget_bytes: u64,
@@ -228,14 +230,10 @@ pub(crate) fn matrix<'a>(
         problem: format!("its shape is {found:?}, but obs and var give [{n_cells}, {n_features}]"),
         advice: "save the file again with anndata, which keeps X, obs and var aligned".to_owned(),
     };
-    if let Ok(dataset) = file.file.dataset(member) {
+    if let Some(dataset) = file.find_array(member)? {
         checked_encoding(file, member, &dataset, accepted)
             .and_then(|kind| expect_kind(file, member, &kind, &["array"], accepted))?;
-        let found: Vec<u64> = dataset
-            .shape()
-            .iter()
-            .map(|&length| length as u64)
-            .collect();
+        let found = dataset.shape();
         if found != [n_cells, n_features] {
             return Err(shape_error(&found));
         }
@@ -257,7 +255,7 @@ pub(crate) fn matrix<'a>(
     if found != [n_cells, n_features] {
         return Err(shape_error(&found));
     }
-    let data = file.dataset(&format!("{member}/data"), accepted)?;
+    let data = file.array(&format!("{member}/data"), accepted)?;
     let dtype = matrix_dtype(file, &format!("{member}/data"), &data)?;
     // scipy sums repeated float32 entries in float32, float64 ones in float64.
     let f32_sums = !is_float64(file, &format!("{member}/data"), &data)?;
@@ -288,7 +286,7 @@ pub(crate) fn matrix<'a>(
 
 /// `CP-E120` unless `kind` is one of `allowed`.
 fn expect_kind(
-    file: &H5File,
+    file: &InputFile,
     member: &str,
     kind: &str,
     allowed: &[&str],
@@ -312,7 +310,7 @@ fn expect_kind(
 /// `var_names` keeps them there): then that column is, and the index, if it has a name of
 /// its own, becomes a column (format.md §12).
 pub(crate) fn read_dataframe(
-    file: &H5File,
+    file: &InputFile,
     member: &str,
     axis: TableAxis,
     only: Option<&[&str]>,
@@ -331,15 +329,27 @@ pub(crate) fn read_dataframe(
     let wanted = |name: &str| only.is_none_or(|only| only.contains(&name));
     let read_column = |name: &str| {
         let column_member = format!("{member}/{name}");
-        let (series, is_ordered) = column(file, &column_member, name)?;
-        if series.len() as u64 != n_rows {
-            return Err(CytoplexError::InvalidInput {
+        let check = |rows: u64| {
+            if rows == n_rows {
+                return Ok(());
+            }
+            Err(CytoplexError::InvalidInput {
                 path: file.label(&column_member),
                 location: "the whole column".to_owned(),
-                problem: format!("it has {} rows, but the index has {n_rows}", series.len()),
+                problem: format!("it has {rows} rows, but the index has {n_rows}"),
                 advice: "save the file again with anndata, which keeps columns aligned".to_owned(),
-            });
+            })
+        };
+        // Before it is read: a damaged length may ask for any amount of memory.
+        for part in ["", "/codes", "/values"] {
+            if let Some(array) = file.find_array(&format!("{column_member}{part}"))?
+                && let [rows] = array.shape()[..]
+            {
+                check(rows)?;
+            }
         }
+        let (series, is_ordered) = column(file, &column_member, name)?;
+        check(series.len() as u64)?;
         Ok((series, is_ordered))
     };
     let id_name = axis.id_column();
@@ -376,7 +386,7 @@ pub(crate) fn read_dataframe(
 ///
 /// # Errors
 /// `CP-E121` if it does not hold text.
-fn text_ids(file: &H5File, member: &str, ids: Series) -> Result<Series, CytoplexError> {
+fn text_ids(file: &InputFile, member: &str, ids: Series) -> Result<Series, CytoplexError> {
     let name = ids.name().clone();
     if matches!(ids.dtype(), DataType::String | DataType::Enum(..)) {
         return ids
@@ -395,9 +405,9 @@ fn text_ids(file: &H5File, member: &str, ids: Series) -> Result<Series, Cytoplex
 }
 
 /// A string element (`string-array` or `nullable-string-array`) as optional strings.
-fn string_element(file: &H5File, member: &str) -> Result<Vec<Option<String>>, CytoplexError> {
+fn string_element(file: &InputFile, member: &str) -> Result<Vec<Option<String>>, CytoplexError> {
     let accepted = "store the index as strings (string-array or nullable-string-array)";
-    if let Ok(dataset) = file.file.dataset(member) {
+    if let Some(dataset) = file.find_array(member)? {
         let kind = checked_encoding(file, member, &dataset, accepted)?;
         expect_kind(file, member, &kind, &["string-array"], accepted)?;
         return Ok(read_strings(file, member, &dataset)?
@@ -410,7 +420,6 @@ fn string_element(file: &H5File, member: &str) -> Result<Vec<Option<String>>, Cy
     expect_kind(file, member, &kind, &["nullable-string-array"], accepted)?;
     let (values, mask) = masked(file, member)?;
     let strings = read_strings(file, &format!("{member}/values"), &values)?;
-    check_mask_length(file, member, strings.len(), mask.len())?;
     Ok(strings
         .into_iter()
         .zip(mask)
@@ -419,17 +428,23 @@ fn string_element(file: &H5File, member: &str) -> Result<Vec<Option<String>>, Cy
 }
 
 /// The `values` dataset and `mask` of a nullable group.
-fn masked(file: &H5File, member: &str) -> Result<(Dataset, Vec<bool>), CytoplexError> {
+fn masked(file: &InputFile, member: &str) -> Result<(InputArray, Vec<bool>), CytoplexError> {
     let accepted = "a nullable array has datasets values and mask";
-    let values = file.dataset(&format!("{member}/values"), accepted)?;
+    let values = file.array(&format!("{member}/values"), accepted)?;
     let mask_member = format!("{member}/mask");
-    let mask_dataset = file.dataset(&mask_member, accepted)?;
+    let mask_dataset = file.array(&mask_member, accepted)?;
+    check_mask_length(
+        file,
+        member,
+        length_1d(file, &format!("{member}/values"), &values)? as usize,
+        length_1d(file, &mask_member, &mask_dataset)? as usize,
+    )?;
     let mask = read_all::<bool>(file, &mask_member, &mask_dataset)?;
     Ok((values, mask))
 }
 
 fn check_mask_length(
-    file: &H5File,
+    file: &InputFile,
     member: &str,
     n_values: usize,
     n_mask: usize,
@@ -461,9 +476,9 @@ fn nan_to_null(series: Series) -> Series {
 
 /// One dataframe column as a series named `name`, and whether it is an ordered
 /// categorical.
-fn column(file: &H5File, member: &str, name: &str) -> Result<(Series, bool), CytoplexError> {
+fn column(file: &InputFile, member: &str, name: &str) -> Result<(Series, bool), CytoplexError> {
     let accepted = "store columns as numeric or boolean arrays, strings, categoricals or nullable integers, booleans or strings";
-    if let Ok(dataset) = file.file.dataset(member) {
+    if let Some(dataset) = file.find_array(member)? {
         let kind = checked_encoding(file, member, &dataset, accepted)?;
         expect_kind(file, member, &kind, &["array", "string-array"], accepted)?;
         length_1d(file, member, &dataset)?;
@@ -481,12 +496,6 @@ fn column(file: &H5File, member: &str, name: &str) -> Result<(Series, bool), Cyt
         "nullable-integer" | "nullable-boolean" => {
             let (values, mask) = masked(file, member)?;
             let values_member = format!("{member}/values");
-            check_mask_length(
-                file,
-                member,
-                length_1d(file, &values_member, &values)? as usize,
-                mask.len(),
-            )?;
             let series = numeric_series(file, &values_member, name, &values, Some(&mask))?;
             Ok((series, false))
         }
@@ -505,17 +514,17 @@ fn column(file: &H5File, member: &str, name: &str) -> Result<(Series, bool), Cyt
 /// A categorical column: string categories give an `Enum` (order and unused
 /// categories kept), numeric categories a numeric column. Code `-1` is null.
 fn categorical(
-    file: &H5File,
+    file: &InputFile,
     member: &str,
     name: &str,
-    group: &Location,
+    group: &InputGroup,
 ) -> Result<(Series, bool), CytoplexError> {
     let accepted = "a categorical has datasets codes and categories";
     let codes_member = format!("{member}/codes");
-    let codes_dataset = file.dataset(&codes_member, accepted)?;
+    let codes_dataset = file.array(&codes_member, accepted)?;
     let codes = read_all::<i64>(file, &codes_member, &codes_dataset)?;
     let categories_member = format!("{member}/categories");
-    let categories = file.dataset(&categories_member, accepted)?;
+    let categories = file.array(&categories_member, accepted)?;
     let n_categories = length_1d(file, &categories_member, &categories)?;
     let mut positions = Vec::with_capacity(codes.len());
     for (row, &code) in codes.iter().enumerate() {
@@ -529,13 +538,7 @@ fn categorical(
         }
         positions.push((code >= 0).then_some(code as u32));
     }
-    let is_string = matches!(
-        descriptor(file, &categories_member, &categories)?,
-        TypeDescriptor::VarLenUnicode
-            | TypeDescriptor::VarLenAscii
-            | TypeDescriptor::FixedAscii(_)
-            | TypeDescriptor::FixedUnicode(_)
-    );
+    let is_string = element_kind(file, &categories_member, &categories)?.0 == ElementKind::Text;
     if !is_string {
         let values = nan_to_null(numeric_series(
             file,

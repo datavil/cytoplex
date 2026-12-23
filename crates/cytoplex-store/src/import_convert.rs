@@ -1,5 +1,5 @@
-//! `convert`: import an `.h5ad`, 10x `.h5` or Matrix Market directory into a new store
-//! (task 2.6).
+//! `convert`: import an `.h5ad`, AnnData Zarr folder (issue 76), 10x `.h5` or Matrix Market
+//! directory into a new store (task 2.6).
 //!
 //! Does: detect the input kind, read its tables, apply the duplicate-ID policy before
 //! any matrix is read, then stream every matrix through [`StoreWriter`] one cell block
@@ -9,19 +9,22 @@
 //! `memory_budget_bytes` of buffered entries per such layer (see `import_transpose`).
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cytoplex_error::CytoplexError;
 use polars::prelude::DataFrame;
 use sha2::{Digest, Sha256};
 
+use crate::atomic_dir::is_cytoplex_store;
+use crate::concat::check_target;
 use crate::import_10x::read_10x;
-use crate::import_h5::H5File;
+use crate::import_file::InputFile;
 use crate::import_h5ad::read_h5ad;
 use crate::import_ids::{OnDuplicateIds, suffix_ids};
 use crate::import_mtx::{MtxFiles, read_mtx};
 use crate::import_rows::RowSource;
 use crate::import_symbols::add_symbols;
+use crate::import_zarr::is_anndata_zarr;
 use crate::store_json::ImportSource;
 use crate::store_layout::StoreLayout;
 use crate::store_writer::{LayerSpec, StoreWriter};
@@ -98,7 +101,7 @@ pub(crate) struct ImportLayer<'a> {
 
 /// An input, read up to its matrices.
 pub(crate) struct Import<'a> {
-    /// `ImportSource::kind`: `h5ad`, `10x_h5` or `mtx`.
+    /// `ImportSource::kind`: `h5ad`, `anndata_zarr`, `10x_h5` or `mtx`.
     pub kind: &'static str,
     /// Cell table, `cell_id` first, one row per matrix row.
     pub cells: DataFrame,
@@ -115,6 +118,7 @@ pub(crate) struct Import<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InputKind {
     H5ad,
+    AnndataZarr,
     TenxH5,
     Mtx,
 }
@@ -129,6 +133,28 @@ pub(crate) fn input_kind(source: &Path) -> Result<InputKind, CytoplexError> {
         });
     }
     if source.is_dir() {
+        if is_anndata_zarr(source) {
+            return Ok(InputKind::AnndataZarr);
+        }
+        // Without a matrix the folder is not 10x output that lacks a file: it may be any.
+        if is_cytoplex_store(source) {
+            return Err(CytoplexError::UnsupportedInput {
+                path: text,
+                problem: "it is a cytoplex store already".to_owned(),
+                accepted: "open it with cytoplex.scan; cytoplex.pack and unpack change its layout"
+                    .to_owned(),
+            });
+        }
+        if !["matrix.mtx.gz", "matrix.mtx"]
+            .iter()
+            .any(|name| source.join(name).is_file())
+        {
+            return Err(CytoplexError::UnsupportedInput {
+                path: text,
+                problem: "the folder is not a cytoplex store, a Zarr folder anndata >= 0.8 wrote (its root has no encoding-type 'anndata') or 10x output (it has no matrix.mtx or matrix.mtx.gz)".to_owned(),
+                accepted: "pass a cytoplex store to scan or concat; an AnnData .zarr folder; or a 10x matrix directory with matrix.mtx, barcodes.tsv and features.tsv or genes.tsv".to_owned(),
+            });
+        }
         return Ok(InputKind::Mtx);
     }
     let name = source
@@ -146,7 +172,7 @@ pub(crate) fn input_kind(source: &Path) -> Result<InputKind, CytoplexError> {
             path: text,
             problem: "the file name does not end in .h5ad, .h5, .mtx or .mtx.gz".to_owned(),
             accepted:
-                "pass an .h5ad file, a 10x .h5 file, or a 10x matrix directory (or its matrix.mtx)"
+                "pass an .h5ad file, an AnnData .zarr folder, a 10x .h5 file, or a 10x matrix directory (or its matrix.mtx)"
                     .to_owned(),
         })
     }
@@ -155,7 +181,7 @@ pub(crate) fn input_kind(source: &Path) -> Result<InputKind, CytoplexError> {
 /// Import `source` into a new store at `target` (format.md §10.1: nothing exists at
 /// `target` unless the whole import succeeds).
 ///
-/// `source` is an `.h5ad` file (anndata >= 0.8), a 10x `.h5` file (Cell Ranger v2 or
+/// `source` is an `.h5ad` file or AnnData Zarr folder (anndata >= 0.8), a 10x `.h5` file (Cell Ranger v2 or
 /// v3), or a 10x matrix directory (`matrix.mtx`, `barcodes.tsv`, `features.tsv` or
 /// `genes.tsv`, optionally gzipped) or its `.mtx` file. Integer matrices become
 /// `uint32` layers, float matrices `float32` (format.md §4.2).
@@ -180,17 +206,20 @@ pub fn convert(
         let recorded = options.recorded_path.clone();
         recorded.unwrap_or_else(|| source.display().to_string())
     };
-    if options.raw_layer.is_some() && kind != InputKind::H5ad {
+    if options.raw_layer.is_some() && !matches!(kind, InputKind::H5ad | InputKind::AnndataZarr) {
         return Err(CytoplexError::UnsupportedInput {
             path: shown_path(),
-            problem: "raw_layer names the raw matrix of an .h5ad file, and this is not one"
+            problem: "raw_layer names the raw matrix of an .h5ad file or AnnData .zarr folder, and this is neither"
                 .to_owned(),
             accepted: "leave raw_layer out; layer names the matrix of a 10x input".to_owned(),
         });
     }
     match kind {
-        InputKind::H5ad => {
-            let file = H5File::open_as(source, shown_path())?;
+        InputKind::H5ad | InputKind::AnndataZarr => {
+            if kind == InputKind::AnndataZarr {
+                check_target(&[source.to_owned()], target)?;
+            }
+            let file = InputFile::open_as(source, shown_path())?;
             let import = read_h5ad(
                 &file,
                 options.layer.as_deref(),
@@ -201,7 +230,7 @@ pub fn convert(
             write_import(import, source, source, target, options)
         }
         InputKind::TenxH5 => {
-            let file = H5File::open_as(source, shown_path())?;
+            let file = InputFile::open_as(source, shown_path())?;
             let import = read_10x(&file, options.main_layer())?;
             write_import(import, source, source, target, options)
         }
@@ -272,21 +301,82 @@ fn write_import(
             .recorded_path
             .clone()
             .unwrap_or_else(|| source.display().to_string()),
-        sha256: sha256_file(hashed)?,
+        sha256: sha256_input(hashed)?,
         member: None,
     };
     writer.finish(&import.cells, Some(&provenance))
 }
 
-/// Lowercase hex SHA-256 of a file, read in 1 MiB chunks.
-fn sha256_file(path: &Path) -> Result<String, CytoplexError> {
-    let failed = |error: std::io::Error| CytoplexError::StoreIo {
+/// Lowercase hex SHA-256 of an input. Of a folder: of its files in the order of their
+/// paths, each as its path within the folder (with `/`), a zero byte, its length (8 bytes,
+/// little endian) and its bytes (format.md §9).
+fn sha256_input(path: &Path) -> Result<String, CytoplexError> {
+    let mut hasher = Sha256::new();
+    if path.is_dir() {
+        let mut files = Vec::new();
+        list_files(path, "", &mut Vec::new(), &mut files)?;
+        files.sort_unstable();
+        for name in files {
+            let file = path.join(&name);
+            let length = std::fs::metadata(&file)
+                .map_err(|error| hash_failed(&file, &error))?
+                .len();
+            hasher.update(name.as_bytes());
+            hasher.update([0]);
+            hasher.update(length.to_le_bytes());
+            hash_file(&mut hasher, &file)?;
+        }
+    } else {
+        hash_file(&mut hasher, path)?;
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+fn hash_failed(path: &Path, error: &std::io::Error) -> CytoplexError {
+    CytoplexError::StoreIo {
         operation: "hash input".to_owned(),
         path: path.display().to_string(),
         detail: error.to_string(),
-    };
+    }
+}
+
+/// Add the files below `folder` to `files`, each as its path below the first folder:
+/// `prefix` (empty, or ending in `/`) and its name. Links are followed, but not back to a
+/// folder in `above`, those `folder` lies in. What is no file (a pipe, a link to nothing) is
+/// left out.
+fn list_files(
+    folder: &Path,
+    prefix: &str,
+    above: &mut Vec<PathBuf>,
+    files: &mut Vec<String>,
+) -> Result<(), CytoplexError> {
+    let failed = |error: std::io::Error| hash_failed(folder, &error);
+    let place = std::fs::canonicalize(folder).map_err(failed)?;
+    if above.contains(&place) {
+        return Ok(());
+    }
+    above.push(place);
+    for entry in std::fs::read_dir(folder).map_err(failed)? {
+        let path = entry.map_err(failed)?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if path.is_dir() {
+            list_files(&path, &format!("{prefix}{name}/"), above, files)?;
+        } else if path.is_file() {
+            files.push(format!("{prefix}{name}"));
+        }
+    }
+    above.pop();
+    Ok(())
+}
+
+/// Add the bytes of the file at `path` to `hasher`, 1 MiB at a time.
+fn hash_file(hasher: &mut Sha256, path: &Path) -> Result<(), CytoplexError> {
+    let failed = |error: std::io::Error| hash_failed(path, &error);
     let mut file = std::fs::File::open(path).map_err(failed)?;
-    let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 1 << 20];
     loop {
         let read = file.read(&mut buffer).map_err(failed)?;
@@ -295,9 +385,5 @@ fn sha256_file(path: &Path) -> Result<String, CytoplexError> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(())
 }

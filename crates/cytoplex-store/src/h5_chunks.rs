@@ -15,6 +15,7 @@
 use std::fs::{File, Metadata};
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytemuck::Pod;
@@ -28,6 +29,7 @@ use rayon::prelude::*;
 
 use crate::h5_filters::{ChunkFilter, decode};
 use crate::positioned::read_exact_at;
+use crate::stored_numbers::{Element, StoredNumbers};
 
 /// Bytes per read of values stored as they are: adjacent pieces are joined up to this.
 const READ_BYTES: usize = 1 << 22;
@@ -111,7 +113,8 @@ pub(crate) fn same_stamp(
     })
 }
 
-fn stamp(metadata: &Metadata) -> FileStamp {
+/// The [`FileStamp`] of a file with `metadata`.
+pub(crate) fn stamp(metadata: &Metadata) -> FileStamp {
     let nanoseconds = |time: SystemTime| match time.duration_since(UNIX_EPOCH) {
         Ok(after) => i64::try_from(after.as_nanos()).ok(),
         Err(error) => i64::try_from(error.duration().as_nanos())
@@ -132,51 +135,26 @@ fn io_error(path: &str, detail: &str) -> CytoplexError {
     }
 }
 
-/// The element types read here, little endian. Booleans (an HDF5 enum) are `U8`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Element {
-    I8,
-    I16,
-    I32,
-    I64,
-    U8,
-    U16,
-    U32,
-    U64,
-    F32,
-    F64,
-}
-
-impl Element {
-    fn of(dataset: &Dataset) -> Option<Self> {
-        let dtype = dataset.dtype().ok()?;
-        let descriptor = dtype.to_descriptor().ok()?;
-        let element = match descriptor {
-            TypeDescriptor::Boolean => return Some(Self::U8),
-            TypeDescriptor::Integer(IntSize::U1) => return Some(Self::I8),
-            TypeDescriptor::Unsigned(IntSize::U1) => return Some(Self::U8),
-            TypeDescriptor::Integer(IntSize::U2) => Self::I16,
-            TypeDescriptor::Integer(IntSize::U4) => Self::I32,
-            TypeDescriptor::Integer(IntSize::U8) => Self::I64,
-            TypeDescriptor::Unsigned(IntSize::U2) => Self::U16,
-            TypeDescriptor::Unsigned(IntSize::U4) => Self::U32,
-            TypeDescriptor::Unsigned(IntSize::U8) => Self::U64,
-            TypeDescriptor::Float(FloatSize::U4) => Self::F32,
-            TypeDescriptor::Float(FloatSize::U8) => Self::F64,
-            _ => return None,
-        };
-        (cfg!(target_endian = "little") && dtype.byte_order() == ByteOrder::LittleEndian)
-            .then_some(element)
-    }
-
-    fn size(self) -> usize {
-        match self {
-            Self::I8 | Self::U8 => 1,
-            Self::I16 | Self::U16 => 2,
-            Self::I32 | Self::U32 | Self::F32 => 4,
-            Self::I64 | Self::U64 | Self::F64 => 8,
-        }
-    }
+/// The element type of `dataset`, or `None` if it is not one read here.
+fn element_of(dataset: &Dataset) -> Option<Element> {
+    let dtype = dataset.dtype().ok()?;
+    let descriptor = dtype.to_descriptor().ok()?;
+    let element = match descriptor {
+        TypeDescriptor::Boolean => return Some(Element::U8),
+        TypeDescriptor::Integer(IntSize::U1) => return Some(Element::I8),
+        TypeDescriptor::Unsigned(IntSize::U1) => return Some(Element::U8),
+        TypeDescriptor::Integer(IntSize::U2) => Element::I16,
+        TypeDescriptor::Integer(IntSize::U4) => Element::I32,
+        TypeDescriptor::Integer(IntSize::U8) => Element::I64,
+        TypeDescriptor::Unsigned(IntSize::U2) => Element::U16,
+        TypeDescriptor::Unsigned(IntSize::U4) => Element::U32,
+        TypeDescriptor::Unsigned(IntSize::U8) => Element::U64,
+        TypeDescriptor::Float(FloatSize::U4) => Element::F32,
+        TypeDescriptor::Float(FloatSize::U8) => Element::F64,
+        _ => return None,
+    };
+    (cfg!(target_endian = "little") && dtype.byte_order() == ByteOrder::LittleEndian)
+        .then_some(element)
 }
 
 /// Where a chunk lies. A chunk never written has no address and reads as zeros.
@@ -202,19 +180,20 @@ enum Storage {
 pub(crate) struct ArrayLayout {
     /// `path:/member`, for messages.
     label: String,
+    file: Arc<RawFile>,
     element: Element,
     length: u64,
     storage: Storage,
 }
 
 impl ArrayLayout {
-    /// The layout of `dataset` (named `label` in messages), or `None` if its values
-    /// cannot be read without the HDF5 library.
-    pub(crate) fn of(dataset: &Dataset, label: String) -> Option<Self> {
+    /// The layout of `dataset` of `file` (named `label` in messages), or `None` if its
+    /// values cannot be read without the HDF5 library.
+    pub(crate) fn of(dataset: &Dataset, file: &Arc<RawFile>, label: String) -> Option<Self> {
         let [length] = dataset.shape()[..] else {
             return None;
         };
-        let element = Element::of(dataset)?;
+        let element = element_of(dataset)?;
         let plist = dataset.dcpl().ok()?;
         let length = length as u64;
         let storage = match plist.layout() {
@@ -273,194 +252,11 @@ impl ArrayLayout {
         };
         Some(Self {
             label,
+            file: Arc::clone(file),
             element,
             length,
             storage,
         })
-    }
-
-    /// Values `range` as `u32` positions; one that is negative or too large for `u32`
-    /// becomes `u32::MAX`, which no axis has.
-    ///
-    /// # Errors
-    /// `CP-E110` if a read fails, `CP-E121` for a damaged chunk.
-    pub(crate) fn read_positions(
-        &self,
-        file: &RawFile,
-        range: Range<u64>,
-    ) -> Result<Vec<u32>, CytoplexError> {
-        Ok(match self.element {
-            Element::U32 => self.read::<u32>(file, range)?,
-            // A negative i32 read as u32 is at least 2^31, beyond any index it is
-            // checked against.
-            Element::I32 => {
-                let mut values = self.read::<u32>(file, range)?;
-                values
-                    .par_iter_mut()
-                    .with_min_len(1 << 16)
-                    .for_each(|value| {
-                        if *value > i32::MAX as u32 {
-                            *value = u32::MAX;
-                        }
-                    });
-                values
-            }
-            _ => self.read_map(file, range, |value| match value {
-                Number::Int(value) => u32::try_from(value).unwrap_or(u32::MAX),
-                Number::Float(_) => u32::MAX,
-            })?,
-        })
-    }
-
-    /// Whether the values are stored as floats.
-    pub(crate) fn is_float(&self) -> bool {
-        matches!(self.element, Element::F32 | Element::F64)
-    }
-
-    /// Values `range` as `i64`, as the HDF5 library converts them.
-    ///
-    /// # Errors
-    /// As [`ArrayLayout::read_positions`].
-    pub(crate) fn read_i64(
-        &self,
-        file: &RawFile,
-        range: Range<u64>,
-    ) -> Result<Vec<i64>, CytoplexError> {
-        self.read_map(file, range, |value| match value {
-            Number::Int(value) => i64::try_from(value).unwrap_or(i64::MAX),
-            Number::Float(value) => value as i64,
-        })
-    }
-
-    /// Values `range` as `f64`, as the HDF5 library converts them.
-    ///
-    /// # Errors
-    /// As [`ArrayLayout::read_positions`].
-    pub(crate) fn read_f64(
-        &self,
-        file: &RawFile,
-        range: Range<u64>,
-    ) -> Result<Vec<f64>, CytoplexError> {
-        self.read_map(file, range, |value| match value {
-            Number::Int(value) => value as f64,
-            Number::Float(value) => value,
-        })
-    }
-
-    /// Values `range` as `f32`; `None` if one is finite but beyond the `f32` range.
-    ///
-    /// # Errors
-    /// As [`ArrayLayout::read_positions`].
-    pub(crate) fn read_f32(
-        &self,
-        file: &RawFile,
-        range: Range<u64>,
-    ) -> Result<Option<Vec<f32>>, CytoplexError> {
-        if self.element == Element::F32 {
-            return self.read::<f32>(file, range).map(Some);
-        }
-        let wide = self.read_f64(file, range)?;
-        Ok(wide
-            .into_par_iter()
-            .with_min_len(1 << 16)
-            .map(|value| {
-                let narrow = value as f32;
-                (!value.is_finite() || narrow.is_finite()).then_some(narrow)
-            })
-            .collect())
-    }
-
-    /// Values `range` as `u32`; `None` if one is not an integer from 0 to `u32::MAX`.
-    ///
-    /// # Errors
-    /// As [`ArrayLayout::read_positions`].
-    pub(crate) fn read_u32(
-        &self,
-        file: &RawFile,
-        range: Range<u64>,
-    ) -> Result<Option<Vec<u32>>, CytoplexError> {
-        match self.element {
-            Element::U32 => self.read::<u32>(file, range).map(Some),
-            Element::F32 | Element::F64 => Ok(None),
-            _ => Ok(self
-                .read_map(file, range, |value| match value {
-                    Number::Int(value) => u32::try_from(value).ok(),
-                    Number::Float(_) => None,
-                })?
-                .into_iter()
-                .collect()),
-        }
-    }
-
-    /// Values `range`, each converted by `convert`.
-    fn read_map<T: Send>(
-        &self,
-        file: &RawFile,
-        range: Range<u64>,
-        convert: impl Fn(Number) -> T + Sync,
-    ) -> Result<Vec<T>, CytoplexError> {
-        fn map<N: Pod + Send + Sync, T: Send>(
-            values: &[N],
-            convert: impl Fn(N) -> T + Sync,
-        ) -> Vec<T> {
-            values
-                .par_iter()
-                .with_min_len(1 << 16)
-                .map(|&value| convert(value))
-                .collect()
-        }
-        macro_rules! read {
-            ($stored:ty, $number:expr) => {
-                map(&self.read::<$stored>(file, range)?, |value| {
-                    convert($number(value))
-                })
-            };
-        }
-        Ok(match self.element {
-            Element::I8 => read!(i8, |value| Number::Int(i128::from(value))),
-            Element::I16 => read!(i16, |value| Number::Int(i128::from(value))),
-            Element::I32 => read!(i32, |value| Number::Int(i128::from(value))),
-            Element::I64 => read!(i64, |value| Number::Int(i128::from(value))),
-            Element::U8 => read!(u8, |value| Number::Int(i128::from(value))),
-            Element::U16 => read!(u16, |value| Number::Int(i128::from(value))),
-            Element::U32 => read!(u32, |value| Number::Int(i128::from(value))),
-            Element::U64 => read!(u64, |value| Number::Int(i128::from(value))),
-            Element::F32 => read!(f32, |value| Number::Float(f64::from(value))),
-            Element::F64 => read!(f64, Number::Float),
-        })
-    }
-
-    /// Values `range` as stored; `N` has the element's size.
-    fn read<N: Pod + Send>(
-        &self,
-        file: &RawFile,
-        range: Range<u64>,
-    ) -> Result<Vec<N>, CytoplexError> {
-        debug_assert_eq!(size_of::<N>(), self.element.size());
-        if range.start > range.end || range.end > self.length {
-            return Err(self.invalid(&format!(
-                "entries {}..{} are outside the {} stored",
-                range.start, range.end, self.length
-            )));
-        }
-        let mut out = vec![N::zeroed(); (range.end - range.start) as usize];
-        // Each piece with the part of the output it fills.
-        let mut pieces = Vec::new();
-        let mut rest: &mut [u8] = bytemuck::cast_slice_mut(&mut out);
-        for piece in self.pieces(range) {
-            let (part, after) = rest.split_at_mut(piece.out_bytes());
-            pieces.push((piece, part));
-            rest = after;
-        }
-        // Collect every result in order, then take the first error, so the error does
-        // not depend on the thread count (R11).
-        pieces
-            .into_par_iter()
-            .map(|(piece, part)| self.read_piece(file, piece, part))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .collect::<Result<(), _>>()?;
-        Ok(out)
     }
 
     /// The reads that give values `range`, in order.
@@ -504,17 +300,12 @@ impl ArrayLayout {
         pieces
     }
 
-    fn read_piece(
-        &self,
-        file: &RawFile,
-        piece: Piece,
-        out: &mut [u8],
-    ) -> Result<(), CytoplexError> {
+    fn read_piece(&self, piece: Piece, out: &mut [u8]) -> Result<(), CytoplexError> {
         let read_error = |error: std::io::Error| io_error(&self.label, &error.to_string());
         match piece {
             // The output starts as zeros.
             Piece::Zeros(_) => Ok(()),
-            Piece::Run { offset, .. } => file.read_at(out, offset).map_err(read_error),
+            Piece::Run { offset, .. } => self.file.read_at(out, offset).map_err(read_error),
             Piece::Chunk {
                 number,
                 skip,
@@ -530,7 +321,8 @@ impl ArrayLayout {
                 };
                 let chunk = chunks[number];
                 let mut stored = vec![0_u8; chunk.bytes as usize];
-                file.read_at(&mut stored, chunk.address.unwrap_or_default())
+                self.file
+                    .read_at(&mut stored, chunk.address.unwrap_or_default())
                     .map_err(read_error)?;
                 let width = self.element.size();
                 let values = decode(
@@ -559,13 +351,41 @@ impl ArrayLayout {
     }
 }
 
-/// A stored number, widened without loss (integers up to 64 bits fit `i128`).
-enum Number {
-    Int(i128),
-    Float(f64),
+impl StoredNumbers for ArrayLayout {
+    fn element(&self) -> Element {
+        self.element
+    }
+
+    fn read<N: Pod + Send + Sync>(&self, range: Range<u64>) -> Result<Vec<N>, CytoplexError> {
+        debug_assert_eq!(size_of::<N>(), self.element.size());
+        if range.start > range.end || range.end > self.length {
+            return Err(self.invalid(&format!(
+                "entries {}..{} are outside the {} stored",
+                range.start, range.end, self.length
+            )));
+        }
+        let mut out = vec![N::zeroed(); (range.end - range.start) as usize];
+        // Each piece with the part of the output it fills.
+        let mut pieces = Vec::new();
+        let mut rest: &mut [u8] = bytemuck::cast_slice_mut(&mut out);
+        for piece in self.pieces(range) {
+            let (part, after) = rest.split_at_mut(piece.out_bytes());
+            pieces.push((piece, part));
+            rest = after;
+        }
+        // Collect every result in order, then take the first error, so the error does
+        // not depend on the thread count (R11).
+        pieces
+            .into_par_iter()
+            .map(|(piece, part)| self.read_piece(piece, part))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .collect::<Result<(), _>>()?;
+        Ok(out)
+    }
 }
 
-/// One read of [`ArrayLayout::read`].
+/// One read of [`ArrayLayout`].
 enum Piece {
     /// Values never written.
     Zeros(usize),
@@ -616,9 +436,12 @@ fn push_run(pieces: &mut Vec<Piece>, mut offset: u64, mut bytes: usize) {
 mod tests {
     use std::io::Write;
 
+    use std::sync::Arc;
+
     use hdf5_metno::File;
 
     use super::{ArrayLayout, RawFile};
+    use crate::stored_numbers::StoredNumbers;
 
     #[test]
     fn a_resized_dataset_reads_its_values_and_zeros() {
@@ -635,19 +458,20 @@ mod tests {
         dataset.write(&[0_i64, 1, -2, 3, 1 << 40, 5]).unwrap();
         // Two chunks never written, the last one partial.
         dataset.resize((14,)).unwrap();
-        let layout = ArrayLayout::of(&dataset, "a.h5:/x".to_owned()).unwrap();
+        file.flush().unwrap();
+        let raw = Arc::new(RawFile::open(&path).unwrap());
+        let layout = ArrayLayout::of(&dataset, &raw, "a.h5:/x".to_owned()).unwrap();
         // The open dataset keeps the file open, and Windows then locks it.
         drop(dataset);
         file.close().unwrap();
-        let raw = RawFile::open(&path).unwrap();
-        let wide = layout.read_f64(&raw, 1..14).unwrap();
+        let wide = layout.read_f64(1..14).unwrap();
         assert_eq!(wide[..5], [1.0, -2.0, 3.0, (1_u64 << 40) as f64, 5.0]);
         assert_eq!(wide[5..], [0.0; 8]);
-        let positions = layout.read_positions(&raw, 0..6).unwrap();
+        let positions = layout.read_positions(0..6).unwrap();
         assert_eq!(positions, [0, 1, u32::MAX, 3, u32::MAX, 5]);
-        assert_eq!(layout.read_u32(&raw, 0..6).unwrap(), None);
-        assert_eq!(layout.read_u32(&raw, 5..8).unwrap(), Some(vec![5, 0, 0]));
-        let error = layout.read_f64(&raw, 3..15).unwrap_err();
+        assert_eq!(layout.read_u32(0..6).unwrap(), None);
+        assert_eq!(layout.read_u32(5..8).unwrap(), Some(vec![5, 0, 0]));
+        let error = layout.read_f64(3..15).unwrap_err();
         assert_eq!(error.code(), "CP-E121");
     }
 

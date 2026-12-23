@@ -135,8 +135,8 @@ graphs of its cells and features.
 
     ---
 
-    Scan `.h5ad` files in place; import `.h5ad`, 10x `.h5` and Matrix Market; export
-    `.h5ad`; hand embeddings to scvi-tools and back; plot with cellestial.
+    Scan `.h5ad` files and AnnData `.zarr` folders in place; import them, 10x `.h5` and
+    Matrix Market; export `.h5ad`; hand embeddings to scvi-tools and back; plot with cellestial.
 
     [:octicons-arrow-right-24: scvi-tools and Harmony](tutorials/interop.md)
 

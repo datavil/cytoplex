@@ -3,9 +3,9 @@
 Install cytoplex with `pip install cytoplex` (or `uv add cytoplex`). Wheels need no
 system libraries.
 
-cytoplex reads an `.h5ad` file in pieces, as it is: `cp.scan("pbmc3k.h5ad")`. Its own store
+cytoplex reads an `.h5ad` file or AnnData `.zarr` folder in pieces, as it is: `cp.scan("pbmc3k.h5ad")`. Its own store
 format, one `.cpx` file of tiled sparse blocks, is smaller on disk and faster to read on few
-threads. Convert once from `.h5ad`, 10x `.h5` or Matrix Market to work with the same data
+threads. Convert once from `.h5ad`, `.zarr`, 10x `.h5` or Matrix Market to work with the same data
 often:
 
 ```python

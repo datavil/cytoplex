@@ -1119,7 +1119,7 @@ impl CytoplexError {
                 String::from("open the store with the cytoplex version that wrote it, or rewrite it with this one")
             }
             Self::NotAStore { .. } => {
-                String::from("check the path; a cytoplex store has a root zarr.json with attributes.cytoplex.format_version, written last, so an interrupted write leaves none")
+                String::from("check the path; a cytoplex store has a root zarr.json with attributes.cytoplex.format_version, written last, so an interrupted write leaves none. scan also reads .h5ad files and the .zarr folders anndata >= 0.8 writes (their root has encoding-type 'anndata')")
             }
             Self::InvalidCellBlock { .. } => {
                 String::from("build CellBlocks with indptr starting at 0, non-decreasing and ending at nnz, and sorted, unique feature positions below n_features in each row; a store writer also needs one block per layer, in layer order, over all features of the store, with the layer's dtype and the same rows in every layer")

@@ -42,7 +42,7 @@ def concat(
     Parameters
     ----------
     sources : Sequence of str or os.PathLike[str]
-        The samples: cytoplex stores, or any input ``cytoplex.convert`` reads (``.h5ad``,
+        The samples: cytoplex stores, or any input ``cytoplex.convert`` reads (``.h5ad``, ``.zarr``,
         10x ``.h5``, a 10x matrix directory or its ``.mtx`` file), mixed freely.
     target : str or os.PathLike[str]
         Path of the new store. It may not be a source.

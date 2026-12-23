@@ -208,7 +208,7 @@ records that same layer (a store, or an ``.h5ad`` cytoplex wrote).
 Parameters
 ----------
 sources : Sequence of str or os.PathLike[str]
-    The samples: cytoplex stores, or any input ``cytoplex.convert`` reads (``.h5ad``,
+    The samples: cytoplex stores, or any input ``cytoplex.convert`` reads (``.h5ad``, ``.zarr``,
     10x ``.h5``, a 10x matrix directory or its ``.mtx`` file), mixed freely.
 target : str or os.PathLike[str]
     Path of the new store. It may not be a source.
@@ -324,7 +324,7 @@ float matrices ``float32``. Missing ``obs``/``var`` values become null: categori
 code ``-1``, masked nullable entries, and ``NaN`` in a float column (anndata has no
 nullable float). A ``NaN`` in a matrix stays a value.
 
-In an ``.h5ad`` file, a text column named ``cell_id`` in ``obs`` or ``feature_id`` in
+In an AnnData, a text column named ``cell_id`` in ``obs`` or ``feature_id`` in
 ``var`` holds the IDs, as ``Atlas.to_anndata(var_names="symbol")`` writes them; the index
 does otherwise. An index with a name of its own is then kept as a column.
 
@@ -332,7 +332,9 @@ Parameters
 ----------
 source : str or os.PathLike[str]
     One of: an ``.h5ad`` file written by anndata >= 0.8 (``X`` dense, CSR or CSC;
-    ``layers`` and ``obs``/``var`` columns are imported too); a 10x ``.h5`` file from
+    ``layers`` and ``obs``/``var`` columns are imported too); the Zarr folder (v2 or v3)
+    ``AnnData.write_zarr`` of anndata >= 0.8 writes, read as an ``.h5ad`` file is and
+    told by its content, whatever its name; a 10x ``.h5`` file from
     Cell Ranger (v2 or v3); a 10x matrix directory holding ``matrix.mtx``,
     ``barcodes.tsv`` and ``features.tsv`` or ``genes.tsv`` (each optionally
     gzipped), or the ``.mtx`` file in it.
@@ -340,11 +342,12 @@ target : str or os.PathLike[str]
     Path of the new store.
 layer : str or None, default=None
     Layer name of the main matrix (``X``, or the 10x counts). ``None``: the name
-    ``sink_h5ad`` or ``to_anndata`` recorded for ``X`` in an ``.h5ad``, else
+    ``sink_h5ad`` or ``to_anndata`` recorded for ``X`` in an AnnData, else
     ``"counts"``. The record is of the export: after changing ``X``, name what it holds
     now. ``.h5ad`` layers keep their own names.
 raw_layer : str or None, default=None
-    For an ``.h5ad`` file only: layer name of ``raw.X``. Files with a normalized ``X``,
+    For an ``.h5ad`` file or AnnData ``.zarr`` folder only: layer name of ``raw.X``.
+    Files with a normalized ``X``,
     such as CELLxGENE's, keep the counts there: ``layer="lognorm",
     raw_layer="counts"``. ``raw`` must have the features of ``X`` in the same order.
     ``None``: ``raw`` is not imported.
@@ -376,7 +379,8 @@ Raises
 DuplicateIdError
     ``CP-E101``: repeated IDs with ``on_duplicate_ids="error"``.
 InputFileError
-    ``CP-E120``: an unknown file kind, encoding or dtype, or a ``raw_layer`` for an
+    ``CP-E120``: an unknown kind of file or folder, encoding,
+    dtype or Zarr codec, or a ``raw_layer`` for an
     input without ``raw`` or whose ``raw`` has other features than ``X``; ``CP-E121``: invalid
     input values or structure, such as a negative count in an integer matrix.
 StoreInputError
@@ -385,7 +389,8 @@ StoreInputError
     ``layer="X"``), ``CP-E104`` for a bad
     ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
     ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
-    ``CP-E118`` if ``target`` exists and may not be replaced.
+    ``CP-E118`` if ``target`` exists and may not be replaced, or lies in the ``.zarr``
+    folder read.
 StoreIOError
     ``CP-E110``: ``source`` is missing or unreadable, or the store cannot be written.
 
@@ -394,7 +399,8 @@ Notes
 Memory: the cell and feature tables, one cell block per layer and, for matrices not
 stored by cell (CSC ``X``, Matrix Market), up to 256 MiB of entries per layer;
 such inputs are read ``1 + entries / 256 MiB`` times instead of being loaded whole.
-Dense ``X`` is read in slabs of at most 256 MiB.
+Dense ``X`` is read in slabs of at most 256 MiB. The chunks of a ``.zarr`` folder are
+decoded whole, some at a time.
 
 Examples
 --------
@@ -745,7 +751,7 @@ Examples
 scan(store: str | os.PathLike[str], /, *, layer: str | None = None, raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] | None = None, symbol: str | None = None) -> Atlas
 ```
 
-Open the cytoplex store or ``.h5ad`` file at ``store`` as the root of a lazy plan.
+Open the cytoplex store or AnnData (``.h5ad``, ``.zarr``) at ``store`` as a lazy plan.
 
 Reads the store's ``schema.json`` and its feature IDs (and gene symbols, when the
 feature table has a ``symbol`` column), so names can be resolved and checked when the
@@ -754,10 +760,11 @@ returned ``Atlas`` builds a new plan on top of this one (R2). Names are read fro
 the layer the store records (``Atlas.default_layer``), if any, until a step writes one;
 steps still need ``layer=`` or ``with_default_layer``.
 
-An ``.h5ad`` file is read in place, with no store written: every step and terminal
-gives what it gives on the store ``convert`` writes for that file with the same
-``layer``, ``raw_layer``, ``on_duplicate_ids`` and ``symbol``. ``obs`` and ``var`` are read and checked by the
-scan; matrices only by a run, one block of cells at a time. Scan the file to work
+An ``.h5ad`` file, or the Zarr folder ``AnnData.write_zarr`` writes, is read in
+place, with no store written: every step and terminal gives what it gives on the store
+``convert`` writes for it with the same ``layer``, ``raw_layer``, ``on_duplicate_ids`` and
+``symbol``. ``obs`` and ``var`` are read and checked by the scan; matrices only by a
+run, one block of cells at a time. Scan the file to work
 with it once or twice; ``convert`` it to work with it often, on few features, or from a
 matrix stored by feature (see Notes).
 
@@ -765,22 +772,23 @@ Parameters
 ----------
 store : str or os.PathLike[str]
     Path of a local cytoplex store, as ``convert`` writes it, or of a local
-    ``.h5ad`` file written by anndata >= 0.8 (told by its name's ending).
+    ``.h5ad`` file (told by its name's ending) or Zarr folder (v2 or v3, told by its
+    content, whatever its name) written by anndata >= 0.8.
 layer : str, optional
-    For an ``.h5ad`` file only: the layer name of ``X``, as in ``convert``.
-    Default: the name ``sink_h5ad`` or ``to_anndata`` recorded in the file, else
+    For an ``.h5ad`` file or AnnData ``.zarr`` folder only: the layer name of ``X``, as
+    in ``convert``. Default: the name ``sink_h5ad`` or ``to_anndata`` recorded in it, else
     ``"counts"``. The file's ``layers`` keep their own names.
 raw_layer : str, optional
-    For an ``.h5ad`` file only: the layer name of ``raw.X``, as in ``convert``. Files
+    As ``layer``, for an AnnData only: the layer name of ``raw.X``, as in ``convert``. Files
     with a normalized ``X``, such as CELLxGENE's, keep the counts there:
     ``layer="lognorm", raw_layer="counts"``. ``raw`` must have the features of ``X`` in
     the same order. Default: ``raw`` is not read.
 on_duplicate_ids : {"error", "suffix"}, optional
-    For an ``.h5ad`` file only: what happens to repeated cell or feature IDs, as in
+    As ``layer``, for an AnnData only: what happens to repeated cell or feature IDs, as in
     ``convert``. ``"error"`` (the default) refuses the file; ``"suffix"`` appends
     ``-1``, ``-2``, ... to later occurrences. The file itself is never changed.
 symbol : str, optional
-    For an ``.h5ad`` file only: the feature column (``var``) that holds the gene
+    As ``layer``, for an AnnData only: the feature column (``var``) that holds the gene
     symbols, such as ``"feature_name"`` in CELLxGENE files, as in ``convert``. A copy of it
     is the ``symbol`` column, which ``by="symbol"`` reads. Default: the file's own
     ``symbol`` column, if any.
@@ -799,14 +807,14 @@ CorruptStoreError
 FormatVersionError
     ``CP-E115``: the store has a ``format_version`` this cytoplex does not read.
 StoreIOError
-    ``CP-E110``: a file of the store, or the ``.h5ad`` file, cannot be read.
+    ``CP-E110``: a file of the store, or the AnnData, cannot be read.
 PlanError
     ``CP-E215``: ``layer``, ``raw_layer``, ``on_duplicate_ids`` or ``symbol`` given for a
     cytoplex store.
 DuplicateIdError
-    ``CP-E101``: repeated IDs in an ``.h5ad`` file, with ``on_duplicate_ids="error"``.
+    ``CP-E101``: repeated IDs in an AnnData, with ``on_duplicate_ids="error"``.
 InputFileError
-    ``CP-E120``: an ``.h5ad`` file with an encoding or dtype that cannot be read, or
+    ``CP-E120``: an AnnData with an encoding, dtype or Zarr codec that cannot be read, or
     a matrix stored by feature (``csc_matrix``), or a ``raw_layer`` for a file whose
     ``raw`` is missing or has other features than ``X``. ``CP-E121``: invalid content.
 StoreInputError
@@ -823,7 +831,7 @@ is written there, every read of this atlas, also in the middle of a run, is refu
 (``CP-E127``): scan it again. A plan loaded with ``from_json`` belongs to the store it reads
 first.
 
-For an ``.h5ad`` file:
+For an ``.h5ad`` file or AnnData ``.zarr`` folder:
 
 - The plan remembers the file's length and modification time, in ``to_json()`` too. A
   run on a file edited or replaced since the scan is refused (``CP-E127``): scan it
@@ -836,7 +844,12 @@ For an ``.h5ad`` file:
   ``nnz`` are higher.
 - A store has its entries split by blocks of features; a file does not, so a plan on few
   features still reads whole cells.
-- Matrices compressed by gzip or LZF are decoded on all threads. Dense matrices,
+- Of a ``.zarr`` folder the plan remembers the root's metadata files, which every
+  ``write_zarr`` replaces: an array changed in place inside the folder is not noticed.
+  Blosc, Zstandard, gzip and zlib arrays are read, and v3 shards. Another codec is
+  ``CP-E120``, naming it and the array. Chunks are decoded whole, so ones of millions of
+  values take that much memory on each thread.
+- In a file, matrices compressed by gzip or LZF are decoded on all threads. Dense matrices,
   other filters and big-endian values are read by the HDF5 library, one read at a
   time.
 - A file anndata wrote with ``compression=hdf5plugin.FILTERS["zstd"]`` cannot be read

@@ -1,4 +1,4 @@
-//! A matrix of an `.h5ad` file read as a layer, without converting the file (task 2.10).
+//! A matrix of an `.h5ad` file or AnnData Zarr folder read as a layer, without converting the file (task 2.10).
 //!
 //! Does: open `X` or a `layers/*` member and read any run of its cells' rows as one tile
 //! over every feature, canonical as a stored layer's (format.md §4.3, §4.6). A `csr_matrix`
@@ -8,7 +8,8 @@
 //! and zeros and of a fitting dtype, used as they are. Rows that are not go through the
 //! importer's [`BlockBuilder`], so values and errors are those of `convert`. Dense
 //! matrices, and sparse ones stored in a way [`ArrayLayout`] does not read, go through
-//! the importer's readers and the HDF5 library, one read at a time.
+//! the importer's readers (and the HDF5 library), one read at a time. A Zarr folder's
+//! sparse arrays are read the same way as [`ArrayLayout`]'s, by [`ZarrArray`] (issue 76).
 //! Does not: read `csc_matrix` (its rows are spread over the whole file: `CP-E120`, with
 //! the advice to convert), skip features (every feature of the rows is decoded), or keep
 //! the HDF5 file open (the library closes it once the layout is known).
@@ -18,20 +19,23 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use bytemuck::Pod;
 use cytoplex_core::{FileStamp, H5adScan};
 use cytoplex_error::CytoplexError;
 use rayon::prelude::*;
 
 use crate::cell_block::{CellBlock, CellValues};
-use crate::h5_chunks::{ArrayLayout, RawFile, path_stamp, same_stamp};
+use crate::h5_chunks::{ArrayLayout, RawFile, same_stamp};
 use crate::h5ad_source::{h5ad_member, refuse_csc};
-use crate::import_h5::{H5File, is_float64, read_all};
+use crate::import_file::{InputArray, InputFile, input_stamp, is_float64, read_all};
 use crate::import_h5_matrix::{SPARSE_ADVICE, SparseParts, check_indptr};
 use crate::import_h5ad::matrix;
 use crate::import_rows::BlockBuilder;
+use crate::import_zarr::ZarrArray;
 use crate::layer_open::ValueDtype;
+use crate::stored_numbers::{Element, StoredNumbers};
 use crate::tiling::TileGrid;
 use crate::value::LayerValue;
 
@@ -48,25 +52,89 @@ pub(crate) struct H5adLayer {
 }
 
 enum Source {
-    /// Read from the file's chunks directly.
+    /// Read from the chunks directly.
     Chunks {
-        file: RawFile,
+        version: Version,
         indptr: Vec<u64>,
-        indices: ArrayLayout,
-        data: ArrayLayout,
+        indices: EntryArray,
+        data: EntryArray,
         /// As `BlockBuilder::with_f32_sums` and `with_booleans`.
         f32_sums: bool,
         booleans: bool,
     },
-    /// Read by the importer through the HDF5 library; the lock keeps one slab at a time.
+    /// Read by the importer; the lock keeps one slab at a time.
     Library {
         path: PathBuf,
-        /// The file as it was when opened: each read opens it again.
+        /// A Zarr folder, held open with its last chunks; an `.h5ad` file is opened by each
+        /// read.
+        folder: Option<InputFile>,
+        /// The input as it was when opened.
         stamp: FileStamp,
         member: String,
         shape: (u64, u64),
         one_at_a_time: Mutex<()>,
     },
+}
+
+/// Which version of the input was opened.
+enum Version {
+    /// An `.h5ad` file, held open.
+    File(Arc<RawFile>),
+    Folder {
+        path: PathBuf,
+        stamp: FileStamp,
+    },
+}
+
+impl Version {
+    fn of(path: &Path) -> Result<Self, CytoplexError> {
+        if path.is_dir() {
+            return Ok(Self::Folder {
+                path: path.to_owned(),
+                stamp: input_stamp(path)?,
+            });
+        }
+        RawFile::open(path).map(|file| Self::File(Arc::new(file)))
+    }
+
+    fn stamp(&self) -> FileStamp {
+        match self {
+            Self::File(file) => file.stamp(),
+            Self::Folder { stamp, .. } => *stamp,
+        }
+    }
+
+    /// `CP-E127` if the input was written to since it was opened.
+    fn check_unchanged(&self) -> Result<(), CytoplexError> {
+        match self {
+            Self::File(file) => file.check_unchanged(),
+            Self::Folder { path, stamp } => {
+                same_stamp(&path.display().to_string(), *stamp, input_stamp(path)?)
+            }
+        }
+    }
+}
+
+/// The `indices` or `data` of a sparse matrix.
+pub(crate) enum EntryArray {
+    Hdf5(ArrayLayout),
+    Zarr(Box<ZarrArray>),
+}
+
+impl StoredNumbers for EntryArray {
+    fn element(&self) -> Element {
+        match self {
+            Self::Hdf5(layout) => layout.element(),
+            Self::Zarr(array) => array.element(),
+        }
+    }
+
+    fn read<N: Pod + Send + Sync>(&self, range: Range<u64>) -> Result<Vec<N>, CytoplexError> {
+        match self {
+            Self::Hdf5(layout) => layout.read(range),
+            Self::Zarr(array) => array.read(range),
+        }
+    }
 }
 
 /// Rows read from a matrix: a CSR over every feature, `indptr` local to the rows.
@@ -85,7 +153,7 @@ impl H5adLayer {
         }
     }
 
-    /// Open layer `layer` of the `.h5ad` file at `path`, whose shape must be `grid`'s.
+    /// Open layer `layer` of the `.h5ad` file or Zarr folder at `path`, whose shape must be `grid`'s.
     ///
     /// # Errors
     /// `CP-E109` if the file has no such layer, `CP-E120` for a `csc_matrix` or what the
@@ -98,19 +166,23 @@ impl H5adLayer {
         options: &H5adScan,
     ) -> Result<Self, CytoplexError> {
         // Opened before the library reads the layout, so a change in between is noticed.
-        let raw = RawFile::open(path)?;
-        let stamp = raw.stamp();
-        let file = H5File::open(path)?;
+        let version = Version::of(path)?;
+        let stamp = version.stamp();
+        let file = InputFile::open(path)?;
         let member = h5ad_member(&file, layer, options)?;
         let shape = (grid.n_cells(), grid.n_features());
         refuse_csc(&file, &member)?;
         // The importer's checks of the encoding, shape and dtype.
         let dtype = matrix(&file, &member, shape, LIBRARY_BUDGET_BYTES, 1)?.dtype();
         let label = file.label(&member);
-        let source = match Self::chunks(&file, raw, &member, shape)? {
+        let source = match Self::chunks(&file, version, &member, shape)? {
             Some(source) => source,
             None => Source::Library {
                 path: path.to_owned(),
+                folder: match file.hdf5() {
+                    Some(_) => None,
+                    None => Some(InputFile::open_on_this_thread(path)?),
+                },
                 stamp,
                 member,
                 shape,
@@ -127,21 +199,41 @@ impl H5adLayer {
 
     /// The direct source of a `csr_matrix`, or `None` if it needs the HDF5 library.
     fn chunks(
-        file: &H5File,
-        raw: RawFile,
+        file: &InputFile,
+        version: Version,
         member: &str,
         (n_cells, n_features): (u64, u64),
     ) -> Result<Option<Source>, CytoplexError> {
         // Chunk addresses count from the end of a user block: leave that to the library.
-        if file.file.dataset(member).is_ok() || file.file.userblock() != 0 {
+        if file.find_group(member)?.is_none()
+            || file.hdf5().is_some_and(|file| file.userblock() != 0)
+        {
             return Ok(None);
         }
         let parts = SparseParts::open(file, member, n_cells, n_features)?;
-        let layout =
-            |name: &str, dataset| ArrayLayout::of(dataset, file.label(&format!("{member}/{name}")));
+        // Directly too where it can be: the library has no zstd.
+        let layout = |name: &str, array: &InputArray| match (array, &version) {
+            (InputArray::Hdf5(dataset), Version::File(raw)) => {
+                ArrayLayout::of(dataset, raw, file.label(&format!("{member}/{name}")))
+            }
+            _ => None,
+        };
+        let indptr = match layout("indptr", &parts.indptr) {
+            Some(indptr) => indptr.read_i64(0..parts.indptr.size()),
+            None => read_all::<i64>(file, member, &parts.indptr),
+        };
+        version.check_unchanged()?;
+        let indptr = indptr?;
+        check_indptr(file, &parts, 0, &indptr)?;
+        let f32_sums = !is_float64(file, &format!("{member}/data"), &parts.data)?;
+        let booleans = parts.boolean;
+        let entries = |name: &str, array: InputArray| match array {
+            InputArray::Zarr(array) => Some(EntryArray::Zarr(array)),
+            array => layout(name, &array).map(EntryArray::Hdf5),
+        };
         let (Some(indices), Some(data)) = (
-            layout("indices", &parts.indices),
-            layout("data", &parts.data),
+            entries("indices", parts.indices),
+            entries("data", parts.data),
         ) else {
             return Ok(None);
         };
@@ -149,23 +241,14 @@ impl H5adLayer {
         if indices.is_float() {
             return Ok(None);
         }
-        // Directly too where it can be: the library has no zstd.
-        let indptr = match layout("indptr", &parts.indptr) {
-            Some(indptr) => indptr.read_i64(&raw, 0..parts.indptr.size() as u64),
-            None => read_all::<i64>(file, member, &parts.indptr),
-        };
-        raw.check_unchanged()?;
-        let indptr = indptr?;
-        check_indptr(file, &parts, 0, &indptr)?;
-        let f32_sums = !is_float64(file, &format!("{member}/data"), &parts.data)?;
         Ok(Some(Source::Chunks {
-            file: raw,
+            version,
             // Checked: none is negative.
             indptr: indptr.into_iter().map(|at| at as u64).collect(),
             indices,
             data,
             f32_sums,
-            booleans: parts.boolean,
+            booleans,
         }))
     }
 
@@ -180,7 +263,7 @@ impl H5adLayer {
     ) -> Result<Rows<T>, CytoplexError> {
         match &self.source {
             Source::Chunks {
-                file,
+                version,
                 indptr,
                 indices,
                 data,
@@ -189,10 +272,10 @@ impl H5adLayer {
             } => {
                 let row_starts = &indptr[cells.start as usize..=cells.end as usize];
                 let (first, last) = (row_starts[0], row_starts[row_starts.len() - 1]);
-                let positions = indices.read_positions(file, first..last);
-                let values = T::read(data, file, first..last);
+                let positions = indices.read_positions(first..last);
+                let values = T::read(data, first..last);
                 // A change explains any other error, so it is reported first.
-                file.check_unchanged()?;
+                version.check_unchanged()?;
                 let (positions, values) = (positions?, values?);
                 let local = row_starts
                     .iter()
@@ -208,8 +291,8 @@ impl H5adLayer {
                     });
                 }
                 // Sorted, summed, zeros dropped and every value checked, as `convert`.
-                let values = data.read_f64(file, first..last);
-                file.check_unchanged()?;
+                let values = data.read_f64(first..last);
+                version.check_unchanged()?;
                 let values = values?;
                 let mut builder =
                     BlockBuilder::new(self.dtype, self.n_features, cells.start, &self.label)
@@ -221,7 +304,7 @@ impl H5adLayer {
                     for at in (pair[0] - first) as usize..(pair[1] - first) as usize {
                         if u64::from(positions[at]) >= self.n_features {
                             let at_index = first + at as u64;
-                            let index = indices.read_i64(file, at_index..at_index + 1)?[0];
+                            let index = indices.read_i64(at_index..at_index + 1)?[0];
                             return Err(CytoplexError::InvalidInput {
                                 path: self.label.clone(),
                                 location: format!(
@@ -241,6 +324,7 @@ impl H5adLayer {
             }
             Source::Library {
                 path,
+                folder,
                 stamp,
                 member,
                 shape,
@@ -248,12 +332,16 @@ impl H5adLayer {
             } => {
                 let block = {
                     let _one = one_at_a_time.lock().unwrap_or_else(PoisonError::into_inner);
-                    H5File::open(path).and_then(|file| {
-                        matrix(&file, member, *shape, LIBRARY_BUDGET_BYTES, 1)?
+                    let read = |file: &InputFile| {
+                        matrix(file, member, *shape, LIBRARY_BUDGET_BYTES, 1)?
                             .read_rows(cells.start, cells.end)
-                    })
+                    };
+                    match folder {
+                        Some(folder) => read(folder),
+                        None => InputFile::open(path).and_then(|file| read(&file)),
+                    }
                 };
-                same_stamp(&path.display().to_string(), *stamp, path_stamp(path)?)?;
+                same_stamp(&path.display().to_string(), *stamp, input_stamp(path)?)?;
                 self.rows_of(&block?)
             }
         }
@@ -309,26 +397,18 @@ fn is_canonical<T: LayerValue>(
     })
 }
 
-/// A layer value read from an HDF5 dataset.
+/// A layer value read from a sparse matrix's `data`.
 pub(crate) trait H5Value: LayerValue {
     /// Values `range` of `data`, or `None` if one does not fit the layer's dtype.
-    fn read(
-        data: &ArrayLayout,
-        file: &RawFile,
-        range: Range<u64>,
-    ) -> Result<Option<Vec<Self>>, CytoplexError>;
+    fn read(data: &EntryArray, range: Range<u64>) -> Result<Option<Vec<Self>>, CytoplexError>;
 
     /// The values of a block of this dtype (none of another's).
     fn of<'a>(values: CellValues<'a>) -> &'a [Self];
 }
 
 impl H5Value for f32 {
-    fn read(
-        data: &ArrayLayout,
-        file: &RawFile,
-        range: Range<u64>,
-    ) -> Result<Option<Vec<Self>>, CytoplexError> {
-        data.read_f32(file, range)
+    fn read(data: &EntryArray, range: Range<u64>) -> Result<Option<Vec<Self>>, CytoplexError> {
+        data.read_f32(range)
     }
 
     fn of<'a>(values: CellValues<'a>) -> &'a [Self] {
@@ -340,12 +420,8 @@ impl H5Value for f32 {
 }
 
 impl H5Value for u32 {
-    fn read(
-        data: &ArrayLayout,
-        file: &RawFile,
-        range: Range<u64>,
-    ) -> Result<Option<Vec<Self>>, CytoplexError> {
-        data.read_u32(file, range)
+    fn read(data: &EntryArray, range: Range<u64>) -> Result<Option<Vec<Self>>, CytoplexError> {
+        data.read_u32(range)
     }
 
     fn of<'a>(values: CellValues<'a>) -> &'a [Self] {

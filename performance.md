@@ -2613,6 +2613,44 @@ Why values are not read through the HDF5 library where it can be avoided: h5py r
 50k gzip matrix in 1.24 s on 1 thread and on 10; the whole pass here takes 0.22 s on 10.
 Not measured: a cold file cache, 1M cells (task 2.12).
 
+## Reading AnnData `.zarr` folders (issue 76)
+
+The folders `AnnData.write_zarr` writes next to the `.h5ad` files of the same data. Median of 3
+interleaved rounds, time of the call (imports not counted), peak memory of the process, files in
+the system's file cache. Apple M4 Pro (12 cores, 24 GB), Dec 23, 2026, mains power, with some
+other work on the machine: compare within the tables only. Synthetic counts, 20,000 genes: CSR
+100k cells with 218 million stored values, CSC its first 50k cells, dense its first 20k. The
+folders have anndata's own chunks and codecs: Blosc with LZ4 in v2, Zstandard in v3 (CSC and
+dense are v3).
+
+| `convert` | `.h5ad`, uncompressed | `.h5ad`, gzip | `.zarr` v2 | `.zarr` v3 |
+| --- | --- | --- | --- | --- |
+| CSR | 2.95 s, 646 MB | 6.76 s, 667 MB | 2.42 s, 700 MB | 2.46 s, 697 MB |
+| CSC | 6.07 s, 786 MB | - | - | 7.12 s, 778 MB |
+| dense | 1.91 s, 739 MB | - | - | 1.07 s, 915 MB |
+
+`scan`, then `normalize_total`, `log1p`, `highly_variable_genes` and the gene table:
+
+| Source | 10 threads | 1 thread | 10 threads, `memory_limit="400MB"` |
+| --- | --- | --- | --- |
+| CSR `.h5ad`, uncompressed | 0.89 s, 784 MB | 1.95 s, 550 MB | 1.28 s, 216 MB |
+| CSR `.h5ad`, gzip | 1.22 s, 816 MB | 4.74 s, 549 MB | 1.70 s, 213 MB |
+| CSR `.zarr` v2 | 0.98 s, 913 MB | 2.79 s, 620 MB | 1.54 s, 261 MB |
+| CSR `.zarr` v3 | 1.07 s, 896 MB | 3.27 s, 619 MB | 1.62 s, 244 MB |
+| existing `.cpx` | 1.04 s, 786 MB | 3.17 s, 523 MB | 2.40 s, 208 MB |
+| dense `.h5ad`, uncompressed | 1.14 s, 943 MB | 1.33 s, 655 MB | 1.58 s, 113 MB |
+| dense `.zarr` v3 | 1.87 s, 1,019 MB | 2.22 s, 881 MB | 2.20 s, 276 MB |
+
+**Where `.zarr` loses:**
+
+- Against uncompressed `.h5ad`: scans of CSR take 1.1x to 1.2x as long on 10 threads and 1.4x to
+  1.7x on one, since every chunk is decompressed; `convert` of CSC takes 1.2x as long.
+- Dense scans take 1.4x to 1.7x as long as uncompressed `.h5ad`. Both read dense matrices one
+  block of cells at a time, so threads hardly help.
+- Peak memory is up to 1.3x that of `.h5ad` without a limit (chunks are decoded whole, and up to
+  128 MiB of them kept per array for the next block). With the limit all stay below it, but dense
+  takes 2.4x the memory of `.h5ad`.
+
 ## The sinks (task 12.8, with 5.24)
 
 ### Equal work first (5.24's rule, Dec 1, 2026)

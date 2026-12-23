@@ -1,4 +1,5 @@
-//! What a plan scans: a local store, or an `.h5ad` file read in its place (task 2.10).
+//! What a plan scans: a local store, or an `.h5ad` file read in its place (task 2.10); an
+//! AnnData Zarr folder (issue 76) is read as an `.h5ad` file is, wherever one is named here.
 //!
 //! Does: give everything a run reads from the scanned atlas (its schema, tables,
 //! columns, IDs and layers), from the store's files or from the `.h5ad` file, so the
@@ -25,7 +26,8 @@ use crate::csr::CsrMatrix;
 use crate::embedding_io::{Embedding, read_embedding};
 use crate::graph_io::{Graph, read_graph};
 use crate::h5_chunks::{path_stamp, same_stamp};
-use crate::h5ad_source::{h5ad_schema, h5ad_table, h5ad_x_layer, is_h5ad};
+use crate::h5ad_source::{h5ad_schema, h5ad_table, h5ad_x_layer, is_anndata};
+use crate::import_file::input_stamp;
 use crate::layer_io::read_layer;
 use crate::selection::AxisSelection;
 use crate::store_schema::open_atlas_schema;
@@ -39,7 +41,8 @@ use crate::tiling::{TileGrid, Tiling};
 use crate::value::LayerValue;
 use crate::zarr_arrays::store_io;
 
-/// A local store, or an `.h5ad` file with the options it is read with.
+/// A local store, or an `.h5ad` file (or AnnData Zarr folder) with the options it is read
+/// with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AtlasSource {
     path: PathBuf,
@@ -51,10 +54,10 @@ pub struct AtlasSource {
 
 impl AtlasSource {
     /// The atlas at `path`. With `h5ad` it is an `.h5ad` file read so; without, it is a
-    /// store, unless the path names an `.h5ad` file: that is read with the defaults.
+    /// store, unless an AnnData is there ([`is_anndata`]): that is read with the defaults.
     pub fn new(path: impl Into<PathBuf>, h5ad: Option<H5adScan>) -> Self {
         let path = path.into();
-        let h5ad = h5ad.or_else(|| is_h5ad(&path).then(H5adScan::default));
+        let h5ad = h5ad.or_else(|| is_anndata(&path).then(H5adScan::default));
         Self {
             path,
             h5ad,
@@ -90,7 +93,7 @@ impl AtlasSource {
     /// `CP-E110` if there is no file.
     pub fn scan_h5ad(path: impl Into<PathBuf>, options: H5adScan) -> Result<Self, CytoplexError> {
         let path = path.into();
-        let file = Some(path_stamp(&path)?);
+        let file = Some(input_stamp(&path)?);
         Ok(Self {
             path,
             h5ad: Some(H5adScan { file, ..options }),
@@ -162,7 +165,7 @@ impl AtlasSource {
     pub fn stamp(&self) -> Result<FileStamp, CytoplexError> {
         match &self.h5ad {
             None => path_stamp(&StorePlace::of(&self.path).stamped()),
-            Some(_) => path_stamp(&self.path),
+            Some(_) => input_stamp(&self.path),
         }
     }
 
@@ -440,7 +443,7 @@ impl AtlasSource {
         let Some(scanned) = options.file else {
             return read();
         };
-        let check = || same_stamp(&self.text(), scanned, path_stamp(&self.path)?);
+        let check = || same_stamp(&self.text(), scanned, input_stamp(&self.path)?);
         check()?;
         let value = read();
         check()?;

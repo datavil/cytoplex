@@ -261,7 +261,7 @@ pub fn provenance_plan(source: &AtlasSource) -> Result<Arc<Plan>, CytoplexError>
 fn read_plan(source: &AtlasSource) -> Result<StoredPlan, CytoplexError> {
     if source.h5ad().is_some() {
         return Ok(StoredPlan::Missing(
-            "it is an .h5ad file, which records no cytoplex plan; only a store written by sink_zarr does"
+            "it is an .h5ad file or AnnData .zarr folder, which records no cytoplex plan; only a store written by sink_zarr does"
                 .to_owned(),
         ));
     }

@@ -21,7 +21,7 @@ use flate2::read::MultiGzDecoder;
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 
 use crate::import_convert::{Import, ImportLayer};
-use crate::import_h5::READ_CHUNK;
+use crate::import_file::READ_CHUNK;
 use crate::import_transpose::{EntryChunk, EntryScan, TransposedRows};
 use crate::layer_open::ValueDtype;
 

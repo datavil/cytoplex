@@ -22,13 +22,14 @@ use polars::prelude::DataFrame;
 
 use crate::aligned_buffer::AlignedBuffer;
 use crate::atlas_source::AtlasSource;
+use crate::atomic_dir::is_cytoplex_store;
 use crate::cell_block::{CellBlock, CellBlockParts, CellData, CellValues};
 use crate::concat_tables::{
     Join, SourceTable, concat_cell_tables, join_ids, merge_feature_table, source_rows,
 };
 use crate::import_10x::read_10x;
 use crate::import_convert::{ConvertOptions, Import, ImportLayer, InputKind, input_kind};
-use crate::import_h5::H5File;
+use crate::import_file::InputFile;
 use crate::import_h5ad::read_h5ad;
 use crate::import_ids::{OnDuplicateIds, suffix_ids};
 use crate::import_mtx::{MtxFiles, read_mtx};
@@ -79,7 +80,7 @@ impl Default for ConcatOptions {
 /// A source opened up to its matrices.
 enum Opened {
     Store(PathBuf),
-    H5(H5File, InputKind),
+    H5(InputFile, InputKind),
     Mtx(MtxFiles),
 }
 
@@ -306,14 +307,20 @@ pub(crate) fn check_target(sources: &[PathBuf], target: &Path) -> Result<(), Cyt
 /// Open a source: a cytoplex store or an importer input.
 fn open(source: &Path) -> Result<Opened, CytoplexError> {
     let is_store = match StorePlace::of(source) {
-        StorePlace::Folder(folder) => folder.join("zarr.json").is_file(),
+        // Damaged ones too, so the error is about the store. Another Zarr folder, such as an
+        // AnnData's, has a zarr.json as well.
+        StorePlace::Folder(folder) => {
+            is_cytoplex_store(&folder) || folder.join("schema.json").is_file()
+        }
         StorePlace::File(file, _) => is_store_file(&file),
     };
     if is_store {
         return Ok(Opened::Store(source.to_path_buf()));
     }
     Ok(match input_kind(source)? {
-        kind @ (InputKind::H5ad | InputKind::TenxH5) => Opened::H5(H5File::open(source)?, kind),
+        kind @ (InputKind::H5ad | InputKind::AnndataZarr | InputKind::TenxH5) => {
+            Opened::H5(InputFile::open(source)?, kind)
+        }
         InputKind::Mtx => Opened::Mtx(MtxFiles::find(source)?),
     })
 }
@@ -328,7 +335,7 @@ fn read_source<'a>(
     let block_rows = convert.tiling.cell_block_size;
     let import = match opened {
         Opened::Store(store) => return read_store(store),
-        Opened::H5(file, InputKind::H5ad) => read_h5ad(
+        Opened::H5(file, InputKind::H5ad | InputKind::AnndataZarr) => read_h5ad(
             file,
             convert.layer.as_deref(),
             convert.raw_layer.as_deref(),

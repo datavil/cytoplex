@@ -4327,7 +4327,7 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
         .map_err(|error| to_py_err(py, &error))
 }
 
-/// Open the cytoplex store or ``.h5ad`` file at ``store`` as the root of a lazy plan.
+/// Open the cytoplex store or AnnData (``.h5ad``, ``.zarr``) at ``store`` as a lazy plan.
 ///
 /// Reads the store's ``schema.json`` and its feature IDs (and gene symbols, when the
 /// feature table has a ``symbol`` column), so names can be resolved and checked when the
@@ -4336,10 +4336,11 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// the layer the store records (``Atlas.default_layer``), if any, until a step writes one;
 /// steps still need ``layer=`` or ``with_default_layer``.
 ///
-/// An ``.h5ad`` file is read in place, with no store written: every step and terminal
-/// gives what it gives on the store ``convert`` writes for that file with the same
-/// ``layer``, ``raw_layer``, ``on_duplicate_ids`` and ``symbol``. ``obs`` and ``var`` are read and checked by the
-/// scan; matrices only by a run, one block of cells at a time. Scan the file to work
+/// An ``.h5ad`` file, or the Zarr folder ``AnnData.write_zarr`` writes, is read in
+/// place, with no store written: every step and terminal gives what it gives on the store
+/// ``convert`` writes for it with the same ``layer``, ``raw_layer``, ``on_duplicate_ids`` and
+/// ``symbol``. ``obs`` and ``var`` are read and checked by the scan; matrices only by a
+/// run, one block of cells at a time. Scan the file to work
 /// with it once or twice; ``convert`` it to work with it often, on few features, or from a
 /// matrix stored by feature (see Notes).
 ///
@@ -4347,22 +4348,23 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// ----------
 /// store : str or os.PathLike[str]
 ///     Path of a local cytoplex store, as ``convert`` writes it, or of a local
-///     ``.h5ad`` file written by anndata >= 0.8 (told by its name's ending).
+///     ``.h5ad`` file (told by its name's ending) or Zarr folder (v2 or v3, told by its
+///     content, whatever its name) written by anndata >= 0.8.
 /// layer : str, optional
-///     For an ``.h5ad`` file only: the layer name of ``X``, as in ``convert``.
-///     Default: the name ``sink_h5ad`` or ``to_anndata`` recorded in the file, else
+///     For an ``.h5ad`` file or AnnData ``.zarr`` folder only: the layer name of ``X``, as
+///     in ``convert``. Default: the name ``sink_h5ad`` or ``to_anndata`` recorded in it, else
 ///     ``"counts"``. The file's ``layers`` keep their own names.
 /// raw_layer : str, optional
-///     For an ``.h5ad`` file only: the layer name of ``raw.X``, as in ``convert``. Files
+///     As ``layer``, for an AnnData only: the layer name of ``raw.X``, as in ``convert``. Files
 ///     with a normalized ``X``, such as CELLxGENE's, keep the counts there:
 ///     ``layer="lognorm", raw_layer="counts"``. ``raw`` must have the features of ``X`` in
 ///     the same order. Default: ``raw`` is not read.
 /// on_duplicate_ids : {"error", "suffix"}, optional
-///     For an ``.h5ad`` file only: what happens to repeated cell or feature IDs, as in
+///     As ``layer``, for an AnnData only: what happens to repeated cell or feature IDs, as in
 ///     ``convert``. ``"error"`` (the default) refuses the file; ``"suffix"`` appends
 ///     ``-1``, ``-2``, ... to later occurrences. The file itself is never changed.
 /// symbol : str, optional
-///     For an ``.h5ad`` file only: the feature column (``var``) that holds the gene
+///     As ``layer``, for an AnnData only: the feature column (``var``) that holds the gene
 ///     symbols, such as ``"feature_name"`` in CELLxGENE files, as in ``convert``. A copy of it
 ///     is the ``symbol`` column, which ``by="symbol"`` reads. Default: the file's own
 ///     ``symbol`` column, if any.
@@ -4381,14 +4383,14 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// FormatVersionError
 ///     ``CP-E115``: the store has a ``format_version`` this cytoplex does not read.
 /// StoreIOError
-///     ``CP-E110``: a file of the store, or the ``.h5ad`` file, cannot be read.
+///     ``CP-E110``: a file of the store, or the AnnData, cannot be read.
 /// PlanError
 ///     ``CP-E215``: ``layer``, ``raw_layer``, ``on_duplicate_ids`` or ``symbol`` given for a
 ///     cytoplex store.
 /// DuplicateIdError
-///     ``CP-E101``: repeated IDs in an ``.h5ad`` file, with ``on_duplicate_ids="error"``.
+///     ``CP-E101``: repeated IDs in an AnnData, with ``on_duplicate_ids="error"``.
 /// InputFileError
-///     ``CP-E120``: an ``.h5ad`` file with an encoding or dtype that cannot be read, or
+///     ``CP-E120``: an AnnData with an encoding, dtype or Zarr codec that cannot be read, or
 ///     a matrix stored by feature (``csc_matrix``), or a ``raw_layer`` for a file whose
 ///     ``raw`` is missing or has other features than ``X``. ``CP-E121``: invalid content.
 /// StoreInputError
@@ -4405,7 +4407,7 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// (``CP-E127``): scan it again. A plan loaded with ``from_json`` belongs to the store it reads
 /// first.
 ///
-/// For an ``.h5ad`` file:
+/// For an ``.h5ad`` file or AnnData ``.zarr`` folder:
 ///
 /// - The plan remembers the file's length and modification time, in ``to_json()`` too. A
 ///   run on a file edited or replaced since the scan is refused (``CP-E127``): scan it
@@ -4418,7 +4420,12 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 ///   ``nnz`` are higher.
 /// - A store has its entries split by blocks of features; a file does not, so a plan on few
 ///   features still reads whole cells.
-/// - Matrices compressed by gzip or LZF are decoded on all threads. Dense matrices,
+/// - Of a ``.zarr`` folder the plan remembers the root's metadata files, which every
+///   ``write_zarr`` replaces: an array changed in place inside the folder is not noticed.
+///   Blosc, Zstandard, gzip and zlib arrays are read, and v3 shards. Another codec is
+///   ``CP-E120``, naming it and the array. Chunks are decoded whole, so ones of millions of
+///   values take that much memory on each thread.
+/// - In a file, matrices compressed by gzip or LZF are decoded on all threads. Dense matrices,
 ///   other filters and big-endian values are read by the HDF5 library, one read at a
 ///   time.
 /// - A file anndata wrote with ``compression=hdf5plugin.FILTERS["zstd"]`` cannot be read
@@ -4463,7 +4470,7 @@ pub fn scan(
     on_duplicate_ids: Option<&str>,
     symbol: Option<String>,
 ) -> PyResult<Atlas> {
-    let source = if cytoplex_store::is_h5ad(&store) {
+    let source = if cytoplex_store::is_anndata(&store) {
         let mut options = H5adScan::default();
         let named = layer.is_some();
         if let Some(layer) = layer {
@@ -4499,8 +4506,8 @@ pub fn scan(
                     "scan",
                     parameter,
                     format!("{value:?}"),
-                    "it says how an .h5ad file is read, and this is not one",
-                    "nothing for a cytoplex store, or the path of an .h5ad file as store and a value",
+                    "it says how an .h5ad file or AnnData .zarr folder is read, and this is neither",
+                    "nothing for a cytoplex store, or the path of an .h5ad file or AnnData .zarr folder as store and a value",
                 );
                 return Err(to_py_err(py, &error));
             }

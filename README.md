@@ -32,9 +32,9 @@ pip install cytoplex
 
 ## Quick start
 
-Scan an `.h5ad` file directly, `cp.scan("pbmc3k.h5ad")`, or convert your data once (`.h5ad`,
-10x `.h5` or Matrix Market): `cp.convert("pbmc3k.h5ad", "pbmc3k.cpx", layer="counts")`. Then
-chain the steps:
+Scan an `.h5ad` file or AnnData `.zarr` folder directly, `cp.scan("pbmc3k.h5ad")`, or convert
+your data once (`.h5ad`, `.zarr`, 10x `.h5` or Matrix Market):
+`cp.convert("pbmc3k.h5ad", "pbmc3k.cpx", layer="counts")`. Then chain the steps:
 
 ```python
 import cytoplex as cp

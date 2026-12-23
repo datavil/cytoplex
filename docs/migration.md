@@ -44,7 +44,7 @@ plan at the end of this page.
 
 `cp.scan("data.h5ad")` gives what `cp.convert("data.h5ad", "data.cpx")` and then
 `cp.scan("data.cpx")` give. `scan` takes `layer=`, `raw_layer=`, `on_duplicate_ids=` and
-`symbol=` with `convert`'s meaning, for `.h5ad` files only. Times are in
+`symbol=` with `convert`'s meaning, for an AnnData only. Times are in
 [performance.md](https://github.com/datavil/cytoplex/blob/main/performance.md).
 
 Scan the file for a first look, or for one or two runs: nothing is converted first and no
@@ -63,9 +63,20 @@ A plan remembers the length and modification time of the `.h5ad` it scanned, als
 is saved with `to_json()`. If the file was edited or replaced since, a run is refused
 (`CP-E127`): scan it again. A copy has another modification time; a moved file keeps it.
 
-Neither reads `obsm`, `varm`, `obsp`, `varp`, `uns` (but for the
-name cytoplex recorded for `X`) or `raw`. Neither reads a file anndata
-wrote with zstd (`CP-E110`): save it with `compression="gzip"` or `"lzf"`.
+The Zarr folder `adata.write_zarr("data.zarr")` writes (Zarr v2 or v3) is read in the same way
+by `scan`, `convert` and `concat`, with the same arguments and results. It is told by its
+content, so its name does not matter. A few things differ:
+
+- Blosc, Zstandard, gzip and zlib are read, and v3 shards. Another codec is refused
+  (`CP-E120`), naming it and the array.
+- A plan remembers the metadata files at the top of the folder, which every `write_zarr`
+  replaces. An array changed in place inside the folder is not noticed.
+- A chunk is decoded whole. A folder written with one chunk of hundreds of millions of values
+  needs that much memory on each thread; anndata's own chunks are small.
+
+Neither reads `obsm`, `varm`, `obsp`, `varp`, `uns` (but for the name cytoplex
+recorded for `X`) or `raw`. Neither reads an `.h5ad` file anndata wrote with zstd (`CP-E110`): save
+it with `compression="gzip"` or `"lzf"`.
 
 ## Quality control and filtering
 

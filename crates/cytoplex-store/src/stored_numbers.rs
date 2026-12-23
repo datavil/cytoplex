@@ -1,0 +1,199 @@
+//! Numbers an input stores, read by range and converted to what a layer or table holds.
+//!
+//! Does: [`StoredNumbers`] is what an array of an AnnData input offers whichever way it is
+//! stored (chunks of an HDF5 file, `h5_chunks`; a Zarr array, `import_zarr`): its element
+//! type and a range of its values. The conversions to positions, `f32`, `u32`, `i64` and
+//! `f64` are written once, on top of it.
+//! Does not: open or decode anything.
+
+use std::ops::Range;
+
+use bytemuck::Pod;
+use cytoplex_error::CytoplexError;
+use rayon::prelude::*;
+
+/// The element types of the numbers an input stores. Booleans are `U8`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Element {
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+    F32,
+    F64,
+}
+
+impl Element {
+    /// Bytes of one value.
+    pub(crate) fn size(self) -> usize {
+        match self {
+            Self::I8 | Self::U8 => 1,
+            Self::I16 | Self::U16 => 2,
+            Self::I32 | Self::U32 | Self::F32 => 4,
+            Self::I64 | Self::U64 | Self::F64 => 8,
+        }
+    }
+}
+
+/// A stored number, widened without loss (integers up to 64 bits fit `i128`).
+pub(crate) enum Number {
+    Int(i128),
+    Float(f64),
+}
+
+/// An array of numbers that is read by range.
+pub(crate) trait StoredNumbers {
+    /// The type its values are stored as.
+    fn element(&self) -> Element;
+
+    /// Whether reads may use the rayon pool. Not for a caller that holds a lock while it
+    /// reads: a thread that waits for the pool may take up work that needs the same lock.
+    fn on_pool(&self) -> bool {
+        true
+    }
+
+    /// Values `range` as stored; `N` has the element's size.
+    ///
+    /// # Errors
+    /// `CP-E110` if a read fails, `CP-E121` for a damaged chunk or a range outside the
+    /// array.
+    fn read<N: Pod + Send + Sync>(&self, range: Range<u64>) -> Result<Vec<N>, CytoplexError>;
+
+    /// Values `range` as `u32` positions; one that is negative or too large for `u32`
+    /// becomes `u32::MAX`, which no axis has.
+    ///
+    /// # Errors
+    /// `CP-E110` if a read fails, `CP-E121` for a damaged chunk.
+    fn read_positions(&self, range: Range<u64>) -> Result<Vec<u32>, CytoplexError> {
+        Ok(match self.element() {
+            Element::U32 => self.read::<u32>(range)?,
+            // A negative i32 read as u32 is at least 2^31, beyond any index it is
+            // checked against.
+            Element::I32 => {
+                let mut values = self.read::<u32>(range)?;
+                values
+                    .par_iter_mut()
+                    .with_min_len(1 << 16)
+                    .for_each(|value| {
+                        if *value > i32::MAX as u32 {
+                            *value = u32::MAX;
+                        }
+                    });
+                values
+            }
+            _ => self.read_map(range, |value| match value {
+                Number::Int(value) => u32::try_from(value).unwrap_or(u32::MAX),
+                Number::Float(_) => u32::MAX,
+            })?,
+        })
+    }
+
+    /// Whether the values are stored as floats.
+    fn is_float(&self) -> bool {
+        matches!(self.element(), Element::F32 | Element::F64)
+    }
+
+    /// Values `range` as `i64`, as the HDF5 library converts them.
+    ///
+    /// # Errors
+    /// As [`StoredNumbers::read_positions`].
+    fn read_i64(&self, range: Range<u64>) -> Result<Vec<i64>, CytoplexError> {
+        self.read_map(range, |value| match value {
+            Number::Int(value) => i64::try_from(value).unwrap_or(i64::MAX),
+            Number::Float(value) => value as i64,
+        })
+    }
+
+    /// Values `range` as `f64`, as the HDF5 library converts them.
+    ///
+    /// # Errors
+    /// As [`StoredNumbers::read_positions`].
+    fn read_f64(&self, range: Range<u64>) -> Result<Vec<f64>, CytoplexError> {
+        self.read_map(range, |value| match value {
+            Number::Int(value) => value as f64,
+            Number::Float(value) => value,
+        })
+    }
+
+    /// Values `range` as `f32`; `None` if one is finite but beyond the `f32` range.
+    ///
+    /// # Errors
+    /// As [`StoredNumbers::read_positions`].
+    fn read_f32(&self, range: Range<u64>) -> Result<Option<Vec<f32>>, CytoplexError> {
+        if self.element() == Element::F32 {
+            return self.read::<f32>(range).map(Some);
+        }
+        let wide = self.read_f64(range)?;
+        Ok(wide
+            .into_par_iter()
+            .with_min_len(1 << 16)
+            .map(|value| {
+                let narrow = value as f32;
+                (!value.is_finite() || narrow.is_finite()).then_some(narrow)
+            })
+            .collect())
+    }
+
+    /// Values `range` as `u32`; `None` if one is not an integer from 0 to `u32::MAX`.
+    ///
+    /// # Errors
+    /// As [`StoredNumbers::read_positions`].
+    fn read_u32(&self, range: Range<u64>) -> Result<Option<Vec<u32>>, CytoplexError> {
+        match self.element() {
+            Element::U32 => self.read::<u32>(range).map(Some),
+            Element::F32 | Element::F64 => Ok(None),
+            _ => Ok(self
+                .read_map(range, |value| match value {
+                    Number::Int(value) => u32::try_from(value).ok(),
+                    Number::Float(_) => None,
+                })?
+                .into_iter()
+                .collect()),
+        }
+    }
+
+    /// Values `range`, each converted by `convert`.
+    fn read_map<T: Send>(
+        &self,
+        range: Range<u64>,
+        convert: impl Fn(Number) -> T + Sync,
+    ) -> Result<Vec<T>, CytoplexError> {
+        fn map<N: Pod + Send + Sync, T: Send>(
+            values: &[N],
+            on_pool: bool,
+            convert: impl Fn(N) -> T + Sync,
+        ) -> Vec<T> {
+            if !on_pool {
+                return values.iter().map(|&value| convert(value)).collect();
+            }
+            values
+                .par_iter()
+                .with_min_len(1 << 16)
+                .map(|&value| convert(value))
+                .collect()
+        }
+        macro_rules! read {
+            ($stored:ty, $number:expr) => {
+                map(&self.read::<$stored>(range)?, self.on_pool(), |value| {
+                    convert($number(value))
+                })
+            };
+        }
+        Ok(match self.element() {
+            Element::I8 => read!(i8, |value| Number::Int(i128::from(value))),
+            Element::I16 => read!(i16, |value| Number::Int(i128::from(value))),
+            Element::I32 => read!(i32, |value| Number::Int(i128::from(value))),
+            Element::I64 => read!(i64, |value| Number::Int(i128::from(value))),
+            Element::U8 => read!(u8, |value| Number::Int(i128::from(value))),
+            Element::U16 => read!(u16, |value| Number::Int(i128::from(value))),
+            Element::U32 => read!(u32, |value| Number::Int(i128::from(value))),
+            Element::U64 => read!(u64, |value| Number::Int(i128::from(value))),
+            Element::F32 => read!(f32, |value| Number::Float(f64::from(value))),
+            Element::F64 => read!(f64, Number::Float),
+        })
+    }
+}

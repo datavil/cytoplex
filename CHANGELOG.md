@@ -17,6 +17,11 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Added
 
+- `scan()`, `convert()` and `concat()` read the Zarr folders `AnnData.write_zarr` writes (Zarr v2
+  and v3, sharded or not) as they read `.h5ad` files: same arguments, same results. The folder
+  is told by its content, not its name. A folder that is no known input is `CP-E120` with the
+  three kinds that are, and a codec cytoplex does not read is `CP-E120` naming it and the
+  array. (#76)
 - `cytoplex.pack(folder, file)` and `cytoplex.unpack(file, folder)` turn a store folder into one
   `.cpx` file and back, every file inside with the same bytes. (#75)
 - `sink_zarr()`, `convert()`, `concat()` and `from_anndata()` take `layout`: `"file"` or

@@ -42,6 +42,7 @@ mod h5ad_source;
 mod h5ad_writer;
 mod import_10x;
 mod import_convert;
+mod import_file;
 mod import_h5;
 mod import_h5_matrix;
 mod import_h5ad;
@@ -50,6 +51,7 @@ mod import_mtx;
 mod import_rows;
 mod import_symbols;
 mod import_transpose;
+mod import_zarr;
 mod layer_io;
 mod layer_open;
 mod layer_stream;
@@ -66,6 +68,7 @@ mod store_schema;
 mod store_storage;
 mod store_version;
 mod store_writer;
+mod stored_numbers;
 mod table_axis;
 mod table_check;
 mod table_columns;
@@ -93,7 +96,7 @@ pub use export_h5ad::{
     DEFAULT_EXPORT_BLOCKS_IN_FLIGHT, SinkH5adOptions, X_LAYER_KEY, sink_h5ad, sink_h5ad_checked,
 };
 pub use graph_io::{Graph, read_graph};
-pub use h5ad_source::is_h5ad;
+pub use h5ad_source::is_anndata;
 pub use h5ad_writer::{H5AD_CHUNK_ENTRIES, H5adWriter};
 pub use import_convert::{
     ConvertOptions, DEFAULT_IMPORT_BUDGET_BYTES, DEFAULT_MAIN_LAYER, convert,

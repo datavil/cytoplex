@@ -295,7 +295,7 @@ The JSON Schema (draft 2020-12) of the plan JSON this cytoplex writes and reads.
 scan(store: str | os.PathLike[str], /, *, layer: str | None = None, raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] | None = None, symbol: str | None = None) -> Atlas
 ```
 
-Open the cytoplex store or ``.h5ad`` file at ``store`` as the root of a lazy plan.
+Open the cytoplex store or AnnData (``.h5ad``, ``.zarr``) at ``store`` as a lazy plan.
 
 ```python
 >>> import tempfile

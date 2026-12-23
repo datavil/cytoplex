@@ -1,4 +1,4 @@
-//! Matrices inside HDF5 inputs, read by cell rows (task 2.6).
+//! Matrices inside HDF5 and Zarr inputs, read by cell rows (task 2.6).
 //!
 //! Does: [`CsrRows`] reads row-compressed matrices (anndata `csr_matrix`, and 10x
 //! matrices, which are features x cells stored by cell) one cell block at a time;
@@ -13,11 +13,10 @@
 //! [`TransposedRows`]: crate::import_transpose::TransposedRows
 
 use cytoplex_error::CytoplexError;
-use hdf5_metno::Dataset;
 
 use crate::cell_block::CellBlock;
-use crate::import_h5::{
-    H5File, READ_CHUNK, is_boolean, length_1d, read_all, read_slice, read_values,
+use crate::import_file::{
+    InputArray, InputFile, READ_CHUNK, length_1d, read_all, read_rows, read_slice, read_values,
 };
 use crate::import_rows::{BlockBuilder, RowSource};
 use crate::import_transpose::{EntryChunk, EntryScan};
@@ -31,9 +30,9 @@ pub(crate) const SPARSE_ADVICE: &str =
 pub(crate) struct SparseParts {
     /// Member path of the group, for messages.
     pub member: String,
-    pub indptr: Dataset,
-    pub indices: Dataset,
-    pub data: Dataset,
+    pub indptr: InputArray,
+    pub indices: InputArray,
+    pub data: InputArray,
     /// Whether `data` holds booleans.
     pub boolean: bool,
     /// Length of the other axis: indices must be below it.
@@ -47,15 +46,15 @@ impl SparseParts {
     /// `CP-E120` if one is missing or not 1-d, `CP-E121` if `indptr` does not have
     /// `n_major + 1` entries or `indices` and `data` differ in length.
     pub(crate) fn open(
-        file: &H5File,
+        file: &InputFile,
         member: &str,
         n_major: u64,
         n_minor: u64,
     ) -> Result<Self, CytoplexError> {
         let accepted = "a compressed sparse matrix has 1-d datasets indptr, indices and data";
-        let open = |name: &str| -> Result<(Dataset, u64), CytoplexError> {
+        let open = |name: &str| -> Result<(InputArray, u64), CytoplexError> {
             let path = format!("{member}/{name}");
-            let dataset = file.dataset(&path, accepted)?;
+            let dataset = file.array(&path, accepted)?;
             let length = length_1d(file, &path, &dataset)?;
             Ok((dataset, length))
         };
@@ -83,7 +82,7 @@ impl SparseParts {
             member: member.to_owned(),
             indptr,
             indices,
-            boolean: is_boolean(&data),
+            boolean: data.is_boolean(),
             data,
             n_minor,
         })
@@ -91,14 +90,14 @@ impl SparseParts {
 
     /// Entries stored (the length of `data`).
     fn stored(&self) -> u64 {
-        self.data.size() as u64
+        self.data.size()
     }
 }
 
 /// Check an `indptr` slice that starts at major position `first`: non-decreasing,
 /// within the stored entries, starting at 0 when `first` is 0.
 pub(crate) fn check_indptr(
-    file: &H5File,
+    file: &InputFile,
     parts: &SparseParts,
     first: u64,
     indptr: &[i64],
@@ -134,7 +133,7 @@ pub(crate) fn check_indptr(
 
 /// A minor-axis index as a `u32` position, or `CP-E121`.
 fn check_index(
-    file: &H5File,
+    file: &InputFile,
     parts: &SparseParts,
     index: i64,
     location: impl FnOnce() -> String,
@@ -152,7 +151,7 @@ fn check_index(
 
 /// Cell rows of a matrix stored by cell (see the module notes).
 pub(crate) struct CsrRows<'a> {
-    file: &'a H5File,
+    file: &'a InputFile,
     parts: SparseParts,
     dtype: ValueDtype,
     label: String,
@@ -162,7 +161,7 @@ pub(crate) struct CsrRows<'a> {
 
 impl<'a> CsrRows<'a> {
     /// Rows of `parts` (cells on the compressed axis), stored as `dtype`.
-    pub(crate) fn new(file: &'a H5File, parts: SparseParts, dtype: ValueDtype) -> Self {
+    pub(crate) fn new(file: &'a InputFile, parts: SparseParts, dtype: ValueDtype) -> Self {
         let label = file.label(&parts.member);
         Self {
             file,
@@ -218,10 +217,10 @@ impl RowSource for CsrRows<'_> {
 
 /// Cell rows of a dense 2-d `cells x features` dataset.
 pub(crate) struct DenseRows<'a> {
-    file: &'a H5File,
+    file: &'a InputFile,
     member: String,
     label: String,
-    dataset: Dataset,
+    dataset: InputArray,
     boolean: bool,
     dtype: ValueDtype,
     n_features: u64,
@@ -233,9 +232,9 @@ impl<'a> DenseRows<'a> {
     /// Rows of `dataset` (shape already checked), read in slabs of at most
     /// `budget_bytes`.
     pub(crate) fn new(
-        file: &'a H5File,
+        file: &'a InputFile,
         member: &str,
-        dataset: Dataset,
+        dataset: InputArray,
         dtype: ValueDtype,
         n_features: u64,
         budget_bytes: u64,
@@ -245,7 +244,7 @@ impl<'a> DenseRows<'a> {
             file,
             member: member.to_owned(),
             label: file.label(member),
-            boolean: is_boolean(&dataset),
+            boolean: dataset.is_boolean(),
             dataset,
             dtype,
             n_features,
@@ -266,21 +265,14 @@ impl RowSource for DenseRows<'_> {
         while slab_start < end {
             let slab_end = (slab_start + self.slab_rows).min(end);
             let width = self.n_features as usize;
-            let slab = (slab_start as usize..slab_end as usize, 0..width);
-            let values = if width == 0 {
-                Vec::new()
-            } else if self.boolean {
-                self.dataset
-                    .read_slice_2d::<bool, _>(slab)
-                    .map(|array| array.iter().copied().map(f64::from).collect())
-                    .map_err(|error| self.file.read_error(&self.member, error))?
-            } else {
-                self.dataset
-                    .read_slice_2d::<f64, _>(slab)
-                    // HDF5 fills the array in C order: take its buffer, no copy.
-                    .map(|array| array.into_raw_vec_and_offset().0)
-                    .map_err(|error| self.file.read_error(&self.member, error))?
-            };
+            let values = read_rows(
+                self.file,
+                &self.member,
+                &self.dataset,
+                self.boolean,
+                slab_start as usize..slab_end as usize,
+                width,
+            )?;
             for row in 0..(slab_end - slab_start) as usize {
                 self.entries.clear();
                 let row_values = &values[row * width..(row + 1) * width];
@@ -301,14 +293,14 @@ impl RowSource for DenseRows<'_> {
 
 /// The entries of a matrix stored by feature (`csc_matrix`), in storage order.
 pub(crate) struct CscEntries<'a> {
-    file: &'a H5File,
+    file: &'a InputFile,
     parts: SparseParts,
     indptr: Vec<i64>,
 }
 
 impl<'a> CscEntries<'a> {
     /// Read and check `indptr` (features on the compressed axis).
-    pub(crate) fn new(file: &'a H5File, parts: SparseParts) -> Result<Self, CytoplexError> {
+    pub(crate) fn new(file: &'a InputFile, parts: SparseParts) -> Result<Self, CytoplexError> {
         let indptr = read_all::<i64>(file, &parts.member, &parts.indptr)?;
         check_indptr(file, &parts, 0, &indptr)?;
         Ok(Self {

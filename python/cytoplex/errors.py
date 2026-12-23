@@ -760,7 +760,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E116": _Entry(
         class_name="CorruptStoreError",
         message="'{store}' is not a cytoplex store: {problem}",
-        hint="check the path; a cytoplex store has a root zarr.json with attributes.cytoplex.format_version, written last, so an interrupted write leaves none",
+        hint="check the path; a cytoplex store has a root zarr.json with attributes.cytoplex.format_version, written last, so an interrupted write leaves none. scan also reads .h5ad files and the .zarr folders anndata >= 0.8 writes (their root has encoding-type 'anndata')",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e116",
         fields=(
             _Field("store", "str"),

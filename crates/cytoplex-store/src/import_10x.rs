@@ -15,12 +15,12 @@
 //! scanpy or h5py first).
 
 use cytoplex_error::CytoplexError;
-use hdf5_metno::types::TypeDescriptor;
 use polars::prelude::{Column, DataFrame, DataType, IntoColumn, NamedFrom, Series};
 
 use crate::import_convert::{Import, ImportLayer};
-use crate::import_h5::{
-    H5File, descriptor, length_1d, matrix_dtype, numeric_series, read_all, read_strings,
+use crate::import_file::{
+    ElementKind, InputFile, element_kind, length_1d, matrix_dtype, numeric_series, read_all,
+    read_strings,
 };
 use crate::import_h5_matrix::{CsrRows, SparseParts};
 
@@ -35,23 +35,21 @@ const PROBE_GENE_ID: &str = "probe_gene_id";
 const FILTERED_BARCODES: &str = "filtered_barcodes";
 
 /// Read a 10x `.h5` file; `layer` names its count matrix.
-pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, CytoplexError> {
+pub(crate) fn read_10x<'a>(file: &'a InputFile, layer: &str) -> Result<Import<'a>, CytoplexError> {
     let accepted = "pass a 10x .h5 file from Cell Ranger (v2: one group per genome; v3: a group 'matrix' with 'features')";
     let (group, feature_columns) = if file.exists("matrix/features") {
         let mut columns = vec![
             ("feature_id".to_owned(), "matrix/features/id".to_owned()),
             ("symbol".to_owned(), "matrix/features/name".to_owned()),
         ];
-        let features = file.group("matrix/features", accepted)?;
-        let names = features
-            .member_names()
-            .map_err(|error| file.read_error("matrix/features", error))?;
+        file.group("matrix/features", accepted)?;
+        let names = file.member_names("matrix/features")?;
         for name in names {
             if SKIPPED_FEATURES.contains(&name.as_str()) {
                 continue;
             }
             let member = format!("matrix/features/{name}");
-            if file.file.dataset(&member).is_ok() {
+            if file.find_array(&member)?.is_some() {
                 // `id` is our `feature_id`: in a probe matrix it is the probe, the unique
                 // key, and the file's `gene_id` is the gene several probes share.
                 let name = match name.as_str() {
@@ -64,13 +62,10 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
         check_names(file, &columns)?;
         ("matrix".to_owned(), columns)
     } else {
-        let names = file
-            .file
-            .member_names()
-            .map_err(|error| file.read_error("/", error))?;
+        let names = file.member_names("/")?;
         let genomes: Vec<&String> = names
             .iter()
-            .filter(|name| file.file.group(name).is_ok())
+            .filter(|name| matches!(file.find_group(name), Ok(Some(_))))
             .collect();
         let genome = match genomes.as_slice() {
             [genome] => (*genome).clone(),
@@ -91,7 +86,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
     };
 
     let shape_member = format!("{group}/shape");
-    let shape_dataset = file.dataset(&shape_member, accepted)?;
+    let shape_dataset = file.array(&shape_member, accepted)?;
     let shape = read_all::<u64>(file, &shape_member, &shape_dataset)?;
     let [n_features, n_cells] = shape[..] else {
         return Err(file.unsupported(
@@ -102,7 +97,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
     };
 
     let barcodes_member = format!("{group}/barcodes");
-    let barcodes_dataset = file.dataset(&barcodes_member, accepted)?;
+    let barcodes_dataset = file.array(&barcodes_member, accepted)?;
     let barcodes = read_strings(file, &barcodes_member, &barcodes_dataset)?;
     check_length(
         file,
@@ -115,7 +110,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
     let mut cell_columns = vec![Series::new("cell_id".into(), barcodes).into_column()];
     let filtered_member = format!("{group}/{FILTERED_BARCODES}");
     if file.exists(&filtered_member) {
-        let dataset = file.dataset(&filtered_member, accepted)?;
+        let dataset = file.array(&filtered_member, accepted)?;
         let length = length_1d(file, &filtered_member, &dataset)?;
         check_length(file, &filtered_member, length, n_cells, "cells")?;
         // scanpy reads it as booleans whatever numbers the file stores.
@@ -129,18 +124,12 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
 
     let mut columns: Vec<Column> = Vec::with_capacity(feature_columns.len());
     for (name, member) in feature_columns {
-        let dataset = file.dataset(&member, accepted)?;
+        let dataset = file.array(&member, accepted)?;
         let length = length_1d(file, &member, &dataset)?;
         check_length(file, &member, length, n_features, "features")?;
         // Only extra columns may hold numbers or booleans; IDs and symbols are strings.
-        let text = columns.len() < 2
-            || matches!(
-                descriptor(file, &member, &dataset)?,
-                TypeDescriptor::VarLenUnicode
-                    | TypeDescriptor::VarLenAscii
-                    | TypeDescriptor::FixedAscii(_)
-                    | TypeDescriptor::FixedUnicode(_)
-            );
+        let text =
+            columns.len() < 2 || element_kind(file, &member, &dataset)?.0 == ElementKind::Text;
         let series = if text {
             Series::new(name.as_str().into(), read_strings(file, &member, &dataset)?)
         } else {
@@ -152,7 +141,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
         .map_err(|error| file.read_error(&group, error))?;
 
     let data_member = format!("{group}/data");
-    let data = file.dataset(&data_member, accepted)?;
+    let data = file.array(&data_member, accepted)?;
     let dtype = matrix_dtype(file, &data_member, &data)?;
     let parts = SparseParts::open(file, &group, n_cells, n_features)?;
     Ok(Import {
@@ -170,7 +159,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
 
 /// `CP-E120` if a feature column of the file takes a feature-table name that another one
 /// already has: `symbol` (made from `name`) or `probe_gene_id` (made from `gene_id`).
-fn check_names(file: &H5File, columns: &[(String, String)]) -> Result<(), CytoplexError> {
+fn check_names(file: &InputFile, columns: &[(String, String)]) -> Result<(), CytoplexError> {
     for (position, (name, member)) in columns.iter().enumerate() {
         let Some((_, other)) = columns[..position].iter().find(|(used, _)| used == name) else {
             continue;
@@ -192,7 +181,7 @@ fn check_names(file: &H5File, columns: &[(String, String)]) -> Result<(), Cytopl
 
 /// `CP-E121` unless `member` has `expected` entries (the matrix shape).
 fn check_length(
-    file: &H5File,
+    file: &InputFile,
     member: &str,
     found: u64,
     expected: u64,

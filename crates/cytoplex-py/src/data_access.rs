@@ -710,7 +710,7 @@ pub fn names(plan: &Plan) -> Result<DataFrame, polars::prelude::PolarsError> {
 /// `json`.
 ///
 /// # Errors
-/// `CP-E110` if the file cannot be read (an `.h5ad` file has none), `CP-E304` if it is
+/// `CP-E110` if the file cannot be read (an AnnData has none), `CP-E304` if it is
 /// not JSON, `CP-E127` if the store was replaced since the scan.
 pub fn provenance<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'py, PyAny>> {
     let source = scan_source(plan.root());
@@ -718,7 +718,7 @@ pub fn provenance<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'py, PyAn
         let error = CytoplexError::StoreIo {
             operation: "read provenance.json".to_owned(),
             path: plan.root().source().to_owned(),
-            detail: "it is an .h5ad file, which has no provenance.json; only a cytoplex store has"
+            detail: "it is an .h5ad file or AnnData .zarr folder, which has no provenance.json; only a cytoplex store has"
                 .to_owned(),
         };
         return Err(to_py_err(py, &error));
