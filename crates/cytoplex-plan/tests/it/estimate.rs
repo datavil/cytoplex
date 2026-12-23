@@ -437,6 +437,23 @@ fn a_held_store_reads_the_store_once_and_is_resident() {
     assert_eq!((one_pass.passes(), one_pass.held_memory()), (1, 0));
 }
 
+/// `select("X_pca:0")`: the column's stream carries no layer, so the plan passes over the
+/// store once and does not hold it beside the PCA's input.
+#[test]
+fn a_column_of_an_embedding_does_not_hold_the_store() {
+    let pca = scan().pca(Some("counts"), "X_pca", 50, 0, None).unwrap();
+    let embedding = [Output::members(&pca, [Member::Embedding("X_pca".into())]).unwrap()];
+    let selected = pca
+        .with_cells([("first".to_owned(), CellExpr::embedding("X_pca", 0))])
+        .unwrap();
+    let column = [Output::members(&selected, [Member::CellColumn("first".into())]).unwrap()];
+    let (embedding, column) = (estimate_default(&embedding), estimate_default(&column));
+    assert_eq!(column.passes(), 1);
+    assert_eq!(column.passes_saved(), embedding.passes_saved());
+    assert_eq!(column.held_memory(), embedding.held_memory());
+    assert_eq!(column.bytes_read(), PASS_BYTES);
+}
+
 #[test]
 fn a_held_input_is_resident_and_saves_passes() {
     // PCA over `counts` (task 5.12): it holds the layer's entries (`uint32` values and

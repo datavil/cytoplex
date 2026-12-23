@@ -26,7 +26,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use cytoplex_core::{FeatureIds, Tiling};
+use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureIds, Literal, Tiling};
 use cytoplex_exec::{
     CellValues, ExecuteOptions, FeatureMoments, NodeStatistics, Pipeline, PipelineBlock, Statistics,
 };
@@ -787,4 +787,88 @@ fn a_held_pca_reads_the_store_once_and_a_tight_limit_streams() {
         assert_eq!(passes(&reads, &one_pass), 1);
         assert_eq!(pca_statistics(&statistics), held_pca, "{n_threads} threads");
     }
+}
+
+/// A cell column taken from an embedding reads no layer, so the stream that gives it is no
+/// pass over the store and the store is not held for it: `select("X_pca:0")` held a
+/// whole decoded layer beside the PCA's input. A column or a filter that does read a
+/// layer is a second pass, which the held store saves.
+#[test]
+fn a_column_of_an_embedding_is_no_pass_over_the_store() {
+    let work = tempfile::tempdir().unwrap();
+    let store = work.path().join("atlas.cpx");
+    write_store(&store);
+    let storage = RecordingStore::new(FilesystemStore::new(&store).unwrap());
+    let base = scan(&store);
+    let (_, _, one_pass) = run(&layer_output(&base, "counts"), &storage, threads(2));
+    // A second pass may read `indptr` by the feature, so only the entries' reads count.
+    let data_reads = |reads: &Reads| -> u64 {
+        let data = reads.iter().filter(|((key, _), _)| key.contains("/data/"));
+        data.map(|(_, count)| count).sum()
+    };
+    let component = CellExpr::embedding("X_pca", 0);
+    let value = CellExpr::feature_values(Some("counts".to_owned()), "G0");
+    let kept = Expr::binary(value.clone(), BinaryOp::Gt, Literal::Float(-1.0)).unwrap();
+    let pca = base.pca(Some("counts"), "X_pca", 10, 0, None).unwrap();
+    let filtered = base
+        .filter_cells(&kept)
+        .unwrap()
+        .pca(Some("counts"), "X_pca", 10, 0, None)
+        .unwrap();
+    let mut firsts = Vec::new();
+    for (name, plan, extra, store_passes) in [
+        ("embedding", &pca, None, 1),
+        ("embedding and feature", &pca, Some(value), 2),
+        ("filter below", &filtered, None, 2),
+    ] {
+        let columns: Vec<_> = std::iter::once(("p0".to_owned(), component.clone()))
+            .chain(extra.map(|value| ("g0".to_owned(), value)))
+            .collect();
+        let members = (columns.iter()).map(|(name, _)| Member::CellColumn(name.clone()));
+        let members: Vec<_> = members.collect();
+        let plan = plan.with_cells(columns).unwrap();
+        let output = Output::members(&plan, members).unwrap();
+        for hold_store_bytes in [0, u64::MAX] {
+            let physical = physical_plan(
+                std::slice::from_ref(&output),
+                OptimizeOptions::ALL,
+                PhysicalOptions {
+                    hold_store_bytes,
+                    ..options()
+                },
+            );
+            let holds = hold_store_bytes > 0 && store_passes > 1;
+            assert_eq!(physical.executions()[0].holds_input(), holds, "{name}");
+            let expected = if holds { 1 } else { store_passes };
+            let (blocks, statistics, reads) = run(&physical, &storage, threads(2));
+            assert_eq!(
+                data_reads(&reads),
+                expected * data_reads(&one_pass),
+                "{name}"
+            );
+            assert_eq!(u64::from(physical.estimate().passes()), expected, "{name}");
+            let first: Vec<u32> = blocks
+                .iter()
+                .flat_map(|block| {
+                    let column = block.columns.column("p0").unwrap();
+                    let values = column.as_materialized_series().f32().unwrap().clone();
+                    values.into_no_null_iter().collect::<Vec<_>>()
+                })
+                .map(f32::to_bits)
+                .collect();
+            let pca = statistics
+                .iter()
+                .find_map(|(_, statistics)| match statistics {
+                    NodeStatistics::Pca(pca) => Some(pca),
+                    _ => None,
+                })
+                .unwrap();
+            let embedding: Vec<u32> = (pca.embedding().iter().step_by(10))
+                .map(|value| value.to_bits())
+                .collect();
+            assert_eq!(first, embedding, "{name}");
+            firsts.push(first);
+        }
+    }
+    assert!(firsts.windows(2).all(|pair| pair[0] == pair[1]));
 }

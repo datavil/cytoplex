@@ -13,3 +13,6 @@ uniform, and an extra partial read would hide in a total.
 anything: 5.4's first version ran the maps on cells-only blocks (`CP-E109` for the
 scanned layer). Check a pass-count test by mutation (run one pass more): both the
 fixture test and the median test must fail.
+- **A cell column is a pass only if a step reads a layer.** The final stream drops the layers when no
+  cell step needs them, so a column of an embedding costs none. Counting it (until Dec 23, 2026)
+  made `select("X_pca:0")` hold the store's decoded layers: 2.2 GB instead of 0.7 GB.

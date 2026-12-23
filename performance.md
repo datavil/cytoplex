@@ -3263,6 +3263,25 @@ genes of pbmc3k and of 17,125 bone marrow cells repeated 6 times; scaled is `sca
 - **`float32` products** were not built: the passes are 0.03 s of pbmc3k's 0.14 s, so they
   could not close the gap even at no cost, and the larger input is already ahead.
 
+## Columns of an embedding held the whole layer
+
+`select("X_pca:0")` after `pca` counted the stream of that column as a second pass over the store,
+though it reads no layer, so the plan held the store's decoded layers beside the PCA's input. Now
+only a step that reads a layer makes it a pass. 102,750 cells x 2,000 genes, stored layers, 12
+threads, one fresh process each, Dec 23, 2026, Apple M4 Pro; peak of the whole process in MB:
+
+| call after `pca` | scaled, before | scaled, after | log, before | log, after |
+|---|---|---|---|---|
+| `select("X_pca:0")` | 2,177 | 656 | 462 | 347 |
+| `pull("X_pca:0")` | 2,175 | 640 | 466 | 351 |
+| `with_cells(p0=...)`, then `cells.to_polars()` | 2,192 | 634 | 483 | 347 |
+| `filter(col("X_pca:0") > 0)`, then `cells.to_polars()` | 658 | 649 | 368 | 347 |
+| `embedding("X_pca").to_numpy()` | 631 | 641 | 365 | 341 |
+
+The estimate counted the held layers, so a `memory_limit` was kept: a tight one already ran without
+them. A call that also reads a gene (`select("X_pca:0", "CD3E")`) does pass twice, and
+still holds the layers without a limit.
+
 ## A store in one file against a folder (issue #75)
 
 `benchmarks/scanpy_workflow/one_file.py`, interleaved with `interleave.py`; 100,000 cells x

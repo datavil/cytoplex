@@ -173,6 +173,9 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Fixed
 
+- `select()`, `pull()` and `with_cells()` of an embedding's column, such as `select("X_pca:0")` after
+  a `pca()`, no longer hold every scanned layer in memory for a pass that reads none: a peak of
+  0.7 GB instead of 2.2 GB on 102,750 cells and 2,000 scaled genes. (#29)
 - On Windows, a finished store or `.h5ad` is no longer lost when a virus scanner or indexer
   has the new file open for a moment: cytoplex waits up to 2.5 seconds for it.
 - A store that is replaced while an atlas reads it is refused (`CP-E127`), whatever the new one
