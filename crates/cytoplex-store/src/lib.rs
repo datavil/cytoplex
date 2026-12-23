@@ -86,7 +86,7 @@ mod zarr_arrays;
 mod zip_index;
 mod zip_writer;
 
-pub use aligned_buffer::{AlignedBuffer, BUFFER_ALIGNMENT};
+pub use aligned_buffer::{AlignedBuffer, BUFFER_ALIGNMENT, REUSED_BUFFER_SPARE_DIVISOR};
 pub use atlas_source::AtlasSource;
 pub use atomic_dir::check_target;
 pub use cell_block::{CellBlock, CellBlockParts, CellData, CellValues, DenseValues};

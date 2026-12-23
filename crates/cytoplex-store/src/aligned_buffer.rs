@@ -16,6 +16,10 @@ use bytemuck::{Pod, Zeroable};
 /// The alignment, in bytes, of every [`AlignedBuffer`]'s first value.
 pub const BUFFER_ALIGNMENT: usize = 64;
 
+/// One part in this many is the spare room of a reused buffer that had to grow
+/// ([`AlignedBuffer::reserve`]); the memory estimate counts it.
+pub const REUSED_BUFFER_SPARE_DIVISOR: usize = 4;
+
 /// One 64-byte, 64-byte aligned line of storage.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C, align(64))]
@@ -104,19 +108,26 @@ impl<T: Pod> AlignedBuffer<T> {
         self.len = end;
     }
 
-    /// Make room for at least `additional` more values: as `Vec::reserve`, but an empty
-    /// buffer gets exactly the lines they need (issue #69).
+    /// Make room for at least `additional` more values: as `Vec::reserve`, but the first
+    /// allocation is exactly the lines they need, and an empty buffer that is too small gets
+    /// a quarter more (issue #69).
     pub fn reserve(&mut self, additional: usize) {
         self.reserve_lines((self.len + additional).div_ceil(Self::PER_LINE));
     }
 
     /// Room for `lines` lines in all. An empty buffer too small for them (a pool's) is
-    /// replaced, neither copied nor held beside the new one, and not doubled.
+    /// replaced, neither copied nor held beside the new one. It gets spare room, so blocks
+    /// that vary in size stop allocating after a few, but is not doubled.
     fn reserve_lines(&mut self, lines: usize) {
         if self.lines.is_empty() {
             if lines > self.lines.capacity() {
+                let spare = if self.lines.capacity() == 0 {
+                    0
+                } else {
+                    lines / REUSED_BUFFER_SPARE_DIVISOR
+                };
                 self.lines = Vec::new();
-                self.lines.reserve_exact(lines);
+                self.lines.reserve_exact(lines + spare);
             }
         } else {
             self.lines.reserve(lines.saturating_sub(self.lines.len()));
@@ -222,6 +233,20 @@ mod tests {
         assert_eq!(floats.capacity(), capacity);
         floats.push(1.5);
         assert_eq!(floats.as_slice(), [1.5]);
+    }
+
+    #[test]
+    fn a_reused_buffer_grows_with_spare_room_and_a_new_one_without() {
+        let mut buffer = AlignedBuffer::<f32>::new();
+        buffer.reserve(16 * 100);
+        assert_eq!(buffer.capacity(), 16 * 100);
+        buffer.clear();
+        buffer.reserve(16 * 104);
+        assert_eq!(buffer.capacity(), 16 * 130);
+        // Slightly larger blocks no longer allocate.
+        buffer.clear();
+        buffer.reserve(16 * 130);
+        assert_eq!(buffer.capacity(), 16 * 130);
     }
 
     #[test]

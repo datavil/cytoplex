@@ -462,6 +462,29 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         (layer.tile_offsets[tile], layer.tile_offsets[tile + 1])
     }
 
+    /// About the entries `n_rows` rows of tiles `first..=last` hold in the cell block
+    /// where these tiles hold the most: the room a read's vectors get (issue #69).
+    /// Vectors of one size are reused by the allocator once freed. At each block's own
+    /// size, on a store whose blocks grow, none freed is large enough for the next, and
+    /// macOS keeps them all: three times what the run held. Room that no entry fills is
+    /// never touched, so it is not in the process's memory.
+    fn densest_rows(
+        &self,
+        layer: &OpenedLayer<S>,
+        (first, last): (u64, u64),
+        n_rows: usize,
+    ) -> usize {
+        let densest = (0..self.grid.n_cell_blocks())
+            .map(|block| {
+                self.tile_entries(layer, block, last).1 - self.tile_entries(layer, block, first).0
+            })
+            .max()
+            .unwrap_or(0);
+        let rows = u128::from(self.grid.cell_block_size().max(1));
+        let entries = (u128::from(densest) * n_rows as u128).div_ceil(rows);
+        usize::try_from(entries).unwrap_or(0)
+    }
+
     /// Read and check the tiles `(block, g)` of a run from
     /// [`LayerReader::tile_runs`] (format.md §4.7), with `block` the cell pick's: their
     /// `indptr` rows in one read, then their entries in one read per array (only those
@@ -539,16 +562,17 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         } else {
             (run_start, self.tile_entries(layer, block, last.block).1)
         };
+        let room = self.densest_rows(layer, (first.block, last.block), last_row - first_row);
         let (indices, data) = if read_start == read_end {
             (Vec::new(), Vec::new())
         } else {
             let indices: Vec<u32> = if layer.narrow_indices {
-                read_entries_widened::<S, u16, u32>(&layer.indices, read_start..read_end)?
+                read_entries_widened::<S, u16, u32>(&layer.indices, read_start..read_end, room)?
             } else {
-                read_entries(&layer.indices, read_start..read_end)?
+                read_entries(&layer.indices, read_start..read_end, room)?
             };
             layer.check_indices_present(read_start, &indices)?;
-            let data: Vec<T> = read_entries(&layer.data, read_start..read_end)?;
+            let data: Vec<T> = read_entries(&layer.data, read_start..read_end, room)?;
             layer.check_data_present(read_start, &data)?;
             (indices, data)
         };
@@ -752,16 +776,18 @@ fn join_rows<T: LayerValue>(
 /// Entries `range` of the 1-D `array` (`indices` or `data`), read shard by shard in
 /// parallel into one vector (task 12.10): a shard's edges are inner chunk edges, so
 /// no chunk is decoded twice, and each read's decoded bytes are copied into the vector
-/// and dropped at once, so a long range never holds its bytes twice.
+/// and dropped at once, so a long range never holds its bytes twice. The vector has space
+/// for `room` entries if that is more than a shard ([`LayerReader::densest_rows`]).
 fn read_entries<S, T>(
     array: &Array<S>,
     range: std::ops::Range<u64>,
+    room: usize,
 ) -> Result<Vec<T>, CytoplexError>
 where
     S: ?Sized + ReadableStorageTraits + 'static,
     T: zarrs::array::ElementOwned + bytemuck::Pod + Send,
 {
-    read_entries_widened::<S, T, T>(array, range)
+    read_entries_widened::<S, T, T>(array, range, room)
 }
 
 /// As [`read_entries`], with each stored `N` converted to `T` as a piece is copied
@@ -770,22 +796,25 @@ where
 fn read_entries_widened<S, N, T>(
     array: &Array<S>,
     range: std::ops::Range<u64>,
+    room: usize,
 ) -> Result<Vec<T>, CytoplexError>
 where
     S: ?Sized + ReadableStorageTraits + 'static,
     N: zarrs::array::ElementOwned + Copy + Send,
     T: From<N> + bytemuck::Pod + Send,
 {
-    read_entries_in_pieces::<S, N, T>(array, range, u64::MAX)
+    read_entries_in_pieces::<S, N, T>(array, range, u64::MAX, room)
 }
 
 /// As [`read_entries_widened`], in pieces of at most `piece` entries that also end where
 /// a shard does. Each thread holds the decoded bytes of one piece, so smaller pieces take
-/// less memory; multiples of the inner chunk size decode no chunk twice.
+/// less memory; multiples of the inner chunk size decode no chunk twice. `room` is as for
+/// [`read_entries`].
 pub(crate) fn read_entries_in_pieces<S, N, T>(
     array: &Array<S>,
     range: std::ops::Range<u64>,
     piece: u64,
+    room: usize,
 ) -> Result<Vec<T>, CytoplexError>
 where
     S: ?Sized + ReadableStorageTraits + 'static,
@@ -805,11 +834,13 @@ where
         pieces.push(start..end);
         start = end;
     }
-    if pieces.len() <= 1 {
+    if pieces.len() <= 1 && room as u64 <= shard {
         let values: Vec<N> = read_subset(array, std::slice::from_ref(&range))?;
         return Ok(values.into_iter().map(T::from).collect());
     }
-    let mut out = vec![T::zeroed(); (range.end - range.start) as usize];
+    let entries = (range.end - range.start) as usize;
+    let mut out = Vec::with_capacity(room.max(entries));
+    out.resize(entries, T::zeroed());
     let mut slices = Vec::with_capacity(pieces.len());
     let mut rest = out.as_mut_slice();
     for piece in &pieces {

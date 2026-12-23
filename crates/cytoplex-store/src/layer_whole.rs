@@ -117,7 +117,7 @@ where
     let threads = rayon::current_num_threads() as u64;
     let chunks = (CHUNKS_IN_FLIGHT / threads).max(MIN_CHUNKS_PER_PIECE);
     let piece = chunk.saturating_mul(chunks);
-    read_entries_in_pieces::<S, T, T>(array, range, piece)
+    read_entries_in_pieces::<S, T, T>(array, range, piece, 0)
 }
 
 /// Read the cell blocks `blocks`, whose `indices` are stored as `I`, into their rows of

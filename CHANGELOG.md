@@ -184,9 +184,9 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   counted at five times what a run lets it reach. For 10,000 cells x 20,000 features, from
   `normalize_total()` to `leiden()` on 2 threads, the least limit accepted falls from 1.4 GB to
   0.7 GB, and `memory_limit="1GB"` works. A larger share of a limit is also used, so limited runs are
-  faster (40,000 cells within 2 GB: 6 s instead of 13 s, one run each). Results are the same bits. (#69)
-- `estimate()` is closer to what a run takes: for the same plans 1.2 to 2.3 times the measured
-  peak instead of 1.4 to 3.3 times. Reading a matrix takes less memory too, 802 to 630 MB for
+  faster (40,000 cells within 2 GB: 8.5 s instead of 13 s, one run each). Results are the same bits. (#69)
+- `estimate()` is closer to what a run takes: for the same plans 1.4 to 2.5 times the measured
+  peak instead of 1.4 to 3.3 times. Reading a matrix takes less memory too, 802 to 640 MB for
   the `normalize_total()` of those 10,000 cells. (#69)
 - An error found when a `rank_genes_groups()` or `differential_expression()` frame is collected,
   such as a group that does not exist, is cytoplex's own on Polars 1 too (`ResolutionError`,

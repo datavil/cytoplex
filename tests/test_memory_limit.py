@@ -241,14 +241,23 @@ def _needed(store: Path, terminal: str, target: Path, **run: Any) -> int:
 
 
 def _write(
-    target: Path, n_cells: int, n_full: int, n_features: int = N_FEATURES
+    target: Path,
+    n_cells: int,
+    n_full: int,
+    n_features: int = N_FEATURES,
+    *,
+    growing: bool = False,
 ) -> None:
-    """`n_cells` cells of 200 entries, the first `n_full` of 600, as a store."""
+    """`n_cells` cells of 200 entries, the first `n_full` of 600, as a store, or, if
+    `growing`, of 700 in the first cell block up to 2,800 in the last, as a store and the
+    file it is converted from."""
     generator = np.random.default_rng(2)
     blocks = []
     for first in range(0, n_cells, N_FULL):
         rows = min(N_FULL, n_cells - first)
         per_cell = 600 if first < n_full else 200
+        if growing:
+            per_cell = 700 + 2_100 * first // n_cells
         stripe = n_features // per_cell
         indices = (
             generator.integers(0, stripe, size=(rows, per_cell))
@@ -272,7 +281,8 @@ def _write(
     )
     adata.write_h5ad(source)
     cytoplex.convert(source, target, layer="counts", layout="folder")
-    source.unlink()
+    if not growing:
+        source.unlink()
 
 
 @pytest.fixture(scope="module")
@@ -360,6 +370,24 @@ def test_pca_over_many_features_runs_in_what_it_takes(tmp_path: Path) -> None:
     # The same bits as without a limit, on another number of threads (R11).
     expected = _call(store, "wide_pca", tmp_path / "unlimited", threads=3)()()
     assert run["digest"] == expected
+
+
+@needs_peak
+def test_cell_blocks_that_grow_stay_within_the_limit(tmp_path: Path) -> None:
+    """Issue #69: each read's vectors had the size of their cell block, so here none that
+    was freed served a later read, and macOS kept them all: 1,056 MB with this limit."""
+    store = tmp_path / "growing.cpx"
+    _write(store, 40_000, 0, n_features=20_000, growing=True)
+    limit = 700_000_000
+    digests = set[str]()
+    for source in (store, store.with_suffix(".source.h5ad")):
+        report = _in_fresh_process(source, "to_polars", tmp_path / "never", limit, 1)
+        (run,) = report["runs"]
+        added = run["peak"] - run["start"]
+        print(f"{source.suffix}: limit {limit}, added {added}")
+        assert 0 < added <= limit, report
+        digests.add(run["digest"])
+    assert len(digests) == 1
 
 
 @needs_peak

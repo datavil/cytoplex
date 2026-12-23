@@ -3411,26 +3411,39 @@ timing comparison.
 
 | Cells | Threads | Plan ends at | Estimate before | after | Added before | after | Least limit before | after |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10,000 | 2 | `normalize_total` | 1,806 | 1,400 | 797 | 630 | 449 | 449 |
-| 10,000 | 2 | `pca` | 3,432 | 1,981 | 1,031 | 881 | 1,387 | 702 |
-| 10,000 | 2 | `leiden` | 3,450 | 2,000 | 1,038 | 888 | 1,405 | 720 |
-| 40,000 | 12 | `normalize_total` | 2,844 | 2,428 | 1,992 | 2,037 | 451 | 451 |
-| 40,000 | 12 | `pca` | 5,300 | 3,921 | 2,094 | 2,146 | 1,473 | 744 |
+| 10,000 | 2 | `normalize_total` | 1,806 | 1,567 | 797 | 640 | 449 | 449 |
+| 10,000 | 2 | `pca` | 3,432 | 2,232 | 1,031 | 924 | 1,387 | 702 |
+| 10,000 | 2 | `leiden` | 3,450 | 2,250 | 1,038 | 890 | 1,405 | 720 |
+| 40,000 | 12 | `normalize_total` | 2,844 | 2,610 | 1,992 | 1,866 | 451 | 451 |
+| 40,000 | 12 | `pca` | 5,300 | 4,193 | 2,094 | 2,252 | 1,473 | 744 |
 
 Under a limit (before: refused, or the memory added):
 
 | Store | Plan | Threads | Limit | Before | After |
 | --- | --- | --- | --- | --- | --- |
-| 40,000 x 20,000 | to `pca`, `sink_zarr` | 12 | 1,000 | refused | 722 |
-| 40,000 x 20,000 | to `pca`, `sink_zarr` | 12 | 2,000 | 969 | 1,230 |
-| 40,000 x 20,000 | to `pca`, `sink_zarr` | 12 | 4,000 | 1,624 | 2,109 |
-| 40,000 x 20,000 | to `pca`, embedding | 4 | 1,500 | - | 958 |
-| 10,000 x 20,000 | to `pca`, embedding | 2 | 1,000 | refused | 505 |
-| 10,000 x 20,000 | centred `scale`, `pca` of every gene | 4 | 2,000 | - | 1,197 |
-| 30,000 x 60,000, 100 a cell | `pca` of every gene, 100 components | 12 | 1,652 (the least) | - | 1,050 |
-| 300,000 x 10,000, 60 a cell | `pca` of every gene, `sink_zarr` | 12 | 630 (the least) | - | 584 |
-| 600,000 x 5,000, 30 a cell | `pca` of every gene, `sink_zarr` | 12 | 1,013 (the least) | - | 911 |
+| 40,000 x 20,000 | to `pca`, `sink_zarr` | 12 | 1,000 | refused | 688 |
+| 40,000 x 20,000 | to `pca`, `sink_zarr` | 12 | 2,000 | 969 | 1,285 |
+| 40,000 x 20,000 | to `pca`, `sink_zarr` | 12 | 4,000 | 1,624 | 1,485 |
+| 40,000 x 20,000 | to `pca`, embedding | 4 | 1,500 | - | 952 |
+| 10,000 x 20,000 | to `pca`, embedding | 2 | 1,000 | refused | 450 |
+| 10,000 x 20,000 | centred `scale`, `pca` of every gene | 4 | 2,000 | - | 611 |
+| 30,000 x 60,000, 100 a cell | `pca` of every gene, 100 components | 12 | 1,653 (the least) | - | 1,038 |
+| 300,000 x 20,000, 100 a cell | `pca` of every gene, `sink_zarr` | 12 | 556 (the least) | - | 522 |
+| 600,000 x 5,000, 30 a cell | `pca` of every gene, `sink_zarr` | 12 | 1,013 (the least) | - | 920 |
 
 - The estimate stays above every measurement, but is more than 1.5 times it on few threads
   and blocks: the 100% added to the blocks for the allocator is what the worst shape takes.
-- Written to disk, a plan comes closest to its limit (93%).
+- Written to disk, a plan comes closest to its limit (94%).
+
+Cell blocks that grow, 50,000 cells x 20,000 genes, 700 entries in the first cell and 2,800 in
+the last, `normalize_total`, `log1p` and `pca` of every gene, 4 threads. Each read's vectors had
+the size of their cell block, and macOS keeps freed ones that are too small for the next. They
+now have the size of the densest block's. Added in the first 6 s (`.cpx`) or 12 s (`.h5ad`),
+which reach the peak:
+
+| Input | Limit | Own size | Densest block's |
+| --- | --- | --- | --- |
+| `.cpx` | 1,000 | 1,165 | 629 |
+| `.cpx` | 2,500 | 1,702 | 1,631 |
+| `.h5ad` | 700 | 989 | 472 |
+| `.h5ad` | 1,000 | 1,095 | 624 |

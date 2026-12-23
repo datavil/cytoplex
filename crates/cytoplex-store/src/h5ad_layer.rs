@@ -38,7 +38,7 @@ use crate::import_h5ad::matrix;
 use crate::import_rows::BlockBuilder;
 use crate::import_zarr::ZarrArray;
 use crate::layer_open::ValueDtype;
-use crate::stored_numbers::{Element, StoredNumbers};
+use crate::stored_numbers::{Element, StoredNumbers, WithRoom};
 use crate::tile_decode::strictly_increasing;
 use crate::tiling::TileGrid;
 use crate::value::LayerValue;
@@ -63,6 +63,8 @@ enum Source {
     Chunks {
         version: Version,
         indptr: Vec<u64>,
+        /// Entries of the cell block with the most, and the rows of a cell block.
+        densest_block: (u64, u64),
         indices: EntryArray,
         data: EntryArray,
         /// As `BlockBuilder::with_f32_sums` and `with_booleans`.
@@ -200,7 +202,7 @@ impl H5adLayer {
         // The importer's checks of the encoding, shape and dtype.
         let dtype = matrix(&file, &member, shape, LIBRARY_BUDGET_BYTES, 1)?.dtype();
         let label = file.label(&member);
-        let source = match Self::chunks(&file, version, &member, shape)? {
+        let source = match Self::chunks(&file, version, &member, grid)? {
             Some(source) => source,
             None => Source::Library {
                 path: path.to_owned(),
@@ -227,7 +229,7 @@ impl H5adLayer {
         file: &InputFile,
         version: Version,
         member: &str,
-        (n_cells, n_features): (u64, u64),
+        grid: &TileGrid,
     ) -> Result<Option<Source>, CytoplexError> {
         // Chunk addresses count from the end of a user block: leave that to the library.
         if file.find_group(member)?.is_none()
@@ -235,7 +237,7 @@ impl H5adLayer {
         {
             return Ok(None);
         }
-        let parts = SparseParts::open(file, member, n_cells, n_features)?;
+        let parts = SparseParts::open(file, member, grid.n_cells(), grid.n_features())?;
         // Directly too where it can be: the library has no zstd.
         let layout = |name: &str, array: &InputArray| match (array, &version) {
             (InputArray::Hdf5(dataset), Version::File(raw)) => {
@@ -266,10 +268,20 @@ impl H5adLayer {
         if indices.is_float() {
             return Ok(None);
         }
+        // Checked: none is negative.
+        let indptr: Vec<u64> = indptr.into_iter().map(|at| at as u64).collect();
+        let size = grid.cell_block_size();
+        let densest = (0..grid.n_cell_blocks())
+            .map(|block| {
+                let first = block * size;
+                indptr[(first + grid.rows(block)) as usize] - indptr[first as usize]
+            })
+            .max()
+            .unwrap_or(0);
         Ok(Some(Source::Chunks {
             version,
-            // Checked: none is negative.
-            indptr: indptr.into_iter().map(|at| at as u64).collect(),
+            indptr,
+            densest_block: (densest, size),
             indices,
             data,
             f32_sums,
@@ -431,6 +443,7 @@ impl H5adLayer {
             Source::Chunks {
                 version,
                 indptr,
+                densest_block,
                 indices,
                 data,
                 f32_sums,
@@ -438,8 +451,15 @@ impl H5adLayer {
             } => {
                 let row_starts = &indptr[cells.start as usize..=cells.end as usize];
                 let (first, last) = (row_starts[0], row_starts[row_starts.len() - 1]);
-                let positions = indices.read_positions(first..last);
-                let values = T::read(data, first..last);
+                let rows = cells.end - cells.start;
+                // As `LayerReader::densest_rows`.
+                let room = u128::from(densest_block.0) * u128::from(rows);
+                let room = room.div_ceil(u128::from(densest_block.1.max(1)));
+                let room = usize::try_from(room).unwrap_or(0);
+                let numbers = indices;
+                let positions = WithRoom { numbers, room }.read_positions(first..last);
+                let numbers = data;
+                let values = T::read(&WithRoom { numbers, room }, first..last);
                 // A change explains any other error, so it is reported first.
                 version.check_unchanged()?;
                 let (positions, values) = (positions?, values?);
@@ -570,7 +590,10 @@ fn is_canonical<P: Copy + Into<u64> + Sync, T: LayerValue>(
 /// A layer value read from a sparse matrix's `data`.
 pub(crate) trait H5Value: LayerValue {
     /// Values `range` of `data`, or `None` if one does not fit the layer's dtype.
-    fn read(data: &EntryArray, range: Range<u64>) -> Result<Option<Vec<Self>>, CytoplexError>;
+    fn read(
+        data: &WithRoom<EntryArray>,
+        range: Range<u64>,
+    ) -> Result<Option<Vec<Self>>, CytoplexError>;
 
     /// [`H5Value::read`] into `out`, which has the range's length; false (and `out` holds
     /// anything) where that gives `None`.
@@ -585,7 +608,10 @@ pub(crate) trait H5Value: LayerValue {
 }
 
 impl H5Value for f32 {
-    fn read(data: &EntryArray, range: Range<u64>) -> Result<Option<Vec<Self>>, CytoplexError> {
+    fn read(
+        data: &WithRoom<EntryArray>,
+        range: Range<u64>,
+    ) -> Result<Option<Vec<Self>>, CytoplexError> {
         data.read_f32(range)
     }
 
@@ -606,7 +632,10 @@ impl H5Value for f32 {
 }
 
 impl H5Value for u32 {
-    fn read(data: &EntryArray, range: Range<u64>) -> Result<Option<Vec<Self>>, CytoplexError> {
+    fn read(
+        data: &WithRoom<EntryArray>,
+        range: Range<u64>,
+    ) -> Result<Option<Vec<Self>>, CytoplexError> {
         data.read_u32(range)
     }
 

@@ -106,6 +106,12 @@ const LAST_READ: u64 = (2 * 4_097 * 4 + 361_600 * 8) + 1_808 * 4 + 1_809 * 8 + 8
 /// pool keeps it: `indices`, values and `indptr`.
 const HELD_BLOCK: u64 = 819_200 * 8 + 4_097 * 8;
 
+/// The spare room of `buffers` pooled buffers of `block` bytes, which grow for a block above
+/// the mean (issue #69): a quarter of each.
+const fn spare(buffers: u64, block: u64) -> u64 {
+    buffers * block / 4
+}
+
 /// What a run with these heap bytes adds to the process (issue #2, the module doc's
 /// "Memory of the process"): what a memory limit has to hold.
 fn process_bytes(blocks: u64, writer: u64, resident: u64) -> u64 {
@@ -161,7 +167,11 @@ fn blocks_in_flight_scale_the_blocks_up_to_the_cell_blocks() {
     };
     // One block in flight over 3: while the last is read, the consumer holds the one
     // before, and the read takes the first's buffers back from the pool (task 5.18).
-    assert_eq!(with(1).block_memory(), SCAN_BLOCK + HELD_BLOCK);
+    // Both blocks' buffers may have grown.
+    assert_eq!(
+        with(1).block_memory(),
+        SCAN_BLOCK + HELD_BLOCK + spare(2, HELD_BLOCK)
+    );
     assert_eq!(with(3).block_memory(), 3 * SCAN_BLOCK);
     // Only 3 cell blocks exist.
     assert_eq!(with(8).block_memory(), 3 * SCAN_BLOCK);
@@ -323,7 +333,7 @@ fn split_blocks_hold_fewer_cells() {
     let small = with(1_024);
     // 12 blocks (3 cell blocks of 4 parts): the consumer's block; the read takes the
     // pool's buffers (task 5.18: the stream allocates 2 blocks' buffers, no more).
-    assert_eq!(small.block_memory(), joining + held);
+    assert_eq!(small.block_memory(), joining + held + spare(2, held));
     // Each block reads its tiles' whole `indptr`: 4 x the indptr bytes of whole blocks.
     assert_eq!(
         small.bytes_read(),
@@ -561,7 +571,7 @@ fn nodes_writing_layers_hold_an_output_block() {
     // block's `log1p` takes one back (task 5.10). The last block holds 1 808 cells,
     // read at its own rows (task 5.21).
     const { assert!(HELD_BLOCK + 819_200 * 8 + 4_097 * 8 < SCAN_BLOCK) };
-    assert_eq!(log1p, LAST_READ + 3 * HELD_BLOCK);
+    assert_eq!(log1p, LAST_READ + 3 * HELD_BLOCK + spare(4, HELD_BLOCK));
     // Centred `scale` is dense: every feature of every row, with the joined block.
     let scaled = estimate_all(&scan().scale(Some("counts"), "scaled", true, None).unwrap());
     let dense = 4_096 * N_FEATURES * 8 + 4_097 * 8;
@@ -572,7 +582,7 @@ fn nodes_writing_layers_hold_an_output_block() {
     // one the consumer gave back last (task 5.18: `dense` instead of `HELD_BLOCK`).
     assert_eq!(
         scaled.block_memory(),
-        LAST_READ - HELD_BLOCK + dense + (HELD_BLOCK + dense) + dense
+        LAST_READ - HELD_BLOCK + dense + (HELD_BLOCK + dense) + dense + spare(4, dense)
     );
     // Its statistics: a mean and a variance per feature, and while its statistics pass
     // runs, the same per leaf of its reduction (task 5.6): 2 blocks in flight and the
@@ -1142,6 +1152,15 @@ fn a_filter_copies_the_blocks_it_rewrites() {
     assert!(LAST_READ + 5 * HELD_BLOCK > (per_block + copy) + 2 * HELD_BLOCK);
     assert_eq!(
         estimate_all(&after).block_memory(),
-        LAST_READ + 2 * HELD_BLOCK + 5 * HELD_BLOCK
+        LAST_READ + 2 * HELD_BLOCK + 5 * HELD_BLOCK + spare(8, HELD_BLOCK)
+    );
+}
+
+/// The estimate counts the spare room the store's buffers take (issue #69).
+#[test]
+fn a_reused_buffers_spare_room_is_the_stores() {
+    assert_eq!(
+        cytoplex_plan::REUSED_BUFFER_SPARE_DIVISOR,
+        cytoplex_store::REUSED_BUFFER_SPARE_DIVISOR as u64
     );
 }

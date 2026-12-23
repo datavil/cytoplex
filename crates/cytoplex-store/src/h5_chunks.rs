@@ -457,7 +457,7 @@ mod tests {
     use hdf5_metno::File;
 
     use super::{ArrayLayout, RawFile};
-    use crate::stored_numbers::StoredNumbers;
+    use crate::stored_numbers::{StoredNumbers, WithRoom};
 
     #[test]
     fn a_resized_dataset_reads_its_values_and_zeros() {
@@ -487,6 +487,15 @@ mod tests {
         assert_eq!(positions, [0, 1, u32::MAX, 3, u32::MAX, 5]);
         assert_eq!(layout.read_u32(0..6).unwrap(), None);
         assert_eq!(layout.read_u32(5..8).unwrap(), Some(vec![5, 0, 0]));
+        // The same values with space for the densest block's (issue #69), also where they
+        // are converted on the way.
+        let numbers = &layout;
+        let roomy = WithRoom { numbers, room: 40 };
+        let converted = roomy.read_f64(1..14).unwrap();
+        assert!(converted == wide && converted.capacity() >= 40);
+        let narrow = roomy.read_f32(0..6).unwrap().unwrap();
+        assert!(narrow[..4] == [0.0, 1.0, -2.0, 3.0] && narrow.capacity() >= 40);
+        assert!(roomy.read::<i64>(0..6).unwrap().capacity() >= 40);
         let error = layout.read_f64(3..15).unwrap_err();
         assert_eq!(error.code(), "CP-E121");
     }

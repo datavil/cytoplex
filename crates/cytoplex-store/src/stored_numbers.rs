@@ -77,16 +77,34 @@ pub(crate) trait StoredNumbers {
         out: &mut [N],
     ) -> Result<(), CytoplexError>;
 
-    /// [`StoredNumbers::read_into`] a new vector.
+    /// [`StoredNumbers::read_into`] a new vector, with space for [`StoredNumbers::room`]
+    /// values if that is more than the range has.
     ///
     /// # Errors
     /// As [`StoredNumbers::read_into`].
     fn read<N: Pod + Send + Sync>(&self, range: Range<u64>) -> Result<Vec<N>, CytoplexError> {
-        // Before a vector is made for it.
-        self.check_range(&range)?;
-        let mut out = vec![N::zeroed(); (range.end - range.start) as usize];
+        let mut out = self.vector_for(&range)?;
         self.read_into(range, &mut out)?;
         Ok(out)
+    }
+
+    /// Zeros to read values `range` into, with space for [`StoredNumbers::room`]; the range
+    /// is checked before the vector is made.
+    ///
+    /// # Errors
+    /// As [`StoredNumbers::check_range`].
+    fn vector_for<N: Pod>(&self, range: &Range<u64>) -> Result<Vec<N>, CytoplexError> {
+        self.check_range(range)?;
+        let entries = (range.end - range.start) as usize;
+        let mut out = Vec::with_capacity(self.room().max(entries));
+        out.resize(entries, N::zeroed());
+        Ok(out)
+    }
+
+    /// The values the vectors reads return have space for, however few a range has:
+    /// [`WithRoom`]'s, otherwise 0.
+    fn room(&self) -> usize {
+        0
     }
 
     /// `range` in parts to convert one after the other, so the values as stored are not
@@ -111,8 +129,7 @@ pub(crate) trait StoredNumbers {
     fn read_positions(&self, range: Range<u64>) -> Result<Vec<u32>, CytoplexError> {
         Ok(match self.element() {
             Element::U32 | Element::I32 => {
-                self.check_range(&range)?;
-                let mut values = vec![0; (range.end - range.start) as usize];
+                let mut values = self.vector_for(&range)?;
                 self.read_positions_into(range, &mut values)?;
                 values
             }
@@ -189,14 +206,11 @@ pub(crate) trait StoredNumbers {
             return self.read::<f32>(range).map(Some);
         }
         let wide = self.read_f64(range)?;
-        Ok(wide
-            .into_par_iter()
+        let fits = wide
+            .par_iter()
             .with_min_len(1 << 16)
-            .map(|value| {
-                let narrow = value as f32;
-                (!value.is_finite() || narrow.is_finite()).then_some(narrow)
-            })
-            .collect())
+            .all(|&value| !value.is_finite() || (value as f32).is_finite());
+        Ok(fits.then(|| map(&wide, true, self.room(), |value| value as f32)))
     }
 
     /// [`StoredNumbers::read_f32`] into `out`, which has the range's length; false (and
@@ -264,25 +278,14 @@ pub(crate) trait StoredNumbers {
         range: Range<u64>,
         convert: impl Fn(Number) -> T + Sync,
     ) -> Result<Vec<T>, CytoplexError> {
-        fn map<N: Pod + Send + Sync, T: Send>(
-            values: &[N],
-            on_pool: bool,
-            convert: impl Fn(N) -> T + Sync,
-        ) -> Vec<T> {
-            if !on_pool {
-                return values.iter().map(|&value| convert(value)).collect();
-            }
-            values
-                .par_iter()
-                .with_min_len(1 << 16)
-                .map(|&value| convert(value))
-                .collect()
-        }
         macro_rules! read {
             ($stored:ty, $number:expr) => {
-                map(&self.read::<$stored>(range)?, self.on_pool(), |value| {
-                    convert($number(value))
-                })
+                map(
+                    &self.read::<$stored>(range)?,
+                    self.on_pool(),
+                    self.room(),
+                    |value| convert($number(value)),
+                )
             };
         }
         Ok(match self.element() {
@@ -297,5 +300,64 @@ pub(crate) trait StoredNumbers {
             Element::F32 => read!(f32, |value| Number::Float(f64::from(value))),
             Element::F64 => read!(f64, Number::Float),
         })
+    }
+}
+
+/// `values`, each converted by `convert`, in a vector with space for at least `room`.
+fn map<N: Pod + Send + Sync, T: Send>(
+    values: &[N],
+    on_pool: bool,
+    room: usize,
+    convert: impl Fn(N) -> T + Sync,
+) -> Vec<T> {
+    let mut out = Vec::with_capacity(room.max(values.len()));
+    if on_pool {
+        out.par_extend(
+            values
+                .par_iter()
+                .with_min_len(1 << 16)
+                .map(|&value| convert(value)),
+        );
+    } else {
+        out.extend(values.iter().map(|&value| convert(value)));
+    }
+    out
+}
+
+/// `numbers`, read into vectors with space for `room` values (issue #69): the allocator
+/// reuses freed vectors of one size, and keeps those too small for the next read
+/// (`LayerReader::densest_rows`).
+pub(crate) struct WithRoom<'a, A> {
+    pub numbers: &'a A,
+    pub room: usize,
+}
+
+impl<A: StoredNumbers> StoredNumbers for WithRoom<'_, A> {
+    fn element(&self) -> Element {
+        self.numbers.element()
+    }
+
+    fn on_pool(&self) -> bool {
+        self.numbers.on_pool()
+    }
+
+    fn chunk_len(&self) -> u64 {
+        self.numbers.chunk_len()
+    }
+
+    fn check_range(&self, range: &Range<u64>) -> Result<(), CytoplexError> {
+        self.numbers.check_range(range)
+    }
+
+    fn read_into<N: Pod + Send + Sync>(
+        &self,
+        range: Range<u64>,
+        out: &mut [N],
+    ) -> Result<(), CytoplexError> {
+        self.numbers.read_into(range, out)
+    }
+
+    fn room(&self) -> usize {
+        self.room
     }
 }

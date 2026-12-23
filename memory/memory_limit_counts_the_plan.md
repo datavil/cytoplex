@@ -47,8 +47,17 @@ the limit `CP-E401` names, on stores where one term dominates: many features and
 many cells and few entries, dense. Phases that never overlap (a node's passes, the
 sink's writer) are compared, not added.
 
-**What is left of the gap** between `estimate()` and the peak (1.2 times on 40,000 cells and
-12 threads, 2.3 on 10,000 and 2) is mostly the +100% on blocks: one shape needs nearly all
+**Vectors of many sizes break any limit (issue #69).** On a store whose cell blocks grow, a
+vector of exactly one block's size never serves the next block, and macOS keeps what was
+freed: three times the heap, and over the limit by up to 41%. `MallocLargeCache=0` shows it
+(the peak falls to the heap's). So reads get room for the densest block (`densest_rows` in
+`tile_reader.rs`, `WithRoom` for `.h5ad`): room nothing fills is not resident. Pooled buffers
+get exactly what they need first and a quarter more when they grow, or every block allocates;
+the estimate counts that quarter (`REUSED_BUFFER_SPARE_DIVISOR`). Even stores hide all of this:
+test with one whose blocks grow.
+
+**What is left of the gap** between `estimate()` and the peak (1.4 times on 40,000 cells and
+12 threads, 2.5 on 10,000 and 2) is mostly the +100% on blocks: one shape needs nearly all
 of it, so it cannot be cut without pricing shapes apart.
 
 **Open:** `pca` after `filter(highly_variable)` is priced at every gene of the store

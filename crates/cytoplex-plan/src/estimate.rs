@@ -74,6 +74,11 @@
 //! | sink `zarr` | per layer, once (issue #2): the rows of a store cell block it gathers (a tile holds all `C` rows, however small the stream's blocks), `nnz x min(C, n_cells) / n_cells x (4 + value bytes) + (C + 1) x 8`; the shard it fills, `S x (4 + value bytes)` ([`ASSUMED_NNZ_SHARD_SIZE`]); writing that shard, `min(S, nnz) x (6 + value bytes)` (its `uint16` indices, and its compressed chunks one by one and joined, at half their size); one `indptr` shard and its compressed copy, `2 x feature blocks x (C + 1) x 4`; and 8 bytes per tile |
 //! | sink `h5ad` | per layer: `e x 8`, and once the chunk each of its three arrays fills ([`H5AD_CHUNK_BYTES`] each); once per file [`HDF5_LIBRARY_BYTES`] and its copy of both tables' values; a `zarr` sink's too when the layer's positions may not fit `int32` (it then goes through a temporary store) |
 //!
+//! A stream longer than its window reuses its blocks' buffers. The first allocation of one
+//! is exact; a larger block replaces it by one with a quarter more than it needs
+//! ([`REUSED_BUFFER_SPARE_DIVISOR`], issue #69), so every buffer the stream allocates is
+//! priced with that quarter once later windows run.
+//!
 //! Both sinks, after the stream, hold the embeddings and graphs they write: each twice
 //! (as read, and the rows the output keeps) and the largest once more while it is decoded.
 //! A sink is priced at the members its output reads, which are those it writes (task 5.19).
@@ -181,6 +186,10 @@ pub const H5AD_CHUNK_BYTES: u64 = 4 << 18;
 /// chunks and strings it allocates itself, outside the heap the fixtures measure. Found
 /// by the 5.5 check: 7 MB on a file of 1 chunk, 15 to 25 MB on files of 30 to 350.
 pub const HDF5_LIBRARY_BYTES: u64 = 16_000_000;
+
+/// One part in this many is the spare room of a block's buffer that grew when it was
+/// reused (`cytoplex_store::REUSED_BUFFER_SPARE_DIVISOR`, issue #69).
+pub const REUSED_BUFFER_SPARE_DIVISOR: u64 = 4;
 
 /// Resident memory the allocator keeps beyond the buffers of the blocks in flight, in
 /// percent of them: freed buffers it caches and fragmentation. Measured in
@@ -784,6 +793,9 @@ impl PhysicalPlan {
                 };
                 tiles.max(whole) + free_after(allocated, scanned_buffers, taking) + inflated(taking)
             };
+            // Blocks are priced at one size and vary: a buffer taken from the pool for a
+            // block above every one it held grows, with spare room (issue #69).
+            let spare = allocated * largest_layer_block / u128::from(REUSED_BUFFER_SPARE_DIVISOR);
             let mut reading = reads(later, n_blocks <= 2 * window, window * buffers);
             if n_blocks > 2 * window {
                 // A full window without the last block: a fourth window exists.
@@ -794,7 +806,7 @@ impl PhysicalPlan {
                 reading = reading.max(reads(last_window, true, allocated));
             }
             let computing = later * joined_and_written + free(buffers);
-            block = block.max(reading.max(computing + inflated(later)) + held);
+            block = block.max(reading.max(computing + inflated(later)) + held + spare);
         }
 
         let (passes, passes_saved) = self.store_passes();
