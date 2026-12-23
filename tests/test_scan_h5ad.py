@@ -222,6 +222,44 @@ def test_rows_out_of_order_are_put_in_order(tmp_path: Path, dtype: str) -> None:
     _assert_same_atlas(source, _converted(source), exact_sizes=False)
 
 
+@pytest.mark.parametrize("index_dtype", ["int32", "int64"])
+@pytest.mark.parametrize("dtype", ["float32", "float64", "int32"])
+@pytest.mark.parametrize("block", [0, 1, 2])
+def test_one_cell_block_out_of_order_moves_the_ones_after_it(
+    tmp_path: Path, block: int, dtype: str, index_dtype: str
+) -> None:
+    """``to_scipy`` reads blocks of sorted rows straight to their place (issue #72). A
+    block with unsorted rows and stored zeros gives fewer entries than it stores, so every
+    later block starts earlier."""
+    generator = np.random.default_rng(block)
+    n_cells, per_cell, rows = 10_000, 9, 4096
+    indices = np.sort(
+        generator.permuted(np.tile(np.arange(60), (n_cells, 1)), axis=1)[:, :per_cell]
+    )
+    values = generator.integers(1, 200, (n_cells, per_cell)).astype(dtype)
+    here = slice(block * rows, (block + 1) * rows)
+    indices[here] = indices[here, ::-1]
+    values[here, ::4] = 0
+    expected = sparse.csr_matrix(
+        (values.ravel(), indices.ravel(), np.arange(n_cells + 1) * per_cell),
+        shape=(n_cells, 60),
+    )
+    source = tmp_path / "source.h5ad"
+    anndata.AnnData(expected.copy()).write_h5ad(source)
+    arrays = {
+        "indptr": expected.indptr.copy(),
+        "indices": expected.indices.astype(index_dtype),
+        "data": expected.data.copy(),
+    }
+    _restore(source, arrays, chunks=(5000,))
+    expected.sort_indices()
+    expected.eliminate_zeros()
+    got = cytoplex.scan(source).layer("counts").to_scipy()
+    for part in ("indptr", "indices", "data"):
+        np.testing.assert_array_equal(getattr(got, part), getattr(expected, part))
+    _assert_same_atlas(source, _converted(source), exact_sizes=False)
+
+
 def test_values_a_layer_cannot_hold_are_the_importers_error(tmp_path: Path) -> None:
     source = tmp_path / "source.h5ad"
     adata = _source("synthetic")

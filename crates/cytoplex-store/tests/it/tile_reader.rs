@@ -1008,3 +1008,58 @@ fn first_corrupt_tile_is_reported_on_any_thread_count() {
         }
     }
 }
+
+/// Issue #72: `read_layer` copies each cell block straight to its place, reading small
+/// blocks together. The matrix is the one written, bit for bit, on any thread count, for
+/// blocks and feature blocks of any size, empty rows, tiles and blocks included, and for
+/// `indices` of 16 and of 32 bits.
+#[test]
+fn a_whole_layer_is_the_matrix_written_on_any_thread_count() {
+    let mut matrix = random_matrix(700, 90, 0.2, 72);
+    // Values whose bits a conversion or a sum could change.
+    for (at, value) in [f32::NAN, f32::INFINITY, f32::MIN_POSITIVE / 2.0]
+        .into_iter()
+        .enumerate()
+    {
+        matrix.data[at * 1000] = value;
+    }
+    // Rows 128 to 383 are empty: whole cell blocks of the smaller sizes.
+    let (from, to) = (matrix.indptr[128] as usize, matrix.indptr[384] as usize);
+    matrix.indices.drain(from..to);
+    matrix.data.drain(from..to);
+    for (row, end) in matrix.indptr.iter_mut().enumerate() {
+        *end -= (*end).clamp(from as u64, to as u64) - from as u64;
+        assert!(row > 0 || *end == 0);
+    }
+    let bits = |data: &[f32]| data.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
+    for (cell_block_size, feature_block_size) in [
+        (1, 90),
+        (7, 16),
+        (128, 1),
+        (300, 64),
+        (1024, 65_536),
+        (1024, 65_537),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let tiling = Tiling {
+            cell_block_size,
+            feature_block_size,
+        };
+        write_store(dir.path(), &matrix, tiling, &OPTIONS);
+        for threads in [1, 3, 8] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            let read = pool
+                .install(|| read_layer::<f32>(dir.path(), LAYER, 700, 90, tiling))
+                .unwrap();
+            assert_eq!(read.indptr, matrix.indptr, "{tiling:?}, {threads} threads");
+            assert_eq!(
+                read.indices, matrix.indices,
+                "{tiling:?}, {threads} threads"
+            );
+            assert_eq!(bits(&read.data), bits(&matrix.data), "{tiling:?}");
+        }
+    }
+}

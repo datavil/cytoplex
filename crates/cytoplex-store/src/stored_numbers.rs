@@ -12,6 +12,9 @@ use bytemuck::Pod;
 use cytoplex_error::CytoplexError;
 use rayon::prelude::*;
 
+/// Values converted at once to another type where they are read into place.
+const CONVERT_VALUES: u64 = 1 << 20;
+
 /// The element types of the numbers an input stores. Booleans are `U8`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Element {
@@ -56,12 +59,49 @@ pub(crate) trait StoredNumbers {
         true
     }
 
-    /// Values `range` as stored; `N` has the element's size.
+    /// Values in one chunk along the first axis; 1 if the values lie in one run.
+    fn chunk_len(&self) -> u64;
+
+    /// `CP-E121` unless values `range` are in the array.
+    fn check_range(&self, range: &Range<u64>) -> Result<(), CytoplexError>;
+
+    /// Values `range` as stored, into `out`, which has the range's length; `N` has the
+    /// element's size.
     ///
     /// # Errors
     /// `CP-E110` if a read fails, `CP-E121` for a damaged chunk or a range outside the
     /// array.
-    fn read<N: Pod + Send + Sync>(&self, range: Range<u64>) -> Result<Vec<N>, CytoplexError>;
+    fn read_into<N: Pod + Send + Sync>(
+        &self,
+        range: Range<u64>,
+        out: &mut [N],
+    ) -> Result<(), CytoplexError>;
+
+    /// [`StoredNumbers::read_into`] a new vector.
+    ///
+    /// # Errors
+    /// As [`StoredNumbers::read_into`].
+    fn read<N: Pod + Send + Sync>(&self, range: Range<u64>) -> Result<Vec<N>, CytoplexError> {
+        // Before a vector is made for it.
+        self.check_range(&range)?;
+        let mut out = vec![N::zeroed(); (range.end - range.start) as usize];
+        self.read_into(range, &mut out)?;
+        Ok(out)
+    }
+
+    /// `range` in parts to convert one after the other, so the values as stored are not
+    /// all held beside the converted ones. No chunk is in two parts.
+    fn parts(&self, range: Range<u64>) -> Vec<Range<u64>> {
+        let size = CONVERT_VALUES.next_multiple_of(self.chunk_len().max(1));
+        let mut parts = Vec::new();
+        let mut start = range.start;
+        while start < range.end {
+            let end = ((start / size + 1) * size).min(range.end);
+            parts.push(start..end);
+            start = end;
+        }
+        parts
+    }
 
     /// Values `range` as `u32` positions; one that is negative or too large for `u32`
     /// becomes `u32::MAX`, which no axis has.
@@ -70,19 +110,10 @@ pub(crate) trait StoredNumbers {
     /// `CP-E110` if a read fails, `CP-E121` for a damaged chunk.
     fn read_positions(&self, range: Range<u64>) -> Result<Vec<u32>, CytoplexError> {
         Ok(match self.element() {
-            Element::U32 => self.read::<u32>(range)?,
-            // A negative i32 read as u32 is at least 2^31, beyond any index it is
-            // checked against.
-            Element::I32 => {
-                let mut values = self.read::<u32>(range)?;
-                values
-                    .par_iter_mut()
-                    .with_min_len(1 << 16)
-                    .for_each(|value| {
-                        if *value > i32::MAX as u32 {
-                            *value = u32::MAX;
-                        }
-                    });
+            Element::U32 | Element::I32 => {
+                self.check_range(&range)?;
+                let mut values = vec![0; (range.end - range.start) as usize];
+                self.read_positions_into(range, &mut values)?;
                 values
             }
             _ => self.read_map(range, |value| match value {
@@ -90,6 +121,36 @@ pub(crate) trait StoredNumbers {
                 Number::Float(_) => u32::MAX,
             })?,
         })
+    }
+
+    /// [`StoredNumbers::read_positions`] into `out`, which has the range's length.
+    ///
+    /// # Errors
+    /// As [`StoredNumbers::read_positions`].
+    fn read_positions_into(&self, range: Range<u64>, out: &mut [u32]) -> Result<(), CytoplexError> {
+        match self.element() {
+            Element::U32 => self.read_into(range, out),
+            // A negative i32 read as u32 is at least 2^31, beyond any index it is
+            // checked against.
+            Element::I32 => {
+                self.read_into(range, out)?;
+                out.par_iter_mut().with_min_len(1 << 16).for_each(|value| {
+                    if *value > i32::MAX as u32 {
+                        *value = u32::MAX;
+                    }
+                });
+                Ok(())
+            }
+            _ => {
+                let mut rest = out;
+                for part in self.parts(range) {
+                    let (out, after) = rest.split_at_mut((part.end - part.start) as usize);
+                    out.copy_from_slice(&self.read_positions(part)?);
+                    rest = after;
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Whether the values are stored as floats.
@@ -138,6 +199,27 @@ pub(crate) trait StoredNumbers {
             .collect())
     }
 
+    /// [`StoredNumbers::read_f32`] into `out`, which has the range's length; false (and
+    /// `out` holds anything) where that gives `None`.
+    ///
+    /// # Errors
+    /// As [`StoredNumbers::read_positions`].
+    fn read_f32_into(&self, range: Range<u64>, out: &mut [f32]) -> Result<bool, CytoplexError> {
+        if self.element() == Element::F32 {
+            return self.read_into(range, out).map(|()| true);
+        }
+        let mut rest = out;
+        for part in self.parts(range) {
+            let (out, after) = rest.split_at_mut((part.end - part.start) as usize);
+            let Some(values) = self.read_f32(part)? else {
+                return Ok(false);
+            };
+            out.copy_from_slice(&values);
+            rest = after;
+        }
+        Ok(true)
+    }
+
     /// Values `range` as `u32`; `None` if one is not an integer from 0 to `u32::MAX`.
     ///
     /// # Errors
@@ -154,6 +236,26 @@ pub(crate) trait StoredNumbers {
                 .into_iter()
                 .collect()),
         }
+    }
+
+    /// [`StoredNumbers::read_u32`] into `out`, as [`StoredNumbers::read_f32_into`].
+    ///
+    /// # Errors
+    /// As [`StoredNumbers::read_positions`].
+    fn read_u32_into(&self, range: Range<u64>, out: &mut [u32]) -> Result<bool, CytoplexError> {
+        if self.element() == Element::U32 {
+            return self.read_into(range, out).map(|()| true);
+        }
+        let mut rest = out;
+        for part in self.parts(range) {
+            let (out, after) = rest.split_at_mut((part.end - part.start) as usize);
+            let Some(values) = self.read_u32(part)? else {
+                return Ok(false);
+            };
+            out.copy_from_slice(&values);
+            rest = after;
+        }
+        Ok(true)
     }
 
     /// Values `range`, each converted by `convert`.

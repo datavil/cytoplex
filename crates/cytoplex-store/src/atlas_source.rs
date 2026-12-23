@@ -12,7 +12,6 @@
 //! Does not: notice a file inside a store's folder that is changed by hand while its `schema.json` stays, or decide what may be
 //! scanned (`cytoplex.scan` does).
 
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,17 +19,17 @@ use cytoplex_core::{AtlasSchema, FileStamp, H5adScan, SYMBOL_COLUMN};
 use cytoplex_error::CytoplexError;
 use polars::prelude::{Column, DataFrame, DataType};
 
-use crate::cell_block::CellValues;
 use crate::csr::CsrMatrix;
 use crate::embedding_io::{Embedding, read_embedding};
 use crate::graph_io::{Graph, read_graph};
 use crate::h5_chunks::{path_stamp, same_stamp};
+use crate::h5ad_layer::H5adLayer;
 use crate::h5ad_source::{
     h5ad_embedding, h5ad_graph, h5ad_left_out, h5ad_schema, h5ad_table, h5ad_x_layer, is_anndata,
 };
 use crate::import_file::input_stamp;
 use crate::layer_io::read_layer;
-use crate::selection::AxisSelection;
+use crate::layer_open::ValueDtype;
 use crate::store_schema::open_atlas_schema;
 use crate::store_storage::{StorePlace, StoreStorage, read_store_file};
 use crate::table_axis::TableAxis;
@@ -41,6 +40,17 @@ use crate::tile_reader::LayerReader;
 use crate::tiling::{TileGrid, Tiling};
 use crate::value::LayerValue;
 use crate::zarr_arrays::store_io;
+
+/// `matrix` with its values as `T`, the same type (the vector is not copied).
+fn cast_values<N: LayerValue, T: LayerValue>(matrix: CsrMatrix<N>) -> CsrMatrix<T> {
+    CsrMatrix {
+        n_cells: matrix.n_cells,
+        n_features: matrix.n_features,
+        indptr: matrix.indptr,
+        indices: matrix.indices,
+        data: bytemuck::cast_vec(matrix.data),
+    }
+}
 
 /// A local store, or an `.h5ad` file (or AnnData Zarr folder) with the options it is read
 /// with.
@@ -405,7 +415,7 @@ impl AtlasSource {
         Ok(u64::try_from(percent).unwrap_or(u64::MAX).max(100))
     }
 
-    /// Layer `name` whole, as [`read_layer`]; a file's one cell block after the other.
+    /// Layer `name` whole, as [`read_layer`]; a file's as [`H5adLayer::read_whole`].
     ///
     /// # Errors
     /// Those of [`read_layer`]; for a file those of [`AtlasSource::layer_reader`], and
@@ -417,39 +427,25 @@ impl AtlasSource {
         n_features: u64,
         tiling: Tiling,
     ) -> Result<CsrMatrix<T>, CytoplexError> {
-        if self.h5ad.is_none() {
+        let Some(options) = &self.h5ad else {
             return self.of_one_store(|| read_layer(&self.path, name, n_cells, n_features, tiling));
-        }
-        let reader = self.layer_reader(name, TileGrid::new(n_cells, n_features, tiling)?)?;
-        let mut out = CsrMatrix {
-            n_cells,
-            n_features,
-            indptr: Vec::with_capacity(n_cells as usize + 1),
-            indices: Vec::new(),
-            data: Vec::new(),
         };
-        out.indptr.push(0);
-        let all = AxisSelection::All;
-        for block in reader.cell_blocks(&all, &all, NonZeroUsize::MIN)? {
-            let block = block?.block;
-            let (stored, values): (_, &[T]) = match block.data() {
-                CellValues::F32(values) => (f32::ZARR_DTYPE, bytemuck::cast_slice(values)),
-                CellValues::U32(values) => (u32::ZARR_DTYPE, bytemuck::cast_slice(values)),
-            };
-            if stored != T::ZARR_DTYPE {
-                return Err(CytoplexError::LayerDtype {
-                    layer: name.to_owned(),
-                    stored: stored.to_owned(),
-                    requested: T::ZARR_DTYPE.to_owned(),
-                });
-            }
-            let start = out.indices.len() as u64;
-            out.indptr
-                .extend(block.indptr()[1..].iter().map(|&end| start + end));
-            out.indices.extend_from_slice(block.indices());
-            out.data.extend_from_slice(values);
+        let grid = TileGrid::new(n_cells, n_features, tiling)?;
+        let layer = self.unchanged(options, || {
+            H5adLayer::open(&self.path, name, &grid, options)
+        })?;
+        if layer.dtype.zarr_name() != T::ZARR_DTYPE {
+            return Err(CytoplexError::LayerDtype {
+                layer: name.to_owned(),
+                stored: layer.dtype.zarr_name().to_owned(),
+                requested: T::ZARR_DTYPE.to_owned(),
+            });
         }
-        Ok(out)
+        // `T` is the stored type, checked above: the casts keep every value.
+        Ok(match layer.dtype {
+            ValueDtype::F32 => cast_values(layer.read_whole::<f32>(&grid)?),
+            ValueDtype::U32 => cast_values(layer.read_whole::<u32>(&grid)?),
+        })
     }
 
     /// What `read` gives, if the file is the version the plan scanned before and after

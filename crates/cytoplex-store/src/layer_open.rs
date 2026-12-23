@@ -89,10 +89,10 @@ impl<S: ?Sized> OpenedLayer<S> {
     ///
     /// # Errors
     /// `CP-E107` naming the first such shard's file, `CP-E110` if the storage fails.
-    pub(crate) fn check_indices_present(
+    pub(crate) fn check_indices_present<I: bytemuck::Pod>(
         &self,
         start: u64,
-        values: &[u32],
+        values: &[I],
     ) -> Result<(), CytoplexError>
     where
         S: ReadableStorageTraits + 'static,
@@ -301,19 +301,6 @@ pub(crate) fn open_layer<S: ?Sized + ReadableStorageTraits + 'static>(
         dtype,
         tile_offsets,
     })
-}
-
-/// Read a whole `indices` array as `u32`, widening a `uint16` one (format.md §4.2).
-pub(crate) fn read_all_indices<S>(layer: &OpenedLayer<S>) -> Result<Vec<u32>, CytoplexError>
-where
-    S: ?Sized + ReadableStorageTraits + 'static,
-{
-    if layer.narrow_indices {
-        let narrow: Vec<u16> = read_all(&layer.indices)?;
-        Ok(narrow.into_iter().map(u32::from).collect())
-    } else {
-        read_all(&layer.indices)
-    }
 }
 
 /// Read a whole array.

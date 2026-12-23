@@ -67,6 +67,8 @@ TERMINALS = [
     "count_cells",
     "aggregate",
 ]
+# The most a whole layer may add when read, in sizes of the matrix returned.
+LAYER_PEAK = {"store": 2.0, "h5ad": 1.5, "unsorted": 2.2, "zarr": 2.2}
 # A sink of a store as it is, its embedding and graph included: nothing but the writer.
 COPIES = ["copy_zarr", "copy_h5ad"]
 
@@ -195,7 +197,12 @@ def _call(
         cytoplex.scan(str(store)).sink_h5ad(target, **run)
         return lambda: _anndata_digest(anndata.read_h5ad(target))
 
+    def stored_layer() -> Callable[[], str]:
+        matrix = cytoplex.scan(str(store)).layer("counts").to_scipy(**run)
+        return lambda: _digest(matrix.indptr, matrix.indices, matrix.data)
+
     calls = [
+        stored_layer,
         sink_zarr,
         sink_h5ad,
         collect,
@@ -415,6 +422,43 @@ def test_a_result_counts(store: Path) -> None:
     # A stored layer is read, not run: only the result counts.
     stored = cytoplex.scan(str(store)).layer("counts").to_scipy
     assert 2 * layer < needed(stored) < needed(plan.layer("log1p").to_scipy)
+
+
+@needs_peak
+@pytest.mark.parametrize("kind", LAYER_PEAK)
+def test_reading_a_layer_whole_does_not_hold_it_twice(
+    store: Path, tmp_path: Path, kind: str
+) -> None:
+    """The entries are decoded a part at a time, straight to their place (issue #72);
+    decoding all of them first took 2.6 times the matrix, and 2.0 for a file. Rows of a
+    file that have to be sorted and converted are read a part at a time."""
+    source = store
+    if kind != "store":
+        source = tmp_path / ("source.zarr" if kind == "zarr" else "source.h5ad")
+        plan = cytoplex.scan(str(store)).with_default_layer("counts")
+        adata: Any = plan.to_anndata()
+        matrix: Any = adata.X
+        if kind == "unsorted":
+            # Every row the other way round.
+            starts, ends = matrix.indptr[:-1], matrix.indptr[1:]
+            order = np.repeat(starts + ends - 1, ends - starts) - np.arange(matrix.nnz)
+            values = matrix.data[order].astype(np.float64)
+            adata.X = scipy_sparse.csr_matrix(
+                (values, matrix.indices[order], matrix.indptr), matrix.shape
+            )
+        if kind == "zarr":
+            pytest.importorskip("zarr")
+            adata.write_zarr(source)
+        else:
+            adata.write_h5ad(source)
+    schema = cytoplex.scan(str(source)).layer("counts").schema()
+    size = 8 * schema["nnz"] + 4 * (N_CELLS + 1)
+    limit = _needed(source, "stored_layer", tmp_path / "never")
+    report = _in_fresh_process(source, "stored_layer", tmp_path / "unused", limit, 1)
+    (run,) = report["runs"]
+    added = run["peak"] - run["start"]
+    print(f"{kind}: matrix {size}, added {added}, {added / size:.2f}")
+    assert 0 < added <= min(limit, LAYER_PEAK[kind] * size), report
 
 
 def test_estimate_agrees_with_what_is_refused(tmp_path: Path) -> None:

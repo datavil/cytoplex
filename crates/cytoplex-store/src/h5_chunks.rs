@@ -303,8 +303,10 @@ impl ArrayLayout {
     fn read_piece(&self, piece: Piece, out: &mut [u8]) -> Result<(), CytoplexError> {
         let read_error = |error: std::io::Error| io_error(&self.label, &error.to_string());
         match piece {
-            // The output starts as zeros.
-            Piece::Zeros(_) => Ok(()),
+            Piece::Zeros(_) => {
+                out.fill(0);
+                Ok(())
+            }
             Piece::Run { offset, .. } => self.file.read_at(out, offset).map_err(read_error),
             Piece::Chunk {
                 number,
@@ -356,18 +358,33 @@ impl StoredNumbers for ArrayLayout {
         self.element
     }
 
-    fn read<N: Pod + Send + Sync>(&self, range: Range<u64>) -> Result<Vec<N>, CytoplexError> {
-        debug_assert_eq!(size_of::<N>(), self.element.size());
+    fn chunk_len(&self) -> u64 {
+        match &self.storage {
+            Storage::Run(_) => 1,
+            Storage::Chunks { size, .. } => *size,
+        }
+    }
+
+    fn check_range(&self, range: &Range<u64>) -> Result<(), CytoplexError> {
         if range.start > range.end || range.end > self.length {
             return Err(self.invalid(&format!(
                 "entries {}..{} are outside the {} stored",
                 range.start, range.end, self.length
             )));
         }
-        let mut out = vec![N::zeroed(); (range.end - range.start) as usize];
+        Ok(())
+    }
+
+    fn read_into<N: Pod + Send + Sync>(
+        &self,
+        range: Range<u64>,
+        out: &mut [N],
+    ) -> Result<(), CytoplexError> {
+        debug_assert_eq!(size_of::<N>(), self.element.size());
+        self.check_range(&range)?;
         // Each piece with the part of the output it fills.
         let mut pieces = Vec::new();
-        let mut rest: &mut [u8] = bytemuck::cast_slice_mut(&mut out);
+        let mut rest: &mut [u8] = bytemuck::cast_slice_mut(out);
         for piece in self.pieces(range) {
             let (part, after) = rest.split_at_mut(piece.out_bytes());
             pieces.push((piece, part));
@@ -380,8 +397,7 @@ impl StoredNumbers for ArrayLayout {
             .map(|(piece, part)| self.read_piece(piece, part))
             .collect::<Vec<_>>()
             .into_iter()
-            .collect::<Result<(), _>>()?;
-        Ok(out)
+            .collect()
     }
 }
 

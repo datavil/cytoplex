@@ -13,16 +13,15 @@ use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 use zarrs::array::DataType;
-use zarrs::array_subset::ArraySubset;
 use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
 use crate::csr::CsrMatrix;
 use crate::empty_chunks::mark_all;
-use crate::layer_open::{LAYER_KIND, open_layer, read_all, read_all_indices};
+use crate::layer_open::{LAYER_KIND, open_layer};
+use crate::layer_whole::read_whole;
 use crate::names::{find_case_insensitive, validate_member_name};
 use crate::store_storage::StoreStorage;
 use crate::store_version::check_format_version;
-use crate::tile_decode::decode_cell_block;
 use crate::tile_encode::{RowSlice, TiledEntries, encode_cell_block};
 use crate::tiling::{TileGrid, Tiling};
 use crate::value::LayerValue;
@@ -160,42 +159,7 @@ pub fn read_layer<T: LayerValue>(
     };
     let layer = open_layer(&storage, &store_text, name, &grid, version.as_deref())?;
     check_value_dtype::<T>(name, layer.data.data_type())?;
-    let nnz = layer.indices.shape().first().copied().unwrap_or(0);
-    let indices = read_all_indices(&layer)?;
-    layer.check_indices_present(0, &indices)?;
-    let data: Vec<T> = read_all(&layer.data)?;
-    layer.check_data_present(0, &data)?;
-    let entries = TiledEntries {
-        tile_offsets: layer.tile_offsets,
-        indices,
-        data,
-    };
-    let indptr = layer.indptr;
-
-    let mut out = CsrMatrix {
-        n_cells,
-        n_features,
-        indptr: Vec::with_capacity(n_cells as usize + 1),
-        indices: Vec::with_capacity(nnz as usize),
-        data: Vec::with_capacity(nnz as usize),
-    };
-    out.indptr.push(0);
-    for block in 0..grid.n_cell_blocks() {
-        let shard: Vec<u32> = if grid.n_feature_blocks() == 0 {
-            Vec::new()
-        } else {
-            let subset = ArraySubset::new_with_ranges(&[
-                block..block + 1,
-                0..grid.n_feature_blocks(),
-                0..grid.indptr_len(),
-            ]);
-            indptr
-                .retrieve_array_subset_elements(&subset)
-                .map_err(|error| store_io("read", indptr.path().as_str(), error))?
-        };
-        decode_cell_block(name, &grid, block, &shard, &entries, &mut out)?;
-    }
-    Ok(out)
+    read_whole(&layer, &grid)
 }
 
 /// `CP-E108` if the stored value dtype is the other layer dtype, `CP-E107` if it is

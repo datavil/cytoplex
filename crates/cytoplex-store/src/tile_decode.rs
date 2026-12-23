@@ -1,7 +1,8 @@
 //! Join the tiles of a layer back into CSR rows, checking them (format.md §1.2, §4.3).
 //!
-//! Does: check `tile_offsets` and each tile's `indptr` and local indices, then append
-//! a cell block's rows, feature blocks in increasing order, with global feature indices.
+//! Does: check `tile_offsets` and each tile's `indptr` and local indices, and copy a
+//! cell block's rows to their place in the matrix, feature blocks in increasing order,
+//! with global feature indices.
 //! Pure, in-memory.
 //! Does not: read storage, select features or cells (see `tile_reader`), or check for
 //! stored zeros (readers MAY assume none, format.md §4.6).
@@ -9,9 +10,8 @@
 use std::ops::Range;
 
 use cytoplex_error::CytoplexError;
+use rayon::prelude::*;
 
-use crate::csr::CsrMatrix;
-use crate::tile_encode::TiledEntries;
 use crate::tiling::TileGrid;
 
 fn corrupt(layer: &str, problem: String) -> CytoplexError {
@@ -63,65 +63,68 @@ pub(crate) fn check_tile_offsets(
     Ok(())
 }
 
-/// Check every tile of cell block `block` and append its rows to `out`.
+/// Rows copied by one task of [`place_cell_block`].
+const ROWS_PER_TASK: usize = 128;
+
+/// Copy one cell block's rows to their place in a CSR matrix, feature blocks in
+/// increasing order, with global feature indices.
 ///
-/// `indptr` is the block's shard (`n_feature_blocks * (C + 1)` values). `entries` holds
-/// the whole layer: its `tile_offsets` passed [`check_tile_offsets`] and its `indices`
-/// and `data` have equal length. `out.indptr` must end at `out.indices.len()`.
-///
-/// # Errors
-/// `CP-E107` naming the tile and the invariant that fails.
-pub(crate) fn decode_cell_block<T: Copy>(
-    layer: &str,
+/// `tile_offsets` holds the stored positions of the block's tiles, their end included;
+/// `indptr` is the block's shard (`n_feature_blocks * (C + 1)` values), and `indices` and
+/// `data` are the block's entries. The tiles passed [`check_tile_indptr`] and
+/// [`check_tile_rows`]. `row_ends`, `out_indices` and `out_data` are the block's part of
+/// the matrix: one end per row (a position in the whole matrix) and as many entries as the
+/// block has. The rows are copied in parallel on the current rayon pool.
+pub(crate) fn place_cell_block<I: Copy + Into<u32> + Sync, T: Copy + Send + Sync>(
     grid: &TileGrid,
-    block: u64,
+    tile_offsets: &[u64],
     indptr: &[u32],
-    entries: &TiledEntries<T>,
-    out: &mut CsrMatrix<T>,
-) -> Result<(), CytoplexError> {
-    let TiledEntries {
-        tile_offsets,
-        indices,
-        data,
-    } = entries;
-    let rows = grid.rows(block) as usize;
+    (indices, data): (&[I], &[T]),
+    (row_ends, out_indices, out_data): (&mut [u64], &mut [u32], &mut [T]),
+) {
     let row_len = grid.indptr_len() as usize;
-    let n_feature_blocks = grid.n_feature_blocks() as usize;
-    let first_tile = (block * grid.n_feature_blocks()) as usize;
-    for (feature_block, tile_indptr) in indptr.chunks_exact(row_len).enumerate() {
-        let tile = first_tile + feature_block;
-        let start = tile_offsets[tile];
-        let tile_nnz = tile_offsets[tile + 1] - start;
-        let tile_id = (block, feature_block as u64);
-        check_tile_indptr(layer, tile_id, tile_indptr, rows, tile_nnz)?;
-        check_tile_rows(
-            layer,
-            tile_id,
-            tile_indptr,
-            0..rows,
-            grid.width(feature_block as u64),
-            &indices[start as usize..(start + tile_nnz) as usize],
-        )?;
-    }
-    for row in 0..rows {
-        for feature_block in 0..n_feature_blocks {
-            let tile_indptr = &indptr[feature_block * row_len..(feature_block + 1) * row_len];
-            let start = tile_offsets[first_tile + feature_block] as usize;
-            let from = start + tile_indptr[row] as usize;
-            let to = start + tile_indptr[row + 1] as usize;
-            let feature_start = feature_block as u64 * grid.feature_block_size();
-            // Checked above: local < width(g), so feature_start + local < n_features <=
-            // 2^32 - 1.
-            out.indices.extend(
-                indices[from..to]
-                    .iter()
-                    .map(|&local| (feature_start + u64::from(local)) as u32),
-            );
-            out.data.extend_from_slice(&data[from..to]);
+    let block_start = tile_offsets[0];
+    // A row ends after its entries and those of the rows before it, in every tile.
+    row_ends.fill(block_start);
+    for tile_indptr in indptr.chunks_exact(row_len) {
+        for (end, &tile_end) in row_ends.iter_mut().zip(&tile_indptr[1..]) {
+            *end += u64::from(tile_end);
         }
-        out.indptr.push(out.indices.len() as u64);
     }
-    Ok(())
+    let mut tasks = Vec::with_capacity(row_ends.len().div_ceil(ROWS_PER_TASK));
+    let (mut rest_indices, mut rest_data) = (out_indices, out_data);
+    let mut start = block_start;
+    for (task, ends) in row_ends.chunks(ROWS_PER_TASK).enumerate() {
+        let end = ends[ends.len() - 1];
+        let (task_indices, after) = rest_indices.split_at_mut((end - start) as usize);
+        rest_indices = after;
+        let (task_data, after) = rest_data.split_at_mut((end - start) as usize);
+        rest_data = after;
+        let first_row = task * ROWS_PER_TASK;
+        tasks.push((first_row..first_row + ends.len(), task_indices, task_data));
+        start = end;
+    }
+    tasks
+        .into_par_iter()
+        .for_each(|(rows, out_indices, out_data)| {
+            let mut at = 0;
+            for row in rows {
+                for (feature_block, tile_indptr) in indptr.chunks_exact(row_len).enumerate() {
+                    let tile = (tile_offsets[feature_block] - block_start) as usize;
+                    let from = tile + tile_indptr[row] as usize;
+                    let to = tile + tile_indptr[row + 1] as usize;
+                    // Checked: local < width(g), so feature_start + local < n_features <=
+                    // 2^32 - 1.
+                    let feature_start = (feature_block as u64 * grid.feature_block_size()) as u32;
+                    let next = at + (to - from);
+                    for (out, &local) in out_indices[at..next].iter_mut().zip(&indices[from..to]) {
+                        *out = feature_start + local.into();
+                    }
+                    out_data[at..next].copy_from_slice(&data[from..to]);
+                    at = next;
+                }
+            }
+        });
 }
 
 /// Check one tile's `indptr`: it starts at 0, never decreases, is flat over padding
@@ -161,16 +164,26 @@ pub(crate) fn check_tile_indptr(
     Ok(())
 }
 
+/// Whether each value is larger than the one before. Looks at every value, without a
+/// branch, so the compiler compares several at once.
+pub(crate) fn strictly_increasing<I: Copy + Into<u32>>(values: &[I]) -> bool {
+    let after = values.get(1..).unwrap_or_default();
+    values
+        .iter()
+        .zip(after)
+        .fold(true, |ok, (&a, &b)| ok & (a.into() < b.into()))
+}
+
 /// Check the local rows `rows` of a tile whose `indptr` passed [`check_tile_indptr`]:
 /// each row's local indices strictly increase below the feature block's width.
 /// `row_indices` holds the tile's entries `indptr[rows.start]..indptr[rows.end]`.
-pub(crate) fn check_tile_rows(
+pub(crate) fn check_tile_rows<I: Copy + Into<u32>>(
     layer: &str,
     (block, feature_block): (u64, u64),
     tile_indptr: &[u32],
     rows: Range<usize>,
     width: u64,
-    row_indices: &[u32],
+    row_indices: &[I],
 ) -> Result<(), CytoplexError> {
     let fail = |what: String| {
         Err(corrupt(
@@ -182,34 +195,30 @@ pub(crate) fn check_tile_rows(
     for row in rows {
         let entries = tile_indptr[row] as usize - base..tile_indptr[row + 1] as usize - base;
         let row_indices = &row_indices[entries];
-        if let Some(&local) = row_indices.iter().find(|&&local| u64::from(local) >= width) {
+        // Indices that increase to a last one below the width are all below it.
+        let last = row_indices.last().map(|&local| local.into());
+        if strictly_increasing(row_indices) && last.is_none_or(|last| u64::from(last) < width) {
+            continue;
+        }
+        let mut locals = row_indices.iter().map(|&local| local.into());
+        if let Some(local) = locals.find(|&local| u64::from(local) >= width) {
             return fail(format!(
                 "row {row}: local feature index {local} is not below the block width {width}"
             ));
         }
-        if row_indices.windows(2).any(|pair| pair[1] <= pair[0]) {
-            return fail(format!(
-                "row {row}: feature indices are not strictly increasing"
-            ));
-        }
+        return fail(format!(
+            "row {row}: feature indices are not strictly increasing"
+        ));
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{check_tile_offsets, decode_cell_block};
-    use crate::csr::CsrMatrix;
-    use crate::tile_encode::TiledEntries;
-    use crate::tiling::{TileGrid, Tiling};
+    use cytoplex_error::CytoplexError;
 
-    fn entries(tile_offsets: &[u64], indices: &[u32], data: &[f32]) -> TiledEntries<f32> {
-        TiledEntries {
-            tile_offsets: tile_offsets.to_vec(),
-            indices: indices.to_vec(),
-            data: data.to_vec(),
-        }
-    }
+    use super::{check_tile_indptr, check_tile_offsets, check_tile_rows, place_cell_block};
+    use crate::tiling::{TileGrid, Tiling};
 
     fn grid() -> TileGrid {
         let tiling = Tiling {
@@ -219,17 +228,7 @@ mod tests {
         TileGrid::new(3, 5, tiling).unwrap()
     }
 
-    fn empty_out() -> CsrMatrix<f32> {
-        CsrMatrix {
-            n_cells: 3,
-            n_features: 5,
-            indptr: vec![0],
-            indices: Vec::new(),
-            data: Vec::new(),
-        }
-    }
-
-    fn problem(result: Result<(), cytoplex_error::CytoplexError>) -> String {
+    fn problem(result: Result<(), CytoplexError>) -> String {
         let error = result.unwrap_err();
         assert_eq!(error.code(), "CP-E107");
         error.to_string()
@@ -237,22 +236,33 @@ mod tests {
 
     // The tiles of tile_encode's test matrix.
     const OFFSETS: [u64; 7] = [0, 1, 2, 3, 4, 4, 5];
-    const INDICES: [u32; 5] = [0, 0, 0, 1, 0];
+    const INDICES: [u16; 5] = [0, 0, 0, 1, 0];
     const DATA: [f32; 5] = [1.0, 2.0, 3.0, 4.0, 5.0];
 
     #[test]
-    fn decodes_rows_with_global_indices() {
+    fn places_rows_with_global_indices() {
         let grid = grid();
         check_tile_offsets("x", &grid, &OFFSETS, 5).unwrap();
-        let stored = entries(&OFFSETS, &INDICES, &DATA);
-        let mut out = empty_out();
-        let block0 = [0, 1, 1, 0, 1, 1, 0, 1, 1];
-        let block1 = [0, 1, 1, 0, 0, 0, 0, 1, 1];
-        decode_cell_block("x", &grid, 0, &block0, &stored, &mut out).unwrap();
-        decode_cell_block("x", &grid, 1, &block1, &stored, &mut out).unwrap();
-        assert_eq!(out.indptr, vec![0, 3, 3, 5]);
-        assert_eq!(out.indices, vec![0, 2, 4, 1, 4]);
-        assert_eq!(out.data, vec![1.0, 2.0, 3.0, 4.0, 5.0]);
+        let (mut ends, mut indices, mut data) = ([9; 3], [9; 5], [9.0; 5]);
+        let (first, last) = ends.split_at_mut(2);
+        // The second block first: a block's place does not depend on the others.
+        place_cell_block(
+            &grid,
+            &OFFSETS[3..],
+            &[0, 1, 1, 0, 0, 0, 0, 1, 1],
+            (&INDICES[3..], &DATA[3..]),
+            (last, &mut indices[3..], &mut data[3..]),
+        );
+        place_cell_block(
+            &grid,
+            &OFFSETS[..4],
+            &[0, 1, 1, 0, 1, 1, 0, 1, 1],
+            (&INDICES[..3], &DATA[..3]),
+            (first, &mut indices[..3], &mut data[..3]),
+        );
+        assert_eq!(ends, [3, 3, 5]);
+        assert_eq!(indices, [0, 2, 4, 1, 4]);
+        assert_eq!(data, DATA);
     }
 
     #[test]
@@ -273,71 +283,34 @@ mod tests {
     }
 
     #[test]
-    fn bad_tiles_are_reported() {
-        let grid = grid();
-        let decode = |block0: [u32; 9], indices: [u32; 5]| {
-            let mut out = empty_out();
-            decode_cell_block(
-                "x",
-                &grid,
-                0,
-                &block0,
-                &entries(&OFFSETS, &indices, &DATA),
-                &mut out,
-            )
-        };
-        let good = [0, 1, 1, 0, 1, 1, 0, 1, 1];
-        decode(good, INDICES).unwrap();
-        assert!(
-            problem(decode([1, 1, 1, 0, 1, 1, 0, 1, 1], INDICES))
-                .contains("tile (0, 0): indptr does not start at 0")
-        );
-        assert!(
-            problem(decode([0, 1, 2, 0, 1, 1, 0, 1, 1], INDICES)).contains("tile_offsets gives 1")
-        );
-        assert!(
-            problem(decode([0, 1, 1, 0, 1, 1, 0, 2, 1], INDICES))
-                .contains("tile (0, 2): indptr decreases")
-        );
-        assert!(
-            problem(decode(good, [2, 0, 0, 1, 0]))
-                .contains("local feature index 2 is not below the block width 2")
-        );
-        assert!(
-            problem(decode(good, [0, 0, 1, 1, 0])).contains(
-                "tile (0, 2): row 0: local feature index 1 is not below the block width 1"
-            )
-        );
-        // Block 1 has one row, so row 2 of its tiles is padding and must repeat row 1.
-        let mut out = empty_out();
-        let block1 = [0, 1, 1, 0, 0, 0, 0, 0, 1];
-        let found = decode_cell_block(
-            "x",
-            &grid,
-            1,
-            &block1,
-            &entries(&OFFSETS, &INDICES, &DATA),
-            &mut out,
-        );
-        assert!(problem(found).contains("tile (1, 2): indptr is not flat after the last row 1"));
+    fn bad_tile_indptrs_are_reported() {
+        let check = |indptr: [u32; 3], rows| check_tile_indptr("x", (0, 2), &indptr, rows, 1);
+        check([0, 1, 1], 2).unwrap();
+        assert!(problem(check([1, 1, 1], 2)).contains("tile (0, 2): indptr does not start at 0"));
+        assert!(problem(check([0, 1, 2], 2)).contains("tile_offsets gives 1"));
+        assert!(problem(check([0, 2, 1], 2)).contains("indptr decreases"));
+        // With one row, row 2 is padding and must repeat row 1.
+        check([0, 1, 1], 1).unwrap();
+        assert!(problem(check([0, 0, 1], 1)).contains("indptr is not flat after the last row 1"));
     }
 
     #[test]
-    fn unsorted_row_is_reported() {
-        let tiling = Tiling {
-            cell_block_size: 1,
-            feature_block_size: 4,
+    fn bad_tile_rows_are_reported() {
+        let check = |indices: &[u16], width| {
+            let indptr = [0, indices.len() as u32];
+            check_tile_rows("x", (0, 2), &indptr, 0..1, width, indices)
         };
-        let grid = TileGrid::new(1, 4, tiling).unwrap();
-        let mut out = empty_out();
-        let found = decode_cell_block(
-            "x",
-            &grid,
-            0,
-            &[0, 2],
-            &entries(&[0, 2], &[3, 1], &[1.0, 2.0]),
-            &mut out,
+        check(&[1, 3], 4).unwrap();
+        assert!(
+            problem(check(&[1], 1)).contains(
+                "tile (0, 2): row 0: local feature index 1 is not below the block width 1"
+            )
         );
-        assert!(problem(found).contains("row 0: feature indices are not strictly increasing"));
+        for indices in [[3, 1], [1, 1]] {
+            assert!(
+                problem(check(&indices, 4))
+                    .contains("row 0: feature indices are not strictly increasing")
+            );
+        }
     }
 }

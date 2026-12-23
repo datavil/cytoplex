@@ -56,6 +56,7 @@ mod import_zarr;
 mod layer_io;
 mod layer_open;
 mod layer_stream;
+mod layer_whole;
 mod modalities;
 mod names;
 mod old_names;

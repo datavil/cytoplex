@@ -10,9 +10,10 @@
 //! after a filter on data the cells, features and entries left are known only by running,
 //! so the bound is the whole axis's, and a limit may refuse a result that would have
 //! fitted. Measured on macOS, in fresh processes, over stores of 24 to 45 million entries:
-//! reading a layer, a graph or an embedding takes 2.5 to 2.6 times its bytes (the decoded
-//! arrays, the joined ones and the copy Python owns), anndata reading an `.h5ad` little
-//! more than its bytes; the factors here leave a margin.
+//! reading a graph or an embedding takes 2.5 to 2.6 times its bytes (the decoded arrays, the
+//! joined ones and the copy Python owns), a layer 1.0 to 1.6 times (issue #72; 2.2 if one
+//! cell block holds all of it), anndata reading an `.h5ad` little more than its bytes; the factors here leave
+//! a margin.
 //! Does not: count the run (`estimate.rs`), the modules a terminal imports, or what the
 //! caller does with the result.
 

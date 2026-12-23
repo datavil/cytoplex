@@ -149,6 +149,13 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   column is left out too; until now it was kept, with the values of the cells. Compute it
   again after `aggregate()` for the groups' own. (#16)
 
+- `Matrix.to_scipy()` reads a whole layer about twice as fast, as fast as
+  `anndata.read_h5ad(path).X` on several cores, from a store, an `.h5ad` file and an AnnData
+  `.zarr` folder, and takes 1.0 to 1.6 times the matrix's memory where a store or `.h5ad`
+  file took 2.0 to 2.6. `to_dense()` and
+  `to_torch()` read the layer the same way. The matrix is the same, bit for bit. See
+  [performance.md](performance.md#reading-a-whole-layer-against-anndata-issue-72). (#72)
+
 ### Fixed
 
 - On Windows, a finished store or `.h5ad` is no longer lost when a virus scanner or indexer

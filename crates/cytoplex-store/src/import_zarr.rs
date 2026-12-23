@@ -450,6 +450,15 @@ impl ZarrArray {
         self.invalid(&format!("{place}: {error}"))
     }
 
+    /// Rows and values per row, 1 for a 1-d array.
+    fn rows_and_width(&self) -> Result<(u64, u64), CytoplexError> {
+        match self.shape[..] {
+            [n_rows] => Ok((n_rows, 1)),
+            [n_rows, width] => Ok((n_rows, width)),
+            _ => Err(self.invalid(&format!("it has shape {:?}", self.shape))),
+        }
+    }
+
     fn invalid(&self, problem: &str) -> CytoplexError {
         CytoplexError::InvalidInput {
             path: self.label.clone(),
@@ -490,15 +499,12 @@ impl StoredNumbers for ZarrArray {
         self.parallel
     }
 
-    /// For a 2-d array the range must cover whole rows.
-    fn read<N: Pod + Send + Sync>(&self, range: Range<u64>) -> Result<Vec<N>, CytoplexError> {
-        let size = self.element().size();
-        debug_assert_eq!(size_of::<N>(), size);
-        let (n_rows, width) = match self.shape[..] {
-            [n_rows] => (n_rows, 1),
-            [n_rows, width] => (n_rows, width),
-            _ => return Err(self.invalid(&format!("it has shape {:?}", self.shape))),
-        };
+    fn chunk_len(&self) -> u64 {
+        self.chunk.first().copied().unwrap_or(1)
+    }
+
+    fn check_range(&self, range: &Range<u64>) -> Result<(), CytoplexError> {
+        let (n_rows, width) = self.rows_and_width()?;
         if self.element.is_none() || range.start > range.end || range.end > n_rows * width {
             return Err(self.invalid(&format!(
                 "entries {}..{} are outside the {} numbers stored",
@@ -507,8 +513,21 @@ impl StoredNumbers for ZarrArray {
                 n_rows * width
             )));
         }
+        Ok(())
+    }
+
+    /// For a 2-d array the range must cover whole rows.
+    fn read_into<N: Pod + Send + Sync>(
+        &self,
+        range: Range<u64>,
+        out: &mut [N],
+    ) -> Result<(), CytoplexError> {
+        let size = self.element().size();
+        debug_assert_eq!(size_of::<N>(), size);
+        self.check_range(&range)?;
+        let (n_rows, width) = self.rows_and_width()?;
         if range.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
         debug_assert!(range.start.is_multiple_of(width) && range.end.is_multiple_of(width));
         let (start, end) = (range.start / width, range.end / width);
@@ -528,8 +547,7 @@ impl StoredNumbers for ZarrArray {
         let part = start > last * height || end < n_rows.min((last + 1) * height);
         let keep = part && row_bytes <= KEPT_BYTES;
         let mut next = Vec::new();
-        let mut out = vec![N::zeroed(); (range.end - range.start) as usize];
-        let bytes: &mut [u8] = bytemuck::cast_slice_mut(&mut out);
+        let bytes: &mut [u8] = bytemuck::cast_slice_mut(out);
         let batch = (BATCH_BYTES / chunk_bytes).max(1).min(n_chunks);
         for batch_start in (0..n_chunks).step_by(batch) {
             let n = batch.min(n_chunks - batch_start);
@@ -582,6 +600,6 @@ impl StoredNumbers for ZarrArray {
             kept.truncate((KEPT_BYTES / row_bytes).clamp(1, 2));
             *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = kept;
         }
-        Ok(out)
+        Ok(())
     }
 }

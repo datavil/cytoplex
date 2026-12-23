@@ -3249,6 +3249,56 @@ marrow cells repeated 6 times; scaled is `scale(max_value=10)`.
 - `cytoplex.pack` took 0.27 s for the 733 MB store and `unpack` 0.23 s, with the files in the
   system's cache; 1.6 to 4.6 s on a busy disk.
 
+## Reading a whole layer against anndata (issue #72)
+
+`cytoplex.scan(path).layer("counts").to_scipy()` against `anndata.read_h5ad(path).X`:
+synthetic counts of 20,000 genes, 2,500 values per cell, `float32` values and `int32` indices,
+written by anndata without compression (192 MB for 10,000 cells, 957 MB for 50,000) and
+converted with the defaults (38 MB and 188 MB). Each run is a new process that reads five
+times; before, after and anndata alternate, 3 rounds (10,000 cells) or 5 (50,000), Apple M4 Pro
+(12 cores), Dec 23, 2026, nothing else building or testing, files in the system's cache. Median
+over the rounds of the fastest read, with the first read of the process in brackets. Peak is
+what the first read adds to the process, in sizes of the matrix it returns.
+
+| Read | Threads | Before (s) | After (s) | anndata (s) | Peak before / after / anndata |
+| --- | --- | --- | --- | --- | --- |
+| one-file store, 10,000 cells | 12 | 0.050 (0.069) | 0.023 (0.030) | 0.030 (0.045) | 2.6 / 1.6 / 1.2 |
+| folder, 10,000 cells | 12 | 0.049 (0.070) | 0.026 (0.033) | | 2.6 / 1.5 / |
+| `.h5ad`, 10,000 cells | 12 | 0.053 (0.066) | 0.027 (0.033) | | 2.0 / 1.1 / |
+| one-file store, 50,000 cells | 12 | 0.237 (0.337) | 0.106 (0.133) | 0.104 (0.148) | 2.5 / 1.1 / 1.1 |
+| folder, 50,000 cells | 12 | 0.235 (0.340) | 0.123 (0.150) | | 2.5 / 1.1 / |
+| `.h5ad`, 50,000 cells | 12 | 0.201 (0.224) | 0.072 (0.098) | | 0.8 / 1.0 / |
+| one-file store, 10,000 cells | 2 | 0.092 (0.112) | 0.075 (0.082) | 0.030 (0.044) | 2.6 / 1.5 / 1.2 |
+| folder, 10,000 cells | 2 | 0.092 (0.112) | 0.077 (0.083) | | 2.6 / 1.5 / |
+| `.h5ad`, 10,000 cells | 2 | 0.062 (0.071) | 0.032 (0.036) | | 2.0 / 1.1 / |
+| one-file store, 10,000 cells | 1 | 0.150 (0.173) | 0.140 (0.152) | 0.030 (0.045) | 2.6 / 1.5 / 1.2 |
+| folder, 10,000 cells | 1 | 0.151 (0.174) | 0.141 (0.152) | | 2.6 / 1.5 / |
+| `.h5ad`, 10,000 cells | 1 | 0.076 (0.085) | 0.040 (0.047) | | 2.0 / 1.1 / |
+
+- **What was slow:** a store was decoded on every thread, but whole, into arrays as large as
+  the matrix; then one thread checked the tiles and copied them row by row into a second set.
+  An `.h5ad` file was read a cell block at a time, each block copied twice by one thread. The
+  copy into NumPy was never part of it: the arrays are handed over.
+- **Now** the arrays of the matrix are allocated once. A run of cell blocks is decoded, checked
+  and copied to its place in parallel; the rows of a file that need no sorting are read
+  straight to theirs. Values, dtypes and order are the same bits at any thread count.
+- **What is left:** on one or two threads a store takes 2.5 to 5 times as long as anndata,
+  which copies uncompressed values from the system's cache and decodes nothing. That is the
+  price of a store a fifth of the size: zstd decoding is most of the time. Only a layer
+  written with less or no compression would close it.
+- The number of threads here is the process's (`RAYON_NUM_THREADS`): `threads=` counts the
+  threads that run a plan, and a plain `scan` runs none.
+- The 0.8 for a 50,000-cell file is macOS not counting pages that a growing array moved; a
+  matrix in use takes 1.0.
+- **AnnData `.zarr` folders** are read the same way. Rerun on the readers that take them
+  (10,000 cells, 12 threads, 5 rounds, fastest read): Zarr v2 0.054 s before, 0.027 s after,
+  anndata 0.037 s; Zarr v3 0.068 s, 0.041 s and 0.211 s. The files and stores above came out
+  within 0.011 s of the table.
+- **Other shapes** (4,096 cells, so one cell block; peak before / after): a store 2.8 / 2.2, an
+  `.h5ad` file with unsorted rows 4.8 / 1.5, with `int64` indices and `float64` values
+  4.7 / 1.6. The last two took more than `memory_limit` counts for a result (3 times its size). A layer of 1,000,000 cells x 200,000 genes with one value: 56 MB
+  before and 58 MB after, for a matrix of 4 MB.
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

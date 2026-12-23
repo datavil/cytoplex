@@ -751,18 +751,32 @@ where
     N: zarrs::array::ElementOwned + Copy + Send,
     T: From<N> + bytemuck::Pod + Send,
 {
+    read_entries_in_pieces::<S, N, T>(array, range, u64::MAX)
+}
+
+/// As [`read_entries_widened`], in pieces of at most `piece` entries that also end where
+/// a shard does. Each thread holds the decoded bytes of one piece, so smaller pieces take
+/// less memory; multiples of the inner chunk size decode no chunk twice.
+pub(crate) fn read_entries_in_pieces<S, N, T>(
+    array: &Array<S>,
+    range: std::ops::Range<u64>,
+    piece: u64,
+) -> Result<Vec<T>, CytoplexError>
+where
+    S: ?Sized + ReadableStorageTraits + 'static,
+    N: zarrs::array::ElementOwned + Copy + Send,
+    T: From<N> + bytemuck::Pod + Send,
+{
     let shard = array
         .chunk_shape(&[0])
         .ok()
         .and_then(|shape| shape.first().map(|size| size.get()))
         .unwrap_or(u64::MAX);
+    let next = |size: u64, at: u64| (at / size).saturating_add(1).saturating_mul(size);
     let mut pieces = Vec::new();
     let mut start = range.start;
     while start < range.end {
-        let end = (start / shard)
-            .saturating_add(1)
-            .saturating_mul(shard)
-            .min(range.end);
+        let end = next(shard, start).min(next(piece, start)).min(range.end);
         pieces.push(start..end);
         start = end;
     }
@@ -795,7 +809,8 @@ where
     Ok(out)
 }
 
-fn read_subset<S, T>(
+/// The elements of `array` in `ranges`, one per dimension.
+pub(crate) fn read_subset<S, T>(
     array: &Array<S>,
     ranges: &[std::ops::Range<u64>],
 ) -> Result<Vec<T>, CytoplexError>

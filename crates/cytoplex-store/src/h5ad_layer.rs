@@ -10,6 +10,8 @@
 //! matrices, and sparse ones stored in a way [`ArrayLayout`] does not read, go through
 //! the importer's readers (and the HDF5 library), one read at a time. A Zarr folder's
 //! sparse arrays are read the same way as [`ArrayLayout`]'s, by [`ZarrArray`] (issue 76).
+//! The whole matrix is read straight into its arrays where its rows allow it, else a part
+//! at a time ([`H5adLayer::read_whole`], issue 72).
 //! Does not: read `csc_matrix` (its rows are spread over the whole file: `CP-E120`, with
 //! the advice to convert), skip features (every feature of the rows is decoded), or keep
 //! the HDF5 file open (the library closes it once the layout is known).
@@ -27,6 +29,7 @@ use cytoplex_error::CytoplexError;
 use rayon::prelude::*;
 
 use crate::cell_block::{CellBlock, CellValues};
+use crate::csr::CsrMatrix;
 use crate::h5_chunks::{ArrayLayout, RawFile, same_stamp};
 use crate::h5ad_source::{h5ad_member, refuse_csc};
 use crate::import_file::{InputArray, InputFile, input_stamp, is_float64, read_all};
@@ -36,11 +39,15 @@ use crate::import_rows::BlockBuilder;
 use crate::import_zarr::ZarrArray;
 use crate::layer_open::ValueDtype;
 use crate::stored_numbers::{Element, StoredNumbers};
+use crate::tile_decode::strictly_increasing;
 use crate::tiling::TileGrid;
 use crate::value::LayerValue;
 
 /// Bytes of a dense slab read through the HDF5 library (one at a time per layer).
 const LIBRARY_BUDGET_BYTES: u64 = 64 << 20;
+
+/// Stored entries of the rows put in order at once by [`H5adLayer::read_whole`].
+const PART_ENTRIES: u64 = 1 << 20;
 
 /// An opened matrix of an `.h5ad` file.
 pub(crate) struct H5adLayer {
@@ -129,10 +136,28 @@ impl StoredNumbers for EntryArray {
         }
     }
 
-    fn read<N: Pod + Send + Sync>(&self, range: Range<u64>) -> Result<Vec<N>, CytoplexError> {
+    fn chunk_len(&self) -> u64 {
         match self {
-            Self::Hdf5(layout) => layout.read(range),
-            Self::Zarr(array) => array.read(range),
+            Self::Hdf5(layout) => layout.chunk_len(),
+            Self::Zarr(array) => array.chunk_len(),
+        }
+    }
+
+    fn check_range(&self, range: &Range<u64>) -> Result<(), CytoplexError> {
+        match self {
+            Self::Hdf5(layout) => layout.check_range(range),
+            Self::Zarr(array) => array.check_range(range),
+        }
+    }
+
+    fn read_into<N: Pod + Send + Sync>(
+        &self,
+        range: Range<u64>,
+        out: &mut [N],
+    ) -> Result<(), CytoplexError> {
+        match self {
+            Self::Hdf5(layout) => layout.read_into(range, out),
+            Self::Zarr(array) => array.read_into(range, out),
         }
     }
 }
@@ -250,6 +275,147 @@ impl H5adLayer {
             f32_sums,
             booleans,
         }))
+    }
+
+    /// Every row, canonical: the matrix [`H5adLayer::read_rows`] gives one cell block of
+    /// `grid` at a time (issue #72). A block whose rows are used as they are is read
+    /// straight to its place in the matrix; from the first that is not, rows are read a
+    /// part at a time and then copied.
+    ///
+    /// # Errors
+    /// Those of [`H5adLayer::read_rows`], for the first cell block that has one.
+    pub(crate) fn read_whole<T: H5Value>(
+        &self,
+        grid: &TileGrid,
+    ) -> Result<CsrMatrix<T>, CytoplexError> {
+        // Without features nothing is read, as by `tile_reader`: rows without entries.
+        if grid.n_features() == 0 {
+            return Ok(CsrMatrix {
+                n_cells: grid.n_cells(),
+                n_features: 0,
+                indptr: vec![0; grid.n_cells() as usize + 1],
+                indices: Vec::new(),
+                data: Vec::new(),
+            });
+        }
+        // Entries stored; rows that are not canonical may keep fewer. A dense matrix does
+        // not tell, so its arrays grow.
+        let stored = self
+            .indptr()
+            .and_then(|indptr| indptr.last().copied())
+            .unwrap_or(0) as usize;
+        let mut out = CsrMatrix {
+            n_cells: grid.n_cells(),
+            n_features: grid.n_features(),
+            indptr: Vec::with_capacity(grid.n_cells() as usize + 1),
+            indices: vec![0; stored],
+            data: vec![T::zero(); stored],
+        };
+        out.indptr.push(0);
+        // Entries of `out` written so far.
+        let mut filled = 0;
+        let mut in_place = true;
+        for block in 0..grid.n_cell_blocks() {
+            let first_cell = block * grid.cell_block_size();
+            let cells = first_cell..first_cell + grid.rows(block);
+            if in_place {
+                if let Some(entries) = self.read_in_place(cells.clone(), filled, &mut out)? {
+                    filled += entries;
+                    continue;
+                }
+                in_place = false;
+            }
+            for cells in self.row_parts(cells) {
+                let rows = self.read_rows::<T>(cells)?;
+                let end = filled + rows.indices.len();
+                if out.indices.len() < end {
+                    out.indices.resize(end, 0);
+                    out.data.resize(end, T::zero());
+                }
+                out.indices[filled..end].copy_from_slice(&rows.indices);
+                out.data[filled..end].copy_from_slice(&rows.data);
+                out.indptr.extend(
+                    rows.indptr[1..]
+                        .iter()
+                        .map(|&row_end| filled as u64 + u64::from(row_end)),
+                );
+                filled = end;
+            }
+        }
+        if filled < out.indices.len() {
+            out.indices.truncate(filled);
+            out.indices.shrink_to_fit();
+            out.data.truncate(filled);
+            out.data.shrink_to_fit();
+        }
+        Ok(out)
+    }
+
+    /// `cells` in runs of at most [`PART_ENTRIES`] stored entries, or one chunk's if that is
+    /// more, and at least one cell: sorting rows takes several times their size. All of
+    /// them for a matrix the library reads.
+    fn row_parts(&self, cells: Range<u64>) -> Vec<Range<u64>> {
+        let Source::Chunks {
+            indptr,
+            indices,
+            data,
+            ..
+        } = &self.source
+        else {
+            return vec![cells];
+        };
+        let most = PART_ENTRIES.max(indices.chunk_len()).max(data.chunk_len());
+        let mut parts: Vec<Range<u64>> = Vec::new();
+        for cell in cells {
+            let end = indptr[cell as usize + 1];
+            match parts.last_mut() {
+                Some(part) if end - indptr[part.start as usize] <= most => part.end = cell + 1,
+                _ => parts.push(cell..cell + 1),
+            }
+        }
+        parts
+    }
+
+    /// Read the rows of `cells` into `out` from its entry `at` on and add their ends; the
+    /// number of their entries. `None`, with no row added, if they have to go through
+    /// [`H5adLayer::read_rows`].
+    fn read_in_place<T: H5Value>(
+        &self,
+        cells: Range<u64>,
+        at: usize,
+        out: &mut CsrMatrix<T>,
+    ) -> Result<Option<usize>, CytoplexError> {
+        let Source::Chunks {
+            version,
+            indptr,
+            indices,
+            data,
+            ..
+        } = &self.source
+        else {
+            return Ok(None);
+        };
+        let row_starts = &indptr[cells.start as usize..=cells.end as usize];
+        let (first, last) = (row_starts[0], row_starts[row_starts.len() - 1]);
+        let entries = (last - first) as usize;
+        let positions = &mut out.indices[at..at + entries];
+        let values = &mut out.data[at..at + entries];
+        let (read_positions, read_values) = rayon::join(
+            || indices.read_positions_into(first..last, positions),
+            || T::read_into(data, first..last, values),
+        );
+        // A change explains any other error, so it is reported first.
+        version.check_unchanged()?;
+        read_positions?;
+        if !read_values? || !is_canonical(row_starts, positions, values, self.n_features) {
+            return Ok(None);
+        }
+        out.indptr.extend(
+            row_starts[1..]
+                .iter()
+                .map(|&row_end| at as u64 + (row_end - first)),
+        );
+        Ok(Some(entries))
     }
 
     /// The rows of `cells` (table positions within the grid), canonical.
@@ -379,21 +545,25 @@ impl H5adLayer {
 }
 
 /// Whether the rows are as a stored layer holds them: indices strictly increasing and
-/// below `n_features` in each row, and no zero.
-fn is_canonical<T: LayerValue>(
-    indptr: &[u32],
+/// below `n_features` in each row, and no zero. `indptr` holds the rows' positions, the
+/// first one that of the first entry of `indices` and `data`.
+fn is_canonical<P: Copy + Into<u64> + Sync, T: LayerValue>(
+    indptr: &[P],
     indices: &[u32],
     data: &[T],
     n_features: u64,
 ) -> bool {
+    let first: u64 = indptr[0].into();
     indptr.par_windows(2).with_min_len(64).all(|pair| {
-        let row = pair[0] as usize..pair[1] as usize;
+        let at = |position: P| (position.into() - first) as usize;
+        let row = at(pair[0])..at(pair[1]);
         let features = &indices[row.clone()];
-        features.windows(2).all(|pair| pair[0] < pair[1])
+        strictly_increasing(features)
             && features
                 .last()
                 .is_none_or(|&last| u64::from(last) < n_features)
-            && !data[row].iter().any(|value| value.is_zero())
+            // Without a branch, as `strictly_increasing`.
+            && !data[row].iter().fold(false, |zero, value| zero | value.is_zero())
     })
 }
 
@@ -402,6 +572,14 @@ pub(crate) trait H5Value: LayerValue {
     /// Values `range` of `data`, or `None` if one does not fit the layer's dtype.
     fn read(data: &EntryArray, range: Range<u64>) -> Result<Option<Vec<Self>>, CytoplexError>;
 
+    /// [`H5Value::read`] into `out`, which has the range's length; false (and `out` holds
+    /// anything) where that gives `None`.
+    fn read_into(
+        data: &EntryArray,
+        range: Range<u64>,
+        out: &mut [Self],
+    ) -> Result<bool, CytoplexError>;
+
     /// The values of a block of this dtype (none of another's).
     fn of<'a>(values: CellValues<'a>) -> &'a [Self];
 }
@@ -409,6 +587,14 @@ pub(crate) trait H5Value: LayerValue {
 impl H5Value for f32 {
     fn read(data: &EntryArray, range: Range<u64>) -> Result<Option<Vec<Self>>, CytoplexError> {
         data.read_f32(range)
+    }
+
+    fn read_into(
+        data: &EntryArray,
+        range: Range<u64>,
+        out: &mut [Self],
+    ) -> Result<bool, CytoplexError> {
+        data.read_f32_into(range, out)
     }
 
     fn of<'a>(values: CellValues<'a>) -> &'a [Self] {
@@ -422,6 +608,14 @@ impl H5Value for f32 {
 impl H5Value for u32 {
     fn read(data: &EntryArray, range: Range<u64>) -> Result<Option<Vec<Self>>, CytoplexError> {
         data.read_u32(range)
+    }
+
+    fn read_into(
+        data: &EntryArray,
+        range: Range<u64>,
+        out: &mut [Self],
+    ) -> Result<bool, CytoplexError> {
+        data.read_u32_into(range, out)
     }
 
     fn of<'a>(values: CellValues<'a>) -> &'a [Self] {
