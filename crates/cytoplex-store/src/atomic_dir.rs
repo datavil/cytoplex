@@ -27,6 +27,7 @@ use cytoplex_error::CytoplexError;
 
 use crate::commit_check::CommitCheck;
 use crate::modalities::MODALITIES;
+use crate::patient_rename::rename;
 use crate::store_layout::StoreLayout;
 use crate::store_storage::{StorePlace, StoreStorage};
 use crate::store_version::check_format_version;
@@ -198,7 +199,7 @@ impl AtomicDir {
                 let aside =
                     self.parent
                         .join(format!(".{}{OLD_MARKER}{}", self.name, random_suffix()));
-                std::fs::rename(&self.target, &aside).map_err(|error| {
+                rename(&self.target, &aside).map_err(|error| {
                     store_io("rename the old store aside from", &target_text, error)
                 })?;
                 old = Some(aside);
@@ -207,7 +208,7 @@ impl AtomicDir {
         if let Err(error) = self.publish() {
             if let Some(aside) = &old {
                 // Put the old store back, so a failed overwrite changes nothing.
-                let _ = std::fs::rename(aside, &self.target);
+                let _ = rename(aside, &self.target);
             }
             if error.kind() == ErrorKind::AlreadyExists {
                 check_target(&self.target, self.overwrite)?; // `CP-E118`: another was faster.
@@ -238,7 +239,7 @@ impl AtomicDir {
                 Err(_) => {} // A file system without links, such as exFAT.
             }
         }
-        std::fs::rename(&self.temporary, &self.target)
+        rename(&self.temporary, &self.target)
     }
 
     /// Unlock and delete the lock file.

@@ -59,6 +59,7 @@ mod modalities;
 mod names;
 mod old_names;
 mod pack;
+mod patient_rename;
 mod positioned;
 mod remote_store;
 mod selection;

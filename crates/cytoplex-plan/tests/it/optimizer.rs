@@ -702,7 +702,8 @@ fn plan_optimize_runs_every_rule_and_leaves_the_plan_unchanged() {
 #[test]
 fn long_chains_of_distinct_layers_optimize_in_linear_time() {
     // Bug-hunter: projection pushdown rebuilt the needed set at every node, quadratic
-    // in chain length when every map writes a new layer (16 s for 4000 nodes).
+    // in chain length when every map writes a new layer (16 s for 4000 nodes). The limit
+    // leaves room for GitHub's Windows machine, which takes 5.6 s.
     let mut plan: Arc<Plan> = scan();
     for step in 0..4000 {
         plan = if step % 2 == 0 {
@@ -713,7 +714,11 @@ fn long_chains_of_distinct_layers_optimize_in_linear_time() {
     }
     let start = std::time::Instant::now();
     let optimized = plan.optimize();
-    assert!(start.elapsed().as_secs_f64() < 5.0, "{:?}", start.elapsed());
+    assert!(
+        start.elapsed().as_secs_f64() < 12.0,
+        "{:?}",
+        start.elapsed()
+    );
     assert_eq!(optimized.nodes().len(), 2002);
 }
 

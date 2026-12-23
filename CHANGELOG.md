@@ -139,6 +139,8 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Fixed
 
+- On Windows, a finished store or `.h5ad` is no longer lost when a virus scanner or indexer
+  has the new file open for a moment: cytoplex waits up to 2.5 seconds for it.
 - A store that is replaced while an atlas reads it is refused (`CP-E127`), whatever the new one
   holds. A new store with the same schema went unnoticed: one result could hold the cells of the
   old store and the matrix of the new one, or lack entries. `scan()` the path again after

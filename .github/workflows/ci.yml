@@ -109,8 +109,10 @@ jobs:
         if: runner.os == 'Linux'
         run: echo "LD_LIBRARY_PATH=$(uv run python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')" >> "$GITHUB_ENV"
       # `uv run` puts .venv first on PATH so PyO3 links the project interpreter.
-      - run: uv run cargo test --workspace --locked
-      - run: uv run pytest
+      # Every failure in one run: neither stops at its first, nor the second for the first.
+      - run: uv run cargo test --workspace --locked --no-fail-fast
+      - if: ${{ !cancelled() }}
+        run: uv run pytest
 
   wheels:
     name: wheel (${{ matrix.target }}, ${{ matrix.os }})

@@ -14,6 +14,7 @@ use cytoplex_error::CytoplexError;
 
 use crate::atomic_dir::{IN_MODALITIES, in_modalities, is_cytoplex_store, random_suffix, sync_dir};
 use crate::commit_check::CommitCheck;
+use crate::patient_rename::rename;
 use crate::zarr_arrays::store_io;
 
 /// Prefix of a temporary file, before its random part.
@@ -103,7 +104,7 @@ impl AtomicFile {
             .map_err(|error| store_io("sync", &temporary_text, error))?;
         before_rename()?;
         check_target(&self.target, self.overwrite)?;
-        std::fs::rename(&self.temporary, &self.target).map_err(|error| {
+        rename(&self.temporary, &self.target).map_err(|error| {
             store_io(
                 "rename the new file to",
                 &self.target.display().to_string(),
