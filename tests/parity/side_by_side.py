@@ -26,10 +26,13 @@ The calls of ``tolerance`` are here and not in the test files because
 # pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
 # pyright: reportUnknownVariableType=false, reportUnknownArgumentType=false
 
+import math
 from itertools import product
 from pathlib import Path
 from typing import Literal
+from unittest.mock import patch
 
+import numba
 import numpy as np
 import pandas as pd
 import polars
@@ -86,6 +89,55 @@ def assert_close(
     )
 
 
+def _rounded_once(x: object, out: NDArray[np.generic] | None = None) -> object:
+    """``numpy.expm1``, for ``float32`` through ``float64`` and rounded once."""
+    if issparse(x):
+        result = x.copy()  # pyright: ignore[reportAttributeAccessIssue]
+        result.data = _rounded_once(result.data)
+        return result
+    values = np.asarray(x)
+    exact = _NUMPY_EXPM1(values.astype(np.float64)).astype(values.dtype)
+    if out is None:
+        return exact
+    out[...] = exact
+    return out
+
+
+_NUMPY_EXPM1 = np.expm1
+
+
+def scanpy_highly_variable_genes(
+    adata: AnnData,
+    *,
+    flavor: HvgFlavor,
+    n_top_genes: int | None,
+    batch_key: str | None = None,
+    layer: str | None = None,
+) -> pd.DataFrame:
+    """The table of ``sc.pp.highly_variable_genes``, on the elementary functions cytoplex
+    calls.
+
+    numpy's own ``expm1`` (``float32``) and ``log10`` are one rounding step off on some
+    inputs, and on other inputs on each processor. That is enough to change scanpy's
+    answer: the loess of ``seurat_v3`` splits at a tied ``log10(mean)`` or not, and a
+    normalised dispersion divides by the small spread of its bin (``deviations.md``)."""
+    numba.njit(
+        lambda: 0
+    )()  # numba reads numpy's functions once, before they are replaced
+    log10 = np.vectorize(math.log10, otypes=[np.float64])
+    with patch.object(np, "expm1", _rounded_once), patch.object(np, "log10", log10):
+        table = sc.pp.highly_variable_genes(
+            adata,
+            layer=layer,
+            flavor=flavor,
+            n_top_genes=n_top_genes,
+            batch_key=batch_key,
+            inplace=False,
+        )
+    assert table is not None
+    return table
+
+
 def hvg_has_one_answer(
     adata: AnnData, flavor: HvgFlavor, n_top_genes: int | None, batch_key: str | None
 ) -> tuple[bool, bool]:
@@ -107,10 +159,9 @@ def hvg_has_one_answer(
     for part in parts:
         if batch_key is not None:
             part = part[:, to_dense(part.X).any(axis=0)].copy()
-        table = sc.pp.highly_variable_genes(
-            part, flavor=flavor, n_top_genes=n_top_genes, inplace=False
+        table = scanpy_highly_variable_genes(
+            part, flavor=flavor, n_top_genes=n_top_genes
         )
-        assert table is not None
         if flavor == "seurat_v3":
             values = table["variances_norm"].to_numpy()
         else:
@@ -136,14 +187,9 @@ def hvg_has_one_answer(
                 ties = np.diff(ranked[max(n_top_genes - 2, 0) : n_top_genes + 1])
             flags &= not (np.abs(ties) <= near).any()
     if batch_key is not None and n_top_genes is not None and flags:
-        table = sc.pp.highly_variable_genes(
-            adata,
-            flavor=flavor,
-            n_top_genes=n_top_genes,
-            batch_key=batch_key,
-            inplace=False,
+        table = scanpy_highly_variable_genes(
+            adata, flavor=flavor, n_top_genes=n_top_genes, batch_key=batch_key
         )
-        assert table is not None
         if n_top_genes < len(table):
             last = (
                 "highly_variable_rank" if flavor == "seurat_v3" else "dispersions_norm"
@@ -309,12 +355,18 @@ class SideBySide:
         self.check_matrix(relative=tolerance("normalize_log1p.values"))
 
     def log1p(self) -> None:
-        """``sc.pp.log1p``."""
+        """``sc.pp.log1p``; both sides continue from cytoplex's matrix.
+
+        numpy's ``float32`` ``log1p`` is one rounding step off on some inputs, on other
+        inputs on each processor, and cytoplex's is correctly rounded (``deviations.md``).
+        A later step can magnify that step past its own tolerance."""
         self.adata.uns.pop("log1p", None)
         sc.pp.log1p(self.adata)
         into = self._new_layer("log1p")
         self._move_to(self.atlas.log1p(layer=self.layer, into=into), into)
         self.check_matrix(relative=tolerance("normalize_log1p.values"))
+        own = self.matrix().astype(np.float32)
+        self.adata.X = csr_matrix(own) if issparse(self.adata.X) else own
 
     def log1p_of_values_not_finite(self) -> None:
         """numpy's ``log1p`` where the matrix holds NaN or infinities, which ``sc.pp.log1p``
@@ -360,15 +412,13 @@ class SideBySide:
         scanpy gets the same matrix as ``float64`` (a variance far below the square of
         its mean) is left out, and so are the columns :func:`hvg_has_one_answer` names.
         Returns whether the flags were compared."""
-        reference = sc.pp.highly_variable_genes(
+        reference = scanpy_highly_variable_genes(
             self.adata,
             layer=layer,
             flavor=flavor,
             n_top_genes=n_top_genes,
             batch_key=batch_key,
-            inplace=False,
         )
-        assert reference is not None
         # Without `n_top_genes`, scanpy returns the batched table sorted by feature ID.
         reference = reference.loc[self.adata.var_names]
         check_normalized = check_flags = True
@@ -382,14 +432,9 @@ class SideBySide:
             )
             wide = self.adata.copy()
             wide.X = wide.X.astype(np.float64)  # pyright: ignore[reportOptionalMemberAccess, reportAttributeAccessIssue]
-            other = sc.pp.highly_variable_genes(
-                wide,
-                flavor=flavor,
-                n_top_genes=n_top_genes,
-                batch_key=batch_key,
-                inplace=False,
+            other = scanpy_highly_variable_genes(
+                wide, flavor=flavor, n_top_genes=n_top_genes, batch_key=batch_key
             )
-            assert other is not None
             other = other.loc[self.adata.var_names]
             flag = "highly_variable"
             check_flags &= bool((other[flag] == reference[flag]).all())
@@ -502,14 +547,20 @@ class SideBySide:
         n_components: int | None = None,
     ) -> None:
         """``sc.pp.neighbors`` on ``X_pca``: the same neighbours in every row, and the
-        connectivities."""
+        connectivities.
+
+        scanpy gets the ``float32`` embedding as ``float64``. It computes distances in the
+        dtype it is given, and in ``float32`` their rounding (it depends on the processor's
+        linear algebra library) moves a weight of nearby cells by up to about 5e-5."""
+        self.adata.obsm["wide"] = to_dense(self.adata.obsm["X_pca"])
         sc.pp.neighbors(
             self.adata,
             n_neighbors=n_neighbors,
             metric=metric,
-            use_rep="X_pca",
+            use_rep="wide",
             n_pcs=n_components,
         )
+        del self.adata.obsm["wide"]
         self.atlas = self.atlas.neighbors(
             "X_pca",
             n_neighbors=n_neighbors,

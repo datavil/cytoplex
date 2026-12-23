@@ -34,3 +34,11 @@ against the stored reference, which is from macOS.
 **Ties:** numpy's `argsort` is unstable and platform dependent for equal normalised
 variances (identical genes); cytoplex ranks in gene order. The parity test resolves them
 from scanpy's data (overall ties, and the widest per-batch tie a gene sits in).
+
+**numpy's rounding differs per processor.** Its `float32` `log1p` and `expm1` are 1 ulp off on
+other inputs on Linux x86_64 than on macOS arm64; cytoplex rounds the `f64` value once. A
+normalised dispersion magnifies that step past its tolerance (42 tests on the first CI run).
+The comparison (`tests/parity/side_by_side.py`) checks scanpy's `log1p` by itself, then goes on
+from cytoplex's matrix on both sides, and runs scanpy's genes with `expm1` rounded once and the
+C library's `log10`. To check without that processor: patch numpy to return some values one
+step off (after `numba.njit(lambda: 0)()`, which needs the real functions) and run the tests.

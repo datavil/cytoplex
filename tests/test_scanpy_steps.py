@@ -164,8 +164,6 @@ def test_pca_and_neighbors(
     n_components: int | None,
     metric: Literal["euclidean", "cosine"],
 ) -> None:
-    if metric == "cosine" and n_components == 3:
-        pytest.skip("scanpy's float32 cosine distances are noise at this scale")
     both = log[name].copy()
     both.pca(10)
     both.neighbors(n_neighbors, metric, n_components)

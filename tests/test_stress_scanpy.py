@@ -29,7 +29,11 @@ sc = pytest.importorskip("scanpy")
 from anndata import AnnData
 from parity.generated import Recipe, recipes
 from parity.matrices import paired
-from parity.side_by_side import HvgFlavor, SideBySide
+from parity.side_by_side import (
+    HvgFlavor,
+    SideBySide,
+    scanpy_highly_variable_genes,
+)
 from property_settings import attempt, property_cases
 
 TARGETS = st.sampled_from((None, 1.0, 0.37, 1e4, 1e6))
@@ -94,12 +98,8 @@ def _scanpy_ranks(
             if np.count_nonzero(part.var(axis=0) > 0) < 20:
                 return False
     try:
-        sc.pp.highly_variable_genes(
-            both.adata,
-            flavor=flavor,
-            n_top_genes=n_top_genes,
-            batch_key=batch_key,
-            inplace=False,
+        scanpy_highly_variable_genes(
+            both.adata, flavor=flavor, n_top_genes=n_top_genes, batch_key=batch_key
         )
     except ValueError:
         return False

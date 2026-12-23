@@ -7,6 +7,8 @@ Issue 77. What looked like a bug in cytoplex and was a wrong expectation:
 - **Highly variable genes:** a bin whose dispersions are equal divides 0 by 0, so rounding
   decides between 0 and infinity. scanpy itself changes from `float32` to `float64`; leave out
   values where its two answers differ (`deviations.md`, "bins of equal dispersions").
+- **Neighbour graphs:** scanpy computes distances in the embedding's dtype. In `float32` that
+  alone moves a cosine weight by up to 5e-5 (from `float64`, it gives cytoplex's exactly).
 - **UMAP:** `collect()` between `neighbors` and `umap` changes the layout of a graph in many
   pieces, since a stored graph does not know its embedding.
 - **Statistics over cells** are the same bits for any number of threads, not for another
