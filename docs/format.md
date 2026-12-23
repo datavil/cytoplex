@@ -800,7 +800,7 @@ thread and at one thread per core, in both sinks (full check and CI).
 | --- | --- | --- | --- |
 | 0.1 | First version (task 2.1) | cytoplex before task 10.4 | every cytoplex 0.1.x |
 | 0.2 | A layer's `indices` are `uint16` when `G <= 65536` (§4.2), a new allowed dtype, so a minor bump. Everything else as 0.1. | cytoplex from task 10.4 (Dec 1, 2026) to 0.3.x | cytoplex from task 10.4 |
-| 0.3 | The optional `from_cells` on feature columns (§8), stores with several modalities (§2.2), the optional `source.member` (§9), and the rule that extra attributes of embeddings and graphs are ignored (§6, which readers already followed). The second axis is named `features` instead of `features` (§11.2). Everything else as 0.2. | cytoplex after 0.3.x | cytoplex after 0.3.x |
+| 0.3 | The optional `from_cells` on feature columns (§8), stores with several modalities (§2.2), the optional `source.member` (§9), and the rule that extra attributes of embeddings and graphs are ignored (§6, which readers already followed). The second axis is named `features` instead of `genes` (§11.2). Everything else as 0.2. | cytoplex after 0.3.x | cytoplex after 0.3.x |
 
 cytoplex reads 0.1, 0.2 and 0.3 and writes 0.3, for every new store. An older store is read
 as it is and never rewritten. `tests/fixtures/stores/format_0_1` holds a store written by the
@@ -810,25 +810,25 @@ from that store with a pipeline; tests check that it reads as the same pipeline 
 
 ### 11.2 The names of the second axis
 
-Formats 0.1 and 0.2 call the second axis `features`. From 0.3 it is `features`, because a store
-can hold proteins or open chromatin as well as features (issue 74, decided by the user, Dec 22,
+Formats 0.1 and 0.2 call the second axis `genes`. From 0.3 it is `features`, because a store
+can hold proteins or open chromatin as well as genes (issue 74, decided by the user, Dec 22,
 2026):
 
 | Where | 0.1 and 0.2 | From 0.3 |
 | --- | --- | --- |
-| the table (§5) | `features.parquet` | `features.parquet` |
-| its ID column (§5.2) | `feature_id` | `feature_id` |
-| `schema.json` (§8) | `n_features`, `features`, `feature_block_size` | `n_features`, `features`, `feature_block_size` |
-| `axis` of an embedding (§6, §8) | `"features"` | `"features"` |
-| `dimension_names` (§4.2, §6; not read) | `"feature_block"`, `"feature"` | `"feature_block"`, `"feature"` |
+| the table (§5) | `genes.parquet` | `features.parquet` |
+| its ID column (§5.2) | `gene_id` | `feature_id` |
+| `schema.json` (§8) | `n_genes`, `genes`, `gene_block_size` | `n_features`, `features`, `feature_block_size` |
+| `axis` of an embedding (§6, §8) | `"genes"` | `"features"` |
+| `dimension_names` (§4.2, §6; not read) | `"gene_block"`, `"gene"` | `"feature_block"`, `"feature"` |
 
 - **This renames required members, which a minor bump may not do.** It is an exception to §11:
   no release had written 0.3 when it was made, and while MAJOR is 0 there is no compatibility
   promise. A store that a development version wrote as 0.3 with the old names is not valid and
   has to be written again.
 - A reader of a 0.1 or 0.2 store gives everything under today's names. Such a store may have a
-  feature column of its own named `feature_id`, which was not reserved then: readers give that
-  column as `feature_id`, which is free now.
+  gene column of its own named `feature_id`, which was not reserved then: readers give that
+  column as `gene_id`, which is free now.
 - The plan in `provenance.json` (§9) is plan JSON version 1 in stores written before 0.3, and
   version 2 from 0.3 on. cytoplex reads version 2 only, so of an older store `provenance()`
   raises `CP-E304` and `.recompute()` `CP-E303`. Everything else about the store reads as
