@@ -440,6 +440,17 @@ impl H5adLayer {
         Ok(Some(entries))
     }
 
+    /// About the entries `n_rows` rows hold in the densest cell block, as
+    /// `LayerReader::densest_rows` (0 for a matrix read whole).
+    pub(crate) fn densest_rows(&self, n_rows: u64) -> usize {
+        let Source::Chunks { densest_block, .. } = &self.source else {
+            return 0;
+        };
+        let (entries, rows) = *densest_block;
+        let room = (u128::from(entries) * u128::from(n_rows)).div_ceil(u128::from(rows.max(1)));
+        usize::try_from(room).unwrap_or(0)
+    }
+
     /// The rows of `cells` (table positions within the grid), canonical.
     ///
     /// # Errors
@@ -453,19 +464,15 @@ impl H5adLayer {
             Source::Chunks {
                 version,
                 indptr,
-                densest_block,
                 indices,
                 data,
                 f32_sums,
                 booleans,
+                ..
             } => {
                 let row_starts = &indptr[cells.start as usize..=cells.end as usize];
                 let (first, last) = (row_starts[0], row_starts[row_starts.len() - 1]);
-                let rows = cells.end - cells.start;
-                // As `LayerReader::densest_rows`.
-                let room = u128::from(densest_block.0) * u128::from(rows);
-                let room = room.div_ceil(u128::from(densest_block.1.max(1)));
-                let room = usize::try_from(room).unwrap_or(0);
+                let room = self.densest_rows(cells.end - cells.start);
                 let numbers = indices;
                 let positions = WithRoom { numbers, room }.read_positions(first..last);
                 let numbers = data;

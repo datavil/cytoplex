@@ -28,6 +28,7 @@ use cytoplex_error::CytoplexError;
 
 use crate::empty_chunks::{all_fill, mark, mark_all};
 use crate::store_storage::StoreStorage;
+use crate::stored_numbers::space_for;
 use crate::tile_encode::{RowSlice, encode_cell_block};
 use crate::tiling::{TileGrid, Tiling};
 use crate::value::LayerValue;
@@ -42,7 +43,7 @@ const MAX_CELLS: u64 = u32::MAX as u64;
 /// Largest layer nnz (format.md §4.5); the same.
 const MAX_NNZ: u64 = i64::MAX as u64;
 
-/// A copy of consecutive rows of one batch, at their exact size: `indptr` from 0.
+/// A copy of consecutive rows of one batch: `indptr` from 0.
 struct PendingRows<T> {
     indptr: Vec<u64>,
     indices: Vec<u32>,
@@ -124,7 +125,9 @@ impl<T: LayerValue> LayerStream<T> {
     /// Append rows given as valid CSR over all features (`indptr` from 0 to
     /// `indices.len()`), writing every cell block they complete. The other layers of the
     /// store may be pushed the same rows at the same time, after
-    /// [`StoreStorage::start_turns`].
+    /// [`StoreStorage::start_turns`]. Copies of the rows get space for `room` entries, the
+    /// densest batch's: the allocator reuses freed vectors of one size, and macOS keeps
+    /// those too small for the next copy.
     ///
     /// # Errors
     /// `CP-E110` if a chunk cannot be written.
@@ -133,6 +136,7 @@ impl<T: LayerValue> LayerStream<T> {
         indptr: &[u64],
         indices: &[u32],
         data: &[T],
+        room: usize,
     ) -> Result<(), CytoplexError> {
         let cell_block_size = self.tiling.cell_block_size;
         let n_rows = indptr.len().saturating_sub(1);
@@ -149,7 +153,7 @@ impl<T: LayerValue> LayerStream<T> {
             if rows as u64 == missing {
                 self.encode(Some(batch))?;
             } else {
-                self.keep(batch);
+                self.keep(batch, room);
             }
             first += rows;
         }
@@ -157,7 +161,7 @@ impl<T: LayerValue> LayerStream<T> {
     }
 
     /// Copy `rows` until later rows complete their cell block.
-    fn keep(&mut self, rows: RowSlice<'_, T>) {
+    fn keep(&mut self, rows: RowSlice<'_, T>, room: usize) {
         let (Some(&start), Some(&end)) = (rows.indptr.first(), rows.indptr.last()) else {
             return;
         };
@@ -165,8 +169,8 @@ impl<T: LayerValue> LayerStream<T> {
         self.pending_rows += rows.indptr.len() as u64 - 1;
         self.pending.push(PendingRows {
             indptr: rows.indptr.iter().map(|&row| row - start).collect(),
-            indices: rows.indices[range.clone()].to_vec(),
-            data: rows.data[range].to_vec(),
+            indices: copy_with_room(&rows.indices[range.clone()], room),
+            data: copy_with_room(&rows.data[range], room),
         });
     }
 
@@ -295,6 +299,13 @@ impl<T: LayerValue> LayerStream<T> {
     }
 }
 
+/// A copy of `values` in a vector with space for at least `room`.
+fn copy_with_room<V: Copy>(values: &[V], room: usize) -> Vec<V> {
+    let mut copy = Vec::with_capacity(space_for(values.len(), room));
+    copy.extend_from_slice(values);
+    copy
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -326,7 +337,7 @@ mod tests {
             let indptr: Vec<u64> = (0..=rows).map(|row| row * n_features).collect();
             let indices: Vec<u32> = (0..rows).flat_map(|_| 0..n_features as u32).collect();
             let data = vec![1_u32; indices.len()];
-            stream.push(&indptr, &indices, &data).unwrap();
+            stream.push(&indptr, &indices, &data, 0).unwrap();
             n_cells += rows;
             let (buffered_rows, unwritten) = stream.buffered();
             assert!(buffered_rows < tiling.cell_block_size);

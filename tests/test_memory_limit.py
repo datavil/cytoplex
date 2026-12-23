@@ -201,6 +201,13 @@ def _call(
         frame = plan.with_cells(total=total).cells.to_polars(**run)
         return lambda: _digest(frame["total"].to_numpy())
 
+    def genes() -> Callable[[], str]:
+        atlas = cytoplex.scan(str(store)).highly_variable_genes(
+            layer="counts", flavor="seurat_v3", n_top_genes=2_000
+        )
+        frame = atlas.features.to_polars(**run)
+        return lambda: _digest(frame["variances_norm"].to_numpy())
+
     def pull() -> Callable[[], str]:
         series = plan.pull("log1p:G7", **run)
         return lambda: _digest(series.to_numpy())
@@ -242,6 +249,7 @@ def _call(
         residual_pca,
         graph,
         to_polars,
+        genes,
         pull,
         count_cells,
         aggregate,
@@ -271,12 +279,13 @@ def _write(
     growing: bool = False,
 ) -> None:
     """`n_cells` cells of 200 entries, the first `n_full` of 600, as a store, or, if
-    `growing`, of 700 in the first cell block up to 2,800 in the last, as a store and the
-    file it is converted from."""
+    `growing`, of 700 in the first cells up to 2,800 in the last, as a store and the file it
+    is converted from."""
     generator = np.random.default_rng(2)
     blocks = []
-    for first in range(0, n_cells, N_FULL):
-        rows = min(N_FULL, n_cells - first)
+    step = 250 if growing else N_FULL
+    for first in range(0, n_cells, step):
+        rows = min(step, n_cells - first)
         per_cell = 600 if first < n_full else 200
         if growing:
             per_cell = 700 + 2_100 * first // n_cells
@@ -394,19 +403,37 @@ def test_pca_over_many_features_runs_in_what_it_takes(tmp_path: Path) -> None:
     assert run["digest"] == expected
 
 
+@pytest.fixture(scope="module")
+def growing(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    target = tmp_path_factory.mktemp("memory_limit") / "growing.cpx"
+    _write(target, 40_000, 0, n_features=20_000, growing=True)
+    return target
+
+
 @needs_peak
-def test_cell_blocks_that_grow_stay_within_the_limit(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("terminal", "limit"),
+    [
+        ("to_polars", 700_000_000),
+        ("genes", 255_000_000),
+        ("copy_zarr", 450_000_000),
+    ],
+)
+def test_cell_blocks_that_grow_stay_within_the_limit(
+    growing: Path, tmp_path: Path, terminal: str, limit: int
+) -> None:
     """Issue #69: each read's vectors had the size of their cell block, so here none that
-    was freed served a later read, and macOS kept them all: 1,056 MB with this limit."""
-    store = tmp_path / "growing.cpx"
-    _write(store, 40_000, 0, n_features=20_000, growing=True)
-    limit = 700_000_000
+    was freed served a later read, and macOS kept them all: 1,056 MB for `to_polars`. The
+    buffers blocks are joined into did the same, up to 313 MB for `genes`, and so did the rows a
+    store's writer gathers, 630 MB for `copy_zarr`."""
     digests = set[str]()
-    for source in (store, store.with_suffix(".source.h5ad")):
-        report = _in_fresh_process(source, "to_polars", tmp_path / "never", limit, 1)
+    for source in (growing, growing.with_suffix(".source.h5ad")):
+        report = _in_fresh_process(
+            source, terminal, tmp_path / source.suffix[1:], limit, 1
+        )
         (run,) = report["runs"]
         added = run["peak"] - run["start"]
-        print(f"{source.suffix}: limit {limit}, added {added}")
+        print(f"{terminal} {source.suffix}: limit {limit}, added {added}")
         assert 0 < added <= limit, report
         digests.add(run["digest"])
     assert len(digests) == 1

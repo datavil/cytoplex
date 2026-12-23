@@ -38,6 +38,7 @@ use crate::layer_open::{OpenedLayer, ValueDtype, open_layer};
 use crate::selection::{AxisSelection, BlockPick, block_picks};
 use crate::store_storage::StoreStorage;
 use crate::store_version::check_format_version;
+use crate::stored_numbers::space_for;
 use crate::table_axis::TableAxis;
 use crate::tile_decode::{check_tile_indptr, check_tile_rows};
 use crate::tiling::TileGrid;
@@ -49,8 +50,9 @@ use crate::zarr_arrays::store_io;
 /// done with. Without one, every block is joined into new buffers.
 pub trait BlockBuffers: Sync {
     /// Empty buffers for a block of `dtype` values (they may keep the capacity of
-    /// blocks given back before).
-    fn take(&self, dtype: ValueDtype) -> CellBlockParts;
+    /// blocks given back before). `entries` is about what the densest block of the stream
+    /// holds: buffers with that room serve every block and never grow.
+    fn take(&self, dtype: ValueDtype, entries: usize) -> CellBlockParts;
 }
 
 /// A reader of one layer that reads only the tiles a selection touches.
@@ -311,9 +313,10 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
             Backing::Tiles(layer) => layer.dtype,
             Backing::H5ad(layer) => layer.dtype,
         };
+        let features = (feature_picks, n_features);
         let block = match dtype {
             ValueDtype::F32 => self
-                .read_parts_of::<f32>(cell_pick, *split, feature_picks, part_rows, buffers)
+                .read_parts_of::<f32>(cell_pick, *split, features, part_rows, buffers)
                 .map(|parts| {
                     parts
                         .into_iter()
@@ -324,7 +327,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
                         .collect::<Vec<_>>()
                 }),
             ValueDtype::U32 => self
-                .read_parts_of::<u32>(cell_pick, *split, feature_picks, part_rows, buffers)
+                .read_parts_of::<u32>(cell_pick, *split, features, part_rows, buffers)
                 .map(|parts| {
                     parts
                         .into_iter()
@@ -356,12 +359,12 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
     }
 
     /// [`LayerReader::read_parts`] for values of type `T`: each part's local rows and
-    /// its joined block.
+    /// its joined block. `n_features` is the number of features `feature_picks` select.
     fn read_parts_of<T: H5Value>(
         &self,
         cell_pick: &BlockPick,
         split: bool,
-        feature_picks: &[BlockPick],
+        (feature_picks, n_features): (&[BlockPick], u64),
         part_rows: usize,
         buffers: Option<&dyn BlockBuffers>,
     ) -> Result<Vec<JoinedPart<T>>, CytoplexError> {
@@ -389,14 +392,30 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
         };
         let tiles = run_tiles(&at, &read);
         let rows = cell_pick.locals();
+        let part_rows = part_rows.max(1);
+        let room = self.joined_room(feature_picks, n_features, part_rows.min(rows.len()));
         // An indexed parallel collect keeps the parts in cell order (R11).
         Ok(rows
-            .par_chunks(part_rows.max(1))
+            .par_chunks(part_rows)
             .map(|rows| {
-                let empty = empty_joined(buffers);
+                let empty = empty_joined(buffers, room);
                 (rows.to_vec(), join_rows(rows, feature_picks, &tiles, empty))
             })
             .collect())
+    }
+
+    /// The entries the buffers of a joined block of `n_rows` rows get room for: as
+    /// [`LayerReader::densest_rows`], at most every cell of the block.
+    fn joined_room(&self, feature_picks: &[BlockPick], n_features: u64, n_rows: usize) -> usize {
+        let (Some(first), Some(last)) = (feature_picks.first(), feature_picks.last()) else {
+            return 0;
+        };
+        let densest = match &self.layer {
+            Backing::Tiles(layer) => self.densest_rows(layer, (first.block, last.block), n_rows),
+            Backing::H5ad(layer) => layer.densest_rows(n_rows as u64),
+        };
+        let cells = usize::try_from(n_features).map_or(usize::MAX, |n| n.saturating_mul(n_rows));
+        densest.min(cells)
     }
 
     /// The rows `cell_pick` spans of an `.h5ad` file's matrix, as a run of one tile over
@@ -676,20 +695,20 @@ type Joined<T> = (AlignedBuffer<u64>, AlignedBuffer<u32>, AlignedBuffer<T>);
 type JoinedPart<T> = (Vec<u32>, Joined<T>);
 
 /// Empty buffers to join a block into: taken from `buffers` (their capacity kept,
-/// task 5.18), else new ones that allocate only when filled.
-fn empty_joined<T: LayerValue>(buffers: Option<&dyn BlockBuffers>) -> Joined<T> {
+/// task 5.18), else new ones, with room for `room` entries either way.
+fn empty_joined<T: LayerValue>(buffers: Option<&dyn BlockBuffers>, room: usize) -> Joined<T> {
     let Some(buffers) = buffers else {
         return (
             AlignedBuffer::new(),
-            AlignedBuffer::new(),
-            AlignedBuffer::new(),
+            AlignedBuffer::with_capacity(room),
+            AlignedBuffer::with_capacity(room),
         );
     };
     let CellBlockParts {
         indptr,
         indices,
         data,
-    } = buffers.take(ValueDtype::U32);
+    } = buffers.take(ValueDtype::U32, room);
     // One allocation serves any value type (AlignedBuffer::into_cleared).
     let data: AlignedBuffer<u32> = match data {
         CellData::F32(values) => values.into_cleared(),
@@ -839,7 +858,7 @@ where
         return Ok(values.into_iter().map(T::from).collect());
     }
     let entries = (range.end - range.start) as usize;
-    let mut out = Vec::with_capacity(room.max(entries));
+    let mut out = Vec::with_capacity(space_for(entries, room));
     out.resize(entries, T::zeroed());
     let mut slices = Vec::with_capacity(pieces.len());
     let mut rest = out.as_mut_slice();

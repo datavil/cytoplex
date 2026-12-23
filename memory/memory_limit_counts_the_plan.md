@@ -55,6 +55,13 @@ freed: three times the heap, and over the limit by up to 41%. `MallocLargeCache=
 get exactly what they need first and a quarter more when they grow, or every block allocates;
 the estimate counts that quarter (`REUSED_BUFFER_SPARE_DIVISOR`). Even stores hide all of this:
 test with one whose blocks grow.
+The pool's buffers and the writer's copies need the room as well: a read tells the pool
+(`BlockBuffers::take`), a copy takes it from the block (`CellBlock::room`). Rows denser than
+their block's mean pass the room, so it grows in fixed steps (`space_for`), never to the exact
+size. To find such a vector, interpose `malloc` and count the sizes above 256 KB: many sizes, each
+allocated a few times, are the leak. The growth must be smooth (every 250 cells): a store that
+grows in ten steps hid it. **Open:** `aggregate()` runs two phases in one process and compares
+their needs, but the first leaves its freed memory behind (640 MB for a limit of 450).
 
 **What is left of the gap** between `estimate()` and the peak (1.4 times on 40,000 cells and
 12 threads, 2.5 on 10,000 and 2) is mostly the +100% on blocks: one shape needs nearly all

@@ -3480,3 +3480,23 @@ which reach the peak:
 | `.cpx` | 2,500 | 1,702 | 1,631 |
 | `.h5ad` | 700 | 989 | 472 |
 | `.h5ad` | 1,000 | 1,095 | 624 |
+
+The buffers the blocks are joined into, the later steps' and the rows a store's writer gathers
+still had each block's own size; they now get the densest block's room too. 40,000 cells x
+20,000 genes, 700 to 2,800 entries a cell, 12 threads; the largest of the runs of each:
+
+| Plan | Input | Limit | Before | After |
+| --- | --- | --- | --- | --- |
+| `highly_variable_genes`, `seurat_v3` | `.cpx` | 255 | 283 | 181 |
+| `highly_variable_genes`, `seurat_v3` | `.cpx` | 455 | 499 | 292 |
+| `highly_variable_genes`, `seurat_v3` | `.h5ad` | 155 | 246 | 109 |
+| `normalize_total`, `log1p`, `seurat` | `.cpx` | 455 | 431 | 270 |
+| `normalize_total`, `log1p`, `cell_ranger` | `.cpx` | 255 | 250 | 140 |
+| `sink_zarr` | `.cpx` | 450 | 630 | 320 |
+| `sink_zarr` | `.cpx` | 1,000 | 641 | 508 |
+| `aggregate`, 20 groups | `.cpx` | 1,000 | 1,012 | 857 |
+| `aggregate`, 20 groups | `.cpx` | 450 | 1,085 | 640 |
+
+- `aggregate` still passes the smaller limit: it writes a temporary store first, and what that
+  leaves with the allocator is not counted beside the sums that follow.
+- Below about 100 MB the program's own pages count: 107 MB added with a limit of 100.

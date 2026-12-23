@@ -375,6 +375,12 @@ impl CellBlock {
         self.indices.len() as u64
     }
 
+    /// The entries the block's buffers have room for: in a stream, about those of its
+    /// densest block, which a copy of a block should reserve too (`BlockBuffers::take`).
+    pub(crate) fn room(&self) -> usize {
+        self.indices.capacity()
+    }
+
     /// The block as a dense row-major `n_rows x n_features` array: the value of row `r` and
     /// feature position `g` is at `r * n_features + g`, and every entry the block does not
     /// store is 0 (R9). Stored values, `NaN` included, are copied as they are.

@@ -123,7 +123,7 @@ struct DirtyBuffers {
 }
 
 impl BlockBuffers for DirtyBuffers {
-    fn take(&self, _dtype: ValueDtype) -> CellBlockParts {
+    fn take(&self, _dtype: ValueDtype, _entries: usize) -> CellBlockParts {
         self.taken.fetch_add(1, Ordering::Relaxed);
         let mut parts = CellBlockParts::new(ValueDtype::U32);
         parts.indptr.extend_from_slice(&[7; 33]);

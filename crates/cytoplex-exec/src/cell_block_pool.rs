@@ -35,6 +35,8 @@ struct FreeBuffers {
     indptr: Vec<AlignedBuffer<u64>>,
     indices: Vec<AlignedBuffer<u32>>,
     data: Vec<CellData>,
+    /// The most entries a read asked room for (issue #69's follow-up).
+    room: usize,
 }
 
 impl CellBlockPool {
@@ -62,15 +64,33 @@ impl CellBlockPool {
     }
 
     /// Empty buffers for a block of `dtype` values: recycled ones (capacity kept) when
-    /// the pool has some, else new ones that allocate only when filled.
+    /// the pool has some, else new ones. Either has room for the entries of the densest
+    /// block a read told the pool of ([`BlockBuffers::take`]); without one, new buffers
+    /// allocate only when filled.
     pub fn take(&self, dtype: ValueDtype) -> CellBlockParts {
+        self.take_with_room(dtype, 0)
+    }
+
+    /// As [`CellBlockPool::take`], for a read whose densest block has `entries` entries.
+    /// Steps later in the stream write blocks as large, so their buffers get that room too:
+    /// a buffer that grew with the blocks would leave each size it had with the allocator,
+    /// which macOS keeps in the process's memory. Room nothing fills takes none.
+    fn take_with_room(&self, dtype: ValueDtype, entries: usize) -> CellBlockParts {
         let mut free = self.lock();
+        free.room = free.room.max(entries);
+        let room = free.room;
         let indptr = free.indptr.pop().unwrap_or_default();
-        let indices = free.indices.pop().unwrap_or_default();
-        let data = free
+        let mut indices = free.indices.pop().unwrap_or_default();
+        let mut data = free
             .data
             .pop()
             .map_or_else(|| CellData::new(dtype), |data| data.into_cleared(dtype));
+        drop(free);
+        indices.reserve_exact(room);
+        match &mut data {
+            CellData::F32(values) => values.reserve_exact(room),
+            CellData::U32(values) => values.reserve_exact(room),
+        }
         CellBlockParts {
             indptr,
             indices,
@@ -112,14 +132,16 @@ impl CellBlockPool {
 
 /// The store's readers join blocks into the pool's buffers (task 5.18).
 impl BlockBuffers for CellBlockPool {
-    fn take(&self, dtype: ValueDtype) -> CellBlockParts {
-        CellBlockPool::take(self, dtype)
+    fn take(&self, dtype: ValueDtype, entries: usize) -> CellBlockParts {
+        self.take_with_room(dtype, entries)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use cytoplex_store::{BUFFER_ALIGNMENT, CellBlock, CellData, CellValues, ValueDtype};
+    use cytoplex_store::{
+        BUFFER_ALIGNMENT, BlockBuffers, CellBlock, CellBlockParts, CellData, CellValues, ValueDtype,
+    };
 
     use super::CellBlockPool;
 
@@ -168,6 +190,36 @@ mod tests {
         let none = CellBlockPool::new(0);
         none.recycle(fill(&none, ValueDtype::F32, 1, 1));
         assert_eq!(none.free_blocks(), 0);
+    }
+
+    /// A stream whose blocks grow allocates each buffer once, whoever takes it: a read, which
+    /// tells the densest block's entries, or a later step, which tells nothing.
+    #[test]
+    fn buffers_get_room_for_the_densest_block_a_read_told() {
+        let pool = CellBlockPool::new(2);
+        let room = |parts: &CellBlockParts| {
+            let values = match &parts.data {
+                CellData::F32(values) => values.capacity(),
+                CellData::U32(values) => values.capacity(),
+            };
+            (parts.indices.capacity(), values)
+        };
+        let small = pool.take(ValueDtype::F32);
+        assert_eq!(room(&small), (0, 0), "nothing told, nothing allocated");
+        let read = BlockBuffers::take(&pool, ValueDtype::U32, 1_600);
+        assert_eq!(room(&read), (1_600, 1_600));
+        assert_eq!(room(&pool.take(ValueDtype::F32)), (1_600, 1_600));
+        // A buffer from before the read is given the room when it is taken again, and a
+        // layer with smaller blocks takes none away.
+        pool.recycle_parts(small);
+        let again = BlockBuffers::take(&pool, ValueDtype::F32, 16);
+        assert_eq!(room(&again), (1_600, 1_600));
+        let address = again.indices.as_slice().as_ptr();
+        pool.recycle_parts(again);
+        assert_eq!(
+            pool.take(ValueDtype::U32).indices.as_slice().as_ptr(),
+            address
+        );
     }
 
     #[test]

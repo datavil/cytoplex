@@ -501,10 +501,10 @@ impl StoreWriter {
             .zip(blocks)
             .map(|(layer, block)| match (layer, block.data()) {
                 (LayerState::F32(stream), CellValues::F32(data)) => {
-                    stream.push(block.indptr(), block.indices(), data)
+                    stream.push(block.indptr(), block.indices(), data, block.room())
                 }
                 (LayerState::U32(stream), CellValues::U32(data)) => {
-                    stream.push(block.indptr(), block.indices(), data)
+                    stream.push(block.indptr(), block.indices(), data, block.room())
                 }
                 // check_blocks matched every dtype.
                 _ => Ok(()),

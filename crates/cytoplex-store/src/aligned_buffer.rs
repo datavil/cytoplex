@@ -115,6 +115,16 @@ impl<T: Pod> AlignedBuffer<T> {
         self.reserve_lines((self.len + additional).div_ceil(Self::PER_LINE));
     }
 
+    /// Room for `len` values in an empty buffer, with nothing to spare: for a size known
+    /// to be the largest. A buffer too small is replaced.
+    pub fn reserve_exact(&mut self, len: usize) {
+        let lines = len.div_ceil(Self::PER_LINE);
+        if self.lines.is_empty() && lines > self.lines.capacity() {
+            self.lines = Vec::new();
+            self.lines.reserve_exact(lines);
+        }
+    }
+
     /// Room for `lines` lines in all. An empty buffer too small for them (a pool's) is
     /// replaced, neither copied nor held beside the new one. It gets spare room, so blocks
     /// that vary in size stop allocating after a few, but is not doubled.

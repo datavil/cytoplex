@@ -12,6 +12,8 @@ use bytemuck::Pod;
 use cytoplex_error::CytoplexError;
 use rayon::prelude::*;
 
+use crate::aligned_buffer::REUSED_BUFFER_SPARE_DIVISOR;
+
 /// Values converted at once to another type where they are read into place.
 const CONVERT_VALUES: u64 = 1 << 20;
 
@@ -96,7 +98,7 @@ pub(crate) trait StoredNumbers {
     fn vector_for<N: Pod>(&self, range: &Range<u64>) -> Result<Vec<N>, CytoplexError> {
         self.check_range(range)?;
         let entries = (range.end - range.start) as usize;
-        let mut out = Vec::with_capacity(self.room().max(entries));
+        let mut out = Vec::with_capacity(space_for(entries, self.room()));
         out.resize(entries, N::zeroed());
         Ok(out)
     }
@@ -321,6 +323,21 @@ pub(crate) trait StoredNumbers {
     }
 }
 
+/// The space of a vector for `entries` values that others of the run have `room` for: the
+/// room, or, if it is too little, the room grown by quarters. Rows denser than their block's
+/// mean pass the room of the densest block; at their exact sizes, each read would leave the
+/// allocator a vector no other fits, and macOS keeps those (issue #69).
+pub(crate) fn space_for(entries: usize, room: usize) -> usize {
+    if room == 0 {
+        return entries;
+    }
+    let mut space = room;
+    while space < entries {
+        space += space / REUSED_BUFFER_SPARE_DIVISOR + 1;
+    }
+    space
+}
+
 /// `values`, each converted by `convert`, in a vector with space for at least `room`.
 fn map<N: Pod + Send + Sync, T: Send>(
     values: &[N],
@@ -328,7 +345,7 @@ fn map<N: Pod + Send + Sync, T: Send>(
     room: usize,
     convert: impl Fn(N) -> T + Sync,
 ) -> Vec<T> {
-    let mut out = Vec::with_capacity(room.max(values.len()));
+    let mut out = Vec::with_capacity(space_for(values.len(), room));
     if on_pool {
         out.par_extend(
             values
@@ -377,5 +394,21 @@ impl<A: StoredNumbers> StoredNumbers for WithRoom<'_, A> {
 
     fn room(&self) -> usize {
         self.room
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::space_for;
+
+    #[test]
+    fn vectors_that_pass_the_room_come_in_few_sizes() {
+        assert_eq!(space_for(70, 0), 70, "no room known: what it needs");
+        assert_eq!([0, 1, 100].map(|entries| space_for(entries, 100)), [100; 3]);
+        assert_eq!([101, 126].map(|entries| space_for(entries, 100)), [126; 2]);
+        let mut sizes: Vec<usize> = (101..=400).map(|entries| space_for(entries, 100)).collect();
+        sizes.dedup();
+        assert_eq!(sizes, [126, 158, 198, 248, 311, 389, 487]);
+        assert_eq!(space_for(3, 1), 3);
     }
 }
