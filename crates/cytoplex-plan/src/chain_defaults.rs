@@ -156,7 +156,7 @@ impl Plan {
     /// The layer a matrix step called without `layer=` reads: the layer the latest
     /// `normalize_total`, `log1p` or `scale` of this plan wrote, or the default layer
     /// when a [`Plan::with_default_layer`] comes after it (the nearest wins), or `None`
-    /// with neither.
+    /// with neither. The layer a scanned store records is for names only (issue 80).
     pub fn chain_layer(&self) -> Option<&str> {
         self.state().chain_layer.as_deref()
     }

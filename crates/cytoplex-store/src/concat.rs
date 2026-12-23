@@ -91,6 +91,8 @@ struct Source<'a> {
     ordered: Vec<(TableAxis, String)>,
     /// Feature columns computed from the source's cells (format.md §8); none for an import.
     from_cells: Vec<String>,
+    /// The default layer a store records (format.md §8); none for an import.
+    default_layer: Option<String>,
     layers: Vec<ImportLayer<'a>>,
     /// Rows read per step: a store's cell block size, else the output's.
     step: u64,
@@ -203,6 +205,11 @@ pub fn concat(
             writer.mark_from_cells(name);
         }
     }
+    if let Some(layer) = shared_default_layer(&read)
+        && specs.iter().any(|spec| spec.name == layer)
+    {
+        writer.set_default_layer(layer)?;
+    }
     for column in cell_ordered {
         writer.mark_ordered(TableAxis::Cells, &column);
     }
@@ -210,6 +217,15 @@ pub fn concat(
         write_source(&mut writer, source, map, &specs)?;
     }
     writer.finish(&cells, None)
+}
+
+/// The default layer every source records, or `None` if one records none or another.
+fn shared_default_layer<'a>(sources: &'a [Source<'_>]) -> Option<&'a str> {
+    let (first, rest) = sources.split_first()?;
+    let layer = first.default_layer.as_deref()?;
+    rest.iter()
+        .all(|source| source.default_layer.as_deref() == Some(layer))
+        .then_some(layer)
 }
 
 /// The label of each source: `keys`, or the source names.
@@ -340,6 +356,7 @@ fn read_source<'a>(
         features,
         ordered,
         from_cells: Vec::new(),
+        default_layer: None,
         layers,
         step: block_rows.max(1),
     })
@@ -371,6 +388,7 @@ fn read_store<'a>(store: &Path) -> Result<Source<'a>, CytoplexError> {
         features,
         ordered: schema.ordered,
         from_cells: schema.from_cells,
+        default_layer: schema.default_layer,
         layers,
         step: schema.grid.cell_block_size().max(1),
     })

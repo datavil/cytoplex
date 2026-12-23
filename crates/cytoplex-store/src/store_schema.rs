@@ -42,6 +42,8 @@ pub(crate) struct StoreSchema {
     pub ordered: Vec<(TableAxis, String)>,
     /// Feature columns computed from the cells: with `from_cells` or `lineage` (§8).
     pub from_cells: Vec<String>,
+    /// The layer recorded as the default, one of `layers` (§8).
+    pub default_layer: Option<String>,
 }
 
 /// Read `schema.json` of the local store at `store`.
@@ -53,7 +55,8 @@ pub(crate) struct StoreSchema {
 /// # Errors
 /// - `CP-E110` if the file cannot be read.
 /// - `CP-E122` if it is not JSON, a key is missing, unknown or of the wrong type, or it
-///   lists modalities with a bad or repeated name, or features or layers beside them.
+///   lists modalities with a bad or repeated name, or features or layers beside them, or
+///   its `default_layer` is none of its layers.
 /// - `CP-E104`/`CP-E105` (from [`TileGrid::new`]) if the tiling is invalid.
 pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
     read_atlas_schema_of(&StoreStorage::open(store)?, store)
@@ -94,6 +97,11 @@ pub(crate) fn read_atlas_schema_of(
     if let Some((_, name)) = schema.marked_cell_column() {
         return Err(corrupt(format!(
             "its cell column '{name}' has from_cells, which only feature columns can have"
+        )));
+    }
+    if let Some(name) = schema.unknown_default_layer() {
+        return Err(corrupt(format!(
+            "its default_layer '{name}' is none of its layers"
         )));
     }
     TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
@@ -193,6 +201,7 @@ pub(crate) fn read_schema(store: &Path) -> Result<StoreSchema, CytoplexError> {
         layers,
         ordered,
         from_cells,
+        default_layer: schema.default_layer,
     })
 }
 

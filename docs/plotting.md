@@ -6,6 +6,8 @@ cytoplex draws no plots (decided by the user, Nov 13, 2026). Results go to
 
 - cell embeddings in `obsm` as `X_<name>` (`pca` becomes `X_pca`, `umap` becomes
   `X_umap`), where scanpy and cellestial look for them;
+- `X` is the layer a gene name reads: the default layer, else the one written last; the other
+  layers are in `layers`;
 - `var_names="symbol"` names the features by symbol, as scanpy's `read_10x_h5` does
   (repeated symbols made unique, feature IDs kept in the `feature_id` column), so features are
   plotted by symbol;

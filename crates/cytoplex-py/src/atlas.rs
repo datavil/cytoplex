@@ -143,6 +143,11 @@ impl Atlas {
 
     /// The layer ``with_default_layer`` set, or ``None`` (a property).
     ///
+    /// Without that step it is the layer the scanned store records: the one its names were
+    /// read from when it was written. It holds until a step writes a layer: names then follow
+    /// that step, as they do in one unbroken plan. A step that reads a matrix never takes it:
+    /// such a step needs ``layer=`` or ``with_default_layer`` after a scan.
+    ///
     /// ``col("CD3E")`` reads a feature from it. Steps that take ``layer=None``
     /// (``normalize_total``, ``pca``, ``rank_genes_groups``, ...) read the layer the
     /// latest step wrote first, and this one only when no step wrote one: pass
@@ -2575,7 +2580,9 @@ impl Atlas {
             .plan
             .collected(&store)
             .map_err(|error| to_py_err(py, &error))?;
-        if let Some(layer) = self.plan.default_layer()
+        // One the user set keeps winning over what later steps write; the layer a step
+        // wrote last is recorded in the store, where the new plan's names read it.
+        if let Some(layer) = self.plan.chosen_layer()
             && plan
                 .schema()
                 .layers
@@ -2596,8 +2603,9 @@ impl Atlas {
     ///
     /// Writes the plan's layers, and its cell and feature tables with the computed columns
     /// (derived columns keep their lineage; stale ones are dropped), streaming one cell
-    /// block at a time. The store is written next to ``path`` and renamed into place
-    /// when complete, so a failed or cancelled run leaves nothing (and an overwritten
+    /// block at a time. The store records the layer a gene name reads (the default layer,
+    /// else the one written last), and after ``scan`` names read it again. The store is
+    /// written next to ``path`` and renamed into place when complete, so a failed or cancelled run leaves nothing (and an overwritten
     /// store is as it was). The GIL is released while the plan computes; Ctrl-C
     /// cancels the run cleanly.
     ///
@@ -2695,7 +2703,9 @@ impl Atlas {
     /// Run the plan and write its output as an ``.h5ad`` file at ``path``, for
     /// scanpy and anndata.
     ///
-    /// The plan's default layer becomes ``X`` (no ``X`` without one) and every other
+    /// The layer a gene name reads becomes ``X``: the default layer, else the one written
+    /// last (no ``X`` without either). The file does not hold that
+    /// layer's name: give it to ``scan`` or ``convert`` as ``layer=``. Every other
     /// layer goes under ``layers``, all as CSR; the cell and feature tables with the
     /// computed columns become ``obs`` and ``var``. The plan is streamed straight into
     /// a temporary file next to ``path`` (an output whose CSR positions might pass
@@ -2792,7 +2802,8 @@ impl Atlas {
     /// for plotting with cellestial (cytoplex draws no plots).
     ///
     /// The ``AnnData`` holds what ``sink_h5ad`` writes, with scanpy's names: the
-    /// default layer as ``X`` (no ``X`` without one) and the other layers under
+    /// layer a gene name reads as ``X`` (the default layer, else the one written last; no
+    /// ``X`` without either) and the other layers under
     /// ``layers``, all CSR (nothing is densified, R8); the cell and feature tables with
     /// the computed columns as ``obs`` and ``var`` (``Enum`` columns, such as
     /// ``leiden`` labels or ``concat``'s ``sample``, as categoricals in their category
@@ -3433,7 +3444,7 @@ impl Atlas {
     ///     A new dict the caller owns: ``n_cells`` and ``n_features`` (``None`` when only
     ///     running the plan can tell, after a filter on that axis), ``tiling``
     ///     (``cell_block_size``, ``feature_block_size``), ``default_layer`` (as the
-    ///     property; not in ``schema.json``), ``cells`` and ``features`` (as
+    ///     property), ``cells`` and ``features`` (as
     ///     ``Table.schema()``), and the lists ``layers``, ``embeddings``, ``graphs``
     ///     and ``modalities`` (as the handles' ``schema()``), stored members first,
     ///     then those the plan adds in plan order (a written store sorts them by
@@ -4319,7 +4330,9 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// Reads the store's ``schema.json`` and its feature IDs (and gene symbols, when the
 /// feature table has a ``symbol`` column), so names can be resolved and checked when the
 /// plan is built (R6). Reads no matrix tile and no other column (R1). Every method of the
-/// returned ``Atlas`` builds a new plan on top of this one (R2).
+/// returned ``Atlas`` builds a new plan on top of this one (R2). Names are read from
+/// the layer the store records (``Atlas.default_layer``), if any, until a step writes one;
+/// steps still need ``layer=`` or ``with_default_layer``.
 ///
 /// An ``.h5ad`` file is read in place, with no store written: every step and terminal
 /// gives what it gives on the store ``convert`` writes for that file with the same

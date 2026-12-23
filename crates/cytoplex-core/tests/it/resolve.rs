@@ -148,7 +148,7 @@ fn short_feature_names_need_a_default_layer() {
     assert_eq!(error.code(), "CP-E211");
     assert_eq!(
         error.to_string(),
-        "CP-E211: col('CD3E') reads the default layer, but the plan has none"
+        "CP-E211: col('CD3E') reads the default layer, but no step of the plan sets one"
     );
     assert!(
         error.hint().contains("'counts', 'log1p', 'meta'"),

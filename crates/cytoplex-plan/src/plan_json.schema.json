@@ -635,6 +635,7 @@
             }
           }
         },
+        "default_layer": {"type": "string", "description": "One of the layers: what feature names without a layer are read from after the scan. Left out if the store records none."},
         "modalities": {"type": "array", "maxItems": 0, "description": "Always empty: a plan scans one modality's store (docs/format.md section 2.2)."}
       }
     },

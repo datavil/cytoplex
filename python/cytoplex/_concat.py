@@ -36,7 +36,8 @@ def concat(
     ``deviations.md``: feature columns equal in every source are kept (anndata's default
     ``merge=None`` keeps none), integer cell columns missing in a source hold nulls
     (anndata casts them to float with ``NaN``), and the importer's own differences
-    (see ``cytoplex.convert``).
+    (see ``cytoplex.convert``). The new store records a default layer only if every source
+    is a store that records that same layer.
 
     Parameters
     ----------

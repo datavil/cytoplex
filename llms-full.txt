@@ -202,7 +202,8 @@ merge="same")`` on the sources read by anndata, with the differences listed in
 ``deviations.md``: feature columns equal in every source are kept (anndata's default
 ``merge=None`` keeps none), integer cell columns missing in a source hold nulls
 (anndata casts them to float with ``NaN``), and the importer's own differences
-(see ``cytoplex.convert``).
+(see ``cytoplex.convert``). The new store records a default layer only if every source
+is a store that records that same layer.
 
 Parameters
 ----------
@@ -742,7 +743,9 @@ Open the cytoplex store or ``.h5ad`` file at ``store`` as the root of a lazy pla
 Reads the store's ``schema.json`` and its feature IDs (and gene symbols, when the
 feature table has a ``symbol`` column), so names can be resolved and checked when the
 plan is built (R6). Reads no matrix tile and no other column (R1). Every method of the
-returned ``Atlas`` builds a new plan on top of this one (R2).
+returned ``Atlas`` builds a new plan on top of this one (R2). Names are read from
+the layer the store records (``Atlas.default_layer``), if any, until a step writes one;
+steps still need ``layer=`` or ``with_default_layer``.
 
 An ``.h5ad`` file is read in place, with no store written: every step and terminal
 gives what it gives on the store ``convert`` writes for that file with the same
@@ -991,6 +994,11 @@ Atlas.default_layer: str | None
 ```
 
 The layer ``with_default_layer`` set, or ``None`` (a property).
+
+Without that step it is the layer the scanned store records: the one its names were
+read from when it was written. It holds until a step writes a layer: names then follow
+that step, as they do in one unbroken plan. A step that reads a matrix never takes it:
+such a step needs ``layer=`` or ``with_default_layer`` after a scan.
 
 ``col("CD3E")`` reads a feature from it. Steps that take ``layer=None``
 (``normalize_total``, ``pca``, ``rank_genes_groups``, ...) read the layer the
@@ -2847,8 +2855,9 @@ Run the plan and write its output as a new cytoplex store at ``path``.
 
 Writes the plan's layers, and its cell and feature tables with the computed columns
 (derived columns keep their lineage; stale ones are dropped), streaming one cell
-block at a time. The store is written next to ``path`` and renamed into place
-when complete, so a failed or cancelled run leaves nothing (and an overwritten
+block at a time. The store records the layer a gene name reads (the default layer,
+else the one written last), and after ``scan`` names read it again. The store is
+written next to ``path`` and renamed into place when complete, so a failed or cancelled run leaves nothing (and an overwritten
 store is as it was). The GIL is released while the plan computes; Ctrl-C
 cancels the run cleanly.
 
@@ -2925,7 +2934,9 @@ Atlas.sink_h5ad(path: str | os.PathLike[str], /, *, overwrite: bool = False, mem
 Run the plan and write its output as an ``.h5ad`` file at ``path``, for
 scanpy and anndata.
 
-The plan's default layer becomes ``X`` (no ``X`` without one) and every other
+The layer a gene name reads becomes ``X``: the default layer, else the one written
+last (no ``X`` without either). The file does not hold that
+layer's name: give it to ``scan`` or ``convert`` as ``layer=``. Every other
 layer goes under ``layers``, all as CSR; the cell and feature tables with the
 computed columns become ``obs`` and ``var``. The plan is streamed straight into
 a temporary file next to ``path`` (an output whose CSR positions might pass
@@ -3002,7 +3013,8 @@ Run the plan and return its output as an ``anndata.AnnData``, for scanpy and
 for plotting with cellestial (cytoplex draws no plots).
 
 The ``AnnData`` holds what ``sink_h5ad`` writes, with scanpy's names: the
-default layer as ``X`` (no ``X`` without one) and the other layers under
+layer a gene name reads as ``X`` (the default layer, else the one written last; no
+``X`` without either) and the other layers under
 ``layers``, all CSR (nothing is densified, R8); the cell and feature tables with
 the computed columns as ``obs`` and ``var`` (``Enum`` columns, such as
 ``leiden`` labels or ``concat``'s ``sample``, as categoricals in their category
@@ -3488,7 +3500,7 @@ AtlasSchema
     A new dict the caller owns: ``n_cells`` and ``n_features`` (``None`` when only
     running the plan can tell, after a filter on that axis), ``tiling``
     (``cell_block_size``, ``feature_block_size``), ``default_layer`` (as the
-    property; not in ``schema.json``), ``cells`` and ``features`` (as
+    property), ``cells`` and ``features`` (as
     ``Table.schema()``), and the lists ``layers``, ``embeddings``, ``graphs``
     and ``modalities`` (as the handles' ``schema()``), stored members first,
     then those the plan adds in plan order (a written store sorts them by
@@ -6739,7 +6751,7 @@ Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 - ``CP-E204``: A gene symbol matches more than one feature ID.
 - ``CP-E208``: A name given to col(...) cannot name anything.
 - ``CP-E210``: A name does not match any column, feature, cell or embedding component of the plan.
-- ``CP-E211``: A feature or cell is read from the default layer, but the plan has none.
+- ``CP-E211``: A feature or cell is read from the default layer, but no step of the plan sets one.
 - ``CP-E214``: An argument that picks how a name is looked up is given a value it does not accept.
 - ``CP-E222``: A name given to col(...) means something on the cells and on the features.
 

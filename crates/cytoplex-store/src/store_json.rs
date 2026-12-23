@@ -33,6 +33,8 @@ pub struct ImportSource {
 /// The members of a new store besides its tables.
 pub(crate) struct StoreMembers {
     pub(crate) layers: Vec<LayerSchema>,
+    /// One of `layers` (§8), or `None`.
+    pub(crate) default_layer: Option<String>,
     pub(crate) embeddings: Vec<EmbeddingSchema>,
     pub(crate) graphs: Vec<GraphSchema>,
     /// In the order given, which the schema keeps (§8).
@@ -51,6 +53,7 @@ pub(crate) fn atlas_schema(
 ) -> AtlasSchema {
     let StoreMembers {
         mut layers,
+        default_layer,
         mut embeddings,
         mut graphs,
         modalities,
@@ -69,6 +72,7 @@ pub(crate) fn atlas_schema(
             columns: feature_columns,
         },
         layers,
+        default_layer,
         embeddings,
         graphs,
         modalities,

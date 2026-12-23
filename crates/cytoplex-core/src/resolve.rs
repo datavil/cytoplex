@@ -68,7 +68,8 @@ pub struct Resolver<'a> {
     rewritten_layers: Option<&'a BTreeMap<String, String>>,
     default_layer: Option<&'a str>,
     /// The layer a feature read without one uses when there is no default layer: the one
-    /// the latest `normalize_total`, `log1p` or `scale` wrote (`Plan::chain_layer`).
+    /// the latest `normalize_total`, `log1p` or `scale` wrote (`Plan::chain_layer`),
+    /// or the one the scanned store records.
     chain_layer: Option<&'a str>,
     store: &'a str,
 }

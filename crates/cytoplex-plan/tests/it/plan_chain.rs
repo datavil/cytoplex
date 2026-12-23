@@ -117,3 +117,42 @@ fn long_chains_drop_compare_and_print_without_recursion() {
         .join()
         .unwrap();
 }
+
+/// Issue 80: names start from the layer a store records; a step or the user moves on.
+#[test]
+fn a_recorded_default_layer_is_where_the_plan_starts() {
+    let recorded = AtlasSchema {
+        n_features: 0,
+        default_layer: Some("log1p".to_owned()),
+        ..schema()
+    };
+    let scan = Plan::scan("pbmc.cpx", recorded, FeatureIds::default());
+    let layers = |plan: &Plan| {
+        [
+            plan.default_layer(),
+            plan.chosen_layer(),
+            plan.layer_in_use(),
+        ]
+        .map(|layer| layer.map(str::to_owned))
+    };
+    let log1p = Some("log1p".to_owned());
+    assert_eq!(layers(&scan), [log1p.clone(), None, log1p]);
+
+    // Only names read it: a matrix step without `layer=` has no layer to start from.
+    assert_eq!(scan.chain_layer(), None);
+    let stepped = scan.log1p(Some("counts"), "again").unwrap();
+    assert_eq!(layers(&stepped), [None, None, Some("again".to_owned())]);
+
+    let counts = Some("counts".to_owned());
+    let chosen = scan.with_default_layer("counts").unwrap();
+    assert_eq!(
+        layers(&chosen),
+        [counts.clone(), counts.clone(), counts.clone()]
+    );
+    let stepped = chosen.log1p(None, "again").unwrap();
+    assert_eq!(layers(&stepped), [counts.clone(), counts.clone(), counts]);
+    assert_eq!(stepped.chain_layer(), Some("again"));
+
+    let replayed = Plan::from_json(&scan.to_json()).unwrap();
+    assert_eq!(layers(&replayed), layers(&scan));
+}

@@ -407,8 +407,8 @@ pub enum CytoplexError {
         /// Up to three names of the same kind closest to `name` (Jaro-Winkler, task 8.2), best first, written as `name` was; a gene symbol offered for a feature ID or a col(...) name reads `CD3E (gene symbol)`. Empty when none is close.
         suggestions: Box<[String]>,
     },
-    /// CP-E211: A feature or cell is read from the default layer, but the plan has none.
-    #[error("CP-E211: {expression} reads the default layer, but the plan has none")]
+    /// CP-E211: A feature or cell is read from the default layer, but no step of the plan sets one.
+    #[error("CP-E211: {expression} reads the default layer, but no step of the plan sets one")]
     NoDefaultLayer {
         /// The expression that reads it, as code.
         expression: String,

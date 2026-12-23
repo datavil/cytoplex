@@ -55,8 +55,22 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   - `atlas.features.pull("symbol")`, and the same on `atlas.cells`: one column of a table as a
     Polars `Series` named after it.
 
+- The layer in use is kept by `collect()` and by a saved store: `select("CST3")`
+  reads the same layer after `collect()`, or after `sink_zarr` and `scan`, as before. It is the
+  default layer, else the one written last. A store records it as the optional `default_layer`
+  in `schema.json`; `atlas.default_layer` and `repr(atlas)` show it. `with_default_layer` still
+  wins, names follow a step that writes a layer, and after `collect()` or `scan` steps and QC
+  metrics still ask for `layer=`. `concat` keeps it when every source records the same layer.
+  Older stores have none. (#80)
+
 ### Changed
 
+- `to_anndata()` and `sink_h5ad()` write the layer in use as `X`. A plan without
+  `with_default_layer`, such as `scan(path).normalize_total(1e4, layer="counts").log1p()`,
+  gave an object with no `X`; now `log1p` is its `X` and is no longer in `layers`. An
+  `.h5ad` file does not hold the name of `X`, so read such a file with `layer="log1p"`: without
+  it `X` is named `counts`, which is refused when the file has a layer `counts` too
+  (`CP-E103`). (#80)
 - **A new store is one `.cpx` file, not a folder.** The file is an uncompressed zip of what the
   folder held, so it can be copied, sent and uploaded like any file, and it is read in place:
   nothing is unpacked. Existing folders are read as before. Code that only passes the path to

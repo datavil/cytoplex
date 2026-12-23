@@ -8,7 +8,7 @@
 //! Does not: read files, or check that the schema agrees with the members it describes
 //! (each cytoplex-store reader checks what it opens).
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::schema_column::ColumnSchema;
 
@@ -166,6 +166,7 @@ pub struct ModalitySchema {
 ///     cells: TableSchema { columns: vec![ColumnSchema::new("cell_id", ColumnDtype::String)] },
 ///     features: TableSchema { columns: vec![ColumnSchema::new("feature_id", ColumnDtype::String)] },
 ///     layers: vec![],
+///     default_layer: None,
 ///     embeddings: vec![],
 ///     graphs: vec![],
 ///     modalities: vec![],
@@ -189,6 +190,14 @@ pub struct AtlasSchema {
     pub features: TableSchema,
     /// The tiled sparse layers.
     pub layers: Vec<LayerSchema>,
+    /// The layer names without one are read from when the store is opened, one of `layers`
+    /// (issue 80); `None` if the store records none, and then not written.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub default_layer: Option<String>,
     /// The dense embeddings.
     pub embeddings: Vec<EmbeddingSchema>,
     /// The sparse graphs.
@@ -199,7 +208,19 @@ pub struct AtlasSchema {
     pub modalities: Vec<ModalityEntry>,
 }
 
+/// The value of an optional key: `null` is refused, so accepted text writes back as read.
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
 impl AtlasSchema {
+    /// The recorded default layer, if it is none of the layers: no store has such a schema
+    /// (format.md §8).
+    pub fn unknown_default_layer(&self) -> Option<&str> {
+        let name = self.default_layer.as_deref()?;
+        (!self.layers.iter().any(|layer| layer.name == name)).then_some(name)
+    }
+
     /// The position and name of the first cell column marked `from_cells`, which no store
     /// has: the mark is for feature columns (format.md §8).
     pub fn marked_cell_column(&self) -> Option<(usize, &str)> {

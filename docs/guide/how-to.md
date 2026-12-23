@@ -817,7 +817,6 @@ Polars frame write `pl.col`; on an atlas write `cp.col`.
     ```python
     atlas.sink_zarr("result.cpx", overwrite=True)
     again = cp.scan("result.cpx")
-    again = again.with_default_layer("log1p")
     again.select("leiden", "CST3").head(2)
     ```
 
@@ -833,8 +832,7 @@ Polars frame write `pl.col`; on an atlas write `cp.col`.
     └─────────┴────────┴──────┘
     ```
 
-    `.cpx` is cytoplex's own format. After opening, `with_default_layer` says which layer
-    gene names read.
+    `.cpx` is cytoplex's own format. It keeps which layer gene names read, here `log1p`.
 
 -   ### Save and open an `.h5ad` file
 

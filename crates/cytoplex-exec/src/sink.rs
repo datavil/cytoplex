@@ -94,8 +94,9 @@ pub(crate) struct SinkSpec {
     /// The layers, in name order (the order of the stream's `output_layers`).
     pub(crate) layers: Vec<LayerSpec>,
     pub(crate) tiling: Tiling,
-    /// The layer an `.h5ad` stores as `X`: the plan's default layer, if it carries it.
-    pub(crate) x_layer: Option<String>,
+    /// The layer an `.h5ad` stores as `X` and a store records as its default (issue 80):
+    /// [`Plan::layer_in_use`], if the sink writes it.
+    pub(crate) default_layer: Option<String>,
     pub(crate) cells: Vec<WrittenColumn>,
     pub(crate) features: Vec<WrittenColumn>,
     /// The embeddings and graphs, by name, with their sources (set by
@@ -150,8 +151,8 @@ impl SinkSpec {
             })
             .collect();
         layers.sort_by(|left, right| left.name.cmp(&right.name));
-        let x_layer = plan
-            .default_layer()
+        let default_layer = plan
+            .layer_in_use()
             .filter(|name| layers.iter().any(|layer| layer.name == *name))
             .map(str::to_owned);
         let mut cells = written_columns(plan, Axis::Cells, &layers, id_offset);
@@ -162,7 +163,7 @@ impl SinkSpec {
             target: node.params().clone(),
             inputs: plan.inputs().map(str::to_owned).collect(),
             tiling: schema.tiling,
-            x_layer,
+            default_layer,
             cells,
             features,
             embeddings: schema
@@ -568,6 +569,9 @@ impl Pipeline {
                 }
             }
         }
+        if let Some(layer) = &spec.default_layer {
+            writer.set_default_layer(layer)?;
+        }
         let mut positions: Vec<IdxSize> = Vec::new();
         let mut written: Vec<u64> = Vec::new();
         let mut computed: Option<DataFrame> = None;
@@ -742,7 +746,7 @@ impl OutputWriter {
                     target,
                     features,
                     &spec.layers,
-                    spec.x_layer.as_deref(),
+                    spec.default_layer.as_deref(),
                     max_cells,
                     mode.overwrite,
                 )?))
@@ -789,6 +793,16 @@ impl OutputWriter {
                 writer.set_lineage(axis, column, lineage);
             }
             Self::H5ad(_) => {}
+        }
+    }
+
+    /// An `.h5ad` writer was given its `X` when it was created.
+    fn set_default_layer(&mut self, layer: &str) -> Result<(), CytoplexError> {
+        match self {
+            Self::Store(writer) | Self::H5adThroughStore(writer, _) => {
+                writer.set_default_layer(layer)
+            }
+            Self::H5ad(_) => Ok(()),
         }
     }
 
@@ -850,7 +864,7 @@ impl OutputWriter {
                 let store = scratch.path().join("store");
                 writer.finish_checked(cells, None, before_commit)?;
                 let export = SinkH5adOptions {
-                    x_layer: spec.x_layer.clone(),
+                    x_layer: spec.default_layer.clone(),
                     overwrite,
                     ..SinkH5adOptions::default()
                 };

@@ -115,6 +115,7 @@ fn schema_read_from_a_store_equals_the_schema_written() {
                 nnz: 3,
             },
         ],
+        default_layer: None,
         embeddings: vec![],
         graphs: vec![],
         modalities: vec![],

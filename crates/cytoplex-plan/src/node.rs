@@ -180,8 +180,12 @@ pub(crate) struct NodeState {
     pub(crate) source: Arc<str>,
     /// The store's feature IDs, as read by the scan.
     pub(crate) feature_ids: Arc<FeatureIds>,
-    /// The default layer set nearest to this node.
+    /// The default layer set nearest to this node by a step (or an aggregate).
     pub(crate) default_layer: Option<Arc<str>>,
+    /// The default layer the scanned store records (issue 80), until a step writes a layer
+    /// or sets a default one. Only names read it: the store does not say which layer the
+    /// next matrix step would have read, and the two differ after `with_default_layer`.
+    pub(crate) recorded_layer: Option<Arc<str>>,
     /// The layer a matrix step without `layer=` reads (task 7.10): the one the nearest
     /// node that writes a layer wrote, or the default layer a nearer node set.
     pub(crate) chain_layer: Option<Arc<str>>,
@@ -204,12 +208,14 @@ pub(crate) struct NodeState {
 impl NodeState {
     /// The state of a scan of `source`.
     pub(crate) fn root(source: Arc<str>, schema: PlanSchema, feature_ids: Arc<FeatureIds>) -> Self {
+        let recorded: Option<Arc<str>> = schema.atlas().default_layer.as_deref().map(Arc::from);
         Self {
             id: NodeId(0),
             schema: Arc::new(schema),
             source,
             feature_ids,
             default_layer: None,
+            recorded_layer: recorded,
             chain_layer: None,
             chain_embedding: None,
             device: DeviceRequest::Cpu,
@@ -237,6 +243,7 @@ impl NodeState {
             id: NodeId(input.id.0 + 1),
             schema: Arc::new(schema),
             default_layer: Some(Arc::clone(&layer)),
+            recorded_layer: None,
             chain_layer: Some(layer),
             chain_embedding: origin.centroids().map(Arc::from),
             cell_axis_changed_by: Some("aggregate"),
@@ -253,6 +260,7 @@ impl NodeState {
         Self {
             id: root.id,
             default_layer: root.default_layer.clone(),
+            recorded_layer: root.recorded_layer.clone(),
             chain_layer: root.chain_layer.clone(),
             device: root.device,
             ..store.clone()
@@ -283,10 +291,12 @@ impl NodeState {
             Arc::make_mut(&mut state.rewritten_layers).insert(layer.to_owned(), method.to_owned());
         }
         if let Some(layer) = node.writes_layer() {
+            state.recorded_layer = None;
             state.chain_layer = Some(Arc::from(layer));
         }
         if let Some(layer) = node.sets_default_layer() {
             state.default_layer = Some(Arc::from(layer));
+            state.recorded_layer = None;
             state.chain_layer = Some(Arc::from(layer));
         }
         if let Some(embedding) = node.writes_representation() {

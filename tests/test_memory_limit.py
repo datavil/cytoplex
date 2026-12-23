@@ -103,10 +103,13 @@ def _files_digest(root: Path) -> str:
 def _anndata_digest(adata: Any) -> str:
     # A member named None is `X`, in anndata releases that list it.
     names = sorted(name for name in adata.layers if name is not None)
-    assert names
+    matrices = [adata.layers[name] for name in names]
+    if adata.X is not None:
+        matrices.append(adata.X)
+    assert matrices
     arrays = [
         array
-        for matrix in (adata.layers[name] for name in names)
+        for matrix in matrices
         for array in (matrix.indptr, matrix.indices, matrix.data)
     ]
     return _digest(*arrays, adata.obs_names.to_numpy().astype("S"))

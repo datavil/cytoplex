@@ -1104,6 +1104,12 @@ fn schema_problem(schema: &AtlasSchema) -> Option<(String, String)> {
             format!("its cell column '{name}' has from_cells, which only feature columns can have"),
         ));
     }
+    if let Some(name) = schema.unknown_default_layer() {
+        return Some((
+            "/default_layer".to_owned(),
+            format!("its schema's default_layer '{name}' is none of its layers"),
+        ));
+    }
     let groups: [(&str, &str, Vec<&str>); 5] = [
         (
             "layer",

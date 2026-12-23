@@ -117,6 +117,7 @@ fn schema() -> impl Strategy<Value = AtlasSchema> {
                 },
                 cells,
                 features,
+                default_layer: layers.first().map(|layer| layer.name.clone()),
                 layers,
                 embeddings,
                 graphs,

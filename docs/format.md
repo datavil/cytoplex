@@ -541,6 +541,7 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
     ]
   },
   "layers": [{"name": "counts", "dtype": "uint32", "nnz": 2286884}],
+  "default_layer": "counts",
   "embeddings": [{"name": "X_pca", "axis": "cells", "width": 50, "dtype": "float32"}],
   "graphs": [{"name": "connectivities", "axis": "cells", "dtype": "float32", "nnz": 37134}]
 }
@@ -584,6 +585,15 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
   not as floating point.
 - `layers`, `embeddings` and `graphs` list every member of the matching group, sorted by
   name (byte order). Array dtypes use Zarr names.
+- `default_layer` (optional, from 0.3, issue 80) names one of `layers`: the one a feature name
+  without a layer is read from when the store is opened. A cytoplex sink writes the layer the plan's names were read from: its default layer, else
+  the one written last; it leaves the key out if there is neither or the sink does not write
+  that layer, and never puts another in its place. It is for names only, not a choice
+  of the plan: after a step that writes a layer names read that one, `with_default_layer`
+  replaces it, and a matrix step or a QC metric without `layer=` does not read it (`CP-E211`),
+  as the layer such a step would have read before the store was written can be another. `concat` keeps it when
+  every source records the same one; an import writes none. A name that is none of `layers` is
+  invalid (`CP-E122`), as is `null`. A store without the key has no default layer.
 - `modalities` (from 0.3) comes after `graphs`, only in a store with modalities (§2.2):
 
   ```json
@@ -646,7 +656,8 @@ and starts a new plan on it. A sink after it records the steps before the `colle
 - The step cannot be left out of a replay: sums over cells (`pca`, for one) are added up
   per cell block, and a filtered atlas has other blocks once it is collected.
 - The steps after it start a new chain, as `collect()` does: the CPU without an `on` of
-  their own, and the default layer by a `with_default_layer` step. An `on` after it does
+  their own, and the layer the `schema` records as `default_layer`; one chosen before the
+  `collect()` is set by a `with_default_layer` step. An `on` after it does
   not reach the steps before it, which had already run.
 - Running such a plan writes the temporary store again first.
 
@@ -800,7 +811,7 @@ thread and at one thread per core, in both sinks (full check and CI).
 | --- | --- | --- | --- |
 | 0.1 | First version (task 2.1) | cytoplex before task 10.4 | every cytoplex 0.1.x |
 | 0.2 | A layer's `indices` are `uint16` when `G <= 65536` (§4.2), a new allowed dtype, so a minor bump. Everything else as 0.1. | cytoplex from task 10.4 (Dec 1, 2026) to 0.3.x | cytoplex from task 10.4 |
-| 0.3 | The optional `from_cells` on feature columns (§8), stores with several modalities (§2.2), the optional `source.member` (§9), and the rule that extra attributes of embeddings and graphs are ignored (§6, which readers already followed). The second axis is named `features` instead of `genes` (§11.2). Everything else as 0.2. | cytoplex after 0.3.x | cytoplex after 0.3.x |
+| 0.3 | The optional `from_cells` on feature columns (§8), stores with several modalities (§2.2), the optional `source.member` (§9), the optional `default_layer` (§8), and the rule that extra attributes of embeddings and graphs are ignored (§6, which readers already followed). The second axis is named `features` instead of `genes` (§11.2). Everything else as 0.2. | cytoplex after 0.3.x | cytoplex after 0.3.x |
 
 cytoplex reads 0.1, 0.2 and 0.3 and writes 0.3, for every new store. An older store is read
 as it is and never rewritten. `tests/fixtures/stores/format_0_1` holds a store written by the

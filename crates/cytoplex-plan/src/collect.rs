@@ -13,8 +13,8 @@
 //! plan: one plan from the first scan, with a `COLLECT` root in the place of the temporary
 //! store. That root is a [`Scan`] of a store not written yet, as an aggregated atlas's is
 //! (task 6.19), but with the exact schema and features of the store `collect()` wrote, and
-//! it starts a new chain as the live plan does (no default layer, the CPU, no features
-//! removed). Only a replayed record has such a root: a run writes its store first and
+//! it starts a new chain as the live plan does (names read the layer the
+//! store records, issue 80; no default layer, the CPU, no features removed). Only a replayed record has such a root: a run writes its store first and
 //! rebases the steps above onto it ([`Plan::rebase`]).
 //! Does not: run anything (the Python binding stages it, as an aggregate).
 

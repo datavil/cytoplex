@@ -980,6 +980,12 @@ fn a_scan_schema_no_store_has_is_refused() {
             }),
             "its schema lists modalities, but a plan scans one modality",
         ),
+        (
+            edited(&plan, |json| {
+                json["nodes"][0]["step"]["schema"]["default_layer"] = "gone".into();
+            }),
+            "its schema's default_layer 'gone' is none of its layers",
+        ),
     ];
     for (text, expected) in cases {
         let error = refused(&text);

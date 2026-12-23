@@ -211,7 +211,7 @@ class ResolutionError(CytoplexError, ValueError):
     - ``CP-E204``: A gene symbol matches more than one feature ID.
     - ``CP-E208``: A name given to col(...) cannot name anything.
     - ``CP-E210``: A name does not match any column, feature, cell or embedding component of the plan.
-    - ``CP-E211``: A feature or cell is read from the default layer, but the plan has none.
+    - ``CP-E211``: A feature or cell is read from the default layer, but no step of the plan sets one.
     - ``CP-E214``: An argument that picks how a name is looked up is given a value it does not accept.
     - ``CP-E222``: A name given to col(...) means something on the cells and on the features.
 
@@ -1037,7 +1037,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     ),
     "CP-E211": _Entry(
         class_name="ResolutionError",
-        message="{expression} reads the default layer, but the plan has none",
+        message="{expression} reads the default layer, but no step of the plan sets one",
         hint="set one with .with_default_layer(...) before resolving, or name the layer; the store has {layers}",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e211",
         fields=(

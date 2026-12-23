@@ -109,6 +109,7 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
         features,
         StoreMembers {
             layers,
+            default_layer: None,
             embeddings: Vec::new(),
             graphs: Vec::new(),
             modalities: Vec::new(),

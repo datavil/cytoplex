@@ -98,8 +98,11 @@ the plan is built. When a column and a cell share a name, the short name reads t
 
 The feature layer is the plan's default layer, or without one the layer the latest
 `normalize_total`, `log1p` or `scale` wrote (as `pca()` reads, task 7.10), so after
-`log1p()` a feature is read log-normalized, as scanpy reads `X`. With neither, the name of
-a feature is `CP-E211`.
+`log1p()` a feature is read log-normalized, as scanpy reads `X`. `collect()` and a store keep
+that layer for names: they read the one the store records (format.md §8), until a step writes
+another or `with_default_layer` sets one. With none of these, the name of a feature is
+`CP-E211`. After `collect()` or `scan`, a step that reads a matrix needs `layer=` or
+`with_default_layer`, as a QC metric always does.
 
 A short name never names an embedding (it needs a component). Full names hold feature IDs,
 never symbols: the resolved expression is `<layer>:<feature_id>`, which `explain()` shows.

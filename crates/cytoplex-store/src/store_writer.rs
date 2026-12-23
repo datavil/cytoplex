@@ -105,6 +105,8 @@ pub struct StoreWriter {
     /// Feature columns to record as computed from the cells in `schema.json` (format.md
     /// §8).
     from_cells: Vec<String>,
+    /// The default layer to record in `schema.json` (format.md §8).
+    default_layer: Option<String>,
     /// Embeddings and graphs to write at the end (format.md §6, §7).
     embeddings: Vec<Embedding>,
     graphs: Vec<Graph>,
@@ -230,6 +232,7 @@ impl StoreWriter {
             ordered: Vec::new(),
             lineage: Vec::new(),
             from_cells: Vec::new(),
+            default_layer: None,
             embeddings: Vec::new(),
             graphs: Vec::new(),
             plan: None,
@@ -383,6 +386,25 @@ impl StoreWriter {
     /// out. A column with lineage needs no mark. Checked by [`StoreWriter::finish`].
     pub fn mark_from_cells(&mut self, column: &str) {
         self.from_cells.push(column.to_owned());
+    }
+
+    /// Record `layer` in `schema.json` as the store's default layer (`default_layer`,
+    /// format.md §8, issue 80): what names without a layer are read from once the store is
+    /// opened. Without this call the store records none.
+    ///
+    /// # Errors
+    /// `CP-E109` if the store has no such layer.
+    pub fn set_default_layer(&mut self, layer: &str) -> Result<(), CytoplexError> {
+        if !self.names.iter().any(|name| name == layer) {
+            return Err(CytoplexError::MissingMember {
+                kind: "layer".to_owned(),
+                name: layer.to_owned(),
+                store: self.path.display().to_string(),
+                suggestions: self.names.clone().into(),
+            });
+        }
+        self.default_layer = Some(layer.to_owned());
+        Ok(())
     }
 
     /// Write `embedding` with the store (format.md §6): one row per cell of the store
@@ -649,6 +671,7 @@ impl StoreWriter {
             feature_columns,
             StoreMembers {
                 layers: summaries,
+                default_layer: self.default_layer.take(),
                 embeddings: self.embeddings.iter().map(Embedding::schema).collect(),
                 graphs: self.graphs.iter().map(Graph::schema).collect(),
                 modalities,

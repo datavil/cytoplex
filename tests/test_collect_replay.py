@@ -495,4 +495,6 @@ def test_a_sink_never_replaces_the_input_of_the_chain(
     exported = tmp_path / "exported.h5ad"
     exported.write_bytes(b"old")
     live.sink_h5ad(exported, overwrite=True)
-    assert scan(exported).cells.to_polars().height == live.cells.to_polars().height
+    # `X` is the layer in use (issue 80); an .h5ad does not hold its name.
+    named = scan(exported, layer=live.default_layer or "counts")
+    assert named.cells.to_polars().height == live.cells.to_polars().height

@@ -539,10 +539,10 @@ A name does not match any column, feature, cell or embedding component of the pl
 
 ## CP-E211
 
-A feature or cell is read from the default layer, but the plan has none.
+A feature or cell is read from the default layer, but no step of the plan sets one.
 
 - Class: `ResolutionError`
-- Message: `{expression} reads the default layer, but the plan has none`
+- Message: `{expression} reads the default layer, but no step of the plan sets one`
 - Hint: `set one with .with_default_layer(...) before resolving, or name the layer; the store has {layers}`
 - Fields:
     - `expression` (str): The expression that reads it, as code. Example: `col('CD3E')`.

@@ -295,8 +295,9 @@ def test_schema_of_a_scan_is_the_store_schema(store: Path) -> None:
 def test_default_layer(store: Path) -> None:
     """Issue 48: the layer ``with_default_layer`` set, whatever the steps write."""
     atlas = cytoplex.scan(store)
-    assert atlas.default_layer is None
-    assert atlas.schema()["default_layer"] is None
+    # The store was written by a plan that set it (issue 80).
+    assert atlas.default_layer == "counts"
+    assert atlas.schema()["default_layer"] == "counts"
     plan = atlas.with_default_layer("counts").log1p(into="fresh")
     for found in (plan, cytoplex.from_json(plan.to_json()), plan.collect()):
         assert found.default_layer == "counts"

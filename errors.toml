@@ -637,8 +637,8 @@ fields = [
 code = "CP-E211"
 variant = "NoDefaultLayer"
 class = "ResolutionError"
-summary = "A feature or cell is read from the default layer, but the plan has none."
-message = "{expression} reads the default layer, but the plan has none"
+summary = "A feature or cell is read from the default layer, but no step of the plan sets one."
+message = "{expression} reads the default layer, but no step of the plan sets one"
 hint = "set one with .with_default_layer(...) before resolving, or name the layer; the store has {layers}"
 fields = [
     { name = "expression", type = "str", doc = "The expression that reads it, as code.", example = "col('CD3E')" },

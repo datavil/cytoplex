@@ -174,7 +174,7 @@ def test_short_feature_names_need_a_default_layer(tmp_path: Path) -> None:
     with pytest.raises(cytoplex.ResolutionError) as raised:
         atlas.resolve(cytoplex.col("CD3E"))
     assert _code(raised, "CP-E211") == (
-        "CP-E211: col('CD3E') reads the default layer, but the plan has none"
+        "CP-E211: col('CD3E') reads the default layer, but no step of the plan sets one"
     )
     assert "'counts', 'log1p'" in raised.value.hint
     assert repr(atlas.resolve(cytoplex.col("counts:CD3E"))) == (

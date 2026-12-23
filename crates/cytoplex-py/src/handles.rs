@@ -174,7 +174,7 @@ fn modality_dict<'py>(py: Python<'py>, modality: &ModalitySchema) -> PyResult<Bo
 /// for `Atlas.schema()` (task 8.3): `n_cells` and `n_features` are `None` when only
 /// running the plan can tell them (after a filter on that axis); the members are as
 /// the handles' `schema()` gives them (an `nnz` is then an upper bound). Also the plan's
-/// `default_layer`, which a store does not record (issue 48).
+/// `default_layer` (issue 48), `None` where `schema.json` leaves the key out.
 pub fn atlas_schema_dict<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'py, PyDict>> {
     let output = plan.output_schema();
     let schema = output.atlas();

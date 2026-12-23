@@ -261,9 +261,32 @@ impl Plan {
         self.state().features()
     }
 
-    /// The default layer set nearest to this node, or `None` if no node sets one.
+    /// The default layer set nearest to this node ([`Plan::chosen_layer`]), else the one the
+    /// scanned store records, as long as no step wrote a layer after the scan.
     pub fn default_layer(&self) -> Option<&str> {
+        self.chosen_layer()
+            .or(self.state().recorded_layer.as_deref())
+    }
+
+    /// The default layer the nearest [`Plan::with_default_layer`] (or aggregate) set, or
+    /// `None` if no node sets one. Only this one is read by a QC metric without `layer=`:
+    /// sums over a layer the plan merely ended at are refused (`CP-E211`).
+    pub fn chosen_layer(&self) -> Option<&str> {
         self.state().default_layer.as_deref()
+    }
+
+    /// The layer a feature named without one is read from: [`Plan::chosen_layer`], else
+    /// [`Plan::chain_layer`], else the one the scanned store records. What a store of this plan's output records as its default
+    /// layer and an `.h5ad` holds as `X` (issue 80).
+    pub fn layer_in_use(&self) -> Option<&str> {
+        self.chosen_layer().or(self.unchosen_layer())
+    }
+
+    /// The layer names read when no step sets a default one: [`Plan::chain_layer`], else the
+    /// one the scanned store records (issue 80).
+    fn unchosen_layer(&self) -> Option<&str> {
+        self.chain_layer()
+            .or(self.state().recorded_layer.as_deref())
     }
 
     /// The scan at the root of the plan (walks the chain).
@@ -341,7 +364,7 @@ impl Plan {
         )
         .with_removed_features(&state.removed_features)
         .with_rewritten_layers(&state.rewritten_layers)
-        .with_chain_layer(state.chain_layer.as_deref());
+        .with_chain_layer(self.unchosen_layer());
         if let Some(changed_by) = state.feature_axis_changed_by {
             resolver = resolver.with_feature_axis_changed_by(changed_by);
         }

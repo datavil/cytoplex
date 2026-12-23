@@ -498,6 +498,8 @@ fn aggregated_schema(
             dtype: how.output_dtype(stored.0),
             nnz,
         }],
+        // The root's state sets it (`NodeState::aggregated`).
+        default_layer: None,
         embeddings: centroids
             .map(|embedding| EmbeddingSchema {
                 name: embedding.name.clone(),
