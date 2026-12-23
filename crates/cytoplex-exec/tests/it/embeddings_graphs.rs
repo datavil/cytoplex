@@ -859,7 +859,9 @@ fn a_sink_of_one_member_writes_that_member_alone() {
     ];
     for member in members {
         for threads in [1, 4] {
-            let out = work.path().join(format!("{member}-{threads}.cpx"));
+            // `embedding:X_pca`: no file name on Windows has a colon.
+            let name = format!("{member}-{threads}.cpx").replace(':', "-");
+            let out = work.path().join(name);
             let written = sink_members(&plan, &out, vec![member.clone()], threads);
             assert_eq!(written, N_CELLS as u64, "{member}");
             let schema = open_atlas_schema(&out).unwrap();

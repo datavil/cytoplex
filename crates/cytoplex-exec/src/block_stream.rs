@@ -109,7 +109,7 @@ impl<S: ?Sized> StreamSource<S> {
     /// one), so the cells read at once stay those of the window.
     pub(crate) fn read_window(&self) -> NonZeroUsize {
         let cells = (self.window.get() as u64).saturating_mul(self.block_cells.get());
-        usize::try_from(cells / self.read_cells.get())
+        usize::try_from(cells / self.read_cells)
             .ok()
             .and_then(NonZeroUsize::new)
             .unwrap_or(NonZeroUsize::MIN)

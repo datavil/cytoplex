@@ -20,13 +20,13 @@ from typing import Literal
 
 import numpy as np
 import pytest
-from anndata import AnnData
 from hypothesis import event, given
 from hypothesis import strategies as st
 from scipy.sparse import csr_matrix
 
 sc = pytest.importorskip("scanpy")
 
+from anndata import AnnData
 from parity.generated import Recipe, recipes
 from parity.matrices import paired
 from parity.side_by_side import HvgFlavor, SideBySide

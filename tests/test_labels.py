@@ -14,10 +14,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import anndata
 import cytoplex as cp
 import numpy as np
-import pandas as pd
 import polars as pl
 import pytest
 from cytoplex._cytoplex import Atlas
@@ -29,6 +27,9 @@ from cytoplex.errors import (
     ResolutionError,
 )
 from polars.testing import assert_frame_equal, assert_series_equal
+
+anndata = pytest.importorskip("anndata")
+pd = pytest.importorskip("pandas")
 
 LEIDEN = ["2", "0", None, "1", "10", "0", "2"]
 IDS = ["ENSG01", "ENSG02", "ENSG03", "ENSG04", "ENSG05"]

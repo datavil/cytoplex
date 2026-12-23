@@ -83,6 +83,12 @@ mod tests {
         a.to_bits().abs_diff(b.to_bits())
     }
 
+    /// Within one ulp of the platform's `f32` `log1p`. Not asked of Windows on ARM64, whose
+    /// C library is further off for small `x`; the comparison with `f64` holds there too.
+    fn near_libm(x: f32) -> bool {
+        cfg!(all(windows, target_arch = "aarch64")) || ulps(log1p(x), x.ln_1p()) <= 1
+    }
+
     #[test]
     fn special_values() {
         assert_eq!(log1p(0.0).to_bits(), 0.0_f32.to_bits());
@@ -105,7 +111,7 @@ mod tests {
         let mut checked = 0;
         while bits > 0x8000_0000 {
             let x = f32::from_bits(bits);
-            assert!(ulps(log1p(x), x.ln_1p()) <= 1, "{x}");
+            assert!(near_libm(x), "{x}");
             assert_eq!(log1p(x), f64::from(x).ln_1p() as f32, "{x}");
             bits -= 4099;
             checked += 1;
@@ -113,7 +119,7 @@ mod tests {
         let mut bits = 0_u32;
         while bits < f32::INFINITY.to_bits() {
             let x = f32::from_bits(bits);
-            assert!(ulps(log1p(x), x.ln_1p()) <= 1, "{x}");
+            assert!(near_libm(x), "{x}");
             assert_eq!(log1p(x), f64::from(x).ln_1p() as f32, "{x}");
             bits += 4099;
             checked += 1;
