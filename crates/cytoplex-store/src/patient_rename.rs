@@ -2,7 +2,8 @@
 //!
 //! Does: on Windows, try a rename again for about two seconds while it fails because
 //! another process has the file open: virus scanners and indexers open new files for a
-//! moment, and a finished result should not be lost to that.
+//! moment, a program started during the write may inherit it, and a finished result
+//! should not be lost to that.
 //! Does not: retry any other error, or anything on other systems, where an open file can
 //! be renamed.
 

@@ -1,6 +1,7 @@
 //! cytoplex-store integration tests: one test binary, one module per former
 //! `tests/<name>.rs` file, so HDF5, Polars and cytoplex are linked once (AGENTS.md,
-//! Agent-friendliness). Add a new test file here as a module, never as `tests/*.rs`.
+//! Agent-friendliness). Add a new test file here as a module, never as `tests/*.rs`,
+//! unless it starts another program: those are in `tests/child_programs`.
 
 /// Fixed seed and case count of the property tests (task 10.1), shared by every crate.
 #[path = "../../../../tests/property_cases.rs"]
@@ -15,7 +16,6 @@ mod densest_block;
 mod export_h5ad;
 mod gene_symbols;
 mod h5ad_writer;
-mod import_parity;
 mod layer_format;
 mod members;
 mod missing_values;
@@ -28,8 +28,6 @@ mod remote_storage;
 mod replaced_store;
 mod round_trip;
 mod store_writer;
-mod store_writer_kill;
 mod table_column;
 mod table_format;
-mod table_round_trip;
 mod tile_reader;

@@ -296,12 +296,15 @@ requires editing many unrelated files, the foundation is wrong: stop and tell th
   binary that links HDF5, Polars and cytoplex again (200 MB or more each). Shared helpers are
   modules of the same binary (`support.rs`, `backends.rs`). Filter by module path
   (`cargo test -p cytoplex-exec --test it -- pca_parity::`); a test that re-runs its own
-  binary passes the full path (`store_writer_kill::child_writes_until_killed`). The one
+  binary passes the full path (`store_writer_kill::child_writes_until_killed`). The
   exception is a test that needs the process to itself (a counting or peak-tracking
   `#[global_allocator]`, or a check of the process's memory): it stays a separate
   `tests/<name>.rs` (cytoplex-exec's `cell_block_stream`, `estimate_fixtures`,
   `memory_limit`), and goes into the filter in `.config/nextest.toml`, so the full
   check's nextest run gives it the machine alone, as `cargo test` did (1.7).
+  So do cytoplex-store's tests that start other programs (`tests/child_programs/`, no
+  filter needed): on Windows a child inherits the HDF5 files open beside it, which then
+  cannot be renamed.
 - Snapshot and reference files live next to the tests that own them. Update them
   only on purpose, and say so in the commit message.
 

@@ -274,6 +274,7 @@ OUT_OF_DISK: dict[str, Callable[[Path, Path], object]] = {
 }
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no file size limit there")
 @pytest.mark.parametrize("name", OUT_OF_DISK)
 def test_a_write_that_fails(
     versions: tuple[Path, Path], tmp_path: Path, name: str

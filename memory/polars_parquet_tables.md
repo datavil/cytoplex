@@ -16,4 +16,4 @@ a rechunked frame: each single-chunk batch is one row group (`table_io::write_ta
   1.95), so the workspace `rust-version` is 1.95 (bumped Nov 7, 2026).
 - Polars `Enum` has no `ordered` flag; §8 keeps it in `schema.json` (`TableColumn`).
 - Rust polars 0.55.2 files read in Python polars 2.x with the same dtypes, Enum categories
-  included (`tests/it/table_round_trip.rs::python_polars_reads_the_dtypes`, needs `uv run`).
+  included (`tests/child_programs/table_round_trip.rs::python_polars_reads_the_dtypes`, needs `uv run`).
