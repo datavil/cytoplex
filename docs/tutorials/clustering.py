@@ -198,11 +198,12 @@ lap("pca, neighbors, umap, leiden")
 # ## Marker genes
 #
 # The Wilcoxon test runs on the clustered plan, over every kept feature, as scanpy's
-# (`rank_genes_groups(method="wilcoxon")`). The same plan is handed to `AnnData` for
-# the plots.
+# (`rank_genes_groups(method="wilcoxon", tie_correct=True)`), but
+# with fold changes of the averaged expression. The same plan is handed to `AnnData` for the
+# plots.
 
 # %%
-ranked = clustered.rank_genes_groups("leiden_res_0.50", method="wilcoxon").collect()
+ranked = clustered.rank_genes_groups("leiden_res_0.50").collect()
 lap("rank genes groups")
 
 adata = clustered.to_anndata(var_names="symbol")

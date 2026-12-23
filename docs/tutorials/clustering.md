@@ -46,7 +46,7 @@ Same seeds as the tutorial (scanpy's defaults, cytoplex `seed=0`).
 | `leiden_res_2.00` | 36 | 35 | ARI 0.878 |
 | UMAP trustworthiness, 5 / 15 neighbours (3000 seeded cells, against each tool's `X_pca`) | 0.9634 / 0.9616 | 0.9627 / 0.9602 | cytoplex's layout as trustworthy |
 | Doublets called | 432 | 213 | 211 by both; scores correlate 0.987 |
-| Top 10 Wilcoxon features per `leiden_res_0.50` cluster (both rank all 23 427 features; the scanpy cluster sharing most cells) | | | 6.6 of 10 in common on average; 7 to 10 for the 11 largest clusters (six of them 10), 0 to 6 for small ones that have no close scanpy cluster |
+| Top 10 Wilcoxon features per `leiden_res_0.50` cluster (both rank all 23 427 features with ties corrected; the scanpy cluster sharing most cells; measured Dec 23, 2026) | | | 7.1 of 10 in common on average; 8 to 10 for 13 clusters, 0 for four small ones that have no close scanpy cluster |
 
 **Doublets.** The two samples run Scrublet with 25 000+ rows (cells and simulated
 doublets) each, where scanpy switches to pynndescent's approximate search; cytoplex's search

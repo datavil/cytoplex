@@ -25,6 +25,7 @@ nav = [
     { "How to" = "guide/how-to.md" },
     { "Training" = "guide/training.md" },
     { "Moving from scanpy" = "migration.md" },
+    { "Coming from Seurat" = "seurat_migration.md" },
     { "Reading features" = "anndata_migration.md" },
     { "Names in expressions" = "col_names.md" },
     { "Plotting" = "plotting.md" },

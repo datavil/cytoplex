@@ -21,6 +21,11 @@ per method, not the textbook formula.
 - Group order is pandas' category order: an Enum column's categories, numbers by value
   (not as text), strings sorted (bug-hunter caught text-sorting a custom order).
 
+- `mean_in_log_space=False` (#82; scanpy from 1.13, not in the dev environment): `expm1` of each
+  value summed per group. Add the rest up from the other groups: total minus group leaves a
+  rounding rest next to the 1e-9 constant for a gene only one group expresses. scanpy 1.13.1's source
+  runs in the dev environment with its `src` folder first on `sys.path`, for a check by hand.
+
 **Watch out:** Student's t tail via `lgamma(a)+lgamma(b)-lgamma(a+b)` loses digits for
 df above ~1e9 (1.5e-6 relative there); fine for any realistic cell count. A parity
 helper must derive extra obs columns from the same matrix on both sides (a group made

@@ -1,7 +1,8 @@
 """The docs site's generated and hand-written pages against the real package (10.5).
 
-The migration table (``docs/migration.md``) names cytoplex calls: every name must exist and
-every call must bind to its signature, and the page's workflow must build a plan. The
+The migration tables (``docs/migration.md``, and ``docs/seurat_migration.md`` for Seurat)
+name cytoplex calls: every name must exist and every call must bind to its signature, and
+the scanpy page's workflow must build a plan. The
 design rules page must hold R1 to R12 as the plan and AGENTS.md list them, and the API
 reference must show every public item of ``llms.txt``. ``zensical build --strict`` itself
 runs in the full check (AGENTS.md, Commands).
@@ -28,6 +29,7 @@ from cytoplex import _cytoplex
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "docs" / "migration.md"
+SEURAT = ROOT / "docs" / "seurat_migration.md"
 
 
 def _script(name: str) -> ModuleType:
@@ -65,10 +67,10 @@ CLASSES: dict[str, type] = {
 }
 
 
-def _cytoplex_cells() -> list[str]:
+def _cytoplex_cells(page: Path) -> list[str]:
     """Every code span in the cytoplex column of the page's tables, in order."""
     snippets: list[str] = []
-    for line in MIGRATION.read_text(encoding="utf-8").splitlines():
+    for line in page.read_text(encoding="utf-8").splitlines():
         if not line.startswith("| ") or line.startswith(("| ---", "| AnnData")):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split(" | ")]
@@ -78,7 +80,9 @@ def _cytoplex_cells() -> list[str]:
     return [snippet for snippet in snippets if ".pl." not in snippet]
 
 
-CELLS = _cytoplex_cells()
+CELLS = _cytoplex_cells(MIGRATION)
+# The rest of its cells are column names.
+SEURAT_CELLS = [cell for cell in _cytoplex_cells(SEURAT) if cell.startswith("atlas.")]
 
 
 def _returns() -> dict[str, set[str]]:
@@ -178,9 +182,10 @@ def test_migration_table_has_the_common_calls() -> None:
     text = " ".join(CELLS)
     for name in ("normalize_total", "pca", "neighbors", "leiden", "sink_h5ad"):
         assert f".{name}(" in text
+    assert len(SEURAT_CELLS) >= 12
 
 
-@pytest.mark.parametrize("snippet", CELLS)
+@pytest.mark.parametrize("snippet", [*CELLS, *SEURAT_CELLS])
 def test_migration_names_exist_and_calls_bind(snippet: str) -> None:
     _type(ast.parse(snippet, mode="eval").body, snippet)
 

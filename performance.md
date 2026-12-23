@@ -3645,6 +3645,29 @@ adds to the process (pysoupx's matrices are there before).
 - The counts are read about 9 times: from memory if they fit, else from the store. Written to a
   store, the larger input takes 0.5 s, and 0.9 s with `memory_limit="500MB"`.
 
+## `rank_genes_groups`, the defaults before and after (issue #82)
+
+Dec 23, 2026, Apple M4 Pro (12 cores), macOS 27, busy machine. A fresh process scans a store of
+`log1p` values and ranks 8 groups over 13,714 genes; about 0.09 s of each time is importing Polars and
+cytoplex. Medians of 5 interleaved runs (`interleave.py`, none dropped), wall / CPU seconds and peak
+RSS. "Large" is 20 thinned copies of pbmc3k (each count kept with probability 0.9): 41.6 million
+stored values, more than Wilcoxon holds at once (33.5 million), so it reads the store twice more.
+
+| Settings | pbmc3k (2,638 cells), 1 thread | 12 threads | Large (52,760 cells), 1 thread | 12 threads |
+|---|---|---|---|---|
+| Before: t-test, averaged logs | 0.15 / 0.15 s, 160 MB | 0.13 / 0.17 s, 151 MB | 0.46 / 0.58 s, 202 MB | 0.25 / 0.85 s, 357 MB |
+| t-test, averaged expression | 0.15 / 0.16 s, 153 MB | 0.13 / 0.17 s, 155 MB | 0.46 / 0.65 s, 229 MB | 0.28 / 0.92 s, 356 MB |
+| Wilcoxon, ties corrected, averaged logs | 0.20 / 0.21 s, 180 MB | 0.19 / 0.21 s, 182 MB | 2.66 / 3.01 s, 1,107 MB | 2.22 / 3.51 s, 1,331 MB |
+| **Now: Wilcoxon, ties corrected, averaged expression** | 0.20 / 0.21 s, 183 MB | 0.19 / 0.22 s, 184 MB | 2.67 / 3.08 s, 1,123 MB | 2.29 / 3.59 s, 1,304 MB |
+
+- The new default call takes 1.4 times as long on pbmc3k and, on the large input, 5.9 times on one
+  thread and 9.3 times on 12, with 3.7 to 5.6 times the peak memory. All of that is Wilcoxon, whose
+  ranking runs on one thread; averaging the expression costs at most 0.07 s.
+- scanpy 1.12.5 on the same data already in memory, after a first call, with the frame made
+  (`rank_genes_groups` then `rank_genes_groups_df`): t-test 0.07 s on pbmc3k and 0.31 s on the large
+  input, Wilcoxon with ties 1.07 s and 25.2 s. cytoplex's times include start-up and reading; its
+  t-test on pbmc3k is slower than scanpy's all the same.
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

@@ -14,6 +14,32 @@ workflow refuses a tag without that section, `scripts/release_version.py`).
 
 Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0 does.
 
+### Added
+
+- [From Seurat to cytoplex](docs/seurat_migration.md): the calls closest to Seurat's defaults, and what
+  cannot be matched. (#82)
+- `rank_genes_groups(mean_in_log_space=False)`, as scanpy 1.13's: the log fold change compares the
+  averaged expression, as Seurat does, instead of the averaged logs. (#82)
+- `rank_genes_groups(pts=True)` adds the columns `fraction_in_group` and `fraction_in_reference`: the
+  share of cells (0 to 1) that express each gene, in the group and in what it is compared with.
+  (#82)
+
+### Changed
+
+- **Breaking: `rank_genes_groups` has other defaults, so the same call gives other results.** They are
+  scanpy 2's and closest to Seurat's: `method="wilcoxon"` (was `"t-test"`), `tie_correct=True` (was
+  `False`) and `mean_in_log_space=False` (new; the old results averaged the logs). For the old results:
+  (#82)
+
+  | Before | The same results now |
+  | --- | --- |
+  | `rank_genes_groups("leiden")` | `rank_genes_groups("leiden", method="t-test", mean_in_log_space=True)` |
+  | `rank_genes_groups("leiden", method="wilcoxon")` | `rank_genes_groups("leiden", tie_correct=False, mean_in_log_space=True)` |
+
+  On pbmc3k the tie correction finds 18,071 significant rows instead of 4,849, and averaging the
+  expression turns the sign of 191 of their fold changes. Wilcoxon is slower than the t-test and holds more
+  memory: 2.3 s and 1.3 GB instead of 0.25 s and 0.36 GB on 53,000 cells (performance.md).
+
 ## [0.4.0] - 2026-12-27
 
 Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3". cytoplex 0.3.x and older

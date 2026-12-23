@@ -70,7 +70,7 @@ markers = (
     cp.scan("pbmc3k_hvg.cpx")
     .with_default_layer("log1p")
     .with_cells(nkg7_positive=col("NKG7", by="symbol") > 0)
-    .rank_genes_groups("nkg7_positive", method="wilcoxon", n_features=5)
+    .rank_genes_groups("nkg7_positive", n_features=5)
     .collect()
 )
 ```
@@ -117,7 +117,7 @@ flowchart LR
 | `sc.pp.highly_variable_genes(adata, n_top_genes=2000)` | `atlas.hvg(n_top_genes=2000)` |
 | `sc.pp.pca(adata, n_comps=50)` | `atlas.pca(n_components=50, seed=0)` |
 | `sc.tl.leiden(adata)` | `atlas.leiden(seed=0)` |
-| `sc.tl.rank_genes_groups(adata, "leiden")` | `atlas.rank_genes_groups("leiden")` |
+| `sc.tl.rank_genes_groups(adata, "leiden", method="wilcoxon", tie_correct=True, mean_in_log_space=False)` | `atlas.rank_genes_groups("leiden")` |
 | `adata.obs` | `atlas.cells.to_polars()` |
 | `adata.obsm["X_umap"]` | `atlas.embedding("X_umap").to_numpy()` |
 
@@ -126,7 +126,8 @@ flowchart LR
 > `atlas = atlas.log1p()`. Need AnnData for plotting or another tool?
 > `atlas.to_anndata()` hands it over.
 
-The [migration guide](https://cytoplex.datavil.org/migration/) covers the rest, and
+The [migration guide](https://cytoplex.datavil.org/migration/) covers the rest,
+[another one](https://cytoplex.datavil.org/seurat_migration/) is for Seurat, and
 [deviations.md](https://github.com/datavil/cytoplex/blob/main/deviations.md) lists every
 place where results differ from scanpy.
 

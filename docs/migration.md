@@ -3,7 +3,7 @@
 The common AnnData and scanpy calls and their cytoplex counterparts. Reading single
 values, columns and features (`adata.obs[...]`, `sc.get.obs_df`) has its own page,
 [Reading features](anndata_migration.md), where every row is run on pbmc3k on both
-sides and compared value for value.
+sides and compared value for value. For Seurat, see [From Seurat to cytoplex](seurat_migration.md).
 
 Three differences explain most rows:
 
@@ -139,7 +139,9 @@ its default Blosc compression too; `scan` decompresses that on one thread.
 | `sc.tl.score_genes_cell_cycle(adata, s_genes=s, g2m_genes=g2m)` | `atlas.score_genes_cell_cycle(s_genes=s, g2m_genes=g2m, seed=0)` | Writes `S_score`, `G2M_score` and `phase`, with scanpy's values; `into=("s", "g2m", "stage")` names them. Gene symbols with `by="symbol"`. |
 | decoupler `mt.ulm(adata, network)`, `mt.aucell(adata, network)` | `atlas.score_gene_sets(network)`, `atlas.score_gene_sets(network, method="aucell")` | `network` is a Polars frame (`source`, `target`, `weight`), such as `pl.from_pandas(decoupler.op.collectri())`. One cell column per set (`ulm_STAT1`) instead of `obsm["score_ulm"]`; no p-values. |
 | `celltypist.annotate(adata, model="Immune_All_Low.pkl", majority_voting=True, over_clustering="leiden")` | `atlas.annotate_cell_types("Immune_All_Low.pkl", by="symbol", clusters="leiden")` | Takes the path of a model file (celltypist keeps its own in `~/.celltypist/data/models`) and reads it without unpickling. Writes the cell columns `predicted_labels`, `majority_voting` and `conf_score`; `scores="probability"` adds one per cell type. It does not cluster by itself: run `leiden` first, with a resolution of 5 or more. |
-| `sc.tl.rank_genes_groups(adata, "leiden", method="wilcoxon")` | `atlas.rank_genes_groups("leiden", method="wilcoxon")` | Returns a `pl.LazyFrame` (one row per group and feature) instead of filling `adata.uns`; `sc.get.rank_genes_groups_df` is its `collect()`. |
+| `sc.tl.rank_genes_groups(adata, "leiden", method="wilcoxon", tie_correct=True, mean_in_log_space=False)` | `atlas.rank_genes_groups("leiden")` | cytoplex's defaults are scanpy 2's (`mean_in_log_space` needs scanpy 1.13). Returns a `pl.LazyFrame` (one row per group and feature) instead of filling `adata.uns`; `sc.get.rank_genes_groups_df` is its `collect()`. |
+| `sc.tl.rank_genes_groups(adata, "leiden")` in scanpy 1 | `atlas.rank_genes_groups("leiden", method="t-test", mean_in_log_space=True)` | scanpy 1's defaults. For its `method="wilcoxon"`, pass `tie_correct=False, mean_in_log_space=True`. |
+| `sc.tl.rank_genes_groups(adata, "leiden", pts=True)` | `atlas.rank_genes_groups("leiden", pts=True)` | `pct_nz_group` and `pct_nz_reference` are `fraction_in_group` and `fraction_in_reference`. |
 | `sc.get.aggregate(adata, by=["sample", "condition", "cell_type"], func="sum")` | `atlas.aggregate(["sample", "condition", "cell_type"], layer="counts")` | Groups by the combinations some cell has, named as scanpy names them (values joined with `_`); two combinations with one joined name raise `CP-E130` instead of merging. Drop small groups with `filter(cell_column("n_cells") >= 10)`. |
 | decoupler `pp.filter_by_expr` + PyDESeq2 `DeseqDataSet(design="~condition").deseq2()`, `DeseqStats(contrast=["condition", "stim", "ctrl"]).summary()` | `atlas.differential_expression("condition", test="stim", reference="ctrl")` | On an atlas of pseudobulk samples (the aggregate above, one cell type kept). edgeR's `filterByExpr` is `filter_by_expression=True` (its `min.prop` is `min_proportion`); returns a `pl.LazyFrame` of `base_mean`, `log2_fold_change`, `log2_fold_change_se`, `statistic`, `p_value`, `adjusted_p_value`, null where PyDESeq2 gives `NaN`; no fold-change shrinkage. |
 
