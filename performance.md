@@ -2613,6 +2613,18 @@ Why values are not read through the HDF5 library where it can be avoided: h5py r
 50k gzip matrix in 1.24 s on 1 thread and on 10; the whole pass here takes 0.22 s on 10.
 Not measured: a cold file cache, 1M cells (task 2.12).
 
+### Blosc, as anndata-rs writes it (issue 70)
+
+The HDF5 library undoes Blosc, one chunk at a time, so threads hardly help. 50k cells x 20,000
+genes, 50 million stored values, same work as above, median of 3, same machine, Dec 23, 2026, one
+file written three ways by anndata-rs 0.8.2:
+
+| Compression | scan, 10 threads | scan, 1 thread | `convert` | File |
+| --- | --- | --- | --- | --- |
+| Blosc with Zstandard (its default) | **0.97 s** | 1.52 s | 1.86 s | 217 MB |
+| gzip | 0.36 s | 1.84 s | 2.45 s | 260 MB |
+| none | 0.37 s | 0.71 s | 1.55 s | 387 MB |
+
 ## Reading AnnData `.zarr` folders (issue 76)
 
 The folders `AnnData.write_zarr` writes next to the `.h5ad` files of the same data. Median of 3

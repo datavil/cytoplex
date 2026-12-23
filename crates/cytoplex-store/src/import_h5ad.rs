@@ -48,7 +48,7 @@ fn encoding(location: &impl Attributed) -> Option<(String, String)> {
 }
 
 /// The versions of each encoding this importer reads (anndata 0.8 to 0.13).
-fn known_version(kind: &str) -> Option<&'static str> {
+pub(crate) fn known_version(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "anndata" | "csr_matrix" | "csc_matrix" | "dict" => "0.1.0",
         "nullable-integer" | "nullable-boolean" | "nullable-string-array" => "0.1.0",
@@ -107,6 +107,23 @@ pub(crate) fn x_layer_name(file: &InputFile, given: Option<&str>) -> String {
         .unwrap_or_else(|| DEFAULT_MAIN_LAYER.to_owned())
 }
 
+/// Whether `obs` and `var` say they are the dataframes anndata >= 0.8 writes: what tells an `AnnData` whose root does not say it is one.
+///
+/// # Errors
+/// `CP-E110` if they cannot be read.
+fn has_encoded_tables(file: &InputFile) -> Result<bool, CytoplexError> {
+    for table in ["obs", "var"] {
+        let group = file.find_group(table)?;
+        let Some((kind, version)) = group.as_ref().and_then(encoding) else {
+            return Ok(false);
+        };
+        if kind != "dataframe" || known_version(&kind) != Some(version.as_str()) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Read an AnnData input: tables now, matrices as row sources; `raw/X` as the last layer
 /// if `raw_layer` names it.
 pub(crate) fn read_h5ad<'a>(
@@ -116,7 +133,11 @@ pub(crate) fn read_h5ad<'a>(
     budget_bytes: u64,
     block_rows: u64,
 ) -> Result<Import<'a>, CytoplexError> {
-    checked_encoding(file, "/", &file.group("/", OLD_ANNDATA)?, OLD_ANNDATA)?;
+    let root = file.group("/", OLD_ANNDATA)?;
+    // anndata-rs writes none on the root, and anndata reads that (issue 70).
+    if encoding(&root).is_some() || !has_encoded_tables(file)? {
+        checked_encoding(file, "/", &root, OLD_ANNDATA)?;
+    }
     let mut ordered = Vec::new();
     let cells = read_dataframe(file, "obs", TableAxis::Cells, None, &mut ordered)?;
     let features = read_dataframe(file, "var", TableAxis::Features, None, &mut ordered)?;

@@ -75,8 +75,9 @@ content, so its name does not matter. A few things differ:
   needs that much memory on each thread; anndata's own chunks are small.
 
 Neither reads `obsm`, `varm`, `obsp`, `varp`, `uns` (but for the name cytoplex
-recorded for `X`) or `raw`. Neither reads an `.h5ad` file anndata wrote with zstd (`CP-E110`): save
-it with `compression="gzip"` or `"lzf"`.
+recorded for `X`) or `raw`. Neither reads an `.h5ad` file anndata wrote with zstd
+(`CP-E120`): save it with `compression="gzip"` or `"lzf"`. Files anndata-rs wrote are read, with
+its default Blosc compression too; `scan` decompresses that on one thread.
 
 ## Quality control and filtering
 

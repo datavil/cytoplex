@@ -31,6 +31,7 @@ use zarrs::filesystem::FilesystemStore;
 use zarrs::metadata::v2::ArrayMetadataV2;
 
 use crate::h5_chunks::stamp;
+use crate::import_h5ad::known_version;
 use crate::stored_numbers::{Element, StoredNumbers};
 
 /// Decoded chunks held at once while they are copied to the output.
@@ -52,16 +53,23 @@ const ROOT_FILES: [&str; 4] = ["zarr.json", ".zgroup", ".zattrs", ".zmetadata"];
 /// What an array must be to be read.
 const ACCEPTED: &str = "write the folder with the compressor zarr-python uses by default, or another of Blosc, Zstandard, gzip and zlib, or none";
 
-/// Whether `path` is a folder whose Zarr root (v2 or v3) says it is an `AnnData`.
+/// Whether `path` is a folder whose Zarr root (v2 or v3) says it is an `AnnData`, or says
+/// nothing and holds the dataframes `obs` and `var` (as an `.h5ad` file, issue 70).
 pub(crate) fn is_anndata_zarr(path: &Path) -> bool {
-    path.is_dir()
-        && read_node(path, "").is_ok_and(|node| {
-            node.is_some_and(|node| {
-                node.attributes
-                    .get("encoding-type")
-                    .is_some_and(|kind| kind == "anndata")
-            })
-        })
+    let Ok(Some(root)) = read_node(path, "") else {
+        return false;
+    };
+    if let Some(kind) = root.attributes.get("encoding-type") {
+        return kind == "anndata";
+    }
+    ["obs", "var"].iter().all(|table| {
+        let Ok(Some(node)) = read_node(&path.join(table), "") else {
+            return false;
+        };
+        let text = |name: &str| node.attributes.get(name).and_then(Value::as_str);
+        text("encoding-type") == Some("dataframe")
+            && text("encoding-version") == known_version("dataframe")
+    })
 }
 
 /// The [`FileStamp`] of the Zarr folder now at `path`: the length of its root's metadata

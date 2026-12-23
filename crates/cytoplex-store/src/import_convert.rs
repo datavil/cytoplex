@@ -151,7 +151,7 @@ pub(crate) fn input_kind(source: &Path) -> Result<InputKind, CytoplexError> {
         {
             return Err(CytoplexError::UnsupportedInput {
                 path: text,
-                problem: "the folder is not a cytoplex store, a Zarr folder anndata >= 0.8 wrote (its root has no encoding-type 'anndata') or 10x output (it has no matrix.mtx or matrix.mtx.gz)".to_owned(),
+                problem: "the folder is not a cytoplex store, a Zarr folder anndata >= 0.8 wrote (its root has no encoding-type 'anndata', nor dataframes obs and var) or 10x output (it has no matrix.mtx or matrix.mtx.gz)".to_owned(),
                 accepted: "pass a cytoplex store to scan or concat; an AnnData .zarr folder; or a 10x matrix directory with matrix.mtx, barcodes.tsv and features.tsv or genes.tsv".to_owned(),
             });
         }

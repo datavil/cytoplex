@@ -17,6 +17,9 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Added
 
+- Files anndata-rs writes are read: an `.h5ad` file or `.zarr` folder whose root has no
+  `encoding-type` is an AnnData if its `obs` and `var` are the dataframes anndata >= 0.8 writes.
+  Blosc, which anndata-rs compresses with, is read in `.h5ad` files. (#70)
 - `scan()`, `convert()` and `concat()` read the Zarr folders `AnnData.write_zarr` writes (Zarr v2
   and v3, sharded or not) as they read `.h5ad` files: same arguments, same results. The folder
   is told by its content, not its name. A folder that is no known input is `CP-E120` with the
@@ -75,6 +78,8 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Changed
 
+- An `.h5ad` file compressed with an HDF5 filter cytoplex does not read, such as anndata's zstd, is
+  `CP-E120` naming the filter and the array; it was `CP-E110` about a folder of plugins. (#70)
 - `to_anndata()` and `sink_h5ad()` write the layer in use as `X`. A plan without
   `with_default_layer`, such as `scan(path).normalize_total(1e4, layer="counts").log1p()`,
   gave an object with no `X`; now `log1p` is its `X` and is no longer in `layers`.

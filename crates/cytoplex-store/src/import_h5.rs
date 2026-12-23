@@ -301,6 +301,32 @@ fn read_chunks_sized<T: H5Type>(
     Ok(())
 }
 
+/// The error of a failed read of `dataset`: `CP-E120` if a filter it is compressed with is
+/// not built in, else `CP-E110`. The library's message for the former is about a folder for
+/// plugins.
+fn read_failed(
+    file: &InputFile,
+    member: &str,
+    dataset: &Dataset,
+    error: &hdf5::Error,
+) -> CytoplexError {
+    let unknown = dataset
+        .filters()
+        .into_iter()
+        .find(|filter| !filter.is_available());
+    match unknown {
+        Some(filter) => file.unsupported(
+            member,
+            &format!(
+                "it is compressed with HDF5 filter {}, which is not read",
+                filter.id()
+            ),
+            "save the file again with compression=\"gzip\" or \"lzf\", or without compression",
+        ),
+        None => file.read_error(member, error),
+    }
+}
+
 /// Elements `range` of a 1-d dataset, converted to `T` by HDF5 (empty ranges read
 /// nothing).
 pub(crate) fn read_slice<T: H5Type>(
@@ -315,7 +341,7 @@ pub(crate) fn read_slice<T: H5Type>(
     dataset
         .read_slice_1d::<T, _>(range)
         .map(|values| values.into_raw_vec_and_offset().0)
-        .map_err(|error| file.read_error(member, error))
+        .map_err(|error| read_failed(file, member, dataset, &error))
 }
 
 /// Rows `rows` of a 2-d dataset of `width` columns as `f64`, booleans as 0 and 1.
@@ -335,13 +361,13 @@ pub(crate) fn read_rows(
         dataset
             .read_slice_2d::<bool, _>(slab)
             .map(|array| array.iter().copied().map(f64::from).collect())
-            .map_err(|error| file.read_error(member, error))
+            .map_err(|error| read_failed(file, member, dataset, &error))
     } else {
         dataset
             .read_slice_2d::<f64, _>(slab)
             // HDF5 fills the array in C order: take its buffer, no copy.
             .map(|array| array.into_raw_vec_and_offset().0)
-            .map_err(|error| file.read_error(member, error))
+            .map_err(|error| read_failed(file, member, dataset, &error))
     }
 }
 
