@@ -12,7 +12,6 @@ from typing import Any
 
 import cytoplex
 import numpy as np
-import pandas as pd  # pyright: ignore[reportMissingTypeStubs]
 import pytest
 from cytoplex.errors import CytoplexError
 from fixtures.make_anndata_rs import TARGET, content
@@ -20,6 +19,7 @@ from scipy import sparse
 
 anndata = pytest.importorskip("anndata")
 h5py = pytest.importorskip("h5py")
+pd = pytest.importorskip("pandas")
 
 # anndata, h5py and scipy ship without complete type information.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
