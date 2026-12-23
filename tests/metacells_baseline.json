@@ -2,7 +2,8 @@
  "checksums": {
   "cells.parquet": "826b6b4600e45e735a03cbccd07250ccc82513aca577d55ab5036317ce0648ff",
   "embeddings/X_pca/c/0/0": "52fca40b9bc2c44f143a83189165a76384b0165b413fb1cc469a672d86045c27",
-  "embeddings/X_pca/zarr.json": "8d1cceae1d78eb68aea43f1d354fba9d23105ec26fe96b4c0ada0374bc5df7bb",
+  "embeddings/X_pca/zarr.json": "a542f6bf8ebcb2d42c8b1bd0169480c39777c6de7324cac6803f7269b3f102cd",
+  "embeddings/X_pca/zarr.json#pca": "21cde3171b7fe913a40fb0d0821de0da5742e6db6bec7177d72b650bf82a406f",
   "embeddings/X_pca_loadings/c/0/0": "8077e53102b932cbf0552867ae843b8e76d666606187076c3bec509077601a42",
   "embeddings/X_pca_loadings/zarr.json": "0a5c4f3ee7d586969e2a4f264a381bf9c6aebdc436d61339c09f2819186ee9c3",
   "embeddings/X_umap/c/0/0": "977a8c30b16b616faf4fbf0636bd7c56d4127d8db600c47e1b2393a5b87cacfa",

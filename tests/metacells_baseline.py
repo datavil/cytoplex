@@ -46,6 +46,9 @@ from fixtures.pbmc import _MEMBER_PREFIX, fetch_pbmc3k  # pyright: ignore[report
 BASELINE = Path(__file__).with_name("metacells_baseline.json")
 #: Threads of the snapshot's explain, estimate and run.
 THREADS = 4
+#: Ends the name under which :func:`checksums` lists a PCA's variances, which are in the
+#: ``zarr.json`` of its embedding.
+PCA_VARIANCES = "#pca"
 #: Stands for the store's path in the snapshot's text.
 STORE = "<store>"
 
@@ -104,6 +107,14 @@ def checksums(store: Path, scanned: Path | None = None) -> dict[str, str]:
             if scanned is not None:
                 text = text.replace(json.dumps(str(scanned))[1:-1], STORE)
             data = text.encode()
+        if path.name == "zarr.json" and name.startswith("embeddings/"):
+            # Apart from the rest of the file: the variances follow the platform.
+            metadata = json.loads(data)
+            pca = metadata.get("attributes", {}).get("cytoplex", {}).pop("pca", None)
+            if pca is not None:
+                data = json.dumps(metadata).encode()
+                text = json.dumps(pca).encode()
+                found[f"{name}{PCA_VARIANCES}"] = hashlib.sha256(text).hexdigest()
         found[name] = hashlib.sha256(data).hexdigest()
     return found
 
@@ -111,12 +122,14 @@ def checksums(store: Path, scanned: Path | None = None) -> dict[str, str]:
 def follows_the_platform(name: str) -> bool:
     """Whether the last digits of the floats in the store file ``name`` depend on the
     platform: the C library's ``exp`` and ``log`` (feature statistics, connectivities)
-    and the processor's vector width (PCA), and so the UMAP layout. The snapshot is from
-    macOS on arm64; the neighbours, the labels and the layers are the same everywhere."""
+    and the processor's vector width (PCA and its variances), and so the UMAP layout. The
+    snapshot is from macOS on arm64; the neighbours, the labels and the layers are the same
+    everywhere."""
     return (
         name == "features.parquet"
         or (name.startswith("embeddings/") and "/c/" in name)
         or (name.startswith("graphs/") and "/data/c/" in name)
+        or name.endswith(PCA_VARIANCES)
     )
 
 
