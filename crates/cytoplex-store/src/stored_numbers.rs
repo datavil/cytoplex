@@ -225,6 +225,24 @@ pub(crate) trait StoredNumbers {
         let mut rest = out;
         for part in self.parts(range) {
             let (out, after) = rest.split_at_mut((part.end - part.start) as usize);
+            if self.element() == Element::F64 {
+                // The usual case, converted without a second copy.
+                let wide = self.read::<f64>(part)?;
+                let fits = out
+                    .par_iter_mut()
+                    .zip(&wide)
+                    .with_min_len(1 << 16)
+                    .map(|(out, &value)| {
+                        *out = value as f32;
+                        !value.is_finite() || out.is_finite()
+                    })
+                    .reduce(|| true, |one, other| one & other);
+                if !fits {
+                    return Ok(false);
+                }
+                rest = after;
+                continue;
+            }
             let Some(values) = self.read_f32(part)? else {
                 return Ok(false);
             };

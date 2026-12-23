@@ -3280,8 +3280,9 @@ what the first read adds to the process, in sizes of the matrix it returns.
   An `.h5ad` file was read a cell block at a time, each block copied twice by one thread. The
   copy into NumPy was never part of it: the arrays are handed over.
 - **Now** the arrays of the matrix are allocated once. A run of cell blocks is decoded, checked
-  and copied to its place in parallel; the rows of a file that need no sorting are read
-  straight to theirs. Values, dtypes and order are the same bits at any thread count.
+  and copied to its place in parallel; the rows of a file are read straight to theirs, and
+  sorted there if they have to be. Values, dtypes and order are the same bits at any thread
+  count.
 - **What is left:** on one or two threads a store takes 2.5 to 5 times as long as anndata,
   which copies uncompressed values from the system's cache and decodes nothing. That is the
   price of a store a fifth of the size: zstd decoding is most of the time. Only a layer
@@ -3298,6 +3299,11 @@ what the first read adds to the process, in sizes of the matrix it returns.
   `.h5ad` file with unsorted rows 4.8 / 1.5, with `int64` indices and `float64` values
   4.7 / 1.6. The last two took more than `memory_limit` counts for a result (3 times its size). A layer of 1,000,000 cells x 200,000 genes with one value: 56 MB
   before and 58 MB after, for a matrix of 4 MB.
+- **Unsorted `float64` rows** (`tests/test_memory_limit.py`: 77 MB matrix, 40,000 cells) still
+  took 2.0 to 2.2 times the matrix on this machine, and 2.6 on a CI runner: every part went
+  through the importer's builder and several arrays that grew and were freed. Sorted in the
+  matrix itself they take 1.3 to 1.4, at 1 and 10 threads. Rows that repeat a feature still go
+  through the builder.
 
 ## Reproducing
 

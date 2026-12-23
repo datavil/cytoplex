@@ -3,7 +3,7 @@ read in blocks by ``to_batches``: the same arrays, bit for bit, whatever is scan
 
 The inputs are stores in both layouts, ``.h5ad`` files and AnnData Zarr folders (v2 and v3),
 each with rows as a layer holds them, which are read straight to their place, and with rows
-that are not, which fall back. Also: a source replaced while it is read gives one version or
+that are not, which are sorted there or, where they repeat a feature, fall back. Also: a source replaced while it is read gives one version or
 an error, never both.
 """
 
@@ -46,12 +46,15 @@ def _parts(rows: str) -> dict[str, np.ndarray[Any, Any]]:
     dtypes = (np.float32, np.int32)
     if rows == "wide":
         dtypes = (np.float64, np.int64)
-    if rows == "unsorted":
+    if rows in ("unsorted", "repeated"):
         # Only in the second block, which keeps fewer entries than it stores.
         block = slice(4096, 8192)
         indices[block] = indices[block, ::-1]
         data[block, ::4] = 0
+        dtypes = (np.float64, np.int32)
+    if rows == "repeated":
         indices[4100, 1] = indices[4100, 0]
+        dtypes = (np.float32, np.int32)
     return {
         "data": data.ravel().astype(dtypes[0]),
         "indices": indices.ravel().astype(dtypes[1]),
@@ -136,7 +139,7 @@ def _assert_same_bits(left: Any, right: Any) -> None:
         assert one.tobytes() == other.tobytes(), part
 
 
-@pytest.mark.parametrize("rows", ["sorted", "wide", "unsorted"])
+@pytest.mark.parametrize("rows", ["sorted", "wide", "unsorted", "repeated"])
 @pytest.mark.parametrize("name", SOURCES)
 def test_a_layer_read_whole_is_the_layer_read_in_blocks(
     tmp_path: Path, name: str, rows: str

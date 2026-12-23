@@ -67,8 +67,13 @@ TERMINALS = [
     "count_cells",
     "aggregate",
 ]
-# The most a whole layer may add when read, in sizes of the matrix returned.
-LAYER_PEAK = {"store": 2.0, "h5ad": 1.5, "unsorted": 2.2, "zarr": 2.2}
+# The most a whole layer may add when read, in sizes of the matrix returned. Unsorted rows
+# are read and sorted in the matrix itself (1.0). Beside it are the ``float64`` values of
+# one part, 8 MiB or 0.11, and what the process adds for any file, 0.05 to 0.1 ("h5ad").
+# That is 1.2; the allocator may keep the freed values of some parts, and 1.8 has room for
+# five (measured 1.31 to 1.36). Holding the matrix twice, 2.0 and more, fails, as did rows
+# copied out of the importer's builder, 2.0 to 2.2.
+LAYER_PEAK = {"store": 2.0, "h5ad": 1.5, "unsorted": 1.8, "zarr": 2.2}
 # A sink of a store as it is, its embedding and graph included: nothing but the writer.
 COPIES = ["copy_zarr", "copy_h5ad"]
 
@@ -485,7 +490,7 @@ def test_reading_a_layer_whole_does_not_hold_it_twice(
 ) -> None:
     """The entries are decoded a part at a time, straight to their place (issue #72);
     decoding all of them first took 2.6 times the matrix, and 2.0 for a file. Rows of a
-    file that have to be sorted and converted are read a part at a time."""
+    file that have to be sorted are sorted in the matrix, and converted a part at a time."""
     source = store
     if kind != "store":
         source = tmp_path / ("source.zarr" if kind == "zarr" else "source.h5ad")

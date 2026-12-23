@@ -10,8 +10,9 @@
 //! matrices, and sparse ones stored in a way [`ArrayLayout`] does not read, go through
 //! the importer's readers (and the HDF5 library), one read at a time. A Zarr folder's
 //! sparse arrays are read the same way as [`ArrayLayout`]'s, by [`ZarrArray`] (issue 76).
-//! The whole matrix is read straight into its arrays where its rows allow it, else a part
-//! at a time ([`H5adLayer::read_whole`], issue 72).
+//! The whole matrix is read straight into its arrays, and rows out of order are sorted
+//! there; rows that repeat a feature go through the importer's builder, a part at a time
+//! ([`H5adLayer::read_whole`], issue 72).
 //! Does not: read `csc_matrix` (its rows are spread over the whole file: `CP-E120`, with
 //! the advice to convert), skip features (every feature of the rows is decoded), or keep
 //! the HDF5 file open (the library closes it once the layout is known).
@@ -290,9 +291,10 @@ impl H5adLayer {
     }
 
     /// Every row, canonical: the matrix [`H5adLayer::read_rows`] gives one cell block of
-    /// `grid` at a time (issue #72). A block whose rows are used as they are is read
-    /// straight to its place in the matrix; from the first that is not, rows are read a
-    /// part at a time and then copied.
+    /// `grid` at a time (issue #72). A block is read straight to its place in the matrix,
+    /// where its rows are sorted and lose their zeros if they have to; from the first that
+    /// needs more (sums of repeated features, an error to report), rows are read a part at
+    /// a time and then copied.
     ///
     /// # Errors
     /// Those of [`H5adLayer::read_rows`], for the first cell block that has one.
@@ -364,7 +366,7 @@ impl H5adLayer {
     }
 
     /// `cells` in runs of at most [`PART_ENTRIES`] stored entries, or one chunk's if that is
-    /// more, and at least one cell: sorting rows takes several times their size. All of
+    /// more, and at least one cell: summing rows takes several times their size. All of
     /// them for a matrix the library reads.
     fn row_parts(&self, cells: Range<u64>) -> Vec<Range<u64>> {
         let Source::Chunks {
@@ -388,9 +390,9 @@ impl H5adLayer {
         parts
     }
 
-    /// Read the rows of `cells` into `out` from its entry `at` on and add their ends; the
-    /// number of their entries. `None`, with no row added, if they have to go through
-    /// [`H5adLayer::read_rows`].
+    /// Read the rows of `cells` into `out` from its entry `at` on, put them in order there
+    /// and add their ends; the number of entries kept. `None`, with no row added, if they
+    /// have to go through [`H5adLayer::read_rows`].
     fn read_in_place<T: H5Value>(
         &self,
         cells: Range<u64>,
@@ -402,6 +404,7 @@ impl H5adLayer {
             indptr,
             indices,
             data,
+            booleans,
             ..
         } = &self.source
         else {
@@ -419,8 +422,15 @@ impl H5adLayer {
         // A change explains any other error, so it is reported first.
         version.check_unchanged()?;
         read_positions?;
-        if !read_values? || !is_canonical(row_starts, positions, values, self.n_features) {
+        if !read_values? {
             return Ok(None);
+        }
+        if !is_canonical(row_starts, positions, values, self.n_features) {
+            // The builder also makes sure that a boolean is 0 or 1.
+            if *booleans || !sort_rows(row_starts, positions, values, self.n_features) {
+                return Ok(None);
+            }
+            return Ok(Some(keep_nonzero(row_starts, at, out)));
         }
         out.indptr.extend(
             row_starts[1..]
@@ -585,6 +595,69 @@ fn is_canonical<P: Copy + Into<u64> + Sync, T: LayerValue>(
             // Without a branch, as `strictly_increasing`.
             && !data[row].iter().fold(false, |zero, value| zero | value.is_zero())
     })
+}
+
+/// Sort each row by feature where it is, in parallel; false, with the rows in any state, if
+/// one repeats a feature or has one that is not below `n_features`. `row_starts` as
+/// [`is_canonical`]'s `indptr`.
+///
+/// Beside the rows it takes room for one row per thread and 32 bytes per row.
+fn sort_rows<T: LayerValue>(
+    row_starts: &[u64],
+    indices: &mut [u32],
+    data: &mut [T],
+    n_features: u64,
+) -> bool {
+    let mut rows = Vec::with_capacity(row_starts.len() - 1);
+    let (mut indices, mut data) = (indices, data);
+    for pair in row_starts.windows(2) {
+        let entries = (pair[1] - pair[0]) as usize;
+        let (features, more_indices) = indices.split_at_mut(entries);
+        let (values, more_data) = data.split_at_mut(entries);
+        rows.push((features, values));
+        (indices, data) = (more_indices, more_data);
+    }
+    rows.into_par_iter()
+        .with_min_len(64)
+        .map_init(
+            Vec::new,
+            |entries: &mut Vec<(u32, T)>, (features, values)| {
+                if !strictly_increasing(features) {
+                    entries.clear();
+                    entries.extend(features.iter().copied().zip(values.iter().copied()));
+                    // Not stable: a row that repeats a feature is refused below.
+                    entries.sort_unstable_by_key(|entry| entry.0);
+                    for (at, &(feature, value)) in entries.iter().enumerate() {
+                        features[at] = feature;
+                        values[at] = value;
+                    }
+                }
+                strictly_increasing(features)
+                    && features
+                        .last()
+                        .is_none_or(|&last| u64::from(last) < n_features)
+            },
+        )
+        .all(|fine| fine)
+}
+
+/// Close the gaps that zeros leave in the rows read to entry `at` of `out` and on, and add
+/// the rows' ends; the number of entries kept. `row_starts` are their stored positions.
+fn keep_nonzero<T: LayerValue>(row_starts: &[u64], at: usize, out: &mut CsrMatrix<T>) -> usize {
+    let mut kept = at;
+    for pair in row_starts.windows(2) {
+        for entry in pair[0] - row_starts[0]..pair[1] - row_starts[0] {
+            let entry = at + entry as usize;
+            let value = out.data[entry];
+            if !value.is_zero() {
+                out.indices[kept] = out.indices[entry];
+                out.data[kept] = value;
+                kept += 1;
+            }
+        }
+        out.indptr.push(kept as u64);
+    }
+    kept - at
 }
 
 /// A layer value read from a sparse matrix's `data`.
