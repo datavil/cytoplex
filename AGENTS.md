@@ -418,6 +418,7 @@ The Rust tests run through cargo-nextest when it is installed (once per machine:
 ### On purpose only (not run by CI)
 
 ```bash
+uv build --wheel -o target/floors && uv run --no-project python scripts/floor_tests.py target/floors/*.whl   # issue 71: the lowest numpy, polars and scipy of pyproject.toml, in an environment of its own (~1 min after the build; CI runs it in its own job, `floors`)
 uv run --directory tests python -m fixtures.make_reference   # regenerate scanpy references
 uv run cargo test --release -p cytoplex-exec --test it -- thread_scaling:: --ignored --nocapture   # 5.2 thread scaling on pbmc3k (timings)
 uv run cargo bench -p cytoplex-exec --bench kernels   # 5.3 SIMD kernel benches (criterion, timings)

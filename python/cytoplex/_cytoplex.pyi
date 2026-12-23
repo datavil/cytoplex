@@ -3574,7 +3574,8 @@ class Embedding:
         Raises
         ------
         BufferError
-            ``dl_device`` names a device other than the CPU.
+            ``dl_device`` names a device other than the CPU (NumPy's own error: another
+            class before NumPy 2.4).
         MemoryLimitError
             ``CP-E401``: the plan cannot run within the default memory limit.
         NotImplementedYetError

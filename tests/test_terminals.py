@@ -295,6 +295,20 @@ def test_table_dtypes_after_the_handoff(store: Path) -> None:
     assert lazy.collect().equals(cells)
 
 
+def test_lazy_enums_stay_enums(store: Path) -> None:
+    """Also on Polars 1.30 and 1.31, whose IO sources lose the dtype (issue 71)."""
+    features = cytoplex.scan(store).features
+    symbols = pl.Enum(["CD3E", "CD4", "MS4A1"])
+    lazy = features.lazy()
+    assert lazy.collect_schema() == features.to_polars().schema
+    assert lazy.collect().schema == features.to_polars().schema
+    assert lazy.select("symbol").collect().schema["symbol"] == symbols
+    found = lazy.filter(pl.col("symbol") > "CD3E").select("feature_id").collect()
+    assert found["feature_id"].to_list() == ["ENSG02", "ENSG03"]
+    first = lazy.head(2).filter(pl.col("symbol") != "CD3E").collect()
+    assert first["feature_id"].to_list() == ["ENSG02"]
+
+
 def test_arrays_are_handed_over_without_a_copy(store: Path) -> None:
     """Every NumPy array (also inside SciPy) is the memory Rust filled, writeable."""
     layer = cytoplex.scan(store).layer("counts")

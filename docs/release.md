@@ -104,7 +104,8 @@ The workflow is `.github/workflows/release.yml`. It runs in four steps:
    exist.
 2. It calls the CI workflow. CI runs lint with every AGENTS.md command, then the tests
    and the wheels on all six platforms. Each wheel is installed in a clean environment
-   on Python 3.10 and run through a small pipeline by `scripts/wheel_smoke.py`.
+   on Python 3.10 and run through a small pipeline by `scripts/wheel_smoke.py`. A run by hand also tests the lowest numpy, polars
+   and scipy that `pyproject.toml` accepts (`scripts/floor_tests.py`); a release skips lint and tests.
 3. It builds the sdist.
 4. It publishes CI's wheels and the sdist with
    [PyPI trusted publishing](https://docs.pypi.org/trusted-publishers/). Publishing

@@ -148,6 +148,11 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   `with_features()` computes in the same plan from a layer, a feature embedding or another such
   column is left out too; until now it was kept, with the values of the cells. Compute it
   again after `aggregate()` for the groups' own. (#16)
+- cytoplex installs beside older packages: it needs `numpy>=1.23.2`, `polars>=1.30` and
+  `scipy>=1.9.2` instead of 2.2, 1.34 and 1.15. So anndata-rs, which needs `polars<1.32`, fits in
+  the same environment. These are the lowest versions the tests pass with, and CI installs exactly
+  them. On Polars before 1.32, categorical columns are copied once when a table is handed
+  over. (#71)
 
 - `Matrix.to_scipy()` reads a whole layer about twice as fast, as fast as
   `anndata.read_h5ad(path).X` on several cores, from a store, an `.h5ad` file and an AnnData
@@ -183,6 +188,9 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 - `estimate()` is closer to what a run takes: for the same plans 1.2 to 2.3 times the measured
   peak instead of 1.4 to 3.3 times. Reading a matrix takes less memory too, 802 to 630 MB for
   the `normalize_total()` of those 10,000 cells. (#69)
+- An error found when a `rank_genes_groups()` or `differential_expression()` frame is collected,
+  such as a group that does not exist, is cytoplex's own on Polars 1 too (`ResolutionError`,
+  `CP-E214`). Polars 1 raised its `ComputeError` with the text of ours. (#71)
 
 ## [0.3.0] - 2026-12-21
 

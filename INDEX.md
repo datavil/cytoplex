@@ -83,7 +83,7 @@ such as memory limits and thread counts). Snapshot files are in
 | `docs/` | The docs site: `format.md` (the store format spec), `errors.md` (generated), migration guides, `plotting.md`, `release.md` (the release checklist), and `tutorials/` (clustering and interop, each with runnable scripts) |
 | `design/` | Design notes that are not on the docs site: `format-0.3.md`, the plan for store format 0.3 and several modalities (#51) |
 | `scripts/agents_commands.py` | Runs the full check, the commands listed in AGENTS.md under "Commands". `--only TEXT` runs some of them; `--check-clean` also fails if the working tree changed |
-| `scripts/` (others) | `llms_txt.py`, `stubs.py`, `docs_hooks.py` (mkdocs hooks that read the plan files), `error_registry.py`, `rust_tests.py`, `wheel_smoke.py`, `release_version.py`, `remote_store_tests.py` |
+| `scripts/` (others) | `llms_txt.py`, `stubs.py`, `docs_hooks.py` (mkdocs hooks that read the plan files), `error_registry.py`, `rust_tests.py`, `wheel_smoke.py`, `floor_tests.py` (the lowest numpy, polars and scipy), `release_version.py`, `remote_store_tests.py` |
 | `benchmarks/suite/` | Task 10.3's benchmark suite against scanpy and rapids-singlecell, with a baseline regression check (`baseline-darwin-arm64.json`) |
 | `benchmarks/scanpy_workflow/` | One-off timing scripts. See [its README](benchmarks/scanpy_workflow/README.md); `interleave.py` is the fair-timing harness, and `profile_100k/` holds the latest report |
 | `memory/` | Lessons learned, indexed in [memory/README.md](memory/README.md) |

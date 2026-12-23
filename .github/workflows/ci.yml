@@ -160,6 +160,23 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
+  # The lowest numpy, polars and scipy that pyproject.toml accepts, installed beside the
+  # wheel built above (issue 71).
+  floors:
+    name: lowest dependency versions
+    needs: wheels
+    if: ${{ !inputs.wheels_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3 # upstream publishes no floating major tag
+      - uses: actions/download-artifact@v7
+        with:
+          name: wheel-ubuntu-24.04-x86_64
+          path: dist
+      - run: uv run --no-project python scripts/floor_tests.py dist/*.whl
+
   # Reserved for task 9.7: GPU tests on a self-hosted runner with the `gpu` label.
   # Disabled until that runner exists, so no job ever queues waiting for it.
   gpu:

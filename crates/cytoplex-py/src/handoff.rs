@@ -5,7 +5,7 @@
 //! Does: hand a Rust Polars frame to Python Polars without copying its buffers (the
 //! Arrow PyCapsule interface, `__arrow_c_stream__`, read by `pl.DataFrame`: Python
 //! takes over the Rust buffers and frees them through Arrow's release callback, every
-//! dtype kept, `Enum` included); move a Rust `Vec` into a NumPy array (no copy: the
+//! dtype kept, `Enum` included, which a Polars before 1.32 gets by a cast); move a Rust `Vec` into a NumPy array (no copy: the
 //! array owns the buffer); build a `scipy.sparse.csr_matrix` from a layer's CSR
 //! (`int32` index arrays when they fit, `int64` otherwise, as SciPy picks: the values
 //! moved, the `int32` indices or `int64` offsets reinterpreted in place, the other
@@ -34,7 +34,7 @@ use numpy::{
 };
 use polars::prelude::{
     Column, CompatLevel, DataFrame, DataType, Float32Chunked, Float64Chunked, IntoColumn,
-    IntoSeries, Series, UInt32Chunked,
+    IntoSeries, PlSmallStr, Series, UInt32Chunked,
 };
 use polars_arrow::ffi::export_iterator;
 use pyo3::prelude::*;
@@ -96,10 +96,55 @@ pub fn to_polars<'py>(py: Python<'py>, mut frame: DataFrame) -> PyResult<Bound<'
     if frame.first_col_n_chunks() > 1 && frame.columns().iter().any(is_wide) {
         frame.rechunk_mut();
     }
+    let dtypes = frame.columns().iter();
+    let enums: Vec<(PlSmallStr, DataType)> = dtypes
+        .filter(|column| matches!(column.dtype(), DataType::Enum(..)))
+        .map(|column| (column.name().clone(), column.dtype().clone()))
+        .collect();
     // `into_struct` aligns the columns' chunks, so no copy for aligned ones.
     let series = frame.into_struct("".into()).into_series();
     let stream = Bound::new(py, ArrowStream { series })?;
-    py.import("polars")?.getattr("DataFrame")?.call1((stream,))
+    let polars = py.import("polars")?;
+    let frame = polars.getattr("DataFrame")?.call1((stream,))?;
+    restore_enums(&polars, frame, &enums)
+}
+
+/// `frame` with each column of `enums` (its name and its dtype) an `Enum` again.
+///
+/// Polars before 1.32 does not know the Arrow metadata that marks an `Enum` and gives a
+/// `Categorical` (issue 71): such a column is cast, which copies it. Later versions give
+/// the `Enum`, and nothing is done.
+fn restore_enums<'py>(
+    polars: &Bound<'py, PyModule>,
+    frame: Bound<'py, PyAny>,
+    enums: &[(PlSmallStr, DataType)],
+) -> PyResult<Bound<'py, PyAny>> {
+    if enums.is_empty() {
+        return Ok(frame);
+    }
+    let known = frame.getattr("schema")?;
+    let enum_type = polars.getattr("Enum")?;
+    let casts = PyDict::new(polars.py());
+    for (name, dtype) in enums {
+        let DataType::Enum(categories, _) = dtype else {
+            continue;
+        };
+        if !known.get_item(name.as_str())?.is_instance(&enum_type)? {
+            let categories: Vec<&str> = categories.categories().values_iter().collect();
+            casts.set_item(name.as_str(), enum_type.call1((categories,))?)?;
+        }
+    }
+    if casts.is_empty() {
+        return Ok(frame);
+    }
+    frame.call_method1("cast", (casts,))
+}
+
+/// Whether the installed Python `package` is `version` (major, minor) or later.
+pub fn version_at_least(py: Python<'_>, package: &str, version: (u32, u32)) -> PyResult<bool> {
+    let installed: String = py.import(package)?.getattr("__version__")?.extract()?;
+    let mut parts = installed.split('.').map(|part| part.parse().unwrap_or(0));
+    Ok((parts.next().unwrap_or(0), parts.next().unwrap_or(0)) >= version)
 }
 
 /// A CSR matrix's index arrays in the dtype SciPy would pick: `int32` when every index

@@ -378,3 +378,19 @@ def test_pyproject_declares_the_runtime_dependencies() -> None:
     )
     for name in names:
         assert re.search(rf'import\("{name}[".]', bindings), name
+
+
+def test_the_dependency_floors_are_what_ci_installs() -> None:
+    # Issue 71: the floors were versions nobody had tested.
+    script = _load_script("floor_tests")
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert list(script.floors(text)) == ["numpy", "polars", "scipy"]
+    for wrong in ('"numpy"', '"numpy>=2,<3"', '"numpy==2.2"'):
+        with pytest.raises(ValueError, match="name>=version"):
+            script.floors(f"[project]\ndependencies = [\n    {wrong},\n]\n")
+    for name in script.TESTS:
+        assert (ROOT / "tests" / f"test_{name}.py").is_file(), name
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    job = ci.split("\n  floors:\n", 1)[1].split("\n  gpu:\n", 1)[0]
+    assert "needs: wheels" in job
+    assert "scripts/floor_tests.py dist/*.whl" in job

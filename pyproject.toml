@@ -27,11 +27,14 @@ classifiers = [
 dynamic = ["version"]
 # What the extension imports at run time (task 10.6): Polars frames from every table
 # terminal, NumPy arrays from `to_numpy`/`pull`, SciPy matrices from `to_scipy`. The
-# floors are the dev group's, the versions the test suite runs.
+# floors are the lowest versions the tests pass with (scripts/floor_tests.py, the `floors`
+# job of ci.yml, issue 71). numpy and scipy: the first with wheels for Python 3.11, the
+# oldest Python the test suite runs on. polars: before 1.30 `collect()` of a lazy frame
+# replaces cytoplex's coded errors by its own.
 dependencies = [
-    "numpy>=2.2",
-    "polars>=1.34",
-    "scipy>=1.15",
+    "numpy>=1.23.2",
+    "polars>=1.30",
+    "scipy>=1.9.2",
 ]
 
 [project.urls]

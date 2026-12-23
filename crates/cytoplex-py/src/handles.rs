@@ -1449,7 +1449,8 @@ impl PyEmbedding {
     /// Raises
     /// ------
     /// BufferError
-    ///     ``dl_device`` names a device other than the CPU.
+    ///     ``dl_device`` names a device other than the CPU (NumPy's own error: another
+    ///     class before NumPy 2.4).
     /// MemoryLimitError
     ///     ``CP-E401``: the plan cannot run within the default memory limit.
     /// NotImplementedYetError
@@ -1479,6 +1480,13 @@ impl PyEmbedding {
         // Only the arguments the consumer gave, so NumPy applies its own defaults.
         let keywords = PyDict::new(py);
         keywords.set_item("stream", stream)?;
+        // NumPy before 2.1 takes only `stream` (issue 71). It exports the unversioned
+        // capsule, which every consumer must accept, and the array is new: a copy already.
+        // Another device is passed on, for NumPy to refuse.
+        let on_cpu = dl_device.map_or(Ok(true), |device| device.eq(self.__dlpack_device__()))?;
+        if on_cpu && !crate::handoff::version_at_least(py, "numpy", (2, 1))? {
+            return array.call_method("__dlpack__", (), Some(&keywords));
+        }
         for (name, value) in [("max_version", max_version), ("dl_device", dl_device)] {
             if let Some(value) = value {
                 keywords.set_item(name, value)?;

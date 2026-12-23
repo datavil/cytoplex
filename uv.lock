@@ -885,9 +885,9 @@ interop = [
 requires-dist = [
     { name = "anndata", marker = "python_full_version >= '3.11' and extra == 'plot'", specifier = ">=0.12.19" },
     { name = "cellestial", marker = "python_full_version >= '3.11' and extra == 'plot'", specifier = ">=1.0.1" },
-    { name = "numpy", specifier = ">=2.2" },
-    { name = "polars", specifier = ">=1.34" },
-    { name = "scipy", specifier = ">=1.15" },
+    { name = "numpy", specifier = ">=1.23.2" },
+    { name = "polars", specifier = ">=1.30" },
+    { name = "scipy", specifier = ">=1.9.2" },
 ]
 provides-extras = ["plot"]
 

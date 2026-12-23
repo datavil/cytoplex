@@ -141,16 +141,21 @@ def test_consumer_shares_the_exported_pointer(store: Path) -> None:
 def test_versioned_capsule_and_copy(store: Path) -> None:
     embedding = _pca(store).embedding("X_pca")
     capsule = embedding.__dlpack__(max_version=(1, 0))
-    assert "dltensor_versioned" in repr(capsule)
+    # NumPy before 2.1 exports the older capsule, which every consumer reads (issue 71).
+    versioned = np.lib.NumpyVersion(np.__version__) >= "2.1.0"
+    assert ("dltensor_versioned" in repr(capsule)) == versioned
     # copy=True still exports (a copy NumPy makes), copy=False refuses nothing on the CPU.
     copied = embedding.__dlpack__(copy=True)
     assert "dltensor" in repr(copied)
     assert "dltensor" in repr(embedding.__dlpack__(copy=False))
+    assert "dltensor" in repr(embedding.__dlpack__(dl_device=(1, 0)))
 
 
 def test_other_device_is_refused(store: Path) -> None:
     embedding = _pca(store).embedding("X_pca")
-    with pytest.raises(BufferError):
+    # NumPy refuses it, each version with its own class (issue 71).
+    recent = np.lib.NumpyVersion(np.__version__) >= "2.4.0"
+    with pytest.raises(BufferError if recent else (ValueError, TypeError)):
         embedding.__dlpack__(dl_device=(2, 0))  # kDLCUDA
 
 

@@ -164,5 +164,6 @@ def test_example_runs(
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
     report: list[str] = []
     runner.run(test, out=report.append)
-    assert runner.tries > 0, f"{name}: no example ran"
+    # Not `runner.tries`: before Python 3.13 it leaves out examples marked `+SKIP`.
+    assert test.examples, f"{name}: no example"
     assert runner.failures == 0, "".join(report)

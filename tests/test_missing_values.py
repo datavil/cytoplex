@@ -80,7 +80,9 @@ def test_missing_metadata_is_null(tmp_path: Path) -> None:
     assert score[2] == 0.0 and math.copysign(1.0, score[2]) == -1.0
     assert score[3] == math.inf
     assert not frame["score"].is_nan().any()
-    assert frame["cell_type"].dtype == pl.Enum(["B", "T"])
+    # Read by cytoplex: Polars before 1.32 reads the file's Enum as a Categorical.
+    cells = _cytoplex.scan(store).cells.to_polars()
+    assert cells["cell_type"].dtype == pl.Enum(["B", "T"])
 
 
 def test_absent_matrix_entries_are_not_stored_as_null_or_nan(tmp_path: Path) -> None:

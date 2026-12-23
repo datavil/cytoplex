@@ -13,21 +13,11 @@ use cytoplex_plan::Plan;
 use cytoplex_store::{AtlasSource, TableAxis};
 use polars::prelude::DataFrame;
 use pyo3::prelude::*;
-use pyo3::types::{PyCFunction, PyDict, PyIterator, PyList, PyTuple};
 
 use crate::errors::to_py_err;
 use crate::handoff;
+use crate::lazy_source;
 use crate::materialize::Materialized;
-
-/// The arguments Polars calls an IO source with: the columns to read (`None` for all),
-/// the filter and the number of first rows to read, before it applies (`None` for neither),
-/// and a batch size (a hint, not used).
-type SourceArguments<'py> = (
-    Option<Vec<String>>,
-    Option<Bound<'py, PyAny>>,
-    Option<usize>,
-    Option<usize>,
-);
 
 /// The lazy frame over the `axis` table of `store`, the store the bare scan `plan` reads.
 ///
@@ -43,41 +33,16 @@ pub fn lazy_frame(
         .detach(|| store.source.table_layout(axis))
         .map_err(|error| to_py_err(py, &error))?;
     let schema = handoff::to_polars(py, layout.clone())?.getattr("schema")?;
-    let source = PyCFunction::new_closure(
-        py,
-        None,
-        None,
-        move |arguments: &Bound<'_, PyTuple>,
-              _: Option<&Bound<'_, PyDict>>|
-              -> PyResult<Py<PyIterator>> {
-            let py = arguments.py();
-            // The whole value, not only its path: it keeps a collected Atlas's temporary
-            // store alive as long as the lazy frame can be collected.
-            let store = &store;
-            let (names, predicate, n_rows, _): SourceArguments<'_> = arguments.extract()?;
-            let frame = py
-                .detach(|| read(&store.source, &plan, axis, &layout, names.as_deref()))
-                .map_err(|error| to_py_err(py, &error))?;
-            let mut frame = handoff::to_polars(py, frame)?;
-            if let Some(names) = names {
-                frame = frame.call_method1("select", (names,))?;
-            }
-            // `n_rows` counts the rows read, before the filter: `.head(n).filter(...)`.
-            if let Some(n_rows) = n_rows {
-                frame = frame.call_method1("head", (n_rows,))?;
-            }
-            if let Some(predicate) = predicate {
-                frame = frame.call_method1("filter", (predicate,))?;
-            }
-            Ok(PyList::new(py, [frame])?.try_iter()?.unbind())
-        },
-    )?;
-    let keywords = PyDict::new(py);
-    keywords.set_item("schema", schema)?;
     // A stored table does not change: a query that uses it twice may read it once.
-    keywords.set_item("is_pure", true)?;
-    py.import("polars.io.plugins")?
-        .call_method("register_io_source", (source,), Some(&keywords))
+    lazy_source::lazy_frame(py, &schema, true, move |py, names| {
+        // The whole value, not only its path: it keeps a collected Atlas's temporary
+        // store alive as long as the lazy frame can be collected.
+        let store = &store;
+        let frame = py
+            .detach(|| read(&store.source, &plan, axis, &layout, names))
+            .map_err(|error| to_py_err(py, &error))?;
+        handoff::to_polars(py, frame)
+    })
 }
 
 /// The columns `names` (`None` for all) of the `axis` table, if `source` is still the

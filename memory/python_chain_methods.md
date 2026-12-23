@@ -9,8 +9,8 @@ new chain method is one method there (its stub is generated from it since 7.6:
 from both sources).
 
 **Works:** a result that is a frame, not a plan member (6.10's DE), stays lazy through
-`pl.defer(function, schema=...)` with a `PyCFunction::new_closure` that runs the
-algorithm with the GIL released: one return type (`pl.LazyFrame`), nothing read until
+`lazy_source.rs` (a Polars IO source; `pl.defer` until issue 71) over a closure that runs
+the algorithm with the GIL released: one return type (`pl.LazyFrame`), nothing read until
 `.collect()` (R1). Check names against the plan when the method is called (`Output::members`)
 so errors still fire at build time.
 
