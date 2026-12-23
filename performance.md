@@ -3210,7 +3210,7 @@ marrow cells repeated 6 times; scaled is `scale(max_value=10)`.
 - **Accuracy** against the exact PCA of the scaled layers, 10 and 50 components: variances
   within 1.8e-8, the largest angle between the spans 2.5e-4 rad (tolerance 1e-2). The same bits
   on 1, 3 and 10 threads and with the input held or streamed.
-- **Where cytoplex still loses:** pbmc3k, by 0.1 s. What is left there is the `f64` dense algebra of
+- **Where cytoplex still loses:** pbmc3k, by 0.1 s (0.05 s since Dec 23, 2026, below). What is left there is the `f64` dense algebra of
   about 16 blocks of 60 columns, most of it on one thread; scanpy's ARPACK iterates one
   `float32` vector at a time on a matrix that small.
 - **Not helped:** a layer dense without a repeated value per gene, which is still read value by
@@ -3220,6 +3220,48 @@ marrow cells repeated 6 times; scaled is `scale(max_value=10)`.
   (8.3 s, against 12.5 s before, one run each).
 - Pure noise (20,000 cells, 2,000 genes, 10 components), the hardest spectrum, took 1.65 s
   against 1.54 s before (one run each).
+
+### The dense steps of a small PCA
+
+Measured Dec 23, 2026: Apple M4 Pro (12 cores, 24 GB), release builds of `2e7b19c` (before) and of
+this change (after), scanpy 1.12.5; 50 components, 10 threads, stored layers, the arms in
+alternating order for 7 rounds, a fresh process each, on a machine in use (load 3 to 5).
+Seconds: the median over the rounds of each process's fastest warm run, `select("X_pca:0")`,
+which reads and decodes the layer, runs the PCA and writes nothing; scanpy has the matrix in
+memory. Peak: `to_numpy` of the embedding, one per process, medians of 7 runs. 2,000 highly variable
+genes of pbmc3k and of 17,125 bone marrow cells repeated 6 times; scaled is `scale(max_value=10)`.
+
+| input | before (s) | after (s) | scanpy (s) | after / scanpy | before (MB) | after (MB) |
+|---|---|---|---|---|---|---|
+| pbmc3k, scaled | 0.176 | 0.144 | 0.092 | 1.6x | 232 | 228 |
+| pbmc3k, log | 0.118 | 0.095 | 0.088 | 1.1x | 112 | 111 |
+| 102k cells, scaled | 1.028 | 1.016 | 1.647 | 0.62x | 663 | 661 |
+| 102k cells, log | 0.447 | 0.449 | 1.856 | 0.24x | 397 | 396 |
+
+- **Where the time went** (stored scaled layers, before to after, ms, fastest of 15 traced
+  runs, before the dense steps had threads of their own):
+
+  | step | pbmc3k | 102k cells |
+  |---|---|---|
+  | reading and decoding | 12 | 190 |
+  | the passes | 27 | 646 |
+  | products with the basis | 44 to 28 | 43 to 29 |
+  | orthonormalising the blocks | 31 to 18 | 29 to 18 |
+  | eigendecompositions of the basis | 54 | 46 |
+  | restarts | 9 | 7 |
+
+- **What changed:** `Q^T x` was cut into parts by the basis's blocks, and after a restart one block
+  holds 240 of up to 360 columns, so one thread did most of the work; it is now cut by rows. A new
+  block is orthonormalised by a QR of four parts of its rows and an SVD of their `R`s (a tall-skinny
+  QR). The dense steps run on four threads of their own: on the run's pool every one of its
+  threads came to hold packing buffers, 10 MB more at the peak on pbmc3k.
+- **The remaining gap** (pbmc3k scaled, 0.05 s) is one-thread work: six eigendecompositions of a
+  basis of up to 360 columns, 0.054 s in all, more than half of scanpy's whole time. A flat spectrum needs
+  16 products there, and each check needs one. scanpy's ARPACK works on `float32` vectors one at a
+  time, with Apple's Accelerate. The gap does not grow with the cells: the dense steps cost the
+  same at 102k, where cytoplex is ahead.
+- **`float32` products** were not built: the passes are 0.03 s of pbmc3k's 0.14 s, so they
+  could not close the gap even at no cost, and the larger input is already ahead.
 
 ## A store in one file against a folder (issue #75)
 

@@ -33,6 +33,11 @@
   (keep the leading Ritz vectors, `T` their eigenvalues, the next block unchanged) caps
   it; the residual formula still holds. Keep at least 240 directions: 4 widths of 20 no
   longer settled pure noise in 30 products.
+- **Cut dense products by rows, not by blocks** (issue #29): after a restart one block holds most
+  of the basis, so parts made of blocks leave one thread with the work. And run them on as
+  many threads as parts (`dense_pool`): in the wide pool every thread ends up keeping gemm's packing
+  buffers (10 MB on pbmc3k). Time a PCA with `select("X_pca:0")`: `_execute` also streams every
+  stored layer, and `to_numpy` also writes and syncs a temporary store (0.1 s).
 - Centring stays implicit but per row: `w = x Q - mu^T Q`, then `C Q = X^T W - mu (sum w)`.
   `X^T X Q - n mu mu^T Q` cancels catastrophically (1.7e-2 off at means of 1e7,
   bug-hunter). Identical cells: total variance 0, report variance 0 and ratio NaN. Sketch `X^T Omega - mu (1^T

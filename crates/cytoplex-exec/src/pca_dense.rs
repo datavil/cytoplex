@@ -3,7 +3,7 @@
 //!
 //! Does: hold row-major `f64` matrices ([`Dense`]: features x columns, as the passes fold
 //! them); grow the PCA's Krylov basis by one block ([`Krylov::grow`]: project the block's
-//! product off the basis twice, orthonormalise it by a thin SVD and drop the directions
+//! product off the basis twice, orthonormalise it by a QR and a thin SVD and drop the directions
 //! it no longer adds), with the covariance on the basis (`T = Q^T C Q`) grown beside it,
 //! so the products themselves are not kept; compress it to its leading Ritz vectors
 //! ([`Krylov::restart`], a thick restart: issue #29); find the leading eigenpairs of `T`
@@ -13,8 +13,8 @@
 //! zero variance when the data has fewer than `n_components` directions, with
 //! scikit-learn's sign rule (`svd_flip(u_based_decision=False)`: the largest absolute
 //! loading of each component is positive). faer runs without its `rayon` feature, so
-//! every faer call is sequential; the products with the basis are cut into a fixed number
-//! of parts run in parallel on the current pool ([`PRODUCT_PARTS`], task 5.15), a cut that
+//! every faer call is sequential; the products with the basis and the QR are cut into a fixed
+//! number of parts run in parallel on the current pool ([`PRODUCT_PARTS`], task 5.15), a cut that
 //! does not depend on the threads, so every step gives the same bits on any thread count
 //! (R11).
 //! Does not: read the data or decide when to stop (see `pca.rs`).
@@ -24,11 +24,33 @@ use faer::linalg::matmul::matmul;
 use faer::{Accum, Mat, MatMut, MatRef, Par, Side};
 use rayon::prelude::*;
 
-/// Parts a product with the basis is cut into: fixed, so the bits do not depend on the
+/// Parts a product with the basis or a QR is cut into: fixed, so the bits do not depend on the
 /// thread count. Few, because every thread whose gemm runs keeps its own packing buffers
 /// (32-wide groups on 10 threads cost ~20 MB more at the peak); four cost no more than two
 /// and took 10% off a small PCA (issue #29).
 const PRODUCT_PARTS: usize = 4;
+
+/// The threads the dense steps run on, one per part, for a run of more `threads`; `None`
+/// otherwise, for the run's own pool. A thread keeps gemm's packing buffers once it ran a
+/// part, and in a wide pool every thread runs one in time: 10 MB more at the peak of
+/// a small PCA on 10 threads (issue #29).
+///
+/// # Errors
+/// `CP-E502` if a thread cannot be started.
+pub(crate) fn dense_pool(threads: usize) -> Result<Option<rayon::ThreadPool>, CytoplexError> {
+    if threads <= PRODUCT_PARTS {
+        return Ok(None);
+    }
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(PRODUCT_PARTS)
+        .thread_name(|index| format!("cytoplex-pca-{index}"))
+        .build()
+        .map(Some)
+        .map_err(|error| CytoplexError::ThreadStart {
+            threads: PRODUCT_PARTS as u64,
+            problem: error.to_string(),
+        })
+}
 
 /// A singular value of a new block at most this times the block's norm is a direction
 /// the basis already holds (rounding), and is dropped.
@@ -233,31 +255,41 @@ impl Krylov {
         (eigenvalues, loadings)
     }
 
-    /// `Q^T x` (basis columns x `x`'s columns), the blocks of `Q` in
-    /// [`PRODUCT_PARTS`] parts run in parallel on the current pool.
+    /// `Q^T x` (basis columns x `x`'s columns), the rows in [`PRODUCT_PARTS`] parts run in
+    /// parallel on the current pool and added in order. Cut by rows, not by blocks: after a
+    /// restart one block holds most of the columns (issue #29).
     fn coefficients(&self, x: &Dense) -> Mat<f64> {
-        let parts: Vec<Vec<Mat<f64>>> = self
-            .blocks
-            .par_chunks(self.blocks.len().div_ceil(PRODUCT_PARTS).max(1))
-            .map(|blocks| {
-                let product = |block: &Dense| {
-                    let mut part = Mat::zeros(block.columns, x.columns);
-                    let left = block.view().transpose();
-                    matmul(part.as_mut(), Accum::Replace, left, x.view(), 1.0, Par::Seq);
-                    part
-                };
-                blocks.iter().map(product).collect()
-            })
-            .collect();
         let columns = self.blocks.iter().map(|block| block.columns).sum();
         let mut coefficients = Mat::zeros(columns, x.columns);
-        let mut start = 0;
-        for part in parts.iter().flatten() {
-            coefficients
-                .as_mut()
-                .subrows_mut(start, part.nrows())
-                .copy_from(part);
-            start += part.nrows();
+        if x.columns == 0 || x.rows == 0 {
+            return coefficients;
+        }
+        let size = x.rows.div_ceil(PRODUCT_PARTS);
+        let parts: Vec<Mat<f64>> = x
+            .values
+            .par_chunks(size * x.columns)
+            .enumerate()
+            .map(|(part, values)| {
+                let rows = values.len() / x.columns;
+                let right = MatRef::from_row_major_slice(values, rows, x.columns);
+                let mut product = Mat::zeros(columns, x.columns);
+                let mut start = 0;
+                for block in &self.blocks {
+                    matmul(
+                        product.as_mut().subrows_mut(start, block.columns),
+                        Accum::Replace,
+                        block.view().subrows(part * size, rows).transpose(),
+                        right,
+                        1.0,
+                        Par::Seq,
+                    );
+                    start += block.columns;
+                }
+                product
+            })
+            .collect();
+        for part in &parts {
+            coefficients += part;
         }
         coefficients
     }
@@ -348,14 +380,73 @@ impl Ritz {
 /// times `scale` (the norm of the matrix `rest` is left of), and `R` with
 /// `rest = vectors x R` up to the dropped directions.
 ///
+/// A matrix tall enough is cut into [`PRODUCT_PARTS`] parts of rows, a QR of each run in
+/// parallel on the current pool, and the SVD is that of their `R`s stacked (a tall-skinny
+/// QR): as accurate as the SVD of the whole, in 60% of its time (issue #29).
+///
 /// # Errors
 /// `CP-E215` if the SVD does not converge (a non-finite matrix).
 pub(crate) fn orthonormal(rest: &Dense, scale: f64) -> Result<(Dense, Mat<f64>), CytoplexError> {
-    if scale == 0.0 || rest.columns == 0 {
-        return Ok((Dense::zeros(rest.rows, 0), Mat::zeros(0, rest.columns)));
+    let columns = rest.columns;
+    if scale == 0.0 || columns == 0 {
+        return Ok((Dense::zeros(rest.rows, 0), Mat::zeros(0, columns)));
     }
-    let svd = rest
-        .view()
+    if rest.rows < PRODUCT_PARTS * columns {
+        let (left, coupling) = leading_svd(rest.view(), scale)?;
+        return Ok((Dense::from_faer(left.as_ref()), coupling));
+    }
+    let size = rest.rows.div_ceil(PRODUCT_PARTS);
+    let parts: Vec<(Mat<f64>, Mat<f64>)> = rest
+        .values
+        .par_chunks(size * columns)
+        .map(|values| {
+            let rows = values.len() / columns;
+            let qr = MatRef::from_row_major_slice(values, rows, columns).qr();
+            (qr.compute_thin_Q(), qr.thin_R().to_owned())
+        })
+        .collect();
+    // The last part may have fewer rows than columns, so a shorter `R`.
+    let stacked_rows = parts.iter().map(|(_, r)| r.nrows()).sum();
+    let mut stacked = Mat::zeros(stacked_rows, columns);
+    let mut starts = Vec::with_capacity(parts.len());
+    let mut start = 0;
+    for (_, r) in &parts {
+        for column in 0..columns {
+            for row in 0..r.nrows().min(column + 1) {
+                stacked[(start + row, column)] = r[(row, column)];
+            }
+        }
+        starts.push(start);
+        start += r.nrows();
+    }
+    let (left, coupling) = leading_svd(stacked.as_ref(), scale)?;
+    let keep = left.ncols();
+    let mut vectors = Dense::zeros(rest.rows, keep);
+    if keep > 0 {
+        vectors
+            .values
+            .par_chunks_mut(size * keep)
+            .zip(&parts)
+            .zip(&starts)
+            .for_each(|((values, (q, _)), &start)| {
+                let rows = values.len() / keep;
+                matmul(
+                    MatMut::from_row_major_slice_mut(values, rows, keep),
+                    Accum::Replace,
+                    q.as_ref(),
+                    left.as_ref().subrows(start, q.ncols()),
+                    1.0,
+                    Par::Seq,
+                );
+            });
+    }
+    Ok((vectors, coupling))
+}
+
+/// The left singular vectors of `matrix` whose singular value is above [`DROP_TOLERANCE`]
+/// times `scale`, and those values times their right singular vectors.
+fn leading_svd(matrix: MatRef<'_, f64>, scale: f64) -> Result<(Mat<f64>, Mat<f64>), CytoplexError> {
+    let svd = matrix
         .thin_svd()
         .map_err(|_| not_converged("orthonormalising a Krylov block"))?;
     let singular = svd.S().column_vector();
@@ -363,10 +454,10 @@ pub(crate) fn orthonormal(rest: &Dense, scale: f64) -> Result<(Dense, Mat<f64>),
         .take_while(|&index| singular[index] > DROP_TOLERANCE * scale)
         .count();
     let right = svd.V();
-    let coupling = Mat::from_fn(keep, rest.columns, |row, column| {
+    let coupling = Mat::from_fn(keep, matrix.ncols(), |row, column| {
         singular[row] * right[(column, row)]
     });
-    Ok((Dense::from_faer(svd.U().subcols(0, keep)), coupling))
+    Ok((svd.U().subcols(0, keep).to_owned(), coupling))
 }
 
 /// The Frobenius norm of `matrix`.
@@ -493,6 +584,37 @@ mod tests {
             }
         }
         out
+    }
+
+    /// Tall matrices, cut into parts for the QR, with a part shorter than wide, a repeated
+    /// column and a tiny one: `vectors x R` is the matrix, and only its rank is kept.
+    #[test]
+    fn a_tall_block_is_orthonormalised_in_parts() {
+        for (rows, columns) in [(13, 3), (16, 4), (100, 7), (2001, 20)] {
+            let mut matrix = Dense {
+                rows,
+                columns,
+                values: (0..rows * columns)
+                    .map(|index| ((index * index + 7 * index) % 1009) as f64 - 500.0)
+                    .collect(),
+            };
+            for row in 0..rows {
+                let values = matrix.row_mut(row);
+                values[1] = values[0];
+                values[2] *= 1e-6;
+            }
+            let (vectors, coupling) = orthonormal(&matrix, norm(&matrix)).unwrap();
+            assert_eq!(vectors.columns, columns - 1, "{rows} x {columns}");
+            assert_orthonormal(&vectors);
+            for row in 0..rows {
+                for column in 0..columns {
+                    let value: f64 = (0..vectors.columns)
+                        .map(|inner| vectors.row(row)[inner] * coupling[(inner, column)])
+                        .sum();
+                    assert!((value - matrix.row(row)[column]).abs() < 1e-9);
+                }
+            }
+        }
     }
 
     #[test]

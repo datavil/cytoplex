@@ -87,6 +87,9 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Changed
 
+- `pca()` on small inputs is about a fifth faster: on pbmc3k's 2,000 highly variable genes 0.14 s
+  instead of 0.18 s scaled (scanpy: 0.09 s) and 0.10 s instead of 0.12 s on log values. The last
+  digits of a PCA may differ from 0.3.0's. (#29)
 - A scanned `.h5ad` file now has its embeddings and graphs, so a step that would write one of the
   same name needs another: `pca` on a file with `X_pca` takes `into=`, as on a store. (#57)
 - `to_anndata()` keeps the name of `pca` next to `X_pca`; it refused the two (`CP-E103`). (#57)

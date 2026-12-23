@@ -77,6 +77,7 @@ use crate::metacells::{self, MetacellStatistics};
 use crate::neighbors::{self, NeighborStatistics};
 use crate::operator::{Operator, kept_layers};
 use crate::outlier::{self, OutlierGroups, gathered_column};
+use crate::pca_dense;
 use crate::qc::{CellQc, FeatureSet};
 use crate::recipe::Recipes;
 use crate::reduction::reduce_pass;
@@ -1020,6 +1021,14 @@ impl Pipeline {
             if let Some(baseline) = baseline {
                 accumulator.set_baseline(baseline);
             }
+            // Pca's dense steps run on a few threads of their own (task 5.15, issue #29).
+            let dense_pool = match &cross_cell.kind {
+                CrossCellKind::Pca { .. } => {
+                    pca_dense::dense_pool(thread_pool.current_num_threads())?
+                }
+                _ => None,
+            };
+            let end_pool = dense_pool.as_ref().unwrap_or(&thread_pool);
             for pass in 0..cross_cell.passes {
                 if accumulator.skips(pass) {
                     // Nothing left to compute (pca's basis stopped growing): counted as done.
@@ -1049,8 +1058,7 @@ impl Pipeline {
                         pass,
                     )?,
                 };
-                // On the run's pool: pca's dense steps run their products on it (5.15).
-                thread_pool.install(|| accumulator.end_pass(pass, reduced))?;
+                end_pool.install(|| accumulator.end_pass(pass, reduced))?;
             }
             drop(held);
             if let Accumulator::Rows(rows) = accumulator {
