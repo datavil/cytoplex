@@ -2858,6 +2858,7 @@ class Atlas:
         n_features: builtins.int | None = None,
         rankby_abs: builtins.bool = False,
         tie_correct: builtins.bool = False,
+        mean_in_log_space: builtins.bool = True,
         correction: typing.Literal[
             "benjamini-hochberg", "bonferroni"
         ] = "benjamini-hochberg",
@@ -2895,6 +2896,11 @@ class Atlas:
             Order features by the absolute statistic.
         tie_correct : bool, default=False
             Wilcoxon only: correct the variance for ties.
+        mean_in_log_space : bool, default=True
+            How the log fold change averages. ``True`` averages the log values, then turns
+            the averages into expression; ``False`` turns each value into expression
+            (``expm1``) and averages that, as Seurat does. It changes only
+            ``log_fold_change``, never the test.
         correction : {"benjamini-hochberg", "bonferroni"}, default="benjamini-hochberg"
             How the p-values are adjusted.
         threads : int or None, default=None

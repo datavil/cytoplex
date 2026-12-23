@@ -654,6 +654,31 @@ class SideBySide:
 
     # Groups.
 
+    @staticmethod
+    def _expression_fold_changes(
+        adata: AnnData, groupby: str, groups: list[str], reference: str
+    ) -> polars.DataFrame:
+        """``log2`` of the ratio of the mean ``expm1`` in each group and in what it is
+        compared with, by ``group`` and ``feature_id``."""
+        expression = np.expm1(to_dense(adata.X).astype(np.float64))
+        labels = adata.obs[groupby].astype(object).to_numpy()
+        frames: list[polars.DataFrame] = []
+        for group in groups:
+            chosen = labels == group
+            others = ~chosen if reference == "rest" else labels == reference
+            means = expression[chosen].mean(axis=0) + 1e-9
+            other_means = expression[others].mean(axis=0) + 1e-9
+            frames.append(
+                polars.DataFrame(
+                    {
+                        "group": group,
+                        "feature_id": adata.var_names.to_list(),
+                        "logfoldchanges": np.log2(means / other_means),
+                    }
+                )
+            )
+        return polars.concat(frames)
+
     def rank_genes_groups(
         self,
         groupby: str,
@@ -662,13 +687,17 @@ class SideBySide:
         reference: str = "rest",
         groups: list[str] | None = None,
         tie_correct: bool = False,
+        mean_in_log_space: bool = True,
     ) -> None:
         """``sc.tl.rank_genes_groups`` of every feature, joined by group and feature (tied
         scores may come in another order).
 
         scanpy ranks cytoplex's matrix, which the step that made it compared with
         scanpy's: a log fold change of scaled values magnifies the rounding of the two
-        (``float64`` there, ``float32`` here)."""
+        (``float64`` there, ``float32`` here).
+
+        scanpy before 1.13 has no ``mean_in_log_space``: without it, the log fold changes
+        expected are its formula, computed here on dense ``float64`` values."""
         adata = self.adata.copy()
         adata.X = self.matrix().astype(np.float32)
         adata.uns.pop("log1p", None)
@@ -689,6 +718,14 @@ class SideBySide:
             for group in adata.uns["rank_genes_groups"]["names"].dtype.names
         ]
         expected = polars.concat(frames)
+        if not mean_in_log_space:
+            expected = expected.drop("logfoldchanges").join(
+                self._expression_fold_changes(
+                    adata, groupby, expected["group"].unique().to_list(), reference
+                ),
+                on=["group", "feature_id"],
+                maintain_order="left",
+            )
         result = self.atlas.rank_genes_groups(
             groupby,
             layer=self.layer,
@@ -696,6 +733,7 @@ class SideBySide:
             reference=None if reference == "rest" else reference,
             groups=groups,
             tie_correct=tie_correct,
+            mean_in_log_space=mean_in_log_space,
         ).collect()
         assert (
             result["group"].unique(maintain_order=True).to_list()

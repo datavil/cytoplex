@@ -213,6 +213,21 @@ def test_rank_genes_groups(
     )
 
 
+@pytest.mark.parametrize("reference", ["rest", "g3"])
+@pytest.mark.parametrize("method", ["t-test", "wilcoxon"])
+@pytest.mark.parametrize("name", ["sparse", "dense", "batches", "fractional", "narrow"])
+def test_rank_genes_groups_averages_expression(
+    log: dict[MatrixName, SideBySide],
+    name: MatrixName,
+    method: "TestMethod",
+    reference: str,
+) -> None:
+    both = log[name].copy()
+    both.rank_genes_groups(
+        "group", method, reference=reference, mean_in_log_space=False
+    )
+
+
 @pytest.mark.parametrize("method", ["t-test", "wilcoxon"])
 @pytest.mark.parametrize("name", ["dense", "batches"])
 def test_rank_some_groups_of_scaled_data(

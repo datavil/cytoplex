@@ -13,7 +13,9 @@
 //!   Bonferroni, `n_features` and `rankby_abs`; on pbmc3k a `group` column of total-count
 //!   quartiles (categories in reverse order) with some cells null (in no group, but in
 //!   every rest), and Wilcoxon over several passes (`max_rank_values` below the
-//!   layer's values).
+//!   layer's values);
+//! - `mean_in_log_space=false` against the formula in numpy, on dense `float64` values,
+//!   since scanpy has the argument only from 1.13 (every other column is still scanpy's).
 //!
 //! R11 reruns cover every synthetic variant and pbmc3k's two main ones (debug runs
 //! take seconds).
@@ -50,7 +52,7 @@ use crate::tolerances::tolerance;
 /// also `reference.<method>.tsv` from the stored reference); prints
 /// `min_cells_per_gene target_sum` then one line per variant:
 /// `name method groupby groups reference tie_correct corr_method n_features rankby_abs
-/// max_rank_values` (`-` for none). Exits 77 without anndata.
+/// max_rank_values mean_in_log_space` (`-` for none). Exits 77 without anndata.
 const WRITE_FIXTURE: &str = "\
 import sys
 try:
@@ -105,28 +107,33 @@ finally:
 if name == 'synthetic':
     groupby, first, second, third = 'cell_type', 'type_0', 'type_1', 'type_2'
     variants = [
-        ('t-test', 't-test', '-', '-', False, 'benjamini-hochberg', '-', False, '-'),
-        ('wilcoxon', 'wilcoxon', '-', '-', False, 'benjamini-hochberg', '-', False, '-'),
-        ('wilcoxon.tie', 'wilcoxon', '-', '-', True, 'benjamini-hochberg', '-', False, '-'),
-        ('t-test.reference', 't-test', f'{third},{first}', second, False, 'benjamini-hochberg', '-', False, '-'),
-        ('wilcoxon.reference', 'wilcoxon', f'{third},{first}', second, False, 'benjamini-hochberg', '-', False, '-'),
-        ('wilcoxon.reference.tie', 'wilcoxon', '-', second, True, 'bonferroni', '-', False, '-'),
-        ('wilcoxon.subset', 'wilcoxon', f'type_3,{first}', '-', False, 'benjamini-hochberg', '-', False, '-'),
-        ('t-test.subset', 't-test', f'type_3,{first}', '-', False, 'bonferroni', '25', True, '-'),
-        ('wilcoxon.passes', 'wilcoxon', '-', '-', False, 'benjamini-hochberg', '-', False, '2000'),
+        ('t-test', 't-test', '-', '-', False, 'benjamini-hochberg', '-', False, '-', True),
+        ('wilcoxon', 'wilcoxon', '-', '-', False, 'benjamini-hochberg', '-', False, '-', True),
+        ('wilcoxon.tie', 'wilcoxon', '-', '-', True, 'benjamini-hochberg', '-', False, '-', True),
+        ('t-test.reference', 't-test', f'{third},{first}', second, False, 'benjamini-hochberg', '-', False, '-', True),
+        ('wilcoxon.reference', 'wilcoxon', f'{third},{first}', second, False, 'benjamini-hochberg', '-', False, '-', True),
+        ('wilcoxon.reference.tie', 'wilcoxon', '-', second, True, 'bonferroni', '-', False, '-', True),
+        ('wilcoxon.subset', 'wilcoxon', f'type_3,{first}', '-', False, 'benjamini-hochberg', '-', False, '-', True),
+        ('t-test.subset', 't-test', f'type_3,{first}', '-', False, 'bonferroni', '25', True, '-', True),
+        ('wilcoxon.passes', 'wilcoxon', '-', '-', False, 'benjamini-hochberg', '-', False, '2000', True),
+        ('t-test.expression', 't-test', '-', '-', False, 'benjamini-hochberg', '-', False, '-', False),
+        ('wilcoxon.expression', 'wilcoxon', '-', '-', True, 'benjamini-hochberg', '-', False, '-', False),
+        ('wilcoxon.expression.subset', 'wilcoxon', f'type_3,{first}', '-', True, 'benjamini-hochberg', '-', False, '-', False),
+        ('t-test.expression.reference', 't-test', f'{third},{first}', second, False, 'benjamini-hochberg', '-', False, '-', False),
     ]
 else:
     exact.obs['group'] = adata.obs['group'].array
     groupby = 'group'
     variants = [
-        ('t-test', 't-test', '-', '-', False, 'benjamini-hochberg', '-', False, '-'),
-        ('wilcoxon', 'wilcoxon', '-', '-', False, 'benjamini-hochberg', '-', False, '-'),
-        ('wilcoxon.passes', 'wilcoxon', '-', '-', True, 'benjamini-hochberg', '-', False, '1000000'),
-        ('t-test.reference', 't-test', '-', 'q0', False, 'benjamini-hochberg', '-', False, '-'),
-        ('wilcoxon.reference', 'wilcoxon', 'q3,q1', 'q0', False, 'benjamini-hochberg', '-', False, '-'),
+        ('t-test', 't-test', '-', '-', False, 'benjamini-hochberg', '-', False, '-', True),
+        ('wilcoxon', 'wilcoxon', '-', '-', False, 'benjamini-hochberg', '-', False, '-', True),
+        ('wilcoxon.passes', 'wilcoxon', '-', '-', True, 'benjamini-hochberg', '-', False, '1000000', True),
+        ('t-test.reference', 't-test', '-', 'q0', False, 'benjamini-hochberg', '-', False, '-', True),
+        ('wilcoxon.reference', 'wilcoxon', 'q3,q1', 'q0', False, 'benjamini-hochberg', '-', False, '-', True),
+        ('wilcoxon.expression', 'wilcoxon', '-', '-', True, 'benjamini-hochberg', '-', False, '-', False),
     ]
 print(min_cells, target)
-for variant, method, groups, reference, tie, corr, n_features, rankby_abs, passes in variants:
+for variant, method, groups, reference, tie, corr, n_features, rankby_abs, passes, log_space in variants:
     data = exact.copy()
     sc.tl.rank_genes_groups(
         data, groupby=groupby, method=method,
@@ -135,8 +142,20 @@ for variant, method, groups, reference, tie, corr, n_features, rankby_abs, passe
         tie_correct=tie, corr_method=corr,
         n_genes=data.n_vars if n_features == '-' else int(n_features), rankby_abs=rankby_abs,
     )
-    write(sc.get.rank_genes_groups_df(data, group=None), f'{out}/{variant}.tsv')
-    print(variant, method, groupby, groups, reference, tie, corr, n_features, rankby_abs, passes)
+    frame = sc.get.rank_genes_groups_df(data, group=None)
+    if not log_space:
+        # scanpy < 1.13 has no mean_in_log_space: its fold changes by the formula, in numpy.
+        expression = np.expm1(data.X.toarray().astype(np.float64))
+        labels = data.obs[groupby].astype(object).to_numpy()
+        for group in frame['group'].unique():
+            chosen = labels == group
+            others = ~chosen if reference == '-' else labels == reference
+            ratios = (expression[chosen].mean(axis=0) + 1e-9) / (expression[others].mean(axis=0) + 1e-9)
+            values = pd.Series(np.log2(ratios).astype(np.float32), index=data.var_names)
+            rows = frame['group'] == group
+            frame.loc[rows, 'logfoldchanges'] = values[frame.loc[rows, 'names']].to_numpy()
+    write(frame, f'{out}/{variant}.tsv')
+    print(variant, method, groupby, groups, reference, tie, corr, n_features, rankby_abs, passes, log_space)
 ";
 
 /// One scanpy run the helper wrote, and the parameters for cytoplex's.
@@ -183,6 +202,7 @@ fn write_fixture(name: &str, h5ad: &Path, out: &Path) -> Option<(u64, f64, Vec<V
                 n_features,
                 rankby_abs,
                 passes,
+                mean_in_log_space,
             ] = words[..]
             else {
                 panic!("variant line {line}")
@@ -198,6 +218,7 @@ fn write_fixture(name: &str, h5ad: &Path, out: &Path) -> Option<(u64, f64, Vec<V
                 (groups != "-").then(|| groups.split(',').map(str::to_owned).collect());
             parameters.reference = (reference != "-").then(|| reference.to_owned());
             parameters.tie_correct = tie == "True";
+            parameters.mean_in_log_space = mean_in_log_space == "True";
             parameters.correction = match correction {
                 "benjamini-hochberg" => PValueCorrection::BenjaminiHochberg,
                 "bonferroni" => PValueCorrection::Bonferroni,
@@ -390,6 +411,8 @@ fn rank_genes_groups_matches_scanpy_on_fixtures() {
             ] {
                 let mut parameters = RankGenesGroups::new("cell_type", test);
                 parameters.layer = Some("log1p".to_owned());
+                parameters.tie_correct = false;
+                parameters.mean_in_log_space = true;
                 let cytoplex = read_cytoplex(&run(&plan, &parameters, 1, None));
                 let scanpy = read_scanpy(&out.join(format!("reference.{method}.tsv")));
                 let worst = compare(method, &cytoplex, &scanpy);

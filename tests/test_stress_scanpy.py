@@ -229,13 +229,25 @@ def test_rank_genes_groups(
         recipe=recipes(),
         reference=st.sampled_from(("rest", "g0", "g4")),
         tie_correct=st.booleans() if method == "wilcoxon" else st.just(False),
+        mean_in_log_space=st.booleans(),
         log=st.booleans(),
     )
-    def compare(recipe: Recipe, reference: str, tie_correct: bool, log: bool) -> None:
+    def compare(
+        recipe: Recipe,
+        reference: str,
+        tie_correct: bool,
+        mean_in_log_space: bool,
+        log: bool,
+    ) -> None:
         folder = tmp_path_factory.mktemp("markers")
         both = (_log if log else _both)(recipe, folder)
         both.rank_genes_groups(
-            "group", method, reference=reference, tie_correct=tie_correct
+            "group",
+            method,
+            reference=reference,
+            tie_correct=tie_correct,
+            # expm1 of raw counts overflows, and says nothing.
+            mean_in_log_space=mean_in_log_space or not log,
         )
 
     compare()

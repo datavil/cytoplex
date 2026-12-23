@@ -3730,6 +3730,11 @@ impl Atlas {
     ///     Order features by the absolute statistic.
     /// tie_correct : bool, default=False
     ///     Wilcoxon only: correct the variance for ties.
+    /// mean_in_log_space : bool, default=True
+    ///     How the log fold change averages. ``True`` averages the log values, then turns
+    ///     the averages into expression; ``False`` turns each value into expression
+    ///     (``expm1``) and averages that, as Seurat does. It changes only
+    ///     ``log_fold_change``, never the test.
     /// correction : {"benjamini-hochberg", "bonferroni"}, default="benjamini-hochberg"
     ///     How the p-values are adjusted.
     /// threads : int or None, default=None
@@ -3776,6 +3781,7 @@ impl Atlas {
         n_features = None,
         rankby_abs = false,
         tie_correct = false,
+        mean_in_log_space = true,
         correction = "benjamini-hochberg",
         threads = None
     ))]
@@ -3795,6 +3801,7 @@ impl Atlas {
         n_features: Option<&Bound<'_, PyAny>>,
         rankby_abs: bool,
         tie_correct: bool,
+        mean_in_log_space: bool,
         #[gen_stub(override_type(type_repr = "typing.Literal[\"benjamini-hochberg\", \"bonferroni\"]", imports = ("typing",)))]
         correction: &str,
         threads: Option<&Bound<'_, PyAny>>,
@@ -3815,6 +3822,7 @@ impl Atlas {
             parameters.n_features = n_features;
             parameters.rankby_abs = rankby_abs;
             parameters.tie_correct = tie_correct;
+            parameters.mean_in_log_space = mean_in_log_space;
             parameters.correction = chain::correction(correction)?;
             rank_genes::check(&self.plan, &parameters)?;
             Ok::<_, CytoplexError>(parameters)

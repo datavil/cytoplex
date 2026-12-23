@@ -9,8 +9,8 @@
 //! also ranks each feature's values among the compared cells ([`RankEntries`]): in that
 //! same pass when all stored non-zero values fit in `max_rank_values`, otherwise in
 //! one more pass per range of features that fits. Then each compared group's statistic,
-//! log2 fold change (from the group and rest means, `expm1`, `+1e-9`), p-value,
-//! adjusted p-value (over all features), features ordered by statistic (descending), as
+//! log2 fold change (`expm1` of the group and rest means, or with
+//! `mean_in_log_space=false` the means of `expm1`; `+1e-9`), p-value, adjusted p-value (over all features), features ordered by statistic (descending), as
 //! `sc.get.rank_genes_groups_df`.
 //! Groups: the `groupby` values as text, in scanpy's category order (an `Enum`'s
 //! categories, numbers by value, text sorted) or as listed in
@@ -100,6 +100,10 @@ pub struct RankGenesGroups {
     pub rankby_abs: bool,
     /// Wilcoxon only: correct the variance for ties.
     pub tie_correct: bool,
+    /// Where the log fold change averages: `true` averages the (log) values, then takes
+    /// `expm1`; `false` takes `expm1` of each value, then averages the expression. It never
+    /// changes the test.
+    pub mean_in_log_space: bool,
     /// The p-value adjustment.
     pub correction: PValueCorrection,
     /// Wilcoxon only: at most this many stored values are held at once for ranking;
@@ -120,6 +124,7 @@ impl RankGenesGroups {
             n_features: None,
             rankby_abs: false,
             tie_correct: false,
+            mean_in_log_space: true,
             correction: PValueCorrection::BenjaminiHochberg,
             max_rank_values: DEFAULT_MAX_RANK_VALUES,
         }
@@ -219,15 +224,7 @@ pub fn rank_genes_groups(
     };
     let mut frame = FrameColumns::default();
     for (group, (statistic, p_values)) in compared.iter().zip(tests) {
-        let rest_means = match groups.reference {
-            Some(reference) => statistics.means[reference].clone(),
-            None => statistics.rest_means(*group, n_cells),
-        };
-        let fold_changes: Vec<f64> = statistics.means[*group]
-            .iter()
-            .zip(&rest_means)
-            .map(|(group, rest)| ((group.exp_m1() + 1e-9) / (rest.exp_m1() + 1e-9)).log2())
-            .collect();
+        let fold_changes = log_fold_changes(&statistics, *group, groups.reference, n_cells);
         let adjusted = match parameters.correction {
             PValueCorrection::BenjaminiHochberg => benjamini_hochberg(&p_values),
             PValueCorrection::Bonferroni => bonferroni(&p_values, n_features),
@@ -578,6 +575,7 @@ impl Run<'_> {
             DifferentialTest::TTest => MomentKind::Welford,
             DifferentialTest::Wilcoxon => MomentKind::Sums,
         };
+        let expression = !parameters.mean_in_log_space;
         let wilcoxon = parameters.method == DifferentialTest::Wilcoxon;
         let capacity = parameters.max_rank_values.get();
         let mut slots: Vec<GroupMoments> = Vec::new();
@@ -590,11 +588,11 @@ impl Run<'_> {
                 if wilcoxon {
                     entries = Some(RankEntries::new(0, n_features, capacity));
                 }
-                GroupMoments::new(kind, n_features)
+                GroupMoments::new(kind, expression, n_features)
             });
             if let Some(largest) = rows.slots.iter().filter(|slot| **slot != REMAINDER).max() {
                 while slots.len() <= *largest as usize {
-                    slots.push(GroupMoments::new(kind, n_features));
+                    slots.push(GroupMoments::new(kind, expression, n_features));
                 }
             }
             if !wilcoxon && thread_pool.current_num_threads() > 1 {
@@ -618,7 +616,7 @@ impl Run<'_> {
         let n_features = feature_ids.len();
         let listed = self.selection.listed.as_ref().map_or(0, Vec::len);
         while slots.len() < listed {
-            slots.push(GroupMoments::new(kind, n_features));
+            slots.push(GroupMoments::new(kind, expression, n_features));
         }
         if wilcoxon && entries.is_none() {
             entries = Some(RankEntries::new(0, n_features, capacity));
@@ -627,7 +625,7 @@ impl Run<'_> {
             feature_ids,
             n_cells,
             slots,
-            remainder: remainder.unwrap_or_else(|| GroupMoments::new(kind, n_features)),
+            remainder: remainder.unwrap_or_else(|| GroupMoments::new(kind, expression, n_features)),
             entries: entries.filter(|entries| !entries.overflowed()),
         })
     }
@@ -861,10 +859,38 @@ struct RankSumTable {
     ties: Vec<Vec<f64>>,
 }
 
+/// The log2 fold change of each feature between `group` and the reference or the rest, as
+/// scanpy's: of the averaged expression if the moments kept it, else of `expm1` of the
+/// averaged values.
+fn log_fold_changes(
+    statistics: &GroupStatistics<'_>,
+    group: usize,
+    reference: Option<usize>,
+    n_cells: u64,
+) -> Vec<f64> {
+    let ratio = |group: f64, rest: f64| ((group + 1e-9) / (rest + 1e-9)).log2();
+    if let Some((means, rest_means)) = statistics.expression_means(group, reference) {
+        return means
+            .iter()
+            .zip(&rest_means)
+            .map(|(mean, rest_mean)| ratio(*mean, *rest_mean))
+            .collect();
+    }
+    let rest_means = match reference {
+        Some(reference) => statistics.means[reference].clone(),
+        None => statistics.rest_means(group, n_cells),
+    };
+    statistics.means[group]
+        .iter()
+        .zip(&rest_means)
+        .map(|(mean, rest_mean)| ratio(mean.exp_m1(), rest_mean.exp_m1()))
+        .collect()
+}
+
 /// Welch's t statistics and p-values of each compared group, `(statistic, p)` per
 /// feature, as scanpy's `_RankGenes.t_test`.
 fn t_test(
-    statistics: &GroupStatistics,
+    statistics: &GroupStatistics<'_>,
     compared: &[usize],
     reference: Option<usize>,
     n_cells: u64,
@@ -910,7 +936,7 @@ fn t_test(
 /// `_RankGenes.wilcoxon`.
 fn wilcoxon(
     table: &RankSumTable,
-    statistics: &GroupStatistics,
+    statistics: &GroupStatistics<'_>,
     compared: &[usize],
     groups: &Groups,
     n_cells: u64,
