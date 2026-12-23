@@ -105,7 +105,7 @@ The gaps rated 7 or more against the single-cell best practices book (feature-ga
 - [x] **6.23 Analytic Pearson residuals.** `normalize_pearson_residuals(theta, clip)` as a lazy per-block map from gene and cell totals (two statistics passes), and `highly_variable_genes(flavor="pearson_residuals")`. Origin: scanpy `experimental.pp` (Python), sctransform's analytic form (R). Significance 7/10: the book's recommended normalization for UMI counts.
   - Depends: 6.2, 6.3
   - Done when: residuals and selected genes match `sc.experimental.pp` within stated tolerances on pbmc3k; the map streams with peak memory bounded by one block plus the per-gene and per-cell totals.
-  - Parity: the test is written with the task, against the reference package named above; its [tolerances](tests/parity/tolerances.toml) entry is added then.
+  - Parity: [test_pearson_residuals.py](tests/test_pearson_residuals.py), against scanpy; [tolerances](tests/parity/tolerances.toml).
 - [ ] **6.24 Deviance gene selection.** `highly_variable_genes(flavor="deviance")`: binomial deviance per gene on counts, optional `batch_key`, one streamed pass. Origin: scry `devianceFeatureSelection` (R). Significance 7/10: the book's recommended feature selection.
   - Depends: 6.3
   - Done when: deviances and the selected genes match scry on a fixture exported from R, within stated tolerances.
