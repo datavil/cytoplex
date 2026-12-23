@@ -940,6 +940,11 @@ fn removed_features_and_cells_are_coded_errors() {
     let error = execute(&selected, all_rules()).unwrap_err();
     assert_eq!(error.code(), "CP-E210");
     assert!(error.to_string().contains("'G1'"), "{error}");
+    // Of several, the first one listed is named.
+    let listed = ["G0", "G5", "G1", "G3"].map(str::to_owned);
+    let error = execute(&hvg.select_features(listed).unwrap(), all_rules()).unwrap_err();
+    assert_eq!(error.code(), "CP-E210");
+    assert!(error.to_string().contains("'G5'"), "{error}");
 
     let read = hvg
         .with_cells([(

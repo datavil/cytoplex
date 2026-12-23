@@ -165,6 +165,8 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   file took 2.0 to 2.6. `to_dense()` and
   `to_torch()` read the layer the same way. The matrix is the same, bit for bit. See
   [performance.md](performance.md#reading-a-whole-layer-against-anndata-issue-72). (#72)
+- `select_features()` with many IDs starts faster: the features table of 2,000 of 60,000 features
+  takes 16 ms of CPU instead of 148, one of all 60,000 in another order 0.05 s instead of 4.1 s.
 
 ### Fixed
 

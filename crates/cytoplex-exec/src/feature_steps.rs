@@ -17,7 +17,7 @@
 //! Does not: check names (the plan did; a feature a filter removed is `CP-E210` here, at
 //! run time).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use cytoplex_core::{ColumnDtype, FeatureAxis, Source};
@@ -126,6 +126,24 @@ impl Features {
         ids.iter()
             .position(|id| id == Some(feature_id))
             .and_then(|position| u32::try_from(position).ok())
+    }
+
+    /// [`Features::position`] of each of `feature_ids`, in one pass over the table.
+    fn positions_of(&self, feature_ids: &[String]) -> Vec<Option<u32>> {
+        let mut found: HashMap<&str, Option<u32>> =
+            feature_ids.iter().map(|id| (id.as_str(), None)).collect();
+        let ids = self.table.column("feature_id").and_then(|ids| ids.str());
+        if let Ok(ids) = ids {
+            for (position, id) in ids.iter().enumerate() {
+                if let Some(first) = id.and_then(|id| found.get_mut(id))
+                    && first.is_none()
+                {
+                    *first = u32::try_from(position).ok();
+                }
+            }
+        }
+        let position = |id: &String| found.get(id.as_str()).copied().flatten();
+        feature_ids.iter().map(position).collect()
     }
 
     /// Add `values` to the table, replacing columns of the same name.
@@ -335,18 +353,16 @@ impl FeatureStepKind {
             Self::Select(ids) => {
                 let selected = ids
                     .iter()
-                    .map(|id| {
-                        features
-                            .position(id)
-                            .ok_or_else(|| CytoplexError::UnknownName {
-                                kind: "feature".to_owned(),
-                                name: id.clone(),
-                                expression: format!("select_features([{} IDs])", ids.len()),
-                                problem:
-                                    "an earlier step (a feature filter or selection) removed it"
-                                        .to_owned(),
-                                suggestions: Box::default(),
-                            })
+                    .zip(features.positions_of(ids))
+                    .map(|(id, position)| {
+                        position.ok_or_else(|| CytoplexError::UnknownName {
+                            kind: "feature".to_owned(),
+                            name: id.clone(),
+                            expression: format!("select_features([{} IDs])", ids.len()),
+                            problem: "an earlier step (a feature filter or selection) removed it"
+                                .to_owned(),
+                            suggestions: Box::default(),
+                        })
                     })
                     .collect::<Result<Vec<_>, CytoplexError>>()?;
                 features.select(selected, &path)
