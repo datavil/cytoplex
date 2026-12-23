@@ -282,6 +282,13 @@ fn a_centred_scale_notes_that_it_densifies() {
     assert_eq!(json["logical"][0]["note"].as_str(), Some(note));
     assert!(json["logical"][1]["note"].is_null());
 
+    let residuals = scan()
+        .normalize_pearson_residuals(Some("counts"), "residuals", 100.0, None)
+        .unwrap();
+    let explanation = residuals.explanation();
+    let note = explanation.logical()[0].note.as_deref().unwrap();
+    assert!(note.starts_with("densifies"), "{note}");
+
     let uncentred = scan().scale(Some("counts"), "scaled", false, None).unwrap();
     assert!(uncentred.explanation().logical()[0].note.is_none());
     assert!(!uncentred.explain().contains("densifies"));

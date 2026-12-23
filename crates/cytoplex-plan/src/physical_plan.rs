@@ -9,9 +9,9 @@
 //! | Node | Statistics | Apply | Blocks |
 //! | --- | --- | --- | --- |
 //! | scan, `filter_cells`, `filter_features` on metadata, `select_features`, `take_cells`, `normalize_total(target_sum)`, `log1p`, `with_cells` reading the matrix, sink | 0 | 1 | cells |
-//! | `normalize_total` (median), `scale`, `filter_features` reading the matrix, a fused pass starting with a median `normalize_total` | 1 | 1 | cells |
+//! | `normalize_total` (median), `scale`, `normalize_pearson_residuals`, `filter_features` reading the matrix, a fused pass starting with a median `normalize_total` | 1 | 1 | cells |
 //! | `highly_variable_genes` (`seurat`, `cell_ranger`), `with_features` reading the matrix | 1 | 0 | cells |
-//! | `highly_variable_genes` (`seurat_v3`: moments, then clipped variances) | 2 | 0 | cells |
+//! | `highly_variable_genes` (`seurat_v3`: moments, then clipped variances; `pearson_residuals`: totals, then the residuals' variances) | 2 | 0 | cells |
 //! | `pca` (streamed randomized block Krylov: at most `2 +` [`PCA_MAX_POWER_ITERATIONS`]) | up to 32 | 0 | cells |
 //! | `with_cells`/`with_features` on metadata only, `neighbors`, `leiden`/`louvain` | 0 | 0 | in memory |
 //! | `with_default_layer`, `on` | 0 | 0 | none (resolved at build) |
@@ -462,10 +462,12 @@ fn execution(
             Plan::SelectFeatures(_) | Plan::TakeCells(_) | Plan::Sink(_) => streamed(0, true),
             Plan::MapElementwise(_) => mapped(plan.cell_scope()),
             Plan::CrossCell(cross_cell) => match cross_cell.params().op() {
-                CrossCellOp::Scale { .. } => streamed(1, true),
+                CrossCellOp::Scale { .. } | CrossCellOp::NormalizePearsonResiduals { .. } => {
+                    streamed(1, true)
+                }
                 CrossCellOp::HighlyVariableGenes { flavor, .. } => match flavor {
                     HvgFlavor::Seurat | HvgFlavor::CellRanger => streamed(1, false),
-                    HvgFlavor::SeuratV3 => streamed(2, false),
+                    HvgFlavor::SeuratV3 | HvgFlavor::PearsonResiduals => streamed(2, false),
                 },
                 CrossCellOp::Pca { .. } => Execution {
                     stops_early: true,

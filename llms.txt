@@ -730,7 +730,7 @@ SCAN "..." (2 cells x 3 features)
 ### Atlas.highly_variable_genes
 
 ```python
-Atlas.highly_variable_genes(*, layer: str | None = None, flavor: Literal['seurat', 'cell_ranger', 'seurat_v3'] = 'seurat', n_top_genes: int | None = None, batch_key: str | None = None) -> Atlas
+Atlas.highly_variable_genes(*, layer: str | None = None, flavor: Literal['seurat', 'cell_ranger', 'seurat_v3', 'pearson_residuals'] = 'seurat', n_top_genes: int | None = None, batch_key: str | None = None, theta: float | None = None, clip: float | None = None) -> Atlas
 ```
 
 Mark the highly variable genes (scanpy's ``highly_variable_genes``).
@@ -745,7 +745,7 @@ SCAN "..." (2 cells x 3 features)
 ### Atlas.hvg
 
 ```python
-Atlas.hvg(*, layer: str | None = None, flavor: Literal['seurat', 'cell_ranger', 'seurat_v3'] = 'seurat', n_top_genes: int | None = None, batch_key: str | None = None) -> Atlas
+Atlas.hvg(*, layer: str | None = None, flavor: Literal['seurat', 'cell_ranger', 'seurat_v3', 'pearson_residuals'] = 'seurat', n_top_genes: int | None = None, batch_key: str | None = None, theta: float | None = None, clip: float | None = None) -> Atlas
 ```
 
 Alias of ``Atlas.highly_variable_genes``: mark the highly variable genes.
@@ -754,6 +754,20 @@ Alias of ``Atlas.highly_variable_genes``: mark the highly variable genes.
 >>> atlas = scan(store).hvg(layer="counts", n_top_genes=2)
 >>> print(atlas)
 HIGHLY_VARIABLE_GENES "counts" flavor=seurat n_top_genes=2
+SCAN "..." (2 cells x 3 features)
+```
+
+### Atlas.normalize_pearson_residuals
+
+```python
+Atlas.normalize_pearson_residuals(*, layer: str | None = None, into: str | None = None, theta: float | None = None, clip: float | None = None) -> Atlas
+```
+
+Replace counts by their analytic Pearson residuals (scanpy's ``experimental.pp.normalize_pearson_residuals``).
+
+```python
+>>> print(scan(store).normalize_pearson_residuals(layer="counts"))
+NORMALIZE_PEARSON_RESIDUALS "counts" -> "pearson_residuals" theta=100
 SCAN "..." (2 cells x 3 features)
 ```
 

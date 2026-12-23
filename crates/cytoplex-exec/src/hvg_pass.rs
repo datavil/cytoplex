@@ -9,19 +9,21 @@
 //! `seurat_v3` with batches Welford's moments of the stored values (scanpy's
 //! `aggregate`). `seurat_v3` checks its values are counts (non-negative integers), fits
 //! each group's loess after the first pass (`hvg.rs`) and sums `min(value, clip)` in
-//! the second. Leaves combine in a fixed tree in block order (`reduction.rs`, R11).
+//! the second. `pearson_residuals` (issue #40) checks its values are counts too, and sums
+//! each cell's clipped residuals (`pearson.rs`) in the second. Leaves combine in a fixed tree in block order (`reduction.rs`, R11).
 //! Does not: rank or flag features (see `hvg.rs`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::HvgFlavor;
+use cytoplex_plan::{HvgFlavor, PearsonResiduals};
 use cytoplex_store::{CellBlock, CellValues};
 use polars::prelude::{DataFrame, DataType, IdxCa, IdxSize};
 
 use crate::hvg::{SeuratV3Fit, seurat_v3_fit};
 use crate::kernels::KernelValue;
+use crate::pearson::{NullModel, for_each_row, is_count, not_counts};
 use crate::pipeline_block::PipelineBlock;
 use crate::statistics::{
     BatchStatistics, ClippedMoments, FeatureMoments, HighlyVariableGeneStatistics,
@@ -45,6 +47,9 @@ pub(crate) struct GroupPartial {
     groups: BTreeMap<String, FeatureMoments>,
     /// The first value that is not a count, for `seurat_v3`'s check.
     non_count: Option<f64>,
+    /// Whether the batch column holds numbers (`pearson_residuals`, whose clip follows the
+    /// batches' order).
+    numeric_batches: bool,
 }
 
 impl GroupPartial {
@@ -59,6 +64,7 @@ impl GroupPartial {
             }
         }
         self.non_count = self.non_count.or(right.non_count);
+        self.numeric_batches |= right.numeric_batches;
         self
     }
 }
@@ -68,13 +74,17 @@ impl GroupPartial {
 pub(crate) struct HvgAccumulator {
     layer: String,
     flavor: HvgFlavor,
+    residuals: PearsonResiduals,
     n_features: usize,
     batch: Option<BatchColumn>,
     /// The first pass's moments per group.
     first: BTreeMap<String, FeatureMoments>,
     /// `seurat_v3`'s fit per group, after the first pass.
     fits: BTreeMap<String, SeuratV3Fit>,
-    /// `seurat_v3`'s second pass's moments per group.
+    /// `pearson_residuals`' null model per group, after the first pass.
+    models: BTreeMap<String, NullModel>,
+    /// The second pass's moments per group: of the clipped values (`seurat_v3`) or of the
+    /// residuals (`pearson_residuals`).
     second: BTreeMap<String, FeatureMoments>,
 }
 
@@ -82,16 +92,19 @@ impl HvgAccumulator {
     pub(crate) fn new(
         layer: &str,
         flavor: HvgFlavor,
+        residuals: Option<PearsonResiduals>,
         n_features: usize,
         batch: Option<BatchColumn>,
     ) -> Self {
         Self {
             layer: layer.to_owned(),
             flavor,
+            residuals: residuals.unwrap_or_default(),
             n_features,
             batch,
             first: BTreeMap::new(),
             fits: BTreeMap::new(),
+            models: BTreeMap::new(),
             second: BTreeMap::new(),
         }
     }
@@ -101,6 +114,7 @@ impl HvgAccumulator {
         GroupPartial {
             groups: BTreeMap::new(),
             non_count: None,
+            numeric_batches: false,
         }
     }
 
@@ -144,6 +158,21 @@ impl HvgAccumulator {
             Some(batch) => row_labels("highly_variable_genes", batch, block, rows)?,
             None => vec![ALL_CELLS.to_owned(); rows],
         };
+        if self.flavor == HvgFlavor::PearsonResiduals {
+            if let Some(batch) = &self.batch {
+                let column = (block.columns.column(&batch.name))
+                    .or_else(|_| batch.table.column(&batch.name));
+                leaf.numeric_batches |=
+                    column.is_ok_and(|column| column.dtype().is_primitive_numeric());
+            }
+            if pass == 1 {
+                match layer.data() {
+                    CellValues::F32(values) => self.fold_residuals(leaf, layer, values, &labels),
+                    CellValues::U32(values) => self.fold_residuals(leaf, layer, values, &labels),
+                }
+                return Ok(());
+            }
+        }
         match layer.data() {
             CellValues::F32(values) => {
                 self.fold_rows(pass, leaf, layer.indptr(), layer.indices(), values, &labels)
@@ -155,6 +184,39 @@ impl HvgAccumulator {
         Ok(())
     }
 
+    /// Add the clipped Pearson residuals of each row to its group's moments (issue #40): of
+    /// every feature, those the row holds no count of too.
+    fn fold_residuals<T: KernelValue>(
+        &self,
+        leaf: &mut GroupPartial,
+        layer: &CellBlock,
+        values: &[T],
+        labels: &[String],
+    ) {
+        for_each_row(
+            layer.indptr(),
+            layer.indices(),
+            values,
+            self.n_features,
+            |row| self.models.get(&labels[row]),
+            |row, residuals| {
+                if !leaf.groups.contains_key(&labels[row]) {
+                    let empty = FeatureMoments::new(self.n_features, false);
+                    leaf.groups.insert(labels[row].clone(), empty);
+                }
+                let Some(moments) = leaf.groups.get_mut(&labels[row]) else {
+                    unreachable!("inserted above")
+                };
+                moments.n_cells += 1;
+                let sums = (moments.sums.iter_mut()).zip(&mut moments.sums_of_squares);
+                for ((sum, squares), residual) in sums.zip(residuals) {
+                    *sum += residual;
+                    *squares += residual * residual;
+                }
+            },
+        );
+    }
+
     fn fold_rows<T: KernelValue>(
         &self,
         pass: u32,
@@ -164,7 +226,8 @@ impl HvgAccumulator {
         values: &[T],
         labels: &[String],
     ) {
-        let check_counts = self.flavor == HvgFlavor::SeuratV3 && pass == 0;
+        let pearson = self.flavor == HvgFlavor::PearsonResiduals;
+        let check_counts = pass == 0 && (pearson || self.flavor == HvgFlavor::SeuratV3);
         let expm1 = self.flavor == HvgFlavor::Seurat;
         let mut row = 0;
         while row < labels.len() {
@@ -187,17 +250,24 @@ impl HvgAccumulator {
                 let feature = feature as usize;
                 // scanpy's data is `float32`: counts above 2^24 round as there.
                 let value32 = raw.to_f64() as f32;
-                let value = f64::from(value32);
+                // Residuals are taken from the counts as they are, as `f64`.
+                let value = if pearson {
+                    raw.to_f64()
+                } else {
+                    f64::from(value32)
+                };
                 match clip {
                     None => {
-                        if check_counts
-                            && leaf.non_count.is_none()
-                            && !(value >= 0.0 && value.fract() == 0.0)
-                        {
+                        if check_counts && leaf.non_count.is_none() && !is_count(value) {
                             leaf.non_count = Some(value);
                         }
                         if value > 0.0 {
                             moments.positives[feature] += 1;
+                        }
+                        if pearson {
+                            moments.sums[feature] += value;
+                            moments.sums_of_squares[feature] += value * value;
+                            continue;
                         }
                         let transformed = if expm1 {
                             value.exp_m1() as f32
@@ -233,18 +303,13 @@ impl HvgAccumulator {
         let reduced = reduced.unwrap_or_else(|| self.leaf());
         if pass == 0 {
             if let Some(value) = reduced.non_count {
-                return Err(CytoplexError::InvalidArgument {
-                    function: "highly_variable_genes".to_owned(),
-                    parameter: "layer".to_owned(),
-                    value: format!("'{}'", self.layer),
-                    problem: format!(
-                        "flavor 'seurat_v3' models raw counts (non-negative integers), but the \
-                         layer holds {value}"
-                    ),
-                    accepted: "a layer of raw counts (the 'counts' layer before \
-                               normalize_total and log1p); scanpy only warns here"
-                        .to_owned(),
-                });
+                let flavor = format!("flavor '{}'", self.flavor.name());
+                return Err(not_counts(
+                    "highly_variable_genes",
+                    &flavor,
+                    &self.layer,
+                    value,
+                ));
             }
             self.first = reduced.groups;
             // No cell reached the step (every cell filtered out): nothing to rank, and
@@ -260,6 +325,16 @@ impl HvgAccumulator {
                     accepted: "a plan keeping at least one cell before highly_variable_genes"
                         .to_owned(),
                 });
+            }
+            if self.flavor == HvgFlavor::PearsonResiduals {
+                let clip = self.clip(reduced.numeric_batches);
+                self.models = (self.first.iter())
+                    .map(|(label, moments)| {
+                        let sums = moments.sums.clone();
+                        let model = NullModel::new(sums, self.residuals.theta, clip);
+                        (label.clone(), model)
+                    })
+                    .collect();
             }
             if self.flavor == HvgFlavor::SeuratV3 {
                 self.fits = self
@@ -277,8 +352,31 @@ impl HvgAccumulator {
         Ok(())
     }
 
+    /// The bound of the residuals of every batch: `clip`, or the square root of the number
+    /// of cells of the first batch, as scanpy computes it once and keeps it (deviations.md);
+    /// `numeric` batches are ordered as numbers, as `np.unique` orders them.
+    fn clip(&self, numeric: bool) -> f64 {
+        let number = |label: &str| label.parse::<f64>().unwrap_or(f64::INFINITY);
+        self.residuals.clip.unwrap_or_else(|| {
+            // Labels are in text order; the first of equal ones is kept.
+            let first = self.first.iter().min_by(|(left, _), (right, _)| {
+                if numeric {
+                    number(left).total_cmp(&number(right))
+                } else {
+                    left.cmp(right)
+                }
+            });
+            first.map_or(0.0, |(_, moments)| (moments.n_cells as f64).sqrt())
+        })
+    }
+
     /// The statistics of every pass (the feature columns not computed yet).
     pub(crate) fn finish(mut self) -> HighlyVariableGeneStatistics {
+        let mut residuals = if self.flavor == HvgFlavor::PearsonResiduals {
+            std::mem::take(&mut self.second)
+        } else {
+            BTreeMap::new()
+        };
         let mut clipped_of = |label: &str, fits: &mut BTreeMap<String, SeuratV3Fit>| {
             let fit = fits.remove(label)?;
             let moments = self
@@ -303,6 +401,7 @@ impl HvgAccumulator {
                 flavor: self.flavor,
                 moments,
                 clipped,
+                residuals: residuals.remove(ALL_CELLS),
                 batches: Vec::new(),
                 columns: Vec::new(),
             };
@@ -315,6 +414,7 @@ impl HvgAccumulator {
                 overall.combine(&moments);
                 let clipped = clipped_of(&label, &mut fits);
                 BatchStatistics {
+                    residuals: residuals.remove(&label),
                     label,
                     moments,
                     clipped,
@@ -325,6 +425,7 @@ impl HvgAccumulator {
             flavor: self.flavor,
             moments: overall,
             clipped: None,
+            residuals: None,
             batches,
             columns: Vec::new(),
         }

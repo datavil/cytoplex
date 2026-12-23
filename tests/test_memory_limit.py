@@ -66,6 +66,8 @@ TERMINALS = [
     "pull",
     "count_cells",
     "aggregate",
+    "residual_genes",
+    "residual_pca",
 ]
 # The most a whole layer may add when read, in sizes of the matrix returned. Unsorted rows
 # are read and sorted in the matrix itself (1.0). Beside it are the ``float64`` values of
@@ -171,6 +173,19 @@ def _call(
         array = atlas.embedding("X_pca").to_numpy(**run)
         return lambda: _digest(array)
 
+    def residual_genes() -> Callable[[], str]:
+        atlas = cytoplex.scan(str(store)).highly_variable_genes(
+            layer="counts", flavor="pearson_residuals", n_top_genes=300
+        )
+        frame = atlas.features.to_polars(**run)
+        return lambda: _digest(frame["residual_variances"].to_numpy())
+
+    def residual_pca() -> Callable[[], str]:
+        atlas = cytoplex.scan(str(store)).normalize_pearson_residuals(layer="counts")
+        atlas = atlas.pca(n_components=10, seed=0)
+        array = atlas.embedding("X_pca").to_numpy(**run)
+        return lambda: _digest(array)
+
     def graph() -> Callable[[], str]:
         atlas = plan.pca(layer="log1p", into="X_pca", n_components=5, seed=0)
         atlas = atlas.filter(cytoplex.cell_column("group") == "g0")
@@ -223,6 +238,8 @@ def _call(
         to_dense,
         to_numpy,
         wide_pca,
+        residual_genes,
+        residual_pca,
         graph,
         to_polars,
         pull,

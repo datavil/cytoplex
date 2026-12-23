@@ -825,6 +825,7 @@ enum Step {
     NormalizeTotal(Option<f64>, &'static str, &'static str),
     Log1p(&'static str, &'static str),
     Scale(bool, Option<f64>, &'static str, &'static str),
+    Pearson(Option<f64>, &'static str, &'static str),
     Hvg(HvgFlavor, Option<u64>, bool),
     Pca(u64, &'static str),
     WithCells(&'static str, CellExpr),
@@ -852,8 +853,10 @@ fn step() -> impl Strategy<Value = Step> {
         3 => (layers(), layers()).prop_map(|(layer, into)| Step::Log1p(layer, into)),
         1 => (any::<bool>(), proptest::option::of(0.5..3.0_f64), layers(), layers())
             .prop_map(|(center, max, layer, into)| Step::Scale(center, max, layer, into)),
+        1 => (proptest::option::of(0.0..3.0_f64), layers(), layers())
+            .prop_map(|(clip, layer, into)| Step::Pearson(clip, layer, into)),
         1 => (
-            prop::sample::select(vec![HvgFlavor::Seurat, HvgFlavor::CellRanger, HvgFlavor::SeuratV3]),
+            prop::sample::select(vec![HvgFlavor::Seurat, HvgFlavor::CellRanger, HvgFlavor::SeuratV3, HvgFlavor::PearsonResiduals]),
             proptest::option::of(1..5_u64),
             any::<bool>()
         )
@@ -878,6 +881,9 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Option<Arc<Plan>> {
         Step::TakeCells(ids) => plan.take_cells(ids),
         Step::NormalizeTotal(sum, layer, into) => plan.normalize_total(sum, Some(layer), into),
         Step::Log1p(layer, into) => plan.log1p(Some(layer), into),
+        Step::Pearson(clip, layer, into) => {
+            plan.normalize_pearson_residuals(Some(layer), into, 100.0, clip)
+        }
         Step::Scale(center, max, layer, into) => plan.scale(Some(layer), into, center, max),
         Step::Hvg(flavor, n, batch) => {
             plan.highly_variable_genes(Some("counts"), flavor, n, batch.then_some("batch"))

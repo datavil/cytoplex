@@ -13,10 +13,13 @@
 //! (`f64`, [`Kernels::row_sums`], rounded to `f32` as scanpy keeps them, task 6.2),
 //! target = median of the positive totals as `np.median(counts[counts > 0])` on
 //! `float32` (NaN when there is none, as numpy). HVG: see `hvg_pass.rs` (what its
-//! passes sum: `seurat` and `cell_ranger` one pass, `seurat_v3` two) and `hvg.rs`
+//! passes sum: `seurat` and `cell_ranger` one pass, `seurat_v3` and
+//! `pearson_residuals` two) and `hvg.rs`
 //! (the feature columns, computed by the pipeline once the passes ended).
 //! `scale` (task 6.4): one pass of per-feature moments, then its apply pass (see
 //! `scale.rs`).
+//! `normalize_pearson_residuals` (issue #40): one pass of feature totals, then its apply
+//! pass (see `pearson.rs`).
 //! `pca` (task 6.5): a sketch pass, the Krylov product passes and a projection pass
 //! (see `pca.rs`); a product pass after its basis stopped growing is skipped.
 //! `scrublet` (task 6.12): one pass gathering its input's rows, then Scrublet on them
@@ -28,7 +31,7 @@ use std::sync::Arc;
 
 use cytoplex_core::FeatureExpr;
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::{ElementwiseOp, HvgFlavor, MapElementwise, Scrublet};
+use cytoplex_plan::{ElementwiseOp, HvgFlavor, MapElementwise, PearsonResiduals, Scrublet};
 use cytoplex_store::{CellBlock, CellValues};
 use polars::prelude::DataFrame;
 
@@ -37,6 +40,7 @@ use crate::hvg_pass::{BatchColumn, GroupPartial, HvgAccumulator};
 use crate::kernels::Kernels;
 use crate::operator::Operator;
 use crate::pca::{Baseline, PCA_PASSES, PcaAccumulator, PcaPartial};
+use crate::pearson::{CountTotals, PearsonMap, PearsonStatistics};
 use crate::pipeline_block::PipelineBlock;
 use crate::scale::{ScaleMap, ScaleStatistics, fold_moments};
 use crate::scrublet_pass::{GatheredRows, ScrubletAccumulator};
@@ -71,6 +75,14 @@ pub(crate) enum CrossCellKind {
         flavor: HvgFlavor,
         n_top_genes: Option<u64>,
         batch_key: Option<String>,
+        /// The null model of flavour `pearson_residuals`.
+        residuals: Option<PearsonResiduals>,
+    },
+    /// `normalize_pearson_residuals` of `layer` into layer `into`.
+    Pearson {
+        layer: String,
+        into: String,
+        residuals: PearsonResiduals,
     },
     /// `scale` of `layer` into layer `into`.
     Scale {
@@ -103,10 +115,11 @@ impl CrossCellStage {
         let needed = match &kind {
             CrossCellKind::MedianNormalize { .. }
             | CrossCellKind::Scale { .. }
+            | CrossCellKind::Pearson { .. }
             | CrossCellKind::Scrublet { .. } => 1,
             CrossCellKind::HighlyVariableGenes { flavor, .. } => match flavor {
                 HvgFlavor::Seurat | HvgFlavor::CellRanger => 1,
-                HvgFlavor::SeuratV3 => 2,
+                HvgFlavor::SeuratV3 | HvgFlavor::PearsonResiduals => 2,
             },
             CrossCellKind::Pca { .. } => PCA_PASSES,
         };
@@ -125,6 +138,7 @@ impl CrossCellStage {
             }
             CrossCellKind::HighlyVariableGenes { layer, .. }
             | CrossCellKind::Scale { layer, .. }
+            | CrossCellKind::Pearson { layer, .. }
             | CrossCellKind::Pca { layer, .. }
             | CrossCellKind::Scrublet { layer, .. } => layer,
         }
@@ -137,6 +151,7 @@ impl CrossCellStage {
             CrossCellKind::Scrublet { params, .. } => params.batch_key.as_deref(),
             CrossCellKind::MedianNormalize { .. }
             | CrossCellKind::Scale { .. }
+            | CrossCellKind::Pearson { .. }
             | CrossCellKind::Pca { .. } => None,
         }
     }
@@ -164,6 +179,9 @@ impl CrossCellStage {
             CrossCellKind::Scale { .. } => {
                 Accumulator::Moments(Box::new(FeatureMoments::new(n_features, false)))
             }
+            CrossCellKind::Pearson { layer, .. } => {
+                Accumulator::Counts(layer.clone(), Box::new(CountTotals::new(n_features)))
+            }
             CrossCellKind::Pca {
                 layer,
                 n_components,
@@ -182,6 +200,7 @@ impl CrossCellStage {
                 layer,
                 flavor,
                 batch_key,
+                residuals,
                 ..
             } => {
                 let batch = batch_key
@@ -193,7 +212,7 @@ impl CrossCellStage {
                         store: store.to_owned(),
                     });
                 Accumulator::Features(Box::new(HvgAccumulator::new(
-                    layer, *flavor, n_features, batch,
+                    layer, *flavor, *residuals, n_features, batch,
                 )))
             }
             CrossCellKind::Scrublet { params, .. } => {
@@ -256,8 +275,23 @@ impl CrossCellStage {
                     Some(Operator::Scale(apply)),
                 )
             }
+            (
+                Accumulator::Counts(_, totals),
+                CrossCellKind::Pearson {
+                    layer,
+                    into,
+                    residuals,
+                },
+            ) => {
+                let model = totals.model(*residuals);
+                let apply = PearsonMap::new(layer.clone(), into.clone(), model.clone());
+                (
+                    NodeStatistics::PearsonResiduals(Box::new(PearsonStatistics { model })),
+                    Some(Operator::Pearson(apply)),
+                )
+            }
             (Accumulator::Pca(pca), _) => (NodeStatistics::Pca(Box::new(pca.finish())), None),
-            (Accumulator::Totals(_) | Accumulator::Moments(_), _) => {
+            (Accumulator::Totals(_) | Accumulator::Moments(_) | Accumulator::Counts(..), _) => {
                 unreachable!("a stage's accumulator comes from CrossCellStage::accumulator")
             }
             (Accumulator::Rows(_), _) => {
@@ -276,6 +310,8 @@ pub(crate) enum Accumulator {
     Features(Box<HvgAccumulator>),
     /// `scale`'s per-feature moments.
     Moments(Box<FeatureMoments>),
+    /// The layer `normalize_pearson_residuals` reads and its features' totals.
+    Counts(String, Box<CountTotals>),
     /// `pca`'s sketch, basis and rows.
     Pca(Box<PcaAccumulator>),
     /// `scrublet`'s gathered rows.
@@ -292,6 +328,8 @@ pub(crate) enum Partial {
     Groups(GroupPartial),
     /// Per-feature moments of every cell (`scale`).
     Moments(Box<FeatureMoments>),
+    /// Each feature's total count (`normalize_pearson_residuals`).
+    Counts(Box<CountTotals>),
     /// A leaf of a `pca` pass.
     Pca(Box<PcaPartial>),
     /// Gathered rows (`scrublet`).
@@ -312,6 +350,10 @@ impl Partial {
                 left.combine(&right);
                 Self::Moments(left)
             }
+            (Self::Counts(mut left), Self::Counts(right)) => {
+                left.combine(&right);
+                Self::Counts(left)
+            }
             (Self::Pca(left), Self::Pca(right)) => Self::Pca(Box::new(left.combine(*right))),
             (Self::Rows(left), Self::Rows(right)) => Self::Rows(Box::new(left.combine(*right))),
             _ => unreachable!("one pass's partials come from Accumulator::leaf"),
@@ -328,6 +370,9 @@ impl Accumulator {
             Self::Moments(moments) => {
                 Partial::Moments(Box::new(FeatureMoments::new(moments.sums.len(), false)))
             }
+            Self::Counts(_, totals) => {
+                Partial::Counts(Box::new(CountTotals::new(totals.n_features())))
+            }
             Self::Pca(pca) => Partial::Pca(Box::new(pca.leaf(pass))),
             Self::Rows(rows) => Partial::Rows(Box::new(rows.leaf())),
         }
@@ -337,7 +382,11 @@ impl Accumulator {
     /// depend on the order of the cells: `seurat_v3`'s Welford moments with batches).
     pub(crate) fn sequential(&self, pass: u32) -> bool {
         match self {
-            Self::Totals(_) | Self::Moments(_) | Self::Pca(_) | Self::Rows(_) => false,
+            Self::Totals(_)
+            | Self::Moments(_)
+            | Self::Counts(..)
+            | Self::Pca(_)
+            | Self::Rows(_) => false,
             Self::Features(features) => features.sequential(pass),
         }
     }
@@ -347,7 +396,11 @@ impl Accumulator {
     pub(crate) fn skips(&self, pass: u32) -> bool {
         match self {
             Self::Pca(pca) => pca.skips(pass),
-            Self::Totals(_) | Self::Moments(_) | Self::Features(_) | Self::Rows(_) => false,
+            Self::Totals(_)
+            | Self::Moments(_)
+            | Self::Counts(..)
+            | Self::Features(_)
+            | Self::Rows(_) => false,
         }
     }
 
@@ -390,6 +443,7 @@ impl Accumulator {
                 features.fold(pass, groups, layer, block)
             }
             (Self::Moments(_), Partial::Moments(moments)) => fold_moments(moments, layer),
+            (Self::Counts(..), Partial::Counts(totals)) => totals.fold(layer),
             (Self::Pca(pca), Partial::Pca(partial)) => pca.fold(partial, &[(layer, block)]),
             (Self::Rows(rows), Partial::Rows(partial)) => rows.fold(partial, layer, block),
             _ => unreachable!("a pass's leaves come from Accumulator::leaf"),
@@ -463,6 +517,11 @@ impl Accumulator {
             (Self::Moments(moments), None) => {
                 **moments = FeatureMoments::new(moments.sums.len(), false);
             }
+            (Self::Counts(layer, totals), Some(Partial::Counts(reduced))) => {
+                reduced.check_counts(layer)?;
+                *totals = reduced;
+            }
+            (Self::Counts(_, totals), None) => **totals = CountTotals::new(totals.n_features()),
             (Self::Pca(pca), Some(Partial::Pca(reduced))) => pca.end_pass(pass, Some(*reduced))?,
             (Self::Pca(pca), None) => pca.end_pass(pass, None)?,
             (Self::Rows(rows), Some(Partial::Rows(reduced))) => rows.end_pass(Some(*reduced)),
@@ -528,6 +587,7 @@ mod tests {
             flavor,
             n_top_genes: None,
             batch_key: None,
+            residuals: None,
         }
     }
 

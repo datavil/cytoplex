@@ -351,6 +351,7 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "normalize_total",
         "log1p",
         "scale",
+        "normalize_pearson_residuals",
         "highly_variable_genes",
         "pca",
         "neighbors",

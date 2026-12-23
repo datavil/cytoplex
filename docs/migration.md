@@ -106,6 +106,8 @@ its default Blosc compression too; `scan` decompresses that on one thread.
 | `sc.pp.normalize_total(adata, target_sum=1e4)` | `atlas.normalize_total(1e4)` | Writes the new layer `normalized` (`into=` names it otherwise). |
 | `sc.pp.log1p(adata)` | `atlas.log1p()` | Reads the layer the step before wrote, writes `log1p`; `layer=` and `into=` pick others. |
 | `sc.pp.highly_variable_genes(adata, n_top_genes=2000, batch_key="sample")` | `atlas.highly_variable_genes(n_top_genes=2000, batch_key="sample")` | Adds `highly_variable` and the flavour's statistics as feature columns. Short alias: `atlas.hvg(...)`. |
+| `sc.experimental.pp.highly_variable_genes(adata, n_top_genes=2000)` | `atlas.highly_variable_genes(layer="counts", flavor="pearson_residuals", n_top_genes=2000)` | On raw counts; adds `residual_variances`. |
+| `sc.experimental.pp.normalize_pearson_residuals(adata)` | `atlas.normalize_pearson_residuals(layer="counts")` | Writes the dense layer `pearson_residuals`; `filter(feature_column("highly_variable"))` first, as scanpy's recipe does. |
 | `adata[:, adata.var["highly_variable"]]` | `atlas.filter(feature_column("highly_variable"))` | |
 | `sc.pp.scale(adata, max_value=10)` | `atlas.scale(max_value=10)` | Writes `scaled`. |
 

@@ -58,6 +58,7 @@ use crate::map_elementwise::ElementwiseOp;
 use crate::metacells::Metacells;
 use crate::neighbors::{Metric, NeighborSearch, Neighbors};
 use crate::node::NodeId;
+use crate::pearson::PearsonResiduals;
 use crate::plan::Plan;
 use crate::scrublet::Scrublet;
 use crate::sink::Sink;
@@ -152,6 +153,16 @@ enum Step {
         flavor: HvgFlavor,
         n_top_genes: Option<u64>,
         batch_key: Option<String>,
+        /// Only written for flavour `pearson_residuals`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        residuals: Option<PearsonResiduals>,
+    },
+    NormalizePearsonResiduals {
+        layer: String,
+        into: String,
+        theta: f64,
+        /// `null` or absent for the square root of the number of cells.
+        clip: Option<f64>,
     },
     Pca {
         layer: String,
@@ -385,11 +396,23 @@ impl Step {
                     flavor,
                     n_top_genes,
                     batch_key,
+                    residuals,
                 } => Self::HighlyVariableGenes {
                     layer,
                     flavor,
                     n_top_genes,
                     batch_key,
+                    residuals,
+                },
+                CrossCellOp::NormalizePearsonResiduals {
+                    layer,
+                    into,
+                    residuals,
+                } => Self::NormalizePearsonResiduals {
+                    layer,
+                    into,
+                    theta: residuals.theta,
+                    clip: residuals.clip,
                 },
                 CrossCellOp::Pca {
                     layer,
@@ -606,6 +629,7 @@ impl Step {
             Self::Log1p { .. } => "log1p",
             Self::Scale { .. } => "scale",
             Self::HighlyVariableGenes { .. } => "highly_variable_genes",
+            Self::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
             Self::Pca { .. } => "pca",
             Self::Scrublet { .. } => "scrublet",
             Self::WithCells { .. } => "with_cells",
@@ -664,9 +688,27 @@ impl Step {
                 flavor,
                 n_top_genes,
                 batch_key,
-            } => {
-                input.highly_variable_genes(Some(&layer), flavor, n_top_genes, batch_key.as_deref())
-            }
+                residuals,
+            } => residuals
+                .map(|given| {
+                    PearsonResiduals::new("highly_variable_genes", given.theta, given.clip)
+                })
+                .transpose()
+                .and_then(|residuals| {
+                    input.highly_variable_genes_of(
+                        Some(&layer),
+                        flavor,
+                        n_top_genes,
+                        batch_key.as_deref(),
+                        residuals,
+                    )
+                }),
+            Self::NormalizePearsonResiduals {
+                layer,
+                into,
+                theta,
+                clip,
+            } => input.normalize_pearson_residuals(Some(&layer), &into, theta, clip),
             Self::Pca {
                 layer,
                 into,

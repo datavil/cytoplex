@@ -77,6 +77,7 @@ mod operator;
 mod outlier;
 mod pca;
 mod pca_dense;
+mod pearson;
 mod pipeline;
 mod pipeline_block;
 /// Fixed seed and case count of the property tests (task 10.1), shared by every crate.
@@ -117,6 +118,7 @@ pub use metacells::{MetacellGrouping, MetacellStatistics, metacells};
 pub use neighbors::{NeighborGraph, NeighborStatistics, nearest_neighbors};
 pub use neighbors_clusters::{APPROXIMATE_PROBES, CLUSTER_ITERATIONS};
 pub use pca::PcaStatistics;
+pub use pearson::PearsonStatistics;
 pub use pipeline::{ExecuteOptions, Pipeline, scan_source};
 pub use pipeline_block::PipelineBlock;
 pub use qc::{CellQc, FeatureSet, QcValues};

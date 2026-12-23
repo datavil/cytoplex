@@ -189,6 +189,15 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
         ("hvg seurat", hvg(HvgFlavor::Seurat), 1, 1, C),
         ("hvg cell_ranger", hvg(HvgFlavor::CellRanger), 1, 1, C),
         ("hvg seurat_v3", hvg(HvgFlavor::SeuratV3), 2, 2, C),
+        ("hvg pearson", hvg(HvgFlavor::PearsonResiduals), 2, 2, C),
+        (
+            "normalize_pearson_residuals",
+            base.normalize_pearson_residuals(Some("counts"), "residuals", 100.0, None)
+                .unwrap(),
+            2,
+            1,
+            C,
+        ),
         (
             "hvg seurat_v3 with batch_key",
             base.highly_variable_genes(Some("counts"), HvgFlavor::SeuratV3, Some(3), Some("batch"))

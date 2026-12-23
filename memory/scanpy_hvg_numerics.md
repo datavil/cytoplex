@@ -14,6 +14,10 @@ the 1.5 fixtures (`crates/cytoplex-exec/tests/it/hvg_parity.rs`):
   without a positive value per batch (zeros, not NaN).
 - seurat_v3: skmisc loess (netlib `dloess`, interpolate surface) ported in `loess.rs`,
   to about 1e-14.
+- pearson_residuals (issue #40): `mu = gene total * cell total / total`, population variance.
+  Give scanpy `float64` counts when comparing ranks: on `float32` its `mu` is 6e-8 off, which
+  reorders close genes. In sparse data many genes have equal variances but for rounding (1e-14).
+  Its default clip is the first batch's square root of cells, kept for all batches.
 
 **Trap: the interpolate loess is discontinuous in tied x.** Its kd-tree splits at a
 data point's x; two genes with the same mean in exact arithmetic but 1 ulp apart move

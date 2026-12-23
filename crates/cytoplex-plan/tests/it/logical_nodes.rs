@@ -15,8 +15,8 @@ use cytoplex_core::{
 };
 use cytoplex_plan::{
     CellScope, Cluster, ClusterMethod, CrossCellOp, ElementwiseOp, HvgFlavor, Metric,
-    NeighborSearch, Neighbors, NodeId, Plan, PlanSchema, Sink, SparseMember, Umap, UmapInit,
-    column_dtype, hvg_columns,
+    NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema, Sink, SparseMember,
+    Umap, UmapInit, column_dtype, hvg_columns,
 };
 
 const SCHEMA: &str = r#"{
@@ -419,6 +419,75 @@ fn scale_densifies_when_centred() {
             .code(),
         "CP-E215"
     );
+}
+
+#[test]
+fn pearson_residuals_are_a_dense_layer_of_a_null_model() {
+    let plan = layered()
+        .normalize_pearson_residuals(Some("counts"), "residuals", 100.0, None)
+        .unwrap();
+    let schema = plan.output_schema();
+    assert_eq!(schema.layer("residuals").unwrap().nnz, 12, "4 x 3");
+    assert_eq!(layer_nnz(schema, "residuals"), None, "a bound");
+    assert_eq!(plan.cell_scope(), CellScope::CrossCell);
+    assert_eq!(
+        first_line(&plan),
+        "NORMALIZE_PEARSON_RESIDUALS \"counts\" -> \"residuals\" theta=100"
+    );
+    let poisson = layered()
+        .normalize_pearson_residuals(Some("counts"), "residuals", f64::INFINITY, Some(5.0))
+        .unwrap();
+    assert!(first_line(&poisson).ends_with("theta=inf clip=5"));
+
+    let flavor = HvgFlavor::PearsonResiduals;
+    let hvg = layered()
+        .highly_variable_genes(Some("counts"), flavor, Some(2), Some("batch"))
+        .unwrap();
+    assert_eq!(
+        first_line(&hvg),
+        "HIGHLY_VARIABLE_GENES \"counts\" flavor=pearson_residuals n_top_genes=2 \
+         batch_key=\"batch\" theta=100"
+    );
+    let names: Vec<String> = (hvg_columns(flavor, true).into_iter())
+        .map(|column| column.name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "highly_variable",
+            "highly_variable_rank",
+            "means",
+            "variances",
+            "residual_variances",
+            "highly_variable_nbatches",
+            "highly_variable_intersection"
+        ]
+    );
+
+    let mut refused = vec![
+        // It ranks, so it needs a number.
+        layered().highly_variable_genes(Some("counts"), flavor, None, None),
+        // Another flavour takes no null model.
+        layered().highly_variable_genes_of(
+            None,
+            HvgFlavor::Seurat,
+            None,
+            None,
+            Some(PearsonResiduals::default()),
+        ),
+    ];
+    for (theta, clip) in [
+        (0.0, None),
+        (-1.0, None),
+        (f64::NAN, None),
+        (100.0, Some(-1.0)),
+        (100.0, Some(f64::NAN)),
+    ] {
+        refused.push(layered().normalize_pearson_residuals(None, "r", theta, clip));
+    }
+    for plan in refused {
+        assert_eq!(plan.unwrap_err().code(), "CP-E215");
+    }
 }
 
 #[test]

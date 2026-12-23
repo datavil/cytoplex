@@ -359,10 +359,23 @@ def _scale(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"scale({layer}->{into})", layers=layers)
 
 
+def _pearson_residuals(data: st.DataObject, chain: _Chain) -> _Chain | None:
+    layer = _layer(data, chain)
+    into, layers = _into(data, chain)
+    clip = data.draw(st.sampled_from((None, 0.0, 2.0)), label="clip")
+    atlas = attempt(
+        lambda: chain.atlas.normalize_pearson_residuals(
+            layer=layer, into=into, clip=clip
+        )
+    )
+    return atlas and chain.add(atlas, f"residuals({layer}->{into})", layers=layers)
+
+
 def _highly_variable_features(data: st.DataObject, chain: _Chain) -> _Chain | None:
     layer = _layer(data, chain)
     flavor = data.draw(
-        st.sampled_from(("seurat", "cell_ranger", "seurat_v3")), label="flavor"
+        st.sampled_from(("seurat", "cell_ranger", "seurat_v3", "pearson_residuals")),
+        label="flavor",
     )
     n_top_genes = data.draw(
         st.one_of(st.none(), st.integers(1, _N_FEATURES + 2)), label="n_top"
@@ -483,6 +496,7 @@ _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _normalize_total,
     _log1p,
     _scale,
+    _pearson_residuals,
     _highly_variable_features,
     _pca,
     _neighbors,
@@ -521,7 +535,7 @@ _STAGES: tuple[tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...], ...
     ),
     (_normalize_total,),
     (_log1p,),
-    (_scale, _highly_variable_features, _filter_features),
+    (_scale, _pearson_residuals, _highly_variable_features, _filter_features),
     (_pca,),
     (_neighbors,),
     (_cluster, _umap),

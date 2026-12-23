@@ -897,9 +897,13 @@ class Atlas:
         self,
         *,
         layer: builtins.str | None = None,
-        flavor: typing.Literal["seurat", "cell_ranger", "seurat_v3"] = "seurat",
+        flavor: typing.Literal[
+            "seurat", "cell_ranger", "seurat_v3", "pearson_residuals"
+        ] = "seurat",
         n_top_genes: builtins.int | None = None,
         batch_key: builtins.str | None = None,
+        theta: builtins.float | None = None,
+        clip: builtins.float | None = None,
     ) -> Atlas:
         r"""
         Mark the highly variable genes (scanpy's ``highly_variable_genes``).
@@ -907,7 +911,8 @@ class Atlas:
         Adds scanpy's feature columns: ``highly_variable`` (``Boolean``), ``means``,
         ``dispersions`` and ``dispersions_norm`` (``seurat``, ``cell_ranger``) or
         ``means``, ``variances``, ``variances_norm`` and ``highly_variable_rank``
-        (``seurat_v3``), all ``Float64``, and with ``batch_key``
+        (``seurat_v3``; ``residual_variances`` instead of ``variances_norm`` with
+        ``pearson_residuals``), all ``Float64``, and with ``batch_key``
         ``highly_variable_nbatches`` (``Int64``) and ``highly_variable_intersection``.
         Keep the features with ``filter(feature_column("highly_variable"))``.
 
@@ -915,15 +920,23 @@ class Atlas:
         ----------
         layer : str or None, default=None
             The layer read (log data for ``seurat`` and ``cell_ranger``, counts for
-            ``seurat_v3``); ``None`` for the layer the latest ``normalize_total``,
+            ``seurat_v3`` and ``pearson_residuals``); ``None`` for the layer the latest ``normalize_total``,
             ``log1p`` or ``scale`` of the plan wrote, else the default layer.
-        flavor : {"seurat", "cell_ranger", "seurat_v3"}, default="seurat"
-            The method, as scanpy's.
+        flavor : {"seurat", "cell_ranger", "seurat_v3", "pearson_residuals"}, default="seurat"
+            The method, as scanpy's. ``pearson_residuals`` (scanpy's
+            ``experimental.pp.highly_variable_genes``) ranks the features by the variance of
+            their analytic Pearson residuals; see ``normalize_pearson_residuals``.
         n_top_genes : int or None, default=None
             Mark this many features; ``None`` uses scanpy's dispersion cutoffs (not with
-            ``seurat_v3``, which needs it).
+            ``seurat_v3`` and ``pearson_residuals``, which need it).
         batch_key : str or None, default=None
             A cell column: features are ranked in each batch and combined as scanpy does.
+        theta : float or None, default=None
+            The overdispersion of ``pearson_residuals``; ``None`` for 100. Only with it.
+        clip : float or None, default=None
+            The bound of the residuals of ``pearson_residuals``; ``None`` for the square root
+            of the number of cells (with ``batch_key``, of the first batch, as in scanpy).
+            Only with it.
 
         Returns
         -------
@@ -933,8 +946,9 @@ class Atlas:
         Raises
         ------
         PlanError
-            ``CP-E215``: an unknown ``flavor``, ``n_top_genes`` below 1, or
-            ``seurat_v3`` without ``n_top_genes``.
+            ``CP-E215``: an unknown ``flavor``, ``n_top_genes`` below 1,
+            ``pearson_residuals`` without ``n_top_genes``, or ``theta`` or ``clip`` out of
+            range or with another flavour.
         ResolutionError
             ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
             has no default layer.
@@ -952,9 +966,13 @@ class Atlas:
         self,
         *,
         layer: builtins.str | None = None,
-        flavor: typing.Literal["seurat", "cell_ranger", "seurat_v3"] = "seurat",
+        flavor: typing.Literal[
+            "seurat", "cell_ranger", "seurat_v3", "pearson_residuals"
+        ] = "seurat",
         n_top_genes: builtins.int | None = None,
         batch_key: builtins.str | None = None,
+        theta: builtins.float | None = None,
+        clip: builtins.float | None = None,
     ) -> Atlas:
         r"""
         Alias of ``Atlas.highly_variable_genes``: mark the highly variable genes.
@@ -967,11 +985,15 @@ class Atlas:
         ----------
         layer : str or None, default=None
             As in ``highly_variable_genes``.
-        flavor : {"seurat", "cell_ranger", "seurat_v3"}, default="seurat"
+        flavor : {"seurat", "cell_ranger", "seurat_v3", "pearson_residuals"}, default="seurat"
             As in ``highly_variable_genes``.
         n_top_genes : int or None, default=None
             As in ``highly_variable_genes``.
         batch_key : str or None, default=None
+            As in ``highly_variable_genes``.
+        theta : float or None, default=None
+            As in ``highly_variable_genes``.
+        clip : float or None, default=None
             As in ``highly_variable_genes``.
 
         Returns
@@ -989,6 +1011,67 @@ class Atlas:
         >>> atlas = scan(store).hvg(layer="counts", n_top_genes=2)
         >>> print(atlas)
         HIGHLY_VARIABLE_GENES "counts" flavor=seurat n_top_genes=2
+        SCAN "..." (2 cells x 3 features)
+        """
+    def normalize_pearson_residuals(
+        self,
+        *,
+        layer: builtins.str | None = None,
+        into: builtins.str | None = None,
+        theta: builtins.float | None = None,
+        clip: builtins.float | None = None,
+    ) -> Atlas:
+        r"""
+        Replace counts by their analytic Pearson residuals (scanpy's
+        ``experimental.pp.normalize_pearson_residuals``).
+
+        The residual of a count is ``(count - mu) / sqrt(mu + mu**2 / theta)``, clipped, with
+        ``mu`` its cell's total times its feature's total over all counts: how far the count is
+        from what a negative binomial model without biology expects (Lause et al. 2021). It
+        takes the place of ``normalize_total`` and ``log1p`` before ``pca``. The totals are
+        over the features that reach the step, so select the features first, as scanpy's
+        ``recipe_pearson_residuals`` does.
+
+        Every cell gets a residual for every feature with counts, so the layer is dense
+        (``explain()`` notes it, ``estimate()`` gives its size). Writes ``float32``.
+
+        Parameters
+        ----------
+        layer : str or None, default=None
+            The layer read, raw counts; ``None`` for the layer the latest
+            ``normalize_total``, ``log1p`` or ``scale`` of the plan wrote, else the default
+            layer.
+        into : str or None, default=None
+            The layer written (a new name, or an existing layer to replace);
+            ``None`` for ``"pearson_residuals"``.
+        theta : float, default=100.0
+            The overdispersion of every feature; ``inf`` for a Poisson model.
+        clip : float or None, default=None
+            Clip the residuals to ``[-clip, clip]``; ``None`` for the square root of the
+            number of cells.
+
+        Returns
+        -------
+        Atlas
+            A new plan; this one is unchanged. Nothing is read or copied.
+
+        Raises
+        ------
+        PlanError
+            ``CP-E215``: ``theta`` is not positive or ``clip`` is negative; when the plan
+            runs, the layer holds values that are not counts.
+            ``CP-E220``: ``into`` is ``None`` and the plan already has the layer
+            ``"pearson_residuals"``; pass ``into=`` to name the output.
+        ResolutionError
+            ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+            has no default layer.
+        MissingMemberError
+            ``CP-E109``: the layer is not in the plan.
+
+        Examples
+        --------
+        >>> print(scan(store).normalize_pearson_residuals(layer="counts"))
+        NORMALIZE_PEARSON_RESIDUALS "counts" -> "pearson_residuals" theta=100
         SCAN "..." (2 cells x 3 features)
         """
     def pca(

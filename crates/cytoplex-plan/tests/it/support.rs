@@ -790,11 +790,42 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                 .collect();
             data.layers.insert(into.clone(), rows);
         }
+        CrossCellOp::NormalizePearsonResiduals {
+            layer: name,
+            into,
+            residuals,
+        } => {
+            let input = layer(data, name)?;
+            let total = |values: &[f64]| values.iter().sum::<f64>();
+            let features: Vec<f64> = (0..data.features.height())
+                .map(|feature| input.iter().map(|row| row[feature]).sum())
+                .collect();
+            let clip = residuals.clip.unwrap_or((input.len() as f64).sqrt());
+            let rows = input
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .zip(&features)
+                        .map(|(value, feature)| {
+                            let mu = feature * total(row) / total(&features);
+                            if mu > 0.0 {
+                                let deviation = (mu + mu * mu / residuals.theta).sqrt();
+                                ((value - mu) / deviation).clamp(-clip, clip)
+                            } else {
+                                0.0
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            data.layers.insert(into.clone(), rows);
+        }
         CrossCellOp::HighlyVariableGenes {
             layer: name,
             flavor,
             n_top_genes,
             batch_key,
+            ..
         } => {
             let (means, variances) = feature_moments(layer(data, name)?, data.features.height());
             let n_features = means.len();

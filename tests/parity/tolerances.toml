@@ -111,6 +111,34 @@ task = "6.4"
 tests = ["crates/cytoplex-exec/tests/it/scale_parity.rs"]
 reason = "Scaled values against the stored reference; its 1-ulp log1p inputs move 292 of 5.4M values by up to 5.9e-7 (measured)."
 
+[pearson_residuals.statistics]
+value = 1e-12
+kind = "relative"
+task = "6.23"
+tests = ["tests/test_pearson_residuals.py"]
+reason = "Means, variances and residual variances of float64 counts (measured 3e-14); flags and ranks are compared exactly where no two variances are equal but for rounding."
+
+[pearson_residuals.values]
+value = 1e-7
+kind = "relative"
+task = "6.23"
+tests = ["tests/test_pearson_residuals.py"]
+reason = "Residuals of float64 counts: scanpy's steps in float64, rounded once to float32 (half an ulp, 6e-8)."
+
+[pearson_residuals.pca_variance]
+value = 1e-3
+kind = "relative"
+task = "6.23"
+tests = ["tests/test_pearson_residuals.py"]
+reason = "As pca.variance."
+
+[pearson_residuals.pca_angle]
+value = 1e-2
+kind = "absolute"
+task = "6.23"
+tests = ["tests/test_pearson_residuals.py"]
+reason = "As pca.all_angle: the largest principal angle (rad) between the two embeddings."
+
 [pca.variance]
 value = 1e-3
 kind = "relative"

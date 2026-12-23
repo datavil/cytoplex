@@ -42,7 +42,7 @@
           "description": "Only the first node of a plan is a scan.",
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells",
-            "normalize_total", "log1p", "scale", "highly_variable_genes", "pca", "with_cells",
+            "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "highly_variable_genes", "pca", "with_cells",
             "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "scrublet", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
@@ -74,6 +74,7 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "normalize_total"}}}, "then": {"$ref": "#/$defs/normalize_total"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "log1p"}}}, "then": {"$ref": "#/$defs/log1p"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "scale"}}}, "then": {"$ref": "#/$defs/scale"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "normalize_pearson_residuals"}}}, "then": {"$ref": "#/$defs/normalize_pearson_residuals"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "highly_variable_genes"}}}, "then": {"$ref": "#/$defs/highly_variable_genes"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "pca"}}}, "then": {"$ref": "#/$defs/pca"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_cells"}}}, "then": {"$ref": "#/$defs/with_columns"}},
@@ -193,9 +194,26 @@
       "properties": {
         "method": true,
         "layer": {"type": "string"},
-        "flavor": {"enum": ["seurat", "cell_ranger", "seurat_v3"]},
+        "flavor": {"enum": ["seurat", "cell_ranger", "seurat_v3", "pearson_residuals"]},
         "n_top_genes": {"$ref": "#/$defs/uint_or_null"},
-        "batch_key": {"$ref": "#/$defs/string_or_null"}
+        "batch_key": {"$ref": "#/$defs/string_or_null"},
+        "residuals": {
+          "description": "The null model of flavor pearson_residuals; only with it.",
+          "type": "object",
+          "required": ["theta"],
+          "properties": {"theta": {"type": "number"}, "clip": {"$ref": "#/$defs/number_or_null"}}
+        }
+      }
+    },
+    "normalize_pearson_residuals": {
+      "required": ["layer", "into", "theta"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "layer": {"type": "string"},
+        "into": {"type": "string"},
+        "theta": {"type": "number"},
+        "clip": {"$ref": "#/$defs/number_or_null", "description": "null for the square root of the number of cells."}
       }
     },
     "pca": {

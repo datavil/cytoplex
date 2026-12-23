@@ -53,6 +53,7 @@ pub fn hvg_flavor(value: &str) -> Result<HvgFlavor, CytoplexError> {
             ("seurat", HvgFlavor::Seurat),
             ("cell_ranger", HvgFlavor::CellRanger),
             ("seurat_v3", HvgFlavor::SeuratV3),
+            ("pearson_residuals", HvgFlavor::PearsonResiduals),
         ],
     )
 }

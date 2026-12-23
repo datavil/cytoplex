@@ -1303,12 +1303,14 @@ fn lower_node(
                 flavor,
                 n_top_genes,
                 batch_key,
+                residuals,
             } => {
                 let kind = CrossCellKind::HighlyVariableGenes {
                     layer: layer.clone(),
                     flavor: *flavor,
                     n_top_genes: *n_top_genes,
                     batch_key: batch_key.clone(),
+                    residuals: *residuals,
                 };
                 Ok(Some(Stage::CrossCell(CrossCellStage::new(
                     index, passes, kind,
@@ -1325,6 +1327,20 @@ fn lower_node(
                     into: into.clone(),
                     zero_center: *zero_center,
                     max_value: *max_value,
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::NormalizePearsonResiduals {
+                layer,
+                into,
+                residuals,
+            } => {
+                let kind = CrossCellKind::Pearson {
+                    layer: layer.clone(),
+                    into: into.clone(),
+                    residuals: *residuals,
                 };
                 Ok(Some(Stage::CrossCell(CrossCellStage::new(
                     index, passes, kind,

@@ -140,6 +140,13 @@ fn cases(base: &Arc<Plan>, layer: &str) -> Vec<(&'static str, Output)> {
         cases.push(("cell_ranger", hvg(base, layer, HvgFlavor::CellRanger)));
     } else {
         cases.push(("seurat_v3", hvg(base, layer, HvgFlavor::SeuratV3)));
+        let pearson = hvg(base, layer, HvgFlavor::PearsonResiduals);
+        cases.push(("pearson_residuals", pearson));
+        let residuals = base
+            .normalize_pearson_residuals(Some(layer), "residuals", 100.0, None)
+            .unwrap();
+        let layer = Output::members(&residuals, [Member::Layer("residuals".to_owned())]);
+        cases.push(("normalize_pearson_residuals", layer.unwrap()));
     }
     cases
 }
@@ -200,6 +207,17 @@ fn fingerprint(store: &Path, output: &Output, options: RunOptions) -> (u64, usiz
                     moments_bits(clipped.moments(), &mut hasher);
                     n_statistics += clipped.clip().len();
                 }
+                if let Some(residuals) = hvg.residuals() {
+                    moments_bits(residuals, &mut hasher);
+                    n_statistics += residuals.sums().len();
+                }
+            }
+            NodeStatistics::PearsonResiduals(model) => {
+                model.clip().to_bits().hash(&mut hasher);
+                for total in model.feature_totals() {
+                    total.to_bits().hash(&mut hasher);
+                }
+                n_statistics += model.feature_totals().len();
             }
             _ => panic!("a statistics kind this test does not know"),
         }

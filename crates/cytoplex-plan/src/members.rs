@@ -152,7 +152,8 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
             reads.insert(Member::Layer(node.params().layer().to_owned()));
         }
         Plan::CrossCell(node) => match node.params().op() {
-            CrossCellOp::Scale { layer, .. } => {
+            CrossCellOp::Scale { layer, .. }
+            | CrossCellOp::NormalizePearsonResiduals { layer, .. } => {
                 reads.insert(Member::Layer(layer.clone()));
             }
             CrossCellOp::Pca {
@@ -227,7 +228,8 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
             writes.insert(Member::Layer(node.params().output_layer().to_owned()));
         }
         Plan::CrossCell(node) => match node.params().op() {
-            CrossCellOp::Scale { into, .. } => {
+            CrossCellOp::Scale { into, .. }
+            | CrossCellOp::NormalizePearsonResiduals { into, .. } => {
                 writes.insert(Member::Layer(into.clone()));
             }
             CrossCellOp::HighlyVariableGenes {

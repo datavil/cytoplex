@@ -449,6 +449,8 @@ fn hvg_on_fixtures_needs_exactly_the_passes_explain_reports() {
                     );
                     assert_moments(clipped.moments(), &by_hand);
                 }
+                // Compared with scanpy in tests/test_pearson_residuals.py.
+                HvgFlavor::PearsonResiduals => unreachable!("not one of the cases"),
                 HvgFlavor::Seurat => {
                     let Some(NodeStatistics::MedianTotal(target)) =
                         statistics.iter().find_map(|(_, s)| {

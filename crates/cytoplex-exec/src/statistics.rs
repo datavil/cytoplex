@@ -21,6 +21,7 @@ use crate::leiden::ClusterStatistics;
 use crate::metacells::MetacellStatistics;
 use crate::neighbors::NeighborStatistics;
 use crate::pca::PcaStatistics;
+use crate::pearson::PearsonStatistics;
 use crate::scrublet_pass::ScrubletStatistics;
 use crate::umap::UmapStatistics;
 
@@ -176,6 +177,7 @@ pub struct HighlyVariableGeneStatistics {
     pub(crate) flavor: HvgFlavor,
     pub(crate) moments: FeatureMoments,
     pub(crate) clipped: Option<ClippedMoments>,
+    pub(crate) residuals: Option<FeatureMoments>,
     pub(crate) batches: Vec<BatchStatistics>,
     pub(crate) columns: Vec<(String, HvgValues)>,
 }
@@ -186,6 +188,7 @@ pub struct BatchStatistics {
     pub(crate) label: String,
     pub(crate) moments: FeatureMoments,
     pub(crate) clipped: Option<ClippedMoments>,
+    pub(crate) residuals: Option<FeatureMoments>,
 }
 
 impl BatchStatistics {
@@ -197,6 +200,12 @@ impl BatchStatistics {
     /// The first pass's moments over the batch's cells.
     pub fn moments(&self) -> &FeatureMoments {
         &self.moments
+    }
+
+    /// The moments of the batch's clipped Pearson residuals (`pearson_residuals`' second
+    /// pass); `None` for other flavours.
+    pub fn residuals(&self) -> Option<&FeatureMoments> {
+        self.residuals.as_ref()
     }
 
     /// `seurat_v3`'s second pass over the batch's cells; `None` for other flavours.
@@ -263,6 +272,12 @@ impl HighlyVariableGeneStatistics {
         self.clipped.as_ref()
     }
 
+    /// The moments of the clipped Pearson residuals (`pearson_residuals`' second pass)
+    /// without batches; `None` for the other flavours and with batches.
+    pub fn residuals(&self) -> Option<&FeatureMoments> {
+        self.residuals.as_ref()
+    }
+
     /// Each batch's statistics, in label order; empty without `batch_key`.
     pub fn batches(&self) -> &[BatchStatistics] {
         &self.batches
@@ -293,6 +308,8 @@ pub enum NodeStatistics {
     HighlyVariableGenes(Box<HighlyVariableGeneStatistics>),
     /// `scale`: each feature's mean and standard deviation (task 6.4).
     Scale(Box<ScaleStatistics>),
+    /// `normalize_pearson_residuals`: the features' totals and the clip (issue #40).
+    PearsonResiduals(Box<PearsonStatistics>),
     /// `pca`: the embedding, loadings and variances (task 6.5).
     Pca(Box<PcaStatistics>),
     /// `neighbors`: the distance and connectivity graphs (tasks 6.6, 6.7; no statistics

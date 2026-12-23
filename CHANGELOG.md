@@ -17,6 +17,11 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Added
 
+- Analytic Pearson residuals, as scanpy's `experimental.pp`, on raw counts (#40):
+  - `highly_variable_genes(flavor="pearson_residuals", n_top_genes=2000)`, with `theta`, `clip` and
+    `batch_key`, ranks the features by the variance of their residuals (`residual_variances`).
+  - `normalize_pearson_residuals(theta=100, clip=None)` writes the residuals to a layer, in place of
+    `normalize_total` and `log1p` before `pca`. The layer is dense: select the features first.
 - `convert()`, `scan()` and `from_anndata()` read the embeddings and graphs of an AnnData: the arrays
   of `obsm` and `varm` and the matrices of `obsp`, under their own names. A PCA, UMAP or
   neighbour graph in a file no longer has to be computed again. What an atlas cannot hold, such

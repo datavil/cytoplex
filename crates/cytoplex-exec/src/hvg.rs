@@ -8,7 +8,8 @@
 //! and MAD; flagged as the `n_top_genes` highest normalised dispersions, or by scanpy's
 //! default cutoffs) and `seurat_v3` (a loess of `log10` variance on `log10` mean,
 //! [`seurat_v3_fit`], before the second pass; normalised variance of the clipped values;
-//! the `n_top_genes` best ranked). With batches each batch is ranked on its own cells
+//! the `n_top_genes` best ranked) and `pearson_residuals` (ranked by the variance of the
+//! clipped residuals, issue #40, after `experimental.pp.highly_variable_genes`). With batches each batch is ranked on its own cells
 //! (features it never sees left out, for the dispersion flavours) and the batches are
 //! combined as scanpy does: means of the statistics, the number of batches flagging a
 //! feature, then a sort. Pandas and numpy reductions are followed where they decide bits
@@ -23,7 +24,7 @@ use cytoplex_error::CytoplexError;
 use cytoplex_plan::HvgFlavor;
 
 use crate::loess::loess_fitted;
-use crate::statistics::{FeatureMoments, HighlyVariableGeneStatistics, HvgValues};
+use crate::statistics::{ClippedMoments, FeatureMoments, HighlyVariableGeneStatistics, HvgValues};
 
 /// scanpy's default cutoffs without `n_top_genes`.
 const MIN_DISPERSION: f64 = 0.5;
@@ -163,7 +164,8 @@ pub(crate) fn columns(
         HvgFlavor::Seurat | HvgFlavor::CellRanger => {
             dispersion_columns(statistics, n_top_genes, feature_ids)
         }
-        HvgFlavor::SeuratV3 => Ok(seurat_v3_columns(
+        // The plan requires `n_top_genes` for `pearson_residuals`.
+        HvgFlavor::SeuratV3 | HvgFlavor::PearsonResiduals => Ok(ranked_columns(
             statistics,
             n_top_genes.unwrap_or(SEURAT_V3_N_TOP_GENES),
         )),
@@ -612,50 +614,34 @@ fn mad(values: &[f64]) -> f64 {
     median(&deviations)
 }
 
-/// `seurat_v3`'s columns: each group's normalised variance of the clipped values, its
-/// rank among the group's features, then scanpy's combination over groups.
-fn seurat_v3_columns(
+/// The columns of a flavour that ranks the features of each group of cells: `seurat_v3` by
+/// the normalised variance of the clipped values, `pearson_residuals` by the variance of the
+/// residuals; then scanpy's combination over groups.
+fn ranked_columns(
     statistics: &HighlyVariableGeneStatistics,
     n_top_genes: u64,
 ) -> Vec<(String, HvgValues)> {
-    let groups: Vec<_> = if statistics.batches.is_empty() {
-        vec![statistics.clipped.as_ref()]
+    let pearson = statistics.flavor == HvgFlavor::PearsonResiduals;
+    let group = |clipped: Option<&ClippedMoments>, residuals: Option<&FeatureMoments>| match (
+        clipped, residuals,
+    ) {
+        (Some(clipped), _) => normalized_variances(clipped),
+        (None, Some(residuals)) => residual_variances(residuals),
+        (None, None) => unreachable!("the second pass sets every group's moments"),
+    };
+    let variances: Vec<Vec<f64>> = if statistics.batches.is_empty() {
+        vec![group(
+            statistics.clipped.as_ref(),
+            statistics.residuals.as_ref(),
+        )]
     } else {
-        statistics
-            .batches
-            .iter()
-            .map(|batch| batch.clipped.as_ref())
+        (statistics.batches.iter())
+            .map(|batch| group(batch.clipped.as_ref(), batch.residuals.as_ref()))
             .collect()
     };
     let n_features = statistics.moments.sums.len();
     let n_top = n_top_genes as f64;
-    let mut normalized_variances: Vec<Vec<f64>> = Vec::with_capacity(groups.len());
-    let mut ranks: Vec<Vec<f64>> = Vec::with_capacity(groups.len());
-    for clipped in groups {
-        let Some(clipped) = clipped else {
-            unreachable!("seurat_v3's second pass sets every group's clipped moments")
-        };
-        let moments = &clipped.moments;
-        let n = moments.n_cells as f64;
-        let normalized: Vec<f64> = (0..n_features)
-            .map(|feature| {
-                let std = clipped.regularized_std[feature];
-                let mean = clipped.means[feature];
-                (1.0 / ((n - 1.0) * (std * std)))
-                    * ((n * (mean * mean)) + moments.sums_of_squares[feature]
-                        - 2.0 * moments.sums[feature] * mean)
-            })
-            .collect();
-        // argsort(argsort(-normalized)): stable, NaN last, -0 equal to 0.
-        let mut order: Vec<usize> = (0..n_features).collect();
-        order.sort_by(|&left, &right| descending_nan_last(normalized[left], normalized[right]));
-        let mut rank = vec![0.0; n_features];
-        for (position, &feature) in order.iter().enumerate() {
-            rank[feature] = f64::from(position as f32);
-        }
-        normalized_variances.push(normalized);
-        ranks.push(rank);
-    }
+    let ranks: Vec<Vec<f64>> = variances.iter().map(|values| ranked(values)).collect();
     let n_batches: Vec<i64> = (0..n_features)
         .map(|feature| ranks.iter().filter(|rank| rank[feature] < n_top).count() as i64)
         .collect();
@@ -669,20 +655,24 @@ fn seurat_v3_columns(
             median(&kept)
         })
         .collect();
-    let variances_norm: Vec<f64> = (0..n_features)
+    let mean_variances: Vec<f64> = (0..n_features)
         .map(|feature| {
-            let sum = normalized_variances
-                .iter()
-                .fold(0.0, |sum, normalized| sum + normalized[feature]);
-            sum / normalized_variances.len() as f64
+            let sum = (variances.iter()).fold(0.0, |sum, values| sum + values[feature]);
+            sum / variances.len() as f64
         })
         .collect();
-    // Sorted by median rank (NaN last), then batches flagging the feature (descending),
-    // ties in feature order; the first n_top_genes are flagged.
+    // `seurat_v3`: sorted by median rank (NaN last), then batches flagging the feature
+    // (descending); `pearson_residuals` the other way round. Ties in feature order; the
+    // first n_top_genes are flagged.
     let mut order: Vec<usize> = (0..n_features).collect();
     order.sort_by(|&left, &right| {
-        descending_nan_last(-median_rank[left], -median_rank[right])
-            .then_with(|| n_batches[right].cmp(&n_batches[left]))
+        let by_rank = descending_nan_last(-median_rank[left], -median_rank[right]);
+        let by_batches = n_batches[right].cmp(&n_batches[left]);
+        if pearson {
+            by_batches.then(by_rank)
+        } else {
+            by_rank.then(by_batches)
+        }
     });
     let mut highly_variable = vec![false; n_features];
     for &feature in order
@@ -709,17 +699,66 @@ fn seurat_v3_columns(
             HvgValues::Float64(statistics.moments.variances()),
         ),
         (
-            "variances_norm".to_owned(),
-            HvgValues::Float64(variances_norm),
+            if pearson {
+                "residual_variances".to_owned()
+            } else {
+                "variances_norm".to_owned()
+            },
+            HvgValues::Float64(mean_variances),
         ),
     ];
     if !statistics.batches.is_empty() {
+        let in_every_batch = (n_batches.iter())
+            .map(|&count| count == ranks.len() as i64)
+            .collect();
         columns.push((
             "highly_variable_nbatches".to_owned(),
             HvgValues::Int64(n_batches),
         ));
+        if pearson {
+            columns.push((
+                "highly_variable_intersection".to_owned(),
+                HvgValues::Boolean(in_every_batch),
+            ));
+        }
     }
     columns
+}
+
+/// `seurat_v3`: each feature's variance of the clipped values over the regularized one.
+fn normalized_variances(clipped: &ClippedMoments) -> Vec<f64> {
+    let moments = &clipped.moments;
+    let n = moments.n_cells as f64;
+    (0..moments.sums.len())
+        .map(|feature| {
+            let std = clipped.regularized_std[feature];
+            let mean = clipped.means[feature];
+            (1.0 / ((n - 1.0) * (std * std)))
+                * ((n * (mean * mean)) + moments.sums_of_squares[feature]
+                    - 2.0 * moments.sums[feature] * mean)
+        })
+        .collect()
+}
+
+/// `pearson_residuals`: each feature's variance (`ddof=0`) of the clipped residuals. Rounding
+/// may put a variance of 0 just below it.
+fn residual_variances(residuals: &FeatureMoments) -> Vec<f64> {
+    let n = residuals.n_cells as f64;
+    (residuals.sums.iter())
+        .zip(&residuals.sums_of_squares)
+        .map(|(sum, squares)| ((squares - sum * (sum / n)) / n).max(0.0))
+        .collect()
+}
+
+/// `argsort(argsort(-values))`, as `float32`: stable, NaN last, -0 equal to 0.
+fn ranked(values: &[f64]) -> Vec<f64> {
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by(|&left, &right| descending_nan_last(values[left], values[right]));
+    let mut rank = vec![0.0; values.len()];
+    for (position, &feature) in order.iter().enumerate() {
+        rank[feature] = f64::from(position as f32);
+    }
+    rank
 }
 
 #[cfg(test)]

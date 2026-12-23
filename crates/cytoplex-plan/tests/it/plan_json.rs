@@ -22,7 +22,7 @@ use cytoplex_core::{
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
     Cluster, ClusterMethod, GivenValues, HvgFlavor, Metric, NeighborSearch, Neighbors,
-    PLAN_JSON_VERSION, Plan, Scrublet, Sink, Umap, UmapInit, WithEmbedding,
+    PLAN_JSON_VERSION, PearsonResiduals, Plan, Scrublet, Sink, Umap, UmapInit, WithEmbedding,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -413,6 +413,31 @@ fn corpus() -> Vec<Arc<Plan>> {
     for zero_center in [true, false] {
         for max_value in [None, Some(10.0), Some(1e-300)] {
             plans.push(base.scale(None, "scaled", zero_center, max_value).unwrap());
+        }
+    }
+    // Pearson residuals (issue #40); an infinite theta or clip has no form in JSON and is
+    // held as the largest float.
+    for (theta, clip) in [
+        (100.0, None),
+        (f64::INFINITY, Some(f64::INFINITY)),
+        (1e-300, Some(0.0)),
+    ] {
+        let residuals = PearsonResiduals::new("test", theta, clip).unwrap();
+        plans.push(
+            base.normalize_pearson_residuals(Some("counts"), "residuals", theta, clip)
+                .unwrap(),
+        );
+        for batch_key in [None, Some("batch")] {
+            plans.push(
+                base.highly_variable_genes_of(
+                    Some("counts"),
+                    HvgFlavor::PearsonResiduals,
+                    Some(2),
+                    batch_key,
+                    Some(residuals),
+                )
+                .unwrap(),
+            );
         }
     }
     // Cross-cell steps.
@@ -1142,6 +1167,7 @@ enum Step {
     NormalizeTotal(Option<f64>, String),
     Log1p(String),
     Scale(bool, Option<f64>, String),
+    Pearson(f64, Option<f64>, String),
     Hvg(HvgFlavor, Option<u64>, bool),
     Pca(u64, u64, String),
     WithCells(String, CellExpr),
@@ -1188,8 +1214,10 @@ fn step() -> impl Strategy<Value = Step> {
         2 => name().prop_map(Step::Log1p),
         2 => (any::<bool>(), proptest::option::of(positive()), name())
             .prop_map(|(center, max, into)| Step::Scale(center, max, into)),
+        1 => (positive(), proptest::option::of(positive()), name())
+            .prop_map(|(theta, clip, into)| Step::Pearson(theta, clip, into)),
         2 => (
-            prop::sample::select(vec![HvgFlavor::Seurat, HvgFlavor::CellRanger, HvgFlavor::SeuratV3]),
+            prop::sample::select(vec![HvgFlavor::Seurat, HvgFlavor::CellRanger, HvgFlavor::SeuratV3, HvgFlavor::PearsonResiduals]),
             proptest::option::of(0..5_u64),
             any::<bool>()
         )
@@ -1218,6 +1246,9 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Result<Arc<Plan>, CytoplexError> {
         Step::TakeCells(ids) => plan.take_cells(ids),
         Step::NormalizeTotal(sum, into) => plan.normalize_total(sum, None, &into),
         Step::Log1p(into) => plan.log1p(None, &into),
+        Step::Pearson(theta, clip, into) => {
+            plan.normalize_pearson_residuals(None, &into, theta, clip)
+        }
         Step::Scale(center, max, into) => plan.scale(None, &into, center, max),
         Step::Hvg(flavor, n, batch) => {
             plan.highly_variable_genes(None, flavor, n, batch.then_some("batch"))

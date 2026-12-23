@@ -28,6 +28,8 @@ pub enum ChainStep {
     Log1p,
     /// `scale`, into the layer `scaled`.
     Scale,
+    /// `normalize_pearson_residuals`, into the layer `pearson_residuals`.
+    NormalizePearsonResiduals,
     /// `pca`, into the cell embedding `X_pca` (and the feature embedding `X_pca_loadings`).
     Pca,
     /// `umap`, into the cell embedding `X_umap`.
@@ -59,6 +61,7 @@ impl ChainStep {
             Self::NormalizeTotal => "normalize_total",
             Self::Log1p => "log1p",
             Self::Scale => "scale",
+            Self::NormalizePearsonResiduals => "normalize_pearson_residuals",
             Self::Pca => "pca",
             Self::Umap => "umap",
             Self::Leiden => "leiden",
@@ -74,6 +77,7 @@ impl ChainStep {
             Self::NormalizeTotal => "normalized",
             Self::Log1p => "log1p",
             Self::Scale => "scaled",
+            Self::NormalizePearsonResiduals => "pearson_residuals",
             Self::Pca => "X_pca",
             Self::Umap => "X_umap",
             Self::Leiden => "leiden",
@@ -85,7 +89,9 @@ impl ChainStep {
 
     fn written(self) -> Written {
         match self {
-            Self::NormalizeTotal | Self::Log1p | Self::Scale => Written::Layer,
+            Self::NormalizeTotal | Self::Log1p | Self::Scale | Self::NormalizePearsonResiduals => {
+                Written::Layer
+            }
             Self::Pca | Self::Umap | Self::HarmonyIntegrate => Written::Embedding,
             Self::Leiden | Self::Louvain | Self::Metacells => Written::CellColumn,
         }

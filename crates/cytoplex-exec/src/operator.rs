@@ -20,6 +20,7 @@ use crate::cell_steps::CellStep;
 use crate::cluster_labels::ClusterLabels;
 use crate::elementwise::ElementwiseMaps;
 use crate::feature_steps::FeatureSelection;
+use crate::pearson::PearsonMap;
 use crate::pipeline_block::PipelineBlock;
 use crate::scale::ScaleMap;
 use crate::scrublet_pass::DoubletColumns;
@@ -35,6 +36,8 @@ pub(crate) enum Operator {
     Features(FeatureSelection),
     /// `scale`'s apply pass (task 6.4).
     Scale(ScaleMap),
+    /// `normalize_pearson_residuals`' apply pass (issue #40).
+    Pearson(PearsonMap),
     /// A clustering's labels as a computed cell column (task 6.8).
     Labels(ClusterLabels),
     /// Scrublet's scores and calls as computed cell columns (task 6.12).
@@ -60,6 +63,7 @@ impl Operator {
             Self::Cells(step) => step.apply(block, pool),
             Self::Features(selection) => selection.apply(block, pool),
             Self::Scale(scale) => scale.apply(block, pool, store),
+            Self::Pearson(residuals) => residuals.apply(block, pool, store),
             Self::Labels(labels) => labels.apply(block),
             Self::Doublets(columns) => columns.apply(block),
         }
@@ -68,7 +72,7 @@ impl Operator {
     /// Whether it needs the blocks' layers (a feature selection only remaps what is there).
     pub(crate) fn reads_layers(&self) -> bool {
         match self {
-            Self::Maps(_) | Self::Scale(_) => true,
+            Self::Maps(_) | Self::Scale(_) | Self::Pearson(_) => true,
             Self::Cells(step) => step.reads_layers(),
             Self::Features(_) | Self::Labels(_) | Self::Doublets(_) => false,
         }
@@ -81,6 +85,7 @@ impl Operator {
             Self::Maps(maps) => maps.input_layers().collect(),
             Self::Cells(step) => step.layers(),
             Self::Scale(scale) => vec![scale.input_layer()],
+            Self::Pearson(residuals) => vec![residuals.input_layer()],
             Self::Features(_) | Self::Labels(_) | Self::Doublets(_) => Vec::new(),
         }
     }
@@ -124,7 +129,7 @@ pub(crate) fn kept_layers(
 
 /// The features (store positions) whose stored values a stream over `operators` giving the
 /// layers `output` can use, so the other feature blocks need no read (issue 35). `None` for
-/// every feature: an output layer no feature selection narrows, a map or `scale` (their
+/// every feature: an output layer no feature selection narrows, a map, `scale` or residuals (their
 /// checks and cell totals cover every feature), or a cell step over whole rows (a QC
 /// metric).
 pub(crate) fn read_features(
@@ -134,7 +139,7 @@ pub(crate) fn read_features(
     let mut features = BTreeSet::new();
     for operator in operators {
         match operator {
-            Operator::Maps(_) | Operator::Scale(_) => return None,
+            Operator::Maps(_) | Operator::Scale(_) | Operator::Pearson(_) => return None,
             Operator::Cells(step) => {
                 if !step.add_features(&mut features) {
                     return None;

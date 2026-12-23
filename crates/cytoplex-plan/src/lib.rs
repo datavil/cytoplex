@@ -67,6 +67,7 @@ mod optimize_predicate;
 mod optimize_projection;
 mod optimize_reuse;
 mod optimized_plan;
+mod pearson;
 mod peek;
 mod physical_plan;
 mod plan;
@@ -115,6 +116,7 @@ pub use node::{CellScope, LogicalNode, Node, NodeId, Transform};
 pub use on_device::OnDevice;
 pub use optimize::{OptimizeOptions, Output, optimize};
 pub use optimized_plan::{Operation, OptimizedNode, OptimizedOutput, OptimizedPlan};
+pub use pearson::PearsonResiduals;
 pub use physical_plan::{
     Blocks, DEFAULT_BLOCKS_IN_FLIGHT, DEFAULT_HOLD_STORE_BYTES, Execution,
     PCA_MAX_POWER_ITERATIONS, PhysicalOptions, PhysicalPlan, physical_plan,

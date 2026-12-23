@@ -10,9 +10,12 @@
 //! - `highly_variable_genes` adds scanpy's feature columns for its flavour (replacing
 //!   columns of the same name): `highly_variable`, `means`, `dispersions` and
 //!   `dispersions_norm` (`seurat`, `cell_ranger`), or `highly_variable`,
-//!   `highly_variable_rank`, `means`, `variances` and `variances_norm` (`seurat_v3`);
+//!   `highly_variable_rank`, `means`, `variances` and `variances_norm` (`seurat_v3`;
+//!   `residual_variances` instead of the last for `pearson_residuals`);
 //!   with a `batch_key` also `highly_variable_nbatches` and (not `seurat_v3`)
 //!   `highly_variable_intersection`.
+//! - `normalize_pearson_residuals` writes layer `into`, dense as a centred `scale`'s (see
+//!   `pearson.rs`).
 //! - `pca` adds the cell embedding `into` (`n_components` wide) and the feature embedding
 //!   `<into>_loadings` (scanpy's `varm['PCs']`), both `float32`. With `features` (scanpy's
 //!   `mask_var`, task 6.14) the components are computed over the features where that
@@ -24,7 +27,7 @@
 //!
 //! None changes an axis; all are cross-cell (statistics pass, then output).
 //! Does not: compute anything (6.3, 6.4, 6.5), or check what only data shows (that
-//! `seurat_v3` reads counts).
+//! `seurat_v3` and Pearson residuals read counts).
 
 use std::fmt;
 use std::sync::Arc;
@@ -38,6 +41,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::names::MemberGroup;
 use crate::node::{CellScope, LogicalNode, Transform};
+use crate::pearson::PearsonResiduals;
 use crate::plan::Plan;
 use crate::plan_schema::{PlanSchema, SparseMember};
 use crate::scrublet::Scrublet;
@@ -52,6 +56,9 @@ pub enum HvgFlavor {
     CellRanger,
     /// Seurat v3's variance-stabilising method on counts.
     SeuratV3,
+    /// The variance of analytic Pearson residuals of counts (scanpy's `experimental.pp`,
+    /// issue #40).
+    PearsonResiduals,
 }
 
 impl HvgFlavor {
@@ -61,6 +68,7 @@ impl HvgFlavor {
             Self::Seurat => "seurat",
             Self::CellRanger => "cell_ranger",
             Self::SeuratV3 => "seurat_v3",
+            Self::PearsonResiduals => "pearson_residuals",
         }
     }
 }
@@ -90,6 +98,18 @@ pub enum CrossCellOp {
         n_top_genes: Option<u64>,
         /// A cell column: features are ranked per batch, then combined.
         batch_key: Option<String>,
+        /// The null model of flavour `pearson_residuals`, `None` for the others.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        residuals: Option<PearsonResiduals>,
+    },
+    /// The analytic Pearson residuals of the counts in `layer`, as layer `into`.
+    NormalizePearsonResiduals {
+        /// The input layer (counts).
+        layer: String,
+        /// The output layer.
+        into: String,
+        /// The null model.
+        residuals: PearsonResiduals,
     },
     /// Principal components of `layer`.
     Pca {
@@ -211,6 +231,14 @@ pub fn hvg_columns(flavor: HvgFlavor, batched: bool) -> Vec<ColumnSchema> {
                 float("variances_norm"),
             ]);
         }
+        HvgFlavor::PearsonResiduals => {
+            columns.extend([
+                float("highly_variable_rank"),
+                float("means"),
+                float("variances"),
+                float("residual_variances"),
+            ]);
+        }
     }
     if batched {
         columns.push(ColumnSchema::new(
@@ -237,6 +265,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::HighlyVariableGenes { .. } => "HIGHLY_VARIABLE_GENES",
             CrossCellOp::Pca { .. } => "PCA",
             CrossCellOp::Scrublet { .. } => "SCRUBLET",
+            CrossCellOp::NormalizePearsonResiduals { .. } => "NORMALIZE_PEARSON_RESIDUALS",
         }
     }
 
@@ -246,6 +275,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::HighlyVariableGenes { .. } => "highly_variable_genes",
             CrossCellOp::Pca { .. } => "pca",
             CrossCellOp::Scrublet { .. } => "scrublet",
+            CrossCellOp::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
         }
     }
 
@@ -276,6 +306,7 @@ impl LogicalNode for CrossCell {
                 flavor,
                 n_top_genes,
                 batch_key,
+                residuals,
             } => {
                 write!(formatter, "{layer:?} flavor={}", flavor.name())?;
                 if let Some(n_top_genes) = n_top_genes {
@@ -284,8 +315,16 @@ impl LogicalNode for CrossCell {
                 if let Some(batch_key) = batch_key {
                     write!(formatter, " batch_key={batch_key:?}")?;
                 }
+                if let Some(residuals) = residuals {
+                    write!(formatter, " {residuals}")?;
+                }
                 Ok(())
             }
+            CrossCellOp::NormalizePearsonResiduals {
+                layer,
+                into,
+                residuals,
+            } => write!(formatter, "{layer:?} -> {into:?} {residuals}"),
             CrossCellOp::Pca {
                 layer,
                 into,
@@ -336,6 +375,17 @@ impl Transform for CrossCell {
                 };
                 input.clone().with_layer(layer, exact)
             }
+            CrossCellOp::NormalizePearsonResiduals { into, .. } => {
+                let layer = LayerSchema {
+                    name: into.clone(),
+                    dtype: LayerDtype::Float32,
+                    // A bound: a feature without counts has no residuals.
+                    nnz: input
+                        .axis_len_bound(Axis::Cells)
+                        .saturating_mul(input.axis_len_bound(Axis::Features)),
+                };
+                input.clone().with_layer(layer, false)
+            }
             CrossCellOp::HighlyVariableGenes {
                 flavor, batch_key, ..
             } => hvg_columns(*flavor, batch_key.is_some())
@@ -375,7 +425,8 @@ impl Transform for CrossCell {
 
     fn writes_layer(&self) -> Option<&str> {
         match &self.op {
-            CrossCellOp::Scale { into, .. } => Some(into),
+            CrossCellOp::Scale { into, .. }
+            | CrossCellOp::NormalizePearsonResiduals { into, .. } => Some(into),
             CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Pca { .. }
             | CrossCellOp::Scrublet { .. } => None,
@@ -386,6 +437,7 @@ impl Transform for CrossCell {
         match &self.op {
             CrossCellOp::Pca { into, .. } => Some(into),
             CrossCellOp::Scale { .. }
+            | CrossCellOp::NormalizePearsonResiduals { .. }
             | CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Scrublet { .. } => None,
         }
@@ -423,7 +475,8 @@ impl Plan {
     }
 
     /// This plan with the highly variable genes of `layer` (or the default layer)
-    /// flagged in new feature columns (see the module doc for which).
+    /// flagged in new feature columns (see the module doc for which); flavour
+    /// `pearson_residuals` with its default null model.
     ///
     /// # Errors
     /// `CP-E109` and `CP-E211` for the layer as [`Plan::scale`]; `CP-E215` for
@@ -436,8 +489,49 @@ impl Plan {
         n_top_genes: Option<u64>,
         batch_key: Option<&str>,
     ) -> Result<Arc<Self>, CytoplexError> {
+        let residuals = (flavor == HvgFlavor::PearsonResiduals).then(PearsonResiduals::default);
+        self.highly_variable_genes_of(layer, flavor, n_top_genes, batch_key, residuals)
+    }
+
+    /// [`Plan::highly_variable_genes`] with the null model of flavour `pearson_residuals`.
+    ///
+    /// # Errors
+    /// Those of [`Plan::highly_variable_genes`]; `CP-E215` for `residuals` with another
+    /// flavour, and for `pearson_residuals` without `n_top_genes` (scanpy requires it too).
+    pub fn highly_variable_genes_of(
+        self: &Arc<Self>,
+        layer: Option<&str>,
+        flavor: HvgFlavor,
+        n_top_genes: Option<u64>,
+        batch_key: Option<&str>,
+        residuals: Option<PearsonResiduals>,
+    ) -> Result<Arc<Self>, CytoplexError> {
         let method = "highly_variable_genes";
         self.check_open(method)?;
+        let is_pearson = flavor == HvgFlavor::PearsonResiduals;
+        if !is_pearson && let Some(residuals) = residuals {
+            let (parameter, value) = match residuals.clip {
+                Some(clip) => ("clip", clip),
+                None => ("theta", residuals.theta),
+            };
+            return Err(Self::invalid_argument(
+                method,
+                parameter,
+                &value.to_string(),
+                &format!("flavor '{}' does not use it", flavor.name()),
+                "flavor='pearson_residuals' with theta or clip, or neither of them",
+            ));
+        }
+        if is_pearson && n_top_genes.is_none() {
+            return Err(Self::invalid_argument(
+                method,
+                "n_top_genes",
+                "None",
+                "flavor 'pearson_residuals' ranks the features and has no cutoff",
+                "a positive int, such as 2000",
+            ));
+        }
+        let residuals = is_pearson.then(|| residuals.unwrap_or_default());
         let layer = self.input_layer(method, layer)?;
         if n_top_genes == Some(0) {
             return Err(Self::invalid_argument(
@@ -463,6 +557,7 @@ impl Plan {
             flavor,
             n_top_genes,
             batch_key,
+            residuals,
         })
     }
 
@@ -654,7 +749,10 @@ impl Plan {
         self.cross_cell(CrossCellOp::Scrublet { layer, params })
     }
 
-    fn cross_cell(self: &Arc<Self>, op: CrossCellOp) -> Result<Arc<Self>, CytoplexError> {
+    pub(crate) fn cross_cell(
+        self: &Arc<Self>,
+        op: CrossCellOp,
+    ) -> Result<Arc<Self>, CytoplexError> {
         Ok(self.extend(CrossCell { op }, Self::CrossCell))
     }
 }

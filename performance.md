@@ -3305,6 +3305,33 @@ what the first read adds to the process, in sizes of the matrix it returns.
   matrix itself they take 1.3 to 1.4, at 1 and 10 threads. Rows that repeat a feature still go
   through the builder.
 
+## Pearson residuals against scanpy (issue #40)
+
+Dec 23, 2026, Apple M4 Pro (12 cores) on battery and in use, scanpy 1.12.5; 30,000 simulated cells x
+20,000 genes, 77 million counts. Seconds: the faster of two processes, each the fastest of 3
+runs; cytoplex reads the store each time, scanpy has the matrix in memory. Peak: what the first run
+adds to the process (scanpy's matrix, 0.6 GB, is there before).
+
+| Step | cytoplex (s) | scanpy (s) | cytoplex peak (MB) | scanpy peak (MB) |
+| --- | --- | --- | --- | --- |
+| `highly_variable_genes(flavor="pearson_residuals")` | 0.33 | 1.99 | 1,076 | 2,609 |
+| residuals of 2,000 genes, then 50 components | 10.8 | 4.0 | 1,608 | 2,544 |
+| the same on pbmc3k (2,700 cells) | 0.79 | 0.31 | | |
+
+- **The PCA of residuals is 2.6 times slower than scanpy's.** Every value is stored, with its
+  position, and goes through the sparse products of `pca` in every pass. A scaled layer has one
+  value per gene where nothing was counted, which `pca` leaves out (issue #29); a residual's
+  depends on the cell too. Log values of the same pbmc3k genes take 0.44 s, scaled ones 0.50 s.
+- **Memory:** the layer takes 8 bytes per cell and selected gene (480 MB here) and `pca` holds
+  it. A `memory_limit` that leaves no room for it makes each pass compute the residuals again
+  from the counts.
+- **At the smallest `memory_limit` accepted:** the genes with 57 MB (32 MB added, 15.9 s) and the PCA
+  with 130 MB (83 MB added, 125 s), one block at a time. On a store whose cell blocks grow 4 times
+  over 40,000 cells, the genes with 58 MB (35 MB added).
+- **On that growing store a looser limit is passed by up to 16%:** 275 to 299 MB added for a
+  limit of 257 MB, 503 for 457. `flavor="seurat_v3"` does the same (275 to 281 for 255, 496 for
+  455), so it is the scan both share and not the residuals. On the even store both stay below.
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

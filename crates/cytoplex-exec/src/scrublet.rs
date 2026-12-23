@@ -483,6 +483,7 @@ fn seurat_features(logged: &Csr, n_cells: usize) -> Result<Vec<bool>, CytoplexEr
         flavor: HvgFlavor::Seurat,
         moments,
         clipped: None,
+        residuals: None,
         batches: Vec::new(),
         columns: Vec::new(),
     };
