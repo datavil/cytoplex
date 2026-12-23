@@ -426,7 +426,8 @@ fn peek_is_refused_and_the_estimate_adds_the_input_run() {
     let above = plan.physical(options).estimate();
     assert!(staged.passes() > above.passes());
     assert!(staged.bytes_read() > above.bytes_read());
-    assert!(staged.peak_memory() >= above.peak_memory());
+    // Its stages add up (issue #69).
+    assert!(staged.process_memory() > above.process_memory());
     // A plan without an aggregate: the plain estimate.
     assert_eq!(
         input.staged_estimate(options),

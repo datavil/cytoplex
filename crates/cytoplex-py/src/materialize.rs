@@ -25,7 +25,7 @@ use pyo3::prelude::*;
 
 use crate::errors::to_py_err;
 use crate::run::run_plan;
-use crate::terminal;
+use crate::terminal::{self, Limit};
 
 /// The store holding a plan's output, kept alive as long as this value.
 pub struct Materialized {
@@ -63,13 +63,13 @@ fn bare_scan(plan: &Plan) -> Option<AtlasSource> {
 /// only with `mode.overwrite`: `memory_limit`, `threads` and `progress` as those terminals
 /// take them.
 #[allow(clippy::too_many_arguments)]
-pub fn sink(
+pub fn sink<'a, 'py: 'a>(
     py: Python<'_>,
     function: &str,
     plan: &Arc<Plan>,
     target: Sink,
     mode: SinkMode,
-    memory_limit: Option<&Bound<'_, PyAny>>,
+    memory_limit: impl Into<Limit<'a, 'py>>,
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<()> {
@@ -84,22 +84,24 @@ pub fn sink(
         progress,
         0,
     )
+    .map(|_| ())
 }
 
 /// [`sink`] for a terminal that then reads `result` bytes back to return them: the memory
-/// limit holds both (issue #2).
+/// limit holds both (issue #2). Returns what the run takes beside the later stages of a
+/// call ([`terminal::RunArguments::stage_memory`]).
 #[allow(clippy::too_many_arguments)]
-pub fn sink_returning(
+pub fn sink_returning<'a, 'py: 'a>(
     py: Python<'_>,
     function: &str,
     plan: &Arc<Plan>,
     target: Sink,
     mode: SinkMode,
-    memory_limit: Option<&Bound<'_, PyAny>>,
+    memory_limit: impl Into<Limit<'a, 'py>>,
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
     result: u64,
-) -> PyResult<()> {
+) -> PyResult<u64> {
     let plan = plan.sink(target).map_err(|error| to_py_err(py, &error))?;
     // An aggregate or a replayed collect runs before the sink's own check (issue #31).
     if !plan.root().is_stored() {
@@ -108,11 +110,12 @@ pub fn sink_returning(
     }
     let run =
         terminal::run_arguments(py, function, &plan, memory_limit, threads, progress, result)?;
-    run_plan(py, &run.physical, run.threads, progress, mode).map(|_| ())
+    run_plan(py, &run.physical, run.threads, progress, mode)?;
+    Ok(run.stage_memory())
 }
 
 /// [`sink`] writing only `reads` of the plan's output (a new target, never replacing
-/// one).
+/// one); returns as [`sink_returning`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sink_members(
     py: Python<'_>,
@@ -120,10 +123,10 @@ pub(crate) fn sink_members(
     plan: &Arc<Plan>,
     target: Sink,
     reads: Vec<Member>,
-    memory_limit: Option<&Bound<'_, PyAny>>,
+    memory_limit: Limit<'_, '_>,
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
-) -> PyResult<()> {
+) -> PyResult<u64> {
     sink_members_returning(
         py,
         function,
@@ -145,11 +148,11 @@ fn sink_members_returning(
     plan: &Arc<Plan>,
     target: Sink,
     reads: Vec<Member>,
-    memory_limit: Option<&Bound<'_, PyAny>>,
+    memory_limit: Limit<'_, '_>,
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
     result: u64,
-) -> PyResult<()> {
+) -> PyResult<u64> {
     let plan = plan.sink(target).map_err(|error| to_py_err(py, &error))?;
     let output = Output::members(&plan, reads).map_err(|error| to_py_err(py, &error))?;
     let run = terminal::output_run_arguments(
@@ -167,8 +170,8 @@ fn sink_members_returning(
         run.threads,
         progress,
         SinkMode::default(),
-    )
-    .map(|_| ())
+    )?;
+    Ok(run.stage_memory())
 }
 
 /// A cytoplex store target at `path`.
@@ -236,7 +239,7 @@ pub fn materialize(
         plan,
         zarr(&store),
         reads,
-        memory_limit,
+        memory_limit.into(),
         threads,
         progress,
         result,

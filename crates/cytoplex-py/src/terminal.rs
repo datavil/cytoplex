@@ -14,8 +14,8 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::scan_source;
 use cytoplex_plan::{
-    DeviceRequest, Devices, Member, MemoryLimit, Operation, OptimizeOptions, OptimizedPlan, Output,
-    PhysicalOptions, PhysicalPlan, Plan, optimize,
+    CostEstimate, DeviceRequest, Devices, Member, MemoryLimit, Operation, OptimizeOptions,
+    OptimizedPlan, Output, PhysicalOptions, PhysicalPlan, Plan, optimize,
 };
 use cytoplex_store::TileGrid;
 use pyo3::prelude::*;
@@ -34,6 +34,36 @@ pub struct RunArguments {
     /// The aggregated store an aggregated atlas runs on (task 6.19), kept while the
     /// run arguments live.
     pub staged: Staged,
+}
+
+impl RunArguments {
+    /// What the run and the stages before it take beside the later stages of a call.
+    pub fn stage_memory(&self) -> u64 {
+        CostEstimate::stage_memory(self.physical.estimate().process_memory())
+            .saturating_add(self.staged.memory)
+    }
+}
+
+/// The `memory_limit` a run is given: the argument as the user wrote it, or what the other
+/// stages of a call leave of it ([`MemoryLimit::beside`]).
+#[derive(Clone, Copy)]
+pub enum Limit<'a, 'py> {
+    /// The argument, not yet checked.
+    Argument(Option<&'a Bound<'py, PyAny>>),
+    /// A limit already read from it (`None`: no limit).
+    Checked(Option<MemoryLimit>),
+}
+
+impl<'a, 'py> From<Option<&'a Bound<'py, PyAny>>> for Limit<'a, 'py> {
+    fn from(argument: Option<&'a Bound<'py, PyAny>>) -> Self {
+        Self::Argument(argument)
+    }
+}
+
+impl From<Option<MemoryLimit>> for Limit<'_, '_> {
+    fn from(limit: Option<MemoryLimit>) -> Self {
+        Self::Checked(limit)
+    }
 }
 
 /// `CP-E215` for argument `parameter` of `function`.
@@ -153,13 +183,15 @@ pub fn check_unrun(
 
 /// The memory limit: `None`, a size such as `"4GB"` (task 5.5's units) or a byte count
 /// of at least 1. `CP-E215` for anything else.
-pub fn memory_limit(
+pub fn memory_limit<'a, 'py: 'a>(
     py: Python<'_>,
     function: &str,
-    value: Option<&Bound<'_, PyAny>>,
+    limit: impl Into<Limit<'a, 'py>>,
 ) -> PyResult<Option<MemoryLimit>> {
-    let Some(value) = value else {
-        return Ok(None);
+    let value = match limit.into() {
+        Limit::Checked(limit) => return Ok(limit),
+        Limit::Argument(None) => return Ok(None),
+        Limit::Argument(Some(value)) => value,
     };
     if let Ok(text) = value.cast::<PyString>() {
         return MemoryLimit::parse(&text.to_cow()?, function)
@@ -190,11 +222,11 @@ pub fn memory_limit(
 /// optimizer rule, the CPU), fitted to the memory limit beside `result` bytes: what the
 /// terminal takes after the run to return its data (0 if it returns none). Nothing is
 /// read.
-pub fn run_arguments(
+pub fn run_arguments<'a, 'py: 'a>(
     py: Python<'_>,
     function: &str,
     plan: &Arc<Plan>,
-    limit: Option<&Bound<'_, PyAny>>,
+    limit: impl Into<Limit<'a, 'py>>,
     threads_argument: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
     result: u64,
@@ -231,40 +263,40 @@ pub fn device_error(output: &Output, threads: NonZeroUsize) -> Option<CytoplexEr
     PhysicalPlan::new(optimized, options).device_error()
 }
 
-/// Check that a run of `output` that does not start now, such as a later stage's, will fit
-/// `limit` beside `result` bytes, with its densest cell block at `densest_block_percent` of
-/// the mean. Reads nothing.
-///
-/// # Errors
-/// `CP-E401` with the smallest limit that run needs.
-pub fn check_run(
+/// The smallest limit of a run of `output` that does not start now, such as a later stage's,
+/// beside `result` bytes, with its densest cell block at `densest_block_percent` of the
+/// mean. Reads nothing.
+pub fn least_limit(
     output: &Output,
     threads: NonZeroUsize,
-    limit: MemoryLimit,
     result: u64,
     densest_block_percent: u64,
-) -> Result<(), CytoplexError> {
+) -> Result<u64, CytoplexError> {
     let options = PhysicalOptions {
         devices: devices_for(output.plan()),
         densest_block_percent,
         ..PhysicalOptions::for_threads(threads)
     };
     let optimized = optimize(std::slice::from_ref(output), OptimizeOptions::ALL);
-    PhysicalPlan::within_memory_limit(optimized, options, limit, result).map(|_| ())
+    let nothing = MemoryLimit::new(NonZeroU64::MIN);
+    match PhysicalPlan::within_memory_limit(optimized, options, nothing, result) {
+        Ok(_) => Ok(nothing.bytes()),
+        Err(CytoplexError::MemoryLimit { required_bytes, .. }) => Ok(required_bytes),
+        Err(other) => Err(other),
+    }
 }
 
 /// [`run_arguments`] for a terminal that reads only `output`'s members (task 7.4), so
 /// the optimizer leaves out what nothing reads.
-pub fn output_run_arguments(
+pub fn output_run_arguments<'a, 'py: 'a>(
     py: Python<'_>,
     function: &str,
     output: Output,
-    limit: Option<&Bound<'_, PyAny>>,
+    limit: impl Into<Limit<'a, 'py>>,
     threads_argument: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
     result: u64,
 ) -> PyResult<RunArguments> {
-    let limit_argument = limit;
     let limit = memory_limit(py, function, limit)?;
     let threads = threads(py, function, threads_argument)?;
     check_progress(py, function, progress)?;
@@ -274,10 +306,12 @@ pub fn output_run_arguments(
         function,
         output.plan(),
         Some((&output, result)),
-        limit_argument,
+        limit,
         threads_argument,
         progress,
     )?;
+    // What the stages before this run leave of the limit.
+    let limit = staged.limit;
     let output = if staged.rebased() {
         output
             .with_plan(&staged.plan)

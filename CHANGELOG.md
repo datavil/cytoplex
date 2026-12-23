@@ -201,8 +201,12 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 - A `memory_limit` holds on stores whose cells get denser along the store for
   `highly_variable_genes()`, `sink_zarr()` and small limits on `.h5ad` input too. With a limit of
   455 MB, `flavor="seurat_v3"` added up to 499 MB, now 292; `sink_zarr()` 630 MB with 450, now 320.
-  `aggregate()` takes less memory (1,085 to 640 MB with 450) but can still pass a limit that small.
   Results are the same bits. (#69)
+- `aggregate()` keeps to its `memory_limit` on such stores too. It runs in stages, and what one
+  leaves with the system is now counted beside the next, also when a recorded `collect()` is run
+  again: a limit of 430 MB was accepted and up to 614 MB added. **Small limits that were accepted
+  are now refused** (`CP-E401`): the least one is 748 MB instead of 430 there, and 325 MB
+  instead of 130 on pbmc3k. `estimate()` adds the stages up as well. (#69)
 - An error found when a `rank_genes_groups()` or `differential_expression()` frame is collected,
   such as a group that does not exist, is cytoplex's own on Polars 1 too (`ResolutionError`,
   `CP-E214`). Polars 1 raised its `ComputeError` with the text of ours. (#71)

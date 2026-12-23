@@ -369,13 +369,18 @@ impl Plan {
             let written = input.sink(Sink::Zarr { path }).unwrap_or(input);
             return written.staged_estimate(options).then(later);
         };
-        let first = match Output::members(&input, origin.reads()) {
+        // The run writes a store: its writer is priced too.
+        let path = "input.cpx".to_owned();
+        let written = input
+            .sink(Sink::Zarr { path })
+            .unwrap_or_else(|_| Arc::clone(&input));
+        let first = match Output::members(&written, origin.reads()) {
             Ok(output) if input.root().is_stored() => {
                 PhysicalPlan::new(optimize(&[output], OptimizeOptions::ALL), options).estimate()
             }
             // A staged input, or (never for a plan built by `aggregate`) reads it
             // lacks: the whole input, staged.
-            _ => input.staged_estimate(options),
+            _ => written.staged_estimate(options),
         };
         let aggregation = origin.estimate(
             input.schema(),

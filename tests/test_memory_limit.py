@@ -440,6 +440,58 @@ def test_cell_blocks_that_grow_stay_within_the_limit(
 
 
 @needs_peak
+@pytest.mark.parametrize("spare", [0, 200_000_000])
+def test_the_stages_of_an_aggregate_share_the_limit(
+    growing: Path, tmp_path: Path, spare: int
+) -> None:
+    """Issue #69: the temporary store's run left its freed memory behind, which was not counted
+    beside the sums that followed: up to 614 MB for an accepted limit of 430."""
+    for source in (growing, growing.with_suffix(".source.h5ad")):
+        limit = _needed(source, "aggregate", tmp_path / "never", threads=4) + spare
+        report = _in_fresh_process(source, "aggregate", tmp_path / "never", limit, 1)
+        (run,) = report["runs"]
+        added = run["peak"] - run["start"]
+        print(f"aggregate {source.suffix}: limit {limit}, added {added}")
+        assert 0 < added <= limit, report
+
+
+def test_staged_runs_refuse_with_what_the_whole_call_needs(tmp_path: Path) -> None:
+    """Each stage's refusal names the call's limit and need, at any depth of stages."""
+    pandas = pytest.importorskip("pandas")
+    adata = anndata.AnnData(
+        scipy_sparse.random(
+            1_000, 500, 0.1, format="csr", dtype=np.float32, random_state=0
+        ),
+        obs=pandas.DataFrame(
+            {
+                name: pandas.Categorical([f"{name}{cell % n}" for cell in range(1_000)])
+                for name, n in (("sample", 6), ("arm", 2))
+            },
+            index=[f"c{cell}" for cell in range(1_000)],
+        ),
+    )
+    adata.write_h5ad(tmp_path / "small.h5ad")
+    store = tmp_path / "small.cpx"
+    cytoplex.convert(tmp_path / "small.h5ad", store, layer="counts")
+    once = cytoplex.scan(str(store)).aggregate(["sample", "arm"], layer="counts")
+    twice = once.aggregate("arm", layer="counts")
+    needs = list[int]()
+    for index, atlas in enumerate((once, twice)):
+        needed = _refused(atlas)
+        with pytest.raises(cytoplex.MemoryLimitError) as raised:
+            atlas.collect(memory_limit=needed - 1, threads=4)
+        assert raised.value.fields == {
+            "required_bytes": needed,
+            "limit_bytes": needed - 1,
+        }
+        target = tmp_path / f"{index}.cpx"
+        atlas.sink_zarr(target, memory_limit=needed, threads=4)
+        assert needed <= atlas.estimate(threads=4)["peak_memory"]
+        needs.append(needed)
+    assert needs[0] < needs[1]
+
+
+@needs_peak
 @pytest.mark.parametrize("terminal", COPIES)
 def test_a_copy_of_a_full_store_adds_at_most_its_limit(
     full_store: Path, tmp_path: Path, terminal: str

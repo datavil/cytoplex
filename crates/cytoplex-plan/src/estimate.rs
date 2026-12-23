@@ -387,6 +387,8 @@ pub struct CostEstimate {
     writer_memory: u64,
     resident_memory: u64,
     held_memory: u64,
+    /// What earlier stages of the call may leave with the allocator ([`CostEstimate::then`]).
+    earlier_memory: u64,
     device: DeviceRequest,
 }
 
@@ -425,6 +427,7 @@ impl CostEstimate {
             with(self.block_memory, BLOCK_OVERHEAD_PERCENT)
                 + with(self.writer_memory, WRITER_OVERHEAD_PERCENT)
                 + with(self.resident_memory, RESIDENT_OVERHEAD_PERCENT)
+                + u128::from(self.earlier_memory)
                 + u128::from(RUN_OVERHEAD_BYTES),
         )
     }
@@ -474,32 +477,32 @@ impl CostEstimate {
             writer_memory: saturate(writer),
             resident_memory: saturate(resident),
             held_memory: 0,
+            earlier_memory: 0,
             device: DeviceRequest::Cpu,
         }
     }
 
     /// The estimate of a run made of this one and then `later` (task 6.19: an
     /// aggregate's input, the aggregation, the plan above it): passes and bytes read add
-    /// up, the peak is the larger stage's (they pass only a store on disk on), held
-    /// memory is the larger, and the device is `later`'s.
+    /// up, and so does what they add to the process, since macOS keeps what a stage frees
+    /// (issue #69). The heap's parts and the device are `later`'s.
     #[must_use]
     pub fn then(self, later: Self) -> Self {
-        // By what a limit bounds: the two sums weigh blocks and held bytes differently.
-        let larger = if self.process_memory() > later.process_memory() {
-            self
-        } else {
-            later
-        };
         Self {
             passes: self.passes.saturating_add(later.passes),
             passes_saved: self.passes_saved.saturating_add(later.passes_saved),
             bytes_read: self.bytes_read.saturating_add(later.bytes_read),
-            block_memory: larger.block_memory,
-            writer_memory: larger.writer_memory,
-            resident_memory: larger.resident_memory,
+            earlier_memory: Self::stage_memory(self.process_memory())
+                .saturating_add(later.earlier_memory),
             held_memory: self.held_memory.max(later.held_memory),
-            device: later.device,
+            ..later
         }
+    }
+
+    /// What a stage that needs a limit of `process_memory` alone takes beside the call's
+    /// other stages: all but what a run takes once.
+    pub fn stage_memory(process_memory: u64) -> u64 {
+        process_memory.saturating_sub(RUN_OVERHEAD_BYTES)
     }
 }
 
@@ -819,6 +822,7 @@ impl PhysicalPlan {
             writer_memory: saturate(writers),
             resident_memory: saturate(resident + working.held + tables.held),
             held_memory: saturate(held),
+            earlier_memory: 0,
             device: self.device_request(),
         };
         // A sink's writer starts once every node's passes are done (issue #69): the peak

@@ -61,7 +61,7 @@ pub fn lazy_frame<'py>(
             "rank_genes_groups",
             &plan,
             None,
-            None,
+            crate::terminal::Limit::Checked(None),
             Some(&threads_argument),
             None,
         )?;

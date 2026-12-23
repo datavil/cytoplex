@@ -44,7 +44,7 @@ pub fn lazy_frame<'py>(
             "differential_expression",
             &plan,
             None,
-            None,
+            crate::terminal::Limit::Checked(None),
             Some(&threads_argument),
             None,
         )?;

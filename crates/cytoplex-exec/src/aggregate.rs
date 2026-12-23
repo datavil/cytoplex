@@ -33,7 +33,8 @@ use std::sync::Arc;
 use cytoplex_core::{Axis, ColumnDtype, LayerDtype};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    AGGREGATE_BLOCKS_IN_FLIGHT, Aggregate, AggregateHow, GROUP_SIZE_COLUMN, MemoryLimit,
+    AGGREGATE_BLOCKS_IN_FLIGHT, Aggregate, AggregateHow, CostEstimate, GROUP_SIZE_COLUMN,
+    MemoryLimit,
 };
 use cytoplex_store::{
     AtlasSource, AxisSelection, CellBlock, CellValues, Embedding, FloatValues, LayerReader,
@@ -223,7 +224,7 @@ impl Groups {
 }
 
 /// Aggregate the store at `source` as `aggregate` says (its column `by`, layer, `how`
-/// and centroids) into a new store at `target`; the number of groups written. Reads
+/// and centroids) into a new store at `target`; what it was priced to hold. Reads
 /// the layer's tiles on `options.threads` threads; checks `options.control` for a
 /// cancel once per cell block. The result does not depend on the threads (R11), nor on
 /// `limit`: with one, fewer cell blocks are read at once if that is what fits.
@@ -242,7 +243,7 @@ pub fn aggregate_store(
     aggregate: &Aggregate,
     options: &ExecuteOptions,
     limit: Option<MemoryLimit>,
-) -> Result<u64, CytoplexError> {
+) -> Result<CostEstimate, CytoplexError> {
     let store = source.display().to_string();
     let schema = cytoplex_store::open_atlas_schema(source)?;
     let cells = read_table(source, TableAxis::Cells)?;
@@ -259,14 +260,17 @@ pub fn aggregate_store(
     let storage = Arc::new(StoreStorage::open(source)?);
     let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
     let reader = LayerReader::open(storage, &store, aggregate.layer(), grid)?;
-    let in_flight = match limit {
-        None => AGGREGATE_BLOCKS_IN_FLIGHT,
+    let n_groups = groups.len() as u64;
+    let (in_flight, densest) = match limit {
+        None => (AGGREGATE_BLOCKS_IN_FLIGHT, 100),
         Some(limit) => {
             let densest = AtlasSource::new(source.to_path_buf(), None)
                 .densest_block_percent(aggregate.layer(), grid)?;
-            aggregate.blocks_within(&schema, groups.len() as u64, densest, limit)?
+            let in_flight = aggregate.blocks_within(&schema, n_groups, densest, limit)?;
+            (in_flight, densest)
         }
     };
+    let estimate = aggregate.estimate(&schema, n_groups, densest, in_flight);
     let in_flight = usize::try_from(in_flight)
         .ok()
         .and_then(NonZeroUsize::new)
@@ -339,7 +343,7 @@ pub fn aggregate_store(
         )?);
     }
     writer.finish(&cell_table(&cells, &groups, aggregate, &store)?, None)?;
-    Ok(groups.len() as u64)
+    Ok(estimate)
 }
 
 /// Each group's running sum: features increasing, `f64` values.

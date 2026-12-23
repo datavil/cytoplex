@@ -3539,6 +3539,15 @@ still had each block's own size; they now get the densest block's room too. 40,0
 | `aggregate`, 20 groups | `.cpx` | 1,000 | 1,012 | 857 |
 | `aggregate`, 20 groups | `.cpx` | 450 | 1,085 | 640 |
 
-- `aggregate` still passes the smaller limit: it writes a temporary store first, and what that
-  leaves with the allocator is not counted beside the sums that follow.
+- `aggregate` still passed the smaller limit: it writes a temporary store first, and what that
+  leaves with the allocator was not counted beside the sums that follow. Now the stages share the
+  limit. The least one accepted for `aggregate("group").layer("counts").to_scipy()`, and the most
+  added with it on 1, 4 and 12 threads:
+
+  | Store | Least before | Added | Least now | Added |
+  | --- | --- | --- | --- | --- |
+  | the one above | 430 | 614 | 748 | 580 |
+  | pbmc3k (2,700 x 32,738), 8 groups | 130 | 121 | 325 | 189 |
+
+  Each stage is priced for the worst store, and the sum of the prices is what is asked for.
 - Below about 100 MB the program's own pages count: 107 MB added with a limit of 100.

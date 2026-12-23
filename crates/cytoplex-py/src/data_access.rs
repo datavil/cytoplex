@@ -114,7 +114,7 @@ fn stream(
         py,
         function,
         output,
-        args.memory_limit,
+        staged.limit,
         args.threads,
         args.progress,
         result,

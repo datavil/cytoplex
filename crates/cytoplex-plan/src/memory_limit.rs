@@ -31,9 +31,13 @@ use crate::optimized_plan::OptimizedPlan;
 use crate::physical_plan::{Blocks, PhysicalOptions, PhysicalPlan};
 use crate::plan::Plan;
 
-/// A memory limit in bytes (at least 1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MemoryLimit(NonZeroU64);
+/// A memory limit in bytes (at least 1), and how many of them the other stages of the call
+/// may take ([`MemoryLimit::beside`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MemoryLimit {
+    total: NonZeroU64,
+    taken: u64,
+}
 
 /// Units [`MemoryLimit::parse`] accepts, with their bytes: decimal (`KB` = 1000) and
 /// binary (`KiB` = 1024), as dask's `parse_bytes`. Matched without case.
@@ -64,12 +68,26 @@ impl MemoryLimit {
 
     /// A limit of `bytes` bytes.
     pub fn new(bytes: NonZeroU64) -> Self {
-        Self(bytes)
+        Self {
+            total: bytes,
+            taken: 0,
+        }
     }
 
-    /// The limit in bytes.
+    /// The bytes a run may take: the limit less what other stages take.
     pub fn bytes(self) -> u64 {
-        self.0.get()
+        self.total.get().saturating_sub(self.taken)
+    }
+
+    /// This limit for one stage of a call whose other stages take `bytes`: macOS keeps what a
+    /// stage frees, so stages that follow each other add up (issue #69). A refusal names the
+    /// whole call's need and limit.
+    #[must_use]
+    pub fn beside(self, bytes: u64) -> Self {
+        Self {
+            taken: self.taken.saturating_add(bytes),
+            ..self
+        }
     }
 
     /// Parse `text`: a number of bytes (`"1000000"`) or a number and a unit, with or
@@ -129,7 +147,7 @@ impl MemoryLimit {
         bytes += numerator * u128::from(multiplier) / denominator;
         let bytes = u64::try_from(bytes).map_err(|_| too_large())?;
         NonZeroU64::new(bytes)
-            .map(Self)
+            .map(Self::new)
             .ok_or_else(|| invalid("a plan needs more than 0 bytes"))
     }
 }
@@ -307,17 +325,40 @@ fn nonzero(value: u64) -> NonZeroU64 {
 
 fn too_small(required_bytes: u64, limit: MemoryLimit) -> CytoplexError {
     CytoplexError::MemoryLimit {
-        required_bytes,
-        limit_bytes: limit.bytes(),
+        required_bytes: required_bytes.saturating_add(limit.taken),
+        limit_bytes: limit.total.get(),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use cytoplex_error::CytoplexError;
+
     use super::{MemoryLimit, halvings, in_flight_candidates};
 
     fn parse(text: &str) -> u64 {
         MemoryLimit::parse(text, "collect").unwrap().bytes()
+    }
+
+    /// Issue #69: a stage has what the others leave, and its refusal names the total.
+    #[test]
+    fn a_limit_beside_other_stages_refuses_with_the_total() {
+        let limit = MemoryLimit::parse("100", "collect").unwrap();
+        let stage = limit.beside(30).beside(20);
+        assert_eq!(stage.bytes(), 50);
+        stage.check(50).unwrap();
+        let error = stage.check(51).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                CytoplexError::MemoryLimit {
+                    required_bytes: 101,
+                    limit_bytes: 100
+                }
+            ),
+            "{error}"
+        );
+        assert_eq!(limit.beside(200).bytes(), 0);
     }
 
     #[test]

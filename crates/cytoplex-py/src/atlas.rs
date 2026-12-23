@@ -4212,7 +4212,7 @@ impl Atlas {
             py,
             "Atlas._execute",
             &self.plan,
-            None,
+            terminal::Limit::Checked(None),
             threads,
             progress.as_ref(),
             0,
