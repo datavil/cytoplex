@@ -16,7 +16,7 @@ def convert(
     source: str | os.PathLike[str],
     target: str | os.PathLike[str],
     *,
-    layer: str = "counts",
+    layer: str | None = None,
     raw_layer: str | None = None,
     on_duplicate_ids: Literal["error", "suffix"] = "error",
     symbol: str | None = None,
@@ -52,9 +52,11 @@ def convert(
         gzipped), or the ``.mtx`` file in it.
     target : str or os.PathLike[str]
         Path of the new store.
-    layer : str, default="counts"
-        Layer name of the main matrix (``X``, or the 10x counts). ``.h5ad`` layers keep
-        their own names.
+    layer : str or None, default=None
+        Layer name of the main matrix (``X``, or the 10x counts). ``None``: the name
+        ``sink_h5ad`` or ``to_anndata`` recorded for ``X`` in an ``.h5ad``, else
+        ``"counts"``. The record is of the export: after changing ``X``, name what it holds
+        now. ``.h5ad`` layers keep their own names.
     raw_layer : str or None, default=None
         For an ``.h5ad`` file only: layer name of ``raw.X``. Files with a normalized ``X``,
         such as CELLxGENE's, keep the counts there: ``layer="lognorm",
@@ -93,7 +95,8 @@ def convert(
         input values or structure, such as a negative count in an integer matrix.
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` that already has a
-        ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a bad
+        layer with the name of ``X``, such as ``counts``, needs another ``layer``, such as
+        ``layer="X"``), ``CP-E104`` for a bad
         ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
         ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
         ``CP-E118`` if ``target`` exists and may not be replaced.

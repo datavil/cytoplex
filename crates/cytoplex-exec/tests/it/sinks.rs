@@ -452,7 +452,7 @@ fn sink_h5ad_round_trips_through_the_importer() {
     // The default layer (log1p) is X; convert names it back.
     let back = work.path().join("back.cpx");
     let options = ConvertOptions {
-        layer: "log1p".to_owned(),
+        layer: Some("log1p".to_owned()),
         ..ConvertOptions::default()
     };
     convert(&h5ad, &back, &options).unwrap();

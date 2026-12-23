@@ -2162,8 +2162,8 @@ class Atlas:
         scanpy and anndata.
 
         The layer a gene name reads becomes ``X``: the default layer, else the one written
-        last (no ``X`` without either). The file does not hold that
-        layer's name: give it to ``scan`` or ``convert`` as ``layer=``. Every other
+        last (no ``X`` without either). Its name is recorded in
+        ``uns["cytoplex_x_layer"]``, where ``scan`` and ``convert`` find it. Every other
         layer goes under ``layers``, all as CSR; the cell and feature tables with the
         computed columns become ``obs`` and ``var``. The plan is streamed straight into
         a temporary file next to ``path`` (an output whose CSR positions might pass
@@ -2253,7 +2253,9 @@ class Atlas:
         ``leiden`` labels or ``concat``'s ``sample``, as categoricals in their category
         order); every cell embedding in ``obsm`` as ``X_<name>`` (``pca`` becomes
         ``X_pca``, a name already starting with ``X_`` is kept); feature embeddings in
-        ``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` is empty.
+        ``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` holds only
+        ``cytoplex_x_layer``, the name of the layer in ``X``, which ``from_anndata`` gives it
+        again. After changing ``X``, pass another ``layer=`` there, or delete the entry.
         The plan runs once, into a temporary ``.h5ad`` deleted before returning. The
         GIL is released while the plan computes; Ctrl-C cancels the run cleanly.
 
@@ -4567,7 +4569,7 @@ def concat(
     label: builtins.str,
     keys: typing.Sequence[builtins.str] | None,
     join: builtins.str,
-    layer: builtins.str,
+    layer: builtins.str | None,
     on_duplicate_ids: builtins.str,
     symbol: builtins.str | None,
     layout: builtins.str,
@@ -4582,7 +4584,7 @@ def convert(
     target: builtins.str | os.PathLike[builtins.str],
     /,
     *,
-    layer: builtins.str,
+    layer: builtins.str | None,
     raw_layer: builtins.str | None,
     on_duplicate_ids: builtins.str,
     symbol: builtins.str | None,
@@ -4755,7 +4757,7 @@ def from_anndata(
     adata: anndata.AnnData,
     target: builtins.str | os.PathLike[builtins.str],
     *,
-    layer: builtins.str = "counts",
+    layer: builtins.str | None = None,
     raw_layer: builtins.str | None = None,
     on_duplicate_ids: typing.Literal["error", "suffix"] = "error",
     symbol: builtins.str | None = None,
@@ -4767,7 +4769,7 @@ def from_anndata(
 
     The store holds what ``adata.write_h5ad(path)`` followed by ``convert(path, target)``
     gives: ``X``, ``layers``, ``obs`` and ``var``, and ``raw.X`` with ``raw_layer``. The other
-    members (``obsm``, ``varm``, ``obsp``, ``varp``, ``uns``) are not imported, as by
+    members (``obsm``, ``varm``, ``obsp``, ``varp``, ``uns``) are not imported (but for the name of ``X``), as by
     ``convert``; add an embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
     it in place.
 
@@ -4783,8 +4785,10 @@ def from_anndata(
     target : str or os.PathLike[str]
         Path of the new store. Required: an atlas always reads from a store
         on disk.
-    layer : str, default="counts"
-        Layer name of ``X``. The object's ``layers`` keep their own names.
+    layer : str, optional
+        Layer name of ``X``. Default: the name ``Atlas.to_anndata`` recorded in
+        ``uns["cytoplex_x_layer"]``, else ``"counts"``. The record is of the export: after
+        changing ``X``, name what it holds now. The object's ``layers`` keep their own names.
     raw_layer : str, optional
         Layer name of ``adata.raw.X``, which is the counts when ``X`` is normalized, as in
         ``layer="lognorm", raw_layer="counts"``. ``raw`` must have the features of ``X`` in
@@ -4826,7 +4830,8 @@ def from_anndata(
         values, such as a negative count in an integer matrix.
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an object that already has a
-        ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
+        layer with the name of ``X``, such as ``counts``, needs another ``layer``, such as
+        ``layer="X"``), ``CP-E104`` for a
         bad ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
         ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
         ``CP-E118`` if ``target`` exists and may not be replaced (checked first).
@@ -5169,7 +5174,8 @@ def scan(
         ``.h5ad`` file written by anndata >= 0.8 (told by its name's ending).
     layer : str, optional
         For an ``.h5ad`` file only: the layer name of ``X``, as in ``convert``.
-        Default: ``"counts"``. The file's ``layers`` keep their own names.
+        Default: the name ``sink_h5ad`` or ``to_anndata`` recorded in the file, else
+        ``"counts"``. The file's ``layers`` keep their own names.
     raw_layer : str, optional
         For an ``.h5ad`` file only: the layer name of ``raw.X``, as in ``convert``. Files
         with a normalized ``X``, such as CELLxGENE's, keep the counts there:
@@ -5210,7 +5216,8 @@ def scan(
         ``raw`` is missing or has other features than ``X``. ``CP-E121``: invalid content.
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` file that already has a
-        ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
+        layer with the name of ``X``, such as ``counts``, needs another ``layer``, such as
+        ``layer="X"``), ``CP-E104`` for a
         bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
         ``symbol`` that is missing, not text, or beside a ``symbol`` column too).
 
@@ -5221,7 +5228,7 @@ def scan(
     - The plan remembers the file's length and modification time, in ``to_json()`` too. A
       run on a file edited or replaced since the scan is refused (``CP-E127``): scan it
       again. A copy of the file has another modification time; moving it keeps the time.
-    - ``obsm``, ``varm``, ``obsp``, ``varp`` and ``uns`` are not read, as in ``convert``,
+    - ``obsm``, ``varm``, ``obsp``, ``varp`` and ``uns`` (but for the name of ``X``) are not read, as in ``convert``,
       and ``raw`` only with ``raw_layer``.
     - A layer's ``nnz`` in ``schema()`` is the number of entries the file stores: an upper
       bound if it holds zeros or repeated entries, and cells x features for a dense matrix.

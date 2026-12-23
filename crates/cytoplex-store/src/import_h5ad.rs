@@ -4,7 +4,8 @@
 //! `array`, `string-array`, `categorical`, `nullable-integer`, `nullable-boolean`,
 //! `nullable-string-array`) into the cell and feature tables, and offer `X` and every
 //! `layers/*` member (dense `array`, `csr_matrix`, `csc_matrix`) as row sources.
-//! Does not: import `obsm`, `varm`, `obsp`, `varp`, `uns` or `raw` (format v0 gaps,
+//! `X` gets the name given, else the one a cytoplex export recorded in `uns` (issue 80).
+//! Does not: import `obsm`, `varm`, `obsp`, `varp`, the rest of `uns` or `raw` (format v0 gaps,
 //! deviations.md), or files written by anndata < 0.8 (no `encoding-type`).
 //!
 //! Values match `anndata.read_h5ad`: categorical code `-1` and masked nullable entries
@@ -14,6 +15,7 @@
 //! `ordered` flag; numeric categoricals become plain numeric columns (Enum holds
 //! strings only). Matrix values are not touched: a stored `NaN` there stays a value.
 
+use cytoplex_core::member_name_problem;
 use cytoplex_error::CytoplexError;
 use hdf5_metno::types::TypeDescriptor;
 use hdf5_metno::{Dataset, Location};
@@ -22,10 +24,11 @@ use polars::prelude::{
     NamedFrom, Series,
 };
 
-use crate::import_convert::{Import, ImportLayer};
+use crate::export_h5ad::X_LAYER_KEY;
+use crate::import_convert::{DEFAULT_MAIN_LAYER, Import, ImportLayer};
 use crate::import_h5::{
     H5File, attr_bool, attr_string, attr_strings, attr_u64s, descriptor, is_float64, length_1d,
-    matrix_dtype, numeric_series, read_all, read_strings,
+    matrix_dtype, numeric_series, read_all, read_strings, scalar_string,
 };
 use crate::import_h5_matrix::{CscEntries, CsrRows, DenseRows, SparseParts};
 use crate::import_rows::RowSource;
@@ -87,11 +90,27 @@ const UNNAMED_INDEX: &str = "_index";
 /// The member that holds the matrix of `AnnData.raw`.
 pub(crate) const RAW_MATRIX: &str = "raw/X";
 
+/// The layer name the export that wrote the file recorded for `X` ([`X_LAYER_KEY`]). `None`
+/// for a file without the record, or with one that is no layer name: it is ignored.
+fn recorded_x_layer(file: &H5File) -> Option<String> {
+    let dataset = file.file.dataset(&format!("uns/{X_LAYER_KEY}")).ok()?;
+    scalar_string(&dataset).filter(|name| member_name_problem(name).is_none())
+}
+
+/// The layer name of `X`: `given`, else the one the file records, else
+/// [`DEFAULT_MAIN_LAYER`].
+pub(crate) fn x_layer_name(file: &H5File, given: Option<&str>) -> String {
+    given
+        .map(str::to_owned)
+        .or_else(|| recorded_x_layer(file))
+        .unwrap_or_else(|| DEFAULT_MAIN_LAYER.to_owned())
+}
+
 /// Read an `.h5ad` file: tables now, matrices as row sources; `raw/X` as the last layer
 /// if `raw_layer` names it.
 pub(crate) fn read_h5ad<'a>(
     file: &'a H5File,
-    x_layer: &str,
+    x_layer: Option<&str>,
     raw_layer: Option<&str>,
     budget_bytes: u64,
     block_rows: u64,
@@ -102,9 +121,13 @@ pub(crate) fn read_h5ad<'a>(
     let features = read_dataframe(file, "var", TableAxis::Features, None, &mut ordered)?;
     let shape = (cells.height() as u64, features.height() as u64);
     let mut layers = Vec::new();
+    let mut default_layer = None;
     if file.exists("X") {
+        let name = x_layer_name(file, x_layer);
+        // The export's names were read from `X`, so they are in the store too.
+        default_layer = recorded_x_layer(file).filter(|recorded| *recorded == name);
         layers.push(ImportLayer {
-            name: x_layer.to_owned(),
+            name,
             source: matrix(file, "X", shape, budget_bytes, block_rows)?,
         });
     }
@@ -135,6 +158,7 @@ pub(crate) fn read_h5ad<'a>(
         features,
         ordered,
         layers,
+        default_layer,
     })
 }
 

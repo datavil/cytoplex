@@ -22,7 +22,7 @@ pub fn convert(
     py: Python<'_>,
     source: PathBuf,
     target: PathBuf,
-    layer: String,
+    layer: Option<String>,
     raw_layer: Option<String>,
     on_duplicate_ids: &str,
     symbol: Option<String>,
@@ -47,7 +47,7 @@ pub fn convert(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn options(
     py: Python<'_>,
-    layer: String,
+    layer: Option<String>,
     raw_layer: Option<String>,
     on_duplicate_ids: &str,
     symbol: Option<String>,

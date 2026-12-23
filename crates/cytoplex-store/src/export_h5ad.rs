@@ -6,7 +6,7 @@
 //! layer as `X` and every other layer under `layers/`, all as `csr_matrix` 0.1.0, the
 //! cell embeddings under `obsm` and the feature embeddings under `varm` (dense `array`
 //! 0.2.0, rows x components, task 5.11), the graphs under `obsp` (`csr_matrix` 0.1.0),
-//! and empty `varp` and `uns`. Each layer is streamed one cell
+//! an empty `varp`, and `uns` with the name of the layer written as `X`. Each layer is streamed one cell
 //! block at a time through the tile reader (R8): memory is the two tables and
 //! `blocks_in_flight` cell blocks. The file is written next to the target and renamed
 //! into place only when complete (`atomic_file`), after a last check the caller may
@@ -40,6 +40,10 @@ use crate::tile_reader::LayerReader;
 
 /// Default of [`SinkH5adOptions::blocks_in_flight`].
 pub const DEFAULT_EXPORT_BLOCKS_IN_FLIGHT: usize = 2;
+
+/// The `uns` entry that holds the name of the layer an export wrote as `X` (format.md §12),
+/// read back by the importer (issue 80).
+pub const X_LAYER_KEY: &str = "cytoplex_x_layer";
 
 /// Options of [`sink_h5ad`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,10 +216,18 @@ fn write_file(
         write_layer(out, &member, storage, store, schema, layer, options)?;
     }
     write_members(out, Path::new(store))?;
-    for member in ["varp", "uns"] {
-        out.group(member, ("dict", "0.1.0"))?;
+    write_varp_and_uns(out, x_layer)
+}
+
+/// The empty `varp`, and `uns` with only the name of the layer written as `X`, if any
+/// ([`X_LAYER_KEY`]): `X` itself has no name in an `.h5ad`.
+pub(crate) fn write_varp_and_uns(out: &H5Out, x_layer: Option<&str>) -> Result<(), CytoplexError> {
+    out.group("varp", ("dict", "0.1.0"))?;
+    out.group("uns", ("dict", "0.1.0"))?;
+    match x_layer {
+        Some(name) => out.string(&format!("uns/{X_LAYER_KEY}"), name),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// The embeddings as `obsm`/`varm` arrays and the graphs as `obsp` CSR matrices.

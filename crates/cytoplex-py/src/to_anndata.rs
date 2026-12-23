@@ -6,7 +6,7 @@
 //! `cytoplex._anndata.read`, which reads it with anndata and applies scanpy's names: cell
 //! embeddings as `X_<name>` in `obsm`, and optionally a feature column as `var_names`.
 //! Does not: give `Atlas` any `obs`/`var` access (R4), keep the file after returning,
-//! or write anything cytoplex's stores do not hold (no `uns`: format v0 has none).
+//! or write anything cytoplex's stores do not hold (of `uns` only the name of the layer in `X`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

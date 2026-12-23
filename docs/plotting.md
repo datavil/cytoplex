@@ -13,7 +13,8 @@ cytoplex draws no plots (decided by the user, Nov 13, 2026). Results go to
   plotted by symbol;
 - `Enum` columns (`leiden` labels, `concat`'s `sample`) are categoricals in their
   category order (`"0"`, `"1"`, ..., `"10"` for clusters);
-- `uns` is empty: cytoplex stores have none (format v0), so plots that read it
+- `uns` holds only `cytoplex_x_layer`, the name of the layer in `X`: cytoplex stores have no
+  `uns` (format v0), so plots that read it
   (`cl.elbow`, `dotplot(markers=True)`) need it filled first.
 
 The `Atlas` itself keeps no `obs`/`var` (R4): the `AnnData` is a copy the caller

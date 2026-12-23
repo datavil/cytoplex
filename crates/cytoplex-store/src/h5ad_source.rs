@@ -20,7 +20,7 @@ use cytoplex_error::CytoplexError;
 use polars::prelude::DataFrame;
 
 use crate::import_h5::{H5File, attr_string};
-use crate::import_h5ad::{RAW_MATRIX, read_dataframe, read_h5ad};
+use crate::import_h5ad::{RAW_MATRIX, read_dataframe, read_h5ad, x_layer_name};
 use crate::import_ids::suffix_ids;
 use crate::import_symbols::add_symbols;
 use crate::names::validate_member_name;
@@ -51,7 +51,13 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
     let file = H5File::open(path)?;
     let members = h5ad_layers(&file, options)?;
     // The importer's reading and checks. No matrix is read: no budget, one row.
-    let import = read_h5ad(&file, &options.layer, options.raw_layer.as_deref(), 1, 1)?;
+    let import = read_h5ad(
+        &file,
+        Some(&options.layer),
+        options.raw_layer.as_deref(),
+        1,
+        1,
+    )?;
     let (n_cells, n_features) = (
         import.cells.height() as u64,
         import.features.height() as u64,
@@ -109,7 +115,7 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
         features,
         StoreMembers {
             layers,
-            default_layer: None,
+            default_layer: import.default_layer,
             embeddings: Vec::new(),
             graphs: Vec::new(),
             modalities: Vec::new(),
@@ -160,6 +166,12 @@ fn prepared(
     }
     check_table(axis, &frame, PlainStrings::Allowed)?;
     encode_strings(axis, &frame)
+}
+
+/// The layer name of `X` in the file at `path` when the caller gives none: the one a
+/// cytoplex export recorded, else the importer's default (issue 80).
+pub(crate) fn h5ad_x_layer(path: &Path) -> Result<String, CytoplexError> {
+    Ok(x_layer_name(&H5File::open(path)?, None))
 }
 
 /// Every matrix of the file, in the importer's order: the layer's name (`layer` for

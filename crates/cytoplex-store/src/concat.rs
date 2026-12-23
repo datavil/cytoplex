@@ -91,7 +91,7 @@ struct Source<'a> {
     ordered: Vec<(TableAxis, String)>,
     /// Feature columns computed from the source's cells (format.md §8); none for an import.
     from_cells: Vec<String>,
-    /// The default layer a store records (format.md §8); none for an import.
+    /// The default layer a store records (format.md §8), or the name of `X` in an export.
     default_layer: Option<String>,
     layers: Vec<ImportLayer<'a>>,
     /// Rows read per step: a store's cell block size, else the output's.
@@ -331,19 +331,20 @@ fn read_source<'a>(
         Opened::Store(store) => return read_store(store),
         Opened::H5(file, InputKind::H5ad) => read_h5ad(
             file,
-            &convert.layer,
+            convert.layer.as_deref(),
             convert.raw_layer.as_deref(),
             budget,
             block_rows,
         )?,
-        Opened::H5(file, _) => read_10x(file, &convert.layer)?,
-        Opened::Mtx(files) => read_mtx(files, &convert.layer, budget, block_rows)?,
+        Opened::H5(file, _) => read_10x(file, convert.main_layer())?,
+        Opened::Mtx(files) => read_mtx(files, convert.main_layer(), budget, block_rows)?,
     };
     let Import {
         mut cells,
         mut features,
         ordered,
         layers,
+        default_layer,
         ..
     } = import;
     if options.on_duplicate_ids == OnDuplicateIds::Suffix {
@@ -356,7 +357,7 @@ fn read_source<'a>(
         features,
         ordered,
         from_cells: Vec::new(),
-        default_layer: None,
+        default_layer,
         layers,
         step: block_rows.max(1),
     })
@@ -468,7 +469,7 @@ fn layer_specs(
             value: "no layer name in every source".to_owned(),
             accepted: format!(
                 "sources sharing at least one layer name; pass layer=... so an input's main matrix gets a store's layer name (now '{}'), or join='outer'",
-                options.convert.layer
+                options.convert.main_layer()
             ),
         });
     }

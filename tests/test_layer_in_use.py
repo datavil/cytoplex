@@ -190,3 +190,136 @@ def test_concat_keeps_a_layer_all_sources_agree_on(raw: Atlas, tmp_path: Path) -
     assert concat(logged, raw) is None
     assert concat(raw, logged) is None
     assert concat(raw, raw) is None
+
+
+# What an export wrote reads back: `uns["cytoplex_x_layer"]` names `X`.
+
+KEY = "cytoplex_x_layer"
+
+
+@pytest.fixture(params=["counts", "raw"])
+def exported(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[str, Atlas]:
+    """A plan whose raw layer is called ``counts`` or ``raw``, and that name."""
+    adata = anndata.AnnData(
+        COUNTS,
+        obs=pd.DataFrame(index=[f"c{i}" for i in range(4)]),
+        var=pd.DataFrame(index=["g0", "g1", "g2"]),
+    )
+    raw: str = request.param
+    atlas = cp.from_anndata(adata, tmp_path / "source.cpx", layer=raw)
+    return raw, atlas.normalize_total(1e4, layer=raw).log1p()
+
+
+@pytest.mark.parametrize("default", [None, "raw layer", "normalized", "log1p"])
+def test_an_export_reads_back(
+    exported: tuple[str, Atlas], default: str | None, tmp_path: Path
+) -> None:
+    raw, plan = exported
+    if default is not None:
+        plan = plan.with_default_layer(raw if default == "raw layer" else default)
+    name = {None: "log1p", "raw layer": raw}.get(default, default)
+    path = tmp_path / "out.h5ad"
+    plan.sink_h5ad(path)
+    adata: Any = plan.to_anndata()
+    assert dict(adata.uns) == dict(anndata.read_h5ad(path).uns) == {KEY: name}
+    # What anndata writes again keeps the name.
+    adata[:, :].copy().write_h5ad(tmp_path / "again.h5ad")
+    cp.convert(path, tmp_path / "converted.cpx")
+    cp.concat([path], tmp_path / "combined.cpx")
+    backs = [
+        cp.from_anndata(adata, tmp_path / "memory.cpx"),
+        cp.from_anndata(plan.to_anndata(), tmp_path / "folder.cpx", layout="folder"),
+        cp.scan(path),
+        cp.scan(tmp_path / "again.h5ad"),
+        cp.scan(tmp_path / "converted.cpx"),
+        cp.scan(tmp_path / "combined.cpx"),
+        cp.from_json(cp.scan(path).to_json()),
+        cp.scan(path).collect(),
+    ]
+    for back in backs:
+        assert sorted(back.layers) == sorted(plan.layers)
+        assert back.default_layer == name
+        for layer in plan.layers:
+            found, expected = (
+                atlas.layer(layer).to_scipy().toarray() for atlas in (back, plan)
+            )
+            assert np.array_equal(found, expected), layer
+        for gene in ("g0", "g1", "g2"):
+            assert back.select(gene).equals(plan.select(gene))
+    # Exported once more, it is the same object.
+    again: Any = backs[2].to_anndata()
+    assert np.array_equal(again.X.toarray(), adata.X.toarray())
+    assert dict(again.uns) == {KEY: name}
+
+
+def test_a_given_layer_wins_over_the_record(
+    exported: tuple[str, Atlas], tmp_path: Path
+) -> None:
+    raw, plan = exported
+    path = tmp_path / "out.h5ad"
+    plan.sink_h5ad(path)
+    cp.convert(path, tmp_path / "a.cpx", layer="scaled")
+    cp.concat([path], tmp_path / "b.cpx", layer="scaled")
+    for back in (
+        cp.scan(path, layer="scaled"),
+        cp.scan(tmp_path / "a.cpx"),
+        cp.scan(tmp_path / "b.cpx"),
+        cp.from_anndata(plan.to_anndata(), tmp_path / "c.cpx", layer="scaled"),
+    ):
+        assert sorted(back.layers) == sorted([raw, "normalized", "scaled"])
+        assert back.default_layer is None
+
+
+def test_a_recorded_name_that_is_a_layer_too(raw: Atlas, tmp_path: Path) -> None:
+    adata: Any = _logged(raw).to_anndata()
+    adata.layers["log1p"] = adata.X.copy()
+    adata.write_h5ad(tmp_path / "both.h5ad")
+    for read in (
+        lambda: cp.scan(tmp_path / "both.h5ad"),
+        lambda: cp.convert(tmp_path / "both.h5ad", tmp_path / "a.cpx"),
+        lambda: cp.from_anndata(adata, tmp_path / "b.cpx"),
+    ):
+        with pytest.raises(CytoplexError, match=r"(?s)CP-E103.*'log1p'.*layer="):
+            read()
+    back = cp.from_anndata(adata, tmp_path / "c.cpx", layer="X")
+    assert sorted(back.layers) == ["X", "counts", "log1p", "normalized"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", "a/b", ".hidden", "zarr.json", "x" * 300, "a\nb", "a\0b", 3, ["log1p"], None]
+    + [{"name": "log1p"}, np.array(["log1p"]), b"log1p"],
+)
+def test_a_malformed_record_is_ignored(raw: Atlas, value: Any, tmp_path: Path) -> None:
+    adata: Any = raw.with_default_layer("counts").to_anndata()
+    adata.uns[KEY] = value
+    back = cp.from_anndata(adata, tmp_path / "memory.cpx")
+    assert back.layers == ["counts"]
+    assert back.default_layer is None
+    if value is None or isinstance(value, bytes) or value == "a\0b":
+        return  # Not every anndata can write these to a file.
+    adata.write_h5ad(tmp_path / "file.h5ad")
+    scanned = cp.scan(tmp_path / "file.h5ad")
+    assert scanned.layers == ["counts"]
+    assert scanned.default_layer is None
+
+
+def test_no_x_no_record(raw: Atlas) -> None:
+    assert dict(raw.to_anndata().uns) == {}
+
+
+def test_scanpy_leaves_the_record_alone(raw: Atlas, tmp_path: Path) -> None:
+    sc: Any = pytest.importorskip("scanpy")
+    adata: Any = _logged(raw).to_anndata()
+    plain = adata.copy()
+    del plain.uns[KEY]
+    for each in (adata, plain):
+        sc.pp.pca(each, n_comps=2)
+        sc.pp.neighbors(each, n_neighbors=2)
+        sc.pp.scale(each)
+    assert np.array_equal(adata.X, plain.X)
+    assert np.array_equal(adata.obsm["X_pca"], plain.obsm["X_pca"])
+    # The record is of the export: `X` is scaled now, and `layer=` says so.
+    assert adata.uns[KEY] == "log1p"
+    back = cp.from_anndata(adata, tmp_path / "scaled.cpx", layer="scaled")
+    assert sorted(back.layers) == ["counts", "normalized", "scaled"]

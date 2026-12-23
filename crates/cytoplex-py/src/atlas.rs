@@ -2704,8 +2704,8 @@ impl Atlas {
     /// scanpy and anndata.
     ///
     /// The layer a gene name reads becomes ``X``: the default layer, else the one written
-    /// last (no ``X`` without either). The file does not hold that
-    /// layer's name: give it to ``scan`` or ``convert`` as ``layer=``. Every other
+    /// last (no ``X`` without either). Its name is recorded in
+    /// ``uns["cytoplex_x_layer"]``, where ``scan`` and ``convert`` find it. Every other
     /// layer goes under ``layers``, all as CSR; the cell and feature tables with the
     /// computed columns become ``obs`` and ``var``. The plan is streamed straight into
     /// a temporary file next to ``path`` (an output whose CSR positions might pass
@@ -2809,7 +2809,9 @@ impl Atlas {
     /// ``leiden`` labels or ``concat``'s ``sample``, as categoricals in their category
     /// order); every cell embedding in ``obsm`` as ``X_<name>`` (``pca`` becomes
     /// ``X_pca``, a name already starting with ``X_`` is kept); feature embeddings in
-    /// ``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` is empty.
+    /// ``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` holds only
+    /// ``cytoplex_x_layer``, the name of the layer in ``X``, which ``from_anndata`` gives it
+    /// again. After changing ``X``, pass another ``layer=`` there, or delete the entry.
     /// The plan runs once, into a temporary ``.h5ad`` deleted before returning. The
     /// GIL is released while the plan computes; Ctrl-C cancels the run cleanly.
     ///
@@ -4348,7 +4350,8 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 ///     ``.h5ad`` file written by anndata >= 0.8 (told by its name's ending).
 /// layer : str, optional
 ///     For an ``.h5ad`` file only: the layer name of ``X``, as in ``convert``.
-///     Default: ``"counts"``. The file's ``layers`` keep their own names.
+///     Default: the name ``sink_h5ad`` or ``to_anndata`` recorded in the file, else
+///     ``"counts"``. The file's ``layers`` keep their own names.
 /// raw_layer : str, optional
 ///     For an ``.h5ad`` file only: the layer name of ``raw.X``, as in ``convert``. Files
 ///     with a normalized ``X``, such as CELLxGENE's, keep the counts there:
@@ -4389,7 +4392,8 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 ///     ``raw`` is missing or has other features than ``X``. ``CP-E121``: invalid content.
 /// StoreInputError
 ///     ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` file that already has a
-///     ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
+///     layer with the name of ``X``, such as ``counts``, needs another ``layer``, such as
+///     ``layer="X"``), ``CP-E104`` for a
 ///     bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
 ///     ``symbol`` that is missing, not text, or beside a ``symbol`` column too).
 ///
@@ -4400,7 +4404,7 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// - The plan remembers the file's length and modification time, in ``to_json()`` too. A
 ///   run on a file edited or replaced since the scan is refused (``CP-E127``): scan it
 ///   again. A copy of the file has another modification time; moving it keeps the time.
-/// - ``obsm``, ``varm``, ``obsp``, ``varp`` and ``uns`` are not read, as in ``convert``,
+/// - ``obsm``, ``varm``, ``obsp``, ``varp`` and ``uns`` (but for the name of ``X``) are not read, as in ``convert``,
 ///   and ``raw`` only with ``raw_layer``.
 /// - A layer's ``nnz`` in ``schema()`` is the number of entries the file stores: an upper
 ///   bound if it holds zeros or repeated entries, and cells x features for a dense matrix.
@@ -4455,6 +4459,7 @@ pub fn scan(
 ) -> PyResult<Atlas> {
     let source = if cytoplex_store::is_h5ad(&store) {
         let mut options = H5adScan::default();
+        let named = layer.is_some();
         if let Some(layer) = layer {
             options.layer = layer;
         }
@@ -4464,7 +4469,15 @@ pub fn scan(
         }
         options.raw_layer = raw_layer;
         options.symbol = symbol;
-        AtlasSource::scan_h5ad(store, options).map_err(|error| to_py_err(py, &error))?
+        AtlasSource::scan_h5ad(store, options)
+            .and_then(|source| {
+                if named {
+                    Ok(source)
+                } else {
+                    source.with_recorded_x_layer()
+                }
+            })
+            .map_err(|error| to_py_err(py, &error))?
     } else {
         // A store's layers have their names and its IDs are unique: refused, so the
         // argument is never silently without effect (decided by the user, Dec 14, 2026).

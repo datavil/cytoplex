@@ -63,7 +63,8 @@ A plan remembers the length and modification time of the `.h5ad` it scanned, als
 is saved with `to_json()`. If the file was edited or replaced since, a run is refused
 (`CP-E127`): scan it again. A copy has another modification time; a moved file keeps it.
 
-Neither reads `obsm`, `varm`, `obsp`, `varp`, `uns` or `raw`. Neither reads a file anndata
+Neither reads `obsm`, `varm`, `obsp`, `varp`, `uns` (but for the
+name cytoplex recorded for `X`) or `raw`. Neither reads a file anndata
 wrote with zstd (`CP-E110`): save it with `compression="gzip"` or `"lzf"`.
 
 ## Quality control and filtering

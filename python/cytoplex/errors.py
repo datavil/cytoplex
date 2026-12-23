@@ -616,7 +616,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E103": _Entry(
         class_name="StoreInputError",
         message="{kind} '{name}' already exists in the store as '{existing}'",
-        hint="choose another name; names are compared case-insensitively because macOS and Windows file systems are",
+        hint="choose another name (for X of an AnnData or .h5ad file, with layer=); names are compared case-insensitively because macOS and Windows file systems are",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e103",
         fields=(
             _Field("kind", "str"),

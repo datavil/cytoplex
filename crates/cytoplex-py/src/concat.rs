@@ -25,7 +25,7 @@ pub fn concat(
     label: String,
     keys: Option<Vec<String>>,
     join: &str,
-    layer: String,
+    layer: Option<String>,
     on_duplicate_ids: &str,
     symbol: Option<String>,
     layout: &str,

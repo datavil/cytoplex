@@ -100,6 +100,18 @@ def test_a_modality_folder_is_a_store(cite: Path, tmp_path: Path) -> None:
         assert (found.toarray() == expected.toarray()).all()
 
 
+def test_each_modality_keeps_its_default_layer(cite: Path, tmp_path: Path) -> None:
+    logged = tmp_path / "logged.cpx"
+    plan = cytoplex.scan(tmp_path / "plain.cpx").log1p(layer="counts")
+    plan.sink_zarr(logged, layout="folder")
+    rna = cite / "modalities" / "rna"
+    shutil.rmtree(rna)
+    shutil.copytree(logged, rna)
+    assert cytoplex.scan(rna).default_layer == "log1p"
+    assert cytoplex.scan(rna).select("G1").equals(plan.select("G1"))
+    assert cytoplex.scan(cite / "modalities" / "protein").default_layer is None
+
+
 def test_a_plan_saved_before_the_store_changed_is_refused(
     cite: Path, tmp_path: Path
 ) -> None:

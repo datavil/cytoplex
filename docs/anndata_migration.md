@@ -67,7 +67,13 @@ column.
 - **Dtypes.** Values keep the layer's dtype (`Float32` here; a store converted from 10x
   keeps `UInt32` counts), and QC columns are `Float64` (`total_counts`) and `UInt32`
   (`n_genes_by_counts`); scanpy writes `float32` and `int32` for these.
-- **No equivalent.** `adata.uns` is not stored (format.md section 12, a v0 gap).
+- **There and back.** `atlas.to_anndata()` and `sink_h5ad()` record the name of the layer they
+  write as `X` in `adata.uns["cytoplex_x_layer"]`. `cp.from_anndata`, `scan`, `convert` and
+  `concat` give `X` that name again, so the layers come back under their own names and genes are
+  read from the same one. scanpy and anndata ignore the entry. It is a record of the export:
+  after changing `X` in scanpy (`sc.pp.scale`, for one), say what `X` holds now, as in
+  `cp.from_anndata(adata, "scaled.cpx", layer="scaled")`. `layer=` always overrides the entry.
+- **No equivalent.** The rest of `adata.uns` is not stored (format.md section 12, a v0 gap).
   `atlas.metadata()` returns the store's `provenance.json` instead (how the store was
   made). `atlas.names()` lists every full name the plan resolves for a cell, with no
   AnnData counterpart.

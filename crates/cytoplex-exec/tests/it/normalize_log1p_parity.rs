@@ -235,7 +235,6 @@ fn normalize_and_log1p_match_scanpy_on_fixtures() {
             },
             ..ConvertOptions::default()
         };
-        assert_eq!(options.layer, "counts");
         convert(&h5ad, &store, &options).unwrap();
         let plan = scan(&store);
         let n_features = usize::try_from(plan.output_schema().n_features().unwrap()).unwrap();

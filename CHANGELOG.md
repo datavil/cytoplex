@@ -63,14 +63,17 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   metrics still ask for `layer=`. `concat` keeps it when every source records the same layer.
   Older stores have none. (#80)
 
+- An AnnData or `.h5ad` file written by cytoplex reads back with the same layer names:
+  `from_anndata`, `scan`, `convert` and `concat` give `X` the name the export recorded when no
+  `layer=` is given, and genes are read from it again. Before, `X` came back as `counts`,
+  whatever it held. `layer=` always wins; other files read as before. (#80)
+
 ### Changed
 
 - `to_anndata()` and `sink_h5ad()` write the layer in use as `X`. A plan without
   `with_default_layer`, such as `scan(path).normalize_total(1e4, layer="counts").log1p()`,
-  gave an object with no `X`; now `log1p` is its `X` and is no longer in `layers`. An
-  `.h5ad` file does not hold the name of `X`, so read such a file with `layer="log1p"`: without
-  it `X` is named `counts`, which is refused when the file has a layer `counts` too
-  (`CP-E103`). (#80)
+  gave an object with no `X`; now `log1p` is its `X` and is no longer in `layers`.
+  Its name is recorded in `uns["cytoplex_x_layer"]`. (#80)
 - **A new store is one `.cpx` file, not a folder.** The file is an uncompressed zip of what the
   folder held, so it can be copied, sent and uploaded like any file, and it is read in place:
   nothing is unpacked. Existing folders are read as before. Code that only passes the path to

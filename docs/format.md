@@ -592,7 +592,8 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
   of the plan: after a step that writes a layer names read that one, `with_default_layer`
   replaces it, and a matrix step or a QC metric without `layer=` does not read it (`CP-E211`),
   as the layer such a step would have read before the store was written can be another. `concat` keeps it when
-  every source records the same one; an import writes none. A name that is none of `layers` is
+  every source records the same one. An import writes it for the `X` of a cytoplex export under
+  its recorded name (§12), else none. A name that is none of `layers` is
   invalid (`CP-E122`), as is `null`. A store without the key has no default layer.
 - `modalities` (from 0.3) comes after `graphs`, only in a store with modalities (§2.2):
 
@@ -855,7 +856,7 @@ integers and booleans carry a mask. cytoplex maps them as follows.
 
 | anndata | cytoplex v0 | Note |
 | --- | --- | --- |
-| `X` | a named layer | No unnamed matrix (R4). `convert` (2.6) names it by its `layer` argument, default `counts`. |
+| `X` | a named layer | No unnamed matrix (R4). `convert` (2.6) names it by its `layer` argument; without one, by the name an export recorded (below), else `counts`. |
 | `layers/*` | `layers/<name>` | Tiled canonical CSR only (§4); dense, CSC, unsorted and duplicate-index inputs are converted on import (duplicates summed, as scipy does; repeated booleans stay 1). |
 | `obs`, `var` (dataframe groups, `_index`) | `cells.parquet`, `features.parquet` with `cell_id`, `feature_id` | IDs must be unique (§5.2); anndata only warns. They are the index, or the column named `cell_id` or `feature_id` if there is one (§5.2). |
 | categoricals (`codes` + `categories`, `ordered`) | Polars `Enum` + `ordered` in `schema.json` | Category order and unused categories kept; code `-1` becomes null (§5.4). Plain string columns also become `Enum`. |
@@ -863,9 +864,22 @@ integers and booleans carry a mask. cytoplex maps them as follows.
 | `NaN` in `obs`, `var` float columns | Polars nulls | anndata's missing float (no nullable float encoding); `NaN` in `X` and `layers` stays a value (§5.5). |
 | `obsm`, `varm` | `embeddings/<name>` with `axis` | Dense `float32`/`float64` arrays only; sparse or dataframe entries are not stored. |
 | `obsp` | `graphs/<name>` | Cell graphs only, stored as CSR even when the source is dense; stored zeros kept (§7). |
-| `varp`, `uns`, `raw` | not stored | v0 gap. |
+| `varp`, `uns`, `raw` | not stored | v0 gap. Of `uns` only `cytoplex_x_layer` is read and written (below). |
 | any value dtype | layers `float32` or `uint32` | 5.1 CellBlock types. |
 | explicit zeros allowed in sparse `X` | forbidden (§4.6) | nnz can be smaller than anndata's. |
+
+**The name of `X`.** `X` has no name in an `.h5ad`, so `sink_h5ad` and `to_anndata` record the
+layer they write there as the string `uns["cytoplex_x_layer"]` (issue 80); a file without `X`
+has no such entry. `from_anndata`, `scan`, `convert` and `concat` name `X` so when the caller
+gives no `layer`, and names are read from it again (`default_layer`, §8).
+
+- A `layer` given by the caller always wins.
+- A value that is not a string, or not a valid layer name (§2.1), is ignored: `X` is `counts`, as
+  in a file without the entry.
+- A name that is also one of `layers/*` is refused (`CP-E103`), as any name used twice.
+- The entry is a record of the export and says nothing of later changes: anndata and scanpy keep
+  it and do not read it, so it stays when `X` is replaced or scaled. Pass `layer` then, or
+  delete the entry.
 
 Semantic differences are rows in [deviations.md](../deviations.md).
 

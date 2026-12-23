@@ -164,6 +164,7 @@ pub(crate) fn read_10x<'a>(file: &'a H5File, layer: &str) -> Result<Import<'a>, 
             name: layer.to_owned(),
             source: Box::new(CsrRows::new(file, parts, dtype)),
         }],
+        default_layer: None,
     })
 }
 

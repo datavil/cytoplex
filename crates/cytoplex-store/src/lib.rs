@@ -90,12 +90,14 @@ pub use concat_tables::Join;
 pub use csr::CsrMatrix;
 pub use embedding_io::{Embedding, FloatValues, PcaVariance, read_embedding};
 pub use export_h5ad::{
-    DEFAULT_EXPORT_BLOCKS_IN_FLIGHT, SinkH5adOptions, sink_h5ad, sink_h5ad_checked,
+    DEFAULT_EXPORT_BLOCKS_IN_FLIGHT, SinkH5adOptions, X_LAYER_KEY, sink_h5ad, sink_h5ad_checked,
 };
 pub use graph_io::{Graph, read_graph};
 pub use h5ad_source::is_h5ad;
 pub use h5ad_writer::{H5AD_CHUNK_ENTRIES, H5adWriter};
-pub use import_convert::{ConvertOptions, DEFAULT_IMPORT_BUDGET_BYTES, convert};
+pub use import_convert::{
+    ConvertOptions, DEFAULT_IMPORT_BUDGET_BYTES, DEFAULT_MAIN_LAYER, convert,
+};
 pub use import_ids::OnDuplicateIds;
 pub use layer_io::{read_layer, write_layer};
 pub use layer_open::ValueDtype;

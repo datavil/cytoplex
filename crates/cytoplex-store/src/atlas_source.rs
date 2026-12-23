@@ -19,7 +19,7 @@ use polars::prelude::{Column, DataFrame, DataType};
 use crate::cell_block::CellValues;
 use crate::csr::CsrMatrix;
 use crate::h5_chunks::{path_stamp, same_stamp};
-use crate::h5ad_source::{h5ad_schema, h5ad_table, is_h5ad};
+use crate::h5ad_source::{h5ad_schema, h5ad_table, h5ad_x_layer, is_h5ad};
 use crate::layer_io::read_layer;
 use crate::selection::AxisSelection;
 use crate::store_schema::open_atlas_schema;
@@ -59,6 +59,18 @@ impl AtlasSource {
             path,
             h5ad: Some(H5adScan { file, ..options }),
         })
+    }
+
+    /// The source with `X` of its `.h5ad` file named as the file records, for a caller who
+    /// gives no name (issue 80); a store is returned as it is.
+    ///
+    /// # Errors
+    /// `CP-E110` or `CP-E120` if the file cannot be read.
+    pub fn with_recorded_x_layer(mut self) -> Result<Self, CytoplexError> {
+        if let Some(options) = &mut self.h5ad {
+            options.layer = h5ad_x_layer(&self.path)?;
+        }
+        Ok(self)
     }
 
     /// The path scanned.

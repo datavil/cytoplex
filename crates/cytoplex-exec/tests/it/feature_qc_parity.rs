@@ -310,7 +310,7 @@ fn feature_qc_and_log1p_columns_match_scanpy_on_fixtures() {
             ..ConvertOptions::default()
         };
         convert(&h5ad, &store, &options).unwrap();
-        let (columns, filtered) = plans(&store, &options.layer, min_features);
+        let (columns, filtered) = plans(&store, "counts", min_features);
         let schema = columns.output_schema();
         let dtype = |name: &str| schema.column(Axis::Features, name).unwrap().dtype;
         assert_eq!(dtype("n_cells_by_counts"), ColumnDtype::UInt32);

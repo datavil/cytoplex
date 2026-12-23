@@ -398,5 +398,6 @@ pub(crate) fn read_mtx(
             name: layer.to_owned(),
             source: Box::new(source),
         }],
+        default_layer: None,
     })
 }

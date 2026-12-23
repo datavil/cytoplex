@@ -21,7 +21,7 @@ def concat(
     label: str = "sample",
     keys: Sequence[str] | None = None,
     join: Literal["inner", "outer"] = "inner",
-    layer: str = "counts",
+    layer: str | None = None,
     on_duplicate_ids: Literal["error", "suffix"] = "error",
     symbol: str | None = None,
     layout: Literal["file", "folder"] = "file",
@@ -37,7 +37,7 @@ def concat(
     ``merge=None`` keeps none), integer cell columns missing in a source hold nulls
     (anndata casts them to float with ``NaN``), and the importer's own differences
     (see ``cytoplex.convert``). The new store records a default layer only if every source
-    is a store that records that same layer.
+    records that same layer (a store, or an ``.h5ad`` cytoplex wrote).
 
     Parameters
     ----------
@@ -60,9 +60,10 @@ def concat(
         a source lacks has no values in its cells (zeros, R9). Layers and cell columns
         are joined the same way: a source without a layer gives no values, a source
         without a cell column nulls.
-    layer : str, default="counts"
+    layer : str or None, default=None
         Layer name of an input's main matrix (``X``, or the 10x counts), as in
-        ``cytoplex.convert``. Stores keep their layer names.
+        ``cytoplex.convert``. ``None``: the name each ``.h5ad`` written by cytoplex records
+        for its ``X``, else ``"counts"``. Stores keep their layer names.
     on_duplicate_ids : {"error", "suffix"}, default="error"
         A cell ID in more than one source: ``"error"`` refuses before any matrix is
         read; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as

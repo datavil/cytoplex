@@ -7,7 +7,7 @@
 //! anndata 0.13 layout, the chosen layer as `X` and the others under `layers/` (all
 //! `csr_matrix` 0.1.0, zeros dropped as a store drops them, format.md §4.6, int32
 //! positions), `obs`/`var` from the tables, `obsm`/`varm`/`obsp` from the embeddings
-//! and graphs, empty `varp` and `uns`. Before 12.8 the executor wrote a whole cytoplex
+//! and graphs, an empty `varp`, and `uns` with the name of the layer written as `X`. Before 12.8 the executor wrote a whole cytoplex
 //! store to a temporary directory (compressing every layer) and exported it (decoding
 //! every layer again); this writer does neither.
 //! Each CSR array is an uncompressed, chunked HDF5 dataset grown as rows arrive (the
@@ -35,7 +35,7 @@ use crate::cell_block::{CellBlock, CellValues};
 use crate::commit_check::CommitCheck;
 use crate::embedding_io::Embedding;
 use crate::export_h5::H5Out;
-use crate::export_h5ad::write_embeddings_and_graphs;
+use crate::export_h5ad::{write_embeddings_and_graphs, write_varp_and_uns};
 use crate::export_h5ad_table::write_table;
 use crate::graph_io::Graph;
 use crate::layer_open::ValueDtype;
@@ -273,6 +273,8 @@ pub struct H5adWriter {
     names: Vec<String>,
     dtypes: Vec<ValueDtype>,
     layers: Vec<CsrLayer>,
+    /// The layer written as `X`.
+    x_layer: Option<String>,
     max_cells: u64,
     n_cells: u64,
     ordered: Vec<(TableAxis, String)>,
@@ -430,6 +432,7 @@ impl H5adWriter {
             names: layers.iter().map(|layer| layer.name.clone()).collect(),
             dtypes: layers.iter().map(|layer| layer.dtype).collect(),
             layers: layers_in_order,
+            x_layer: x_layer.map(str::to_owned),
             max_cells,
             n_cells: 0,
             ordered: Vec::new(),
@@ -565,9 +568,7 @@ impl H5adWriter {
             layer.finish(out, n_cells, n_features)?;
         }
         write_embeddings_and_graphs(out, &self.embeddings, &self.graphs)?;
-        for member in ["varp", "uns"] {
-            out.group(member, ("dict", "0.1.0"))?;
-        }
+        write_varp_and_uns(out, self.x_layer.as_deref())?;
         let Self { out, file, .. } = self;
         let H5Out { file: h5, target } = out;
         h5.close().map_err(|error| CytoplexError::StoreIo {

@@ -212,7 +212,7 @@ fn qc_metrics_match_scanpy_on_fixtures() {
             "{name}: the fixture has MT- features"
         );
         for (reference_name, metric) in metrics() {
-            let expr = CellExpr::qc(Some(options.layer.clone()), metric).unwrap();
+            let expr = CellExpr::qc(Some("counts".to_owned()), metric).unwrap();
             let (layer, metric) = resolved_metric(&plan, &expr);
             let scanpy = read_f64(&reference.join(format!("{reference_name}.f64")));
             let cytoplex = compute(&plan, &store, &layer, &metric, 1, None, Kernels::detected());
@@ -264,7 +264,7 @@ fn qc_columns_in_a_plan() {
     let store = work.path().join("synthetic.cpx");
     let options = ConvertOptions::default();
     convert(&h5ad, &store, &options).unwrap();
-    let layer = || Some(options.layer.clone());
+    let layer = || Some("counts".to_owned());
     let plan = scan(&store)
         .with_cells([
             (
@@ -314,7 +314,7 @@ fn qc_columns_in_a_plan() {
         .flat_map(|node| node.reads())
         .collect::<Vec<_>>();
     assert!(
-        reads.contains(&Member::Layer(options.layer.clone())),
+        reads.contains(&Member::Layer("counts".to_owned())),
         "{reads:?}"
     );
     assert!(

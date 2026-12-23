@@ -268,7 +268,7 @@ fn sunk(plan: &Arc<Plan>, sink: Sink, work: &Path) -> Result {
             let name = Path::new(path).file_name().unwrap().to_string_lossy();
             let store = work.join(format!("{name}.cpx"));
             let options = ConvertOptions {
-                layer: "log1p".to_owned(),
+                layer: Some("log1p".to_owned()),
                 ..ConvertOptions::default()
             };
             convert(Path::new(path), &store, &options).unwrap();
@@ -343,7 +343,7 @@ fn filter_qc_normalize_log1p_match_scanpy_on_fixtures() {
             ..ConvertOptions::default()
         };
         convert(&h5ad, &store, &options).unwrap();
-        let plan = plan(&store, &options.layer, min_features, max_mt);
+        let plan = plan(&store, "counts", min_features, max_mt);
         let cytoplex = run(&plan, &store, 1, None);
 
         let n_cells = open_atlas_schema(&store).unwrap().n_cells as usize;

@@ -13,7 +13,7 @@ use std::path::Path;
 
 use cytoplex_error::CytoplexError;
 use hdf5::types::{FixedAscii, FixedUnicode, TypeDescriptor, VarLenAscii, VarLenUnicode};
-use hdf5::{Dataset, File, Group, H5Type, Location};
+use hdf5::{Container, Dataset, File, Group, H5Type, Location};
 use hdf5_metno as hdf5;
 use polars::prelude::{NamedFrom, Series};
 
@@ -112,7 +112,12 @@ impl H5File {
 /// A string attribute (variable or fixed length), or `None` if absent or not a
 /// scalar string.
 pub(crate) fn attr_string(location: &Location, name: &str) -> Option<String> {
-    let attribute = location.attr(name).ok()?;
+    scalar_string(&*location.attr(name).ok()?)
+}
+
+/// The string of a scalar attribute or dataset (variable or fixed length), or `None` if it
+/// is not one.
+pub(crate) fn scalar_string(attribute: &Container) -> Option<String> {
     if !attribute.is_scalar() {
         return None;
     }

@@ -33,12 +33,16 @@ use crate::write_options::LayerWriteOptions;
 /// Default of [`ConvertOptions::memory_budget_bytes`]: 256 MiB.
 pub const DEFAULT_IMPORT_BUDGET_BYTES: u64 = 256 << 20;
 
+/// The layer name of an input's main matrix when neither the caller nor the file gives one.
+pub const DEFAULT_MAIN_LAYER: &str = "counts";
+
 /// Options of [`convert`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConvertOptions {
     /// Layer name of the main matrix: `.h5ad` `X`, the 10x or `.mtx` counts. `.h5ad`
-    /// `layers/*` keep their own names.
-    pub layer: String,
+    /// `layers/*` keep their own names. `None`: the name a cytoplex export recorded for `X`,
+    /// else [`DEFAULT_MAIN_LAYER`].
+    pub layer: Option<String>,
     /// What to do with repeated cell or feature IDs.
     pub on_duplicate_ids: OnDuplicateIds,
     /// Layer name of an `.h5ad` file's `raw/X` (issue 34); `None` leaves `raw` out.
@@ -62,10 +66,17 @@ pub struct ConvertOptions {
     pub layout: StoreLayout,
 }
 
+impl ConvertOptions {
+    /// The layer name of the matrix of an input that records none (10x, Matrix Market).
+    pub(crate) fn main_layer(&self) -> &str {
+        self.layer.as_deref().unwrap_or(DEFAULT_MAIN_LAYER)
+    }
+}
+
 impl Default for ConvertOptions {
     fn default() -> Self {
         Self {
-            layer: "counts".to_owned(),
+            layer: None,
             on_duplicate_ids: OnDuplicateIds::Error,
             raw_layer: None,
             symbol: None,
@@ -96,6 +107,8 @@ pub(crate) struct Import<'a> {
     /// Enum columns whose categories are ordered.
     pub ordered: Vec<(TableAxis, String)>,
     pub layers: Vec<ImportLayer<'a>>,
+    /// The layer the store records as its default: `X` of a cytoplex export under its own name.
+    pub default_layer: Option<String>,
 }
 
 /// The input kinds [`convert`] reads.
@@ -180,7 +193,7 @@ pub fn convert(
             let file = H5File::open_as(source, shown_path())?;
             let import = read_h5ad(
                 &file,
-                &options.layer,
+                options.layer.as_deref(),
                 options.raw_layer.as_deref(),
                 budget,
                 block_rows,
@@ -189,12 +202,12 @@ pub fn convert(
         }
         InputKind::TenxH5 => {
             let file = H5File::open_as(source, shown_path())?;
-            let import = read_10x(&file, &options.layer)?;
+            let import = read_10x(&file, options.main_layer())?;
             write_import(import, source, source, target, options)
         }
         InputKind::Mtx => {
             let files = MtxFiles::find(source)?;
-            let import = read_mtx(&files, &options.layer, budget, block_rows)?;
+            let import = read_mtx(&files, options.main_layer(), budget, block_rows)?;
             write_import(import, source, &files.matrix, target, options)
         }
     }
@@ -232,6 +245,9 @@ fn write_import(
         options.tiling,
         options.overwrite,
     )?;
+    if let Some(layer) = &import.default_layer {
+        writer.set_default_layer(layer)?;
+    }
     for (axis, column) in &import.ordered {
         writer.mark_ordered(*axis, column);
     }

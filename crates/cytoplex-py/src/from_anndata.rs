@@ -27,7 +27,7 @@ const RECORDED_PATH: &str = "<AnnData>";
 ///
 /// The store holds what ``adata.write_h5ad(path)`` followed by ``convert(path, target)``
 /// gives: ``X``, ``layers``, ``obs`` and ``var``, and ``raw.X`` with ``raw_layer``. The other
-/// members (``obsm``, ``varm``, ``obsp``, ``varp``, ``uns``) are not imported, as by
+/// members (``obsm``, ``varm``, ``obsp``, ``varp``, ``uns``) are not imported (but for the name of ``X``), as by
 /// ``convert``; add an embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
 /// it in place.
 ///
@@ -43,8 +43,10 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// target : str or os.PathLike[str]
 ///     Path of the new store. Required: an atlas always reads from a store
 ///     on disk.
-/// layer : str, default="counts"
-///     Layer name of ``X``. The object's ``layers`` keep their own names.
+/// layer : str, optional
+///     Layer name of ``X``. Default: the name ``Atlas.to_anndata`` recorded in
+///     ``uns["cytoplex_x_layer"]``, else ``"counts"``. The record is of the export: after
+///     changing ``X``, name what it holds now. The object's ``layers`` keep their own names.
 /// raw_layer : str, optional
 ///     Layer name of ``adata.raw.X``, which is the counts when ``X`` is normalized, as in
 ///     ``layer="lognorm", raw_layer="counts"``. ``raw`` must have the features of ``X`` in
@@ -86,7 +88,8 @@ const RECORDED_PATH: &str = "<AnnData>";
 ///     values, such as a negative count in an integer matrix.
 /// StoreInputError
 ///     ``CP-E102``/``CP-E103`` for a bad layer name (an object that already has a
-///     ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
+///     layer with the name of ``X``, such as ``counts``, needs another ``layer``, such as
+///     ``layer="X"``), ``CP-E104`` for a
 ///     bad ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
 ///     ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
 ///     ``CP-E118`` if ``target`` exists and may not be replaced (checked first).
@@ -126,7 +129,7 @@ const RECORDED_PATH: &str = "<AnnData>";
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (adata, target, *, layer="counts", raw_layer=None, on_duplicate_ids="error", symbol=None, layout="file", overwrite=false))]
+#[pyo3(signature = (adata, target, *, layer=None, raw_layer=None, on_duplicate_ids="error", symbol=None, layout="file", overwrite=false))]
 pub fn from_anndata(
     py: Python<'_>,
     #[gen_stub(override_type(type_repr = "anndata.AnnData", imports = ("anndata",)))] adata: &Bound<
@@ -134,7 +137,7 @@ pub fn from_anndata(
         PyAny,
     >,
     target: PathBuf,
-    layer: &str,
+    layer: Option<String>,
     raw_layer: Option<String>,
     #[gen_stub(override_type(type_repr = "typing.Literal['error', 'suffix']", imports = ("typing",)))]
     on_duplicate_ids: &str,
@@ -152,7 +155,7 @@ pub fn from_anndata(
         recorded_path: Some(RECORDED_PATH.to_owned()),
         ..crate::convert::options(
             py,
-            layer.to_owned(),
+            layer,
             raw_layer,
             on_duplicate_ids,
             symbol,

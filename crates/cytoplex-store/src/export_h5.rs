@@ -257,6 +257,22 @@ impl H5Out {
             .map_err(|error| self.write_error(member, error))
     }
 
+    /// A single UTF-8 string as a dataset (`string` 0.2.0).
+    pub(crate) fn string(&self, member: &str, value: &str) -> Result<(), CytoplexError> {
+        let text = self.text(member, value)?;
+        let dataset = self
+            .file
+            .new_dataset::<VarLenUnicode>()
+            .shape(())
+            .create(member)
+            .and_then(|dataset| {
+                dataset.as_writer().write_scalar(&text)?;
+                Ok(dataset)
+            })
+            .map_err(|error| self.write_error(member, error))?;
+        self.encode(member, &dataset, ("string", "0.2.0"))
+    }
+
     /// A string-array dataset (`string-array` 0.2.0) of UTF-8 strings.
     pub(crate) fn strings<'a>(
         &self,

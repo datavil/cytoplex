@@ -99,8 +99,11 @@ def test_export_equals_source_fixture(tmp_path: Path, name: FixtureName) -> None
         integer = np.issubdtype(source.layers[key].dtype, np.integer)
         dtype = "uint32" if integer else "float32"
         _assert_csr_equal(exported.layers[key], source.layers[key], dtype)
-    for member in ("obsm", "varm", "obsp", "varp", "uns"):
+    for member in ("obsm", "varm", "obsp", "varp"):
         assert len(getattr(exported, member)) == len(getattr(source, member)) == 0
+    # The name of the layer in `X` (issue 80), and nothing else.
+    recorded = {} if exported.X is None else {"cytoplex_x_layer": "counts"}
+    assert (dict(source.uns), dict(exported.uns)) == ({}, recorded)
     assert exported.raw is None
 
 

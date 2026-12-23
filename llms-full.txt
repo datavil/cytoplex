@@ -190,7 +190,7 @@ cytoplex.errors.ResolutionError: CP-E208: invalid name 'log1p:' in col(...)...
 ### concat
 
 ```python
-concat(sources: Sequence[str | os.PathLike[str]], target: str | os.PathLike[str], *, label: str = 'sample', keys: Sequence[str] | None = None, join: Literal['inner', 'outer'] = 'inner', layer: str = 'counts', on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'file', overwrite: bool = False) -> None
+concat(sources: Sequence[str | os.PathLike[str]], target: str | os.PathLike[str], *, label: str = 'sample', keys: Sequence[str] | None = None, join: Literal['inner', 'outer'] = 'inner', layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'file', overwrite: bool = False) -> None
 ```
 
 Combine several samples into a new cytoplex store, as ``anndata.concat``.
@@ -203,7 +203,7 @@ merge="same")`` on the sources read by anndata, with the differences listed in
 ``merge=None`` keeps none), integer cell columns missing in a source hold nulls
 (anndata casts them to float with ``NaN``), and the importer's own differences
 (see ``cytoplex.convert``). The new store records a default layer only if every source
-is a store that records that same layer.
+records that same layer (a store, or an ``.h5ad`` cytoplex wrote).
 
 Parameters
 ----------
@@ -226,9 +226,10 @@ join : {"inner", "outer"}, default="inner"
     a source lacks has no values in its cells (zeros, R9). Layers and cell columns
     are joined the same way: a source without a layer gives no values, a source
     without a cell column nulls.
-layer : str, default="counts"
+layer : str or None, default=None
     Layer name of an input's main matrix (``X``, or the 10x counts), as in
-    ``cytoplex.convert``. Stores keep their layer names.
+    ``cytoplex.convert``. ``None``: the name each ``.h5ad`` written by cytoplex records
+    for its ``X``, else ``"counts"``. Stores keep their layer names.
 on_duplicate_ids : {"error", "suffix"}, default="error"
     A cell ID in more than one source: ``"error"`` refuses before any matrix is
     read; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
@@ -305,7 +306,7 @@ Examples
 ### convert
 
 ```python
-convert(source: str | os.PathLike[str], target: str | os.PathLike[str], *, layer: str = 'counts', raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'file', overwrite: bool = False) -> None
+convert(source: str | os.PathLike[str], target: str | os.PathLike[str], *, layer: str | None = None, raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'file', overwrite: bool = False) -> None
 ```
 
 Import a single-cell matrix file into a new cytoplex store.
@@ -337,9 +338,11 @@ source : str or os.PathLike[str]
     gzipped), or the ``.mtx`` file in it.
 target : str or os.PathLike[str]
     Path of the new store.
-layer : str, default="counts"
-    Layer name of the main matrix (``X``, or the 10x counts). ``.h5ad`` layers keep
-    their own names.
+layer : str or None, default=None
+    Layer name of the main matrix (``X``, or the 10x counts). ``None``: the name
+    ``sink_h5ad`` or ``to_anndata`` recorded for ``X`` in an ``.h5ad``, else
+    ``"counts"``. The record is of the export: after changing ``X``, name what it holds
+    now. ``.h5ad`` layers keep their own names.
 raw_layer : str or None, default=None
     For an ``.h5ad`` file only: layer name of ``raw.X``. Files with a normalized ``X``,
     such as CELLxGENE's, keep the counts there: ``layer="lognorm",
@@ -378,7 +381,8 @@ InputFileError
     input values or structure, such as a negative count in an integer matrix.
 StoreInputError
     ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` that already has a
-    ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a bad
+    layer with the name of ``X``, such as ``counts``, needs another ``layer``, such as
+    ``layer="X"``), ``CP-E104`` for a bad
     ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
     ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
     ``CP-E118`` if ``target`` exists and may not be replaced.
@@ -496,14 +500,14 @@ feature_embedding('loadings', 1) > 0
 ### from_anndata
 
 ```python
-from_anndata(adata: anndata.AnnData, target: str | os.PathLike[str], *, layer: str = 'counts', raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'file', overwrite: bool = False) -> Atlas
+from_anndata(adata: anndata.AnnData, target: str | os.PathLike[str], *, layer: str | None = None, raw_layer: str | None = None, on_duplicate_ids: Literal['error', 'suffix'] = 'error', symbol: str | None = None, layout: Literal['file', 'folder'] = 'file', overwrite: bool = False) -> Atlas
 ```
 
 Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
 
 The store holds what ``adata.write_h5ad(path)`` followed by ``convert(path, target)``
 gives: ``X``, ``layers``, ``obs`` and ``var``, and ``raw.X`` with ``raw_layer``. The other
-members (``obsm``, ``varm``, ``obsp``, ``varp``, ``uns``) are not imported, as by
+members (``obsm``, ``varm``, ``obsp``, ``varp``, ``uns``) are not imported (but for the name of ``X``), as by
 ``convert``; add an embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
 it in place.
 
@@ -519,8 +523,10 @@ adata : anndata.AnnData
 target : str or os.PathLike[str]
     Path of the new store. Required: an atlas always reads from a store
     on disk.
-layer : str, default="counts"
-    Layer name of ``X``. The object's ``layers`` keep their own names.
+layer : str, optional
+    Layer name of ``X``. Default: the name ``Atlas.to_anndata`` recorded in
+    ``uns["cytoplex_x_layer"]``, else ``"counts"``. The record is of the export: after
+    changing ``X``, name what it holds now. The object's ``layers`` keep their own names.
 raw_layer : str, optional
     Layer name of ``adata.raw.X``, which is the counts when ``X`` is normalized, as in
     ``layer="lognorm", raw_layer="counts"``. ``raw`` must have the features of ``X`` in
@@ -562,7 +568,8 @@ InputFileError
     values, such as a negative count in an integer matrix.
 StoreInputError
     ``CP-E102``/``CP-E103`` for a bad layer name (an object that already has a
-    ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
+    layer with the name of ``X``, such as ``counts``, needs another ``layer``, such as
+    ``layer="X"``), ``CP-E104`` for a
     bad ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
     ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
     ``CP-E118`` if ``target`` exists and may not be replaced (checked first).
@@ -761,7 +768,8 @@ store : str or os.PathLike[str]
     ``.h5ad`` file written by anndata >= 0.8 (told by its name's ending).
 layer : str, optional
     For an ``.h5ad`` file only: the layer name of ``X``, as in ``convert``.
-    Default: ``"counts"``. The file's ``layers`` keep their own names.
+    Default: the name ``sink_h5ad`` or ``to_anndata`` recorded in the file, else
+    ``"counts"``. The file's ``layers`` keep their own names.
 raw_layer : str, optional
     For an ``.h5ad`` file only: the layer name of ``raw.X``, as in ``convert``. Files
     with a normalized ``X``, such as CELLxGENE's, keep the counts there:
@@ -802,7 +810,8 @@ InputFileError
     ``raw`` is missing or has other features than ``X``. ``CP-E121``: invalid content.
 StoreInputError
     ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` file that already has a
-    ``counts`` layer needs another ``layer``, such as ``layer="X"``), ``CP-E104`` for a
+    layer with the name of ``X``, such as ``counts``, needs another ``layer``, such as
+    ``layer="X"``), ``CP-E104`` for a
     bad ``on_duplicate_ids``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
     ``symbol`` that is missing, not text, or beside a ``symbol`` column too).
 
@@ -813,7 +822,7 @@ For an ``.h5ad`` file:
 - The plan remembers the file's length and modification time, in ``to_json()`` too. A
   run on a file edited or replaced since the scan is refused (``CP-E127``): scan it
   again. A copy of the file has another modification time; moving it keeps the time.
-- ``obsm``, ``varm``, ``obsp``, ``varp`` and ``uns`` are not read, as in ``convert``,
+- ``obsm``, ``varm``, ``obsp``, ``varp`` and ``uns`` (but for the name of ``X``) are not read, as in ``convert``,
   and ``raw`` only with ``raw_layer``.
 - A layer's ``nnz`` in ``schema()`` is the number of entries the file stores: an upper
   bound if it holds zeros or repeated entries, and cells x features for a dense matrix.
@@ -2935,8 +2944,8 @@ Run the plan and write its output as an ``.h5ad`` file at ``path``, for
 scanpy and anndata.
 
 The layer a gene name reads becomes ``X``: the default layer, else the one written
-last (no ``X`` without either). The file does not hold that
-layer's name: give it to ``scan`` or ``convert`` as ``layer=``. Every other
+last (no ``X`` without either). Its name is recorded in
+``uns["cytoplex_x_layer"]``, where ``scan`` and ``convert`` find it. Every other
 layer goes under ``layers``, all as CSR; the cell and feature tables with the
 computed columns become ``obs`` and ``var``. The plan is streamed straight into
 a temporary file next to ``path`` (an output whose CSR positions might pass
@@ -3020,7 +3029,9 @@ the computed columns as ``obs`` and ``var`` (``Enum`` columns, such as
 ``leiden`` labels or ``concat``'s ``sample``, as categoricals in their category
 order); every cell embedding in ``obsm`` as ``X_<name>`` (``pca`` becomes
 ``X_pca``, a name already starting with ``X_`` is kept); feature embeddings in
-``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` is empty.
+``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` holds only
+``cytoplex_x_layer``, the name of the layer in ``X``, which ``from_anndata`` gives it
+again. After changing ``X``, pass another ``layer=`` there, or delete the entry.
 The plan runs once, into a temporary ``.h5ad`` deleted before returning. The
 GIL is released while the plan computes; Ctrl-C cancels the run cleanly.
 

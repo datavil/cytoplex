@@ -23,6 +23,10 @@ if TYPE_CHECKING:
 # pyright: reportAttributeAccessIssue=false
 
 
+#: The ``uns`` entry with the layer name of ``X`` (``X_LAYER_KEY`` of cytoplex-store).
+X_LAYER_KEY = "cytoplex_x_layer"
+
+
 def read(
     path: str, obsm_keys: dict[str, str], var_names: str | None
 ) -> "anndata.AnnData":
@@ -91,7 +95,8 @@ def read(
 def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> None:
     """Write the members of ``adata`` that ``convert`` imports to an ``.h5ad`` file.
 
-    These are ``X``, ``layers``, ``obs`` and ``var``. They go through a second ``AnnData``
+    These are ``X``, ``layers``, ``obs`` and ``var``, and of ``uns`` the name
+    ``Atlas.to_anndata`` recorded for ``X``. They go through a second ``AnnData``
     that shares the matrices, because ``AnnData.write_h5ad`` changes the object it is
     called on: string columns become categoricals, and a view becomes a copy.
 
@@ -146,4 +151,9 @@ def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> None:
         raw_part = cast("anndata.Raw | None", adata.raw) if raw else None
         if raw_part is not None:
             shared.raw = anndata.AnnData(X=raw_part.X, var=raw_part.var.copy())
+        # The layer name `Atlas.to_anndata` recorded for `X`; Rust ignores a bad one, but
+        # HDF5 cannot hold every string.
+        name = adata.uns.get(X_LAYER_KEY)
+        if isinstance(name, str) and name.isprintable():
+            shared.uns[X_LAYER_KEY] = str(name)
     shared.write_h5ad(path)

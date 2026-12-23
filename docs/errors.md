@@ -80,7 +80,7 @@ A member with the same name, compared case-insensitively, is already in the stor
 
 - Class: `StoreInputError`
 - Message: `{kind} '{name}' already exists in the store as '{existing}'`
-- Hint: `choose another name; names are compared case-insensitively because macOS and Windows file systems are`
+- Hint: `choose another name (for X of an AnnData or .h5ad file, with layer=); names are compared case-insensitively because macOS and Windows file systems are`
 - Fields:
     - `kind` (str): The member kind: `layer`, `embedding`, `graph` or `modality`. Example: `layer`.
     - `name` (str): The name as given. Example: `Counts`.

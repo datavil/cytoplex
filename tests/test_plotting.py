@@ -96,7 +96,7 @@ def test_to_anndata_hands_over_the_plan_output(store: Path) -> None:
     assert [key for key in layers if key is not None] == ["normalized"]
     assert adata.obs["n_counts"].tolist() == [6.0, 7.0]
     assert list(adata.var["symbol"]) == ["CD3E", "CD4", "MS4A1"]
-    assert dict(adata.uns) == {}
+    assert dict(adata.uns) == {"cytoplex_x_layer": "counts"}
     # A copy the caller owns (R2): changing it changes no later read.
     matrix[0, 0] = 100
     again: Any = atlas.to_anndata().X

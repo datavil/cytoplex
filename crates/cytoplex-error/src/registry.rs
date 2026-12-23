@@ -1080,7 +1080,7 @@ impl CytoplexError {
                 String::from("use 1 to 64 characters from A-Z a-z 0-9 _ . - that do not start with . or __, do not end with . and are neither zarr.json nor a Windows device name such as CON")
             }
             Self::MemberExists { .. } => {
-                String::from("choose another name; names are compared case-insensitively because macOS and Windows file systems are")
+                String::from("choose another name (for X of an AnnData or .h5ad file, with layer=); names are compared case-insensitively because macOS and Windows file systems are")
             }
             Self::InvalidParameter { parameter, accepted, .. } => {
                 format!("{parameter} must be {accepted}")
