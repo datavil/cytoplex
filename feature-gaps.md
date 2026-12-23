@@ -34,7 +34,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 6 | Ambient RNA removal (SoupX) | `ambient_profile` and `remove_ambient` (issue #39) | 7 | **6.25 Ambient RNA.** Import the raw (unfiltered) 10x matrix as a second source, estimate the soup profile from empty droplets, correct counts per cluster (SoupX method), parity with SoupX on a fixture. Soup sum and correction both stream. |
 | 8 | Automated annotation with a pretrained classifier (CellTypist) | `annotate_cell_types` (issue #38) | 7 | **6.27 CellTypist models.** Apply a CellTypist logistic-regression model (its JSON/pkl weights) as a per-cell streamed score with majority voting over clusters; parity with `celltypist.annotate`. |
 | 7 | Gene set and TF activity scoring (decoupler ULM / AUCell, PROGENy, CollecTRI; `score_genes`) | `score_genes` and `score_gene_sets` (`ulm`, `aucell`; issue #37), `score_genes_cell_cycle` (issue #83) | 7 | **6.26 Gene set scores.** A per-cell scoring step for a weighted gene set network (ULM, then AUCell), taking the network as a Polars frame (user supplies CollecTRI, PROGENy or MSigDB from decoupler); parity with decoupler. |
-| 9 | Marker-gene helpers (`pts` fractions, `filter_rank_genes_groups`) | partial (`rank_genes_groups` t-test and Wilcoxon; no fractions or filter) | 6 | |
+| 9 | Marker-gene helpers (`pts` fractions, `filter_rank_genes_groups`) | partial (`rank_genes_groups` t-test and Wilcoxon, with `pts`; no filter helper) | 6 | |
 | 10 | Doublet detection by scDblFinder | partial (`scrublet` present) | 6 | |
 | 11 | scran pooling size factors | missing | 6 | |
 | 12 | Integration metrics (scIB / scib-metrics) | missing | 6 | |
@@ -144,7 +144,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | [Louvain](https://www.sc-best-practices.org/cellular-structure/clustering) | scanpy | Py | older clustering, superseded by Leiden | present (`louvain`) | 3 |
 | [Sub-clustering](https://www.sc-best-practices.org/cellular-structure/clustering) | scanpy (`restrict_to`) | Py | re-cluster one cluster | present (`leiden(restrict_to=)`, #84) | 5 |
 | [Cluster markers (`rank_genes_groups`, Wilcoxon)](https://www.sc-best-practices.org/cellular-structure/annotation) | scanpy | Py | genes that set a cluster apart | present (`rank_genes_groups`, t-test and Wilcoxon) | 9 |
-| [Marker filtering and fractions (`filter_rank_genes_groups`, `pts`)](https://www.sc-best-practices.org/cellular-structure/annotation) | scanpy | Py | keep markers expressed in the group and rare outside it | missing (deviations.md, `rank_genes_groups` parameters) | 6 |
+| [Marker filtering and fractions (`filter_rank_genes_groups`, `pts`)](https://www.sc-best-practices.org/cellular-structure/annotation) | scanpy | Py | keep markers expressed in the group and rare outside it | partial (`rank_genes_groups(pts=True)`, then a Polars `filter`) | 6 |
 | [Dendrogram of groups](https://www.sc-best-practices.org/cellular-structure/annotation) | scanpy (`tl.dendrogram`) | Py | order clusters by similarity, check labels | missing | 3 |
 | [Marker dotplot and UMAP colouring](https://www.sc-best-practices.org/cellular-structure/annotation) | scanpy plotting | Py | manual annotation by markers | present (through cellestial, `docs/plotting.md`, 7.8) | 8 |
 | [CellTypist](https://www.sc-best-practices.org/cellular-structure/annotation) | celltypist | Py | pretrained logistic-regression labels with majority voting | present (`annotate_cell_types`) | 7 |

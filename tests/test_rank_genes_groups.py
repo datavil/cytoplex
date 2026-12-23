@@ -106,3 +106,31 @@ def test_a_column_without_groups_says_so(atlas: _cytoplex.Atlas) -> None:
         with pytest.raises(cytoplex.PlanError, match="CP-E215") as raised:
             atlas.rank_genes_groups("missing", groups=groups).collect()
         assert "no cell has a group" in raised.value.message
+
+
+def test_pts_adds_the_shares_of_expressing_cells(atlas: _cytoplex.Atlas) -> None:
+    lazy = atlas.rank_genes_groups("few", pts=True)
+    frame = lazy.collect()
+    assert frame.schema == lazy.collect_schema()
+    assert frame.columns[-2:] == ["fraction_in_group", "fraction_in_reference"]
+    plain = atlas.rank_genes_groups("few").collect()
+    assert plain.equals(frame.drop("fraction_in_group", "fraction_in_reference"))
+    # Only the columns a query asks for.
+    assert lazy.select("fraction_in_reference").collect().width == 1
+    counts = atlas.layer("counts").to_scipy().toarray()
+    groups = np.array(list("abc") * (N_CELLS // 3))
+    for reference in (None, "c"):
+        ranked = atlas.rank_genes_groups("few", reference=reference, pts=True)
+        for group, feature_id, *fractions in (
+            ranked.select(
+                "group", "feature_id", "fraction_in_group", "fraction_in_reference"
+            )
+            .collect()
+            .iter_rows()
+        ):
+            detected = counts[:, int(feature_id[1:])] > 0
+            others = groups != group if reference is None else groups == reference
+            assert fractions == [
+                detected[groups == group].mean(),
+                detected[others].mean(),
+            ]

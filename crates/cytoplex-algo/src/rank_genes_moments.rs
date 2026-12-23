@@ -9,7 +9,7 @@
 //! expression (`expm1` of each value, `mean_in_log_space=False`); merge the group's zeros
 //! in; derive each group's "rest" (every other cell): means as total minus group,
 //! variances by Chan's leave-one-out combine (`_vars_rest`), expression as the sum of the
-//! other groups; and Welch's t statistic and p-value as
+//! other groups, and the share of cells with a non-zero value likewise; and Welch's t statistic and p-value as
 //! `scipy.stats.ttest_ind_from_stats(equal_var=False)`.
 //! Does not: read blocks or labels (`rank_genes.rs`), rank (`rank_genes_wilcoxon.rs`).
 
@@ -137,6 +137,8 @@ pub(crate) struct GroupStatistics<'a> {
     /// Sums of the expression (`expm1` of the values) per group, the remainder last, when
     /// the moments kept them.
     expression: Option<Vec<&'a [f64]>>,
+    /// Cells with a non-zero value per group, the remainder last.
+    nonzero: Vec<&'a [u64]>,
 }
 
 impl<'a> GroupStatistics<'a> {
@@ -162,6 +164,7 @@ impl<'a> GroupStatistics<'a> {
                 .iter()
                 .map(|group| group.expression.as_deref())
                 .collect(),
+            nonzero: groups.iter().map(|group| group.nonzero()).collect(),
         }
     }
 
@@ -209,6 +212,29 @@ impl<'a> GroupStatistics<'a> {
                 self.compared_cells(group, reference),
             ),
         ))
+    }
+
+    /// The share (0 to 1) of the cells of group `group`, and of the cells it is compared
+    /// with (the group `reference`, or every other cell), whose value is not zero, per
+    /// feature (scanpy's `pts` and `pts_rest`).
+    pub(crate) fn nonzero_fractions(
+        &self,
+        group: usize,
+        reference: Option<usize>,
+    ) -> (Vec<f64>, Vec<f64>) {
+        let fraction = |nonzero: &[u64], cells: u64| -> Vec<f64> {
+            nonzero
+                .iter()
+                .map(|count| *count as f64 / cells as f64)
+                .collect()
+        };
+        (
+            fraction(self.nonzero[group], self.counts[group]),
+            fraction(
+                &self.compared_totals(&self.nonzero, group, reference),
+                self.compared_cells(group, reference),
+            ),
+        )
     }
 
     /// The groups that `group` is compared with: `reference`, or every other one.
@@ -425,6 +451,11 @@ mod tests {
         assert_eq!(rest[1], 0.0);
         let (_, reference) = statistics.expression_means(0, Some(1)).unwrap();
         assert!((reference[0] - 1.0).abs() < 1e-15);
+        assert_eq!(
+            statistics.nonzero_fractions(0, None),
+            (vec![0.5, 0.5], vec![1.0, 0.0])
+        );
+        assert_eq!(statistics.nonzero_fractions(1, Some(0)).1, vec![0.5, 0.5]);
         let without = GroupMoments::new(MomentKind::Sums, false, 2);
         assert_eq!(
             GroupStatistics::new(&[&without]).expression_means(0, None),

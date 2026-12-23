@@ -709,8 +709,15 @@ class SideBySide:
             groups=groups or "all",
             n_genes=adata.n_vars,
             tie_correct=tie_correct,
+            pts=True,
             use_raw=False,
         )
+        if reference != "rest":
+            # scanpy has the reference's share as one more group of `pts`.
+            ranked = adata.uns["rank_genes_groups"]
+            ranked["pts_rest"] = pd.DataFrame(
+                dict.fromkeys(ranked["pts"].columns, ranked["pts"][reference])
+            )
         frames = [
             polars.from_pandas(sc.get.rank_genes_groups_df(adata, group))
             .with_columns(group=polars.lit(group))
@@ -734,6 +741,7 @@ class SideBySide:
             groups=groups,
             tie_correct=tie_correct,
             mean_in_log_space=mean_in_log_space,
+            pts=True,
         ).collect()
         assert (
             result["group"].unique(maintain_order=True).to_list()
@@ -766,6 +774,11 @@ class SideBySide:
                 relative=values,
                 absolute=1e-300,
             )
+        for own, other in (
+            ("fraction_in_group", "pct_nz_group"),
+            ("fraction_in_reference", "pct_nz_reference"),
+        ):
+            np.testing.assert_array_equal(column(joined, own), column(joined, other))
 
     def aggregate(self, by: list[str], how: Literal["sum", "mean"]) -> None:
         """``sc.get.aggregate``; both sides continue with the groups as cells."""

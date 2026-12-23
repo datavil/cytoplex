@@ -2859,6 +2859,7 @@ class Atlas:
         rankby_abs: builtins.bool = False,
         tie_correct: builtins.bool = False,
         mean_in_log_space: builtins.bool = True,
+        pts: builtins.bool = False,
         correction: typing.Literal[
             "benjamini-hochberg", "bonferroni"
         ] = "benjamini-hochberg",
@@ -2901,6 +2902,10 @@ class Atlas:
             the averages into expression; ``False`` turns each value into expression
             (``expm1``) and averages that, as Seurat does. It changes only
             ``log_fold_change``, never the test.
+        pts : bool, default=False
+            Add ``fraction_in_group`` and ``fraction_in_reference``: the share (0 to 1) of
+            cells whose value is not zero, in the group and in the ``reference`` (or the
+            rest).
         correction : {"benjamini-hochberg", "bonferroni"}, default="benjamini-hochberg"
             How the p-values are adjusted.
         threads : int or None, default=None
@@ -2912,7 +2917,8 @@ class Atlas:
         -------
         polars.LazyFrame
             Columns ``group``, ``feature_id`` (``String``), ``statistic``,
-            ``log_fold_change``, ``p_value``, ``adjusted_p_value`` (``Float64``).
+            ``log_fold_change``, ``p_value``, ``adjusted_p_value`` (``Float64``), and with
+            ``pts`` also ``fraction_in_group``, ``fraction_in_reference`` (``Float64``).
             Collecting it runs the plan and returns a new frame the caller owns
             (R2), handed to Polars without a copy (the Arrow C stream interface).
 

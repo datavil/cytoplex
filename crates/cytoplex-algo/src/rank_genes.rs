@@ -17,8 +17,8 @@
 //! `groups` (with the reference added); a cell with a null value is in no group but,
 //! against `"rest"`, still in every group's rest (scanpy's remainder).
 //! Does not: build a plan node (the result is a frame, not a member of the atlas),
-//! estimate its memory, or provide scanpy's `logreg`, `t-test_overestim_var`, `pts`,
-//! `mask_var` or `use_raw` (deviations.md).
+//! estimate its memory, or provide scanpy's `logreg`, `t-test_overestim_var`, `mask_var`
+//! or `use_raw` (deviations.md).
 
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
@@ -41,7 +41,8 @@ use crate::rank_genes_wilcoxon::{
 /// value and slot pairs) collected at once for Wilcoxon's ranks.
 pub const DEFAULT_MAX_RANK_VALUES: NonZeroUsize = NonZeroUsize::new(1 << 25).unwrap();
 
-/// The columns of [`rank_genes_groups`]' frame, in order.
+/// The columns of [`rank_genes_groups`]' frame, in order (before
+/// [`RANK_GENES_FRACTION_COLUMNS`]).
 pub const RANK_GENES_COLUMNS: [&str; 6] = [
     "group",
     "feature_id",
@@ -50,6 +51,10 @@ pub const RANK_GENES_COLUMNS: [&str; 6] = [
     "p_value",
     "adjusted_p_value",
 ];
+
+/// The columns [`RankGenesGroups::pts`] adds after [`RANK_GENES_COLUMNS`]: the share of
+/// cells (0 to 1) with a non-zero value, in the group and in what it is compared with.
+pub const RANK_GENES_FRACTION_COLUMNS: [&str; 2] = ["fraction_in_group", "fraction_in_reference"];
 
 /// The test (scanpy's `method`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +109,8 @@ pub struct RankGenesGroups {
     /// `expm1`; `false` takes `expm1` of each value, then averages the expression. It never
     /// changes the test.
     pub mean_in_log_space: bool,
+    /// Add [`RANK_GENES_FRACTION_COLUMNS`].
+    pub pts: bool,
     /// The p-value adjustment.
     pub correction: PValueCorrection,
     /// Wilcoxon only: at most this many stored values are held at once for ranking;
@@ -125,9 +132,19 @@ impl RankGenesGroups {
             rankby_abs: false,
             tie_correct: false,
             mean_in_log_space: true,
+            pts: false,
             correction: PValueCorrection::BenjaminiHochberg,
             max_rank_values: DEFAULT_MAX_RANK_VALUES,
         }
+    }
+
+    /// The columns of the frame these parameters give, in order.
+    pub fn columns(&self) -> Vec<&'static str> {
+        let mut columns = RANK_GENES_COLUMNS.to_vec();
+        if self.pts {
+            columns.extend(RANK_GENES_FRACTION_COLUMNS);
+        }
+        columns
     }
 }
 
@@ -150,7 +167,7 @@ fn invalid(parameter: &str, value: &str, problem: &str, accepted: &str) -> Cytop
 /// differential expression test against the rest (or a reference group), as scanpy's
 /// `rank_genes_groups` then `rank_genes_groups_df`: one row per (group, feature), groups
 /// in order, each group's features by statistic, descending (ties in feature order);
-/// columns [`RANK_GENES_COLUMNS`] (`String`, `String`, then `Float64`). The plan runs with
+/// columns [`RankGenesGroups::columns`] (`String`, `String`, then `Float64`). The plan runs with
 /// `physical` and `execute` once, or more for Wilcoxon over many values.
 ///
 /// # Errors
@@ -241,6 +258,9 @@ pub fn rank_genes_groups(
         let kept = parameters
             .n_features
             .map_or(n_features, |n| n.get().min(n_features));
+        let fractions = parameters
+            .pts
+            .then(|| statistics.nonzero_fractions(*group, groups.reference));
         let label = &groups.labels[*group];
         for feature in features.into_iter().take(kept) {
             frame.group.push(label.clone());
@@ -249,9 +269,13 @@ pub fn rank_genes_groups(
             frame.log_fold_change.push(fold_changes[feature]);
             frame.p_value.push(p_values[feature]);
             frame.adjusted_p_value.push(adjusted[feature]);
+            if let Some((in_group, in_reference)) = &fractions {
+                frame.fraction_in_group.push(in_group[feature]);
+                frame.fraction_in_reference.push(in_reference[feature]);
+            }
         }
     }
-    frame.finish()
+    frame.finish(parameters.pts)
 }
 
 /// Which groups are tested, known before the data: the listed groups (with the
@@ -974,10 +998,13 @@ struct FrameColumns {
     log_fold_change: Vec<f64>,
     p_value: Vec<f64>,
     adjusted_p_value: Vec<f64>,
+    /// Empty without `pts`, as the next.
+    fraction_in_group: Vec<f64>,
+    fraction_in_reference: Vec<f64>,
 }
 
 impl FrameColumns {
-    fn finish(self) -> Result<DataFrame, CytoplexError> {
+    fn finish(self, pts: bool) -> Result<DataFrame, CytoplexError> {
         let height = self.group.len();
         let [
             group,
@@ -987,18 +1014,21 @@ impl FrameColumns {
             p_value,
             adjusted_p_value,
         ] = RANK_GENES_COLUMNS;
-        DataFrame::new(
-            height,
-            vec![
-                Series::new(group.into(), self.group).into_column(),
-                Series::new(feature_id.into(), self.feature_id).into_column(),
-                Series::new(statistic.into(), self.statistic).into_column(),
-                Series::new(log_fold_change.into(), self.log_fold_change).into_column(),
-                Series::new(p_value.into(), self.p_value).into_column(),
-                Series::new(adjusted_p_value.into(), self.adjusted_p_value).into_column(),
-            ],
-        )
-        .map_err(|error| CytoplexError::CorruptTable {
+        let mut columns = vec![
+            Series::new(group.into(), self.group).into_column(),
+            Series::new(feature_id.into(), self.feature_id).into_column(),
+            Series::new(statistic.into(), self.statistic).into_column(),
+            Series::new(log_fold_change.into(), self.log_fold_change).into_column(),
+            Series::new(p_value.into(), self.p_value).into_column(),
+            Series::new(adjusted_p_value.into(), self.adjusted_p_value).into_column(),
+        ];
+        if pts {
+            let [in_group, in_reference] = RANK_GENES_FRACTION_COLUMNS;
+            columns.push(Series::new(in_group.into(), self.fraction_in_group).into_column());
+            columns
+                .push(Series::new(in_reference.into(), self.fraction_in_reference).into_column());
+        }
+        DataFrame::new(height, columns).map_err(|error| CytoplexError::CorruptTable {
             path: FUNCTION.to_owned(),
             problem: error.to_string(),
         })

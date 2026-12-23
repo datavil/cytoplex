@@ -35,5 +35,5 @@ pub use filter_by_expression::FilterByExpression;
 pub use paga::{PAGA_COLUMNS, paga};
 pub use rank_genes::{
     DEFAULT_MAX_RANK_VALUES, DifferentialTest, PValueCorrection, RANK_GENES_COLUMNS,
-    RankGenesGroups, rank_genes_groups,
+    RANK_GENES_FRACTION_COLUMNS, RankGenesGroups, rank_genes_groups,
 };

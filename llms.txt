@@ -1192,7 +1192,7 @@ REMOVE_AMBIENT "counts" -> "corrected" clusters="cluster" contamination=0.1 -> "
 ### Atlas.rank_genes_groups
 
 ```python
-Atlas.rank_genes_groups(groupby: str, /, *, method: Literal['t-test', 'wilcoxon'] = 't-test', layer: str | None = None, groups: Sequence[str] | None = None, reference: str | None = None, n_features: int | None = None, rankby_abs: bool = False, tie_correct: bool = False, mean_in_log_space: bool = True, correction: Literal['benjamini-hochberg', 'bonferroni'] = 'benjamini-hochberg', threads: int | None = None) -> polars.LazyFrame
+Atlas.rank_genes_groups(groupby: str, /, *, method: Literal['t-test', 'wilcoxon'] = 't-test', layer: str | None = None, groups: Sequence[str] | None = None, reference: str | None = None, n_features: int | None = None, rankby_abs: bool = False, tie_correct: bool = False, mean_in_log_space: bool = True, pts: bool = False, correction: Literal['benjamini-hochberg', 'bonferroni'] = 'benjamini-hochberg', threads: int | None = None) -> polars.LazyFrame
 ```
 
 Rank the features of each group by a differential expression test (scanpy's ``rank_genes_groups`` then ``rank_genes_groups_df``).

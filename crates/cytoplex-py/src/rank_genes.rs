@@ -5,14 +5,14 @@
 //! the layer and the `groupby` column must be in the plan's output), then return a
 //! `pl.LazyFrame` built by `lazy_source.rs`: the plan runs (`cytoplex_algo::rank_genes_groups`,
 //! GIL released) only when the frame is collected (R1), and the result is handed to a
-//! new `pl.DataFrame` of the six documented columns without a copy (7.5).
+//! new `pl.DataFrame` of the documented columns without a copy (7.5).
 //! Does not: report progress or react to Ctrl-C while it runs (`run_plan` drains a
 //! pipeline; DE consumes its own).
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use cytoplex_algo::{RANK_GENES_COLUMNS, RankGenesGroups, rank_genes_groups};
+use cytoplex_algo::{RankGenesGroups, rank_genes_groups};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::ExecuteOptions;
 use cytoplex_plan::{Member, Output, PhysicalOptions, Plan};
@@ -46,9 +46,9 @@ pub fn lazy_frame<'py>(
 ) -> PyResult<Bound<'py, PyAny>> {
     let polars = py.import("polars")?;
     let schema = PyDict::new(py);
-    for (index, name) in RANK_GENES_COLUMNS.iter().enumerate() {
+    for (index, name) in parameters.columns().into_iter().enumerate() {
         let dtype = if index < 2 { "String" } else { "Float64" };
-        schema.set_item(*name, polars.getattr(dtype)?)?;
+        schema.set_item(name, polars.getattr(dtype)?)?;
     }
     crate::lazy_source::lazy_frame(py, schema.as_any(), false, move |py, _| {
         // The frame keeps the plan's store alive (a collected Atlas's temporary
@@ -79,17 +79,21 @@ pub fn lazy_frame<'py>(
                 )
             })
             .map_err(|error| to_py_err(py, &error))?;
-        to_polars(py, &frame)
+        to_polars(py, &frame, &parameters)
     })
 }
 
-/// The frame's six columns, in order, as a new `pl.DataFrame` (handed over without a
+/// The frame's columns, in order, as a new `pl.DataFrame` (handed over without a
 /// copy, `handoff::to_polars`).
-fn to_polars<'py>(py: Python<'py>, frame: &DataFrame) -> PyResult<Bound<'py, PyAny>> {
-    // The frame's columns and dtypes are cytoplex-algo's contract (`RANK_GENES_COLUMNS`,
+fn to_polars<'py>(
+    py: Python<'py>,
+    frame: &DataFrame,
+    parameters: &RankGenesGroups,
+) -> PyResult<Bound<'py, PyAny>> {
+    // The frame's columns and dtypes are cytoplex-algo's contract (`RankGenesGroups::columns`,
     // tested there): a mismatch is a bug, not a user error.
-    let Ok(frame) = frame.select(RANK_GENES_COLUMNS.iter().copied()) else {
-        unreachable!("rank_genes_groups returns every column of RANK_GENES_COLUMNS")
+    let Ok(frame) = frame.select(parameters.columns()) else {
+        unreachable!("rank_genes_groups returns every column of RankGenesGroups::columns")
     };
     crate::handoff::to_polars(py, frame)
 }
