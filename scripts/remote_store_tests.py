@@ -1,16 +1,16 @@
-"""Run the tile reader test suite against S3 on a local MinIO container (task 2.8).
+"""Run the tile reader test suite against S3 on a local MinIO server (task 2.8).
 
-Does: start MinIO on a free local port, from a native `minio` binary on PATH (in a
-temporary data directory) or else from a pinned image in a container runtime (docker
-or podman, as in CI); create a test bucket; run `cargo test -p cytoplex-store --test
-it -- tile_reader:: remote_storage::` with the `CYTOPLEX_TEST_S3_*` variables set (the
-suites then run every test on the local, HTTP and S3 backends); and stop MinIO and
-remove its data. With neither a `minio` binary nor a working container runtime it
-prints a visible SKIPPED notice and exits 0, so the full check stays green on
-machines without one; set `CYTOPLEX_REQUIRE_MINIO=1` to fail instead.
+Does: start MinIO on a free local port, from the `minio` binary on PATH, in a temporary
+data directory; create a test bucket; run `cargo test -p cytoplex-store --test it --
+tile_reader:: remote_storage::` with the `CYTOPLEX_TEST_S3_*` variables set (the suites
+then run every test on the local, HTTP and S3 backends); and stop MinIO and remove its
+data. Without a `minio` binary it prints a visible SKIPPED notice and exits 0, so the
+full check stays green on machines without one; set `CYTOPLEX_REQUIRE_MINIO=1` to fail
+instead.
 
-Does not: install MinIO or a container runtime, or test GCS (no emulator; see the
-plan).
+Does not: install MinIO (upstream is archived, and its images and binaries are gone; CI
+builds it from the Go module archive, see `.github/workflows/ci.yml`), or test GCS (no
+emulator; see the plan).
 
 Usage (from the repo root)::
 
@@ -36,33 +36,11 @@ from collections.abc import Generator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Pinned: the community MinIO images are no longer published, so this tag stays put.
-IMAGE = "docker.io/minio/minio:RELEASE.2025-04-22T22-12-26Z"
 USER = "cytoplex-test"
 PASSWORD = "cytoplex-test-secret"
 BUCKET = "cytoplex-test"
 REGION = "us-east-1"
 READY_TIMEOUT_SECONDS = 90.0
-
-
-def find_runtime() -> str | None:
-    """Return the first container runtime whose daemon answers, or None.
-
-    Returns
-    -------
-    str | None
-        The path of `docker` or `podman`, or None if neither runs.
-    """
-    for name in ("docker", "podman"):
-        path = shutil.which(name)
-        if path is None:
-            continue
-        probe = subprocess.run(
-            [path, "info"], capture_output=True, text=True, check=False
-        )
-        if probe.returncode == 0:
-            return path
-    return None
 
 
 def free_port() -> int:
@@ -183,70 +161,20 @@ def native_minio(binary: str, port: int) -> Generator[str, None, None]:
                 process.wait()
 
 
-@contextlib.contextmanager
-def container_minio(runtime: str, port: int) -> Generator[str, None, None]:
-    """Run the pinned MinIO image in `runtime` on `port`; remove it afterwards.
-
-    Yields
-    ------
-    str
-        A description of the server, for the log.
-
-    Raises
-    ------
-    RuntimeError
-        If the container does not start.
-    """
-    started = subprocess.run(
-        [
-            runtime,
-            "run",
-            "--detach",
-            "--rm",
-            "--publish",
-            f"127.0.0.1:{port}:9000",
-            "--env",
-            f"MINIO_ROOT_USER={USER}",
-            "--env",
-            f"MINIO_ROOT_PASSWORD={PASSWORD}",
-            IMAGE,
-            "server",
-            "/data",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if started.returncode != 0:
-        raise RuntimeError(f"could not start MinIO:\n{started.stderr}")
-    container = started.stdout.strip()
-    try:
-        yield f"{IMAGE} in {runtime}"
-    finally:
-        subprocess.run(
-            [runtime, "rm", "--force", container], capture_output=True, check=False
-        )
-
-
 def main() -> int:
     """Run the suites on MinIO; return the exit status."""
     port = free_port()
     binary = shutil.which("minio")
-    runtime = None if binary is not None else find_runtime()
-    if binary is not None:
-        server = native_minio(binary, port)
-    elif runtime is not None:
-        server = container_minio(runtime, port)
-    else:
+    if binary is None:
         notice = (
             "SKIPPED: remote store tests on MinIO (task 2.8) need a `minio` binary "
-            "on PATH or a running docker or podman; none found. The tile reader "
+            "on PATH; none found. The tile reader "
             "suite still ran on the local and HTTP backends in `cargo test`."
         )
         print(f"\n{'!' * 78}\n{notice}\n{'!' * 78}\n", flush=True)
         return 1 if os.environ.get("CYTOPLEX_REQUIRE_MINIO") == "1" else 0
     endpoint = f"http://127.0.0.1:{port}"
-    with server as description:
+    with native_minio(binary, port) as description:
         wait_ready(endpoint)
         create_bucket(endpoint, BUCKET)
         print(f"MinIO ({description}) at {endpoint}, bucket {BUCKET}", flush=True)

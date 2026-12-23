@@ -1,4 +1,4 @@
-# CI (task 1.4): lint once, then tests and wheel builds on every OS and architecture.
+# CI (task 1.4): lint and tests on every OS and architecture, then the wheel builds.
 # CI runs only on demand and for releases (decided by the user, Nov 7, 2026): tasks are
 # run locally by AGENTS.md "Run the whole list". Run it by hand with
 # `gh workflow run ci.yml`; pushing a `v*` tag runs it for a release, called by
@@ -53,16 +53,28 @@ jobs:
       - run: uv sync
       - name: put libpython on the loader path
         run: echo "LD_LIBRARY_PATH=$(uv run python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')" >> "$GITHUB_ENV"
+      # MinIO's images and downloads are gone (upstream is archived). Go's module archive
+      # keeps the source of RELEASE.2025-04-22T22-12-26Z, checked against its public checksum.
+      - uses: actions/cache@v6
+        id: minio
+        with:
+          path: ~/go/bin/minio
+          key: minio-0d7408fc9969-${{ runner.os }}-${{ runner.arch }}
+      - name: build MinIO
+        if: steps.minio.outputs.cache-hit != 'true'
+        run: go install github.com/minio/minio@v0.0.0-20250422221226-0d7408fc9969
+      - run: echo "$HOME/go/bin" >> "$GITHUB_PATH"
       # Fails on the first failing command, or if the commands changed the tree
-      # (unformatted code, a stale lock file). The runner has docker, so the MinIO reader
-      # tests must run here, not skip (scripts/remote_store_tests.py, task 2.8).
+      # (unformatted code, a stale lock file). MinIO is on PATH, so its reader tests must
+      # run here, not skip (scripts/remote_store_tests.py, task 2.8).
       - run: uv run --no-project python scripts/agents_commands.py --check-clean
         env:
           CYTOPLEX_REQUIRE_MINIO: "1"
 
   test:
     name: test (${{ matrix.os }})
-    needs: lint
+    # Not after lint: one failure there would hide what fails on the other platforms.
+    if: ${{ !inputs.wheels_only }}
     strategy:
       fail-fast: false
       matrix:

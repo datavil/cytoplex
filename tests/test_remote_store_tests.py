@@ -1,4 +1,4 @@
-"""The MinIO runner skips visibly without a container runtime (task 2.8)."""
+"""The MinIO runner skips visibly without a `minio` binary (task 2.8)."""
 
 import os
 import subprocess

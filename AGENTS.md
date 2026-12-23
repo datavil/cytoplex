@@ -363,7 +363,7 @@ git working tree changed. Change a command here and CI follows; never copy one i
 uv sync --reinstall-package cytoplex          # dev env, and the extension rebuilt through cargo's incremental build (~2 s when current; never mix in `maturin develop`)
 uv run cargo build --workspace --locked   # build all crates (uv run: PyO3 sees .venv python)
 uv run python scripts/rust_tests.py --workspace --locked   # Rust tests: cargo-nextest if installed, then the doctests (else cargo test); proptests with a fixed seed (Linux: libpython on LD_LIBRARY_PATH, see below)
-uv run python scripts/remote_store_tests.py   # tile reader suite on S3 in MinIO: native `minio` on PATH, else docker or podman (prints SKIPPED without any)
+uv run python scripts/remote_store_tests.py   # tile reader suite on S3 in MinIO: needs `minio` on PATH (prints SKIPPED without it)
 uv run cargo clippy --workspace --all-targets --locked -- -D warnings   # Rust lint
 export RUSTC_WORKSPACE_WRAPPER=clippy-driver CLIPPY_ARGS=-D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__; uv run cargo test -p cytoplex-gpu --all-targets --all-features --locked && uv run cargo test -p cytoplex-gpu --doc --all-features --locked   # 9.1: lint the GPU features (wgpu, cuda; off in the workspace build) and run the device probe with them (finds none without a GPU), one build: clippy-driver compiles the tests, as `cargo clippy -- -D warnings` would lint them (1.7)
 cargo fmt --all                           # Rust format
