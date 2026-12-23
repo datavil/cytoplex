@@ -84,7 +84,7 @@ such as memory limits and thread counts). Snapshot files are in
 | `design/` | Design notes that are not on the docs site: `format-0.3.md`, the plan for store format 0.3 and several modalities (#51) |
 | `scripts/agents_commands.py` | Runs the full check, the commands listed in AGENTS.md under "Commands". `--only TEXT` runs some of them; `--check-clean` also fails if the working tree changed |
 | `scripts/` (others) | `llms_txt.py`, `stubs.py`, `docs_hooks.py` (mkdocs hooks that read the plan files), `error_registry.py`, `rust_tests.py`, `wheel_smoke.py`, `floor_tests.py` (the lowest numpy, polars and scipy), `release_version.py`, `remote_store_tests.py` |
-| `benchmarks/suite/` | Task 10.3's benchmark suite against scanpy and rapids-singlecell, with a baseline regression check (`baseline-darwin-arm64.json`) |
+| `benchmarks/suite/` | Task 10.3's benchmark suite against scanpy and rapids-singlecell: the clustering workflow, and the steps, data shapes and sizes of issue 78 (`steps.py`, `step_tasks.py`, `shapes.py`), with a baseline regression check (`baseline-darwin-arm64.json`) |
 | `benchmarks/scanpy_workflow/` | One-off timing scripts. See [its README](benchmarks/scanpy_workflow/README.md); `interleave.py` is the fair-timing harness, and `profile_100k/` holds the latest report |
 | `memory/` | Lessons learned, indexed in [memory/README.md](memory/README.md) |
 | `.github/workflows/` | `ci.yml`, `benchmarks.yml` and `release.yml`. CI runs only on demand and on tags |

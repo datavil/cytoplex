@@ -1,31 +1,45 @@
-# cytoplex benchmark suite (task 10.3)
+# cytoplex benchmark suite (task 10.3, issue #78)
 
-One command measures cytoplex against scanpy (and rapids-singlecell where CUDA exists) on
-the basic clustering workflow at increasing dataset sizes, per step, in time and peak
-RSS, plus the Rust kernel benches (criterion). It writes a Markdown table, compares
-cytoplex's numbers with a stored baseline and exits non-zero on a regression.
+One command measures cytoplex against scanpy (and rapids-singlecell where CUDA exists), in
+time and peak memory: the **workflow** (basic clustering, per step, at increasing sizes), the
+**steps** (imports, exports, small reads, group tests, `concat`, metacells, on data of
+several shapes and sizes) and the Rust kernel benches (criterion). Nothing is timed whose
+result was not the other tool's. It writes a Markdown table, compares cytoplex's numbers with
+a stored baseline and exits non-zero on a regression or a wrong result.
 
 ```bash
 uv run python benchmarks/suite/suite.py                     # pbmc3k + 10k, 1 and 4 threads, compare
 uv run python benchmarks/suite/suite.py --sizes 50k,100k --threads 1,4,10 --no-kernels
-uv run python benchmarks/suite/suite.py --smoke             # run by the full check: harness works (~15 s)
+uv run python benchmarks/suite/suite.py --all               # everything but 1M cells: hours
+uv run python benchmarks/suite/suite.py --all --million     # everything
+uv run python benchmarks/suite/suite.py --steps concat,select --shapes cells-10k,skewed --threads all
+uv run python benchmarks/suite/suite.py --smoke             # run by the full check: about a minute
+uv run python benchmarks/suite/suite.py --clean             # delete the steps' inputs
 uv run python benchmarks/suite/suite.py --update-baseline --provisional "why"
 gh workflow run benchmarks.yml -f sizes=pbmc3k,10k          # the same command on a CI runner
 ```
 
-Options: `--sizes` (`smoke`, `pbmc3k`, `10k`, `50k`, `100k`), `--threads` (comma list),
+Options of the steps: `--steps` (names of the table below, or `all`), `--shapes` (default
+`cells-10k`), `--rounds` (default 5, median), `--no-limits`, `--timeout` (seconds per run,
+1800), `--keep-free-gb` (60: refuses to write what would leave less disk space),
+`--keep-million`. With `--steps` or `--shapes` and no `--sizes`, only the steps run.
+
+Options: `--sizes` (`smoke`, `pbmc3k`, `10k`, `50k`, `100k`), `--threads` (comma list; `all`
+is every core),
 `--repeats` (default 3, median), `--tools` (`cytoplex,scanpy,rapids`), `--no-kernels`,
 `--data-dir` (default `.cache/benchmarks`, gitignored), `--output` (default
 `target/benchmarks/run-<UTC time>`), `--baseline` (default
 `benchmarks/suite/baseline-<platform>.json`), `--update-baseline`, `--provisional NOTE`.
-Exit status: 1 on a regression, 2 on a usage error, 3 when a benchmark command fails, 0
-otherwise.
+Exit status: 1 on a regression, 2 on a usage error, 3 when a command of the workflow or the
+kernels fails, 4 when a result differed or a step failed (the rest still runs), 0 otherwise.
+A run holds a lock on the machine, so two never time at once, and keeps a Mac from going to
+sleep for lack of input; closing the lid still stops it.
 
 ## Sizes
 
 | Name | Data | Use |
 |---|---|---|
-| `smoke` | `make_data.py 500`: 500 cells x 20,000 features | the full check (`--smoke`: cytoplex only, 1 thread, 1 repeat, no kernels, no baseline) |
+| `smoke` | `make_data.py 500`: 500 cells x 20,000 features | the full check (`--smoke`: cytoplex only, 2 threads, 1 repeat, no kernels, no baseline; and every step on small data) |
 | `pbmc3k` | the pbmc3k fixture (`tests/fixtures`): 2,700 cells x 32,738 features | regression check (default) |
 | `10k` | `make_data.py 10000` | regression check (default) |
 | `50k` | `make_data.py 50000` (the 10.8 table in `performance.md`) | opt-in, about 10 minutes per thread count |
@@ -36,10 +50,55 @@ otherwise.
 folder to rebuild them. The convert time is recorded when it runs (`convert_seconds`)
 but is not a step, as in 10.8.
 
-## Method (task 10.8's, not a copy of it)
+## Steps (issue #78)
+
+Every arm starts from files and does the whole job, reading included, in a fresh process
+that first ran the same step on 600 cells (imports and numba's compiling are not timed).
+
+| Name | cytoplex | Compared with |
+|---|---|---|
+| `convert_h5ad`, `convert_10x_h5`, `convert_10x_mtx` | `convert` | read, then `write_zarr` (compressed too) |
+| `to_anndata`, `sink_h5ad` | from the store | `read_h5ad`; and `write_h5ad` |
+| `scan_h5ad` | normalize, log1p, variable genes, PCA straight from the `.h5ad` | scanpy; the same plan on the store |
+| `read_features`, `read_cells`, `read_cluster` | 5 features, 5 cells, one cluster, from the store | anndata in memory, and backed |
+| `select` | a label and two genes | `sc.get.obs_df`, in memory and backed |
+| `aggregate` | sums by cluster | `sc.get.aggregate` |
+| `rank_t_test`, `rank_wilcoxon` | normalize, log1p, `rank_genes_groups` | scanpy |
+| `deseq2` | `aggregate`, `differential_expression` | scanpy's sums, decoupler's filter, PyDESeq2 |
+| `concat` | two `.h5ad` files into a store | `anndata.concat` and `write_zarr`; `concat_on_disk` |
+| `metacells` | `metacells` on a stored embedding | scikit-learn's k-means |
+
+- **Results first.** Matrices, IDs and labels must be equal; statistics, PCA and DESeq2 agree
+  within the parity tolerances (`tests/parity/tolerances.toml`), p-values by their logarithm;
+  metacells, which are other groups, by how tight they are. Every run is compared, and
+  cytoplex's must have the same bits at every thread count and memory limit. An arm that
+  differs gets no time and is listed under **Problems**.
+- **In turn.** One run of each tool per round, each round starting with another. Runs during
+  which the load average moved by more than 3 are not in the median, if others are left.
+- **Memory.** `peak MB` is the whole process's, `added MB` what the call added to it.
+- **Memory limits.** For each step that takes one, the least `memory_limit` accepted, checked
+  by a run at it and one a byte below, against what the runs really add.
+- **Growth.** With two or more of the `cells-*` shapes, time and memory per million entries.
+
+| Shape | Cells x features | Entries, about | What it is |
+|---|---|---|---|
+| `cells-10k`, `cells-100k` | 10,000 and 100,000 x 20,000 | 400 a cell | sizes, at every thread count |
+| `cells-1m` | 1,000,000 x 20,000 | 400 a cell, 3.5 GB | opt-in, under `guard.py`; its files are deleted after the run |
+| `skewed` | 20,000 x 20,000 | | a few cells and features hold most counts |
+| `sparse`, `dense` | 50,000 x 30,000, 10,000 x 2,000 | 0.1%, over 80% | |
+| `panel`, `peaks` | 200,000 x 300, 3,000 x 200,000 | | many cells, very many features |
+| `sorted`, `shuffled` | 60,000 x 5,000 | | the same cells by cluster and not: how many blocks a filter skips |
+
+The shapes that are not sizes run on the largest thread count only. `shapes.py` makes them
+from a seed under `--data-dir/shapes` (the folder's name holds a hash of the definition) and
+keeps them until `--clean`.
+
+## Method of the workflow (task 10.8's, not a copy of it)
 
 The suite runs the scripts of [`../scanpy_workflow`](../scanpy_workflow/README.md),
-each in fresh processes, and only collects what they print:
+each in fresh processes, and only collects what they print. The tools take turns, repeat by
+repeat; after the first, both must have kept the same cells and their Leiden clusters agree
+(adjusted Rand index of 0.9 or more, shown in the table), or no time is reported.
 
 - **cytoplex:** `cytoplex_steps.py --with-write`: each plan prefix (QC + filters, + normalize
   and `log1p`, + HVG, + PCA, + neighbours, + Leiden, + UMAP) streamed to nowhere
@@ -107,5 +166,8 @@ instead; criterion stays for the Rust kernels.
 | File | What it does |
 |---|---|
 | `suite.py` | the command: prepares data, runs the scripts, writes `results.json` and `results.md`, compares |
-| `benchmark_report.py` | the table and the regression check (pure Python; tests in `tests/test_benchmark_suite.py`) |
+| `shapes.py` | the steps' data: made from a seed, cached, deleted |
+| `step_tasks.py` | what each tool runs in each step, how results are compared; one run in one process |
+| `steps.py` | rounds, checks, memory limits |
+| `benchmark_report.py` | the table and the regression check (pure Python; tests in `tests/test_benchmark_suite.py` and `tests/test_benchmark_steps.py`) |
 | `baseline-<platform>.json` | a stored `results.json` per machine |

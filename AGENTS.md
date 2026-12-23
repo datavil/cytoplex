@@ -378,7 +378,7 @@ uv run python scripts/llms_txt.py --check  # llms.txt and llms-full.txt are what
 uv run --isolated --no-project --python 3.13 --with "zensical>=0.0.74" --with "mkdocstrings-python>=2" --with ruff sh -c "python scripts/docs_hooks.py && zensical build --strict"   # 10.5: the docs site builds with zero warnings (into target/site, nothing deployed)
 uv run pytest                             # Python tests (API, parity, hypothesis properties with a fixed seed)
 uv run pytest tests/fixtures              # build fixtures (pbmc3k downloads once to .cache/), check digests
-uv run python benchmarks/suite/suite.py --smoke   # 10.3: the benchmark harness runs end to end (500 cells, cytoplex only, ~15 s)
+uv run python benchmarks/suite/suite.py --smoke   # 10.3, #78: every benchmarked step on small data gives the other tools' results (~1 min)
 uv run pre-commit install                 # run the hooks on every git commit (once)
 uv run pre-commit run --all-files         # fmt, clippy, ruff, pyright, before every commit
 ```
@@ -425,7 +425,7 @@ uv build --wheel -o target/floors && uv run --no-project python scripts/floor_te
 uv run --directory tests python -m fixtures.make_reference   # regenerate scanpy references
 uv run cargo test --release -p cytoplex-exec --test it -- thread_scaling:: --ignored --nocapture   # 5.2 thread scaling on pbmc3k (timings)
 uv run cargo bench -p cytoplex-exec --bench kernels   # 5.3 SIMD kernel benches (criterion, timings)
-uv run python benchmarks/suite/suite.py   # 10.3 benchmark suite vs scanpy (pbmc3k, 10k; --sizes 50k,100k opt-in): table + baseline check, exit 1 on a regression
+uv run python benchmarks/suite/suite.py   # 10.3 benchmark suite vs scanpy (pbmc3k, 10k; --all: every size, step and data shape): table + baseline check, exit 1 on a regression
 uv run cargo test --release -p cytoplex-exec --test it -- kernels:: --ignored --nocapture   # 5.3 log1p over every f32 (~2.5 min)
 uv run cargo test -p cytoplex-gpu --features wgpu -- --ignored   # 9.1: the probe finds Metal (on an Apple GPU; CI's macOS runners have none)
 uv run cargo test -p cytoplex-exec --features wgpu --test it -- gpu_kernels:: --nocapture   # 9.2: each GPU kernel and normalize_total + log1p on pbmc3k vs the CPU, 1e-6 relative, with a timing (prints SKIPPED without a GPU; `--features cuda` for CUDA)

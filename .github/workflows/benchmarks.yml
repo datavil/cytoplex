@@ -17,6 +17,12 @@ on:
       threads:
         description: "Comma list of thread counts"
         default: "1,4"
+      steps:
+        description: "Comma list of steps (benchmarks/suite/README.md), all or none"
+        default: "none"
+      shapes:
+        description: "Comma list of the steps' data shapes"
+        default: "cells-10k"
 
 permissions:
   contents: read
@@ -48,7 +54,9 @@ jobs:
         env:
           SIZES: ${{ inputs.sizes }}
           THREADS: ${{ inputs.threads }}
-        run: uv run python benchmarks/suite/suite.py --sizes "$SIZES" --threads "$THREADS" --output bench-out
+          STEPS: ${{ inputs.steps }}
+          SHAPES: ${{ inputs.shapes }}
+        run: uv run python benchmarks/suite/suite.py --sizes "$SIZES" --threads "$THREADS" --steps "$STEPS" --shapes "$SHAPES" --keep-free-gb 5 --output bench-out
       - name: table to the run summary
         if: always()
         run: cat bench-out/results.md >> "$GITHUB_STEP_SUMMARY" || true

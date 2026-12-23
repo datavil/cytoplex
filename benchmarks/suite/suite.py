@@ -1,16 +1,23 @@
-"""cytoplex's benchmark suite against scanpy and rapids-singlecell (task 10.3).
+"""cytoplex's benchmark suite against scanpy and rapids-singlecell (10.3, issue #78).
 
 Usage (from the repo root, see README.md)::
 
     uv run python benchmarks/suite/suite.py                  # pbmc3k and 10k, compare
     uv run python benchmarks/suite/suite.py --sizes 50k,100k --threads 1,4,10
-    uv run python benchmarks/suite/suite.py --smoke          # run by the full check (seconds)
+    uv run python benchmarks/suite/suite.py --steps all --shapes cells-10k,skewed
+    uv run python benchmarks/suite/suite.py --all            # everything but 1M cells
+    uv run python benchmarks/suite/suite.py --all --million  # and 1M cells
+    uv run python benchmarks/suite/suite.py --smoke          # run by the full check (a minute)
+    uv run python benchmarks/suite/suite.py --clean          # delete the generated inputs
     uv run python benchmarks/suite/suite.py --update-baseline
 
-What it does: for each dataset size, prepares the data once (``.h5ad`` and a converted
+What it does, in two parts. The **steps** (``--steps``, ``--shapes``; issue #78): imports,
+exports, small reads, group tests and more on data of several shapes and sizes, each result
+checked against the other tool's before its time counts (``steps.py``). The **workflow**
+(``--sizes``): for each dataset size, prepares the data once (``.h5ad`` and a converted
 cytoplex store, cached under ``--data-dir``), then measures the basic workflow per step,
 time and peak RSS, with task 10.8's scripts (``benchmarks/scanpy_workflow``), each run
-in fresh processes:
+in fresh processes, the tools in turn, repeat by repeat:
 
 - cytoplex: ``cytoplex_steps.py`` (each plan prefix streamed to nowhere, median of the repeats,
   steps as differences; ``write`` is the full ``sink_zarr`` minus the UMAP prefix).
@@ -19,23 +26,29 @@ in fresh processes:
   plus one cold run (empty ``NUMBA_CACHE_DIR``) for peak RSS, as 10.8 reports it.
 - rapids-singlecell: ``run_rapids.py``, only where it imports and finds a CUDA device;
   otherwise skipped with a notice in the table.
-- the criterion kernel benches (``cargo bench -p cytoplex-exec --bench kernels``), unless
-  ``--no-kernels``.
+- the cells both kept must be the same and their Leiden clusters agree
+  (``compare_labels.py``), or no time is reported.
+
+It also runs the criterion kernel benches (``cargo bench -p cytoplex-exec --bench kernels``), unless
+``--no-kernels``.
 
 It writes ``results.json`` and ``results.md`` to ``--output``, prints the table, and
 compares cytoplex's numbers with the baseline (``baseline-<platform>.json`` here) when the
 baseline comes from the same platform, CPU and core count. Exit status 1 when a cytoplex
 number regressed past the thresholds of ``benchmark_report.THRESHOLDS``, 2 on a usage
-error, 3 when a benchmark command fails, 0 otherwise (also when no comparable baseline
-exists: the table says so).
+error, 3 when a benchmark command of the workflow or the kernels fails, 4 when a result
+differed from the other tool's or a step failed, 0 otherwise (also when no comparable
+baseline exists: the table says so).
 
 What it does not: optimise anything, judge scanpy's numbers, or run in the full check
-beyond ``--smoke`` (a 500-cell cytoplex-only run that checks the harness works).
+beyond ``--smoke`` (500 cells of the workflow, cytoplex only, and every step on about a
+thousand cells against the other tools: it checks results, its times mean nothing).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import json
 import os
@@ -46,10 +59,14 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import shapes
 from benchmark_report import comparable, compare, cytoplex_numbers, markdown, missing
+from step_tasks import steps as known_steps
+from steps import Settings, one_at_a_time, problems, run_steps
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = Path(__file__).resolve().parent
@@ -65,6 +82,10 @@ SIZES: dict[str, int | None] = {
 }
 DEFAULT_SIZES = "pbmc3k,10k"
 TOOLS = ("cytoplex", "scanpy", "rapids")
+DEFAULT_SHAPES = "cells-10k"
+# Both tools' Leiden labels of the same cells must agree at least this much (adjusted Rand
+# index): their neighbours differ where scanpy's search is approximate.
+LEAST_AGREEMENT = 0.9
 
 
 def machine() -> dict[str, Any]:
@@ -133,7 +154,7 @@ def _run(command: list[str], environment: dict[str, str] | None = None) -> str:
     return completed.stdout
 
 
-def prepare(size: str, data_dir: Path) -> dict[str, Any]:
+def prepare(size: str, data_dir: Path, keep_free: int) -> dict[str, Any]:
     """Write the size's ``.h5ad`` and cytoplex store once; return their paths and shape.
 
     Parameters
@@ -142,6 +163,8 @@ def prepare(size: str, data_dir: Path) -> dict[str, Any]:
         A key of ``SIZES``.
     data_dir : Path
         Cache folder; the files go to ``data_dir / size``. Delete it to rebuild.
+    keep_free : int
+        Bytes that must stay free on its disk.
 
     Returns
     -------
@@ -154,6 +177,8 @@ def prepare(size: str, data_dir: Path) -> dict[str, Any]:
     h5ad = folder / "counts.h5ad"
     store = folder / "store.cpx"
     shape_file = folder / "shape.json"
+    # About 1,450 entries of 8 bytes per cell, written three times: file, store, output.
+    shapes.check_space(folder, (SIZES[size] or 2_700) * 1_450 * 8 * 3, keep_free)
     if not shape_file.exists():
         h5ad.unlink(missing_ok=True)
         shutil.rmtree(store, ignore_errors=True)
@@ -210,27 +235,22 @@ def _shape(h5ad: Path) -> dict[str, int]:
     return _json_lines(_run(command))[-1]
 
 
-def run_cytoplex(
-    data: dict[str, Any], work: Path, threads: list[int], repeats: int
-) -> dict[str, dict[str, Any]]:
-    """Measure cytoplex per step with ``cytoplex_steps.py``, one result per thread count.
+def cytoplex_once(data: dict[str, Any], work: Path, threads: int) -> dict[str, Any]:
+    """Run each plan prefix once with ``cytoplex_steps.py``.
 
     Parameters
     ----------
     data : dict[str, Any]
         From :func:`prepare`.
     work : Path
-        Scratch folder for the written store.
-    threads : list[int]
-        Thread counts.
-    repeats : int
-        Runs per prefix (median).
+        Folder for the written store.
+    threads : int
+        Threads of the run.
 
     Returns
     -------
-    dict[str, dict[str, Any]]
-        Thread count (as text) to ``{"seconds": ..., "peak_mb": ...}``, with
-        ``seconds["total"]`` the full plan to ``sink_zarr``.
+    dict[str, Any]
+        ``cumulative`` (seconds through each prefix) and ``peak_mb``.
     """
     command = [
         sys.executable,
@@ -238,36 +258,96 @@ def run_cytoplex(
         str(data["store"]),
         str(work / "cytoplex_out.cpx"),
         "--threads",
-        ",".join(str(count) for count in threads),
+        str(threads),
         "--repeats",
-        str(repeats),
+        "1",
         "--with-write",
     ]
-    runs: dict[str, dict[str, Any]] = {}
-    for report in _json_lines(_run(command)):
-        seconds = dict(report["seconds"])
-        seconds["total"] = round(report["cumulative"]["write"], 3)
-        peak_mb = dict(report["peak_mb"])
-        peak_mb["total"] = max(peak_mb.values())
-        runs[str(report["threads"])] = {"seconds": seconds, "peak_mb": peak_mb}
-    return runs
+    return _json_lines(_run(command))[-1]
 
 
-def run_scanpy(
-    data: dict[str, Any], work: Path, threads: int, repeats: int, data_dir: Path
-) -> dict[str, Any]:
-    """Measure scanpy per step with ``run_scanpy.py``: warm time, cold peak RSS.
+def cytoplex_summary(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The medians of several :func:`cytoplex_once`.
+
+    Parameters
+    ----------
+    runs : Sequence[Mapping[str, Any]]
+        One per repeat.
+
+    Returns
+    -------
+    dict[str, Any]
+        ``seconds`` per step, the difference of the medians of two prefixes (``write``: of
+        the full plan and the ``umap`` prefix), with ``total`` the full plan's to
+        ``sink_zarr``; ``peak_mb``, the largest.
+    """
+    names = list(runs[0]["cumulative"])
+    through = {
+        name: statistics.median(run["cumulative"][name] for run in runs)
+        for name in names
+    }
+    # `write` is last and `umap` before it, so each step's prefix is the one before.
+    before = [0.0, *(through[name] for name in names[:-1])]
+    seconds = {
+        name: round(through[name] - start, 3)
+        for name, start in zip(names, before, strict=True)
+    }
+    peak_mb = {name: max(run["peak_mb"][name] for run in runs) for name in names}
+    return {
+        "seconds": {**seconds, "total": round(through["write"], 3)},
+        "peak_mb": {**peak_mb, "total": max(peak_mb.values())},
+    }
+
+
+def _scanpy_command(data: dict[str, Any], work: Path, threads: int) -> list[str]:
+    output = str(work / "scanpy_out.h5ad")
+    command = [sys.executable, str(WORKFLOW / "run_scanpy.py"), str(data["h5ad"])]
+    return [*command, output, "--threads", str(threads)]
+
+
+def scanpy_once(data: dict[str, Any], work: Path, threads: int) -> dict[str, Any]:
+    """Run ``run_scanpy.py`` once, warmed up; what it printed.
 
     Parameters
     ----------
     data : dict[str, Any]
         From :func:`prepare`.
     work : Path
-        Scratch folder for the written ``.h5ad``.
+        Folder for the written ``.h5ad``.
     threads : int
         Thread cap (``--threads``).
-    repeats : int
-        Warm runs (median per step).
+
+    Returns
+    -------
+    dict[str, Any]
+        ``seconds`` and ``peak_mb`` per step, ``n_cells_kept``, ``n_clusters``.
+    """
+    # Warm up on the whole dataset: a 6,000-cell warm-up (10.8's) left numba code of
+    # pynndescent uncompiled, and 10k cells' neighbours then took 46.8 s against 0.28 s
+    # (task 10.3, memory/workflow_benchmark.md).
+    warmup = ["--warmup", str(data["shape"]["n_cells"])]
+    return _json_lines(_run(_scanpy_command(data, work, threads) + warmup))[-1]
+
+
+def scanpy_summary(
+    warm: Sequence[Mapping[str, Any]],
+    data: dict[str, Any],
+    work: Path,
+    threads: int,
+    data_dir: Path,
+) -> dict[str, Any]:
+    """The medians of several :func:`scanpy_once`, and the peak RSS of one cold run.
+
+    Parameters
+    ----------
+    warm : Sequence[Mapping[str, Any]]
+        One per repeat.
+    data : dict[str, Any]
+        From :func:`prepare`.
+    work : Path
+        Folder for the written ``.h5ad``.
+    threads : int
+        Thread cap (``--threads``).
     data_dir : Path
         Where the cold run's empty numba cache goes (removed afterwards).
 
@@ -277,21 +357,10 @@ def run_scanpy(
         ``seconds`` (warm medians), ``peak_mb`` (the cold run's), ``cold_seconds``,
         ``n_cells_kept``, ``n_clusters``.
     """
-    script = str(WORKFLOW / "run_scanpy.py")
-    output = str(work / "scanpy_out.h5ad")
-    # Warm up on the whole dataset: a 6,000-cell warm-up (10.8's) left numba code of
-    # pynndescent uncompiled, and 10k cells' neighbours then took 46.8 s against 0.28 s
-    # (task 10.3, memory/workflow_benchmark.md).
-    warmup = data["shape"]["n_cells"]
-    warm_command = [sys.executable, script, str(data["h5ad"]), output]
-    warm_command += ["--threads", str(threads), "--warmup", str(warmup)]
-    warm = [_json_lines(_run(warm_command))[-1] for _ in range(repeats)]
     cache = Path(tempfile.mkdtemp(prefix="numba-cold-", dir=data_dir))
     try:
         environment = {**os.environ, "NUMBA_CACHE_DIR": str(cache)}
-        cold_command = [sys.executable, script, str(data["h5ad"]), output]
-        cold_command += ["--threads", str(threads)]
-        cold = _json_lines(_run(cold_command, environment))[-1]
+        cold = _json_lines(_run(_scanpy_command(data, work, threads), environment))[-1]
     finally:
         shutil.rmtree(cache, ignore_errors=True)
     seconds = {
@@ -307,6 +376,80 @@ def run_scanpy(
         "n_cells_kept": warm[0]["n_cells_kept"],
         "n_clusters": warm[0]["n_clusters"],
     }
+
+
+def disagreement(found: Mapping[str, Any]) -> str | None:
+    """What two workflow outputs differ in, or ``None`` if they agree.
+
+    Parameters
+    ----------
+    found : Mapping[str, Any]
+        What ``compare_labels.py`` printed.
+
+    Returns
+    -------
+    str or None
+        A one-line problem.
+    """
+    cells = found["cells"]
+    if not cells["scanpy"] == cells["cytoplex"] == cells["shared"]:
+        return f"the tools kept other cells: {cells}"
+    if not found["ari"] >= LEAST_AGREEMENT:
+        return f"the Leiden clusters differ: ARI {found['ari']}"
+    return None
+
+
+def run_workflow(
+    data: dict[str, Any],
+    work: Path,
+    threads: int,
+    repeats: int,
+    tools: Sequence[str],
+    data_dir: Path,
+) -> dict[str, Any]:
+    """Measure the workflow at one thread count, cytoplex and scanpy in turn.
+
+    Parameters
+    ----------
+    data : dict[str, Any]
+        From :func:`prepare`.
+    work : Path
+        Folder for the outputs.
+    threads : int
+        Threads of the runs.
+    repeats : int
+        Runs per tool (median).
+    tools : Sequence[str]
+        Those to run; ``rapids`` is left to :func:`run_rapids`.
+    data_dir : Path
+        For :func:`scanpy_summary`.
+
+    Returns
+    -------
+    dict[str, Any]
+        Tool to its ``seconds`` and ``peak_mb``, and with both tools ``agreement`` (the ARI).
+        With a ``problem`` instead of any numbers if their results differ.
+    """
+    once = {"cytoplex": cytoplex_once, "scanpy": scanpy_once}
+    names = [name for name in once if name in tools]
+    runs: dict[str, list[dict[str, Any]]] = {name: [] for name in names}
+    result: dict[str, Any] = {}
+    for number in range(repeats):
+        for name in names if number % 2 == 0 else reversed(names):
+            runs[name].append(once[name](data, work, threads))
+        if number == 0 and len(names) == 2:
+            script = str(WORKFLOW / "compare_labels.py")
+            outputs = [str(work / "scanpy_out.h5ad"), str(work / "cytoplex_out.cpx")]
+            found = _json_lines(_run([sys.executable, script, *outputs]))[-1]
+            problem = disagreement(found)
+            if problem is not None:
+                return {"problem": problem}
+            result["agreement"] = found["ari"]
+    if "cytoplex" in runs:
+        result["cytoplex"] = cytoplex_summary(runs["cytoplex"])
+    if "scanpy" in runs:
+        result["scanpy"] = scanpy_summary(runs["scanpy"], data, work, threads, data_dir)
+    return result
 
 
 def rapids_unavailable() -> str | None:
@@ -399,14 +542,80 @@ def run_kernels() -> dict[str, float]:
     return kernels
 
 
+def _stay_awake() -> None:
+    """Keep a Mac from sleeping for lack of input until this process ends: a run of hours
+    would stop halfway, and the wall time of the call it stopped in would be wrong."""
+    if sys.platform == "darwin":
+        with contextlib.suppress(OSError):
+            subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+
+
+def _uncovered(
+    baseline: Mapping[str, Any], steps: Sequence[str], shape_names: Sequence[str]
+) -> list[str]:
+    """The baseline's ``SHAPE/STEP`` that a run of ``steps`` on ``shape_names`` lacks."""
+    return [
+        f"{shape}/{step}"
+        for shape, on_shape in baseline.get("steps", {}).items()
+        for step in on_shape["steps"]
+        if shape not in shape_names or step not in steps
+    ]
+
+
 def main() -> int:
     """Run the suite; write and print the table; return the exit status."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--sizes", default=DEFAULT_SIZES)
-    parser.add_argument("--threads", default="1,4")
+    parser.add_argument(
+        "--sizes", default=None, help=f"the workflow's data (default {DEFAULT_SIZES})"
+    )
+    parser.add_argument(
+        "--steps",
+        default=None,
+        help="comma list of steps, 'all' or 'none' (default); without --sizes, only them",
+    )
+    parser.add_argument(
+        "--shapes", default=None, help=f"the steps' data (default {DEFAULT_SHAPES})"
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="every size, step and shape but 1M cells, on 1, 4 and all threads",
+    )
+    parser.add_argument(
+        "--million", action="store_true", help="with --all: the 1M-cell shape too"
+    )
+    parser.add_argument(
+        "--threads", default=None, help="comma list; 'all' is every core (default 1,4)"
+    )
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument(
+        "--rounds", type=int, default=5, help="timed runs per tool of a step"
+    )
+    parser.add_argument(
+        "--no-limits", action="store_true", help="do not look for the memory limits"
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=1800.0,
+        help="seconds one run of a step may take",
+    )
+    parser.add_argument(
+        "--keep-free-gb",
+        type=float,
+        default=60.0,
+        help="refuse to write inputs or outputs that would leave less disk space",
+    )
+    parser.add_argument(
+        "--keep-million", action="store_true", help="do not delete the 1M-cell inputs"
+    )
+    parser.add_argument(
+        "--clean",
+        action="store_true",
+        help="delete the generated inputs of the steps and exit",
+    )
     parser.add_argument("--tools", default=",".join(TOOLS))
     parser.add_argument("--no-kernels", action="store_true")
     parser.add_argument("--data-dir", type=Path, default=ROOT / ".cache" / "benchmarks")
@@ -422,22 +631,67 @@ def main() -> int:
     parser.add_argument(
         "--smoke",
         action="store_true",
-        help="500 cells, cytoplex only, 1 thread, 1 repeat, no kernels, no baseline",
+        help="every step on small data, the workflow on 500 cells with cytoplex only, one "
+        "round, no kernels, no baseline",
     )
     arguments = parser.parse_args()
+    data_dir: Path = arguments.data_dir.resolve()
+    if arguments.clean:
+        freed = shapes.clean(data_dir)
+        print(f"Deleted {freed / 1e9:.1f} GB of generated inputs.")
+        return 0
+    every_shape = [name for name, shape in shapes.SHAPES.items() if not shape.opt_in]
+    if arguments.million and not arguments.all:
+        parser.error(
+            "--million goes with --all; else name the shape: --shapes cells-1m"
+        )
     if arguments.smoke:
-        arguments.sizes, arguments.threads, arguments.repeats = "smoke", "1", 1
+        arguments.sizes, arguments.threads, arguments.repeats = "smoke", "2", 1
         arguments.tools, arguments.no_kernels = "cytoplex", True
-    sizes = arguments.sizes.split(",")
+        arguments.steps, arguments.shapes = "all", ",".join(every_shape)
+        arguments.rounds = 1
+        # Its shapes are those of the run, with fewer cells: 100k would be 10k again.
+        arguments.shapes = arguments.shapes.replace("cells-100k,", "")
+    elif arguments.all:
+        arguments.sizes = arguments.sizes or "pbmc3k,10k,50k,100k"
+        arguments.threads = arguments.threads or "1,4,all"
+        arguments.steps = arguments.steps or "all"
+        million = ["cells-1m"] if arguments.million else []
+        arguments.shapes = arguments.shapes or ",".join([*every_shape, *million])
+    if arguments.steps is None and arguments.shapes is not None:
+        arguments.steps = "all"
+    if arguments.steps in (None, "none"):
+        steps: list[str] = []
+    elif arguments.steps == "all":
+        steps = list(known_steps())
+    else:
+        steps = arguments.steps.split(",")
+    only_steps = bool(steps) and arguments.sizes is None
+    if only_steps:
+        arguments.no_kernels = True
+    sizes = [] if only_steps else (arguments.sizes or DEFAULT_SIZES).split(",")
+    shape_names = (arguments.shapes or DEFAULT_SHAPES).split(",") if steps else []
     tools = arguments.tools.split(",")
-    for name, accepted in ((sizes, SIZES), (tools, TOOLS)):
+    for name, accepted in (
+        (sizes, SIZES),
+        (tools, TOOLS),
+        (steps, known_steps()),
+        (shape_names, shapes.SHAPES),
+    ):
         unknown = [value for value in name if value not in accepted]
         if unknown:
             parser.error(f"unknown {unknown}; accepted: {', '.join(accepted)}")
     try:
-        threads = [int(count) for count in arguments.threads.split(",")]
+        threads = [
+            (os.cpu_count() or 1) if count == "all" else int(count)
+            for count in (arguments.threads or "1,4").split(",")
+        ]
     except ValueError:
-        parser.error(f"--threads must be a comma list of integers: {arguments.threads}")
+        parser.error(
+            f"--threads must be a comma list of integers or 'all': {arguments.threads}"
+        )
+    # Each once: 'all' may be a count that is named too.
+    threads = list(dict.fromkeys(threads))
     if arguments.update_baseline and (
         arguments.smoke
         or "cytoplex" not in tools
@@ -460,14 +714,19 @@ def main() -> int:
                 parser.error(f"baseline {baseline_path} is not valid JSON: {error}")
         elif arguments.baseline is not None:
             parser.error(f"no baseline at {baseline_path}")
-    if arguments.repeats < 1 or any(count < 1 for count in threads):
-        parser.error("--repeats and every --threads count must be at least 1")
+    if min(arguments.repeats, arguments.rounds, *threads) < 1:
+        parser.error("--repeats, --rounds and every --threads count must be at least 1")
+    if arguments.update_baseline and baseline_path.exists():
+        lost = _uncovered(json.loads(baseline_path.read_text()), steps, shape_names)
+        if lost:
+            parser.error(
+                f"--update-baseline: the baseline has steps this run does not: {lost}"
+            )
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
     output: Path = arguments.output or ROOT / "target" / "benchmarks" / (
         "smoke" if arguments.smoke else f"run-{stamp}"
     )
     output.mkdir(parents=True, exist_ok=True)
-    data_dir: Path = arguments.data_dir.resolve()
 
     result: dict[str, Any] = {
         "created": stamp,
@@ -477,8 +736,12 @@ def main() -> int:
             "threads": threads,
             "repeats": arguments.repeats,
             "tools": tools,
+            "steps": steps,
+            "shapes": shape_names,
+            "rounds": arguments.rounds,
         },
         "workflow": {},
+        "steps": {},
         "kernels": {},
         "notices": [],
     }
@@ -488,31 +751,47 @@ def main() -> int:
     rapids_reason = rapids_unavailable() if "rapids" in tools else None
     if rapids_reason is not None:
         notices.append(f"rapids-singlecell: skipped, {rapids_reason}.")
-    for size in sizes:
-        data = prepare(size, data_dir)
-        work = data_dir / size / "work"
-        work.mkdir(exist_ok=True)
-        size_result: dict[str, Any] = {
-            "shape": data["shape"],
-            "convert_seconds": data["convert_seconds"],
-            "threads": {str(count): {} for count in threads},
-        }
-        if "cytoplex" in tools:
-            for count, run in run_cytoplex(
-                data, work, threads, arguments.repeats
-            ).items():
-                size_result["threads"][count]["cytoplex"] = run
-        for count in threads:
-            tools_result = size_result["threads"][str(count)]
-            if "scanpy" in tools:
-                tools_result["scanpy"] = run_scanpy(
-                    data, work, count, arguments.repeats, data_dir
+    failures: list[str] = []
+    settings = Settings(
+        threads=threads,
+        rounds=arguments.rounds,
+        data_dir=data_dir,
+        keep_free=int(arguments.keep_free_gb * shapes.GIGABYTE),
+        timeout=arguments.timeout,
+        limits=not arguments.no_limits,
+        keep_opt_in=arguments.keep_million,
+        smoke=arguments.smoke,
+    )
+    # The smoke run times nothing, so it need not wait for one that does.
+    alone = contextlib.nullcontext() if arguments.smoke else one_at_a_time()
+    _stay_awake()
+    with alone:
+        for size in sizes:
+            data = prepare(size, data_dir, settings.keep_free)
+            work = data_dir / size / "work"
+            work.mkdir(exist_ok=True)
+            size_result: dict[str, Any] = {
+                "shape": data["shape"],
+                "convert_seconds": data["convert_seconds"],
+                "threads": {},
+            }
+            for count in threads:
+                run = run_workflow(
+                    data, work, count, arguments.repeats, tools, data_dir
                 )
-            if "rapids" in tools and rapids_reason is None:
-                tools_result["rapids"] = run_rapids(
-                    data, work, count, arguments.repeats
-                )
-        result["workflow"][size] = size_result
+                if "problem" in run:
+                    failures.append(
+                        f"workflow, {size}, {count} threads: {run['problem']}"
+                    )
+                elif "rapids" in tools and rapids_reason is None:
+                    run["rapids"] = run_rapids(data, work, count, arguments.repeats)
+                size_result["threads"][str(count)] = run
+            shutil.rmtree(work, ignore_errors=True)
+            result["workflow"][size] = size_result
+        if steps:
+            result["steps"] = run_steps(steps, shape_names, settings)
+            failures += problems(result["steps"])
+    result["problems"] = failures
     if not arguments.no_kernels:
         result["kernels"] = run_kernels()
 
@@ -520,6 +799,8 @@ def main() -> int:
     absent: list[str] = []
     if arguments.smoke:
         notices.append("Smoke run: the harness works; no baseline comparison.")
+    elif arguments.update_baseline and failures:
+        notices.append("Not written as the baseline: see the problems below.")
     elif arguments.update_baseline:
         notices.append(f"Wrote this run as the baseline {baseline_path.name}.")
     elif baseline is None:
@@ -544,13 +825,15 @@ def main() -> int:
                 notices.append(
                     f"The baseline is provisional: {baseline['provisional']}"
                 )
-    table = markdown(result, changes, absent)
+    table = markdown(result, changes, absent, known_steps())
     (output / "results.json").write_text(json.dumps(result, indent=1) + "\n")
     (output / "results.md").write_text(table + "\n")
-    if arguments.update_baseline:
+    if arguments.update_baseline and not failures:
         baseline_path.write_text(json.dumps(result, indent=1) + "\n")
     print(table)
     print(f"Wrote {output / 'results.md'} and results.json.", file=sys.stderr)
+    if failures:
+        return 4
     regressed = changes is not None and any(change.regressed for change in changes)
     return 1 if regressed or absent else 0
 
