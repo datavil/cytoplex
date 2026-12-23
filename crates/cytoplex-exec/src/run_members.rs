@@ -15,13 +15,12 @@
 //! anything new (the stages do).
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
 
 use cytoplex_core::Axis;
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::GivenValues;
-use cytoplex_store::{FloatValues, PcaVariance, read_embedding, read_graph};
+use cytoplex_store::{AtlasSource, FloatValues, PcaVariance};
 use zarrs::storage::ReadableStorageTraits;
 
 use crate::block_stream::{StreamSource, Windows};
@@ -205,15 +204,15 @@ fn row_index(keys: &[u64]) -> Vec<u32> {
 /// The scanned store's embeddings and graphs a run reads, each read once.
 #[derive(Debug)]
 pub(crate) struct StoredMembers {
-    store: String,
+    source: AtlasSource,
     embeddings: BTreeMap<String, Arc<Rows>>,
     graphs: BTreeMap<String, Arc<KeyedGraph>>,
 }
 
 impl StoredMembers {
-    pub(crate) fn new(store: &str) -> Self {
+    pub(crate) fn new(source: &AtlasSource) -> Self {
         Self {
-            store: store.to_owned(),
+            source: source.clone(),
             embeddings: BTreeMap::new(),
             graphs: BTreeMap::new(),
         }
@@ -223,7 +222,7 @@ impl StoredMembers {
         if let Some(rows) = self.embeddings.get(name) {
             return Ok(Arc::clone(rows));
         }
-        let embedding = read_embedding(Path::new(&self.store), name)?;
+        let embedding = self.source.embedding(name)?;
         let keys = Arc::new((0..embedding.n_rows()).collect());
         let width = usize::try_from(embedding.width).unwrap_or(usize::MAX);
         let rows = Arc::new(Rows::new(keys, width, embedding.values).with_pca(embedding.pca));
@@ -235,7 +234,7 @@ impl StoredMembers {
         if let Some(graph) = self.graphs.get(name) {
             return Ok(Arc::clone(graph));
         }
-        let graph = read_graph(Path::new(&self.store), name)?;
+        let graph = self.source.graph(name)?;
         let keyed = Arc::new(KeyedGraph {
             cells: Arc::new((0..graph.n_cells()).collect()),
             indptr: graph.indptr,

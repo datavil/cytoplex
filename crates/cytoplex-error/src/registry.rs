@@ -1735,7 +1735,7 @@ impl CytoplexError {
             },
             Self::StoreChanged {
                 store: "pbmc.cpx".to_owned(),
-                problem: "its schema.json is not the one the plan read".to_owned(),
+                problem: "the file was written to or replaced (its modification time is another)".to_owned(),
             },
             Self::AggregateGroups {
                 by: "metacells".to_owned(),

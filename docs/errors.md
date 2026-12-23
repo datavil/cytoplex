@@ -369,7 +369,7 @@ A store or .h5ad file was changed on disk after a plan scanned it.
 - Hint: `scan it again and rebuild the plan; a plan answers from the data as it was when scanned`
 - Fields:
     - `store` (str): The path of the store or .h5ad file. Example: `pbmc.cpx`.
-    - `problem` (str): What differs from the scan's snapshot. Example: `its schema.json is not the one the plan read`.
+    - `problem` (str): What differs from the scan's snapshot. Example: `the file was written to or replaced (its modification time is another)`.
 
 ## CP-E128
 

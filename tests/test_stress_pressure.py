@@ -7,9 +7,8 @@
 - several processes read one store while another replaces it;
 - a run with a ``memory_limit`` of some GB stays below it, or is refused before it starts.
 
-Three tests are expected to fail (``xfail``, to be taken off once cytoplex is fixed): a
-changed byte in a value, a store replaced by one of the same shape, and ``.h5ad`` writes
-that keep failing in one process.
+Two tests are expected to fail (``xfail``, to be taken off once cytoplex is fixed): a
+changed byte in a value, and ``.h5ad`` writes that keep failing in one process.
 
 On purpose only: ``CYTOPLEX_LARGE_CELLS`` (cells of the large store, 1500000 needs a few
 GB of disk and removes them) and ``CYTOPLEX_SMALL_DISK`` (a folder on an empty volume of
@@ -560,41 +559,92 @@ def test_several_processes_read_one_store(versions: tuple[Path, Path]) -> None:
     assert set(reports) == {"[1]"}
 
 
+@pytest.mark.parametrize("name", ["store.cpx", "folder.cpx"])
 def test_replaced_while_others_read(
-    versions: tuple[Path, Path], tmp_path: Path
+    versions: tuple[Path, Path], tmp_path: Path, name: str
 ) -> None:
-    """Every read ends, in values or a coded error, and no write fails. That a read may mix
-    both versions, or miss entries of the store being deleted, is the known fault of
-    ``test_a_replaced_store_is_refused``; how often it happens is luck, so it is printed."""
-    target = tmp_path / "store.cpx"
-    WRITES["store.cpx"](versions[0], target)
+    """Every read ends in the values of one version or a coded error, never in a mix of
+    both or a part of one, and no write fails."""
+    target = tmp_path / name
+    WRITES[name](versions[0], target)
     readers = _readers(target, 3, 0.7 * SCALE)
     writes = 0
     while any(reader.poll() is None for reader in readers):
         writes += 1
-        WRITES["store.cpx"](versions[writes % 2], target)
+        WRITES[name](versions[writes % 2], target)
     reports = _reports(readers)
     print(f"{writes} writes, reads: {dict(reports)}")
-    assert set(reports) <= {"[1]", "[2]", "[1, 2]", "incomplete", "refused"}
-    assert reports["[1]"] + reports["[2]"] > 0
+    assert set(reports) <= {"[1]", "[2]", "refused"}
     # The last write is whole once nobody writes.
     assert _version_at(target) == writes % 2 + 1
 
 
-@pytest.mark.xfail(
-    strict=True, reason="a store is compared by its schema only, not by which one it is"
-)
+READS: dict[str, Callable[[Atlas], object]] = {
+    "cells": lambda atlas: atlas.cells.to_polars(),
+    "lazy cells": lambda atlas: atlas.cells.lazy().collect(),
+    "features": lambda atlas: atlas.features.to_polars(),
+    "layer": lambda atlas: atlas.layer("counts").to_scipy(),
+    "batches": lambda atlas: list(atlas.layer("counts").to_batches(n_cells=5000)),
+    "to_anndata": lambda atlas: atlas.to_anndata(),
+    "cell_ids": lambda atlas: atlas.cell_ids(),
+    "select": lambda atlas: atlas.select("0"),
+    "metadata": lambda atlas: atlas.metadata(),
+    "collect": lambda atlas: atlas.log1p(layer="counts", into="log").collect(),
+}
+
+
+@pytest.mark.parametrize("name", ["store.cpx", "folder.cpx"])
 def test_a_replaced_store_is_refused(
-    versions: tuple[Path, Path], tmp_path: Path
+    versions: tuple[Path, Path], tmp_path: Path, name: str
 ) -> None:
     """Else one plan gives the cells of one store and the matrix of another."""
-    target = tmp_path / "store.cpx"
-    WRITES["store.cpx"](versions[0], target)
-    atlas = cytoplex.scan(target)
-    cells = atlas.cells.to_polars()["version"].unique().to_list()
-    WRITES["store.cpx"](versions[1], target)
-    found = attempt(lambda: atlas.layer("counts").to_scipy())
-    assert found is None or np.unique(found.data).tolist() == cells
+    target = tmp_path / name
+    WRITES[name](versions[0], target)
+    atlas = cytoplex.scan(target).with_default_layer("counts")
+    for read in READS.values():
+        read(atlas)
+    WRITES[name](versions[1], target)
+    for what, read in READS.items():
+        with pytest.raises(cytoplex.CorruptStoreError) as raised:
+            read(atlas)
+        assert raised.value.code == "CP-E127", what
+    # The new store has to be scanned. A saved plan reads the store it first finds.
+    assert _version_at(target) == 2
+    saved = cytoplex.from_json(cytoplex.scan(target).to_json())
+    assert _found(saved.to_anndata()) == {2}
+    WRITES[name](versions[0], target)
+    with pytest.raises(cytoplex.CorruptStoreError):
+        saved.to_anndata()
+
+
+@pytest.mark.parametrize("name", ["store.cpx", "folder.cpx"])
+@pytest.mark.parametrize("sink", ["file.h5ad", "store.cpx"])
+def test_replaced_during_a_run(
+    versions: tuple[Path, Path], tmp_path: Path, name: str, sink: str
+) -> None:
+    """The run that reads the store is refused too, and leaves no target; one that had read
+    everything by then gives the first version alone."""
+    source, target = tmp_path / name, tmp_path / f"out-{sink}"
+    WRITES[name](versions[0], source)
+    replaced: list[int] = []
+
+    def replace(done: int, total: int) -> None:
+        if not replaced:
+            replaced.append(total - done)
+            WRITES[name](versions[1], source)
+
+    plan = cytoplex.scan(source).log1p(layer="counts", into="log")
+    plan = plan.pca(layer="log", n_components=2, seed=0)
+    write = plan.sink_h5ad if sink.endswith(".h5ad") else plan.sink_zarr
+    try:
+        write(target, progress=replace, threads=1)
+    except cytoplex.CorruptStoreError as error:
+        assert error.code == "CP-E127"
+        assert not target.exists()
+    else:
+        assert _version_at(target) == 1
+    assert replaced
+    assert _leftovers(tmp_path) == []
 
 
 # --- Memory limits of some GB ------------------------------------------------------------

@@ -256,9 +256,15 @@ impl CellStage {
     }
 }
 
-/// What `scan` reads: the store, or the `.h5ad` file with its options (task 2.10).
+/// What `scan` reads: the store, or the `.h5ad` file with its options (task 2.10), as it
+/// was when scanned: reads of another version are `CP-E127`.
 pub fn scan_source(scan: &Scan) -> AtlasSource {
-    AtlasSource::new(scan.source(), scan.h5ad().cloned())
+    let source = AtlasSource::new(scan.source(), scan.h5ad().cloned());
+    let version = match source.h5ad() {
+        None => scan.version(|| source.stamp().ok()),
+        Some(_) => None,
+    };
+    source.with_scanned(version)
 }
 
 /// One output of a physical plan, lowered to a scan and a chain of streamed operators.
@@ -402,8 +408,9 @@ impl Pipeline {
         stage_nodes.reverse();
         let root = scan.root();
         let schema = root.schema();
+        let source = scan_source(root);
         let members = resolve_members(&mut stages, nodes, schema)?;
-        substitute_recipes(&mut stages, &mut Recipes::new(root.source(), schema))?;
+        substitute_recipes(&mut stages, &mut Recipes::new(&source, schema))?;
         check_leaves(&stages)?;
         if let Some(sink) = &mut sink {
             sink.set_members(&members);
@@ -432,7 +439,7 @@ impl Pipeline {
         let output_layers = layer_names(output_entry.reads()).collect();
         Ok(Self {
             store: root.source().to_owned(),
-            source: scan_source(root),
+            source,
             grid,
             layers,
             stages,
@@ -644,7 +651,7 @@ impl Pipeline {
                 joins.insert(position, tables.cell_step(stage, &[], gpu.as_ref(), &[])?);
             }
         }
-        let mut members = StoredMembers::new(&self.store);
+        let mut members = StoredMembers::new(&self.source);
         // The rows each `neighbors` node searched (row-major, width), for umap's
         // placement of graph components.
         let mut searched: BTreeMap<usize, Rows> = BTreeMap::new();

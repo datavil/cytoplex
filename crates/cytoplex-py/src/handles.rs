@@ -1145,7 +1145,7 @@ impl PyEmbedding {
             &Returned::Member(Member::Embedding(self.handle.schema().name.clone())),
         )?;
         let name = self.handle.schema().name.as_str();
-        py.detach(|| cytoplex_store::read_embedding(store.source.path(), name))
+        py.detach(|| store.source.embedding(name))
             .map_err(|error| to_py_err(py, &error))
     }
 
@@ -1569,7 +1569,7 @@ impl PyGraph {
             &Returned::Member(Member::Graph(self.handle.schema().name.clone())),
         )?;
         let name = self.handle.schema().name.as_str();
-        py.detach(|| cytoplex_store::read_graph(store.source.path(), name))
+        py.detach(|| store.source.graph(name))
             .map_err(|error| to_py_err(py, &error))
     }
 }

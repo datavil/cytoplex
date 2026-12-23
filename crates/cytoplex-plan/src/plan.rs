@@ -113,7 +113,21 @@ impl Plan {
         feature_ids: cytoplex_core::FeatureIds,
         h5ad: Option<cytoplex_core::H5adScan>,
     ) -> Arc<Self> {
-        let scan = Scan::new(source, schema, feature_ids).with_h5ad(h5ad);
+        Self::of_scan(Scan::new(source, schema, feature_ids).with_h5ad(h5ad))
+    }
+
+    /// [`Plan::scan`] of the version `stamp` of the store at `source`: a run on another is
+    /// refused (issue 77).
+    pub fn scan_version(
+        source: impl Into<String>,
+        schema: cytoplex_core::AtlasSchema,
+        feature_ids: cytoplex_core::FeatureIds,
+        stamp: cytoplex_core::FileStamp,
+    ) -> Arc<Self> {
+        Self::of_scan(Scan::new(source, schema, feature_ids).with_version(stamp))
+    }
+
+    fn of_scan(scan: Scan) -> Arc<Self> {
         let state = NodeState::root(
             scan.shared_source(),
             scan.output_schema(),

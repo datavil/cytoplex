@@ -15,7 +15,6 @@
 //! run, task 6.19), read a layer outside the features
 //! leaves, or decide how a name resolves (`cytoplex_core::Resolver` does).
 
-use std::path::Path;
 use std::sync::Arc;
 
 use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, FeatureExpr, Source};
@@ -712,32 +711,28 @@ pub fn names(plan: &Plan) -> Result<DataFrame, polars::prelude::PolarsError> {
 ///
 /// # Errors
 /// `CP-E110` if the file cannot be read (an `.h5ad` file has none), `CP-E304` if it is
-/// not JSON.
+/// not JSON, `CP-E127` if the store was replaced since the scan.
 pub fn provenance<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'py, PyAny>> {
-    let source = plan.root().source();
-    if plan.root().h5ad().is_some() || cytoplex_store::is_h5ad(Path::new(source)) {
+    let source = scan_source(plan.root());
+    if source.h5ad().is_some() {
         let error = CytoplexError::StoreIo {
             operation: "read provenance.json".to_owned(),
-            path: source.to_owned(),
+            path: plan.root().source().to_owned(),
             detail: "it is an .h5ad file, which has no provenance.json; only a cytoplex store has"
                 .to_owned(),
         };
         return Err(to_py_err(py, &error));
     }
-    let path = Path::new(source).join("provenance.json");
+    let path = source.path().join("provenance.json");
     let text = py
         .detach(|| {
-            let bytes = cytoplex_store::read_store_file(Path::new(source), "provenance.json")?;
-            String::from_utf8(bytes).map_err(std::io::Error::other)
-        })
-        .map_err(|error| {
-            let error = CytoplexError::StoreIo {
+            String::from_utf8(source.provenance()?).map_err(|error| CytoplexError::StoreIo {
                 operation: "read provenance.json".to_owned(),
                 path: path.display().to_string(),
                 detail: error.to_string(),
-            };
-            to_py_err(py, &error)
-        })?;
+            })
+        })
+        .map_err(|error| to_py_err(py, &error))?;
     py.import("json")?
         .call_method1("loads", (text,))
         .map_err(|error| {
@@ -749,7 +744,7 @@ pub fn provenance<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'py, PyAn
                 return error;
             }
             let error = CytoplexError::NoProvenancePlan {
-                store: source.to_owned(),
+                store: plan.root().source().to_owned(),
                 problem: format!("{} is not JSON ({})", path.display(), error.value(py)),
             };
             to_py_err(py, &error)

@@ -722,6 +722,15 @@ cannot be replayed to the same store.
    after a kill between the two renames of an overwrite, the old store there is the only
    copy.
 
+**Readers** find a replaced store by its `schema.json`, or by the one file, which every write
+replaces: its length and modification time are another's. cytoplex remembers them when it scans
+a local store and compares them after every read, a layer's after every window of blocks. As a
+store never comes back once it is replaced, what was read before a comparison that agrees came
+from one store; otherwise the read is `CP-E127` (issue 77). What this does not find: a file
+inside a store's folder that something other than cytoplex changes or deletes while
+`schema.json` stays; and a store of the same length written within one tick of the file
+system's clock (nanoseconds to 10 ms on most systems, up to 2 s on FAT and some network disks).
+
 Implemented by `cytoplex_store::StoreWriter` (2.5). If the target exists, it fails with
 `CP-E118`; with overwrite it replaces only a cytoplex store (a folder or a
 one-file store, in either form, whose root `zarr.json` has
@@ -937,7 +946,8 @@ cytoplex writes this form unless told otherwise (`layout="folder"`). `cytoplex.p
 - **Checksums.** Each entry has the CRC-32 every zip has. Readers check it when they read a
   whole entry. Parts of a shard are checked as in a folder (§4.4).
 - **Reading.** A reader opens the file once, reads its list, and keeps the file open. A store
-  that is replaced meanwhile (§10.1) still reads as it was. Over a network every request
+  that is replaced meanwhile (§10.1) still reads as it was. A reader that opens it again
+  has to check that it is the same file, as for a folder (§10.1). Over a network every request
   names the version of the object it began with, where the server gives one, so a replaced
   object is an error and never a mix of two stores.
 - **Changing.** A one-file store is never changed in place. Adding a file to it with a zip

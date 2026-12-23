@@ -25,6 +25,7 @@ mod one_file_read;
 mod one_file_write;
 mod pack;
 mod remote_storage;
+mod replaced_store;
 mod round_trip;
 mod store_writer;
 mod store_writer_kill;

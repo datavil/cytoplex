@@ -12,7 +12,7 @@
 
 use std::num::NonZeroUsize;
 
-use cytoplex_core::{AtlasSchema, FileStamp, LayerDtype};
+use cytoplex_core::{AtlasSchema, LayerDtype};
 use cytoplex_error::CytoplexError;
 use cytoplex_store::{
     AxisSelection, CellBlock, CellValues, CsrMatrix, FilesystemLayerReader, TileGrid,
@@ -35,8 +35,6 @@ pub struct MatrixBatches {
 struct Reading {
     reader: FilesystemLayerReader,
     store: Materialized,
-    /// The version of the store every batch must come from.
-    stamp: FileStamp,
     layer: String,
     dtype: LayerDtype,
     /// Rows per batch.
@@ -60,19 +58,15 @@ impl MatrixBatches {
         dtype: LayerDtype,
         batch_cells: u64,
     ) -> Result<Self, CytoplexError> {
-        // The stamp comes first: a store replaced from here on has another one.
-        let stamp = store.source.stamp()?;
         if store.is_scanned_store() {
             store.source.check_schema(scanned)?;
         }
         let schema = store.source.schema()?;
         let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
-        let reader = store.source.layer_reader(layer, grid);
-        store.source.check_stamp(stamp)?;
+        let reader = store.source.layer_reader(layer, grid)?;
         let reading = Reading {
-            reader: reader?,
+            reader,
             store,
-            stamp,
             layer: layer.to_owned(),
             dtype,
             batch_cells,
@@ -108,7 +102,7 @@ impl Reading {
                 .map(Layer::Uint32),
         };
         // A replaced store explains any other error, so it is reported first.
-        self.store.source.check_stamp(self.stamp)?;
+        self.store.source.check_scanned()?;
         batch
     }
 

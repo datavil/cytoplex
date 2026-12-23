@@ -3,7 +3,8 @@
 //!
 //! Does: hold the store location, and the `AtlasSchema` and feature IDs read from it when
 //! the plan was built (R6: the plan resolves names against this one fixed snapshot,
-//! whatever happens to the store later). Its output schema is the store's, every size
+//! whatever happens to the store later), and which
+//! version of the store that was, in memory only (issue 77). Its output schema is the store's, every size
 //! exact. Changes no axis; per-cell (it streams the store's blocks).
 //! An aggregated atlas (task 6.19) is rooted on a scan with an [`Aggregate`] origin:
 //! a store not written yet, whose schema is the one the aggregation will write (cell
@@ -15,9 +16,9 @@
 //! Does not: open or read the store; the caller passes the schema and feature IDs in.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use cytoplex_core::{AtlasSchema, Axis, FeatureIds, H5adScan};
+use cytoplex_core::{AtlasSchema, Axis, FeatureIds, FileStamp, H5adScan};
 
 use crate::aggregate::Aggregate;
 use crate::node::{CellScope, LogicalNode};
@@ -32,6 +33,8 @@ pub struct Scan {
     feature_ids: Arc<FeatureIds>,
     /// How an `.h5ad` file is read in a store's place (task 2.10); `None` for a store.
     h5ad: Option<H5adScan>,
+    /// Which store is scanned.
+    version: StoreVersion,
     /// What writes the store, when a run has to write it first.
     origin: Option<Origin>,
     /// The root with an origin that this scan of the written store replaces for a run.
@@ -50,6 +53,18 @@ enum Origin {
     Collect(Arc<Plan>),
 }
 
+/// Which store a scan reads: its stamp when it was scanned, or else when it was first read
+/// (issue 77). It is not part of the plan: equal plans may differ in it, and the plan's JSON
+/// leaves it out, so a saved plan runs on a copy of its store.
+#[derive(Debug, Clone, Default)]
+struct StoreVersion(Arc<OnceLock<FileStamp>>);
+
+impl PartialEq for StoreVersion {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 impl Scan {
     /// A scan of the store at `source` whose `schema.json` is `schema` and whose
     /// `features.parquet` holds `feature_ids`.
@@ -59,6 +74,7 @@ impl Scan {
             schema: Arc::new(schema),
             feature_ids: Arc::new(feature_ids),
             h5ad: None,
+            version: StoreVersion::default(),
             origin: None,
             stands_for: None,
             writer: None,
@@ -69,6 +85,13 @@ impl Scan {
     #[must_use]
     pub(crate) fn with_h5ad(mut self, h5ad: Option<H5adScan>) -> Self {
         self.h5ad = h5ad;
+        self
+    }
+
+    /// This scan of the version `stamp` of its store.
+    #[must_use]
+    pub(crate) fn with_version(self, stamp: FileStamp) -> Self {
+        self.version(|| Some(stamp));
         self
     }
 
@@ -165,6 +188,18 @@ impl Scan {
     /// How the `.h5ad` file at the source is read (task 2.10), or `None` for a store.
     pub fn h5ad(&self) -> Option<&H5adScan> {
         self.h5ad.as_ref()
+    }
+
+    /// The version of the store this scan reads: the one it was built with, or for a plan
+    /// that says none (from its JSON) what `now` gives the first time it is asked.
+    pub fn version(&self, now: impl FnOnce() -> Option<FileStamp>) -> Option<FileStamp> {
+        if self.version.0.get().is_none()
+            && let Some(stamp) = now()
+        {
+            // Another thread may have been first: its stamp is then this scan's.
+            let _ = self.version.0.set(stamp);
+        }
+        self.version.0.get().copied()
     }
 
     /// The store's schema, as read when the plan was built.

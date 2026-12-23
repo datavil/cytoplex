@@ -134,6 +134,10 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Fixed
 
+- A store that is replaced while an atlas reads it is refused (`CP-E127`), whatever the new one
+  holds. A new store with the same schema went unnoticed: one result could hold the cells of the
+  old store and the matrix of the new one, or lack entries. `scan()` the path again after
+  overwriting it. (#77)
 - `aggregate()` on a store that was written and scanned again no longer carries over the
   columns of `highly_variable_genes()`, or those `with_features()` computed from several layers,
   with the values of the cells the groups replace. New stores mark them (`from_cells` in

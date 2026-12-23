@@ -31,6 +31,7 @@ use zarrs::array_subset::ArraySubset;
 use zarrs::storage::ReadableStorageTraits;
 
 use crate::aligned_buffer::AlignedBuffer;
+use crate::atlas_source::AtlasSource;
 use crate::cell_block::{CellBlock, CellBlockParts, CellData};
 use crate::h5ad_layer::{H5Value, H5adLayer};
 use crate::layer_open::{OpenedLayer, ValueDtype, open_layer};
@@ -60,6 +61,8 @@ pub struct LayerReader<S: ?Sized> {
     store: String,
     grid: TileGrid,
     layer: Backing<S>,
+    /// The scanned store the blocks must come from, checked after every read of one.
+    source: Option<AtlasSource>,
 }
 
 /// A [`LayerReader`] of a local store or an `.h5ad` file.
@@ -137,7 +140,15 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
             store: store.to_owned(),
             grid,
             layer: Backing::Tiles(Box::new(layer)),
+            source: None,
         })
+    }
+
+    /// This reader of a layer of `source`: its blocks are refused (`CP-E127`) once another
+    /// store is in the place of the one scanned.
+    pub(crate) fn of_source(mut self, source: AtlasSource) -> Self {
+        self.source = Some(source);
+        self
     }
 
     /// The layer's tile grid.
@@ -593,6 +604,8 @@ impl LayerReader<StoreStorage> {
             layer: Backing::H5ad(Box::new(H5adLayer::open(path, layer, &grid, options)?)),
             store: path.display().to_string(),
             grid,
+            // It checks the file itself.
+            source: None,
         })
     }
 }
@@ -861,7 +874,11 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> Iterator for CellBlocks<'_, S>
                 .into_iter()
                 .flatten()
                 .collect();
-            self.ready.extend(window);
+            // Another store explains any other error, so it is reported first.
+            match reader.source.as_ref().map(AtlasSource::check_scanned) {
+                Some(Err(changed)) => self.ready.push_back(Err(changed)),
+                Some(Ok(())) | None => self.ready.extend(window),
+            }
             self.next = end;
         }
         let item = self.ready.pop_front()?;

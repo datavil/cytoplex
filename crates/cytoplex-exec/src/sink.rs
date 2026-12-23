@@ -645,7 +645,7 @@ impl Pipeline {
                 Some(features) => features.positions().to_vec(),
                 None => (0..features.height() as u64).collect(),
             };
-            let mut members = StoredMembers::new(&self.store);
+            let mut members = StoredMembers::new(&self.source);
             for (name, source) in &spec.embeddings {
                 let source = known(source.as_ref(), "embedding", name)?;
                 let rows = members.rows(source, statistics)?;

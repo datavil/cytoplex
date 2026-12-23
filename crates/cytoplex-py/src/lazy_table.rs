@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::Plan;
-use cytoplex_store::{AtlasSource, TableAxis, read_table_layout};
+use cytoplex_store::{AtlasSource, TableAxis};
 use polars::prelude::DataFrame;
 use pyo3::prelude::*;
 use pyo3::types::{PyCFunction, PyDict, PyIterator, PyList, PyTuple};
@@ -32,7 +32,7 @@ type SourceArguments<'py> = (
 /// The lazy frame over the `axis` table of `store`, the store the bare scan `plan` reads.
 ///
 /// # Errors
-/// Those of [`read_table_layout`].
+/// Those of [`AtlasSource::table_layout`].
 pub fn lazy_frame(
     py: Python<'_>,
     store: Materialized,
@@ -40,7 +40,7 @@ pub fn lazy_frame(
     axis: TableAxis,
 ) -> PyResult<Bound<'_, PyAny>> {
     let layout = py
-        .detach(|| read_table_layout(store.source.path(), axis))
+        .detach(|| store.source.table_layout(axis))
         .map_err(|error| to_py_err(py, &error))?;
     let schema = handoff::to_polars(py, layout.clone())?.getattr("schema")?;
     let source = PyCFunction::new_closure(

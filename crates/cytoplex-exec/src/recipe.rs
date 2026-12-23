@@ -22,10 +22,11 @@ use std::sync::Arc;
 use cytoplex_core::{AtlasSchema, Axis, ExprNode, Source};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{Columns, Plan};
+use cytoplex_store::AtlasSource;
 
 /// The recipes of a store's derived columns, the writing plan read on first use.
 pub(crate) struct Recipes<'a> {
-    store: &'a str,
+    source: &'a AtlasSource,
     schema: &'a AtlasSchema,
     plan: Option<StoredPlan>,
 }
@@ -38,10 +39,10 @@ enum StoredPlan {
 }
 
 impl<'a> Recipes<'a> {
-    /// The recipes of the store at `store`, whose schema is `schema`.
-    pub(crate) fn new(store: &'a str, schema: &'a AtlasSchema) -> Self {
+    /// The recipes of the store `source`, whose schema is `schema`.
+    pub(crate) fn new(source: &'a AtlasSource, schema: &'a AtlasSchema) -> Self {
         Self {
-            store,
+            source,
             schema,
             plan: None,
         }
@@ -178,7 +179,7 @@ impl<'a> Recipes<'a> {
             column: name.to_owned(),
             problem,
         };
-        let plan = match self.plan() {
+        let plan = match self.plan()? {
             StoredPlan::Found(plan) => plan,
             StoredPlan::Missing(problem) => {
                 return Err(no_recipe(format!(
@@ -219,19 +220,19 @@ impl<'a> Recipes<'a> {
     }
 
     /// The plan in the store's `provenance.json`, read once.
-    fn plan(&mut self) -> StoredPlan {
+    fn plan(&mut self) -> Result<StoredPlan, CytoplexError> {
         match &self.plan {
-            Some(plan) => plan.clone(),
+            Some(plan) => Ok(plan.clone()),
             None => {
-                let plan = read_plan(self.store);
+                let plan = read_plan(self.source)?;
                 self.plan = Some(plan.clone());
-                plan
+                Ok(plan)
             }
         }
     }
 }
 
-/// The plan that wrote the store at `store`, rebuilt from its `provenance.json`
+/// The plan that wrote the store `source`, rebuilt from its `provenance.json`
 /// (format.md §9, task 8.5): the plan whose output the sink wrote, without the sink
 /// (a store written before 8.5 recorded the sink too; it is dropped). Sinking it again
 /// writes the same store, apart from `provenance.json`'s `run` (§10.3). Reads only
@@ -239,35 +240,46 @@ impl<'a> Recipes<'a> {
 ///
 /// # Errors
 /// `CP-E304` if the store has no readable `provenance.json`, or it records no plan (an
-/// import) or one that does not read back.
-pub fn provenance_plan(store: &str) -> Result<Arc<Plan>, CytoplexError> {
-    match read_plan(store) {
+/// import) or one that does not read back; `CP-E127` if the store was replaced.
+pub fn provenance_plan(source: &AtlasSource) -> Result<Arc<Plan>, CytoplexError> {
+    match read_plan(source)? {
         StoredPlan::Found(plan) => Ok(match &*plan {
             Plan::Sink(node) => node.input().map_or(Arc::clone(&plan), Arc::clone),
             _ => plan,
         }),
         StoredPlan::Missing(problem) => Err(CytoplexError::NoProvenancePlan {
-            store: store.to_owned(),
+            store: source.path().display().to_string(),
             problem,
         }),
     }
 }
 
-fn read_plan(store: &str) -> StoredPlan {
-    if cytoplex_store::is_h5ad(Path::new(store)) {
-        return StoredPlan::Missing(
+/// The plan recorded in the store, or why there is none.
+///
+/// # Errors
+/// `CP-E127` if the store was replaced since it was scanned.
+fn read_plan(source: &AtlasSource) -> Result<StoredPlan, CytoplexError> {
+    if source.h5ad().is_some() {
+        return Ok(StoredPlan::Missing(
             "it is an .h5ad file, which records no cytoplex plan; only a store written by sink_zarr does"
                 .to_owned(),
-        );
+        ));
     }
-    let path = Path::new(store).join("provenance.json");
-    let text = match cytoplex_store::read_store_file(Path::new(store), "provenance.json") {
-        Ok(text) => text,
-        Err(error) => {
-            return StoredPlan::Missing(format!("{} cannot be read ({error})", path.display()));
-        }
-    };
-    let provenance: serde_json::Value = match serde_json::from_slice(&text) {
+    let path = source.path().join("provenance.json");
+    match source.provenance() {
+        Ok(text) => Ok(recorded_plan(&text, &path)),
+        Err(changed @ CytoplexError::StoreChanged { .. }) => Err(changed),
+        Err(CytoplexError::StoreIo { detail, .. }) => Ok(StoredPlan::Missing(format!(
+            "{} cannot be read ({detail})",
+            path.display()
+        ))),
+        Err(error) => Err(error),
+    }
+}
+
+/// The plan in `text`, the `provenance.json` at `path`.
+fn recorded_plan(text: &[u8], path: &Path) -> StoredPlan {
+    let provenance: serde_json::Value = match serde_json::from_slice(text) {
         Ok(provenance) => provenance,
         Err(error) => {
             return StoredPlan::Missing(format!("{} is not JSON ({error})", path.display()));

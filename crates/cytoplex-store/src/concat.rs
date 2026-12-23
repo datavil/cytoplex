@@ -16,12 +16,12 @@
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 use polars::prelude::DataFrame;
 
 use crate::aligned_buffer::AlignedBuffer;
+use crate::atlas_source::AtlasSource;
 use crate::cell_block::{CellBlock, CellBlockParts, CellData, CellValues};
 use crate::concat_tables::{
     Join, SourceTable, concat_cell_tables, join_ids, merge_feature_table, source_rows,
@@ -41,7 +41,6 @@ use crate::store_storage::{StorePlace, StoreStorage, canonical_store_path, is_st
 use crate::store_writer::{LayerSpec, StoreWriter};
 use crate::table_axis::TableAxis;
 use crate::table_check::{PlainStrings, check_table};
-use crate::table_io::read_table;
 use crate::tile_reader::LayerReader;
 
 /// Options of [`concat`]; the importer settings (layer name of an input's main matrix,
@@ -365,16 +364,16 @@ fn read_source<'a>(
 
 /// A cytoplex store as a source: its tables and a tile reader per layer.
 fn read_store<'a>(store: &Path) -> Result<Source<'a>, CytoplexError> {
-    let store_text = store.display().to_string();
-    let storage = Arc::new(StoreStorage::open(store)?);
+    // Every read is of the store as it is now: one replaced meanwhile is `CP-E127`.
+    let source = AtlasSource::scan_store(store)?;
     let schema = read_schema(store)?;
-    let cells = read_table(store, TableAxis::Cells)?;
-    let features = read_table(store, TableAxis::Features)?;
+    let cells = source.table(TableAxis::Cells)?;
+    let features = source.table(TableAxis::Features)?;
     let layers = schema
         .layers
         .iter()
         .map(|layer| {
-            let reader = LayerReader::open(storage.clone(), &store_text, &layer.name, schema.grid)?;
+            let reader = source.layer_reader(&layer.name, schema.grid)?;
             Ok(ImportLayer {
                 name: layer.name.clone(),
                 source: Box::new(StoreRows {

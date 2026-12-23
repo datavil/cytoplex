@@ -450,7 +450,7 @@ message = "'{store}' changed since it was scanned: {problem}"
 hint = "scan it again and rebuild the plan; a plan answers from the data as it was when scanned"
 fields = [
     { name = "store", type = "str", doc = "The path of the store or .h5ad file.", example = "pbmc.cpx" },
-    { name = "problem", type = "str", doc = "What differs from the scan's snapshot.", example = "its schema.json is not the one the plan read" },
+    { name = "problem", type = "str", doc = "What differs from the scan's snapshot.", example = "the file was written to or replaced (its modification time is another)" },
 ]
 
 [[errors]]

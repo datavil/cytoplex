@@ -4,9 +4,13 @@
 //! columns, IDs and layers), from the store's files or from the `.h5ad` file, so the
 //! callers need not know which it is. The file gives what the store `convert` would
 //! write for it gives. Reads of a file that is not the version scanned any more are
-//! refused with `CP-E127` (task 2.11); a store's are not checked.
-//! Does not: read embeddings or graphs (an `.h5ad` file's are not read, and a store's
-//! have their own readers), or decide what may be scanned (`cytoplex.scan` does).
+//! refused with `CP-E127` (task 2.11), and so are reads of a store that is not the one
+//! scanned any more (issue 77): its [`AtlasSource::stamp`] is compared after every read,
+//! a layer's after every window of blocks. A store that replaces another has another stamp
+//! for good, so what was read before a stamp that is still the same came from one store.
+//! Does not: read embeddings or graphs of an `.h5ad` file, notice a file inside a store's
+//! folder that is changed by hand while its `schema.json` stays, or decide what may be
+//! scanned (`cytoplex.scan` does).
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -18,14 +22,18 @@ use polars::prelude::{Column, DataFrame, DataType};
 
 use crate::cell_block::CellValues;
 use crate::csr::CsrMatrix;
+use crate::embedding_io::{Embedding, read_embedding};
+use crate::graph_io::{Graph, read_graph};
 use crate::h5_chunks::{path_stamp, same_stamp};
 use crate::h5ad_source::{h5ad_schema, h5ad_table, h5ad_x_layer, is_h5ad};
 use crate::layer_io::read_layer;
 use crate::selection::AxisSelection;
 use crate::store_schema::open_atlas_schema;
-use crate::store_storage::{StorePlace, StoreStorage};
+use crate::store_storage::{StorePlace, StoreStorage, read_store_file};
 use crate::table_axis::TableAxis;
-use crate::table_io::{read_ids, read_symbols, read_table, read_table_column, read_table_columns};
+use crate::table_io::{
+    read_ids, read_symbols, read_table, read_table_column, read_table_columns, read_table_layout,
+};
 use crate::tile_reader::LayerReader;
 use crate::tiling::{TileGrid, Tiling};
 use crate::value::LayerValue;
@@ -36,6 +44,9 @@ use crate::zarr_arrays::store_io;
 pub struct AtlasSource {
     path: PathBuf,
     h5ad: Option<H5adScan>,
+    /// Which store was scanned; `None` reads whichever is there. An `.h5ad` file's is in
+    /// its options.
+    scanned: Option<FileStamp>,
 }
 
 impl AtlasSource {
@@ -44,7 +55,32 @@ impl AtlasSource {
     pub fn new(path: impl Into<PathBuf>, h5ad: Option<H5adScan>) -> Self {
         let path = path.into();
         let h5ad = h5ad.or_else(|| is_h5ad(&path).then(H5adScan::default));
-        Self { path, h5ad }
+        Self {
+            path,
+            h5ad,
+            scanned: None,
+        }
+    }
+
+    /// The store at `path` as it is now: every later read is refused once another store is
+    /// there (issue 77).
+    ///
+    /// # Errors
+    /// Those of [`open_atlas_schema`] if there is no store.
+    pub fn scan_store(path: impl Into<PathBuf>) -> Result<Self, CytoplexError> {
+        let source = Self::new(path, None);
+        match source.stamp() {
+            Ok(stamp) => Ok(source.with_scanned(Some(stamp))),
+            Err(error) => Err(source.schema().err().unwrap_or(error)),
+        }
+    }
+
+    /// This source, whose reads are refused unless the store is the version `scanned`.
+    /// Without effect on an `.h5ad` file, whose options say which one was scanned.
+    #[must_use]
+    pub fn with_scanned(mut self, scanned: Option<FileStamp>) -> Self {
+        self.scanned = scanned;
+        self
     }
 
     /// The `.h5ad` file at `path` as it is now, read as `options` say: every later read
@@ -58,6 +94,7 @@ impl AtlasSource {
         Ok(Self {
             path,
             h5ad: Some(H5adScan { file, ..options }),
+            scanned: None,
         })
     }
 
@@ -71,6 +108,11 @@ impl AtlasSource {
             options.layer = h5ad_x_layer(&self.path)?;
         }
         Ok(self)
+    }
+
+    /// Which version of the store its reads must come from; `None` for an `.h5ad` file.
+    pub fn scanned(&self) -> Option<FileStamp> {
+        self.scanned
     }
 
     /// The path scanned.
@@ -92,7 +134,7 @@ impl AtlasSource {
     /// a matrix, `CP-E120` for a `csc_matrix`, and `CP-E127` if it changed.
     pub fn schema(&self) -> Result<AtlasSchema, CytoplexError> {
         match &self.h5ad {
-            None => open_atlas_schema(&self.path),
+            None => self.of_one_store(|| open_atlas_schema(&self.path)),
             Some(options) => self.unchanged(options, || h5ad_schema(&self.path, options)),
         }
     }
@@ -124,16 +166,75 @@ impl AtlasSource {
         }
     }
 
-    /// Check that the atlas is still the version `expected` ([`AtlasSource::stamp`]), for a
-    /// caller that reads it piece by piece.
+    /// Check that the store or file is still the one scanned, after a piece of it was read.
+    /// Nothing to check for a source made without a stamp.
     ///
     /// # Errors
     /// `CP-E127` if it was replaced, written to or deleted.
-    pub fn check_stamp(&self, expected: FileStamp) -> Result<(), CytoplexError> {
+    pub fn check_scanned(&self) -> Result<(), CytoplexError> {
+        let scanned = match &self.h5ad {
+            None => self.scanned,
+            Some(options) => options.file,
+        };
+        let Some(scanned) = scanned else {
+            return Ok(());
+        };
         let now = self
             .stamp()
             .map_err(|_| self.changed("it was deleted or moved while it was read".to_owned()))?;
-        same_stamp(&self.text(), expected, now)
+        same_stamp(&self.text(), scanned, now)
+    }
+
+    /// What `read` gives of the store, if it is still the one scanned once it was read.
+    /// Another store explains any other error, so it is reported first; of a store that is
+    /// gone, `read`'s own error is.
+    fn of_one_store<T>(
+        &self,
+        read: impl FnOnce() -> Result<T, CytoplexError>,
+    ) -> Result<T, CytoplexError> {
+        let value = read();
+        match self.check_scanned() {
+            Ok(()) => value,
+            Err(_) if value.is_err() && self.stamp().is_err() => value,
+            Err(changed) => Err(changed),
+        }
+    }
+
+    /// The names and dtypes of the store's `axis` table, as [`read_table_layout`].
+    ///
+    /// # Errors
+    /// Those of [`read_table_layout`], and `CP-E127` if the store was replaced.
+    pub fn table_layout(&self, axis: TableAxis) -> Result<DataFrame, CytoplexError> {
+        self.of_one_store(|| read_table_layout(&self.path, axis))
+    }
+
+    /// The store's embedding `name`, as [`read_embedding`].
+    ///
+    /// # Errors
+    /// Those of [`read_embedding`], and `CP-E127` if the store was replaced.
+    pub fn embedding(&self, name: &str) -> Result<Embedding, CytoplexError> {
+        self.of_one_store(|| read_embedding(&self.path, name))
+    }
+
+    /// The store's graph `name`, as [`read_graph`].
+    ///
+    /// # Errors
+    /// Those of [`read_graph`], and `CP-E127` if the store was replaced.
+    pub fn graph(&self, name: &str) -> Result<Graph, CytoplexError> {
+        self.of_one_store(|| read_graph(&self.path, name))
+    }
+
+    /// The store's `provenance.json`, as it is written.
+    ///
+    /// # Errors
+    /// `CP-E110` if it cannot be read, and `CP-E127` if the store was replaced.
+    pub fn provenance(&self) -> Result<Vec<u8>, CytoplexError> {
+        self.of_one_store(|| {
+            read_store_file(&self.path, "provenance.json").map_err(|error| {
+                let path = self.path.join("provenance.json");
+                store_io("read provenance.json", &path.display().to_string(), error)
+            })
+        })
     }
 
     /// The whole `axis` table, as [`read_table`].
@@ -143,7 +244,7 @@ impl AtlasSource {
     /// changed.
     pub fn table(&self, axis: TableAxis) -> Result<DataFrame, CytoplexError> {
         match &self.h5ad {
-            None => read_table(&self.path, axis),
+            None => self.of_one_store(|| read_table(&self.path, axis)),
             Some(options) => {
                 self.unchanged(options, || h5ad_table(&self.path, axis, None, options))
             }
@@ -156,7 +257,7 @@ impl AtlasSource {
     /// Those of [`read_ids`]; for a file those of [`AtlasSource::table`].
     pub fn ids(&self, axis: TableAxis, n_rows: u64) -> Result<Vec<String>, CytoplexError> {
         match &self.h5ad {
-            None => read_ids(&self.path, axis, n_rows),
+            None => self.of_one_store(|| read_ids(&self.path, axis, n_rows)),
             Some(options) => {
                 let frame = self.file_columns(axis, &[], n_rows, options)?;
                 let ids = self.file_column(&frame, axis.id_column())?;
@@ -172,7 +273,7 @@ impl AtlasSource {
     /// Those of [`read_symbols`]; for a file as [`AtlasSource::ids`].
     pub fn symbols(&self, n_rows: u64) -> Result<Vec<Option<String>>, CytoplexError> {
         match &self.h5ad {
-            None => read_symbols(&self.path, n_rows),
+            None => self.of_one_store(|| read_symbols(&self.path, n_rows)),
             Some(options) => {
                 let frame =
                     self.file_columns(TableAxis::Features, &[SYMBOL_COLUMN], n_rows, options)?;
@@ -193,7 +294,7 @@ impl AtlasSource {
         n_rows: u64,
     ) -> Result<Column, CytoplexError> {
         match &self.h5ad {
-            None => read_table_column(&self.path, axis, name, n_rows),
+            None => self.of_one_store(|| read_table_column(&self.path, axis, name, n_rows)),
             Some(options) => {
                 let frame = self.file_columns(axis, &[name], n_rows, options)?;
                 self.file_column(&frame, name).cloned()
@@ -213,7 +314,7 @@ impl AtlasSource {
         n_rows: u64,
     ) -> Result<DataFrame, CytoplexError> {
         let Some(options) = &self.h5ad else {
-            return read_table_columns(&self.path, axis, names, n_rows);
+            return self.of_one_store(|| read_table_columns(&self.path, axis, names, n_rows));
         };
         let frame = self.file_columns(axis, names, n_rows, options)?;
         // The ID column always comes along: kept only if it was asked for.
@@ -243,8 +344,11 @@ impl AtlasSource {
     ) -> Result<LayerReader<StoreStorage>, CytoplexError> {
         match &self.h5ad {
             None => {
-                let storage = StoreStorage::open(&self.path)?;
-                LayerReader::open(Arc::new(storage), &self.text(), layer, grid)
+                let reader = self.of_one_store(|| {
+                    let storage = StoreStorage::open(&self.path)?;
+                    LayerReader::open(Arc::new(storage), &self.text(), layer, grid)
+                })?;
+                Ok(reader.of_source(self.clone()))
             }
             Some(options) => self.unchanged(options, || {
                 LayerReader::open_h5ad(&self.path, layer, grid, options)
@@ -291,7 +395,7 @@ impl AtlasSource {
         tiling: Tiling,
     ) -> Result<CsrMatrix<T>, CytoplexError> {
         if self.h5ad.is_none() {
-            return read_layer(&self.path, name, n_cells, n_features, tiling);
+            return self.of_one_store(|| read_layer(&self.path, name, n_cells, n_features, tiling));
         }
         let reader = self.layer_reader(name, TileGrid::new(n_cells, n_features, tiling)?)?;
         let mut out = CsrMatrix {

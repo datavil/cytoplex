@@ -3819,8 +3819,8 @@ impl Atlas {
     /// ...
     /// cytoplex.errors.LineageError: CP-E304: provenance() cannot rebuild the plan that wrote store '...'...
     fn provenance(&self, py: Python<'_>) -> PyResult<Self> {
-        let store = self.plan.root().source().to_owned();
-        py.detach(|| cytoplex_exec::provenance_plan(&store))
+        let source = cytoplex_exec::scan_source(self.plan.root());
+        py.detach(|| cytoplex_exec::provenance_plan(&source))
             .map(|plan| Self {
                 plan,
                 collected: None,
@@ -4377,6 +4377,7 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// CorruptStoreError
 ///     ``CP-E116``: ``store`` does not exist or is not a cytoplex store.
 ///     ``CP-E113``, ``CP-E122``: its feature table or ``schema.json`` breaks the format.
+///     ``CP-E127``: the store was replaced while it was read.
 /// FormatVersionError
 ///     ``CP-E115``: the store has a ``format_version`` this cytoplex does not read.
 /// StoreIOError
@@ -4399,6 +4400,11 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 ///
 /// Notes
 /// -----
+/// The atlas belongs to the store that was at the path when it was scanned. Once another one
+/// is written there, every read of this atlas, also in the middle of a run, is refused
+/// (``CP-E127``): scan it again. A plan loaded with ``from_json`` belongs to the store it reads
+/// first.
+///
 /// For an ``.h5ad`` file:
 ///
 /// - The plan remembers the file's length and modification time, in ``to_json()`` too. A
@@ -4499,7 +4505,7 @@ pub fn scan(
                 return Err(to_py_err(py, &error));
             }
         }
-        AtlasSource::new(store, None)
+        AtlasSource::scan_store(store).map_err(|error| to_py_err(py, &error))?
     };
     Ok(Atlas {
         plan: open_source(py, &source)?,
@@ -4517,7 +4523,8 @@ pub(crate) fn scan_store(py: Python<'_>, store: PathBuf) -> PyResult<Atlas> {
 
 /// The root plan of the store at `store` (`scan`).
 pub(crate) fn open_plan(py: Python<'_>, store: PathBuf) -> PyResult<Arc<Plan>> {
-    open_source(py, &AtlasSource::new(store, None))
+    let source = AtlasSource::scan_store(store).map_err(|error| to_py_err(py, &error))?;
+    open_source(py, &source)
 }
 
 /// The root plan of `source`: its schema, feature IDs and symbols.
@@ -4539,12 +4546,11 @@ fn open_source(py: Python<'_>, source: &AtlasSource) -> PyResult<Arc<Plan>> {
             Ok::<_, cytoplex_error::CytoplexError>((schema, feature_ids))
         })
         .map_err(|error| to_py_err(py, &error))?;
-    Ok(Plan::scan_h5ad(
-        source.path().display().to_string(),
-        schema,
-        feature_ids,
-        source.h5ad().cloned(),
-    ))
+    let path = source.path().display().to_string();
+    Ok(match source.scanned() {
+        Some(stamp) => Plan::scan_version(path, schema, feature_ids, stamp),
+        None => Plan::scan_h5ad(path, schema, feature_ids, source.h5ad().cloned()),
+    })
 }
 
 /// The physical options `explain` and `estimate` show for `plan` (task 5.14): those

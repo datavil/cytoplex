@@ -5201,6 +5201,7 @@ def scan(
     CorruptStoreError
         ``CP-E116``: ``store`` does not exist or is not a cytoplex store.
         ``CP-E113``, ``CP-E122``: its feature table or ``schema.json`` breaks the format.
+        ``CP-E127``: the store was replaced while it was read.
     FormatVersionError
         ``CP-E115``: the store has a ``format_version`` this cytoplex does not read.
     StoreIOError
@@ -5223,6 +5224,11 @@ def scan(
 
     Notes
     -----
+    The atlas belongs to the store that was at the path when it was scanned. Once another one
+    is written there, every read of this atlas, also in the middle of a run, is refused
+    (``CP-E127``): scan it again. A plan loaded with ``from_json`` belongs to the store it reads
+    first.
+
     For an ``.h5ad`` file:
 
     - The plan remembers the file's length and modification time, in ``to_json()`` too. A

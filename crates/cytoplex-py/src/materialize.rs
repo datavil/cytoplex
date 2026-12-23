@@ -242,7 +242,7 @@ pub fn materialize(
         result,
     )?;
     Ok(Materialized {
-        source: AtlasSource::new(store, None),
+        source: AtlasSource::scan_store(store).map_err(|error| to_py_err(py, &error))?,
         scratch: Some(folder),
         _collected: None,
     })
