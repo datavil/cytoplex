@@ -872,11 +872,19 @@ integers and booleans carry a mask. cytoplex maps them as follows.
 | categoricals (`codes` + `categories`, `ordered`) | Polars `Enum` + `ordered` in `schema.json` | Category order and unused categories kept; code `-1` becomes null (§5.4). Plain string columns also become `Enum`. |
 | nullable masks in `obs`, `var` | Polars nulls | Masked entries become null (§5.5). |
 | `NaN` in `obs`, `var` float columns | Polars nulls | anndata's missing float (no nullable float encoding); `NaN` in `X` and `layers` stays a value (§5.5). |
-| `obsm`, `varm` | `embeddings/<name>` with `axis` | Dense `float32`/`float64` arrays only; sparse or dataframe entries are not stored. |
-| `obsp` | `graphs/<name>` | Cell graphs only, stored as CSR even when the source is dense; stored zeros kept (§7). |
+| `obsm`, `varm` | `embeddings/<name>` with `axis` | Dense 2-d arrays: `float32` stays so; `float64`, integers and booleans as `float64`. Sparse and dataframe entries are left out (below). |
+| `obsp` | `graphs/<name>` | Cell graphs only, stored as canonical CSR also when the source is CSC, dense (its zeros are no edges), unsorted or holds repeated entries (summed, as scipy does); stored zeros kept (§7); dtypes as `obsm`. |
 | `varp`, `uns`, `raw` | not stored | v0 gap. Of `uns` only `cytoplex_x_layer` is read and written (below). |
 | any value dtype | layers `float32` or `uint32` | 5.1 CellBlock types. |
 | explicit zeros allowed in sparse `X` | forbidden (§4.6) | nnz can be smaller than anndata's. |
+
+**Embeddings and graphs** (issue 57) keep the names they have in `obsm`, `varm` and `obsp`, in
+`convert`, `scan` and `from_anndata` alike. An entry a store cannot hold is left out, and one
+`UserWarning` names each with the reason: a dataframe, a sparse matrix in `obsm` or `varm`, values
+that are not numbers or are `float16`, a shape other than rows x components, a name §2.1 does not allow, a name
+used before (ignoring case, `obsm` before `varm`), and all of `varp`. An entry with another
+number of rows than `obs` or `var`, or a broken sparse matrix, is refused (`CP-E121`), as a layer
+is. `concat` carries none of them over.
 
 **The name of `X`.** `X` has no name in an `.h5ad`, so `sink_h5ad` and `to_anndata` record the
 layer they write there as the string `uns["cytoplex_x_layer"]` (issue 80); a file without `X`

@@ -46,7 +46,7 @@ Verified by reading the code at `30e236e`. Nothing was run.
   embeddings and graphs are all found relative to that path.
 - **CITE-seq files today.** The 10x importer keeps every feature in one gene table, with
   `feature_type` as a column.
-- **`.h5ad` import** leaves out `obsm`, `varm`, `obsp`, `varp` and `uns`, and reads `raw` only
+- **`.h5ad` import** leaves out `varp` and `uns` (`obsm`, `varm` and `obsp` too until issue 57), and reads `raw` only
   with `raw_layer`.
 
 ## 3. Issue 16: gene columns that describe the cells
@@ -329,7 +329,7 @@ step can land alone.
 | 1. Docs: split a CITE-seq file by `feature_type` before normalizing | S | Useful now; listed in #51 |
 | 2. TF-IDF and LSI (#46) | M | Works on a store that holds only peaks |
 | 3. CLR for protein counts; dsb as its own issue | M each | dsb also needs the empty droplets |
-| 4. Import `obsm` and `obsp` from `.h5ad` | M | Step 10 needs it for joint embeddings |
+| 4. Import `obsm` and `obsp` from `.h5ad` (done, issue 57) | M | Step 10 needs it for joint embeddings |
 
 **The format**, in this order:
 

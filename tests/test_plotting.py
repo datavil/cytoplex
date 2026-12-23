@@ -119,17 +119,15 @@ def test_cell_embeddings_take_scanpy_obsm_keys(store: Path) -> None:
     assert sorted(adata.varm) == ["X_other_loadings", "pca_loadings"]
 
 
-def test_two_embeddings_with_one_obsm_key_are_ky_e103(store: Path) -> None:
+def test_a_name_whose_obsm_key_is_taken_is_kept(store: Path) -> None:
     atlas = (
         cytoplex.scan(store)
         .with_default_layer("counts")
         .pca(into="pca", n_components=1, seed=0)
         .pca(into="X_pca", n_components=1, seed=0)
     )
-    with pytest.raises(cytoplex.StoreInputError) as raised:
-        atlas.to_anndata(progress=lambda done, total: pytest.fail("ran"))
-    assert raised.value.code == "CP-E103"
-    assert "'pca'" in str(raised.value) and "'X_pca'" in str(raised.value)
+    adata = atlas.to_anndata()
+    assert sorted(adata.obsm) == ["X_pca", "pca"]
 
 
 def test_var_names_by_symbol_are_unique_and_keep_gene_ids(tmp_path: Path) -> None:

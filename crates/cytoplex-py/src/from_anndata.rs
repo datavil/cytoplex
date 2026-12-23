@@ -26,10 +26,11 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
 ///
 /// The store holds what ``adata.write_h5ad(path)`` followed by ``convert(path, target)``
-/// gives: ``X``, ``layers``, ``obs`` and ``var``, and ``raw.X`` with ``raw_layer``. The other
-/// members (``obsm``, ``varm``, ``obsp``, ``varp``, ``uns``) are not imported (but for the name of ``X``), as by
-/// ``convert``; add an embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
-/// it in place.
+/// gives: ``X``, ``layers``, ``obs`` and ``var``, the arrays of ``obsm`` and ``varm`` as
+/// embeddings, ``obsp`` as graphs, and ``raw.X`` with ``raw_layer``. What a store cannot hold,
+/// such as a table in ``obsm`` or all of ``varp``, is left out and named in one
+/// ``UserWarning``, as by ``convert``; ``uns`` is not imported (but for the name of ``X``). For
+/// a file on disk use ``convert``, or ``scan`` it in place.
 ///
 /// ``obs_names`` and ``var_names`` are the IDs, unless ``obs`` has a text column ``cell_id``
 /// or ``var`` one named ``feature_id``: that column holds them then, as in the result of
@@ -172,7 +173,8 @@ pub fn from_anndata(
     if with_raw {
         arguments.set_item("raw", true)?;
     }
-    py.import("cytoplex._anndata")?
+    let written = py
+        .import("cytoplex._anndata")?
         .call_method(
             "write",
             (adata, source.display().to_string()),
@@ -189,9 +191,13 @@ pub fn from_anndata(
             };
             to_py_err(py, &coded)
         })?;
-    py.detach(|| cytoplex_store::convert(&source, &target, &options))
-        .map_err(|error| to_py_err(py, &error))?;
+    let mut left_out: Vec<String> = written.extract()?;
+    left_out.extend(
+        py.detach(|| cytoplex_store::convert(&source, &target, &options))
+            .map_err(|error| to_py_err(py, &error))?,
+    );
     // Deleted before the scan, so no copy is left while the caller works with the atlas.
     drop(folder);
+    crate::convert::warn_left_out(py, RECORDED_PATH, &left_out, 1)?;
     scan_store(py, target)
 }

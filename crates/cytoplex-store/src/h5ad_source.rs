@@ -4,8 +4,10 @@
 //! besides the matrices: the schema `convert` would write for the file
 //! ([`h5ad_schema`]) and its cell and feature tables as the store would hold them
 //! ([`h5ad_table`]: checked, strings as `Enum`, repeated IDs handled as asked).
-//! Does not: read matrix values (see `h5ad_layer`), write anything, or read `obsm`,
-//! `obsp`, `uns` or `raw` (`convert` does not either).
+//! It also reads an embedding or graph ([`h5ad_embedding`], [`h5ad_graph`]) and names the
+//! members a scan leaves out ([`h5ad_left_out`]), as `convert` does (issue 57).
+//! Does not: read matrix values (see `h5ad_layer`), write anything, or read `varp` or `uns`
+//! (`convert` does not either).
 //!
 //! The layer sizes (`nnz`) are the entries the file stores: an upper bound where it
 //! holds zeros or repeated entries, and cells x features for a dense matrix. The exact
@@ -19,9 +21,12 @@ use cytoplex_core::{
 use cytoplex_error::CytoplexError;
 use polars::prelude::DataFrame;
 
+use crate::embedding_io::Embedding;
+use crate::graph_io::Graph;
 use crate::import_file::{InputFile, attr_string};
-use crate::import_h5ad::{RAW_MATRIX, read_dataframe, read_h5ad, x_layer_name};
+use crate::import_h5ad::{RAW_MATRIX, read_dataframe, read_h5ad, table_rows, x_layer_name};
 use crate::import_ids::suffix_ids;
+use crate::import_members::{ImportMember, MemberPlan, StoredMember, plan_members};
 use crate::import_symbols::add_symbols;
 use crate::import_zarr::is_anndata_zarr;
 use crate::names::validate_member_name;
@@ -120,8 +125,16 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
         StoreMembers {
             layers,
             default_layer: import.default_layer,
-            embeddings: Vec::new(),
-            graphs: Vec::new(),
+            embeddings: import
+                .members
+                .iter()
+                .filter_map(ImportMember::embedding_schema)
+                .collect(),
+            graphs: import
+                .members
+                .iter()
+                .filter_map(ImportMember::graph_schema)
+                .collect(),
             modalities: Vec::new(),
         },
     ))
@@ -176,6 +189,63 @@ fn prepared(
 /// cytoplex export recorded, else the importer's default (issue 80).
 pub(crate) fn h5ad_x_layer(path: &Path) -> Result<String, CytoplexError> {
     Ok(x_layer_name(&InputFile::open(path)?, None))
+}
+
+/// The members of the file at `path` that `convert` would import as embeddings and graphs.
+fn members(file: &InputFile) -> Result<MemberPlan<'_>, CytoplexError> {
+    plan_members(file, table_rows(file, "obs")?, table_rows(file, "var")?)
+}
+
+/// The members of `obsm`, `varm`, `obsp` and `varp` that are not read, and why.
+///
+/// # Errors
+/// `CP-E110`, `CP-E120` or `CP-E121` if the file cannot be read.
+pub(crate) fn h5ad_left_out(path: &Path) -> Result<Vec<String>, CytoplexError> {
+    Ok(members(&InputFile::open(path)?)?.left_out)
+}
+
+/// The embedding `name` of the AnnData at `path`, whole.
+///
+/// # Errors
+/// `CP-E109` if there is none; `CP-E110`, `CP-E120` or `CP-E121` if it cannot be read.
+pub(crate) fn h5ad_embedding(path: &Path, name: &str) -> Result<Embedding, CytoplexError> {
+    match h5ad_stored(path, name, false)? {
+        Some(StoredMember::Embedding(embedding)) => Ok(embedding),
+        _ => Err(missing(path, "embedding", name)),
+    }
+}
+
+/// The graph `name` of the AnnData at `path`, whole.
+///
+/// # Errors
+/// As [`h5ad_embedding`].
+pub(crate) fn h5ad_graph(path: &Path, name: &str) -> Result<Graph, CytoplexError> {
+    match h5ad_stored(path, name, true)? {
+        Some(StoredMember::Graph(graph)) => Ok(graph),
+        _ => Err(missing(path, "graph", name)),
+    }
+}
+
+fn h5ad_stored(
+    path: &Path,
+    name: &str,
+    graph: bool,
+) -> Result<Option<StoredMember>, CytoplexError> {
+    let file = InputFile::open(path)?;
+    let found = members(&file)?
+        .members
+        .into_iter()
+        .find(|member| member.is_graph() == graph && member.name() == name);
+    found.map(|member| member.read()).transpose()
+}
+
+fn missing(path: &Path, kind: &str, name: &str) -> CytoplexError {
+    CytoplexError::MissingMember {
+        kind: kind.to_owned(),
+        name: name.to_owned(),
+        store: path.display().to_string(),
+        suggestions: Box::default(),
+    }
 }
 
 /// Every matrix of the file, in the importer's order: the layer's name (`layer` for

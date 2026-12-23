@@ -399,5 +399,7 @@ pub(crate) fn read_mtx(
             source: Box::new(source),
         }],
         default_layer: None,
+        members: Vec::new(),
+        left_out: Vec::new(),
     })
 }

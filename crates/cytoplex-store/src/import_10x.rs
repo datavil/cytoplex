@@ -154,6 +154,8 @@ pub(crate) fn read_10x<'a>(file: &'a InputFile, layer: &str) -> Result<Import<'a
             source: Box::new(CsrRows::new(file, parts, dtype)),
         }],
         default_layer: None,
+        members: Vec::new(),
+        left_out: Vec::new(),
     })
 }
 

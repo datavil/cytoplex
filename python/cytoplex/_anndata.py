@@ -11,8 +11,10 @@ What it does not: run plans, check arguments (the Rust side does, with coded err
 or import anndata at cytoplex's import (anndata is an optional dependency, ``cytoplex[plot]``).
 """
 
+import re
 import warnings
-from typing import TYPE_CHECKING, cast
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     import anndata
@@ -92,10 +94,11 @@ def read(
     return adata
 
 
-def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> None:
+def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> list[str]:
     """Write the members of ``adata`` that ``convert`` imports to an ``.h5ad`` file.
 
-    These are ``X``, ``layers``, ``obs`` and ``var``, and of ``uns`` the name
+    These are ``X``, ``layers``, ``obs`` and ``var``, the numeric arrays of ``obsm`` and
+    ``varm``, the numeric matrices of ``obsp``, and of ``uns`` the name
     ``Atlas.to_anndata`` recorded for ``X``. They go through a second ``AnnData``
     that shares the matrices, because ``AnnData.write_h5ad`` changes the object it is
     called on: string columns become categoricals, and a view becomes a copy.
@@ -112,8 +115,9 @@ def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> None:
 
     Returns
     -------
-    None
-        The file is written; nothing is returned.
+    list of str
+        The other members of ``obsm``, ``varm``, ``obsp`` and ``varp``, each with why it was
+        not written, as ``obsm/table (a DataFrame)``.
 
     Examples
     --------
@@ -123,6 +127,7 @@ def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> None:
     >>> adata.uns["note"] = "not imported"
     >>> path = Path(tempfile.mkdtemp()) / "x.h5ad"
     >>> write(adata, str(path))
+    []
     >>> written = anndata.read_h5ad(path)
     >>> written.shape, list(written.uns)
     ((2, 3), [])
@@ -130,6 +135,7 @@ def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> None:
     import anndata
     import pandas as pd
 
+    left_out: list[str] = []
     # The tables of `anndata.experimental.read_lazy` are not pandas frames.
     if adata.isbacked or not isinstance(adata.obs, pd.DataFrame):
         adata = adata.to_memory()
@@ -146,7 +152,13 @@ def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> None:
                 for name, matrix in adata.layers.items()
                 if name is not None
             },
+            obsm=_numeric(adata.obsm, "obsm", left_out),
+            varm=_numeric(adata.varm, "varm", left_out),
+            obsp=_numeric(adata.obsp, "obsp", left_out),
         )
+        left_out += [
+            f"varp/{name} (graphs of features are not stored)" for name in adata.varp
+        ]
         # None without a raw, which anndata's annotation leaves out.
         raw_part = cast("anndata.Raw | None", adata.raw) if raw else None
         if raw_part is not None:
@@ -157,3 +169,56 @@ def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> None:
         if isinstance(name, str) and name.isprintable():
             shared.uns[X_LAYER_KEY] = str(name)
     shared.write_h5ad(path)
+    return left_out
+
+
+def _numeric(
+    members: Mapping[Any, Any], group: str, left_out: list[str]
+) -> dict[str, Any]:
+    """The members of ``obsm``, ``varm`` or ``obsp`` to write; the others go to ``left_out``.
+
+    Written are arrays of numbers, and in ``obsp`` sparse matrices too, whose names HDF5 can
+    hold. The importer checks what is written once more.
+
+    Parameters
+    ----------
+    members : Mapping
+        ``adata.obsm``, ``adata.varm`` or ``adata.obsp``.
+    group : str
+        Its name.
+    left_out : list of str
+        Gets one entry for each member that is not written.
+
+    Returns
+    -------
+    dict of str to Any
+        The members to write, not copied.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> left_out = []
+    >>> list(_numeric({"X_pca": np.ones((2, 2)), "a b": 1}, "obsm", left_out))
+    ['X_pca']
+    >>> left_out
+    ["obsm/a b (not a valid name: A-Z, a-z, 0-9, '_', '-' and, not first, '.')"]
+    """
+    from scipy import sparse
+
+    kept: dict[str, Any] = {}
+    for name, value in members.items():
+        is_sparse = sparse.issparse(value)
+        kind = getattr(getattr(value, "dtype", None), "kind", None)
+        if not re.fullmatch(r"(?!\.)[A-Za-z0-9_.-]+", str(name)):
+            why = "not a valid name: A-Z, a-z, 0-9, '_', '-' and, not first, '.'"
+        elif kind is None or (is_sparse and group != "obsp"):
+            why = f"a {type(value).__name__}"
+        elif kind not in "biuf":
+            why = f"its values are {value.dtype}"
+        else:
+            # anndata writes no other sparse formats.
+            compressed = not is_sparse or value.format in ("csr", "csc")
+            kept[str(name)] = value if compressed else value.tocsr()
+            continue
+        left_out.append(f"{group}/{name} ({why})")
+    return kept

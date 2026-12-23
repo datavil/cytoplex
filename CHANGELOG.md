@@ -17,6 +17,10 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Added
 
+- `convert()`, `scan()` and `from_anndata()` read the embeddings and graphs of an AnnData: the arrays
+  of `obsm` and `varm` and the matrices of `obsp`, under their own names. A PCA, UMAP or
+  neighbour graph in a file no longer has to be computed again. What an atlas cannot hold, such
+  as a table in `obsm` or anything in `varp`, is left out and named in one `UserWarning`. (#57)
 - Files anndata-rs writes are read: an `.h5ad` file or `.zarr` folder whose root has no
   `encoding-type` is an AnnData if its `obs` and `var` are the dataframes anndata >= 0.8 writes.
   Blosc, which anndata-rs compresses with, is read in `.h5ad` files. (#70)
@@ -78,6 +82,9 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Changed
 
+- A scanned `.h5ad` file now has its embeddings and graphs, so a step that would write one of the
+  same name needs another: `pca` on a file with `X_pca` takes `into=`, as on a store. (#57)
+- `to_anndata()` keeps the name of `pca` next to `X_pca`; it refused the two (`CP-E103`). (#57)
 - An `.h5ad` file compressed with an HDF5 filter cytoplex does not read, such as anndata's zstd, is
   `CP-E120` naming the filter and the array; it was `CP-E110` about a folder of plugins. (#70)
 - `to_anndata()` and `sink_h5ad()` write the layer in use as `X`. A plan without

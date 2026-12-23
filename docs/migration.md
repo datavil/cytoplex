@@ -74,8 +74,10 @@ content, so its name does not matter. A few things differ:
 - A chunk is decoded whole. A folder written with one chunk of hundreds of millions of values
   needs that much memory on each thread; anndata's own chunks are small.
 
-Neither reads `obsm`, `varm`, `obsp`, `varp`, `uns` (but for the name cytoplex
-recorded for `X`) or `raw`. Neither reads an `.h5ad` file anndata wrote with zstd
+Both read `obsm` and `varm` as embeddings and `obsp` as graphs, under their own names:
+`adata.obsm["X_umap"]` is `atlas.embedding("X_umap")`. A dataframe or sparse matrix in `obsm`, and
+all of `varp`, is left out with a warning that names it. Neither reads `uns` (but for the name
+cytoplex recorded for `X`), and `raw` only with `raw_layer`. Neither reads an `.h5ad` file anndata wrote with zstd
 (`CP-E120`): save it with `compression="gzip"` or `"lzf"`. Files anndata-rs wrote are read, with
 its default Blosc compression too; `scan` decompresses that on one thread.
 

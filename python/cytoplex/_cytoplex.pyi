@@ -2252,7 +2252,7 @@ class Atlas:
         the computed columns as ``obs`` and ``var`` (``Enum`` columns, such as
         ``leiden`` labels or ``concat``'s ``sample``, as categoricals in their category
         order); every cell embedding in ``obsm`` as ``X_<name>`` (``pca`` becomes
-        ``X_pca``, a name already starting with ``X_`` is kept); feature embeddings in
+        ``X_pca``; a name already starting with ``X_`` is kept, and so is ``pca`` next to ``X_pca``); feature embeddings in
         ``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` holds only
         ``cytoplex_x_layer``, the name of the layer in ``X``, which ``from_anndata`` gives it
         again. After changing ``X``, pass another ``layer=`` there, or delete the entry.
@@ -2300,8 +2300,7 @@ class Atlas:
             ``memory_limit``, ``threads`` or ``progress`` that is not accepted.
             ``CP-E216``: the plan already ends in a sink.
         StoreInputError
-            ``CP-E103``: two cell embeddings would get the same ``obsm`` key (``pca``
-            and ``X_pca``). ``CP-E124``: a name ``.h5ad`` cannot hold.
+            ``CP-E124``: a name ``.h5ad`` cannot hold.
         MemoryLimitError
             ``CP-E401``: the plan cannot run within ``memory_limit``.
         DeviceError
@@ -4768,10 +4767,11 @@ def from_anndata(
     Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
 
     The store holds what ``adata.write_h5ad(path)`` followed by ``convert(path, target)``
-    gives: ``X``, ``layers``, ``obs`` and ``var``, and ``raw.X`` with ``raw_layer``. The other
-    members (``obsm``, ``varm``, ``obsp``, ``varp``, ``uns``) are not imported (but for the name of ``X``), as by
-    ``convert``; add an embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
-    it in place.
+    gives: ``X``, ``layers``, ``obs`` and ``var``, the arrays of ``obsm`` and ``varm`` as
+    embeddings, ``obsp`` as graphs, and ``raw.X`` with ``raw_layer``. What a store cannot hold,
+    such as a table in ``obsm`` or all of ``varp``, is left out and named in one
+    ``UserWarning``, as by ``convert``; ``uns`` is not imported (but for the name of ``X``). For
+    a file on disk use ``convert``, or ``scan`` it in place.
 
     ``obs_names`` and ``var_names`` are the IDs, unless ``obs`` has a text column ``cell_id``
     or ``var`` one named ``feature_id``: that column holds them then, as in the result of
@@ -5236,8 +5236,10 @@ def scan(
     - The plan remembers the file's length and modification time, in ``to_json()`` too. A
       run on a file edited or replaced since the scan is refused (``CP-E127``): scan it
       again. A copy of the file has another modification time; moving it keeps the time.
-    - ``obsm``, ``varm``, ``obsp``, ``varp`` and ``uns`` (but for the name of ``X``) are not read, as in ``convert``,
-      and ``raw`` only with ``raw_layer``.
+    - ``obsm``, ``varm`` and ``obsp`` are its embeddings and graphs, as ``convert`` imports them,
+      read when a step or a result needs them. What an atlas cannot hold is left out and named in
+      one ``UserWarning``. ``uns`` is not read (but for the name of ``X``), and ``raw`` only with
+      ``raw_layer``.
     - A layer's ``nnz`` in ``schema()`` is the number of entries the file stores: an upper
       bound if it holds zeros or repeated entries, and cells x features for a dense matrix.
       Values and results are those of the converted store; only estimates based on
@@ -5253,7 +5255,7 @@ def scan(
       other filters and big-endian values are read by the HDF5 library, one read at a
       time.
     - A file anndata wrote with ``compression=hdf5plugin.FILTERS["zstd"]`` cannot be read
-      (``CP-E110``), as by ``convert``: its tables are zstd too, which cytoplex's HDF5
+      (``CP-E120``), as by ``convert``: its tables are zstd too, which cytoplex's HDF5
       library lacks. Save it with ``compression="gzip"`` or ``"lzf"``. zstd on the
       matrices alone is read.
 

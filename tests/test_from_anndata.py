@@ -223,10 +223,11 @@ def test_ctrl_c_deletes_the_temporary_file(
     written: list[Path] = []
     original = _anndata.write
 
-    def write(adata: anndata.AnnData, path: str) -> None:
-        original(adata, path)
+    def write(adata: anndata.AnnData, path: str) -> list[str]:
+        left_out = original(adata, path)
         written.extend(temporary.rglob("*.h5ad"))
         signal.raise_signal(signal.SIGINT)
+        return left_out
 
     monkeypatch.setattr(_anndata, "write", write)
     with pytest.raises(KeyboardInterrupt):

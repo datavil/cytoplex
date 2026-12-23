@@ -7,8 +7,9 @@
 //! `nullable-string-array`) into the cell and feature tables, and offer `X` and every
 //! `layers/*` member (dense `array`, `csr_matrix`, `csc_matrix`) as row sources.
 //! `X` gets the name given, else the one a cytoplex export recorded in `uns` (issue 80).
-//! Does not: import `obsm`, `varm`, `obsp`, `varp`, the rest of `uns` or `raw` (format v0 gaps,
-//! deviations.md), or files written by anndata < 0.8 (no `encoding-type`).
+//! `obsm`, `varm` and `obsp` are planned by `import_members` (issue 57).
+//! Does not: import `varp`, the rest of `uns` or `raw` but for `raw/X` (format v0 gaps,
+//! deviations.md), or files written by anndata < 0.8 (no `encoding-type` on `obs` and `var`).
 //!
 //! Values match `anndata.read_h5ad`: categorical code `-1` and masked nullable entries
 //! become null; `NaN` in a float column becomes null too, since anndata has no
@@ -32,6 +33,7 @@ use crate::import_file::{
     read_all, read_strings, scalar_string,
 };
 use crate::import_h5_matrix::{CscEntries, CsrRows, DenseRows, SparseParts};
+use crate::import_members::{MemberPlan, plan_members};
 use crate::import_rows::RowSource;
 use crate::import_transpose::TransposedRows;
 use crate::table_axis::TableAxis;
@@ -61,7 +63,7 @@ pub(crate) fn known_version(kind: &str) -> Option<&'static str> {
 ///
 /// # Errors
 /// `CP-E120` if it has no encoding, or an unknown type or version.
-fn checked_encoding(
+pub(crate) fn checked_encoding(
     file: &InputFile,
     member: &str,
     location: &impl Attributed,
@@ -107,7 +109,8 @@ pub(crate) fn x_layer_name(file: &InputFile, given: Option<&str>) -> String {
         .unwrap_or_else(|| DEFAULT_MAIN_LAYER.to_owned())
 }
 
-/// Whether `obs` and `var` say they are the dataframes anndata >= 0.8 writes: what tells an `AnnData` whose root does not say it is one.
+/// Whether `obs` and `var` say they are the dataframes anndata >= 0.8 writes: what tells an
+/// `AnnData` whose root does not say it is one.
 ///
 /// # Errors
 /// `CP-E110` if they cannot be read.
@@ -171,6 +174,7 @@ pub(crate) fn read_h5ad<'a>(
             source: matrix(file, RAW_MATRIX, shape, budget_bytes, block_rows)?,
         });
     }
+    let MemberPlan { members, left_out } = plan_members(file, shape.0, shape.1)?;
     Ok(Import {
         kind: if file.hdf5().is_some() {
             "h5ad"
@@ -182,7 +186,24 @@ pub(crate) fn read_h5ad<'a>(
         ordered,
         layers,
         default_layer,
+        members,
+        left_out,
     })
+}
+
+/// The rows of `obs` or `var` (`member`), from the length of its index.
+///
+/// # Errors
+/// `CP-E120` if it is no dataframe, `CP-E110` if the file cannot be read.
+pub(crate) fn table_rows(file: &InputFile, member: &str) -> Result<u64, CytoplexError> {
+    let accepted = "store obs and var as anndata dataframes";
+    let group = file.group(member, accepted)?;
+    let index = format!("{member}/{}", index_name(file, member, &group)?);
+    let array = match file.find_array(&index)? {
+        Some(array) => array,
+        None => file.array(&format!("{index}/values"), accepted)?,
+    };
+    length_1d(file, &index, &array)
 }
 
 /// `raw/X` can be a layer only if `raw` has the features of `var`, in their order.
@@ -306,7 +327,7 @@ pub(crate) fn matrix<'a>(
 }
 
 /// `CP-E120` unless `kind` is one of `allowed`.
-fn expect_kind(
+pub(crate) fn expect_kind(
     file: &InputFile,
     member: &str,
     kind: &str,

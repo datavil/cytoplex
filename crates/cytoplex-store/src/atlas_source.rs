@@ -9,8 +9,7 @@
 //! scanned any more (issue 77): its [`AtlasSource::stamp`] is compared after every read,
 //! a layer's after every window of blocks. A store that replaces another has another stamp
 //! for good, so what was read before a stamp that is still the same came from one store.
-//! Does not: read embeddings or graphs of an `.h5ad` file, notice a file inside a store's
-//! folder that is changed by hand while its `schema.json` stays, or decide what may be
+//! Does not: notice a file inside a store's folder that is changed by hand while its `schema.json` stays, or decide what may be
 //! scanned (`cytoplex.scan` does).
 
 use std::num::NonZeroUsize;
@@ -26,7 +25,9 @@ use crate::csr::CsrMatrix;
 use crate::embedding_io::{Embedding, read_embedding};
 use crate::graph_io::{Graph, read_graph};
 use crate::h5_chunks::{path_stamp, same_stamp};
-use crate::h5ad_source::{h5ad_schema, h5ad_table, h5ad_x_layer, is_anndata};
+use crate::h5ad_source::{
+    h5ad_embedding, h5ad_graph, h5ad_left_out, h5ad_schema, h5ad_table, h5ad_x_layer, is_anndata,
+};
 use crate::import_file::input_stamp;
 use crate::layer_io::read_layer;
 use crate::selection::AxisSelection;
@@ -152,7 +153,7 @@ impl AtlasSource {
         }
         Err(self.changed(match &self.h5ad {
             None => "its schema.json is not the one the plan read".to_owned(),
-            Some(_) => "its cells, features or layers are not the ones the plan read".to_owned(),
+            Some(_) => "its cells, features or matrices are not the ones the plan read".to_owned(),
         }))
     }
 
@@ -214,17 +215,36 @@ impl AtlasSource {
     /// The store's embedding `name`, as [`read_embedding`].
     ///
     /// # Errors
-    /// Those of [`read_embedding`], and `CP-E127` if the store was replaced.
+    /// Those of [`read_embedding`]; for a file `CP-E109` without it, `CP-E120` or `CP-E121`
+    /// if it cannot be read; `CP-E127` if the store or file was replaced.
     pub fn embedding(&self, name: &str) -> Result<Embedding, CytoplexError> {
-        self.of_one_store(|| read_embedding(&self.path, name))
+        match &self.h5ad {
+            None => self.of_one_store(|| read_embedding(&self.path, name)),
+            Some(options) => self.unchanged(options, || h5ad_embedding(&self.path, name)),
+        }
+    }
+
+    /// The members of an `.h5ad` file's `obsm`, `varm`, `obsp` and `varp` that are not part
+    /// of the atlas, each as its path and why; none for a store.
+    ///
+    /// # Errors
+    /// `CP-E110`, `CP-E120` or `CP-E121` if the file cannot be read, `CP-E127` if it changed.
+    pub fn left_out(&self) -> Result<Vec<String>, CytoplexError> {
+        match &self.h5ad {
+            None => Ok(Vec::new()),
+            Some(options) => self.unchanged(options, || h5ad_left_out(&self.path)),
+        }
     }
 
     /// The store's graph `name`, as [`read_graph`].
     ///
     /// # Errors
-    /// Those of [`read_graph`], and `CP-E127` if the store was replaced.
+    /// As [`AtlasSource::embedding`].
     pub fn graph(&self, name: &str) -> Result<Graph, CytoplexError> {
-        self.of_one_store(|| read_graph(&self.path, name))
+        match &self.h5ad {
+            None => self.of_one_store(|| read_graph(&self.path, name)),
+            Some(options) => self.unchanged(options, || h5ad_graph(&self.path, name)),
+        }
     }
 
     /// The store's `provenance.json`, as it is written.

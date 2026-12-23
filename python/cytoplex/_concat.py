@@ -112,7 +112,7 @@ def concat(
     Memory: the cell and feature tables of every source and of the result, and one
     cell block per layer of the source being read (plus an input's own buffers, as
     in ``cytoplex.convert``). ``uint32`` and ``float32`` layers of the same name give a
-    ``float32`` layer. Embeddings and graphs of store sources are not carried over.
+    ``float32`` layer. Embeddings and graphs of the sources are not carried over.
 
     Examples
     --------

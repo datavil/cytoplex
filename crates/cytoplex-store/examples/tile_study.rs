@@ -114,10 +114,11 @@ fn convert_command(arguments: &[String]) {
     });
     let start = Instant::now();
     let run = || convert(Path::new(source), Path::new(target), &options).expect("convert");
-    match &pool {
+    let left_out = match &pool {
         Some(pool) => pool.install(run),
         None => run(),
-    }
+    };
+    assert!(left_out.is_empty());
     println!("{{\"seconds\": {:.4}}}", start.elapsed().as_secs_f64());
 }
 

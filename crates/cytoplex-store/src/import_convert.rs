@@ -6,7 +6,8 @@
 //! at a time (all layers in step) and record the input in `provenance.json` (§9).
 //! Does not: keep a matrix in memory. Memory: the two tables, one cell block per layer
 //! and, for inputs not stored by cell (CSC `.h5ad`, `.mtx`), up to
-//! `memory_budget_bytes` of buffered entries per such layer (see `import_transpose`).
+//! `memory_budget_bytes` of buffered entries per such layer (see `import_transpose`); then the
+//! largest embedding or graph, each of which is read, written and dropped before the next.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,7 @@ use crate::import_10x::read_10x;
 use crate::import_file::InputFile;
 use crate::import_h5ad::read_h5ad;
 use crate::import_ids::{OnDuplicateIds, suffix_ids};
+use crate::import_members::ImportMember;
 use crate::import_mtx::{MtxFiles, read_mtx};
 use crate::import_rows::RowSource;
 use crate::import_symbols::add_symbols;
@@ -112,6 +114,10 @@ pub(crate) struct Import<'a> {
     pub layers: Vec<ImportLayer<'a>>,
     /// The layer the store records as its default: `X` of a cytoplex export under its own name.
     pub default_layer: Option<String>,
+    /// Its embeddings and graphs, read when they are written.
+    pub members: Vec<ImportMember<'a>>,
+    /// The members of `obsm`, `varm`, `obsp` and `varp` a store cannot hold, and why.
+    pub left_out: Vec<String>,
 }
 
 /// The input kinds [`convert`] reads.
@@ -184,7 +190,11 @@ pub(crate) fn input_kind(source: &Path) -> Result<InputKind, CytoplexError> {
 /// `source` is an `.h5ad` file or AnnData Zarr folder (anndata >= 0.8), a 10x `.h5` file (Cell Ranger v2 or
 /// v3), or a 10x matrix directory (`matrix.mtx`, `barcodes.tsv`, `features.tsv` or
 /// `genes.tsv`, optionally gzipped) or its `.mtx` file. Integer matrices become
-/// `uint32` layers, float matrices `float32` (format.md §4.2).
+/// `uint32` layers, float matrices `float32` (format.md §4.2). An AnnData's `obsm`, `varm`
+/// and `obsp` become embeddings and graphs under their own names (format.md §12).
+///
+/// Returns the members of `obsm`, `varm`, `obsp` and `varp` that a store cannot hold and
+/// that were left out, each as its path and why (`obsm/table (it is a dataframe, ...)`).
 ///
 /// # Errors
 /// - `CP-E110` if `source` cannot be read or the store cannot be written.
@@ -198,7 +208,7 @@ pub fn convert(
     source: &Path,
     target: &Path,
     options: &ConvertOptions,
-) -> Result<(), CytoplexError> {
+) -> Result<Vec<String>, CytoplexError> {
     let kind = input_kind(source)?;
     let budget = options.memory_budget_bytes;
     let block_rows = options.tiling.cell_block_size;
@@ -242,14 +252,15 @@ pub fn convert(
     }
 }
 
-/// Write an input to the store: tables checked first, then the matrices streamed.
+/// Write an input to the store: tables checked first, then the matrices streamed, then the
+/// embeddings and graphs, one at a time. Returns the members left out.
 fn write_import(
     mut import: Import<'_>,
     source: &Path,
     hashed: &Path,
     target: &Path,
     options: &ConvertOptions,
-) -> Result<(), CytoplexError> {
+) -> Result<Vec<String>, CytoplexError> {
     if options.on_duplicate_ids == OnDuplicateIds::Suffix {
         suffix_ids(&mut import.cells, TableAxis::Cells)?;
         suffix_ids(&mut import.features, TableAxis::Features)?;
@@ -304,7 +315,11 @@ fn write_import(
         sha256: sha256_input(hashed)?,
         member: None,
     };
-    writer.finish(&import.cells, Some(&provenance))
+    // The matrices' buffers go before the members come.
+    drop(import.layers);
+    let mut members = import.members.iter().map(ImportMember::read);
+    writer.finish_with(&import.cells, Some(&provenance), &mut members)?;
+    Ok(import.left_out)
 }
 
 /// Lowercase hex SHA-256 of an input. Of a folder: of its files in the order of their

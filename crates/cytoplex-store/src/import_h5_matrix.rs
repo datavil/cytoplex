@@ -132,7 +132,7 @@ pub(crate) fn check_indptr(
 }
 
 /// A minor-axis index as a `u32` position, or `CP-E121`.
-fn check_index(
+pub(crate) fn check_index(
     file: &InputFile,
     parts: &SparseParts,
     index: i64,

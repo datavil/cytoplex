@@ -2625,6 +2625,25 @@ file written three ways by anndata-rs 0.8.2:
 | gzip | 0.36 s | 1.84 s | 2.45 s | 260 MB |
 | none | 0.37 s | 0.71 s | 1.55 s | 387 MB |
 
+## Embeddings and graphs of AnnData input (issue 57)
+
+1 million cells x 2,000 genes, 40 million stored values, uncompressed `.h5ad`, 10 threads, second
+of two runs, Dec 23, 2026. "With" adds two `float32` embeddings of 50 components, one of 2, and
+two graphs of 15 million edges (`float32` and `float64`):
+
+| | Without | With |
+| --- | --- | --- |
+| File | 348 MB | 1,031 MB |
+| `convert` | 0.93 s, peak 250 MB | 2.32 s, peak 871 MB |
+| `convert`, one graph as `csc_matrix` | | 2.45 s, peak 919 MB |
+| `scan` | 0.20 s | 0.20 s |
+
+`convert` holds one embedding or graph at a time, so its peak follows the largest and not their
+number. The same cells with one value each and nothing else peak at 202 MB; with 1, 2 or 4
+embeddings of 50 components (191 MB each) at 458, 459 and 459 MB; with 1, 2 or 4 `float64` graphs
+of 15 million edges (179 MB each) at 629, 754 and 752 MB. The peak is above the member's own
+size: it is read through a slab of 64 MB, and memory freed is not given back at once.
+
 ## Reading AnnData `.zarr` folders (issue 76)
 
 The folders `AnnData.write_zarr` writes next to the `.h5ad` files of the same data. Median of 3

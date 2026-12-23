@@ -278,7 +278,7 @@ Notes
 Memory: the cell and feature tables of every source and of the result, and one
 cell block per layer of the source being read (plus an input's own buffers, as
 in ``cytoplex.convert``). ``uint32`` and ``float32`` layers of the same name give a
-``float32`` layer. Embeddings and graphs of store sources are not carried over.
+``float32`` layer. Embeddings and graphs of the sources are not carried over.
 
 Examples
 --------
@@ -328,11 +328,18 @@ In an AnnData, a text column named ``cell_id`` in ``obs`` or ``feature_id`` in
 ``var`` holds the IDs, as ``Atlas.to_anndata(var_names="symbol")`` writes them; the index
 does otherwise. An index with a name of its own is then kept as a column.
 
+The dense arrays of an AnnData's ``obsm`` and ``varm`` become cell and feature
+embeddings, and ``obsp`` becomes graphs, under their own names: ``float32`` values stay so,
+integers and booleans become ``float64``. What a store cannot hold (a table or sparse
+matrix in ``obsm``, a name with other characters than letters, digits, ``_``, ``.`` and
+``-``, all of ``varp``) is left out, and one ``UserWarning`` names it, once the
+store is written. ``uns`` is not imported.
+
 Parameters
 ----------
 source : str or os.PathLike[str]
     One of: an ``.h5ad`` file written by anndata >= 0.8 (``X`` dense, CSR or CSC;
-    ``layers`` and ``obs``/``var`` columns are imported too); the Zarr folder (v2 or v3)
+    ``layers``, ``obs``/``var`` columns, embeddings and graphs are imported too); the Zarr folder (v2 or v3)
     ``AnnData.write_zarr`` of anndata >= 0.8 writes, read as an ``.h5ad`` file is and
     told by its content, whatever its name; a 10x ``.h5`` file from
     Cell Ranger (v2 or v3); a 10x matrix directory holding ``matrix.mtx``,
@@ -399,7 +406,8 @@ Notes
 Memory: the cell and feature tables, one cell block per layer and, for matrices not
 stored by cell (CSC ``X``, Matrix Market), up to 256 MiB of entries per layer;
 such inputs are read ``1 + entries / 256 MiB`` times instead of being loaded whole.
-Dense ``X`` is read in slabs of at most 256 MiB. The chunks of a ``.zarr`` folder are
+Dense ``X`` is read in slabs of at most 256 MiB. Embeddings and graphs are held whole,
+one at a time. The chunks of a ``.zarr`` folder are
 decoded whole, some at a time.
 
 Examples
@@ -512,10 +520,11 @@ from_anndata(adata: anndata.AnnData, target: str | os.PathLike[str], *, layer: s
 Write an ``AnnData`` that is in memory to a new cytoplex store, and scan it.
 
 The store holds what ``adata.write_h5ad(path)`` followed by ``convert(path, target)``
-gives: ``X``, ``layers``, ``obs`` and ``var``, and ``raw.X`` with ``raw_layer``. The other
-members (``obsm``, ``varm``, ``obsp``, ``varp``, ``uns``) are not imported (but for the name of ``X``), as by
-``convert``; add an embedding with ``Atlas.with_embedding``. For a file on disk use ``convert``, or ``scan``
-it in place.
+gives: ``X``, ``layers``, ``obs`` and ``var``, the arrays of ``obsm`` and ``varm`` as
+embeddings, ``obsp`` as graphs, and ``raw.X`` with ``raw_layer``. What a store cannot hold,
+such as a table in ``obsm`` or all of ``varp``, is left out and named in one
+``UserWarning``, as by ``convert``; ``uns`` is not imported (but for the name of ``X``). For
+a file on disk use ``convert``, or ``scan`` it in place.
 
 ``obs_names`` and ``var_names`` are the IDs, unless ``obs`` has a text column ``cell_id``
 or ``var`` one named ``feature_id``: that column holds them then, as in the result of
@@ -836,8 +845,10 @@ For an ``.h5ad`` file or AnnData ``.zarr`` folder:
 - The plan remembers the file's length and modification time, in ``to_json()`` too. A
   run on a file edited or replaced since the scan is refused (``CP-E127``): scan it
   again. A copy of the file has another modification time; moving it keeps the time.
-- ``obsm``, ``varm``, ``obsp``, ``varp`` and ``uns`` (but for the name of ``X``) are not read, as in ``convert``,
-  and ``raw`` only with ``raw_layer``.
+- ``obsm``, ``varm`` and ``obsp`` are its embeddings and graphs, as ``convert`` imports them,
+  read when a step or a result needs them. What an atlas cannot hold is left out and named in
+  one ``UserWarning``. ``uns`` is not read (but for the name of ``X``), and ``raw`` only with
+  ``raw_layer``.
 - A layer's ``nnz`` in ``schema()`` is the number of entries the file stores: an upper
   bound if it holds zeros or repeated entries, and cells x features for a dense matrix.
   Values and results are those of the converted store; only estimates based on
@@ -853,7 +864,7 @@ For an ``.h5ad`` file or AnnData ``.zarr`` folder:
   other filters and big-endian values are read by the HDF5 library, one read at a
   time.
 - A file anndata wrote with ``compression=hdf5plugin.FILTERS["zstd"]`` cannot be read
-  (``CP-E110``), as by ``convert``: its tables are zstd too, which cytoplex's HDF5
+  (``CP-E120``), as by ``convert``: its tables are zstd too, which cytoplex's HDF5
   library lacks. Save it with ``compression="gzip"`` or ``"lzf"``. zstd on the
   matrices alone is read.
 
@@ -3047,7 +3058,7 @@ layer a gene name reads as ``X`` (the default layer, else the one written last; 
 the computed columns as ``obs`` and ``var`` (``Enum`` columns, such as
 ``leiden`` labels or ``concat``'s ``sample``, as categoricals in their category
 order); every cell embedding in ``obsm`` as ``X_<name>`` (``pca`` becomes
-``X_pca``, a name already starting with ``X_`` is kept); feature embeddings in
+``X_pca``; a name already starting with ``X_`` is kept, and so is ``pca`` next to ``X_pca``); feature embeddings in
 ``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` holds only
 ``cytoplex_x_layer``, the name of the layer in ``X``, which ``from_anndata`` gives it
 again. After changing ``X``, pass another ``layer=`` there, or delete the entry.
@@ -3095,8 +3106,7 @@ PlanError
     ``memory_limit``, ``threads`` or ``progress`` that is not accepted.
     ``CP-E216``: the plan already ends in a sink.
 StoreInputError
-    ``CP-E103``: two cell embeddings would get the same ``obsm`` key (``pca``
-    and ``X_pca``). ``CP-E124``: a name ``.h5ad`` cannot hold.
+    ``CP-E124``: a name ``.h5ad`` cannot hold.
 MemoryLimitError
     ``CP-E401``: the plan cannot run within ``memory_limit``.
 DeviceError

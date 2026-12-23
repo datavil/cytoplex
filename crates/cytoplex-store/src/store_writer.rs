@@ -41,6 +41,7 @@ use crate::cell_block::{CellBlock, CellValues};
 use crate::commit_check::{CommitCheck, proceed};
 use crate::embedding_io::{Embedding, write_embedding};
 use crate::graph_io::{Graph, write_graph};
+use crate::import_members::StoredMember;
 use crate::layer_open::{LAYER_KIND, ValueDtype};
 use crate::layer_stream::LayerStream;
 use crate::modalities::{MODALITIES, MODALITY_KIND, join_ids, match_rows, modality_path};
@@ -546,6 +547,20 @@ impl StoreWriter {
         self.finish_checked(cells, source, &proceed)
     }
 
+    /// [`StoreWriter::finish`] with `members` too, each written and dropped before the next
+    /// is taken (issue 57), so an import holds one at a time.
+    ///
+    /// # Errors
+    /// Those of [`StoreWriter::finish`], and the first of `members`.
+    pub(crate) fn finish_with(
+        self,
+        cells: &DataFrame,
+        source: Option<&ImportSource>,
+        members: &mut dyn Iterator<Item = Result<StoredMember, CytoplexError>>,
+    ) -> Result<(), CytoplexError> {
+        self.finish_all(cells, source, members, &proceed)
+    }
+
     /// [`StoreWriter::finish`] with a last check: `before_commit` runs once the whole
     /// store is written and synced, right before it is renamed to the target. If it
     /// fails, the target is as it was and the temporary directory is deleted (the
@@ -554,9 +569,20 @@ impl StoreWriter {
     /// # Errors
     /// Those of [`StoreWriter::finish`], and the error of `before_commit`.
     pub fn finish_checked(
+        self,
+        cells: &DataFrame,
+        source: Option<&ImportSource>,
+        before_commit: CommitCheck<'_>,
+    ) -> Result<(), CytoplexError> {
+        self.finish_all(cells, source, &mut std::iter::empty(), before_commit)
+    }
+
+    /// `members` have names that differ from each other's and from those added.
+    fn finish_all(
         mut self,
         cells: &DataFrame,
         source: Option<&ImportSource>,
+        members: &mut dyn Iterator<Item = Result<StoredMember, CytoplexError>>,
         before_commit: CommitCheck<'_>,
     ) -> Result<(), CytoplexError> {
         self.check_usable()?;
@@ -603,15 +629,35 @@ impl StoreWriter {
             store_group(storage, &format!("/layers/{name}"), Some(kind))?;
         }
         let options = LayerWriteOptions::default();
-        for embedding in &self.embeddings {
+        let tiling = self.tiling;
+        let write_one = |embedding: &Embedding| {
             let block_rows = match embedding.axis {
-                Axis::Cells => self.tiling.cell_block_size,
-                Axis::Features => self.tiling.feature_block_size,
+                Axis::Cells => tiling.cell_block_size,
+                Axis::Features => tiling.feature_block_size,
             };
-            write_embedding(storage, embedding, block_rows, options.zstd_level)?;
+            write_embedding(storage, embedding, block_rows, options.zstd_level)
+        };
+        for embedding in &self.embeddings {
+            write_one(embedding)?;
         }
         for graph in &self.graphs {
             write_graph(storage, graph, &options)?;
+        }
+        let mut embeddings: Vec<_> = self.embeddings.iter().map(Embedding::schema).collect();
+        let mut graphs: Vec<_> = self.graphs.iter().map(Graph::schema).collect();
+        for member in members {
+            match member? {
+                StoredMember::Embedding(embedding) => {
+                    check_members(std::slice::from_ref(&embedding), &[], n_cells, n_features)?;
+                    write_one(&embedding)?;
+                    embeddings.push(embedding.schema());
+                }
+                StoredMember::Graph(graph) => {
+                    check_members(&[], std::slice::from_ref(&graph), n_cells, n_features)?;
+                    write_graph(storage, &graph, &options)?;
+                    graphs.push(graph.schema());
+                }
+            }
         }
         for group in ["/layers", "/embeddings", "/graphs"] {
             store_group(storage, group, None)?;
@@ -672,8 +718,8 @@ impl StoreWriter {
             StoreMembers {
                 layers: summaries,
                 default_layer: self.default_layer.take(),
-                embeddings: self.embeddings.iter().map(Embedding::schema).collect(),
-                graphs: self.graphs.iter().map(Graph::schema).collect(),
+                embeddings,
+                graphs,
                 modalities,
             },
         );

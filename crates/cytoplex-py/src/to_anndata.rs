@@ -42,7 +42,7 @@ pub fn to_anndata<'py>(
     if let Some(column) = var_names {
         check_var_names(plan, column).map_err(|error| to_py_err(py, &error))?;
     }
-    let obsm_keys = obsm_keys(plan).map_err(|error| to_py_err(py, &error))?;
+    let obsm_keys = obsm_keys(plan);
     // Fail before running when anndata is missing (it is not a cytoplex dependency).
     py.import("anndata")?;
     let folder = temporary_folder(py, "to_anndata")?;
@@ -121,10 +121,10 @@ fn check_var_names(plan: &Plan, column: &str) -> Result<(), CytoplexError> {
     })
 }
 
-/// The `obsm` key of every cell embedding the plan outputs: `X_<name>`, or the name
-/// itself when it already starts with `X_`. `CP-E103` when two embeddings get one key
-/// (`pca` next to `X_pca`).
-fn obsm_keys(plan: &Plan) -> Result<ObsmKeys, CytoplexError> {
+/// The `obsm` key of every cell embedding the plan outputs: `X_<name>`, or the name itself
+/// when it already starts with `X_` or another embedding has that key (`pca` next to
+/// `X_pca`, as a scanned `.h5ad` may hold; issue 57).
+fn obsm_keys(plan: &Plan) -> ObsmKeys {
     let names: Vec<&str> = plan
         .schema()
         .embeddings
@@ -132,27 +132,19 @@ fn obsm_keys(plan: &Plan) -> Result<ObsmKeys, CytoplexError> {
         .filter(|embedding| embedding.axis == Axis::Cells)
         .map(|embedding| embedding.name.as_str())
         .collect();
-    let mut keys = ObsmKeys::new();
-    for name in &names {
-        let key = obsm_key(name);
-        if key != *name && names.contains(&key.as_str()) {
-            return Err(CytoplexError::MemberExists {
-                kind: "embedding".to_owned(),
-                name: (*name).to_owned(),
-                existing: key,
-            });
-        }
-        keys.insert((*name).to_owned(), key);
-    }
-    Ok(keys)
+    names
+        .iter()
+        .map(|name| ((*name).to_owned(), obsm_key(name, &names)))
+        .collect()
 }
 
-/// scanpy's `obsm` key for the cell embedding `name`.
-fn obsm_key(name: &str) -> String {
-    if name.starts_with(OBSM_PREFIX) {
+/// scanpy's `obsm` key for the cell embedding `name`, one of `names`.
+fn obsm_key(name: &str, names: &[&str]) -> String {
+    let key = format!("{OBSM_PREFIX}{name}");
+    if name.starts_with(OBSM_PREFIX) || names.contains(&key.as_str()) {
         name.to_owned()
     } else {
-        format!("{OBSM_PREFIX}{name}")
+        key
     }
 }
 
@@ -162,10 +154,11 @@ mod tests {
 
     #[test]
     fn obsm_keys_take_scanpy_prefix_once() {
-        assert_eq!(obsm_key("pca"), "X_pca");
-        assert_eq!(obsm_key("umap"), "X_umap");
-        assert_eq!(obsm_key("X_pca"), "X_pca");
+        assert_eq!(obsm_key("pca", &[]), "X_pca");
+        assert_eq!(obsm_key("umap", &[]), "X_umap");
+        assert_eq!(obsm_key("X_pca", &[]), "X_pca");
+        assert_eq!(obsm_key("pca", &["X_pca", "pca"]), "pca");
         // Case matters, as in anndata's keys.
-        assert_eq!(obsm_key("x_pca"), "X_x_pca");
+        assert_eq!(obsm_key("x_pca", &[]), "X_x_pca");
     }
 }

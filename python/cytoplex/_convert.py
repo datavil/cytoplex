@@ -42,11 +42,18 @@ def convert(
     ``var`` holds the IDs, as ``Atlas.to_anndata(var_names="symbol")`` writes them; the index
     does otherwise. An index with a name of its own is then kept as a column.
 
+    The dense arrays of an AnnData's ``obsm`` and ``varm`` become cell and feature
+    embeddings, and ``obsp`` becomes graphs, under their own names: ``float32`` values stay so,
+    integers and booleans become ``float64``. What a store cannot hold (a table or sparse
+    matrix in ``obsm``, a name with other characters than letters, digits, ``_``, ``.`` and
+    ``-``, all of ``varp``) is left out, and one ``UserWarning`` names it, once the
+    store is written. ``uns`` is not imported.
+
     Parameters
     ----------
     source : str or os.PathLike[str]
         One of: an ``.h5ad`` file written by anndata >= 0.8 (``X`` dense, CSR or CSC;
-        ``layers`` and ``obs``/``var`` columns are imported too); the Zarr folder (v2 or v3)
+        ``layers``, ``obs``/``var`` columns, embeddings and graphs are imported too); the Zarr folder (v2 or v3)
         ``AnnData.write_zarr`` of anndata >= 0.8 writes, read as an ``.h5ad`` file is and
         told by its content, whatever its name; a 10x ``.h5`` file from
         Cell Ranger (v2 or v3); a 10x matrix directory holding ``matrix.mtx``,
@@ -113,7 +120,8 @@ def convert(
     Memory: the cell and feature tables, one cell block per layer and, for matrices not
     stored by cell (CSC ``X``, Matrix Market), up to 256 MiB of entries per layer;
     such inputs are read ``1 + entries / 256 MiB`` times instead of being loaded whole.
-    Dense ``X`` is read in slabs of at most 256 MiB. The chunks of a ``.zarr`` folder are
+    Dense ``X`` is read in slabs of at most 256 MiB. Embeddings and graphs are held whole,
+    one at a time. The chunks of a ``.zarr`` folder are
     decoded whole, some at a time.
 
     Examples

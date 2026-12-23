@@ -70,7 +70,7 @@ Done (2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9, 2.10, 2.11): see [Implementat
 - [ ] **2.13 Faster conversion of matrices stored by gene.** `convert` of a 50k-cell `csc_matrix` (71 million values, gzip) takes 9.4 s and 1,290 MB, and `scan` refuses such files (2.10), so this is the only way in for them. Profile it, write the strategy in `performance.md` and stop for the user's approval, as 12.4. (added Dec 14, 2026)
   - Depends: none
   - Done when: the cause is profiled, a target is agreed with the user and it is met; outputs bit-identical.
-- [ ] **2.14 `obsm` and `obsp` of `.h5ad` files.** `convert` and `scan` read the embeddings and graphs of an `.h5ad` alike (neither does today), so files from scanpy keep their PCA, UMAP and neighbour graphs. Set aside by the user, Dec 14, 2026 ("not now"), with remote `.h5ad` files and blosc. (added Dec 14, 2026)
+- [x] **2.14 `obsm` and `obsp` of `.h5ad` files.** `convert` and `scan` read the embeddings and graphs of an `.h5ad` alike (done Dec 23, 2026, issue 57; neither did before), so files from scanpy keep their PCA, UMAP and neighbour graphs. Set aside by the user, Dec 14, 2026 ("not now"), with remote `.h5ad` files and blosc. (added Dec 14, 2026)
   - Depends: 2.10
   - Done when: both give the same embeddings and graphs, equal to anndata's on the fixtures.
 
