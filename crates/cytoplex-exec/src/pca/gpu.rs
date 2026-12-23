@@ -203,7 +203,7 @@ pub(super) fn fold(
             let projected =
                 gpu.sparse_dense(&sparse, &loadings.values, width, &starts, OPERATION)?;
             cells.extend_from_slice(&rows.cells);
-            embedding.extend(projected);
+            embedding.extend(projected.iter().map(|&value| value as f32));
             // Each feature's centred squares in row order, as the CPU adds them.
             for (&feature, &value) in rows.columns.iter().zip(&rows.exact) {
                 let centred = value - pca.means[feature as usize];

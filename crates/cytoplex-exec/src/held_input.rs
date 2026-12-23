@@ -229,8 +229,9 @@ impl HeldInput {
     /// `thread_pool`: the same leaves, fold order and tree as `reduction::reduce_pass`
     /// streaming them, so the same bits. `None` without blocks. Stops at a cancel in
     /// `control` (the caller counts the pass's progress). Cell blocks are folded in
-    /// parallel, as many at once as the pool has threads, so at most that many leaves
-    /// and the tree's subtrees are held at once (as a streamed pass holds a window's).
+    /// parallel, `window` (the run's blocks in flight) at once and no more than the pool has
+    /// threads, so at most that many leaves and the tree's subtrees are held at once, as a
+    /// streamed pass holds a window's and the memory estimate counts (issue #69).
     ///
     /// # Errors
     /// `CP-E503` if the run was cancelled; the fold's `CP-E117`.
@@ -239,6 +240,7 @@ impl HeldInput {
         thread_pool: &rayon::ThreadPool,
         accumulator: &Accumulator,
         pass: u32,
+        window: NonZeroUsize,
         control: &RunControl,
     ) -> Result<Option<Partial>, CytoplexError> {
         let sequential = accumulator.sequential(pass);
@@ -256,7 +258,8 @@ impl HeldInput {
             }
         }
         let mut tree = BlockOrderTree::new(Partial::combine);
-        for chunk in groups.chunks(thread_pool.current_num_threads().max(1)) {
+        let at_once = thread_pool.current_num_threads().clamp(1, window.get());
+        for chunk in groups.chunks(at_once) {
             let leaves = thread_pool.install(|| {
                 chunk
                     .par_iter()

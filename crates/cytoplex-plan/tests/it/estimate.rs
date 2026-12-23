@@ -17,7 +17,8 @@ use cytoplex_plan::{
     ASSUMED_CATEGORY_BYTES, ASSUMED_NNZ_CHUNK_SIZE, ASSUMED_NNZ_SHARD_SIZE, ASSUMED_STRING_BYTES,
     CostEstimate, DeviceRequest, H5AD_CHUNK_BYTES, HDF5_LIBRARY_BYTES, HELD_BLOCK_BYTES, HvgFlavor,
     Member, Metacells, Metric, NeighborSearch, Neighbors, OptimizeOptions, Output,
-    PCA_MAX_POWER_ITERATIONS, PhysicalOptions, Plan, Scrublet, Sink, physical_plan,
+    PCA_MAX_POWER_ITERATIONS, PhysicalOptions, Plan, Scrublet, Sink, pca_basis_columns,
+    physical_plan,
 };
 
 const N_CELLS: u64 = 10_000;
@@ -91,20 +92,19 @@ const PASS_BYTES: u64 = 2_000_000 * 8 + 6 * 4_097 * 4 + 7 * 8;
 /// The scan's block, per block in flight: a full block holds 819 200 entries on average
 /// (2 000 000 x 4 096 / 10 000). Its 2 tiles are `2 x 4 097 x 4 + 819 200 x 8` bytes;
 /// joining them adds the row positions (`4 096 x 4`), the `indptr` (`4 097 x 8`) and
-/// `indices`/`data` grown to 1 048 576 entries (`x (4 + 1.5 x 4)`), more than reading
+/// `indices`/`data`, allocated once at their size (issue #69), more than reading
 /// (tiles + `2 x 2 x 65 536 x 4`).
-const SCAN_BLOCK: u64 = (2 * 4_097 * 4 + 819_200 * 8) + 4_096 * 4 + 4_097 * 8 + 1_048_576 * 10;
+const SCAN_BLOCK: u64 = (2 * 4_097 * 4 + 819_200 * 8) + 4_096 * 4 + 4_097 * 8 + 819_200 * 8;
 
 /// The scan's last block (task 5.21): 10 000 cells leave 1 808 rows for the third
 /// block, 361 600 entries on average. Its tiles are `2 x 4 097 x 4 + 361 600 x 8`
 /// bytes; joining them adds the row positions (`1 808 x 4`), the `indptr` (`1 809 x 8`)
-/// and `indices`/`data` in a full block's pooled buffers (`1 048 576 x (4 + 4)`, none
-/// growing), more than reading (tiles + `2 x 2 x 65 536 x 4`).
-const LAST_READ: u64 = (2 * 4_097 * 4 + 361_600 * 8) + 1_808 * 4 + 1_809 * 8 + 1_048_576 * 8;
+/// and `indices`/`data` in a full block's pooled buffers (`819 200 x (4 + 4)`), more than reading (tiles + `2 x 2 x 65 536 x 4`).
+const LAST_READ: u64 = (2 * 4_097 * 4 + 361_600 * 8) + 1_808 * 4 + 1_809 * 8 + 819_200 * 8;
 
 /// A joined block of `counts` (or one mapped from it) as the consumer holds it and the
-/// pool keeps it: `indices` and values at the capacity pushing reaches, and `indptr`.
-const HELD_BLOCK: u64 = 1_048_576 * 8 + 4_097 * 8;
+/// pool keeps it: `indices`, values and `indptr`.
+const HELD_BLOCK: u64 = 819_200 * 8 + 4_097 * 8;
 
 /// What a run with these heap bytes adds to the process (issue #2, the module doc's
 /// "Memory of the process"): what a memory limit has to hold.
@@ -313,13 +313,13 @@ fn split_blocks_hold_fewer_cells() {
     // More than C cells is C.
     assert_eq!(with(10_000), with(4_096));
     // 1 024 cells: 204 800 entries a block (2 000 000 x 1 024 / 10 000), its 2 tiles
-    // with their whole `indptr`, joined into 262 144 entries (more than reading them,
+    // with their whole `indptr`, joined into as many entries (more than reading them,
     // decoding a 65 536-entry chunk of `indices` and `data` per tile).
     let tiles = 2 * 4_097 * 4 + 204_800 * 8;
-    let joining = tiles + 1_024 * 4 + 1_025 * 8 + 262_144 * 10;
+    let joining = tiles + 1_024 * 4 + 1_025 * 8 + 204_800 * 8;
     let reading = tiles + 2 * 2 * 65_536 * 4;
     assert!(joining > reading);
-    let held = 262_144 * 8 + 1_025 * 8;
+    let held = 204_800 * 8 + 1_025 * 8;
     let small = with(1_024);
     // 12 blocks (3 cell blocks of 4 parts): the consumer's block; the read takes the
     // pool's buffers (task 5.18: the stream allocates 2 blocks' buffers, no more).
@@ -566,8 +566,8 @@ fn nodes_writing_layers_hold_an_output_block() {
     let scaled = estimate_all(&scan().scale(Some("counts"), "scaled", true, None).unwrap());
     let dense = 4_096 * N_FEATURES * 8 + 4_097 * 8;
     assert!(HELD_BLOCK + dense > SCAN_BLOCK);
-    // While the last block (1 808 cells, task 5.21) is read: its tiles, the consumer's block of both layers (the
-    // dense one at its capacity, 2^23 entries, is `dense`), the pool's other buffer (at
+    // While the last block (1 808 cells, task 5.21) is read: its tiles, the consumer's
+    // block of both layers, the pool's other buffer (at
     // most `dense`), and the read's buffer taken from the pool, which may be the dense
     // one the consumer gave back last (task 5.18: `dense` instead of `HELD_BLOCK`).
     assert_eq!(
@@ -618,19 +618,26 @@ fn in_memory_members_and_statistics_are_resident() {
     let pca_estimate =
         estimate_streamed(&[Output::members(&pca, [Member::Embedding("X_pca".into())]).unwrap()]);
     let embeddings = N_CELLS * 50 * 4 + N_FEATURES * 50 * 4;
-    // Its Krylov basis at its widest (60 columns a block, at most 30 blocks), the four
-    // blocks of the dense steps, the means, the covariance on the basis with its
-    // eigendecomposition, and the embedding's rows in f64 with their cells and in f32; per leaf of a pass (2 blocks in flight and 2
-    // subtrees, as `scale` above) the sketch and the feature sums.
-    let columns = (50 + 10).min(N_FEATURES);
-    let basis = (columns * u64::from(PCA_MAX_POWER_ITERATIONS)).min(N_FEATURES);
-    let krylov = (N_FEATURES * (basis + 4 * columns + 1) + 6 * basis * basis) * 8
-        + N_CELLS * (50 + 1) * 8
-        + N_CELLS * 50 * 4;
-    let leaves = N_FEATURES * (columns * 8 + 16) * (2 + 2);
+    // Held while its passes run: its Krylov basis at the widest it gets (issue #69: 60
+    // columns a block, 6 blocks up to the first check, or the 240 a check keeps and 2
+    // blocks more) and the means.
+    let columns = 50 + 10;
+    let basis = 6 * columns;
+    assert_eq!(basis, pca_basis_columns(columns, N_FEATURES));
     assert_eq!(
         pca_estimate.resident_memory(),
-        56 + embeddings + krylov + leaves
+        56 + embeddings + N_FEATURES * (basis + 1) * 8
+    );
+    // Allocated and freed by each pass, beside the blocks: a check's compressed basis and
+    // next block, the covariance on the basis with its eigendecomposition; per leaf of a
+    // pass (2 blocks in flight and 2 subtrees, as `scale` above) the product and the
+    // feature sums; and per block in flight the projected rows of a cell block.
+    let passing = (N_FEATURES * (240 + columns) + 6 * basis * basis) * 8
+        + N_FEATURES * (columns * 8 + 16) * (2 + 2)
+        + 2 * 4_096 * (columns * 8 + 16);
+    assert_eq!(
+        pca_estimate.block_memory(),
+        estimate_all(&scan()).block_memory() + passing
     );
 
     let neighbors = pca
@@ -659,6 +666,67 @@ fn in_memory_members_and_statistics_are_resident() {
         graphs.resident_memory(),
         pca_estimate.resident_memory() + graph_bytes
     );
+}
+
+#[test]
+fn a_pca_basis_is_priced_at_the_columns_a_check_leaves() {
+    // Few components: what a check keeps and two blocks more.
+    assert_eq!(pca_basis_columns(20, 20_000), 240 + 2 * 20);
+    // From 60 columns a block a check keeps 4 of them, and 6 come before the first.
+    assert_eq!(pca_basis_columns(60, 20_000), 360);
+    assert_eq!(pca_basis_columns(110, 20_000), 6 * 110);
+    // Never more than the features.
+    assert_eq!(pca_basis_columns(60, 100), 100);
+    assert_eq!(pca_basis_columns(u64::MAX, 100), 100);
+}
+
+/// Issue #69: 10,000 cells x 20,000 features at 2,500 a cell. The run took 786 MB and a
+/// limit of 1 GB was refused.
+#[test]
+fn a_pca_over_many_features_fits_one_gigabyte() {
+    use std::num::NonZeroUsize;
+
+    use cytoplex_plan::{MemoryLimit, PhysicalPlan};
+
+    let normalized = scan_of(10_000, 20_000, 25_000_000)
+        .normalize_total(None, Some("counts"), "normalized")
+        .unwrap()
+        .log1p(Some("normalized"), "log1p")
+        .unwrap();
+    let pca = normalized.pca(Some("log1p"), "X_pca", 50, 0, None).unwrap();
+    let plan = PhysicalPlan::within_memory_limit(
+        pca.optimize(),
+        PhysicalOptions::for_threads(NonZeroUsize::new(2).unwrap()),
+        MemoryLimit::new(NonZeroU64::new(1_000_000_000).unwrap()),
+        0,
+    )
+    .unwrap();
+    assert!(plan.estimate().process_memory() <= 1_000_000_000);
+}
+
+/// Issue #69: a sink's writer starts once the passes are done, so a plan's peak holds the
+/// larger of what the two take, not both.
+#[test]
+fn a_writer_is_not_priced_beside_the_passes() {
+    let sink = |plan: &Arc<Plan>| {
+        let path = "out.cpx".to_owned();
+        estimate(&[Output::all(&plan.sink(Sink::Zarr { path }).unwrap())])
+    };
+    let pca = scan().pca(Some("counts"), "X_pca", 50, 0, None).unwrap();
+    let (alone, written) = (estimate_all(&pca), sink(&pca));
+    // On this store the writer takes more: nothing of the passes is left in the sum.
+    assert!(written.writer_memory() > 0);
+    assert!(written.process_memory() > alone.process_memory());
+    assert_eq!(
+        written.block_memory(),
+        estimate_all(&scan()).block_memory(),
+        "{written}"
+    );
+    // The passes of a PCA over ten times the features take more.
+    let wide = scan_of(N_CELLS, 10 * N_FEATURES, 2_000_000);
+    let wide = wide.pca(Some("counts"), "X_pca", 50, 0, None).unwrap();
+    assert_eq!(sink(&wide).writer_memory(), 0);
+    assert!(sink(&wide).process_memory() >= estimate_all(&wide).process_memory());
 }
 
 #[test]

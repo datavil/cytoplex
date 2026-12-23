@@ -22,8 +22,8 @@
 //!   signs. A PCA that has not settled at the last product still gives its result, and
 //!   the run warns ([`PcaStatistics::warning`]). The rule reads only the reduced
 //!   products, so it stops at the same product on any thread count (R11). A check that has
-//!   not settled compresses the basis to its leading directions ([`KEPT_WIDTHS`], issue
-//!   #29).
+//!   not settled compresses the basis to its leading directions
+//!   ([`pca_kept_directions`], issue #29).
 //! - the last pass: each cell's row `(x - mu) V` (scanpy's `X_pca`, in cell order) and
 //!   each feature's centred sum of squares (for the total variance).
 //!
@@ -58,7 +58,10 @@ use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 use cytoplex_gpu::{DeviceKernels, PairSums};
-use cytoplex_plan::{PCA_MAX_POWER_ITERATIONS, PCA_OVERSAMPLES, pca_components};
+use cytoplex_plan::{
+    PCA_FIRST_CHECK, PCA_MAX_POWER_ITERATIONS, PCA_OVERSAMPLES, PCA_PRODUCTS_PER_CHECK,
+    pca_basis_columns, pca_components, pca_kept_directions,
+};
 use cytoplex_store::{CellBlock, CellValues};
 use rayon::prelude::*;
 
@@ -178,26 +181,6 @@ pub(crate) const PCA_PASSES: u32 = 2 + PCA_MAX_POWER_ITERATIONS;
 /// gave 4.9e-3 (the parity tolerance is 1e-2) and 1e-6 needed up to 5 products more.
 const RESIDUAL_TOLERANCE: f64 = 1e-4;
 
-/// The first product after which the residual is checked, then every
-/// [`PRODUCTS_PER_CHECK`]: a check is an eigendecomposition of the basis's size, dearer
-/// than a product on a small input.
-const FIRST_CHECK: u32 = 6;
-
-/// Products from one check of the residual to the next.
-const PRODUCTS_PER_CHECK: u32 = 2;
-
-/// The directions a check that has not settled keeps of the basis (issue #29): the
-/// leading Ritz vectors, this many widths of the sketch and at least
-/// [`KEPT_DIRECTIONS`]. So the basis stays below two checks' blocks more than that, and a
-/// check's eigendecomposition, the dearest step on a small input, stays small. Measured
-/// with 50 components on pbmc3k and 17k bone marrow cells, log and scaled: 4 widths
-/// needed at most 2 products more than keeping everything, 2 widths up to 6 more.
-const KEPT_WIDTHS: usize = 4;
-
-/// The least a check keeps: with few components 4 widths are few directions, and noise
-/// (20,000 cells, 10 components) then no longer settled within the passes.
-const KEPT_DIRECTIONS: usize = 240;
-
 /// Features per range whose sums one thread adds in a leaf's fold (task 5.15): the
 /// range's sums stay in the core's cache while every row's values for it go by. Any
 /// split gives the same bits.
@@ -276,11 +259,11 @@ pub(crate) enum PcaPartial {
     /// Passes `1..=q`: `X^T w` with each cell's centred row `w = (x - mu) Q`
     /// (features x the block's width), and the sum of the `w`.
     Product { product: Vec<f64>, sums: Vec<f64> },
-    /// The last pass: the cells and their rows of `(x - mu) V`, in cell order, each
-    /// feature's sum of `(x - mu)^2` over its stored values and their count.
+    /// The last pass: the cells and their rows of `(x - mu) V`, in cell order (summed in
+    /// `f64`, kept as the embedding's `f32`: issue #69), each feature's sum of `(x - mu)^2` over its stored values and their count.
     Rows {
         cells: Vec<u64>,
-        rows: Vec<f64>,
+        rows: Vec<f32>,
         squares: Vec<f64>,
         stored: Vec<u64>,
     },
@@ -423,7 +406,7 @@ pub(crate) struct PcaAccumulator {
     /// `mu^T V`, subtracted from each cell's `x V`.
     mean_projection: Vec<f64>,
     cells: Vec<u64>,
-    rows: Vec<f64>,
+    rows: Vec<f32>,
     total_variance: f64,
 }
 
@@ -832,9 +815,10 @@ impl PcaAccumulator {
                 };
                 let width = self.mean_projection.len();
                 cells.extend((0..n_rows).map(cell));
-                let start = rows.len();
-                rows.resize(start + n_rows * width, 0.0);
-                project(loadings, &self.mean_projection, &mut rows[start..]);
+                let mut projected = vec![0.0; n_rows * width];
+                project(loadings, &self.mean_projection, &mut projected);
+                rows.extend(projected.iter().map(|&value| value as f32));
+                drop(projected);
                 parts
                     .par_iter()
                     .zip(split_features(squares, &parts, 1))
@@ -949,11 +933,17 @@ impl PcaAccumulator {
                 let growth = self.krylov.grow(block, product)?;
                 self.products = pass;
                 let last = pass == PCA_PASSES - 2 || growth.next.columns == 0;
-                let check = pass >= FIRST_CHECK
-                    && (pass - FIRST_CHECK).is_multiple_of(PRODUCTS_PER_CHECK)
+                // What the memory estimate counts (issue #69).
+                debug_assert!(
+                    self.krylov.columns() as u64
+                        <= pca_basis_columns(self.width as u64, self.n_features as u64)
+                );
+                let check = pass >= PCA_FIRST_CHECK
+                    && (pass - PCA_FIRST_CHECK).is_multiple_of(PCA_PRODUCTS_PER_CHECK)
                     && self.krylov.columns() >= self.n_components;
                 if last || check {
-                    let kept = (KEPT_WIDTHS * self.width).max(KEPT_DIRECTIONS);
+                    let kept = usize::try_from(pca_kept_directions(self.width as u64))
+                        .unwrap_or(usize::MAX);
                     let pairs = self.krylov.ritz(kept)?;
                     let ritz = pairs.leading(self.n_components);
                     let residual = ritz.residual(&growth);
@@ -1041,7 +1031,7 @@ impl PcaAccumulator {
             n_components: self.n_components,
             cells: Arc::new(self.cells),
             features: Arc::new(Vec::new()),
-            embedding: Arc::new(self.rows.iter().map(|&value| value as f32).collect()),
+            embedding: Arc::new(self.rows),
             loadings: Arc::new(loadings),
             variance,
             variance_ratio,
@@ -1311,17 +1301,17 @@ mod tests {
                 let loadings = pca.loadings.as_ref().unwrap();
                 for &(cell, features, values) in rows {
                     cells.push(cell);
-                    let start = out.len();
-                    out.extend(pca.mean_projection.iter().map(|value| -value));
+                    let mut projected: Vec<f64> =
+                        pca.mean_projection.iter().map(|value| -value).collect();
                     for (feature, value) in row(features, values) {
-                        for (target, loading) in out[start..].iter_mut().zip(loadings.row(feature))
-                        {
+                        for (target, loading) in projected.iter_mut().zip(loadings.row(feature)) {
                             *target += value * loading;
                         }
                         let centred = value - pca.means[feature];
                         squares[feature] += centred * centred;
                         stored[feature] += 1;
                     }
+                    out.extend(projected.iter().map(|&value| value as f32));
                 }
             }
             PcaPartial::GpuSketch { .. } | PcaPartial::GpuProduct { .. } => {

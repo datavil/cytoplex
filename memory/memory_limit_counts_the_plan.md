@@ -36,8 +36,23 @@ cells with 3,400 genes each, `normalize_total`, `log1p` and `pca`, 12 threads: `
 far on the safe side there (it asks for 7.2 GB to run without shrinking): a tighter one would
 make such runs faster, they took 40 to 62 s instead of 28 to 30.
 
-**Open:** `pca` after `filter(highly_variable)` is priced at every gene of the store: 1,163 MB
-for the README's plan on pbmc3k, which adds 177 MB. `n_top_genes` is not a bound: `seurat` and
+**A sum of upper bounds hides what is missing (issue #69).** PCA's basis was priced at 30
+blocks where a run keeps 6 (`pca_basis_columns`; a `debug_assert` in `pca.rs` holds the run
+to it). Pricing it right showed what the slack had covered: held passes folded one leaf per
+*thread* though the limit had cut the blocks in flight; the projected rows were not
+counted; the last pass's rows were doubled as `f64`; and the buffers PCA allocates and
+frees each pass leave as much behind as blocks do (+100%, not +15%). A run on 300,000
+sparse cells went 3% over before that. After any estimate is lowered, run plans at exactly
+the limit `CP-E401` names, on stores where one term dominates: many features and few entries,
+many cells and few entries, dense. Phases that never overlap (a node's passes, the
+sink's writer) are compared, not added.
+
+**What is left of the gap** between `estimate()` and the peak (1.2 times on 40,000 cells and
+12 threads, 2.3 on 10,000 and 2) is mostly the +100% on blocks: one shape needs nearly all
+of it, so it cannot be cut without pricing shapes apart.
+
+**Open:** `pca` after `filter(highly_variable)` is priced at every gene of the store
+(before issue #69: 1,163 MB for the README's plan on pbmc3k, which adds 177 MB). `n_top_genes` is not a bound: `seurat` and
 `cell_ranger` flag every gene tied at the cutoff, as scanpy does.
 
 **Did not work:** giving freed memory back (`malloc_zone_pressure_relief` returned nothing),

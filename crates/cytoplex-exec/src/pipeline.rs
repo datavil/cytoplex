@@ -1030,8 +1030,13 @@ impl Pipeline {
                 // over the held blocks or streamed from the store: the same bits.
                 let reduced = match &held {
                     Some(held) => {
-                        let reduced =
-                            held.reduce_pass(&thread_pool, &accumulator, pass, &control)?;
+                        let reduced = held.reduce_pass(
+                            &thread_pool,
+                            &accumulator,
+                            pass,
+                            self.blocks_in_flight,
+                            &control,
+                        )?;
                         // A pass over every cell, as a streamed one counts it.
                         control.add_done(self.grid.n_cells());
                         reduced

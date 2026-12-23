@@ -51,7 +51,7 @@
 //! window has not taken (while it reads, only its reads' buffers), at most the pool's
 //! `(window + 1) x entries` (one entry per scanned layer and per operator: a node
 //! writing layers, a cell step, a feature selection), each at most the largest layer
-//! block; a held or pooled layer block is `capacity(e) x (4 + value bytes) +
+//! block; a held or pooled layer block is `e x (4 + value bytes) +
 //! (rows + 1) x 8`. The reading phase is counted window by window (task 5.21): the
 //! second window finds what the first allocated, the windows after it also the
 //! buffers the second allocated for the consumer's block, and the window holding the
@@ -69,7 +69,7 @@
 //!
 //! | Node | Bytes per block in flight |
 //! | --- | --- |
-//! | scan, per layer read (reading) | the larger of reading its tiles (`tiles` + `feature blocks x 2 x K x 4`: zarrs decodes whole inner chunks of `K` entries, [`ASSUMED_NNZ_CHUNK_SIZE`], of `indices` and `data`, every tile of a block at once at most) and joining them (`tiles` + `rows x 12 + 8` + the joined `indices` and `data`, which grow by doubling to `capacity(e)`, the last one twice while it moves: `capacity(e) x (4 + 1.5 x value bytes)`), with `tiles = feature blocks x (C + 1) x 4 + e x (4 + value bytes)` |
+//! | scan, per layer read (reading) | the larger of reading its tiles (`tiles` + `feature blocks x 2 x K x 4`: zarrs decodes whole inner chunks of `K` entries, [`ASSUMED_NNZ_CHUNK_SIZE`], of `indices` and `data`, every tile of a block at once at most) and joining them (`tiles` + `rows x 12 + 8` + the joined `indices` and `data`, allocated once at their size: `e x (4 + value bytes)`, issue #69), with `tiles = feature blocks x (C + 1) x 4 + e x (4 + value bytes)` |
 //! | a node writing layers in its pass (`normalize_total`, `log1p`, a fused pass, `scale`) | per layer written: `e x 8 + (rows + 1) x 8` (`float32` values; `scale` with centring is dense: `e = rows x n_features`) |
 //! | sink `zarr` | per layer, once (issue #2): the rows of a store cell block it gathers (a tile holds all `C` rows, however small the stream's blocks), `nnz x min(C, n_cells) / n_cells x (4 + value bytes) + (C + 1) x 8`; the shard it fills, `S x (4 + value bytes)` ([`ASSUMED_NNZ_SHARD_SIZE`]); writing that shard, `min(S, nnz) x (6 + value bytes)` (its `uint16` indices, and its compressed chunks one by one and joined, at half their size); one `indptr` shard and its compressed copy, `2 x feature blocks x (C + 1) x 4`; and 8 bytes per tile |
 //! | sink `h5ad` | per layer: `e x 8`, and once the chunk each of its three arrays fills ([`H5AD_CHUNK_BYTES`] each); once per file [`HDF5_LIBRARY_BYTES`] and its copy of both tables' values; a `zarr` sink's too when the layer's positions may not fit `int32` (it then goes through a temporary store) |
@@ -90,17 +90,7 @@
 //! median `normalize_total` `n_cells x 8`, `scale` and `highly_variable_genes`
 //! `n_features x 16`, and while their statistics pass runs `n_features x 16` more per block
 //! in flight and per subtree of its reduction tree (`log2(blocks) + 1`, task 5.6), a
-//! `filter_features` reading the matrix `n_features x 8`, `pca` (task 6.5) its Krylov basis
-//! at the widest it could grow (the run compresses it at each check, issue #29),
-//! `n_features x K x 8` with `K = min(l x ` [`PCA_MAX_POWER_ITERATIONS`]`, n_features)` and
-//! `l = min(n_components + ` [`PCA_OVERSAMPLES`]`, n_features)`, the four blocks its dense
-//! steps work in (`4 x n_features x l x 8`) and the `K x K` covariance on the basis with
-//! its eigendecomposition (`6 x K x K x 8`: an upper limit, as the passes are, since the
-//! run stops once the components have settled, issue #1), its means `n_features x 8` and
-//! the embedding's rows while its last pass builds them
-//! (`n_cells x (n_components + 1) x 8`, with each row's cell) and their `float32` copy
-//! (`n_cells x n_components x 4`), and per leaf of its passes' reductions
-//! `n_features x (l x 8 + 16)` (the sketch or a product), and
+//! `filter_features` reading the matrix `n_features x 8`, and
 //! `scrublet` (task 6.12) the layer's gathered rows and its dense working matrices
 //! (`scrublet_bytes`, with [`SCRUBLET_ASSUMED_FEATURES`]). A node holding its input
 //! (task 5.12) keeps its input layer's rows ([`CostEstimate::held_memory`]): the layer's
@@ -110,11 +100,28 @@
 //! bookkeeping). A scan holding the store (task 12.10) keeps every layer it reads, as
 //! read: per layer `nnz x (4 + value bytes)`, 8 bytes per cell (`indptr`) and
 //! [`HELD_BLOCK_BYTES`] per block, and 8 bytes per cell (its table position); both
-//! counted resident (an upper bound for a node: it is freed when its passes
-//! end).
+//! counted resident.
+//!
+//! **Phases** (issue #69). The nodes' statistics passes run one node after another, then
+//! the output's stream with its sink's writer. What a node's passes work in is freed
+//! before the next: the input it holds (not the held store) and `pca`'s state. So the peak
+//! is the larger of the blocks with the largest node's working memory and the blocks with
+//! the writer, by what a limit bounds ([`CostEstimate::process_memory`]).
+//!
+//! `pca` (task 6.5) holds its Krylov basis, `n_features x K x 8` with `K` the most columns
+//! the run lets it reach ([`pca_basis_columns`]: a check compresses it, issue #29), and its
+//! means, `n_features x 8`. Each pass allocates and frees, priced as the blocks are: the
+//! blocks of a dense step or a compressed basis beside the old one (`4 x n_features x l x 8`
+//! or `n_features x (kept + l) x 8`, `l = min(n_components + ` [`PCA_OVERSAMPLES`]`,
+//! n_features)`), the `K x K` covariance with its eigendecomposition (`6 x K x K x 8`), per
+//! leaf of its reductions `n_features x (l x 8 + 16)` (the sketch or a product; as many leaves
+//! as blocks in flight, held input or not, and the tree's subtrees) and per block in flight
+//! the projected rows of a store cell block, `C x (l x 8 + 16)`. Its last pass has freed the
+//! basis and builds the embedding's `float32` rows, twice while two subtrees are joined:
+//! `2 x n_cells x (n_components x 4 + 8)`. The larger of the two counts.
 //!
 //! The scan's terms are the reader's (`cytoplex_store::LayerReader`) as it allocates today;
-//! with the per-cell maps, the held block and the pool they are checked within 25% of
+//! with the per-cell maps, the held block and the pool they are checked within 25% (35% above) of
 //! the executor on the fixtures (`crates/cytoplex-exec/tests/estimate_fixtures.rs`). A
 //! block split from a store cell block reads every tile's whole `indptr` (counted per
 //! stream block in the bytes read) and decodes whole inner chunks: with many feature
@@ -130,7 +137,7 @@
 //! **Memory of the process** ([`CostEstimate::process_memory`], issue #2). All of the
 //! above is heap the run asks for. The process's resident memory grows by more: the
 //! allocator keeps freed buffers, and threads, their stacks and their decoders take some.
-//! Buffers that come and go with the blocks cost [`BLOCK_OVERHEAD_PERCENT`] more, what a
+//! Buffers that come and go with the blocks or `pca`'s passes cost [`BLOCK_OVERHEAD_PERCENT`] more, what a
 //! sink's writer gathers [`WRITER_OVERHEAD_PERCENT`] more, what is held to the end
 //! [`RESIDENT_OVERHEAD_PERCENT`] more, and every run [`RUN_OVERHEAD_BYTES`]. That sum is what a memory limit bounds.
 
@@ -151,7 +158,7 @@ use crate::map_elementwise::ElementwiseOp;
 use crate::members::{Member, Members, for_each_leaf};
 use crate::node::{CellScope, LogicalNode};
 use crate::optimized_plan::{Operation, OptimizedNode, OptimizedOutput};
-use crate::physical_plan::{Blocks, PCA_MAX_POWER_ITERATIONS, PhysicalPlan};
+use crate::physical_plan::{Blocks, PhysicalPlan};
 use crate::plan::Plan;
 use crate::plan_schema::{PlanSchema, SparseMember};
 use crate::sink::Sink;
@@ -206,6 +213,26 @@ pub const HELD_BLOCK_BYTES: u64 = 512;
 /// (Halko et al., scikit-learn's default; task 6.5).
 pub const PCA_OVERSAMPLES: u64 = 10;
 
+/// The first product after which a PCA checks its residual, then every
+/// [`PCA_PRODUCTS_PER_CHECK`]: a check is an eigendecomposition of the basis's size, dearer
+/// than a product on a small input.
+pub const PCA_FIRST_CHECK: u32 = 6;
+
+/// Products from one check of a PCA's residual to the next.
+pub const PCA_PRODUCTS_PER_CHECK: u32 = 2;
+
+/// The directions a check that has not settled keeps of a PCA's basis (issue #29): the
+/// leading Ritz vectors, this many widths of the sketch and at least
+/// [`PCA_KEPT_DIRECTIONS`]. So the basis stays within [`pca_basis_columns`], and a
+/// check's eigendecomposition, the dearest step on a small input, stays small. Measured
+/// with 50 components on pbmc3k and 17k bone marrow cells, log and scaled: 4 widths
+/// needed at most 2 products more than keeping everything, 2 widths up to 6 more.
+pub const PCA_KEPT_WIDTHS: u64 = 4;
+
+/// The least a check keeps: with few components 4 widths are few directions, and noise
+/// (20,000 cells, 10 components) then no longer settled within the passes.
+pub const PCA_KEPT_DIRECTIONS: u64 = 240;
+
 /// The features `scrublet` is assumed to keep (its highly variable genes, known only when
 /// it runs; scanpy's `seurat` cutoffs keep 1,000 to 3,000 on typical data, task 6.12).
 pub const SCRUBLET_ASSUMED_FEATURES: u64 = 4000;
@@ -248,6 +275,95 @@ fn run_components(n_components: Option<u64>, n_features: u128) -> u64 {
 /// Columns of each block of a PCA of `n_components` over `n_features` features.
 fn pca_block_columns(n_components: u64, n_features: u128) -> u128 {
     (u128::from(n_components) + u128::from(PCA_OVERSAMPLES)).min(n_features)
+}
+
+/// The directions a check keeps of the basis of a PCA whose blocks have `width` columns.
+pub fn pca_kept_directions(width: u64) -> u64 {
+    width
+        .saturating_mul(PCA_KEPT_WIDTHS)
+        .max(PCA_KEPT_DIRECTIONS)
+}
+
+/// The most columns the basis of a PCA over `n_features` features reaches, with blocks
+/// of `width` columns (issue #69): every block up to the first check, or what a check
+/// keeps and the blocks up to the next one.
+pub fn pca_basis_columns(width: u64, n_features: u64) -> u64 {
+    let first = width.saturating_mul(u64::from(PCA_FIRST_CHECK));
+    let later = pca_kept_directions(width)
+        .saturating_add(width.saturating_mul(u64::from(PCA_PRODUCTS_PER_CHECK)));
+    first.max(later).min(n_features)
+}
+
+/// What one node's statistics passes take and free before the next node's passes and the
+/// output's stream start (issue #69).
+#[derive(Debug, Clone, Copy, Default)]
+struct WorkingMemory {
+    /// Held through its passes: its input, a `pca`'s basis.
+    held: u128,
+    /// Allocated and freed again by each pass, as the blocks are.
+    passing: u128,
+}
+
+impl WorkingMemory {
+    /// What it adds to the process, in percent of a byte (the module doc's "Memory of the
+    /// process").
+    fn weight(self) -> u128 {
+        self.held * u128::from(100 + RESIDENT_OVERHEAD_PERCENT)
+            + self.passing * u128::from(100 + BLOCK_OVERHEAD_PERCENT)
+    }
+
+    fn larger(self, other: Self) -> Self {
+        if other.weight() > self.weight() {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+/// What a PCA works in while its passes run, over `input` in blocks of `sizes`, `window`
+/// of them in flight (issue #69; the module doc).
+fn pca_working_memory(
+    n_components: Option<u64>,
+    input: &PlanSchema,
+    sizes: &BlockSizes,
+    window: u128,
+) -> WorkingMemory {
+    let n_cells = u128::from(input.atlas().n_cells);
+    let n_features = u128::from(input.atlas().n_features);
+    let n_components = run_components(n_components, n_features);
+    let columns = pca_block_columns(n_components, n_features);
+    let width = saturate(columns);
+    let basis = u128::from(pca_basis_columns(width, input.atlas().n_features));
+    let kept = u128::from(pca_kept_directions(width));
+    let components = u128::from(n_components);
+    // Beside the basis: the blocks of a dense step, or (only a basis wider than what a
+    // check keeps is compressed) the compressed basis and the next block.
+    let compressing = if basis > kept { kept + columns } else { 0 };
+    let dense = (4 * columns).max(compressing);
+    let leaves = window + reduction_subtrees(sizes.n_blocks);
+    // Each leaf being folded projects a store cell block's rows, at most.
+    let leaf_cells = sizes.cell_block_size.min(n_cells) * window;
+    let products = WorkingMemory {
+        held: n_features * (basis + 1) * 8,
+        passing: (n_features * dense + 6 * basis * basis) * 8
+            + leaves * n_features * (columns * 8 + 16)
+            + leaf_cells * (columns * 8 + 16),
+    };
+    // The last pass, the basis freed: the embedding's rows with their cells, twice while
+    // two subtrees' rows are joined.
+    let embedding = WorkingMemory {
+        held: n_features * (components + 1) * 8,
+        passing: 2 * n_cells * (components * 4 + 8)
+            + leaves * n_features * 16
+            + leaf_cells * (components * 8 + 16),
+    };
+    products.larger(embedding)
+}
+
+/// The most complete subtrees the reduction tree of `n_blocks` leaves holds.
+fn reduction_subtrees(n_blocks: u128) -> u128 {
+    u128::from(u128::BITS - n_blocks.leading_zeros())
 }
 
 /// What a plan would read and hold, from its schema alone.
@@ -313,13 +429,15 @@ impl CostEstimate {
     }
 
     /// Bytes a sink's writer gathers before it writes them (issue #2), whatever the
-    /// stream's blocks: for a store, at least a cell block and a shard of each layer.
+    /// stream's blocks: for a store, at least a cell block and a shard of each layer. 0 if
+    /// the peak comes before it starts, in a node's passes (issue #69).
     pub fn writer_memory(&self) -> u64 {
         self.writer_memory
     }
 
     /// Bytes of the blocks in flight, in every streamed node at once (or, if more,
-    /// what opening a layer takes for a moment).
+    /// what opening a layer takes for a moment), with what `pca`'s passes allocate and
+    /// free when the peak is there.
     pub fn block_memory(&self) -> u64 {
         self.block_memory
     }
@@ -400,6 +518,7 @@ impl PhysicalPlan {
         let in_flight = u128::from(self.options().blocks_in_flight.get());
 
         let mut held = 0_u128;
+        let mut working = WorkingMemory::default();
         let mut pass_bytes = 0_u128;
         let mut opening = 0_u128;
         let mut resident = 0_u128;
@@ -452,10 +571,29 @@ impl PhysicalPlan {
             };
             let density = self.options().densest_block_percent;
             let sizes = BlockSizes::new(schema, input, cell_block_size).with_density(density);
+            let node_window = in_flight.min(sizes.n_blocks.max(1));
+            let mut node_working = WorkingMemory::default();
             if execution.holds_input() {
-                held += held_input_bytes(node, input.unwrap_or(schema), &sizes);
+                let input_bytes = held_input_bytes(node, input.unwrap_or(schema), &sizes);
+                held += input_bytes;
+                if matches!(node.operation(), Operation::Scan { .. }) {
+                    // The held store (task 12.10) stays until the run ends.
+                    resident += input_bytes;
+                } else {
+                    node_working.held += input_bytes;
+                }
             }
-            window = window.max(in_flight.min(sizes.n_blocks.max(1)));
+            if let Operation::Node(plan) = node.operation()
+                && let Plan::CrossCell(cross_cell) = plan.as_ref()
+                && let CrossCellOp::Pca { n_components, .. } = cross_cell.params().op()
+            {
+                let input = input.unwrap_or(schema);
+                let pca = pca_working_memory(*n_components, input, &sizes, node_window);
+                node_working.held += pca.held;
+                node_working.passing += pca.passing;
+            }
+            working = working.larger(node_working);
+            window = window.max(node_window);
             n_blocks = n_blocks.max(sizes.n_blocks);
             match node.operation() {
                 Operation::Scan { plan, reads } => {
@@ -485,8 +623,7 @@ impl PhysicalPlan {
                         } else {
                             scan_reading += read.block_bytes();
                             let last = ScanLayer::new(&sizes.last_block(), layer);
-                            last_pooled +=
-                                last.pooled_block_bytes(vec_capacity(sizes.entries(layer.nnz)));
+                            last_pooled += last.pooled_block_bytes(sizes.entries(layer.nnz));
                             last_fresh += last.block_bytes();
                         }
                         scanned_buffers += 1;
@@ -573,12 +710,7 @@ impl PhysicalPlan {
             // Dropped once nothing after this node reads it (task 5.16).
             carried.retain(|(name, ..)| read_later[index].contains(name));
             resident += node_resident(node, schema, input);
-            resident += reduction_bytes(
-                node,
-                input.unwrap_or(schema),
-                in_flight.min(sizes.n_blocks.max(1)),
-                sizes.n_blocks,
-            );
+            resident += reduction_bytes(node, input.unwrap_or(schema), node_window, sizes.n_blocks);
         }
         // A step rewriting a block's rows or features copies its layers into buffers from
         // the pool and gives the old ones back, which a later such step takes: one
@@ -667,15 +799,23 @@ impl PhysicalPlan {
 
         let (passes, passes_saved) = self.store_passes();
         let tables = TableReads::new(nodes);
-        CostEstimate {
+        let phase = |writers: u128, working: WorkingMemory| CostEstimate {
             passes,
             passes_saved,
             bytes_read: saturate(pass_bytes * u128::from(passes)),
-            block_memory: saturate(block.max(opening).max(tables.reading)),
+            block_memory: saturate(block.max(opening).max(tables.reading) + working.passing),
             writer_memory: saturate(writers),
-            resident_memory: saturate(resident + held + tables.held),
+            resident_memory: saturate(resident + working.held + tables.held),
             held_memory: saturate(held),
             device: self.device_request(),
+        };
+        // A sink's writer starts once every node's passes are done (issue #69): the peak
+        // is the larger of the two phases, by what a limit bounds.
+        let (statistics, output) = (phase(0, working), phase(writers, WorkingMemory::default()));
+        if statistics.process_memory() > output.process_memory() {
+            statistics
+        } else {
+            output
         }
     }
 }
@@ -839,10 +979,10 @@ fn is_cell_or_feature_step(node: &OptimizedNode) -> bool {
     }
 }
 
-/// Bytes of one joined or mapped block of a layer with `nnz` entries: `indices` and
-/// values at the capacity pushing reaches, and the `u64` row pointer.
+/// Bytes of one joined or mapped block of a layer with `nnz` entries: `indices`, values
+/// and the `u64` row pointer.
 fn held_block_bytes(sizes: &BlockSizes, nnz: u64, dtype: LayerDtype) -> u128 {
-    vec_capacity(sizes.entries(nnz)) * (4 + layer_value_bytes(dtype)) + (sizes.rows + 1) * 8
+    sizes.entries(nnz) * (4 + layer_value_bytes(dtype)) + (sizes.rows + 1) * 8
 }
 
 /// What a node holding its input keeps (task 5.12): its input layer's entries at its
@@ -1077,15 +1217,10 @@ impl ScanLayer {
         // Every tile of the block may be decoding at once (one per thread), each holding
         // one decoded inner chunk of `indices` and one of `data`.
         let reading = tiles + self.n_feature_blocks * 2 * u128::from(ASSUMED_NNZ_CHUNK_SIZE) * 4;
-        let capacity = vec_capacity(self.entries);
-        // Row positions (`u32`), the joined `indptr` (`u64`), then `indices` at full
-        // capacity and `data` moving from half to full capacity.
-        let joining = tiles
-            + self.rows * 4
-            + (self.rows + 1) * 8
-            + capacity * 4
-            + capacity * self.value_bytes
-            + capacity / 2 * self.value_bytes;
+        // Row positions (`u32`), the joined `indptr` (`u64`), then `indices` and `data`,
+        // allocated once at their size (issue #69).
+        let joining =
+            tiles + self.rows * 4 + (self.rows + 1) * 8 + self.entries * (4 + self.value_bytes);
         reading.max(joining)
     }
 
@@ -1102,7 +1237,7 @@ impl ScanLayer {
         let joining = tiles
             + self.rows * 4
             + (self.rows + 1) * 8
-            + capacity.max(vec_capacity(self.entries)) * (4 + self.value_bytes);
+            + capacity.max(self.entries) * (4 + self.value_bytes);
         reading.max(joining)
     }
 
@@ -1121,15 +1256,6 @@ impl ScanLayer {
     pub(crate) fn tile_offsets_bytes(&self) -> u128 {
         (self.n_tiles + 1) * 8
     }
-}
-
-/// The capacity a `Vec` reaches when `entries` items are pushed one at a time from
-/// empty: doubling from 4 (Rust's growth for items of 2 to 1024 bytes).
-fn vec_capacity(entries: u128) -> u128 {
-    if entries == 0 {
-        return 0;
-    }
-    entries.max(4).next_power_of_two().max(4)
 }
 
 /// A non-scan streamed node's bytes per block in flight (layers it writes in its
@@ -1333,10 +1459,8 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
                 CrossCellOp::Scale { .. } | CrossCellOp::HighlyVariableGenes { .. } => {
                     n_features * 16
                 }
-                CrossCellOp::Pca { n_components, .. } => {
-                    let n_components = run_components(*n_components, n_features);
-                    n_features * (pca_block_columns(n_components, n_features) * 8 + 16)
-                }
+                // Counted in `pca_working_memory`.
+                CrossCellOp::Pca { .. } => 0,
                 // Its leaves hold the gathered rows, counted in `statistics_bytes`.
                 CrossCellOp::Scrublet { .. } => 0,
             },
@@ -1346,8 +1470,7 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
         },
         _ => 0,
     };
-    let subtrees = u128::from(u128::BITS - n_blocks.leading_zeros());
-    per_leaf * (window + subtrees)
+    per_leaf * (window + reduction_subtrees(n_blocks))
 }
 
 /// What a join (issue #21) adds to the process on top of the frame its plan holds: the
@@ -1416,16 +1539,8 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                 CrossCellOp::Scale { .. } | CrossCellOp::HighlyVariableGenes { .. } => {
                     n_features * 16
                 }
-                CrossCellOp::Pca { n_components, .. } => {
-                    let n_components = run_components(*n_components, n_features);
-                    let columns = pca_block_columns(n_components, n_features);
-                    let basis = (columns * u128::from(PCA_MAX_POWER_ITERATIONS)).min(n_features);
-                    // The basis, the dense steps' blocks and the means; the covariance
-                    // on the basis, its eigenvectors and their decomposition's scratch.
-                    (n_features * (basis + 4 * columns + 1) + 6 * basis * basis) * 8
-                        + n_cells * (u128::from(n_components) + 1) * 8
-                        + n_cells * u128::from(n_components) * 4
-                }
+                // Counted in `pca_working_memory`.
+                CrossCellOp::Pca { .. } => 0,
                 CrossCellOp::Scrublet { layer, params } => scrublet_bytes(layer, params, input),
             },
             _ => 0,

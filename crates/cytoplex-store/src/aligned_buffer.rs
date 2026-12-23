@@ -104,10 +104,23 @@ impl<T: Pod> AlignedBuffer<T> {
         self.len = end;
     }
 
-    /// Make room for at least `additional` more values (as `Vec::reserve`).
+    /// Make room for at least `additional` more values: as `Vec::reserve`, but an empty
+    /// buffer gets exactly the lines they need (issue #69).
     pub fn reserve(&mut self, additional: usize) {
-        let needed = (self.len + additional).div_ceil(Self::PER_LINE);
-        self.lines.reserve(needed.saturating_sub(self.lines.len()));
+        self.reserve_lines((self.len + additional).div_ceil(Self::PER_LINE));
+    }
+
+    /// Room for `lines` lines in all. An empty buffer too small for them (a pool's) is
+    /// replaced, neither copied nor held beside the new one, and not doubled.
+    fn reserve_lines(&mut self, lines: usize) {
+        if self.lines.is_empty() {
+            if lines > self.lines.capacity() {
+                self.lines = Vec::new();
+                self.lines.reserve_exact(lines);
+            }
+        } else {
+            self.lines.reserve(lines.saturating_sub(self.lines.len()));
+        }
     }
 
     /// Remove every value; the capacity stays.
@@ -131,6 +144,7 @@ impl<T: Pod> AlignedBuffer<T> {
     fn grow_lines(&mut self, len: usize) {
         let lines = len.div_ceil(Self::PER_LINE);
         if lines > self.lines.len() {
+            self.reserve_lines(lines);
             self.lines.resize(lines, Line::zeroed());
         }
     }

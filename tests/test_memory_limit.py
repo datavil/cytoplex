@@ -160,6 +160,12 @@ def _call(
         array = atlas.embedding("X_pca").to_numpy(**run)
         return lambda: _digest(array)
 
+    def wide_pca() -> Callable[[], str]:
+        atlas = cytoplex.scan(str(store)).with_default_layer("counts")
+        atlas = atlas.pca(features=None, into="X_pca", seed=0)
+        array = atlas.embedding("X_pca").to_numpy(**run)
+        return lambda: _digest(array)
+
     def graph() -> Callable[[], str]:
         atlas = plan.pca(layer="log1p", into="X_pca", n_components=5, seed=0)
         atlas = atlas.filter(cytoplex.cell_column("group") == "g0")
@@ -211,6 +217,7 @@ def _call(
         to_batches,
         to_dense,
         to_numpy,
+        wide_pca,
         graph,
         to_polars,
         pull,
@@ -233,14 +240,16 @@ def _needed(store: Path, terminal: str, target: Path, **run: Any) -> int:
     return needed
 
 
-def _write(target: Path, n_cells: int, n_full: int) -> None:
+def _write(
+    target: Path, n_cells: int, n_full: int, n_features: int = N_FEATURES
+) -> None:
     """`n_cells` cells of 200 entries, the first `n_full` of 600, as a store."""
     generator = np.random.default_rng(2)
     blocks = []
     for first in range(0, n_cells, N_FULL):
         rows = min(N_FULL, n_cells - first)
         per_cell = 600 if first < n_full else 200
-        stripe = N_FEATURES // per_cell
+        stripe = n_features // per_cell
         indices = (
             generator.integers(0, stripe, size=(rows, per_cell))
             + np.arange(per_cell) * stripe
@@ -249,14 +258,14 @@ def _write(target: Path, n_cells: int, n_full: int) -> None:
         indptr = np.arange(rows + 1) * per_cell
         blocks.append(
             scipy_sparse.csr_matrix(
-                (data, indices.ravel().astype(np.int32), indptr), (rows, N_FEATURES)
+                (data, indices.ravel().astype(np.int32), indptr), (rows, n_features)
             )
         )
     cells = pandas.DataFrame(
         {"group": pandas.Categorical([f"g{cell % 20}" for cell in range(n_cells)])},
         index=[f"c{cell}" for cell in range(n_cells)],
     )
-    features = pandas.DataFrame(index=[f"G{feature}" for feature in range(N_FEATURES)])
+    features = pandas.DataFrame(index=[f"G{feature}" for feature in range(n_features)])
     source = target.with_suffix(".source.h5ad")
     adata = anndata.AnnData(
         scipy_sparse.vstack(blocks, format="csr"), obs=cells, var=features
@@ -333,6 +342,23 @@ def test_a_terminal_adds_at_most_its_limit(
     assert 0 < added <= limit, report
     # The same bits as without a limit, on another number of threads (R11).
     expected = _call(store, terminal, tmp_path / "unlimited", threads=3)()()
+    assert run["digest"] == expected
+
+
+@needs_peak
+def test_pca_over_many_features_runs_in_what_it_takes(tmp_path: Path) -> None:
+    """Issue #69: PCA's basis was priced at 1,800 columns where a run keeps 360, so
+    this plan was refused below 677 MB."""
+    store = tmp_path / "wide.cpx"
+    _write(store, 10_000, 0, n_features=20_000)
+    limit = 500_000_000
+    report = _in_fresh_process(store, "wide_pca", tmp_path / "limited", limit, 1)
+    (run,) = report["runs"]
+    added = run["peak"] - run["start"]
+    print(f"wide_pca: limit {limit}, added {added}")
+    assert 0 < added <= limit, report
+    # The same bits as without a limit, on another number of threads (R11).
+    expected = _call(store, "wide_pca", tmp_path / "unlimited", threads=3)()()
     assert run["digest"] == expected
 
 

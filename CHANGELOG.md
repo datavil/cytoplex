@@ -175,6 +175,14 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   the IDs; an index with a name of its own is kept as a column, one without a name is dropped
   (docs/format.md §5.2). Errors of `from_anndata` name `<AnnData>` and the member instead of a
   temporary file that is gone. (#79)
+- `memory_limit` no longer refuses plans with a `pca()` that fit: the PCA's working memory was
+  counted at five times what a run lets it reach. For 10,000 cells x 20,000 features, from
+  `normalize_total()` to `leiden()` on 2 threads, the least limit accepted falls from 1.4 GB to
+  0.7 GB, and `memory_limit="1GB"` works. A larger share of a limit is also used, so limited runs are
+  faster (40,000 cells within 2 GB: 6 s instead of 13 s, one run each). Results are the same bits. (#69)
+- `estimate()` is closer to what a run takes: for the same plans 1.2 to 2.3 times the measured
+  peak instead of 1.4 to 3.3 times. Reading a matrix takes less memory too, 802 to 630 MB for
+  the `normalize_total()` of those 10,000 cells. (#69)
 
 ## [0.3.0] - 2026-12-21
 

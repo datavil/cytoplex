@@ -678,6 +678,26 @@ fn empty_joined<T: LayerValue>(buffers: Option<&dyn BlockBuffers>) -> Joined<T> 
     )
 }
 
+/// The entries [`join_rows`] joins, or `None` if a pick is not a range.
+fn joined_entries<T>(
+    rows: &[u32],
+    feature_picks: &[BlockPick],
+    tiles: &[Option<Tile<T>>],
+) -> Option<usize> {
+    let mut entries = 0;
+    for (feature_pick, tile) in feature_picks.iter().zip(tiles) {
+        let Some(tile) = tile else { continue };
+        for &row in rows {
+            let row = row as usize;
+            let from = (tile.indptr[row] - tile.first_entry) as usize;
+            let to = (tile.indptr[row + 1] - tile.first_entry) as usize;
+            let (low, high, _) = feature_pick.range_shift(&tile.indices[from..to])?;
+            entries += high - low;
+        }
+    }
+    Some(entries)
+}
+
 /// Join `rows` (local rows of the tiles' cell block) from the read `tiles` into the
 /// `empty` buffers, in increasing feature block, entries of unselected features dropped
 /// (format.md §4.8).
@@ -687,8 +707,13 @@ fn join_rows<T: LayerValue>(
     tiles: &[Option<Tile<T>>],
     (mut indptr, mut indices, mut data): Joined<T>,
 ) -> Joined<T> {
-    // Joined arrays grow by push, as 4.6's estimate models (its Open (2)); buffers
-    // taken from a pool start with the capacity they had.
+    // Allocated once at the size of the entries selected, which ranges of features (whole
+    // blocks, say) tell before the join (issue #69); a list's grow by push. Buffers taken
+    // from a pool start with the capacity they had.
+    if let Some(entries) = joined_entries(rows, feature_picks, tiles) {
+        indices.reserve(entries);
+        data.reserve(entries);
+    }
     indptr.reserve(rows.len() + 1);
     indptr.push(0);
     for &row in rows {

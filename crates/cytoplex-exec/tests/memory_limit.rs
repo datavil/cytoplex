@@ -520,7 +520,9 @@ fn every_end_of_a_run_stays_within_its_limit() {
     let report = check(&store, End::Stream, small);
     assert_eq!(field(&report, "rows"), expected.rows);
     assert_eq!(field(&report, "hash"), expected.hash, "limited rows differ");
-    assert!(field(&report, "blocks") > expected.blocks);
+    // The limit binds: blocks as small as the unlimited run's, and fewer at once.
+    assert!(field(&report, "blocks") >= expected.blocks);
+    assert!(field(&report, "in_flight") < THREADS as u64);
     assert!(field(&report, "block_cells") < Tiling::default().cell_block_size);
 
     check(&store, End::H5ad, for_h5ad);

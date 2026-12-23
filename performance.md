@@ -3400,3 +3400,37 @@ one PyDESeq2 run per arm was dropped for a load swing.
   the same bits at any thread count (R11).
 - cytoplex's peak includes Python, Polars and the extension (about 100 MB before the run);
   the fit holds the samples x kept genes counts in `f64`.
+
+## The memory estimate against measured peaks (issue #69)
+
+Synthetic counts, 20,000 genes, about 2,550 per cell, 8 clusters; one process per run, Apple
+Silicon (12 threads), Dec 23, 2026. "Added" is the process's peak resident memory minus what
+it held when the call began, in MB: what `memory_limit` bounds. The PCA is over 2,000 highly
+variable genes; every embedding is the same bits before and after. One run each: peaks, not a
+timing comparison.
+
+| Cells | Threads | Plan ends at | Estimate before | after | Added before | after | Least limit before | after |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 10,000 | 2 | `normalize_total` | 1,806 | 1,400 | 797 | 630 | 449 | 449 |
+| 10,000 | 2 | `pca` | 3,432 | 1,981 | 1,031 | 881 | 1,387 | 702 |
+| 10,000 | 2 | `leiden` | 3,450 | 2,000 | 1,038 | 888 | 1,405 | 720 |
+| 40,000 | 12 | `normalize_total` | 2,844 | 2,428 | 1,992 | 2,037 | 451 | 451 |
+| 40,000 | 12 | `pca` | 5,300 | 3,921 | 2,094 | 2,146 | 1,473 | 744 |
+
+Under a limit (before: refused, or the memory added):
+
+| Store | Plan | Threads | Limit | Before | After |
+| --- | --- | --- | --- | --- | --- |
+| 40,000 x 20,000 | to `pca`, `sink_zarr` | 12 | 1,000 | refused | 722 |
+| 40,000 x 20,000 | to `pca`, `sink_zarr` | 12 | 2,000 | 969 | 1,230 |
+| 40,000 x 20,000 | to `pca`, `sink_zarr` | 12 | 4,000 | 1,624 | 2,109 |
+| 40,000 x 20,000 | to `pca`, embedding | 4 | 1,500 | - | 958 |
+| 10,000 x 20,000 | to `pca`, embedding | 2 | 1,000 | refused | 505 |
+| 10,000 x 20,000 | centred `scale`, `pca` of every gene | 4 | 2,000 | - | 1,197 |
+| 30,000 x 60,000, 100 a cell | `pca` of every gene, 100 components | 12 | 1,652 (the least) | - | 1,050 |
+| 300,000 x 10,000, 60 a cell | `pca` of every gene, `sink_zarr` | 12 | 630 (the least) | - | 584 |
+| 600,000 x 5,000, 30 a cell | `pca` of every gene, `sink_zarr` | 12 | 1,013 (the least) | - | 911 |
+
+- The estimate stays above every measurement, but is more than 1.5 times it on few threads
+  and blocks: the 100% added to the blocks for the allocator is what the worst shape takes.
+- Written to disk, a plan comes closest to its limit (93%).
