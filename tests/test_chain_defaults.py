@@ -138,7 +138,7 @@ def test_neighbors_without_an_embedding(store: Path) -> None:
     with pytest.raises(cytoplex.errors.PlanError) as raised:
         atlas.neighbors()
     assert raised.value.code == "CP-E215"
-    assert "no pca step of the plan wrote a cell embedding" in str(raised.value)
+    assert "no pca or lsi step of the plan wrote a cell embedding" in str(raised.value)
     searched = atlas.pca(into="pcs", n_components=1, seed=0).neighbors(n_neighbors=2)
     assert str(searched).startswith('NEIGHBORS "pcs"')
 
