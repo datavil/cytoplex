@@ -22,6 +22,8 @@
 //!   boolean predicate on feature-table columns holds; the plan keeps every feature. The
 //!   binding's default, `features="auto"`, is [`Plan::pca_auto_features`], resolved when
 //!   the step is built (issue #73).
+//! - `tfidf` writes layer `into` with the input's `nnz` (see `tfidf.rs`); `lsi` adds the same
+//!   two embeddings as `pca` (see `lsi.rs`; issue #46).
 //! - `scrublet` adds the cell columns of its doublet scores (`Float64`) and calls
 //!   (`Boolean`), replacing columns of the same names (task 6.12, see `scrublet.rs`).
 //!
@@ -39,12 +41,14 @@ use cytoplex_core::{
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
+use crate::lsi::Lsi;
 use crate::names::MemberGroup;
 use crate::node::{CellScope, LogicalNode, Transform};
 use crate::pearson::PearsonResiduals;
 use crate::plan::Plan;
 use crate::plan_schema::{PlanSchema, SparseMember};
 use crate::scrublet::Scrublet;
+use crate::tfidf::Tfidf;
 
 /// The flavour of `highly_variable_genes` (scanpy's `flavor`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -130,6 +134,28 @@ pub enum CrossCellOp {
             with = "feature_set_json"
         )]
         features: Option<FeatureExpr>,
+    },
+    /// The TF-IDF of `layer`, as layer `into`.
+    Tfidf {
+        /// The input layer.
+        layer: String,
+        /// The output layer.
+        into: String,
+        /// muon's parameters.
+        weights: Tfidf,
+    },
+    /// The truncated SVD of `layer`, not centred.
+    Lsi {
+        /// The input layer.
+        layer: String,
+        /// The cell embedding written (muon's `X_lsi`).
+        into: String,
+        /// The number of components computed, as `Pca`'s.
+        n_components: Option<u64>,
+        /// The random seed (R7: required, never global).
+        seed: u64,
+        /// What is written of them.
+        output: Lsi,
     },
     /// Doublet scores and calls of the counts in `layer` (Scrublet).
     Scrublet {
@@ -264,6 +290,8 @@ impl LogicalNode for CrossCell {
             CrossCellOp::Scale { .. } => "SCALE",
             CrossCellOp::HighlyVariableGenes { .. } => "HIGHLY_VARIABLE_GENES",
             CrossCellOp::Pca { .. } => "PCA",
+            CrossCellOp::Tfidf { .. } => "TFIDF",
+            CrossCellOp::Lsi { .. } => "LSI",
             CrossCellOp::Scrublet { .. } => "SCRUBLET",
             CrossCellOp::NormalizePearsonResiduals { .. } => "NORMALIZE_PEARSON_RESIDUALS",
         }
@@ -274,6 +302,8 @@ impl LogicalNode for CrossCell {
             CrossCellOp::Scale { .. } => "scale",
             CrossCellOp::HighlyVariableGenes { .. } => "highly_variable_genes",
             CrossCellOp::Pca { .. } => "pca",
+            CrossCellOp::Tfidf { .. } => "tfidf",
+            CrossCellOp::Lsi { .. } => "lsi",
             CrossCellOp::Scrublet { .. } => "scrublet",
             CrossCellOp::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
         }
@@ -343,9 +373,46 @@ impl LogicalNode for CrossCell {
                 }
                 Ok(())
             }
+            CrossCellOp::Tfidf {
+                layer,
+                into,
+                weights,
+            } => write!(formatter, "{layer:?} -> {into:?} {weights}"),
+            CrossCellOp::Lsi {
+                layer,
+                into,
+                n_components,
+                seed,
+                output,
+            } => {
+                write!(formatter, "{layer:?} -> {into:?} n_components=")?;
+                match n_components {
+                    Some(n_components) => write!(formatter, "{n_components}")?,
+                    None => formatter.write_str("auto")?,
+                }
+                write!(
+                    formatter,
+                    " seed={seed} scale_embeddings={} drop_first={}",
+                    output.scale_embeddings, output.drop_first
+                )
+            }
             CrossCellOp::Scrublet { layer, params } => write!(formatter, "{layer:?} {params}"),
         }
     }
+}
+
+/// `input` with the cell embedding `into` and its loadings, `width` components each.
+fn with_decomposition(input: &PlanSchema, into: &str, width: u64) -> PlanSchema {
+    let embedding = |name: String, axis: Axis| EmbeddingSchema {
+        name,
+        axis,
+        width,
+        dtype: FloatDtype::Float32,
+    };
+    input
+        .clone()
+        .with_embedding(embedding(into.to_owned(), Axis::Cells))
+        .with_embedding(embedding(loadings_name(into), Axis::Features))
 }
 
 impl Transform for CrossCell {
@@ -368,6 +435,17 @@ impl Transform for CrossCell {
                     let nnz = input.layer(layer).map_or(0, |layer| layer.nnz);
                     (nnz, input.nnz_is_exact(&source))
                 };
+                let layer = LayerSchema {
+                    name: into.clone(),
+                    dtype: LayerDtype::Float32,
+                    nnz,
+                };
+                input.clone().with_layer(layer, exact)
+            }
+            CrossCellOp::Tfidf { layer, into, .. } => {
+                let source = SparseMember::Layer(layer.clone());
+                let nnz = input.layer(layer).map_or(0, |layer| layer.nnz);
+                let exact = input.nnz_is_exact(&source);
                 let layer = LayerSchema {
                     name: into.clone(),
                     dtype: LayerDtype::Float32,
@@ -399,20 +477,16 @@ impl Transform for CrossCell {
                 // A bound for the default, as the cells and features are: a filter, a
                 // feature set or an aggregate may leave fewer.
                 let width = pca_components(*n_components, pca_limit(input));
-                input
-                    .clone()
-                    .with_embedding(EmbeddingSchema {
-                        name: into.clone(),
-                        axis: Axis::Cells,
-                        width,
-                        dtype: FloatDtype::Float32,
-                    })
-                    .with_embedding(EmbeddingSchema {
-                        name: loadings_name(into),
-                        axis: Axis::Features,
-                        width,
-                        dtype: FloatDtype::Float32,
-                    })
+                with_decomposition(input, into, width)
+            }
+            CrossCellOp::Lsi {
+                into,
+                n_components,
+                output,
+                ..
+            } => {
+                let width = pca_components(*n_components, pca_limit(input));
+                with_decomposition(input, into, width.saturating_sub(output.dropped()))
             }
             CrossCellOp::Scrublet { params, .. } => params
                 .columns()
@@ -426,17 +500,20 @@ impl Transform for CrossCell {
     fn writes_layer(&self) -> Option<&str> {
         match &self.op {
             CrossCellOp::Scale { into, .. }
-            | CrossCellOp::NormalizePearsonResiduals { into, .. } => Some(into),
+            | CrossCellOp::NormalizePearsonResiduals { into, .. }
+            | CrossCellOp::Tfidf { into, .. } => Some(into),
             CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Pca { .. }
+            | CrossCellOp::Lsi { .. }
             | CrossCellOp::Scrublet { .. } => None,
         }
     }
 
     fn writes_representation(&self) -> Option<&str> {
         match &self.op {
-            CrossCellOp::Pca { into, .. } => Some(into),
+            CrossCellOp::Pca { into, .. } | CrossCellOp::Lsi { into, .. } => Some(into),
             CrossCellOp::Scale { .. }
+            | CrossCellOp::Tfidf { .. }
             | CrossCellOp::NormalizePearsonResiduals { .. }
             | CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Scrublet { .. } => None,
@@ -611,28 +688,8 @@ impl Plan {
             }
             None => None,
         };
-        for name in [into.to_owned(), loadings_name(into)] {
-            self.check_member_name("pca", "into", into, MemberGroup::Embeddings, &name)?;
-        }
         let n_components = n_components.into();
-        let limit = pca_limit(self.output_schema());
-        let most = pca_components(n_components, limit);
-        if most == 0 || most > limit {
-            let problem = if most == 0 {
-                "a PCA needs at least one component".to_owned()
-            } else {
-                format!(
-                    "the plan has at most {limit} cells or features, the most components a PCA has"
-                )
-            };
-            return Err(Self::invalid_argument(
-                "pca",
-                "n_components",
-                &n_components.map_or_else(|| "None".to_owned(), |n| n.to_string()),
-                &problem,
-                &format!("an int from 1 to {limit}"),
-            ));
-        }
+        self.check_decomposition("pca", into, n_components)?;
         self.cross_cell(CrossCellOp::Pca {
             layer,
             into: into.to_owned(),
@@ -640,6 +697,41 @@ impl Plan {
             seed,
             features,
         })
+    }
+
+    /// Check the names `method` (`pca`, `lsi`) writes for `into`, and `n_components`
+    /// against the most cells and features that can reach it.
+    ///
+    /// # Errors
+    /// `CP-E215` for either.
+    pub(crate) fn check_decomposition(
+        &self,
+        method: &str,
+        into: &str,
+        n_components: Option<u64>,
+    ) -> Result<(), CytoplexError> {
+        for name in [into.to_owned(), loadings_name(into)] {
+            self.check_member_name(method, "into", into, MemberGroup::Embeddings, &name)?;
+        }
+        let limit = pca_limit(self.output_schema());
+        let most = pca_components(n_components, limit);
+        if most == 0 || most > limit {
+            let problem = if most == 0 {
+                "at least one component is needed".to_owned()
+            } else {
+                format!(
+                    "the plan has at most {limit} cells or features, the most components it has"
+                )
+            };
+            return Err(Self::invalid_argument(
+                method,
+                "n_components",
+                &n_components.map_or_else(|| "None".to_owned(), |n| n.to_string()),
+                &problem,
+                &format!("an int from 1 to {limit}"),
+            ));
+        }
+        Ok(())
     }
 
     /// The features `pca(features="auto")` stands for on this plan, scanpy's default

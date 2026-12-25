@@ -234,7 +234,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | [totalVI](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | scvi-tools | Py | joint RNA and protein latent space | missing (interop) | 4 |
 | [MultiVI](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | scvi-tools | Py | joint RNA and ATAC, also mosaic data | missing (interop) | 3 |
 | [MOFA+](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | mofapy2 (muon) | Py | linear factors shared across modalities | missing (interop) | 3 |
-| [TF-IDF and LSI for ATAC](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | muon | Py | ATAC normalization and embedding | missing | 3 |
+| [TF-IDF and LSI for ATAC](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | muon | Py | ATAC normalization and embedding | `tfidf()` and `lsi()` (issue #46) | 3 |
 | [GLUE](https://www.sc-best-practices.org/multimodal-integration/advanced-integration) | scglue | Py | integrate unpaired RNA and ATAC | missing (interop) | 3 |
 | [scib-metrics Benchmarker](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | scib-metrics | Py | score joint embeddings | missing (as 3.4's scIB) | 4 |
 

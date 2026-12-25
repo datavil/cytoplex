@@ -771,6 +771,38 @@ NORMALIZE_PEARSON_RESIDUALS "counts" -> "pearson_residuals" theta=100
 SCAN "..." (2 cells x 3 features)
 ```
 
+### Atlas.tfidf
+
+```python
+Atlas.tfidf(*, layer: str | None = None, into: str | None = None, scale_factor: float | None = None, log_tf: bool = True, log_idf: bool = True, log_tfidf: bool = False) -> Atlas
+```
+
+Weigh the counts of an accessibility matrix by TF-IDF (muon's ``atac.pp.tfidf``).
+
+```python
+>>> print(scan(store).tfidf(layer="counts"))
+TFIDF "counts" -> "tfidf" scale_factor=10000 log_tf=true log_idf=true log_tfidf=false
+SCAN "..." (2 cells x 3 features)
+```
+
+### Atlas.lsi
+
+```python
+Atlas.lsi(*, layer: str | None = None, into: str | None = None, n_components: int | None = None, seed: int, scale_embeddings: bool = True, drop_first: bool = False) -> Atlas
+```
+
+Latent semantic indexing: the truncated SVD of a layer, without centring (muon's ``atac.tl.lsi``), usually of a ``tfidf`` layer.
+
+```python
+>>> atlas = scan(store).tfidf(layer="counts").lsi(n_components=2, seed=0)
+>>> print(atlas)
+LSI "tfidf" -> "X_lsi" n_components=2 seed=0 scale_embeddings=true drop_first=false
+TFIDF "counts" -> "tfidf" scale_factor=10000 log_tf=true log_idf=true log_tfidf=false
+SCAN "..." (2 cells x 3 features)
+>>> atlas.embedding("X_lsi").to_numpy().shape
+(2, 2)
+```
+
 ### Atlas.pca
 
 ```python

@@ -42,7 +42,7 @@
           "description": "Only the first node of a plan is a scan.",
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells",
-            "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "highly_variable_genes", "pca", "with_cells",
+            "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "lsi", "highly_variable_genes", "pca", "with_cells",
             "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "scrublet", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
@@ -76,6 +76,8 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "scale"}}}, "then": {"$ref": "#/$defs/scale"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "normalize_pearson_residuals"}}}, "then": {"$ref": "#/$defs/normalize_pearson_residuals"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "highly_variable_genes"}}}, "then": {"$ref": "#/$defs/highly_variable_genes"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "tfidf"}}}, "then": {"$ref": "#/$defs/tfidf"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "lsi"}}}, "then": {"$ref": "#/$defs/lsi"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "pca"}}}, "then": {"$ref": "#/$defs/pca"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_cells"}}}, "then": {"$ref": "#/$defs/with_columns"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_features"}}}, "then": {"$ref": "#/$defs/with_columns"}},
@@ -214,6 +216,32 @@
         "into": {"type": "string"},
         "theta": {"type": "number"},
         "clip": {"$ref": "#/$defs/number_or_null", "description": "null for the square root of the number of cells."}
+      }
+    },
+    "tfidf": {
+      "required": ["layer", "into", "scale_factor", "log_tf", "log_idf", "log_tfidf"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "layer": {"type": "string"},
+        "into": {"type": "string"},
+        "scale_factor": {"type": "number"},
+        "log_tf": {"type": "boolean"},
+        "log_idf": {"type": "boolean"},
+        "log_tfidf": {"type": "boolean"}
+      }
+    },
+    "lsi": {
+      "required": ["layer", "into", "seed", "scale_embeddings", "drop_first"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "layer": {"type": "string"},
+        "into": {"type": "string"},
+        "n_components": {"$ref": "#/$defs/uint_or_null"},
+        "seed": {"$ref": "#/$defs/uint"},
+        "scale_embeddings": {"type": "boolean"},
+        "drop_first": {"type": "boolean"}
       }
     },
     "pca": {

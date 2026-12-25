@@ -153,6 +153,8 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
         }
         Plan::CrossCell(node) => match node.params().op() {
             CrossCellOp::Scale { layer, .. }
+            | CrossCellOp::Tfidf { layer, .. }
+            | CrossCellOp::Lsi { layer, .. }
             | CrossCellOp::NormalizePearsonResiduals { layer, .. } => {
                 reads.insert(Member::Layer(layer.clone()));
             }
@@ -229,6 +231,7 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
         }
         Plan::CrossCell(node) => match node.params().op() {
             CrossCellOp::Scale { into, .. }
+            | CrossCellOp::Tfidf { into, .. }
             | CrossCellOp::NormalizePearsonResiduals { into, .. } => {
                 writes.insert(Member::Layer(into.clone()));
             }
@@ -239,7 +242,7 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
                     writes.insert(Member::FeatureColumn(column.name));
                 }
             }
-            CrossCellOp::Pca { into, .. } => {
+            CrossCellOp::Pca { into, .. } | CrossCellOp::Lsi { into, .. } => {
                 writes.insert(Member::Embedding(into.clone()));
                 writes.insert(Member::Embedding(loadings_name(into)));
             }

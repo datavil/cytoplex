@@ -820,6 +820,35 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                 .collect();
             data.layers.insert(into.clone(), rows);
         }
+        CrossCellOp::Tfidf {
+            layer: name,
+            into,
+            weights,
+        } => {
+            let input = layer(data, name)?;
+            let log = |value: f64, log: bool| if log { value.ln_1p() } else { value };
+            let features: Vec<f64> = (0..data.features.height())
+                .map(|feature| input.iter().map(|row| row[feature]).sum())
+                .collect();
+            let rows = input
+                .iter()
+                .map(|row| {
+                    let total: f64 = row.iter().sum();
+                    row.iter()
+                        .zip(&features)
+                        .map(|(value, feature)| {
+                            if *value == 0.0 {
+                                return 0.0;
+                            }
+                            let tf = log(value / total * weights.scale_factor, weights.log_tf);
+                            let idf = log(input.len() as f64 / feature, weights.log_idf);
+                            log(tf * idf, weights.log_tfidf)
+                        })
+                        .collect()
+                })
+                .collect();
+            data.layers.insert(into.clone(), rows);
+        }
         CrossCellOp::HighlyVariableGenes {
             layer: name,
             flavor,
@@ -911,6 +940,45 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                 .map(|mean| {
                     (0..width)
                         .map(|component| mean * (component + 1) as f64)
+                        .collect()
+                })
+                .collect();
+            data.embeddings
+                .insert(into.clone(), (Axis::Cells, embedding));
+            data.embeddings
+                .insert(loadings_name(into), (Axis::Features, loadings));
+        }
+        CrossCellOp::Lsi {
+            layer: name,
+            into,
+            n_components,
+            output,
+            ..
+        } => {
+            // A stand-in, as for `Pca`: values of the right shape, not centred.
+            let input = layer(data, name)?;
+            let n_features = data.features.height();
+            let limit = input.len().min(n_features) as u64;
+            let width = pca_components(*n_components, limit);
+            let components = output.dropped()..width;
+            let embedding = input
+                .iter()
+                .map(|row| {
+                    components
+                        .clone()
+                        .map(|component| match n_features {
+                            0 => 0.0,
+                            _ => row[component as usize % n_features] * (component + 1) as f64,
+                        })
+                        .collect()
+                })
+                .collect();
+            let loadings = (0..n_features)
+                .map(|feature| {
+                    let total: f64 = input.iter().map(|row| row[feature]).sum();
+                    components
+                        .clone()
+                        .map(|component| total * (component + 1) as f64)
                         .collect()
                 })
                 .collect();

@@ -1354,6 +1354,39 @@ fn lower_node(
                     index, passes, kind,
                 ))))
             }
+            CrossCellOp::Tfidf {
+                layer,
+                into,
+                weights,
+            } => {
+                let kind = CrossCellKind::Tfidf {
+                    layer: layer.clone(),
+                    into: into.clone(),
+                    weights: *weights,
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::Lsi {
+                layer,
+                n_components,
+                seed,
+                output,
+                ..
+            } => {
+                let kind = CrossCellKind::Pca {
+                    layer: layer.clone(),
+                    n_components: *n_components,
+                    seed: *seed,
+                    features: None,
+                    gpu: None,
+                    lsi: Some(*output),
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
             CrossCellOp::Pca {
                 layer,
                 n_components,
@@ -1367,6 +1400,7 @@ fn lower_node(
                     seed: *seed,
                     features: features.clone(),
                     gpu,
+                    lsi: None,
                 };
                 Ok(Some(Stage::CrossCell(CrossCellStage::new(
                     index, passes, kind,
@@ -2009,7 +2043,8 @@ fn resolve_members(
             Stage::CrossCell(cross_cell) => {
                 if let Operation::Node(logical) = nodes[cross_cell.node].operation()
                     && let Plan::CrossCell(node) = &**logical
-                    && let CrossCellOp::Pca { into, .. } = node.params().op()
+                    && let CrossCellOp::Pca { into, .. } | CrossCellOp::Lsi { into, .. } =
+                        node.params().op()
                 {
                     let node = cross_cell.node;
                     embeddings.insert(into.clone(), (EmbeddingSource::Pca { node }, false));

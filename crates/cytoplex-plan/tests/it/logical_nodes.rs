@@ -14,9 +14,9 @@ use cytoplex_core::{
     LayerDtype, Literal, NullTest,
 };
 use cytoplex_plan::{
-    CellScope, Cluster, ClusterMethod, CrossCellOp, ElementwiseOp, HvgFlavor, Metric,
+    CellScope, Cluster, ClusterMethod, CrossCellOp, ElementwiseOp, HvgFlavor, Lsi, Metric,
     NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema, Sink, SparseMember,
-    Umap, UmapInit, column_dtype, hvg_columns,
+    Tfidf, Umap, UmapInit, column_dtype, hvg_columns,
 };
 
 const SCHEMA: &str = r#"{
@@ -487,6 +487,53 @@ fn pearson_residuals_are_a_dense_layer_of_a_null_model() {
     }
     for plan in refused {
         assert_eq!(plan.unwrap_err().code(), "CP-E215");
+    }
+}
+
+#[test]
+fn tfidf_is_as_sparse_as_its_input() {
+    let plan = layered()
+        .tfidf(Some("counts"), "tfidf", Tfidf::default())
+        .unwrap();
+    let schema = plan.output_schema();
+    assert_eq!(
+        schema.layer("tfidf").unwrap().nnz,
+        schema.layer("counts").unwrap().nnz
+    );
+    assert_eq!(plan.cell_scope(), CellScope::CrossCell);
+    assert_eq!(
+        first_line(&plan),
+        "TFIDF \"counts\" -> \"tfidf\" scale_factor=10000 log_tf=true log_idf=true \
+         log_tfidf=false"
+    );
+    for scale_factor in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let weights = Tfidf {
+            scale_factor,
+            ..Tfidf::default()
+        };
+        let error = layered().tfidf(None, "tfidf", weights).unwrap_err();
+        assert_eq!(error.code(), "CP-E215");
+    }
+}
+
+#[test]
+fn lsi_leaves_the_first_component_out_if_asked() {
+    let output = Lsi {
+        scale_embeddings: true,
+        drop_first: true,
+    };
+    let plan = layered().lsi(None, "X_lsi", Some(3), 0, output).unwrap();
+    let schema = plan.output_schema();
+    let cells = schema.embedding("X_lsi").unwrap();
+    assert_eq!((cells.axis, cells.width), (Axis::Cells, 2));
+    let loadings = schema.embedding("X_lsi_loadings").unwrap();
+    assert_eq!((loadings.axis, loadings.width), (Axis::Features, 2));
+    assert_eq!(plan.cell_scope(), CellScope::CrossCell);
+    for n_components in [0, 1, 4] {
+        let error = layered()
+            .lsi(None, "X_lsi", Some(n_components), 0, output)
+            .unwrap_err();
+        assert_eq!(error.code(), "CP-E215");
     }
 }
 

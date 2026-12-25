@@ -86,6 +86,8 @@ dev = [
     # test, decoupler's port of edgeR's filterByExpr for the gene filter.
     "pydeseq2>=0.5; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
     "decoupler>=2.0; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
+    # TF-IDF and LSI reference for ATAC matrices (issue 46).
+    "muon>=0.2.2; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
     # Plotting examples of docs/plotting.md (task 7.8), run as tests.
     "cellestial>=1.0.1; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
     # Polars converts pandas columns through it (cellestial's plots). Not the extra

@@ -54,6 +54,7 @@ use crate::filter::Predicate;
 use crate::harmony::HarmonyIntegrate;
 use crate::join_table::JoinTable;
 use crate::join_table_json::{JoinedColumnJson, read_join};
+use crate::lsi::Lsi;
 use crate::map_elementwise::ElementwiseOp;
 use crate::metacells::Metacells;
 use crate::neighbors::{Metric, NeighborSearch, Neighbors};
@@ -62,6 +63,7 @@ use crate::pearson::PearsonResiduals;
 use crate::plan::Plan;
 use crate::scrublet::Scrublet;
 use crate::sink::Sink;
+use crate::tfidf::Tfidf;
 use crate::umap::{Umap, UmapInit};
 use crate::with_columns::Columns;
 use crate::with_embedding::{GivenValues, WithEmbedding};
@@ -163,6 +165,23 @@ enum Step {
         theta: f64,
         /// `null` or absent for the square root of the number of cells.
         clip: Option<f64>,
+    },
+    Tfidf {
+        layer: String,
+        into: String,
+        scale_factor: f64,
+        log_tf: bool,
+        log_idf: bool,
+        log_tfidf: bool,
+    },
+    Lsi {
+        layer: String,
+        into: String,
+        /// `null` or absent for the default.
+        n_components: Option<u64>,
+        seed: u64,
+        scale_embeddings: bool,
+        drop_first: bool,
     },
     Pca {
         layer: String,
@@ -414,6 +433,32 @@ impl Step {
                     theta: residuals.theta,
                     clip: residuals.clip,
                 },
+                CrossCellOp::Tfidf {
+                    layer,
+                    into,
+                    weights,
+                } => Self::Tfidf {
+                    layer,
+                    into,
+                    scale_factor: weights.scale_factor,
+                    log_tf: weights.log_tf,
+                    log_idf: weights.log_idf,
+                    log_tfidf: weights.log_tfidf,
+                },
+                CrossCellOp::Lsi {
+                    layer,
+                    into,
+                    n_components,
+                    seed,
+                    output,
+                } => Self::Lsi {
+                    layer,
+                    into,
+                    n_components,
+                    seed,
+                    scale_embeddings: output.scale_embeddings,
+                    drop_first: output.drop_first,
+                },
                 CrossCellOp::Pca {
                     layer,
                     into,
@@ -630,6 +675,8 @@ impl Step {
             Self::Scale { .. } => "scale",
             Self::HighlyVariableGenes { .. } => "highly_variable_genes",
             Self::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
+            Self::Tfidf { .. } => "tfidf",
+            Self::Lsi { .. } => "lsi",
             Self::Pca { .. } => "pca",
             Self::Scrublet { .. } => "scrublet",
             Self::WithCells { .. } => "with_cells",
@@ -709,6 +756,36 @@ impl Step {
                 theta,
                 clip,
             } => input.normalize_pearson_residuals(Some(&layer), &into, theta, clip),
+            Self::Tfidf {
+                layer,
+                into,
+                scale_factor,
+                log_tf,
+                log_idf,
+                log_tfidf,
+            } => {
+                let weights = Tfidf {
+                    scale_factor,
+                    log_tf,
+                    log_idf,
+                    log_tfidf,
+                };
+                input.tfidf(Some(&layer), &into, weights)
+            }
+            Self::Lsi {
+                layer,
+                into,
+                n_components,
+                seed,
+                scale_embeddings,
+                drop_first,
+            } => {
+                let output = Lsi {
+                    scale_embeddings,
+                    drop_first,
+                };
+                input.lsi(Some(&layer), &into, n_components, seed, output)
+            }
             Self::Pca {
                 layer,
                 into,

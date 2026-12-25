@@ -462,14 +462,14 @@ fn execution(
             Plan::SelectFeatures(_) | Plan::TakeCells(_) | Plan::Sink(_) => streamed(0, true),
             Plan::MapElementwise(_) => mapped(plan.cell_scope()),
             Plan::CrossCell(cross_cell) => match cross_cell.params().op() {
-                CrossCellOp::Scale { .. } | CrossCellOp::NormalizePearsonResiduals { .. } => {
-                    streamed(1, true)
-                }
+                CrossCellOp::Scale { .. }
+                | CrossCellOp::NormalizePearsonResiduals { .. }
+                | CrossCellOp::Tfidf { .. } => streamed(1, true),
                 CrossCellOp::HighlyVariableGenes { flavor, .. } => match flavor {
                     HvgFlavor::Seurat | HvgFlavor::CellRanger => streamed(1, false),
                     HvgFlavor::SeuratV3 | HvgFlavor::PearsonResiduals => streamed(2, false),
                 },
-                CrossCellOp::Pca { .. } => Execution {
+                CrossCellOp::Pca { .. } | CrossCellOp::Lsi { .. } => Execution {
                     stops_early: true,
                     ..streamed(2 + PCA_MAX_POWER_ITERATIONS, false)
                 },

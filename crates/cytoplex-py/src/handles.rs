@@ -1331,7 +1331,7 @@ impl PyEmbedding {
                 method,
                 "embedding",
                 format!("{:?}", embedding.name),
-                "it holds no variances: it is not the cell embedding of a pca, or cytoplex 0.2.0 or older saved it",
+                "it holds no variances: it is not the cell embedding of a pca or an lsi, or cytoplex 0.2.0 or older saved it",
                 "the embedding a pca step writes, such as atlas.pca(...).embedding('X_pca')",
             );
             return Err(to_py_err(py, &error));

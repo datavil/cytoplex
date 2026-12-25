@@ -371,6 +371,18 @@ def _pearson_residuals(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"residuals({layer}->{into})", layers=layers)
 
 
+def _tfidf(data: st.DataObject, chain: _Chain) -> _Chain | None:
+    layer = _layer(data, chain)
+    into, layers = _into(data, chain)
+    log = data.draw(st.booleans(), label="log")
+    atlas = attempt(
+        lambda: chain.atlas.tfidf(
+            layer=layer, into=into, log_tf=log, log_idf=log, log_tfidf=not log
+        )
+    )
+    return atlas and chain.add(atlas, f"tfidf({layer}->{into})", layers=layers)
+
+
 def _highly_variable_features(data: st.DataObject, chain: _Chain) -> _Chain | None:
     layer = _layer(data, chain)
     flavor = data.draw(
@@ -409,6 +421,27 @@ def _pca(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(
         atlas, f"pca({layer}->{into})", cell_embeddings=embeddings
     )
+
+
+def _lsi(data: st.DataObject, chain: _Chain) -> _Chain | None:
+    layer = _layer(data, chain)
+    n_components = data.draw(st.integers(2, 6), label="n_components")
+    scaled = data.draw(st.booleans(), label="scale_embeddings")
+    drop_first = data.draw(st.booleans(), label="drop_first")
+    atlas = attempt(
+        lambda: chain.atlas.lsi(
+            layer=layer,
+            into="lsi",
+            n_components=n_components,
+            seed=7,
+            scale_embeddings=scaled,
+            drop_first=drop_first,
+        )
+    )
+    embeddings = tuple(
+        (name, width) for name, width in chain.cell_embeddings if name != "lsi"
+    ) + (("lsi", n_components - drop_first),)
+    return atlas and chain.add(atlas, f"lsi({layer})", cell_embeddings=embeddings)
 
 
 def _neighbors(data: st.DataObject, chain: _Chain) -> _Chain | None:
@@ -497,8 +530,10 @@ _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _log1p,
     _scale,
     _pearson_residuals,
+    _tfidf,
     _highly_variable_features,
     _pca,
+    _lsi,
     _neighbors,
     _cluster,
     _umap,
@@ -534,9 +569,9 @@ _STAGES: tuple[tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...], ...
         _take_cells,
     ),
     (_normalize_total,),
-    (_log1p,),
+    (_log1p, _tfidf),
     (_scale, _pearson_residuals, _highly_variable_features, _filter_features),
-    (_pca,),
+    (_pca, _lsi),
     (_neighbors,),
     (_cluster, _umap),
     (_cluster, _umap, _scrublet, _with_cells),

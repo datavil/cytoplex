@@ -3413,6 +3413,28 @@ adds to the process (scanpy's matrix, 0.6 GB, is there before).
   limit of 257 MB, 503 for 457. `flavor="seurat_v3"` does the same (275 to 281 for 255, 496 for
   455), so it is the scan both share and not the residuals. On the even store both stay below.
 
+## TF-IDF and LSI against muon (issue #46)
+
+Dec 25, 2026, Apple M4 Pro (12 cores) on battery with other work running (load 18 to 29), muon
+0.2.2. Medians of 5 interleaved rounds, one process per run. cytoplex reads the store each time; muon has the
+matrix in memory. Peak: what the run adds to the process (muon's matrix is there before).
+pbmc3k: 2,700 cells. Simulated peaks: 10,000 cells x 100,000 peaks, 63 million counts, 8 cell types.
+
+| Step | cytoplex (s) | muon (s) | cytoplex CPU (s) | muon CPU (s) | cytoplex peak (MB) | muon peak (MB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `tfidf`, pbmc3k (fastest of 3 runs) | 0.09 | 0.06 | 0.3 | 0.1 | 199 | 55 |
+| `tfidf` and `lsi`, 50 components, pbmc3k | 2.2 | 1.6 | 9.0 | 1.6 | 419 | 53 |
+| `tfidf`, simulated peaks | 1.2 | 1.5 | 4.3 | 1.5 | 2,296 | 1,009 |
+| `tfidf` and `lsi`, 8 components, simulated peaks | 3.7 | 4.6 | 33.1 | 4.5 | 2,481 | 1,022 |
+
+- **muon is faster on pbmc3k and uses far less CPU time everywhere.** Its solver (ARPACK, one thread)
+  needs few products for a few components well apart; the block method of `pca` does more of
+  them, on every core.
+- **Memory:** cytoplex adds more without a limit. With `memory_limit` at 1.12 GB, near the smallest it
+  accepts for the simulated peaks, the 8 components add 265 MB and take 9.0 s (one run).
+- **50 components of the simulated peaks**, of which 42 are noise of nearly one size, do not settle
+  in the 32 passes `pca` and `lsi` allow: 34 s (one run), with the warning that says so.
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

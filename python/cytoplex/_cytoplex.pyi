@@ -1074,6 +1074,146 @@ class Atlas:
         NORMALIZE_PEARSON_RESIDUALS "counts" -> "pearson_residuals" theta=100
         SCAN "..." (2 cells x 3 features)
         """
+    def tfidf(
+        self,
+        *,
+        layer: builtins.str | None = None,
+        into: builtins.str | None = None,
+        scale_factor: builtins.float | None = None,
+        log_tf: builtins.bool = True,
+        log_idf: builtins.bool = True,
+        log_tfidf: builtins.bool = False,
+    ) -> Atlas:
+        r"""
+        Weigh the counts of an accessibility matrix by TF-IDF (muon's ``atac.pp.tfidf``).
+
+        A count becomes ``log1p(tf * scale_factor) * log1p(idf)``, with ``tf`` its share of
+        its cell's counts and ``idf`` the number of cells divided by its feature's total: it
+        evens out the depth of the cells and weighs a peak seen in few cells more. It takes
+        the place of ``normalize_total`` and ``log1p`` for peaks and tiles, before ``lsi``.
+        The totals are over the cells and features that reach the step. Zeros stay zeros, so
+        the layer is as sparse as the one read. Computed in ``float64``, written as
+        ``float32``.
+
+        Parameters
+        ----------
+        layer : str or None, default=None
+            The layer read, counts of fragments or reads (or 0 and 1); ``None`` for the
+            layer the latest step of the plan wrote, else the default layer.
+        into : str or None, default=None
+            The layer written (a new name, or an existing layer to replace);
+            ``None`` for ``"tfidf"``.
+        scale_factor : float, default=10000.0
+            What ``tf`` is multiplied by.
+        log_tf : bool, default=True
+            Take ``log1p`` of the scaled ``tf``.
+        log_idf : bool, default=True
+            Take ``log1p`` of ``idf``.
+        log_tfidf : bool, default=False
+            Take ``log1p`` of the product instead; needs ``log_tf=False`` and
+            ``log_idf=False``.
+
+        Returns
+        -------
+        Atlas
+            A new plan; this one is unchanged. Nothing is read or copied.
+
+        Raises
+        ------
+        PlanError
+            ``CP-E215``: ``scale_factor`` is not positive, or ``log_tfidf`` is used with
+            ``log_tf`` or ``log_idf``; when the plan runs, the layer holds a negative value,
+            NaN or infinity.
+            ``CP-E220``: ``into`` is ``None`` and the plan already has the layer
+            ``"tfidf"``; pass ``into=`` to name the output.
+        ResolutionError
+            ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+            has no default layer.
+        MissingMemberError
+            ``CP-E109``: the layer is not in the plan.
+
+        Examples
+        --------
+        >>> print(scan(store).tfidf(layer="counts"))
+        TFIDF "counts" -> "tfidf" scale_factor=10000 log_tf=true log_idf=true log_tfidf=false
+        SCAN "..." (2 cells x 3 features)
+        """
+    def lsi(
+        self,
+        *,
+        layer: builtins.str | None = None,
+        into: builtins.str | None = None,
+        n_components: builtins.int | None = None,
+        seed: builtins.int,
+        scale_embeddings: builtins.bool = True,
+        drop_first: builtins.bool = False,
+    ) -> Atlas:
+        r"""
+        Latent semantic indexing: the truncated SVD of a layer, without centring (muon's
+        ``atac.tl.lsi``), usually of a ``tfidf`` layer.
+
+        Adds the cell embedding ``into`` (one row per cell) and the feature embedding
+        ``into + "_loadings"`` (the right singular vectors), which ``neighbors`` then uses by
+        default. ``embedding(...).variance_ratio()`` gives each component's squared singular
+        value over ``n_cells - 1`` (the square of muon's ``stdev``) as ``variance``, and its
+        share of the total as ``variance_ratio``.
+
+        The first component mostly follows how many counts a cell has, not what cell it is.
+        Look at it, and leave it out with ``drop_first=True`` if it does.
+
+        Computed as ``pca`` is: it passes over the layer until every component has settled,
+        holds its input in memory unless a ``memory_limit`` leaves no room for it, and never
+        densifies it. Every feature is used, also after ``highly_variable_genes``. Each
+        component's largest absolute loading is positive.
+
+        Parameters
+        ----------
+        layer : str or None, default=None
+            The layer read; ``None`` for the layer the latest step of the plan wrote (such
+            as ``tfidf``), else the default layer.
+        into : str or None, default=None
+            Name of the cell embedding written; ``None`` for ``"X_lsi"``.
+        n_components : int or None, default=None
+            Components computed; ``None`` for 50, or one less than the cells or features that
+            reach the step, whichever is fewer, if that is 50 or less.
+        seed : int
+            Seed of the random start (the same seed gives the same result).
+        scale_embeddings : bool, default=True
+            Scale each component to mean 0 and standard deviation 1 over the cells, so that
+            all of them count the same in ``neighbors``; ``False`` for the left singular
+            vectors, each of length 1.
+        drop_first : bool, default=False
+            Leave the first component out of both embeddings, which are then one component
+            narrower than ``n_components``.
+
+        Returns
+        -------
+        Atlas
+            A new plan; this one is unchanged. Nothing is read or copied.
+
+        Raises
+        ------
+        PlanError
+            ``CP-E215``: ``n_components`` is below 1 (below 2 with ``drop_first``) or above
+            the cells or features (checked again when the plan runs), or ``seed`` is negative.
+            ``CP-E220``: ``into`` is ``None`` and the plan already has the embedding
+            ``"X_lsi"`` (or ``"X_lsi_loadings"``); pass ``into=`` to name the output.
+        ResolutionError
+            ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+            has no default layer.
+        MissingMemberError
+            ``CP-E109``: the layer is not in the plan.
+
+        Examples
+        --------
+        >>> atlas = scan(store).tfidf(layer="counts").lsi(n_components=2, seed=0)
+        >>> print(atlas)
+        LSI "tfidf" -> "X_lsi" n_components=2 seed=0 scale_embeddings=true drop_first=false
+        TFIDF "counts" -> "tfidf" scale_factor=10000 log_tf=true log_idf=true log_tfidf=false
+        SCAN "..." (2 cells x 3 features)
+        >>> atlas.embedding("X_lsi").to_numpy().shape
+        (2, 2)
+        """
     def pca(
         self,
         *,
@@ -1206,7 +1346,7 @@ class Atlas:
         ----------
         embedding : str or None, default=None
             The cell embedding searched, such as the ``into`` of ``pca``; ``None`` for
-            the one the latest ``pca`` of the plan wrote, else ``"X_pca"`` (scanpy's
+            the one the latest ``pca`` or ``lsi`` of the plan wrote, else ``"X_pca"`` (scanpy's
             ``use_rep``).
         n_neighbors : int, default=15
             Neighbours per cell, the cell itself included (scanpy's meaning).
@@ -1239,7 +1379,7 @@ class Atlas:
         PlanError
             ``CP-E215``: ``n_neighbors`` below 2 or above the cells, ``n_components``
             out of range, a negative ``seed``, an unknown ``metric`` or ``search``, or
-            no ``embedding`` when no ``pca`` of the plan wrote one and it has no
+            no ``embedding`` when no ``pca`` or ``lsi`` of the plan wrote one and it has no
             ``"X_pca"``.
         MissingMemberError
             ``CP-E109``: ``embedding`` is not a cell embedding of the plan.
@@ -1445,7 +1585,7 @@ class Atlas:
         ----------
         embedding : str or None, default=None
             The cell embedding grouped, such as the ``into`` of ``pca``; ``None`` for the
-            one the latest ``pca`` of the plan wrote, else ``"X_pca"``.
+            one the latest ``pca`` or ``lsi`` of the plan wrote, else ``"X_pca"``.
         n_metacells : int
             The number of metacells, from 1 to the number of cells (n/50 to n/500 is
             typical).
@@ -1471,7 +1611,7 @@ class Atlas:
             the count is not known before), ``n_components`` out of range, ``epochs``
             outside 1 to 25, ``seed`` not an int of 0 or more, an ``into`` that is not
             a valid column name or whose centroid embedding would replace ``embedding``,
-            or no ``embedding`` when no ``pca`` of the plan wrote one and it has no
+            or no ``embedding`` when no ``pca`` or ``lsi`` of the plan wrote one and it has no
             ``"X_pca"``.
             ``CP-E220``: ``into`` is ``None`` and the plan already has the cell column
             ``"metacells"`` or the embedding ``"metacells_centroids"``.
@@ -1526,7 +1666,7 @@ class Atlas:
             nulls).
         embedding : str or None, default=None
             The cell embedding corrected (scanpy's ``basis``); ``None`` for the one the
-            latest ``pca`` of the plan wrote, else ``"X_pca"``.
+            latest ``pca`` or ``lsi`` of the plan wrote, else ``"X_pca"``.
         n_clusters : int or None, default=None
             The number of soft clusters; ``None`` for ``min(round(n_cells / 30), 100)``.
         theta : float, default=2.0
@@ -2082,7 +2222,7 @@ class Atlas:
         layer, if the output has it). The returned plan starts a new chain: a step
         given no ``layer=`` reads that default layer, not the layer this plan wrote
         last, and ``neighbors`` given no embedding searches ``X_pca``, not the latest
-        ``pca``'s output (task 7.10); name them, or call ``with_default_layer`` before
+        ``pca``'s or ``lsi``'s output (task 7.10); name them, or call ``with_default_layer`` before
         ``collect``. The store is deleted when the last ``Atlas`` built
         on it is garbage-collected, so ``to_json()`` of such a plan names a store that
         lives only as long as the plan. To keep the result, use ``sink_zarr``: the store it

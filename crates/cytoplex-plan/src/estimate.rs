@@ -598,7 +598,8 @@ impl PhysicalPlan {
             }
             if let Operation::Node(plan) = node.operation()
                 && let Plan::CrossCell(cross_cell) = plan.as_ref()
-                && let CrossCellOp::Pca { n_components, .. } = cross_cell.params().op()
+                && let CrossCellOp::Pca { n_components, .. } | CrossCellOp::Lsi { n_components, .. } =
+                    cross_cell.params().op()
             {
                 let input = input.unwrap_or(schema);
                 let pca = pca_working_memory(*n_components, input, &sizes, node_window);
@@ -1050,6 +1051,8 @@ fn held_input_bytes(node: &OptimizedNode, input: &PlanSchema, sizes: &BlockSizes
         | CrossCellOp::NormalizePearsonResiduals { layer, .. }
         | CrossCellOp::HighlyVariableGenes { layer, .. }
         | CrossCellOp::Pca { layer, .. }
+        | CrossCellOp::Lsi { layer, .. }
+        | CrossCellOp::Tfidf { layer, .. }
         | CrossCellOp::Scrublet { layer, .. } => layer,
     };
     let Some(layer) = input.layer(layer) else {
@@ -1500,9 +1503,10 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
                 } => n_features * 24,
                 CrossCellOp::Scale { .. }
                 | CrossCellOp::NormalizePearsonResiduals { .. }
+                | CrossCellOp::Tfidf { .. }
                 | CrossCellOp::HighlyVariableGenes { .. } => n_features * 16,
                 // Counted in `pca_working_memory`.
-                CrossCellOp::Pca { .. } => 0,
+                CrossCellOp::Pca { .. } | CrossCellOp::Lsi { .. } => 0,
                 // Its leaves hold the gathered rows, counted in `statistics_bytes`.
                 CrossCellOp::Scrublet { .. } => 0,
             },
@@ -1580,9 +1584,10 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
             Plan::CrossCell(cross_cell) => match cross_cell.params().op() {
                 CrossCellOp::Scale { .. }
                 | CrossCellOp::NormalizePearsonResiduals { .. }
+                | CrossCellOp::Tfidf { .. }
                 | CrossCellOp::HighlyVariableGenes { .. } => n_features * 16,
                 // Counted in `pca_working_memory`.
-                CrossCellOp::Pca { .. } => 0,
+                CrossCellOp::Pca { .. } | CrossCellOp::Lsi { .. } => 0,
                 CrossCellOp::Scrublet { layer, params } => scrublet_bytes(layer, params, input),
             },
             _ => 0,

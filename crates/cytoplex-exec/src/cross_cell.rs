@@ -22,6 +22,8 @@
 //! pass (see `pearson.rs`).
 //! `pca` (task 6.5): a sketch pass, the Krylov product passes and a projection pass
 //! (see `pca.rs`); a product pass after its basis stopped growing is skipped.
+//! `tfidf` (issue #46): one pass of feature totals, then its apply pass (see `tfidf.rs`).
+//! `lsi` (issue #46): `pca`'s passes without the centring.
 //! `scrublet` (task 6.12): one pass gathering its input's rows, then Scrublet on them
 //! (see `scrublet_pass.rs`; run by the pipeline, which holds the thread pool).
 //! Does not: run passes (see `reduction.rs`).
@@ -31,7 +33,9 @@ use std::sync::Arc;
 
 use cytoplex_core::FeatureExpr;
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::{ElementwiseOp, HvgFlavor, MapElementwise, PearsonResiduals, Scrublet};
+use cytoplex_plan::{
+    ElementwiseOp, HvgFlavor, Lsi, MapElementwise, PearsonResiduals, Scrublet, Tfidf,
+};
 use cytoplex_store::{CellBlock, CellValues};
 use polars::prelude::DataFrame;
 
@@ -45,6 +49,7 @@ use crate::pipeline_block::PipelineBlock;
 use crate::scale::{ScaleMap, ScaleStatistics, fold_moments};
 use crate::scrublet_pass::{GatheredRows, ScrubletAccumulator};
 use crate::statistics::{FeatureMoments, NodeStatistics};
+use crate::tfidf::{FeatureTotals, TfidfMap, TfidfStatistics};
 
 /// A cross-cell node of the stream, with the statistics passes the physical plan
 /// gives it.
@@ -91,7 +96,13 @@ pub(crate) enum CrossCellKind {
         zero_center: bool,
         max_value: Option<f64>,
     },
-    /// `pca` of `layer`.
+    /// `tfidf` of `layer` into layer `into`.
+    Tfidf {
+        layer: String,
+        into: String,
+        weights: Tfidf,
+    },
+    /// `pca` of `layer`, or its `lsi`.
     Pca {
         layer: String,
         n_components: Option<u64>,
@@ -100,6 +111,8 @@ pub(crate) enum CrossCellKind {
         features: Option<FeatureExpr>,
         /// The GPU its products run on (task 9.8), `None` on the CPU.
         gpu: Option<cytoplex_gpu::DeviceKernels>,
+        /// What an `lsi` writes, `None` for a `pca`.
+        lsi: Option<Lsi>,
     },
     /// `scrublet` of `layer`.
     Scrublet { layer: String, params: Scrublet },
@@ -116,6 +129,7 @@ impl CrossCellStage {
             CrossCellKind::MedianNormalize { .. }
             | CrossCellKind::Scale { .. }
             | CrossCellKind::Pearson { .. }
+            | CrossCellKind::Tfidf { .. }
             | CrossCellKind::Scrublet { .. } => 1,
             CrossCellKind::HighlyVariableGenes { flavor, .. } => match flavor {
                 HvgFlavor::Seurat | HvgFlavor::CellRanger => 1,
@@ -139,6 +153,7 @@ impl CrossCellStage {
             CrossCellKind::HighlyVariableGenes { layer, .. }
             | CrossCellKind::Scale { layer, .. }
             | CrossCellKind::Pearson { layer, .. }
+            | CrossCellKind::Tfidf { layer, .. }
             | CrossCellKind::Pca { layer, .. }
             | CrossCellKind::Scrublet { layer, .. } => layer,
         }
@@ -152,6 +167,7 @@ impl CrossCellStage {
             CrossCellKind::MedianNormalize { .. }
             | CrossCellKind::Scale { .. }
             | CrossCellKind::Pearson { .. }
+            | CrossCellKind::Tfidf { .. }
             | CrossCellKind::Pca { .. } => None,
         }
     }
@@ -182,11 +198,15 @@ impl CrossCellStage {
             CrossCellKind::Pearson { layer, .. } => {
                 Accumulator::Counts(layer.clone(), Box::new(CountTotals::new(n_features)))
             }
+            CrossCellKind::Tfidf { layer, .. } => {
+                Accumulator::Tfidf(layer.clone(), Box::new(FeatureTotals::new(n_features)))
+            }
             CrossCellKind::Pca {
                 layer,
                 n_components,
                 seed,
                 gpu,
+                lsi,
                 ..
             } => Accumulator::Pca(Box::new(PcaAccumulator::new(
                 layer,
@@ -195,6 +215,7 @@ impl CrossCellStage {
                 n_features,
                 feature_set,
                 gpu.clone(),
+                *lsi,
             ))),
             CrossCellKind::HighlyVariableGenes {
                 layer,
@@ -290,8 +311,29 @@ impl CrossCellStage {
                     Some(Operator::Pearson(apply)),
                 )
             }
+            (
+                Accumulator::Tfidf(_, totals),
+                CrossCellKind::Tfidf {
+                    layer,
+                    into,
+                    weights,
+                },
+            ) => {
+                let idf = Arc::new(totals.idf(weights.log_idf));
+                let apply = TfidfMap::new(layer.clone(), into.clone(), *weights, Arc::clone(&idf));
+                (
+                    NodeStatistics::Tfidf(Box::new(TfidfStatistics { idf })),
+                    Some(Operator::Tfidf(apply)),
+                )
+            }
             (Accumulator::Pca(pca), _) => (NodeStatistics::Pca(Box::new(pca.finish())), None),
-            (Accumulator::Totals(_) | Accumulator::Moments(_) | Accumulator::Counts(..), _) => {
+            (
+                Accumulator::Totals(_)
+                | Accumulator::Moments(_)
+                | Accumulator::Counts(..)
+                | Accumulator::Tfidf(..),
+                _,
+            ) => {
                 unreachable!("a stage's accumulator comes from CrossCellStage::accumulator")
             }
             (Accumulator::Rows(_), _) => {
@@ -312,6 +354,8 @@ pub(crate) enum Accumulator {
     Moments(Box<FeatureMoments>),
     /// The layer `normalize_pearson_residuals` reads and its features' totals.
     Counts(String, Box<CountTotals>),
+    /// The layer `tfidf` reads and its features' totals.
+    Tfidf(String, Box<FeatureTotals>),
     /// `pca`'s sketch, basis and rows.
     Pca(Box<PcaAccumulator>),
     /// `scrublet`'s gathered rows.
@@ -330,6 +374,8 @@ pub(crate) enum Partial {
     Moments(Box<FeatureMoments>),
     /// Each feature's total count (`normalize_pearson_residuals`).
     Counts(Box<CountTotals>),
+    /// Each feature's total (`tfidf`).
+    Tfidf(Box<FeatureTotals>),
     /// A leaf of a `pca` pass.
     Pca(Box<PcaPartial>),
     /// Gathered rows (`scrublet`).
@@ -354,6 +400,10 @@ impl Partial {
                 left.combine(&right);
                 Self::Counts(left)
             }
+            (Self::Tfidf(mut left), Self::Tfidf(right)) => {
+                left.combine(&right);
+                Self::Tfidf(left)
+            }
             (Self::Pca(left), Self::Pca(right)) => Self::Pca(Box::new(left.combine(*right))),
             (Self::Rows(left), Self::Rows(right)) => Self::Rows(Box::new(left.combine(*right))),
             _ => unreachable!("one pass's partials come from Accumulator::leaf"),
@@ -373,6 +423,9 @@ impl Accumulator {
             Self::Counts(_, totals) => {
                 Partial::Counts(Box::new(CountTotals::new(totals.n_features())))
             }
+            Self::Tfidf(_, totals) => {
+                Partial::Tfidf(Box::new(FeatureTotals::new(totals.n_features())))
+            }
             Self::Pca(pca) => Partial::Pca(Box::new(pca.leaf(pass))),
             Self::Rows(rows) => Partial::Rows(Box::new(rows.leaf())),
         }
@@ -385,6 +438,7 @@ impl Accumulator {
             Self::Totals(_)
             | Self::Moments(_)
             | Self::Counts(..)
+            | Self::Tfidf(..)
             | Self::Pca(_)
             | Self::Rows(_) => false,
             Self::Features(features) => features.sequential(pass),
@@ -399,6 +453,7 @@ impl Accumulator {
             Self::Totals(_)
             | Self::Moments(_)
             | Self::Counts(..)
+            | Self::Tfidf(..)
             | Self::Features(_)
             | Self::Rows(_) => false,
         }
@@ -444,6 +499,7 @@ impl Accumulator {
             }
             (Self::Moments(_), Partial::Moments(moments)) => fold_moments(moments, layer),
             (Self::Counts(..), Partial::Counts(totals)) => totals.fold(layer),
+            (Self::Tfidf(..), Partial::Tfidf(totals)) => totals.fold(layer),
             (Self::Pca(pca), Partial::Pca(partial)) => pca.fold(partial, &[(layer, block)]),
             (Self::Rows(rows), Partial::Rows(partial)) => rows.fold(partial, layer, block),
             _ => unreachable!("a pass's leaves come from Accumulator::leaf"),
@@ -522,6 +578,11 @@ impl Accumulator {
                 *totals = reduced;
             }
             (Self::Counts(_, totals), None) => **totals = CountTotals::new(totals.n_features()),
+            (Self::Tfidf(layer, totals), Some(Partial::Tfidf(reduced))) => {
+                reduced.check_values(layer)?;
+                *totals = reduced;
+            }
+            (Self::Tfidf(_, totals), None) => **totals = FeatureTotals::new(totals.n_features()),
             (Self::Pca(pca), Some(Partial::Pca(reduced))) => pca.end_pass(pass, Some(*reduced))?,
             (Self::Pca(pca), None) => pca.end_pass(pass, None)?,
             (Self::Rows(rows), Some(Partial::Rows(reduced))) => rows.end_pass(Some(*reduced)),

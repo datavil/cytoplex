@@ -68,6 +68,7 @@ TERMINALS = [
     "aggregate",
     "residual_genes",
     "residual_pca",
+    "tfidf_lsi",
 ]
 # The most a whole layer may add when read, in sizes of the matrix returned. Unsorted rows
 # are read and sorted in the matrix itself (1.0). Beside it are the ``float64`` values of
@@ -186,6 +187,11 @@ def _call(
         array = atlas.embedding("X_pca").to_numpy(**run)
         return lambda: _digest(array)
 
+    def tfidf_lsi() -> Callable[[], str]:
+        atlas = cytoplex.scan(str(store)).tfidf(layer="counts")
+        array = atlas.lsi(n_components=10, seed=0).embedding("X_lsi").to_numpy(**run)
+        return lambda: _digest(array)
+
     def graph() -> Callable[[], str]:
         atlas = plan.pca(layer="log1p", into="X_pca", n_components=5, seed=0)
         atlas = atlas.filter(cytoplex.cell_column("group") == "g0")
@@ -247,6 +253,7 @@ def _call(
         wide_pca,
         residual_genes,
         residual_pca,
+        tfidf_lsi,
         graph,
         to_polars,
         genes,

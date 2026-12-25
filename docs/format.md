@@ -484,7 +484,7 @@ Embedding `<embedding>` is a Zarr array `embeddings/<embedding>`:
 
 - Dense: every element is stored (subject to the all-fill-chunk rule of §4.4). There
   are no nulls; `NaN` is a value.
-- `pca` (optional, issue 47) describes the PCA whose cell embedding this is:
+- `pca` (optional, issue 47) describes the PCA (or LSI) whose cell embedding this is:
   `{"variance": [...], "variance_ratio": [...]}`, `width` numbers each, component 0 first;
   `null` stands for `NaN`. Written from cytoplex 0.2.1 with no change of `format_version`, an
   exception to §11 decided by the user on Dec 19, 2026: readers of 0.2 use no attribute here

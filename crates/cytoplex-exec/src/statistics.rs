@@ -23,6 +23,7 @@ use crate::neighbors::NeighborStatistics;
 use crate::pca::PcaStatistics;
 use crate::pearson::PearsonStatistics;
 use crate::scrublet_pass::ScrubletStatistics;
+use crate::tfidf::TfidfStatistics;
 use crate::umap::UmapStatistics;
 
 pub use crate::scale::ScaleStatistics;
@@ -310,7 +311,9 @@ pub enum NodeStatistics {
     Scale(Box<ScaleStatistics>),
     /// `normalize_pearson_residuals`: the features' totals and the clip (issue #40).
     PearsonResiduals(Box<PearsonStatistics>),
-    /// `pca`: the embedding, loadings and variances (task 6.5).
+    /// `tfidf`: each feature's weight (issue #46).
+    Tfidf(Box<TfidfStatistics>),
+    /// `pca`: the embedding, loadings and variances (task 6.5); `lsi`'s too (issue #46).
     Pca(Box<PcaStatistics>),
     /// `neighbors`: the distance and connectivity graphs (tasks 6.6, 6.7; no statistics
     /// passes, it searches the embedding after the passes of the node that wrote it).

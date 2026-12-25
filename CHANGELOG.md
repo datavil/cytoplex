@@ -17,6 +17,14 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Added
 
+- TF-IDF and LSI for chromatin accessibility (ATAC), as muon's `atac.pp.tfidf` and
+  `atac.tl.lsi` (#46):
+  - `tfidf(scale_factor=1e4, log_tf=True, log_idf=True, log_tfidf=False)` weights the counts into
+    the sparse layer `tfidf`.
+  - `lsi(n_components=None, seed=..., scale_embeddings=True, drop_first=False)` writes `X_lsi` and
+    `X_lsi_loadings`; `neighbors()` takes it by default and
+    `embedding("X_lsi").variance_ratio()` gives each component's share. `drop_first=True` leaves
+    out the first component, which mostly follows the depth of the cells.
 - Analytic Pearson residuals, as scanpy's `experimental.pp`, on raw counts (#40):
   - `highly_variable_genes(flavor="pearson_residuals", n_top_genes=2000)`, with `theta`, `clip` and
     `batch_key`, ranks the features by the variance of their residuals (`residual_variances`).

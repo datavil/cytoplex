@@ -30,6 +30,10 @@ pub enum ChainStep {
     Scale,
     /// `normalize_pearson_residuals`, into the layer `pearson_residuals`.
     NormalizePearsonResiduals,
+    /// `tfidf`, into the layer `tfidf`.
+    Tfidf,
+    /// `lsi`, into the cell embedding `X_lsi` (and the feature embedding `X_lsi_loadings`).
+    Lsi,
     /// `pca`, into the cell embedding `X_pca` (and the feature embedding `X_pca_loadings`).
     Pca,
     /// `umap`, into the cell embedding `X_umap`.
@@ -62,6 +66,8 @@ impl ChainStep {
             Self::Log1p => "log1p",
             Self::Scale => "scale",
             Self::NormalizePearsonResiduals => "normalize_pearson_residuals",
+            Self::Tfidf => "tfidf",
+            Self::Lsi => "lsi",
             Self::Pca => "pca",
             Self::Umap => "umap",
             Self::Leiden => "leiden",
@@ -78,6 +84,8 @@ impl ChainStep {
             Self::Log1p => "log1p",
             Self::Scale => "scaled",
             Self::NormalizePearsonResiduals => "pearson_residuals",
+            Self::Tfidf => "tfidf",
+            Self::Lsi => "X_lsi",
             Self::Pca => "X_pca",
             Self::Umap => "X_umap",
             Self::Leiden => "leiden",
@@ -89,10 +97,12 @@ impl ChainStep {
 
     fn written(self) -> Written {
         match self {
-            Self::NormalizeTotal | Self::Log1p | Self::Scale | Self::NormalizePearsonResiduals => {
-                Written::Layer
-            }
-            Self::Pca | Self::Umap | Self::HarmonyIntegrate => Written::Embedding,
+            Self::NormalizeTotal
+            | Self::Log1p
+            | Self::Scale
+            | Self::NormalizePearsonResiduals
+            | Self::Tfidf => Written::Layer,
+            Self::Pca | Self::Lsi | Self::Umap | Self::HarmonyIntegrate => Written::Embedding,
             Self::Leiden | Self::Louvain | Self::Metacells => Written::CellColumn,
         }
     }
@@ -105,7 +115,7 @@ impl Plan {
     ///
     /// # Errors
     /// `CP-E216` when `into` is `None` and this plan ends in a sink; `CP-E220` when `into` is `None` and the plan already has a member of that kind
-    /// with the default name, compared ignoring case (for `pca`, also its
+    /// with the default name, compared ignoring case (for `pca` and `lsi`, also its
     /// `<into>_loadings` feature embedding).
     pub fn into_or_default(
         &self,
@@ -135,7 +145,7 @@ impl Plan {
             ),
         };
         let mut names = vec![(kind, existing, name.to_owned())];
-        if step == ChainStep::Pca {
+        if matches!(step, ChainStep::Pca | ChainStep::Lsi) {
             let embeddings = names[0].1.clone();
             names.push((kind, embeddings, loadings_name(name)));
         }
@@ -201,14 +211,14 @@ impl Plan {
                 method,
                 "embedding",
                 "None",
-                "no pca step of the plan wrote a cell embedding, and the plan has no 'X_pca'",
+                "no pca or lsi step of the plan wrote a cell embedding, and the plan has no 'X_pca'",
                 &accepted,
             )
         })
     }
 
     /// The cell embedding `neighbors` searches when given none (scanpy's `use_rep`):
-    /// the one the latest `pca` of this plan wrote, else `X_pca` if the plan has it,
+    /// the one the latest `pca` or `lsi` of this plan wrote, else `X_pca` if the plan has it,
     /// else `None`.
     pub fn chain_embedding(&self) -> Option<&str> {
         match self.state().chain_embedding.as_deref() {

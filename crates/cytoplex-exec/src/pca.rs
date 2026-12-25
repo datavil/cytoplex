@@ -47,9 +47,10 @@
 //! each row is read, so the sums run in the order a `filter_features` before the node
 //! gives them (the same bits), and those features' loadings are 0 (scanpy's
 //! `varm['PCs']`).
+//! `lsi` (issue #46) is the same decomposition of `X` itself: every mean is taken as 0, so
+//! `C = X^T X`, and there is no baseline. Its rows are then scaled by `lsi.rs`.
 //! Does not: write the embeddings into the stream's blocks or a store (they are
-//! statistics, [`PcaStatistics`]; terminals, 7.3), scanpy's other solvers, or
-//! `zero_center=False`.
+//! statistics, [`PcaStatistics`]; terminals, 7.3), or scanpy's other solvers.
 
 mod baseline;
 mod gpu;
@@ -59,18 +60,19 @@ use std::sync::Arc;
 use cytoplex_error::CytoplexError;
 use cytoplex_gpu::{DeviceKernels, PairSums};
 use cytoplex_plan::{
-    PCA_FIRST_CHECK, PCA_MAX_POWER_ITERATIONS, PCA_OVERSAMPLES, PCA_PRODUCTS_PER_CHECK,
+    Lsi, PCA_FIRST_CHECK, PCA_MAX_POWER_ITERATIONS, PCA_OVERSAMPLES, PCA_PRODUCTS_PER_CHECK,
     pca_basis_columns, pca_components, pca_kept_directions,
 };
 use cytoplex_store::{CellBlock, CellValues};
 use rayon::prelude::*;
 
 use crate::kernels::KernelValue;
+use crate::lsi::{scale_components, without_first};
 pub(crate) use crate::pca::baseline::{Baseline, SAMPLE_CELLS};
 use crate::pca_dense::{Dense, Krylov, Ritz, norm, orthonormal};
 use crate::pipeline_block::PipelineBlock;
 
-/// What `pca`'s passes found (scanpy's `obsm['X_pca']`, `varm['PCs']` and
+/// What the passes of a `pca` or an `lsi` found (scanpy's `obsm['X_pca']`, `varm['PCs']` and
 /// `uns['pca']`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PcaStatistics {
@@ -85,6 +87,7 @@ pub struct PcaStatistics {
     means: Arc<Vec<f64>>,
     products: u32,
     residual: f64,
+    lsi: Option<Lsi>,
 }
 
 impl PcaStatistics {
@@ -132,7 +135,8 @@ impl PcaStatistics {
 
     /// Each feature's mean over the cells reaching the node (the implicit centring): one
     /// per feature the components are computed over (the node's feature set, every feature
-    /// of the stream without one), in the stream's order.
+    /// of the stream without one), in the stream's order. 0 for an `lsi`, which does not
+    /// centre.
     pub fn means(&self) -> &[f64] {
         &self.means
     }
@@ -159,16 +163,22 @@ impl PcaStatistics {
     pub(crate) fn warning(&self, layer: &str) -> Option<String> {
         (!self.converged()).then(|| {
             format!(
-                "pca(layer='{layer}', n_components={}) did not converge in {} passes over \
+                "{}(layer='{layer}', n_components={}) did not converge in {} passes over \
                  the data: its largest relative residual is {:.1e}, above {RESIDUAL_TOLERANCE:e}, \
                  so its last components may be inexact. The first components settle first: \
                  pass a smaller n_components, or compare the result with another seed",
-                self.n_components,
+                method(self.lsi),
+                self.n_components + self.lsi.map_or(0, |lsi| lsi.dropped() as usize),
                 self.products + 2,
                 self.residual,
             )
         })
     }
+}
+
+/// The plan method of a decomposition, as messages name it.
+fn method(lsi: Option<Lsi>) -> &'static str {
+    if lsi.is_some() { "lsi" } else { "pca" }
 }
 
 /// The most passes `pca` runs: one sketch, the products, one projection.
@@ -364,6 +374,8 @@ fn add(left: &mut [f64], right: &[f64]) {
 #[derive(Debug, Clone)]
 pub(crate) struct PcaAccumulator {
     layer: String,
+    /// What an `lsi` writes, `None` for a `pca`.
+    lsi: Option<Lsi>,
     /// The GPU the products run on (task 9.8, `pca/gpu.rs`), `None` on the CPU.
     gpu: Option<DeviceKernels>,
     /// The components computed. Without a number asked for, the most the features allow
@@ -414,7 +426,7 @@ impl PcaAccumulator {
     /// An accumulator for `n_components` components of `layer` (`None` for
     /// [`pca_components`]' default), whose blocks hold `stream_features` features: over all
     /// of them, or over those flagged in `feature_set` (one flag per feature of the
-    /// stream).
+    /// stream). With `lsi` the layer is not centred.
     pub(crate) fn new(
         layer: &str,
         n_components: Option<u64>,
@@ -422,6 +434,7 @@ impl PcaAccumulator {
         stream_features: usize,
         feature_set: Option<&[bool]>,
         gpu: Option<DeviceKernels>,
+        lsi: Option<Lsi>,
     ) -> Self {
         let subset = feature_set.map(|flags| {
             let mut next = 0_u32;
@@ -456,6 +469,7 @@ impl PcaAccumulator {
             .min(n_features);
         Self {
             layer: layer.to_owned(),
+            lsi,
             gpu,
             n_components,
             asked,
@@ -483,9 +497,10 @@ impl PcaAccumulator {
     }
 
     /// Whether the passes can read the layer as differences from a baseline
-    /// ([`Self::set_baseline`]): not on a GPU, whose kernels take the layer's rows.
+    /// ([`Self::set_baseline`]): not on a GPU, whose kernels take the layer's rows,
+    /// nor for an `lsi`, where a shift changes the result.
     pub(crate) fn takes_baseline(&self) -> bool {
-        self.gpu.is_none()
+        self.gpu.is_none() && self.lsi.is_none()
     }
 
     /// The baseline of the layer whose first blocks are `blocks` ([`Baseline::find`]).
@@ -893,6 +908,9 @@ impl PcaAccumulator {
                         "a layer of finite values",
                     ));
                 }
+                if self.lsi.is_some() {
+                    self.means.fill(0.0);
+                }
                 for (feature, mean) in self.means.iter().enumerate() {
                     let target = &mut sketch[feature * self.width..(feature + 1) * self.width];
                     for (target, omega_sum) in target.iter_mut().zip(&omega_sums) {
@@ -990,7 +1008,7 @@ impl PcaAccumulator {
             unreachable!("a run's last pass follows the Rayleigh-Ritz step")
         };
         // One row per feature of the stream: zeros outside the feature set.
-        let loadings: Vec<f32> = match &self.subset {
+        let mut loadings: Vec<f32> = match &self.subset {
             Some(subset) => subset
                 .iter()
                 .flat_map(|&position| {
@@ -1007,15 +1025,27 @@ impl PcaAccumulator {
         // Every cell equal (no variance at all): the eigenvalues are rounding, so 0, and
         // each ratio 0 / 0 is NaN as scikit-learn's (bug-hunter: was inf).
         let constant = self.total_variance == 0.0;
-        let variance: Vec<f64> = self
+        let mut variance: Vec<f64> = self
             .eigenvalues
             .iter()
             .map(|value| if constant { 0.0 } else { value / denominator })
             .collect();
-        let variance_ratio = variance
+        let mut variance_ratio: Vec<f64> = variance
             .iter()
             .map(|value| value / self.total_variance)
             .collect();
+        let mut rows = self.rows;
+        let mut n_components = self.n_components;
+        if let Some(lsi) = self.lsi {
+            scale_components(&mut rows, &self.eigenvalues, lsi.scale_embeddings);
+            if lsi.drop_first {
+                rows = without_first(rows, n_components);
+                loadings = without_first(loadings, n_components);
+                variance.remove(0);
+                variance_ratio.remove(0);
+                n_components -= 1;
+            }
+        }
         // The layer's own means: those of the passes and the baseline they left out.
         let mut means = self.means;
         if let Some(baseline) = &self.baseline {
@@ -1028,16 +1058,17 @@ impl PcaAccumulator {
             }
         }
         PcaStatistics {
-            n_components: self.n_components,
+            n_components,
             cells: Arc::new(self.cells),
             features: Arc::new(Vec::new()),
-            embedding: Arc::new(self.rows),
+            embedding: Arc::new(rows),
             loadings: Arc::new(loadings),
             variance,
             variance_ratio,
             means: Arc::new(means),
             products: self.products,
             residual: self.residual,
+            lsi: self.lsi,
         }
     }
 
@@ -1074,6 +1105,7 @@ impl PcaAccumulator {
     }
 
     fn check_cells(&self, n_cells: u64) -> Result<(), CytoplexError> {
+        let method = method(self.lsi);
         if n_cells < 2 {
             let reach = if n_cells == 1 {
                 "1 cell reaches".to_owned()
@@ -1081,8 +1113,8 @@ impl PcaAccumulator {
                 format!("{n_cells} cells reach")
             };
             return Err(self.invalid(
-                format!("{reach} pca (the filters before it keep fewer than 2)"),
-                "a plan keeping at least 2 cells before pca",
+                format!("{reach} {method} (the filters before it keep fewer than 2)"),
+                &format!("a plan keeping at least 2 cells before {method}"),
             ));
         }
         if self.subset.is_some() && self.n_features == 0 {
@@ -1105,7 +1137,7 @@ impl PcaAccumulator {
         let limit = (n_cells as usize).min(self.n_features);
         if limit == 0 || (self.asked && self.n_components > limit) {
             return Err(CytoplexError::InvalidArgument {
-                function: "pca".to_owned(),
+                function: method.to_owned(),
                 parameter: "n_components".to_owned(),
                 value: if self.asked {
                     self.n_components.to_string()
@@ -1113,7 +1145,7 @@ impl PcaAccumulator {
                     "None".to_owned()
                 },
                 problem: format!(
-                    "{n_cells} cells and {} features{} reach pca, so it has at most {limit} components",
+                    "{n_cells} cells and {} features{} reach {method}, so it has at most {limit} components",
                     self.n_features,
                     if self.subset.is_some() {
                         " (those of its feature set, `features`)"
@@ -1122,6 +1154,23 @@ impl PcaAccumulator {
                     }
                 ),
                 accepted: format!("an int from 1 to {limit}"),
+            });
+        }
+        // The default for so few cells or features may be the one component left out.
+        if self.lsi.is_some_and(|lsi| lsi.drop_first)
+            && !self.asked
+            && pca_components(None, limit as u64) < 2
+        {
+            return Err(CytoplexError::InvalidArgument {
+                function: method.to_owned(),
+                parameter: "drop_first".to_owned(),
+                value: "True".to_owned(),
+                problem: format!(
+                    "{n_cells} cells and {} features reach {method}, so it computes 1 \
+                     component by default, and that one would be left out",
+                    self.n_features
+                ),
+                accepted: "False".to_owned(),
             });
         }
         Ok(())
@@ -1137,7 +1186,7 @@ impl PcaAccumulator {
 
     fn invalid(&self, problem: String, accepted: &str) -> CytoplexError {
         CytoplexError::InvalidArgument {
-            function: "pca".to_owned(),
+            function: method(self.lsi).to_owned(),
             parameter: "layer".to_owned(),
             value: format!("'{}'", self.layer),
             problem,
@@ -1354,7 +1403,8 @@ mod tests {
                     .build()
                     .unwrap();
                 pool.install(|| {
-                    let mut pca = PcaAccumulator::new("x", Some(5), 3, FEATURES, feature_set, None);
+                    let mut pca =
+                        PcaAccumulator::new("x", Some(5), 3, FEATURES, feature_set, None, None);
                     for pass in [0, 1, PCA_PASSES - 1] {
                         if pass == PCA_PASSES - 1 {
                             let ritz = pca.krylov.ritz(pca.n_components).unwrap();

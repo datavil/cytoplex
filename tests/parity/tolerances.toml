@@ -139,6 +139,34 @@ task = "6.23"
 tests = ["tests/test_pearson_residuals.py"]
 reason = "As pca.all_angle: the largest principal angle (rad) between the two embeddings."
 
+[tfidf.values]
+value = 1e-7
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_atac.py"]
+reason = "Issue 46: muon's steps in float64, rounded once to float32 (half an ulp, 6e-8)."
+
+[lsi.values]
+value = 1e-3
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_atac.py"]
+reason = "Issue 46: singular vectors well apart, against the exact SVD, in standard deviations of each matrix."
+
+[lsi.stdev]
+value = 1e-5
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_atac.py"]
+reason = "Issue 46: singular values and their shares against the exact SVD."
+
+[lsi.angle]
+value = 1e-2
+kind = "absolute"
+task = "10.2"
+tests = ["tests/test_atac.py"]
+reason = "Issue 46, as pca.all_angle: the largest principal angle (rad) between the two embeddings."
+
 [pca.variance]
 value = 1e-3
 kind = "relative"

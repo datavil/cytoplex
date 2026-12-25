@@ -108,6 +108,7 @@ its default Blosc compression too; `scan` decompresses that on one thread.
 | `sc.pp.highly_variable_genes(adata, n_top_genes=2000, batch_key="sample")` | `atlas.highly_variable_genes(n_top_genes=2000, batch_key="sample")` | Adds `highly_variable` and the flavour's statistics as feature columns. Short alias: `atlas.hvg(...)`. |
 | `sc.experimental.pp.highly_variable_genes(adata, n_top_genes=2000)` | `atlas.highly_variable_genes(layer="counts", flavor="pearson_residuals", n_top_genes=2000)` | On raw counts; adds `residual_variances`. |
 | `sc.experimental.pp.normalize_pearson_residuals(adata)` | `atlas.normalize_pearson_residuals(layer="counts")` | Writes the dense layer `pearson_residuals`; `filter(feature_column("highly_variable"))` first, as scanpy's recipe does. |
+| `mu.atac.pp.tfidf(adata)` (muon) | `atlas.tfidf(layer="counts")` | Writes the sparse layer `tfidf`; the totals are those of the cells and features the step sees, so filter first. |
 | `adata[:, adata.var["highly_variable"]]` | `atlas.filter(feature_column("highly_variable"))` | |
 | `sc.pp.scale(adata, max_value=10)` | `atlas.scale(max_value=10)` | Writes `scaled`. |
 
@@ -116,8 +117,9 @@ its default Blosc compression too; `scan` decompresses that on one thread.
 | AnnData / scanpy | cytoplex | Notes |
 | --- | --- | --- |
 | `sc.pp.pca(adata, n_comps=50)` | `atlas.pca(n_components=50, seed=0)` | As scanpy's default `mask_var`, the default `features="auto"` uses `feature_column("highly_variable")` when the plan has that column, else every feature; `explain()` shows the features it chose. `features=None` is scanpy's `mask_var=None`. Without `n_components` both compute 50, or one less than the cells or features when there are 50 or fewer. |
-| `sc.external.pp.harmony_integrate(adata, "sample")` | `atlas.harmony_integrate("sample", seed=0)` | Native (no harmonypy needed): corrects the embedding the latest `pca` wrote, else `X_pca` (scanpy's `basis`), into `X_pca_harmony`; harmonypy's defaults, one batch column. `neighbors("X_pca_harmony")` then builds the graph on it. |
-| `sc.pp.neighbors(adata, n_neighbors=15)` | `atlas.neighbors(n_neighbors=15)` | Searches the embedding the latest `pca` wrote, else `X_pca` (scanpy's `use_rep`; name another as the first argument); writes the `distances` and `connectivities` graphs. |
+| `mu.atac.tl.lsi(adata)` (muon) | `atlas.lsi(seed=0)` | Writes `X_lsi` and `X_lsi_loadings`; `drop_first=True` in place of slicing the first component off by hand. `uns["lsi"]["stdev"]` is the square root of `variance` in `embedding("X_lsi").variance_ratio()`. |
+| `sc.external.pp.harmony_integrate(adata, "sample")` | `atlas.harmony_integrate("sample", seed=0)` | Native (no harmonypy needed): corrects the embedding the latest `pca` or `lsi` wrote, else `X_pca` (scanpy's `basis`), into `X_pca_harmony`; harmonypy's defaults, one batch column. `neighbors("X_pca_harmony")` then builds the graph on it. |
+| `sc.pp.neighbors(adata, n_neighbors=15)` | `atlas.neighbors(n_neighbors=15)` | Searches the embedding the latest `pca` or `lsi` wrote, else `X_pca` (scanpy's `use_rep`; name another as the first argument); writes the `distances` and `connectivities` graphs. |
 | `sc.tl.umap(adata)` | `atlas.umap(seed=0)` | Writes `X_umap`. |
 | `sc.tl.leiden(adata, resolution=1.0)` | `atlas.leiden(resolution=1.0, seed=0)` | Writes the cell column `leiden`. |
 | `sc.tl.louvain(adata)` | `atlas.louvain(seed=0)` | Writes the cell column `louvain`. |

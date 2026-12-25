@@ -68,6 +68,7 @@ mod join_table;
 mod kernels;
 mod leiden;
 mod loess;
+mod lsi;
 mod metacells;
 mod neighbors;
 mod neighbors_clusters;
@@ -96,6 +97,7 @@ mod scrublet_pass;
 mod scrublet_threshold;
 mod sink;
 mod statistics;
+mod tfidf;
 mod umap;
 mod umap_power;
 mod umap_sgd;
@@ -131,6 +133,7 @@ pub use statistics::{
     BatchStatistics, ClippedMoments, FeatureMoments, GivenEmbedding, HighlyVariableGeneStatistics,
     HvgValues, NodeStatistics, ScaleStatistics, Statistics,
 };
+pub use tfidf::TfidfStatistics;
 pub use umap::{UMAP_SMALL_GRAPH_CELLS, UmapLayout, UmapStatistics, find_ab_params, umap_layout};
 // The block type lives in cytoplex-store (the tile reader builds it, the writer consumes
 // it); the executor names it from here.
