@@ -36,6 +36,9 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
     `X_lsi_loadings`; `neighbors()` takes it by default and
     `embedding("X_lsi").variance_ratio()` gives each component's share. `drop_first=True` leaves
     out the first component, which mostly follows the depth of the cells.
+- `tsne(seed=...)`: the t-SNE layout of the PCA (or of another embedding), as scanpy's `tl.tsne`,
+  into the embedding `X_tsne`, in two or three dimensions. The learning rate follows the number of
+  cells and 750 epochs run, as in openTSNE; scanpy's fixed values are arguments. (#43)
 - `diffmap(seed=...)` and `dpt(root)`: the diffusion map of the neighbour graph and the
   pseudotime of every cell from a root cell, as scanpy's `tl.diffmap` and `tl.dpt`. They write
   the embedding `X_diffmap` and the cell column `dpt_pseudotime`. The root is named by its

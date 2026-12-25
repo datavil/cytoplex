@@ -48,6 +48,8 @@ pub(crate) enum EmbeddingSource {
     Metacells { node: usize },
     /// The corrected embedding of the `harmony_integrate` node at this index (6.21).
     Harmony { node: usize },
+    /// The layout of the `tsne` node at this index (issue #43).
+    Tsne { node: usize },
 }
 
 impl EmbeddingSource {
@@ -61,7 +63,8 @@ impl EmbeddingSource {
             | Self::Diffmap { .. }
             | Self::Given { .. }
             | Self::Metacells { .. }
-            | Self::Harmony { .. } => Axis::Cells,
+            | Self::Harmony { .. }
+            | Self::Tsne { .. } => Axis::Cells,
         }
     }
 }
@@ -300,6 +303,11 @@ impl StoredMembers {
                 found.result.width(),
                 FloatValues::F32(found.result.corrected().to_vec()),
             ),
+            (EmbeddingSource::Tsne { .. }, Some(NodeStatistics::Tsne(found))) => Rows::new(
+                Arc::clone(&found.cells),
+                found.n_components(),
+                FloatValues::F32(found.layout().to_vec()),
+            ),
             _ => unreachable!("an embedding's producer runs before the steps that read it"),
         };
         Ok(Arc::new(rows))
@@ -344,7 +352,8 @@ fn source_node(source: &EmbeddingSource) -> Option<usize> {
         | EmbeddingSource::Diffmap { node }
         | EmbeddingSource::Given { node }
         | EmbeddingSource::Metacells { node }
-        | EmbeddingSource::Harmony { node } => Some(*node),
+        | EmbeddingSource::Harmony { node }
+        | EmbeddingSource::Tsne { node } => Some(*node),
     }
 }
 

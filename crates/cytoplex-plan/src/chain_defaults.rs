@@ -44,6 +44,8 @@ pub enum ChainStep {
     Diffmap,
     /// `dpt`, into the cell column `dpt_pseudotime`.
     Dpt,
+    /// `tsne`, into the cell embedding `X_tsne`.
+    Tsne,
     /// `leiden`, into the cell column `leiden`.
     Leiden,
     /// `louvain`, into the cell column `louvain`.
@@ -81,6 +83,7 @@ impl ChainStep {
             Self::Lsi => "lsi",
             Self::Pca => "pca",
             Self::Umap => "umap",
+            Self::Tsne => "tsne",
             Self::Diffmap => "diffmap",
             Self::Dpt => "dpt",
             Self::Leiden | Self::LeidenRestricted => "leiden",
@@ -102,6 +105,7 @@ impl ChainStep {
             Self::Lsi => "X_lsi",
             Self::Pca => "X_pca",
             Self::Umap => "X_umap",
+            Self::Tsne => "X_tsne",
             Self::Diffmap => "X_diffmap",
             Self::Dpt => "dpt_pseudotime",
             Self::Leiden => "leiden",
@@ -121,9 +125,12 @@ impl ChainStep {
             | Self::NormalizePearsonResiduals
             | Self::DownsampleCounts
             | Self::Tfidf => Written::Layer,
-            Self::Pca | Self::Lsi | Self::Umap | Self::Diffmap | Self::HarmonyIntegrate => {
-                Written::Embedding
-            }
+            Self::Pca
+            | Self::Lsi
+            | Self::Umap
+            | Self::Tsne
+            | Self::Diffmap
+            | Self::HarmonyIntegrate => Written::Embedding,
             Self::Leiden
             | Self::Louvain
             | Self::LeidenRestricted

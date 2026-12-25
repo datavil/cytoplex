@@ -23,8 +23,8 @@ use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
     Cluster, ClusterMethod, CountTarget, Diffmap, Dpt, GeneSet, GeneSetMethod, GivenValues,
     HvgFlavor, Metric, NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan,
-    RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Sink, Umap, UmapInit,
-    WithEmbedding,
+    RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Sink, Tsne, TsneInit, Umap,
+    UmapInit, WithEmbedding,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -558,6 +558,21 @@ fn corpus() -> Vec<Arc<Plan>> {
         );
     }
     plans.push(graphs.umap(Umap::default()).unwrap());
+    plans.push(base.tsne(Tsne::new("X_pca")).unwrap());
+    let tsne = Tsne {
+        n_components: 3,
+        perplexity: 0.1 + 1.2,
+        metric: Metric::Cosine,
+        search: NeighborSearch::Approximate,
+        early_exaggeration: 4.0,
+        learning_rate: Some(200.5),
+        n_epochs: 251,
+        init: TsneInit::Random,
+        seed: u64::MAX,
+        into: "X_new".to_owned(),
+        ..Tsne::new("X_pca")
+    };
+    plans.push(base.tsne(tsne).unwrap());
     let map = graphs.diffmap(Diffmap::default()).unwrap();
     plans.push(map.dpt(Dpt::new("cell-1")).unwrap());
     plans.push(map);

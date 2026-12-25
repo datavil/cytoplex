@@ -8,7 +8,7 @@
 
 use cytoplex_algo::{DifferentialTest, PValueCorrection};
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::{GeneSetMethod, HvgFlavor, Metric, NeighborSearch, UmapInit};
+use cytoplex_plan::{GeneSetMethod, HvgFlavor, Metric, NeighborSearch, TsneInit, UmapInit};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyFloat, PyInt, PyList, PyString, PyTuple};
@@ -71,20 +71,30 @@ pub fn umap_init(value: &str) -> Result<UmapInit, CytoplexError> {
     )
 }
 
-/// `metric` of `neighbors`.
-pub fn metric(value: &str) -> Result<Metric, CytoplexError> {
+/// `init` of `tsne`.
+pub fn tsne_init(value: &str) -> Result<TsneInit, CytoplexError> {
     choose(
-        "neighbors",
+        "tsne",
+        "init",
+        value,
+        &[("pca", TsneInit::Pca), ("random", TsneInit::Random)],
+    )
+}
+
+/// `metric` of `function` (`neighbors`, `tsne`).
+pub fn metric(function: &str, value: &str) -> Result<Metric, CytoplexError> {
+    choose(
+        function,
         "metric",
         value,
         &[("euclidean", Metric::Euclidean), ("cosine", Metric::Cosine)],
     )
 }
 
-/// `search` of `neighbors`.
-pub fn search(value: &str) -> Result<NeighborSearch, CytoplexError> {
+/// `search` of `function` (`neighbors`, `tsne`).
+pub fn search(function: &str, value: &str) -> Result<NeighborSearch, CytoplexError> {
     choose(
-        "neighbors",
+        function,
         "search",
         value,
         &[

@@ -70,6 +70,7 @@ use crate::sample::SampleSize;
 use crate::scrublet::Scrublet;
 use crate::sink::Sink;
 use crate::tfidf::Tfidf;
+use crate::tsne::{Tsne, TsneInit};
 use crate::umap::{Umap, UmapInit};
 use crate::with_columns::Columns;
 use crate::with_embedding::{GivenValues, WithEmbedding};
@@ -318,6 +319,20 @@ enum Step {
         graph: String,
         embedding: String,
         n_components: u64,
+        into: String,
+    },
+    /// `tsne` (issue #43).
+    Tsne {
+        embedding: String,
+        n_components: u64,
+        perplexity: f64,
+        metric: Metric,
+        search: NeighborSearch,
+        early_exaggeration: f64,
+        learning_rate: Option<f64>,
+        n_epochs: u64,
+        init: TsneInit,
+        seed: u64,
         into: String,
     },
     /// `with_embedding` (task 6.11): the values row-major, each written as the
@@ -733,6 +748,34 @@ impl Step {
                     into,
                 }
             }
+            Plan::Tsne(node) => {
+                let Tsne {
+                    embedding,
+                    n_components,
+                    perplexity,
+                    metric,
+                    search,
+                    early_exaggeration,
+                    learning_rate,
+                    n_epochs,
+                    init,
+                    seed,
+                    into,
+                } = node.params().clone();
+                Self::Tsne {
+                    embedding,
+                    n_components,
+                    perplexity,
+                    metric,
+                    search,
+                    early_exaggeration,
+                    learning_rate,
+                    n_epochs,
+                    init,
+                    seed,
+                    into,
+                }
+            }
             Plan::WithEmbedding(node) => {
                 let params = node.params();
                 let values = match &**params.values() {
@@ -836,6 +879,7 @@ impl Step {
             Self::Leiden { .. } => "leiden",
             Self::Louvain { .. } => "louvain",
             Self::Umap { .. } => "umap",
+            Self::Tsne { .. } => "tsne",
             Self::Diffmap { .. } => "diffmap",
             Self::Dpt { .. } => "dpt",
             Self::WithEmbedding { .. } => "with_embedding",
@@ -1130,6 +1174,31 @@ impl Step {
                 graph,
                 embedding,
                 n_components,
+                into,
+            }),
+            Self::Tsne {
+                embedding,
+                n_components,
+                perplexity,
+                metric,
+                search,
+                early_exaggeration,
+                learning_rate,
+                n_epochs,
+                init,
+                seed,
+                into,
+            } => input.tsne(Tsne {
+                embedding,
+                n_components,
+                perplexity,
+                metric,
+                search,
+                early_exaggeration,
+                learning_rate,
+                n_epochs,
+                init,
+                seed,
                 into,
             }),
             Self::Umap {

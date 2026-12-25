@@ -117,6 +117,9 @@
 //! `diffmap` and `dpt` (issue #41) hold their graph's transition matrix and the vectors they
 //! work on (`in_memory_working`), freed before the next node.
 //!
+//! `tsne` (issue #43) holds its neighbours, the joint probabilities and its layout
+//! (`in_memory_working`), freed before the next node.
+//!
 //! `pca` (task 6.5) holds its Krylov basis, `n_features x K x 8` with `K` the most columns
 //! the run lets it reach ([`pca_basis_columns`]: a check compresses it, issue #29), and its
 //! means, `n_features x 8`. Each pass allocates and frees, priced as the blocks are: the
@@ -341,8 +344,12 @@ impl WorkingMemory {
 /// read, and between the cells reaching it), the transition matrix (a position and a
 /// `float64` an entry) with the mirrored edges its symmetry check sorts, and either the
 /// eigensolver's basis with the vectors taken from it, or the diffusion map twice with
-/// two `float64` vectors per component. 0 for the other in-memory steps (their working
-/// memory is not priced).
+/// two `float64` vectors per component. What a `tsne` step works in (issue #43): its
+/// embedding twice, for each neighbour of a cell the search's result (8 bytes), a
+/// probability (4), its transpose (8), up to two joint probabilities (16) and what the
+/// search and the copies before freed but the allocator keeps (54 bytes in all were
+/// measured on 100,000 cells), and for each cell its position, the optimiser's state and its share of the tree (400). 0 for the
+/// other in-memory steps (their working memory is not priced).
 fn in_memory_working(node: &OptimizedNode, input: &PlanSchema) -> WorkingMemory {
     let atlas = input.atlas();
     let n_cells = u128::from(atlas.n_cells);
@@ -367,6 +374,13 @@ fn in_memory_working(node: &OptimizedNode, input: &PlanSchema) -> WorkingMemory 
             graph(&params.graph)
                 + map.map_or(0, |map| 2 * embedding_bytes(atlas, map))
                 + n_cells * u128::from(params.n_components) * 16
+        }
+        Plan::Tsne(tsne) => {
+            let params = tsne.params();
+            let neighbors = u128::from(params.n_neighbors(atlas.n_cells));
+            let embedding = input.embedding(&params.embedding);
+            embedding.map_or(0, |embedding| 2 * embedding_bytes(atlas, embedding))
+                + n_cells * (neighbors * 56 + 400)
         }
         _ => 0,
     };

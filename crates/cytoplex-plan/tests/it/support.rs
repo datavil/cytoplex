@@ -614,6 +614,27 @@ fn apply(plan: &Plan, data: &mut Data) -> Result<(), String> {
                 .unwrap();
             Ok(())
         }
+        Plan::Tsne(node) => {
+            // A stand-in layout: each cell's distance to the mean of the cells present.
+            let params = node.params();
+            let (_, rows) = data
+                .embeddings
+                .get(&params.embedding)
+                .ok_or_else(|| format!("missing embedding {}", params.embedding))?;
+            let n = rows.len().max(1) as f64;
+            let mean = rows.iter().map(|row| row[0]).sum::<f64>() / n;
+            let rows = rows
+                .iter()
+                .map(|row| {
+                    (0..params.n_components)
+                        .map(|axis| (row[0] - mean) * (axis + 1) as f64 + params.seed as f64)
+                        .collect()
+                })
+                .collect();
+            data.embeddings
+                .insert(params.into.clone(), (Axis::Cells, rows));
+            Ok(())
+        }
         Plan::WithEmbedding(node) => {
             // Row r for the r-th cell present here.
             let params = node.params();

@@ -2557,6 +2557,73 @@ Examples
 >>> print(str(atlas).splitlines()[0])
 UMAP "connectivities" -> "X_umap" n_components=2 min_dist=0.5 spread=1 n_epochs=auto alpha=1 gamma=1 negative_sample_rate=5 init=Spectral seed=0
 
+### Atlas.tsne
+
+```python
+Atlas.tsne(embedding: str | None = None, /, *, into: str | None = None, n_components: int | None = None, perplexity: float | None = None, metric: Literal['euclidean', 'cosine'] = 'euclidean', search: Literal['exact', 'approximate'] = 'exact', early_exaggeration: float | None = None, learning_rate: float | None = None, n_epochs: int | None = None, init: Literal['pca', 'random'] = 'pca', seed: int) -> Atlas
+```
+
+Lay out the cells of an embedding with t-SNE (scanpy's ``tsne``).
+
+Adds the cell embedding ``into``. Barnes-Hut t-SNE as scikit-learn's, which
+scanpy runs, with the number of epochs and the learning rate of openTSNE. The
+neighbours are searched in the embedding itself, about three times
+``perplexity`` for each cell, so no ``neighbors`` step is needed. The layout is
+the same on any number of threads. Positions are not comparable between runs
+with other data or another seed; who is near whom is.
+
+Parameters
+----------
+embedding : str or None, default=None
+    The cell embedding laid out. ``None`` takes the one the last ``pca`` or
+    ``lsi`` of the plan wrote, else the atlas's ``"X_pca"``.
+into : str or None, default=None
+    The cell embedding written; ``None`` writes ``"X_tsne"``, scanpy's name.
+n_components : int or None, default=None
+    Dimensions of the layout, 2 or 3; ``None`` for 2.
+perplexity : float or None, default=None
+    About the number of neighbours each cell attends to, below the number of
+    cells; ``None`` for scanpy's 30.
+metric : {"euclidean", "cosine"}, default="euclidean"
+    The distance in the embedding.
+search : {"exact", "approximate"}, default="exact"
+    The neighbour search, as in ``neighbors``.
+early_exaggeration : float or None, default=None
+    The factor on the attraction in the first 250 epochs, at least 1; ``None``
+    for scanpy's 12.
+learning_rate : float or None, default=None
+    The step size, on scikit-learn's scale; ``None`` for a quarter of the number
+    of cells over the exaggeration in force, at least 50. scanpy's default is
+    1000 for any data.
+n_epochs : int or None, default=None
+    Epochs in all, the 250 exaggerated ones included, at least 250; ``None``
+    for openTSNE's 750.
+init : {"pca", "random"}, default="pca"
+    Start from the first principal components of the embedding, or at random.
+seed : int
+    Seed of the start and of an approximate search (R7, R11); required.
+
+Returns
+-------
+Atlas
+    A new plan; this one is unchanged. Nothing is read or copied.
+
+Raises
+------
+PlanError
+    ``CP-E215``: an argument out of its range, or no ``embedding`` when no
+    ``pca`` or ``lsi`` of the plan wrote one and it has no ``"X_pca"``. When the
+    plan runs: ``perplexity`` is not below the number of cells reaching this
+    step, or a value of the embedding is not finite.
+MissingMemberError
+    ``CP-E109``: ``embedding`` is not a cell embedding of the plan.
+
+Examples
+--------
+>>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+>>> print(str(atlas.tsne(perplexity=1.5, seed=0)).splitlines()[0])
+TSNE "pca" -> "X_tsne" n_components=2 perplexity=1.5 metric=Euclidean search=Exact early_exaggeration=12 learning_rate=auto n_epochs=750 init=Pca seed=0
+
 ### Atlas.diffmap
 
 ```python

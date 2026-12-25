@@ -51,7 +51,7 @@ use cytoplex_gpu::DeviceKernels;
 use cytoplex_plan::{
     Blocks, Cluster, Columns, CrossCellOp, Diffmap, Dpt, HarmonyIntegrate, JoinTable, Member,
     Members, Metacells, Metric, NeighborSearch, Neighbors, Operation, PhysicalPlan, Plan,
-    Predicate, SampleCells, Scan, Umap, WithEmbedding, centroids_name, loadings_name,
+    Predicate, SampleCells, Scan, Tsne, Umap, WithEmbedding, centroids_name, loadings_name,
 };
 use cytoplex_store::{AtlasSource, FloatValues, LayerReader, StoreStorage, TableAxis, TileGrid};
 use polars::prelude::DataFrame;
@@ -94,6 +94,7 @@ use crate::sink::SinkSpec;
 use crate::statistics::{GivenEmbedding, NodeStatistics, Statistics};
 use crate::subclusters::OldLabels;
 use crate::transition_matrix::TransitionMatrix;
+use crate::tsne::{self, TsneStatistics};
 use crate::umap::{self, UmapStatistics};
 
 /// How a pipeline runs, apart from the plan.
@@ -143,6 +144,8 @@ pub(crate) enum Stage {
     Cluster(ClusterStage),
     /// `umap` (task 6.9), laid out in memory once its graph is computed.
     Umap(UmapStage),
+    /// `tsne` (issue #43), laid out in memory once its embedding is computed.
+    Tsne(TsneStage),
     /// `diffmap` (issue #41), computed in memory once its graph is.
     Diffmap(DiffmapStage),
     /// `dpt` (issue #41), computed in memory once its graph and diffusion map are.
@@ -241,6 +244,19 @@ pub(crate) struct DptStage {
     filtered: bool,
 }
 
+/// A `tsne` node and where its embedding comes from.
+#[derive(Debug, Clone)]
+pub(crate) struct TsneStage {
+    /// The node's index in the optimized plan.
+    node: usize,
+    params: Tsne,
+    /// The embedding's source (resolved by `Pipeline::new`).
+    embedding: EmbeddingSource,
+    /// Whether a cell filter or `take_cells` lies between the embedding and the node: its
+    /// cells are then those reaching it.
+    filtered: bool,
+}
+
 /// A `neighbors` node and where its embedding comes from.
 #[derive(Debug, Clone)]
 pub(crate) struct NeighborStage {
@@ -265,6 +281,7 @@ impl Stage {
             // Restricted, the pass also reads each cell's label.
             Self::Cluster(stage) => stage.filtered || stage.params.restrict_to.is_some(),
             Self::Umap(stage) => stage.filtered,
+            Self::Tsne(stage) => stage.filtered,
             Self::Diffmap(stage) => stage.filtered,
             Self::Dpt(stage) => stage.filtered,
             Self::Embedding(stage) => stage.filtered,
@@ -609,6 +626,7 @@ impl Pipeline {
             | Stage::Neighbors(_)
             | Stage::Cluster(_)
             | Stage::Umap(_)
+            | Stage::Tsne(_)
             | Stage::Diffmap(_)
             | Stage::Dpt(_)
             | Stage::Embedding(_)
@@ -1111,6 +1129,27 @@ impl Pipeline {
                     statistics
                         .nodes
                         .insert(stage.node, NodeStatistics::Metacells(Box::new(found)));
+                    continue;
+                }
+                Stage::Tsne(stage) => {
+                    let rows = members.rows(&stage.embedding, &statistics)?;
+                    let (cells, values) = if stage.filtered {
+                        let kept = cells_pass(&operators)?;
+                        let values = rows.take(&kept, "embedding", &stage.params.embedding)?;
+                        (Arc::new(kept), values.to_f32())
+                    } else {
+                        (Arc::clone(&rows.keys), rows.values.to_f32())
+                    };
+                    let layout = thread_pool
+                        .install(|| tsne::layout(&values, rows.width, &stage.params, &control))?;
+                    let found = TsneStatistics {
+                        cells,
+                        n_components: usize::try_from(stage.params.n_components).unwrap_or(2),
+                        layout,
+                    };
+                    statistics
+                        .nodes
+                        .insert(stage.node, NodeStatistics::Tsne(Box::new(found)));
                     continue;
                 }
                 Stage::Harmony(stage) => {
@@ -1677,6 +1716,12 @@ fn lower_node(
             filtered: false,
         }))),
         Plan::Metacells(node) => Ok(Some(Stage::Metacells(MetacellStage {
+            node: index,
+            params: node.params().clone(),
+            embedding: EmbeddingSource::Pca { node: usize::MAX },
+            filtered: false,
+        }))),
+        Plan::Tsne(node) => Ok(Some(Stage::Tsne(TsneStage {
             node: index,
             params: node.params().clone(),
             embedding: EmbeddingSource::Pca { node: usize::MAX },
@@ -2438,6 +2483,16 @@ fn resolve_members(
                 stage.filtered = *filtered;
                 let centroids = EmbeddingSource::Metacells { node: stage.node };
                 embeddings.insert(centroids_name(&stage.params.into), (centroids, false));
+            }
+            Stage::Tsne(tsne) => {
+                let name = &tsne.params.embedding;
+                let (source, filtered) = embeddings
+                    .get(name)
+                    .ok_or_else(|| missing("embedding", name, "tsne"))?;
+                tsne.embedding = source.clone();
+                tsne.filtered = *filtered;
+                let layout = EmbeddingSource::Tsne { node: tsne.node };
+                embeddings.insert(tsne.params.into.clone(), (layout, false));
             }
             Stage::Harmony(stage) => {
                 let name = &stage.params.embedding;

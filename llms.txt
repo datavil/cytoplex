@@ -932,6 +932,20 @@ Lay the cells of a cell graph out in a few dimensions (scanpy's ``umap``).
 UMAP "connectivities" -> "X_umap" n_components=2 min_dist=0.5 spread=1 n_epochs=auto alpha=1 gamma=1 negative_sample_rate=5 init=Spectral seed=0
 ```
 
+### Atlas.tsne
+
+```python
+Atlas.tsne(embedding: str | None = None, /, *, into: str | None = None, n_components: int | None = None, perplexity: float | None = None, metric: Literal['euclidean', 'cosine'] = 'euclidean', search: Literal['exact', 'approximate'] = 'exact', early_exaggeration: float | None = None, learning_rate: float | None = None, n_epochs: int | None = None, init: Literal['pca', 'random'] = 'pca', seed: int) -> Atlas
+```
+
+Lay out the cells of an embedding with t-SNE (scanpy's ``tsne``).
+
+```python
+>>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+>>> print(str(atlas.tsne(perplexity=1.5, seed=0)).splitlines()[0])
+TSNE "pca" -> "X_tsne" n_components=2 perplexity=1.5 metric=Euclidean search=Exact early_exaggeration=12 learning_rate=auto n_epochs=750 init=Pca seed=0
+```
+
 ### Atlas.diffmap
 
 ```python

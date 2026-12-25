@@ -42,7 +42,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 14 | Compositional analysis (scCODA, tascCODA, Milo) | partial (cell counts per group through `select` + Polars) | 6 | |
 | 15 | Reference mapping (scArches / scVI query, label transfer) | partial (interop, 6.11) | 6 | |
 | 16 | Multiple modalities in one store (CITE-seq ADT, Multiome) | partial (10x import keeps antibody features as genes; `modality()` handle exists, but format v0 reserves `modalities` and writes none) | 6 | |
-| 17 | t-SNE | missing | 5 | |
+| 17 | t-SNE | present (`tsne`, #43) | 5 | |
 | 18 | PAGA | missing | 5 | |
 | 19 | Sub-clustering (`restrict_to`) | present (`leiden(restrict_to=)`, #84) | 5 | |
 | 20 | BBKNN (batch-balanced kNN graph) | missing | 5 | |
@@ -131,7 +131,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | [Deviance feature selection](https://www.sc-best-practices.org/preprocessing-visualization/feature-selection) | scry | R | rank genes by binomial deviance on counts; the book's default | missing | 7 |
 | [Dispersion HVG (`highly_variable_genes`)](https://www.sc-best-practices.org/preprocessing-visualization/feature-selection) | scanpy | Py | classic variable genes, also batch-aware | present (`highly_variable_genes`, `seurat`/`cell_ranger`/`seurat_v3`, `batch_key`) | 9 |
 | [PCA](https://www.sc-best-practices.org/preprocessing-visualization/dimensionality-reduction) | scanpy | Py | linear embedding on selected genes | present (`pca(features=...)`) | 10 |
-| [t-SNE](https://www.sc-best-practices.org/preprocessing-visualization/dimensionality-reduction) | scanpy (`tl.tsne`) | Py | 2D layout initialised from PCA | missing | 5 |
+| [t-SNE](https://www.sc-best-practices.org/preprocessing-visualization/dimensionality-reduction) | scanpy (`tl.tsne`) | Py | 2D layout initialised from PCA | present (`tsne`) | 5 |
 | [UMAP](https://www.sc-best-practices.org/preprocessing-visualization/dimensionality-reduction) | scanpy, umap-learn | Py | 2D layout from the kNN graph | present (`umap`) | 10 |
 
 ### 3.4 Clustering, annotation, integration

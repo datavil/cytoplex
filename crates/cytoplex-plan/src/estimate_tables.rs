@@ -141,6 +141,7 @@ fn node_tables(plan: &Plan) -> (bool, bool) {
         | Plan::Neighbors(_)
         | Plan::Cluster(_)
         | Plan::Umap(_)
+        | Plan::Tsne(_)
         | Plan::Diffmap(_)
         | Plan::WithEmbedding(_)
         | Plan::Metacells(_)

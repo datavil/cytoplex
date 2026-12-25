@@ -638,3 +638,17 @@ kind = "margin"
 task = "10.2"
 tests = ["tests/test_subclusters.py"]
 reason = "Issue #84: as cluster.quality_slack, on the graph between the chosen cells (seed 0 is above scanpy; over 10 seeds both span about 0.01)."
+
+[tsne.divergence_margin]
+value = 0.03
+kind = "margin"
+task = "10.2"
+tests = ["tests/test_tsne.py"]
+reason = "Issue #43: the Kullback-Leibler divergence of the layout may be this much above that of scanpy's on the same embedding (measured 0.011 and 0.015 below it on pbmc3k)."
+
+[tsne.trustworthiness_margin]
+value = 0.005
+kind = "margin"
+task = "10.2"
+tests = ["tests/test_tsne.py"]
+reason = "Issue #43: the trustworthiness at 5 and 15 neighbours may fall this far below scanpy's, as umap.trustworthiness_margin (measured 0.0006 below at 5, 0.0002 above at 15)."

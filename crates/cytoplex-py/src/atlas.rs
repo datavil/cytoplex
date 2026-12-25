@@ -24,7 +24,7 @@ use cytoplex_exec::SinkMode;
 use cytoplex_plan::{
     AggregateHow, ChainStep, Cluster, ClusterMethod, CountTarget, DeviceRequest, Diffmap, Dpt,
     Explain, HarmonyIntegrate, Lsi, Metacells, Neighbors, PearsonResiduals, PhysicalOptions, Plan,
-    RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, Umap, one_of,
+    RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, Tsne, Umap, one_of,
 };
 use cytoplex_store::{AtlasSource, StoreLayout};
 use pyo3::prelude::*;
@@ -1768,8 +1768,8 @@ impl Atlas {
                 embedding: self.plan.embedding_or_default("neighbors", embedding)?,
                 n_components,
                 n_neighbors,
-                metric: chain::metric(metric)?,
-                search: chain::search(search)?,
+                metric: chain::metric("neighbors", metric)?,
+                search: chain::search("neighbors", search)?,
                 seed,
                 key: into.map(str::to_owned),
             })
@@ -2062,6 +2062,134 @@ impl Atlas {
                 .map_err(|error| to_py_err(py, &error))?,
         };
         self.derive(py, self.plan.umap(parameters))
+    }
+
+    /// Lay out the cells of an embedding with t-SNE (scanpy's ``tsne``).
+    ///
+    /// Adds the cell embedding ``into``. Barnes-Hut t-SNE as scikit-learn's, which
+    /// scanpy runs, with the number of epochs and the learning rate of openTSNE. The
+    /// neighbours are searched in the embedding itself, about three times
+    /// ``perplexity`` for each cell, so no ``neighbors`` step is needed. The layout is
+    /// the same on any number of threads. Positions are not comparable between runs
+    /// with other data or another seed; who is near whom is.
+    ///
+    /// Parameters
+    /// ----------
+    /// embedding : str or None, default=None
+    ///     The cell embedding laid out. ``None`` takes the one the last ``pca`` or
+    ///     ``lsi`` of the plan wrote, else the atlas's ``"X_pca"``.
+    /// into : str or None, default=None
+    ///     The cell embedding written; ``None`` writes ``"X_tsne"``, scanpy's name.
+    /// n_components : int or None, default=None
+    ///     Dimensions of the layout, 2 or 3; ``None`` for 2.
+    /// perplexity : float or None, default=None
+    ///     About the number of neighbours each cell attends to, below the number of
+    ///     cells; ``None`` for scanpy's 30.
+    /// metric : {"euclidean", "cosine"}, default="euclidean"
+    ///     The distance in the embedding.
+    /// search : {"exact", "approximate"}, default="exact"
+    ///     The neighbour search, as in ``neighbors``.
+    /// early_exaggeration : float or None, default=None
+    ///     The factor on the attraction in the first 250 epochs, at least 1; ``None``
+    ///     for scanpy's 12.
+    /// learning_rate : float or None, default=None
+    ///     The step size, on scikit-learn's scale; ``None`` for a quarter of the number
+    ///     of cells over the exaggeration in force, at least 50. scanpy's default is
+    ///     1000 for any data.
+    /// n_epochs : int or None, default=None
+    ///     Epochs in all, the 250 exaggerated ones included, at least 250; ``None``
+    ///     for openTSNE's 750.
+    /// init : {"pca", "random"}, default="pca"
+    ///     Start from the first principal components of the embedding, or at random.
+    /// seed : int
+    ///     Seed of the start and of an approximate search (R7, R11); required.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: an argument out of its range, or no ``embedding`` when no
+    ///     ``pca`` or ``lsi`` of the plan wrote one and it has no ``"X_pca"``. When the
+    ///     plan runs: ``perplexity`` is not below the number of cells reaching this
+    ///     step, or a value of the embedding is not finite.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``embedding`` is not a cell embedding of the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+    /// >>> print(str(atlas.tsne(perplexity=1.5, seed=0)).splitlines()[0])
+    /// TSNE "pca" -> "X_tsne" n_components=2 perplexity=1.5 metric=Euclidean search=Exact early_exaggeration=12 learning_rate=auto n_epochs=750 init=Pca seed=0
+    #[pyo3(signature = (
+        embedding = None,
+        /,
+        *,
+        into = None,
+        n_components = None,
+        perplexity = None,
+        metric = "euclidean",
+        search = "exact",
+        early_exaggeration = None,
+        learning_rate = None,
+        n_epochs = None,
+        init = "pca",
+        seed
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn tsne(
+        &self,
+        py: Python<'_>,
+        embedding: Option<&str>,
+        into: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_components: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        perplexity: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"euclidean\", \"cosine\"]", imports = ("typing",)))]
+        metric: &str,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"exact\", \"approximate\"]", imports = ("typing",)))]
+        search: &str,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        early_exaggeration: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        learning_rate: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_epochs: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"pca\", \"random\"]", imports = ("typing",)))]
+        init: &str,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+    ) -> PyResult<Self> {
+        let n_components = chain::optional_integer(py, "tsne", "n_components", n_components, 1)?;
+        let perplexity = chain::optional_float(py, "tsne", "perplexity", perplexity)?;
+        let exaggeration =
+            chain::optional_float(py, "tsne", "early_exaggeration", early_exaggeration)?;
+        let learning_rate = chain::optional_float(py, "tsne", "learning_rate", learning_rate)?;
+        let n_epochs = chain::optional_integer(py, "tsne", "n_epochs", n_epochs, 0)?;
+        let seed = chain::integer(py, "tsne", "seed", seed, 0)?;
+        let plan = (|| {
+            let defaults = Tsne::new(&self.plan.embedding_or_default("tsne", embedding)?);
+            self.plan.tsne(Tsne {
+                n_components: n_components.unwrap_or(defaults.n_components),
+                perplexity: perplexity.unwrap_or(defaults.perplexity),
+                metric: chain::metric("tsne", metric)?,
+                search: chain::search("tsne", search)?,
+                early_exaggeration: exaggeration.unwrap_or(defaults.early_exaggeration),
+                learning_rate,
+                n_epochs: n_epochs.unwrap_or(defaults.n_epochs),
+                init: chain::tsne_init(init)?,
+                seed,
+                into: self.plan.into_or_default(ChainStep::Tsne, into)?,
+                ..defaults
+            })
+        })();
+        self.derive(py, plan)
     }
 
     /// Compute the diffusion map of a cell graph (scanpy's ``diffmap``).

@@ -109,6 +109,8 @@ mod statistics;
 mod subclusters;
 mod tfidf;
 mod transition_matrix;
+mod tsne;
+mod tsne_forces;
 mod umap;
 mod umap_power;
 mod umap_sgd;
@@ -149,6 +151,7 @@ pub use statistics::{
     HvgValues, NodeStatistics, ScaleStatistics, Statistics,
 };
 pub use tfidf::TfidfStatistics;
+pub use tsne::TsneStatistics;
 pub use umap::{UMAP_SMALL_GRAPH_CELLS, UmapLayout, UmapStatistics, find_ab_params, umap_layout};
 // The block type lives in cytoplex-store (the tile reader builds it, the writer consumes
 // it); the executor names it from here.

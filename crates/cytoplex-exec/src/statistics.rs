@@ -27,6 +27,7 @@ use crate::pca::PcaStatistics;
 use crate::pearson::PearsonStatistics;
 use crate::scrublet_pass::ScrubletStatistics;
 use crate::tfidf::TfidfStatistics;
+use crate::tsne::TsneStatistics;
 use crate::umap::UmapStatistics;
 
 pub use crate::scale::ScaleStatistics;
@@ -329,6 +330,8 @@ pub enum NodeStatistics {
     /// `umap`: the layout of a `neighbors` node's connectivities (task 6.9; no
     /// statistics passes, it runs after that node's search).
     Umap(Box<UmapStatistics>),
+    /// `tsne`: the layout of a cell embedding (issue #43; no statistics passes).
+    Tsne(Box<TsneStatistics>),
     /// `diffmap`: the diffusion map of a cell graph (issue #41; no statistics passes).
     Diffmap(Box<DiffmapStatistics>),
     /// `dpt`: each cell's diffusion pseudotime (issue #41; no statistics passes).

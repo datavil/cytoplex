@@ -43,7 +43,7 @@
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells", "sample",
             "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "downsample_counts", "lsi", "highly_variable_genes", "pca", "with_cells",
-            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
+            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
       ]
@@ -89,6 +89,7 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "leiden"}}}, "then": {"$ref": "#/$defs/cluster"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "louvain"}}}, "then": {"$ref": "#/$defs/cluster"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "umap"}}}, "then": {"$ref": "#/$defs/umap"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "tsne"}}}, "then": {"$ref": "#/$defs/tsne"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "diffmap"}}}, "then": {"$ref": "#/$defs/diffmap"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "dpt"}}}, "then": {"$ref": "#/$defs/dpt"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "scrublet"}}}, "then": {"$ref": "#/$defs/scrublet"}},
@@ -408,6 +409,25 @@
         "embedding": {"type": "string", "description": "The diffusion map."},
         "n_components": {"$ref": "#/$defs/uint", "description": "1 to the embedding's width (CP-E215)."},
         "into": {"type": "string", "description": "The cell column written."}
+      }
+    },
+    "tsne": {
+      "description": "tsne: a t-SNE layout of a cell embedding (issue #43).",
+      "required": ["embedding", "n_components", "perplexity", "metric", "search", "early_exaggeration", "n_epochs", "init", "seed", "into"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "embedding": {"type": "string"},
+        "n_components": {"$ref": "#/$defs/uint", "description": "2 or 3 (CP-E215)."},
+        "perplexity": {"type": "number", "description": "At least 1, and below the cells reaching the node (CP-E215)."},
+        "metric": {"enum": ["euclidean", "cosine"]},
+        "search": {"enum": ["exact", "approximate"]},
+        "early_exaggeration": {"type": "number", "description": "At least 1 (CP-E215)."},
+        "learning_rate": {"type": ["number", "null"], "description": "null: from the number of cells."},
+        "n_epochs": {"$ref": "#/$defs/uint", "description": "At least 250 (CP-E215)."},
+        "init": {"enum": ["pca", "random"]},
+        "seed": {"$ref": "#/$defs/uint"},
+        "into": {"type": "string", "description": "The cell embedding written."}
       }
     },
     "with_embedding": {

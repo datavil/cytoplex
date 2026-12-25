@@ -3537,6 +3537,27 @@ includes reading the graph from its store; scanpy has it in memory.
 | cytoplex | 0.16 | 0.19 | 65 |
 | scanpy | 2.79 | 2.78 | 121 |
 
+## t-SNE against scanpy and openTSNE (issue #43)
+
+Dec 26, 2026, Apple M4 Pro (12 cores), plugged in, with other builds running (load 9 to 13);
+scanpy 1.12.5 with scikit-learn 1.9.1, openTSNE 1.0.4 with its own wheel. Each tool's defaults on
+the same 50 components: perplexity 30, two dimensions, 12 threads. Seconds of the layout alone,
+median of 3 interleaved runs; trustworthiness with 5 neighbours (up to 5,000 cells).
+
+| Cells | cytoplex (s) | scanpy (s) | openTSNE (s) | Trustworthiness: cytoplex, scanpy, openTSNE |
+| --- | --- | --- | --- | --- |
+| pbmc3k, 2,700 | 0.6 | 4.9 | 5.0 | 0.963, 0.962, 0.962 |
+| two bone marrow samples, 17,041 | 2.7 | 27.7 | 21.8 | 0.990, 0.990, 0.990 |
+| simulated tree, 100,000 (one run) | 10.4 | not run | not run | 0.997 |
+
+- On one thread the 17,041 cells take 8.5 s. scanpy's CPU time is 220 s, cytoplex's 17 s,
+  openTSNE's 26 s: its interpolation ran on about one core here.
+- openTSNE's interpolation takes time linear in the cells, Barnes and Hut's tree `n log n`: at
+  millions of cells openTSNE may be the faster one. Not measured.
+- Peak memory of the process at 17,041 cells: 409 MB (about 250 MB of it from reading that store),
+  scanpy 671, openTSNE 961. At 100,000 cells the step added 512 MB, and `estimate()` says 705;
+  with perplexity 100, 1,633 and 2,057.
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

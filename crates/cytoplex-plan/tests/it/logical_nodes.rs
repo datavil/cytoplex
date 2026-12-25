@@ -17,7 +17,7 @@ use cytoplex_plan::{
     CellScope, Cluster, ClusterMethod, CountTarget, CrossCellOp, Diffmap, Dpt, ElementwiseOp,
     GeneSetMethod, HvgFlavor, Lsi, Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals,
     Plan, PlanSchema, SampleCells, SampleSize, ScoreGeneSets, ScoreGenes, Sink, SparseMember,
-    Tfidf, Transform, Umap, UmapInit, column_dtype, hvg_columns,
+    Tfidf, Transform, Tsne, Umap, UmapInit, column_dtype, hvg_columns,
 };
 
 const SCHEMA: &str = r#"{
@@ -1353,6 +1353,73 @@ fn diffmap_and_dpt_check_their_arguments() {
         ..Dpt::new("c1")
     };
     assert_eq!(map.dpt(bad).unwrap_err().code(), "CP-E215");
+}
+
+// --- Tsne (issue #43) -------------------------------------------------------------
+
+#[test]
+fn tsne_adds_a_float32_cell_embedding() {
+    let plan = scan().tsne(Tsne::new("X_pca")).unwrap();
+    let embedding = plan.output_schema().embedding("X_tsne").unwrap();
+    assert_eq!((embedding.axis, embedding.width), (Axis::Cells, 2));
+    assert_eq!(embedding.dtype, FloatDtype::Float32);
+    assert_eq!(
+        first_line(&plan),
+        "TSNE \"X_pca\" -> \"X_tsne\" n_components=2 perplexity=30 metric=Euclidean \
+         search=Exact early_exaggeration=12 learning_rate=auto n_epochs=750 init=Pca seed=0"
+    );
+    assert_eq!(Tsne::new("X_pca").n_neighbors(1000), 91);
+    assert_eq!(Tsne::new("X_pca").n_neighbors(50), 49);
+}
+
+#[test]
+fn tsne_checks_its_arguments() {
+    let good = Tsne::new("X_pca");
+    let bad = [
+        Tsne {
+            n_components: 1,
+            ..good.clone()
+        },
+        Tsne {
+            n_components: 4,
+            ..good.clone()
+        },
+        Tsne {
+            perplexity: 0.5,
+            ..good.clone()
+        },
+        Tsne {
+            perplexity: f64::INFINITY,
+            ..good.clone()
+        },
+        Tsne {
+            early_exaggeration: f64::NAN,
+            ..good.clone()
+        },
+        Tsne {
+            learning_rate: Some(0.0),
+            ..good.clone()
+        },
+        Tsne {
+            n_epochs: 249,
+            ..good.clone()
+        },
+        Tsne {
+            into: "a b".to_owned(),
+            ..good
+        },
+    ];
+    for bad in bad {
+        assert_eq!(
+            scan().tsne(bad.clone()).unwrap_err().code(),
+            "CP-E215",
+            "{bad:?}"
+        );
+    }
+    assert_eq!(
+        scan().tsne(Tsne::new("none")).unwrap_err().code(),
+        "CP-E109"
+    );
 }
 
 // --- Umap -----------------------------------------------------------------------

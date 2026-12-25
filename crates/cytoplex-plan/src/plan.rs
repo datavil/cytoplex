@@ -49,6 +49,7 @@ use crate::scan::Scan;
 use crate::select_features::SelectFeatures;
 use crate::sink::Sink;
 use crate::take_cells::TakeCells;
+use crate::tsne::Tsne;
 use crate::umap::Umap;
 use crate::with_columns::WithColumns;
 use crate::with_default_layer::WithDefaultLayer;
@@ -89,6 +90,8 @@ pub enum Plan {
     Cluster(Node<Cluster>),
     /// Lay out a cell graph (UMAP).
     Umap(Node<Umap>),
+    /// Lay out a cell embedding in two or three dimensions with t-SNE (issue #43).
+    Tsne(Node<Tsne>),
     /// Compute the diffusion map of a cell graph (issue #41).
     Diffmap(Node<Diffmap>),
     /// Order cells by diffusion pseudotime from a root cell (issue #41).
@@ -165,6 +168,7 @@ impl Plan {
             Self::Neighbors(node) => of(node),
             Self::Cluster(node) => of(node),
             Self::Umap(node) => of(node),
+            Self::Tsne(node) => of(node),
             Self::Diffmap(node) => of(node),
             Self::Dpt(node) => of(node),
             Self::WithEmbedding(node) => of(node),
@@ -190,6 +194,7 @@ impl Plan {
             Self::Neighbors(node) => &mut node.input,
             Self::Cluster(node) => &mut node.input,
             Self::Umap(node) => &mut node.input,
+            Self::Tsne(node) => &mut node.input,
             Self::Diffmap(node) => &mut node.input,
             Self::Dpt(node) => &mut node.input,
             Self::WithEmbedding(node) => &mut node.input,
@@ -222,6 +227,7 @@ impl Plan {
             (Self::Neighbors(left), Self::Neighbors(right)) => left.params() == right.params(),
             (Self::Cluster(left), Self::Cluster(right)) => left.params() == right.params(),
             (Self::Umap(left), Self::Umap(right)) => left.params() == right.params(),
+            (Self::Tsne(left), Self::Tsne(right)) => left.params() == right.params(),
             (Self::Diffmap(left), Self::Diffmap(right)) => left.params() == right.params(),
             (Self::Dpt(left), Self::Dpt(right)) => left.params() == right.params(),
             (Self::WithEmbedding(left), Self::WithEmbedding(right)) => {
