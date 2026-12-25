@@ -92,6 +92,7 @@ use crate::run_members::{
 use crate::sample_cells::{self, CellGroups};
 use crate::sink::SinkSpec;
 use crate::statistics::{GivenEmbedding, NodeStatistics, Statistics};
+use crate::subclusters::OldLabels;
 use crate::transition_matrix::TransitionMatrix;
 use crate::umap::{self, UmapStatistics};
 
@@ -261,7 +262,8 @@ impl Stage {
     fn collects_cells(&self) -> bool {
         match self {
             Self::Neighbors(stage) => stage.filtered,
-            Self::Cluster(stage) => stage.filtered,
+            // Restricted, the pass also reads each cell's label.
+            Self::Cluster(stage) => stage.filtered || stage.params.restrict_to.is_some(),
             Self::Umap(stage) => stage.filtered,
             Self::Diffmap(stage) => stage.filtered,
             Self::Dpt(stage) => stage.filtered,
@@ -894,20 +896,48 @@ impl Pipeline {
                 }
                 Stage::Cluster(stage) => {
                     let graph = members.keyed_graph(&stage.graph, &statistics)?;
-                    let graph = if stage.filtered {
-                        Arc::new(graph.induced(&cells_pass(&operators)?, &stage.params.graph)?)
-                    } else {
-                        graph
+                    let old_labels = match &stage.params.restrict_to {
+                        Some(restrict_to) => {
+                            let column = BatchColumn {
+                                name: restrict_to.column.clone(),
+                                table: tables.cells(&["cell_id", &restrict_to.column])?,
+                                store: self.store.clone(),
+                            };
+                            let found = OldLabels::read(
+                                &cells_source(&operators),
+                                &thread_pool,
+                                stage.params.method.name(),
+                                &column,
+                                restrict_to,
+                            )?;
+                            Some((restrict_to, found))
+                        }
+                        None => None,
+                    };
+                    let graph = match &old_labels {
+                        Some((_, found)) => {
+                            Arc::new(graph.induced(&found.chosen(), &stage.params.graph)?)
+                        }
+                        None if stage.filtered => {
+                            Arc::new(graph.induced(&cells_pass(&operators)?, &stage.params.graph)?)
+                        }
+                        None => graph,
                     };
                     let weights = graph.weights.to_f32();
                     let cell_graph = CellGraph::new(&graph.indptr, &graph.indices, &weights)?;
                     let clustering = leiden::run(cell_graph, &stage.params, &control)?;
-                    operators.push(Operator::Labels(ClusterLabels::new(
-                        &stage.params.into,
-                        &graph.cells,
-                        clustering.labels(),
-                        clustering.n_clusters(),
-                    )?));
+                    let labels = match old_labels {
+                        Some((restrict_to, found)) => {
+                            found.relabel(&stage.params, restrict_to, &clustering)?
+                        }
+                        None => ClusterLabels::new(
+                            &stage.params.into,
+                            &graph.cells,
+                            clustering.labels(),
+                            clustering.n_clusters(),
+                        )?,
+                    };
+                    operators.push(Operator::Labels(labels));
                     let found = ClusterStatistics {
                         cells: Arc::clone(&graph.cells),
                         clustering,

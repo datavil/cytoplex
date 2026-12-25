@@ -23,7 +23,8 @@ use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
     Cluster, ClusterMethod, CountTarget, Diffmap, Dpt, GeneSet, GeneSetMethod, GivenValues,
     HvgFlavor, Metric, NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan,
-    SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Sink, Umap, UmapInit, WithEmbedding,
+    RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Sink, Umap, UmapInit,
+    WithEmbedding,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -154,6 +155,7 @@ fn neighbors(key: Option<&str>) -> Neighbors {
 
 fn cluster(method: ClusterMethod, graph: &str, into: &str) -> Cluster {
     Cluster {
+        restrict_to: None,
         method,
         graph: graph.to_owned(),
         resolution: 1.0,
@@ -536,6 +538,21 @@ fn corpus() -> Vec<Arc<Plan>> {
                     resolution: 0.1 + 0.7,
                     seed: u64::MAX,
                     ..cluster(method, "connectivities", "cluster")
+                })
+                .unwrap(),
+        );
+        // A restricted clustering (issue #84), on labels the plan computes.
+        let labelled = graphs
+            .cluster(cluster(method, "connectivities", "first"))
+            .unwrap();
+        plans.push(
+            labelled
+                .cluster(Cluster {
+                    restrict_to: Some(RestrictTo {
+                        column: "first".to_owned(),
+                        groups: vec!["3".to_owned(), "1".to_owned()],
+                    }),
+                    ..cluster(method, "connectivities", "second")
                 })
                 .unwrap(),
         );

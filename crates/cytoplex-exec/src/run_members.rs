@@ -26,6 +26,7 @@ use zarrs::storage::ReadableStorageTraits;
 use crate::block_stream::{StreamSource, Windows};
 use crate::cell_block_pool::CellBlockPool;
 use crate::hvg_pass::{BatchColumn, row_labels};
+use crate::pipeline_block::PipelineBlock;
 use crate::statistics::{NodeStatistics, Statistics};
 
 /// Where an embedding comes from, at a step of the plan.
@@ -418,6 +419,21 @@ where
         },
         other => other,
     };
+    visit_cells(source, thread_pool, |block| {
+        keep(row_labels(function, batch, block, block.cells.len()).map_err(renamed)?);
+        Ok(())
+    })
+}
+
+/// The cells of `source`'s stream, in order, after `visit` saw each block.
+pub(crate) fn visit_cells<S>(
+    source: &StreamSource<S>,
+    thread_pool: &rayon::ThreadPool,
+    mut visit: impl FnMut(&PipelineBlock) -> Result<(), CytoplexError> + Send,
+) -> Result<Vec<u64>, CytoplexError>
+where
+    S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
+{
     let pool = CellBlockPool::new(source.window.get());
     thread_pool.install(|| {
         let mut cells = Vec::new();
@@ -425,7 +441,7 @@ where
         while let Some(items) = windows.next_window() {
             for item in items {
                 let block = item?;
-                keep(row_labels(function, batch, &block, block.cells.len()).map_err(renamed)?);
+                visit(&block)?;
                 cells.extend_from_slice(&block.cells);
                 for (_, layer) in block.layers {
                     pool.recycle(layer);

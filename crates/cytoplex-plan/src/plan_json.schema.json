@@ -354,7 +354,17 @@
         "graph": {"type": "string"},
         "resolution": {"type": "number"},
         "seed": {"$ref": "#/$defs/uint"},
-        "into": {"type": "string"}
+        "into": {"type": "string"},
+        "restrict_to": {
+          "description": "The labels of a cell column whose cells are clustered; null or absent for every cell.",
+          "type": ["object", "null"],
+          "required": ["column", "groups"],
+          "additionalProperties": false,
+          "properties": {
+            "column": {"type": "string"},
+            "groups": {"type": "array", "items": {"type": "string"}}
+          }
+        }
       }
     },
     "umap": {

@@ -44,7 +44,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 16 | Multiple modalities in one store (CITE-seq ADT, Multiome) | partial (10x import keeps antibody features as genes; `modality()` handle exists, but format v0 reserves `modalities` and writes none) | 6 | |
 | 17 | t-SNE | missing | 5 | |
 | 18 | PAGA | missing | 5 | |
-| 19 | Sub-clustering (`restrict_to`) | missing (deviations.md, Leiden parameters) | 5 | |
+| 19 | Sub-clustering (`restrict_to`) | present (`leiden(restrict_to=)`, #84) | 5 | |
 | 20 | BBKNN (batch-balanced kNN graph) | missing | 5 | |
 | 21 | RNA velocity (scVelo) | partial (spliced and unspliced layers import from `.h5ad`; no model) | 5 | |
 | 22 | Cell-cell communication (LIANA, CellPhoneDB) | partial (`aggregate(how="mean")` gives cluster means; no fractions or LR scoring) | 5 | |
@@ -141,7 +141,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | [kNN graph](https://www.sc-best-practices.org/cellular-structure/clustering) | scanpy (`pp.neighbors`) | Py | graph on PCs for clustering and UMAP | present (`neighbors`, exact or approximate) | 10 |
 | [Leiden at several resolutions](https://www.sc-best-practices.org/cellular-structure/clustering) | scanpy, igraph | Py | community detection; keep several resolutions | present (`leiden(resolution=, into=)`) | 10 |
 | [Louvain](https://www.sc-best-practices.org/cellular-structure/clustering) | scanpy | Py | older clustering, superseded by Leiden | present (`louvain`) | 3 |
-| [Sub-clustering](https://www.sc-best-practices.org/cellular-structure/clustering) | scanpy (`restrict_to`) | Py | re-cluster one cluster | missing (deviations.md, Leiden parameters) | 5 |
+| [Sub-clustering](https://www.sc-best-practices.org/cellular-structure/clustering) | scanpy (`restrict_to`) | Py | re-cluster one cluster | present (`leiden(restrict_to=)`, #84) | 5 |
 | [Cluster markers (`rank_genes_groups`, Wilcoxon)](https://www.sc-best-practices.org/cellular-structure/annotation) | scanpy | Py | genes that set a cluster apart | present (`rank_genes_groups`, t-test and Wilcoxon) | 9 |
 | [Marker filtering and fractions (`filter_rank_genes_groups`, `pts`)](https://www.sc-best-practices.org/cellular-structure/annotation) | scanpy | Py | keep markers expressed in the group and rare outside it | missing (deviations.md, `rank_genes_groups` parameters) | 6 |
 | [Dendrogram of groups](https://www.sc-best-practices.org/cellular-structure/annotation) | scanpy (`tl.dendrogram`) | Py | order clusters by similarity, check labels | missing | 3 |

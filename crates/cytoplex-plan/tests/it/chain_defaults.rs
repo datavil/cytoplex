@@ -142,6 +142,7 @@ fn default_names_are_the_steps_and_a_clash_is_ky_e220() {
         .unwrap();
     let clustered = graph
         .cluster(Cluster {
+            restrict_to: None,
             method: ClusterMethod::Leiden,
             graph: "connectivities".to_owned(),
             resolution: 1.0,
@@ -154,6 +155,9 @@ fn default_names_are_the_steps_and_a_clash_is_ky_e220() {
         .unwrap_err();
     assert_eq!(error.code(), "CP-E220");
     assert!(error.to_string().contains("cell column 'leiden'"));
+    // A restricted clustering has a name of its own (issue #84).
+    assert_eq!(bare(&clustered, ChainStep::LeidenRestricted), "leiden_R");
+    assert_eq!(bare(&clustered, ChainStep::LouvainRestricted), "louvain_R");
 }
 
 #[test]

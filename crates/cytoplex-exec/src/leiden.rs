@@ -26,8 +26,9 @@
 //! (R11) and every run.
 //! Does not: copy leidenalg's random number stream (labels agree with it up to the
 //! partition found, reported as an adjusted Rand index by the parity tests), or offer
-//! scanpy's `n_iterations`, `use_weights`, `directed`, `partition_type`,
-//! `restrict_to` or the `igraph` flavour (deviations.md).
+//! scanpy's `n_iterations`, `use_weights`, `directed`, `partition_type` or the `igraph`
+//! flavour (deviations.md), or restrict itself to some cells (`subclusters.rs`: the graph
+//! handed over is the chosen cells').
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -92,7 +93,7 @@ impl ClusterStatistics {
 }
 
 /// The clusters of `graph`'s cells by `params.method` at `params.resolution` with
-/// `params.seed` (`params.graph` and `params.into` are not read).
+/// `params.seed` (`params.graph`, `params.into` and `params.restrict_to` are not read).
 ///
 /// # Errors
 /// `CP-E215` for a resolution that is not positive and finite.
@@ -581,6 +582,7 @@ mod tests {
             graph: "connectivities".to_owned(),
             resolution,
             seed,
+            restrict_to: None,
             into: method.name().to_owned(),
         }
     }

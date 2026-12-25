@@ -884,7 +884,7 @@ SCAN "..." (2 cells x 3 features)
 ### Atlas.leiden
 
 ```python
-Atlas.leiden(*, graph: str = 'connectivities', resolution: float | None = None, seed: int, into: str | None = None) -> Atlas
+Atlas.leiden(*, graph: str = 'connectivities', resolution: float | None = None, seed: int, into: str | None = None, restrict_to: tuple[str, Sequence[str]] | None = None) -> Atlas
 ```
 
 Cluster the cells of a cell graph with Leiden (scanpy's ``leiden``).
@@ -894,12 +894,15 @@ Cluster the cells of a cell graph with Leiden (scanpy's ``leiden``).
 >>> atlas = atlas.neighbors(n_neighbors=2).leiden(seed=0)
 >>> print(str(atlas).splitlines()[0])
 LEIDEN "connectivities" -> "leiden" resolution=1 seed=0
+>>> atlas = atlas.leiden(restrict_to=("leiden", ["0"]), seed=0)
+>>> print(str(atlas).splitlines()[0])
+LEIDEN "connectivities" -> "leiden_R" resolution=1 seed=0 restrict_to="leiden" in ["0"]
 ```
 
 ### Atlas.louvain
 
 ```python
-Atlas.louvain(*, graph: str = 'connectivities', resolution: float | None = None, seed: int, into: str | None = None) -> Atlas
+Atlas.louvain(*, graph: str = 'connectivities', resolution: float | None = None, seed: int, into: str | None = None, restrict_to: tuple[str, Sequence[str]] | None = None) -> Atlas
 ```
 
 Cluster the cells of a cell graph with Louvain (scanpy's ``louvain``).
@@ -909,6 +912,9 @@ Cluster the cells of a cell graph with Louvain (scanpy's ``louvain``).
 >>> atlas = atlas.neighbors(n_neighbors=2).louvain(seed=0)
 >>> print(str(atlas).splitlines()[0])
 LOUVAIN "connectivities" -> "louvain" resolution=1 seed=0
+>>> atlas = atlas.louvain(restrict_to=("louvain", ["0"]), seed=0)
+>>> print(str(atlas).splitlines()[0])
+LOUVAIN "connectivities" -> "louvain_R" resolution=1 seed=0 restrict_to="louvain" in ["0"]
 ```
 
 ### Atlas.umap

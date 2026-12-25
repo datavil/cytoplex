@@ -3503,6 +3503,7 @@ before), the larger of the two processes.
   cytoplex's time includes reading the store.
 - **The peak is the layer**, held for the second pass. A `memory_limit` that leaves no room for it
   has each pass read the store again, a block at a time.
+
 ## Random subsets against scanpy (issue #86)
 
 Dec 26, 2026, Apple M4 Pro (12 cores) on battery and in use (load 4), scanpy 1.12.5. Medians of 3
@@ -3523,6 +3524,18 @@ scanpy has the matrix in memory. Seconds; in brackets the CPU seconds.
 - **Memory:** without a limit cytoplex adds 108 to 129 MB for pbmc3k and 339 to 476 MB for the 40,000
   cells, the result included. Read in batches of 1,000 with
   `memory_limit="300MB"`, a draw per cell adds 137 MB and one to a total 123, in 1.4 and 1.3 s.
+
+## Clustering some cells again against scanpy (issue #84)
+
+Dec 26, 2026, Apple Silicon Mac in use, scanpy 1.12.5 with leidenalg. 50,000 generated cells with
+their 15-neighbour graph; `restrict_to` names 15 of 30 clusters (25,400 cells), resolution 1.
+Medians of 5 interleaved runs in fresh processes, one restricted Leiden each. cytoplex's time
+includes reading the graph from its store; scanpy has it in memory.
+
+| Arm | Wall, s | CPU, s | Memory added, MB |
+|---|---:|---:|---:|
+| cytoplex | 0.16 | 0.19 | 65 |
+| scanpy | 2.79 | 2.78 | 121 |
 
 ## Reproducing
 

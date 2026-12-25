@@ -484,7 +484,7 @@ fn stack(
 /// digits, compared as numbers, and other text, compared by code point; a key starting
 /// with a digit gets an empty text run first. Equal keys compare equal (the sort is
 /// stable, as Python's).
-pub(crate) fn natural_order(left: &str, right: &str) -> Ordering {
+pub fn natural_order(left: &str, right: &str) -> Ordering {
     let (left, right) = (natural_key(left), natural_key(right));
     for (left, right) in left.iter().zip(&right) {
         let order = match (left, right) {

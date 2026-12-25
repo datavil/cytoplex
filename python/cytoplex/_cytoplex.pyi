@@ -1513,6 +1513,8 @@ class Atlas:
         resolution: builtins.float | None = None,
         seed: builtins.int,
         into: builtins.str | None = None,
+        restrict_to: tuple[builtins.str, collections.abc.Sequence[builtins.str]]
+        | None = None,
     ) -> Atlas:
         r"""
         Cluster the cells of a cell graph with Leiden (scanpy's ``leiden``).
@@ -1528,7 +1530,14 @@ class Atlas:
         seed : int
             Seed of the random steps (R7, R11: the same seed gives the same clusters).
         into : str or None, default=None
-            The cell column written; ``None`` for ``"leiden"``.
+            The cell column written; ``None`` for ``"leiden"``, or ``"leiden_R"`` with
+            ``restrict_to``.
+        restrict_to : tuple of (str, list of str) or None, default=None
+            Cluster only some cells again: a cell column of labels and the labels whose cells
+            are clustered, together, on the part of the graph between them. Their new label is
+            the old one, a comma and a number (``"3,0"``, ``"3,1"``; of several labels
+            ``"3-4,0"``), number 0 the largest cluster. The other cells keep their label (a
+            missing one stays missing). ``None`` clusters every cell.
 
         Returns
         -------
@@ -1539,11 +1548,16 @@ class Atlas:
         ------
         PlanError
             ``CP-E215``: ``resolution`` is not positive, ``seed`` is not an int of 0 or
-            more, or ``into`` is not a valid column name.
+            more, ``into`` is not a valid column name, or ``restrict_to`` is not a column of
+            labels with a list of different labels; when collected, no cell has
+            a label, or a new label is already the label of another cell.
             ``CP-E220``: ``into`` is ``None`` and the plan already has the cell column
-            ``"leiden"``; pass ``into=`` to name the output.
+            ``"leiden"`` (``"leiden_R"`` with ``restrict_to``); pass ``into=`` to name the output.
         MissingMemberError
             ``CP-E109``: ``graph`` is not a cell graph of the plan.
+        ResolutionError
+            ``CP-E210``: the column of ``restrict_to`` is not a cell column of the plan.
+            ``CP-E214`` (when collected): no cell has one of its labels.
 
         Examples
         --------
@@ -1551,6 +1565,9 @@ class Atlas:
         >>> atlas = atlas.neighbors(n_neighbors=2).leiden(seed=0)
         >>> print(str(atlas).splitlines()[0])
         LEIDEN "connectivities" -> "leiden" resolution=1 seed=0
+        >>> atlas = atlas.leiden(restrict_to=("leiden", ["0"]), seed=0)
+        >>> print(str(atlas).splitlines()[0])
+        LEIDEN "connectivities" -> "leiden_R" resolution=1 seed=0 restrict_to="leiden" in ["0"]
         """
     def louvain(
         self,
@@ -1559,6 +1576,8 @@ class Atlas:
         resolution: builtins.float | None = None,
         seed: builtins.int,
         into: builtins.str | None = None,
+        restrict_to: tuple[builtins.str, collections.abc.Sequence[builtins.str]]
+        | None = None,
     ) -> Atlas:
         r"""
         Cluster the cells of a cell graph with Louvain (scanpy's ``louvain``).
@@ -1574,7 +1593,14 @@ class Atlas:
         seed : int
             Seed of the random steps (R7, R11: the same seed gives the same clusters).
         into : str or None, default=None
-            The cell column written; ``None`` for ``"louvain"``.
+            The cell column written; ``None`` for ``"louvain"``, or ``"louvain_R"`` with
+            ``restrict_to``.
+        restrict_to : tuple of (str, list of str) or None, default=None
+            Cluster only some cells again: a cell column of labels and the labels whose cells
+            are clustered, together, on the part of the graph between them. Their new label is
+            the old one, a comma and a number (``"3,0"``, ``"3,1"``; of several labels
+            ``"3-4,0"``), number 0 the largest cluster. The other cells keep their label (a
+            missing one stays missing). ``None`` clusters every cell.
 
         Returns
         -------
@@ -1585,11 +1611,16 @@ class Atlas:
         ------
         PlanError
             ``CP-E215``: ``resolution`` is not positive, ``seed`` is not an int of 0 or
-            more, or ``into`` is not a valid column name.
+            more, ``into`` is not a valid column name, or ``restrict_to`` is not a column of
+            labels with a list of different labels; when collected, no cell has
+            a label, or a new label is already the label of another cell.
             ``CP-E220``: ``into`` is ``None`` and the plan already has the cell column
-            ``"louvain"``; pass ``into=`` to name the output.
+            ``"louvain"`` (``"louvain_R"`` with ``restrict_to``); pass ``into=`` to name the output.
         MissingMemberError
             ``CP-E109``: ``graph`` is not a cell graph of the plan.
+        ResolutionError
+            ``CP-E210``: the column of ``restrict_to`` is not a cell column of the plan.
+            ``CP-E214`` (when collected): no cell has one of its labels.
 
         Examples
         --------
@@ -1597,6 +1628,9 @@ class Atlas:
         >>> atlas = atlas.neighbors(n_neighbors=2).louvain(seed=0)
         >>> print(str(atlas).splitlines()[0])
         LOUVAIN "connectivities" -> "louvain" resolution=1 seed=0
+        >>> atlas = atlas.louvain(restrict_to=("louvain", ["0"]), seed=0)
+        >>> print(str(atlas).splitlines()[0])
+        LOUVAIN "connectivities" -> "louvain_R" resolution=1 seed=0 restrict_to="louvain" in ["0"]
         """
     def umap(
         self,

@@ -206,6 +206,9 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
         }
         Plan::Cluster(node) => {
             reads.insert(Member::Graph(node.params().graph.clone()));
+            if let Some(restrict_to) = &node.params().restrict_to {
+                reads.insert(Member::CellColumn(restrict_to.column.clone()));
+            }
         }
         Plan::Umap(node) => {
             reads.insert(Member::Graph(node.params().graph.clone()));

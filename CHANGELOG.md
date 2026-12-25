@@ -24,6 +24,10 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   - `downsample_counts(1000, seed=0)` draws every cell down to at most 1,000 counts, and
     `downsample_counts(total_counts=..., seed=0)` the whole matrix to a total, into the `uint32`
     layer `downsampled`.
+- `leiden(restrict_to=("leiden", ["3"]), seed=...)` clusters the cells of some labels again, on
+  the part of the neighbour graph between them, as scanpy's `restrict_to`; `louvain` takes it
+  too. Those cells are labelled `3,0`, `3,1`, ..., the others keep their label. The new column is
+  `leiden_R` (`louvain_R`) unless `into` names it. (#84)
 - TF-IDF and LSI for chromatin accessibility (ATAC), as muon's `atac.pp.tfidf` and
   `atac.tl.lsi` (#46):
   - `tfidf(scale_factor=1e4, log_tf=True, log_idf=True, log_tfidf=False)` weights the counts into

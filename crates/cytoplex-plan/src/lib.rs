@@ -94,7 +94,7 @@ mod with_embedding;
 
 pub use aggregate::{Aggregate, AggregateHow, GROUP_SIZE_COLUMN};
 pub use chain_defaults::ChainStep;
-pub use cluster::{Cluster, ClusterMethod};
+pub use cluster::{Cluster, ClusterMethod, RestrictTo};
 pub use cross_cell::{
     CrossCell, CrossCellOp, HvgFlavor, hvg_columns, loadings_name, pca_components,
 };

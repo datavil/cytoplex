@@ -24,7 +24,7 @@ use cytoplex_exec::SinkMode;
 use cytoplex_plan::{
     AggregateHow, ChainStep, Cluster, ClusterMethod, CountTarget, DeviceRequest, Diffmap, Dpt,
     Explain, HarmonyIntegrate, Lsi, Metacells, Neighbors, PearsonResiduals, PhysicalOptions, Plan,
-    SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, Umap, one_of,
+    RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, Umap, one_of,
 };
 use cytoplex_store::{AtlasSource, StoreLayout};
 use pyo3::prelude::*;
@@ -85,6 +85,7 @@ impl Atlas {
     }
 
     /// `leiden` and `louvain`: one clustering node.
+    #[allow(clippy::too_many_arguments)] // the two methods' parameters
     fn cluster(
         &self,
         py: Python<'_>,
@@ -93,11 +94,18 @@ impl Atlas {
         resolution: Option<&Bound<'_, PyAny>>,
         seed: &Bound<'_, PyAny>,
         into: Option<&str>,
+        restrict_to: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let name = method.name();
-        let step = match method {
-            ClusterMethod::Leiden => ChainStep::Leiden,
-            ClusterMethod::Louvain => ChainStep::Louvain,
+        let restrict_to = restrict_to
+            .map(|value| chain::column_and_groups(py, name, "restrict_to", value))
+            .transpose()?
+            .map(|(column, groups)| RestrictTo { column, groups });
+        let step = match (method, &restrict_to) {
+            (ClusterMethod::Leiden, None) => ChainStep::Leiden,
+            (ClusterMethod::Leiden, Some(_)) => ChainStep::LeidenRestricted,
+            (ClusterMethod::Louvain, None) => ChainStep::Louvain,
+            (ClusterMethod::Louvain, Some(_)) => ChainStep::LouvainRestricted,
         };
         let into =
             (self.plan.into_or_default(step, into)).map_err(|error| to_py_err(py, &error))?;
@@ -107,6 +115,7 @@ impl Atlas {
             resolution: chain::optional_float(py, name, "resolution", resolution)?.unwrap_or(1.0),
             seed: chain::integer(py, name, "seed", seed, 0)?,
             into,
+            restrict_to,
         };
         self.derive(py, self.plan.cluster(parameters))
     }
@@ -1784,7 +1793,14 @@ impl Atlas {
     /// seed : int
     ///     Seed of the random steps (R7, R11: the same seed gives the same clusters).
     /// into : str or None, default=None
-    ///     The cell column written; ``None`` for ``"leiden"``.
+    ///     The cell column written; ``None`` for ``"leiden"``, or ``"leiden_R"`` with
+    ///     ``restrict_to``.
+    /// restrict_to : tuple of (str, list of str) or None, default=None
+    ///     Cluster only some cells again: a cell column of labels and the labels whose cells
+    ///     are clustered, together, on the part of the graph between them. Their new label is
+    ///     the old one, a comma and a number (``"3,0"``, ``"3,1"``; of several labels
+    ///     ``"3-4,0"``), number 0 the largest cluster. The other cells keep their label (a
+    ///     missing one stays missing). ``None`` clusters every cell.
     ///
     /// Returns
     /// -------
@@ -1795,11 +1811,16 @@ impl Atlas {
     /// ------
     /// PlanError
     ///     ``CP-E215``: ``resolution`` is not positive, ``seed`` is not an int of 0 or
-    ///     more, or ``into`` is not a valid column name.
+    ///     more, ``into`` is not a valid column name, or ``restrict_to`` is not a column of
+    ///     labels with a list of different labels; when collected, no cell has
+    ///     a label, or a new label is already the label of another cell.
     ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the cell column
-    ///     ``"leiden"``; pass ``into=`` to name the output.
+    ///     ``"leiden"`` (``"leiden_R"`` with ``restrict_to``); pass ``into=`` to name the output.
     /// MissingMemberError
     ///     ``CP-E109``: ``graph`` is not a cell graph of the plan.
+    /// ResolutionError
+    ///     ``CP-E210``: the column of ``restrict_to`` is not a cell column of the plan.
+    ///     ``CP-E214`` (when collected): no cell has one of its labels.
     ///
     /// Examples
     /// --------
@@ -1807,7 +1828,10 @@ impl Atlas {
     /// >>> atlas = atlas.neighbors(n_neighbors=2).leiden(seed=0)
     /// >>> print(str(atlas).splitlines()[0])
     /// LEIDEN "connectivities" -> "leiden" resolution=1 seed=0
-    #[pyo3(signature = (*, graph = "connectivities", resolution = None, seed, into = None))]
+    /// >>> atlas = atlas.leiden(restrict_to=("leiden", ["0"]), seed=0)
+    /// >>> print(str(atlas).splitlines()[0])
+    /// LEIDEN "connectivities" -> "leiden_R" resolution=1 seed=0 restrict_to="leiden" in ["0"]
+    #[pyo3(signature = (*, graph = "connectivities", resolution = None, seed, into = None, restrict_to = None))]
     fn leiden(
         &self,
         py: Python<'_>,
@@ -1819,8 +1843,21 @@ impl Atlas {
             PyAny,
         >,
         into: Option<&str>,
+        #[gen_stub(override_type(
+            type_repr = "tuple[builtins.str, collections.abc.Sequence[builtins.str]] | None",
+            imports = ("collections.abc",)
+        ))]
+        restrict_to: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        self.cluster(py, ClusterMethod::Leiden, graph, resolution, seed, into)
+        self.cluster(
+            py,
+            ClusterMethod::Leiden,
+            graph,
+            resolution,
+            seed,
+            into,
+            restrict_to,
+        )
     }
 
     /// Cluster the cells of a cell graph with Louvain (scanpy's ``louvain``).
@@ -1836,7 +1873,14 @@ impl Atlas {
     /// seed : int
     ///     Seed of the random steps (R7, R11: the same seed gives the same clusters).
     /// into : str or None, default=None
-    ///     The cell column written; ``None`` for ``"louvain"``.
+    ///     The cell column written; ``None`` for ``"louvain"``, or ``"louvain_R"`` with
+    ///     ``restrict_to``.
+    /// restrict_to : tuple of (str, list of str) or None, default=None
+    ///     Cluster only some cells again: a cell column of labels and the labels whose cells
+    ///     are clustered, together, on the part of the graph between them. Their new label is
+    ///     the old one, a comma and a number (``"3,0"``, ``"3,1"``; of several labels
+    ///     ``"3-4,0"``), number 0 the largest cluster. The other cells keep their label (a
+    ///     missing one stays missing). ``None`` clusters every cell.
     ///
     /// Returns
     /// -------
@@ -1847,11 +1891,16 @@ impl Atlas {
     /// ------
     /// PlanError
     ///     ``CP-E215``: ``resolution`` is not positive, ``seed`` is not an int of 0 or
-    ///     more, or ``into`` is not a valid column name.
+    ///     more, ``into`` is not a valid column name, or ``restrict_to`` is not a column of
+    ///     labels with a list of different labels; when collected, no cell has
+    ///     a label, or a new label is already the label of another cell.
     ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the cell column
-    ///     ``"louvain"``; pass ``into=`` to name the output.
+    ///     ``"louvain"`` (``"louvain_R"`` with ``restrict_to``); pass ``into=`` to name the output.
     /// MissingMemberError
     ///     ``CP-E109``: ``graph`` is not a cell graph of the plan.
+    /// ResolutionError
+    ///     ``CP-E210``: the column of ``restrict_to`` is not a cell column of the plan.
+    ///     ``CP-E214`` (when collected): no cell has one of its labels.
     ///
     /// Examples
     /// --------
@@ -1859,7 +1908,10 @@ impl Atlas {
     /// >>> atlas = atlas.neighbors(n_neighbors=2).louvain(seed=0)
     /// >>> print(str(atlas).splitlines()[0])
     /// LOUVAIN "connectivities" -> "louvain" resolution=1 seed=0
-    #[pyo3(signature = (*, graph = "connectivities", resolution = None, seed, into = None))]
+    /// >>> atlas = atlas.louvain(restrict_to=("louvain", ["0"]), seed=0)
+    /// >>> print(str(atlas).splitlines()[0])
+    /// LOUVAIN "connectivities" -> "louvain_R" resolution=1 seed=0 restrict_to="louvain" in ["0"]
+    #[pyo3(signature = (*, graph = "connectivities", resolution = None, seed, into = None, restrict_to = None))]
     fn louvain(
         &self,
         py: Python<'_>,
@@ -1871,8 +1923,21 @@ impl Atlas {
             PyAny,
         >,
         into: Option<&str>,
+        #[gen_stub(override_type(
+            type_repr = "tuple[builtins.str, collections.abc.Sequence[builtins.str]] | None",
+            imports = ("collections.abc",)
+        ))]
+        restrict_to: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        self.cluster(py, ClusterMethod::Louvain, graph, resolution, seed, into)
+        self.cluster(
+            py,
+            ClusterMethod::Louvain,
+            graph,
+            resolution,
+            seed,
+            into,
+            restrict_to,
+        )
     }
 
     /// Lay the cells of a cell graph out in a few dimensions (scanpy's ``umap``).

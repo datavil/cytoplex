@@ -127,6 +127,7 @@ fn write_fixture(name: &str, out: &Path) -> Option<Fixture> {
 
 fn params(method: ClusterMethod, resolution: f64, seed: u64) -> Cluster {
     Cluster {
+        restrict_to: None,
         method,
         graph: "connectivities".to_owned(),
         resolution,

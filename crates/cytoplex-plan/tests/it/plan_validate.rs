@@ -58,6 +58,7 @@ fn plan() -> Arc<Plan> {
         })
         .unwrap()
         .cluster(Cluster {
+            restrict_to: None,
             method: ClusterMethod::Leiden,
             graph: "connectivities".to_owned(),
             resolution: 1.0,

@@ -624,3 +624,17 @@ kind = "absolute"
 task = "6.26"
 tests = ["tests/test_gene_scores.py"]
 reason = "A t-value near 0 is a small difference of large sums: at most 2e-13 apart on pbmc3k."
+
+[subclusters.leiden_ari]
+value = 0.4
+kind = "floor"
+task = "10.2"
+tests = ["tests/test_subclusters.py"]
+reason = "Issue #84: inside one or two clusters of pbmc3k the split is not clear cut. Over 10 seeds scanpy agrees with itself at 0.50 to 0.90 (median 0.61) in one cluster, and cytoplex with scanpy at 0.39 to 0.86 (median 0.59); seed 0 gives 0.54. Quality is the strict check."
+
+[subclusters.quality_slack]
+value = 0.01
+kind = "margin"
+task = "10.2"
+tests = ["tests/test_subclusters.py"]
+reason = "Issue #84: as cluster.quality_slack, on the graph between the chosen cells (seed 0 is above scanpy; over 10 seeds both span about 0.01)."

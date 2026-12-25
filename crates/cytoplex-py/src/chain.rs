@@ -11,7 +11,7 @@ use cytoplex_error::CytoplexError;
 use cytoplex_plan::{GeneSetMethod, HvgFlavor, Metric, NeighborSearch, UmapInit};
 
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyFloat, PyInt, PyString, PyTuple};
+use pyo3::types::{PyBool, PyFloat, PyInt, PyList, PyString, PyTuple};
 
 use crate::errors::to_py_err;
 use crate::terminal::invalid;
@@ -278,6 +278,31 @@ pub fn optional_float(
         value,
         "it is not a number",
         "an int or a float, or None",
+    )?;
+    Err(to_py_err(py, &error))
+}
+
+/// A cell column and some of its labels, given as a tuple or list `(column, [label, ...])`:
+/// `CP-E215` for anything else (a single `str` of labels is one label, not a list).
+pub fn column_and_groups(
+    py: Python<'_>,
+    function: &str,
+    parameter: &str,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(String, Vec<String>)> {
+    if (value.is_instance_of::<PyTuple>() || value.is_instance_of::<PyList>())
+        && value.len()? == 2
+        && let Ok(column) = value.get_item(0)?.cast::<PyString>()
+    {
+        let groups = strings(py, function, parameter, &value.get_item(1)?)?;
+        return Ok((column.to_cow()?.into_owned(), groups));
+    }
+    let error = refuse(
+        function,
+        parameter,
+        value,
+        "it is not a column name and a list of its labels",
+        "a tuple such as (\"leiden\", [\"3\"])",
     )?;
     Err(to_py_err(py, &error))
 }

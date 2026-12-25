@@ -4,7 +4,8 @@
 //! column `into` to each block's computed columns (replacing one of that name), as a
 //! Polars `Enum` with the categories `"0"`, `"1"`, ... in number order: scanpy's
 //! categorical labels (`natsorted`), every cluster a category even where a later
-//! filter leaves it no cell. The plan declares an `Enum` without a category count
+//! filter leaves it no cell. A restricted clustering (issue #84) gives its own categories
+//! and may leave a cell without a label. The plan declares an `Enum` without a category count
 //! (known only once the clustering ran); a sink writes it as this `Enum`.
 //! Does not: cluster (see `leiden.rs`).
 
@@ -20,7 +21,7 @@ use crate::pipeline_block::PipelineBlock;
 pub(crate) struct ClusterLabels {
     name: String,
     /// (store table position, label), by position.
-    labels: Arc<Vec<(u64, u32)>>,
+    labels: Arc<Vec<(u64, Option<u32>)>>,
     categories: Arc<Vec<String>>,
     dtype: DataType,
 }
@@ -34,10 +35,20 @@ impl ClusterLabels {
         labels: &[u32],
         n_clusters: u32,
     ) -> Result<Self, CytoplexError> {
-        let mut by_cell: Vec<(u64, u32)> =
-            cells.iter().copied().zip(labels.iter().copied()).collect();
+        let categories = (0..n_clusters).map(|label| label.to_string()).collect();
+        Self::with_categories(name, cells, labels.iter().copied().map(Some), categories)
+    }
+
+    /// The column `name` of `categories[labels[i]]` (null for `None`) for the cell at table
+    /// position `cells[i]`.
+    pub(crate) fn with_categories(
+        name: &str,
+        cells: &[u64],
+        labels: impl Iterator<Item = Option<u32>>,
+        categories: Vec<String>,
+    ) -> Result<Self, CytoplexError> {
+        let mut by_cell: Vec<(u64, Option<u32>)> = cells.iter().copied().zip(labels).collect();
         by_cell.sort_unstable_by_key(|&(cell, _)| cell);
-        let categories: Vec<String> = (0..n_clusters).map(|label| label.to_string()).collect();
         let frozen = FrozenCategories::new(categories.iter().map(String::as_str))
             .map_err(|error| internal(name, &error.to_string()))?;
         Ok(Self {
@@ -60,7 +71,9 @@ impl ClusterLabels {
             .map(|cell| {
                 self.labels
                     .binary_search_by_key(cell, |&(position, _)| position)
-                    .map(|index| self.categories[self.labels[index].1 as usize].as_str())
+                    .map(|index| {
+                        (self.labels[index].1).map(|label| self.categories[label as usize].as_str())
+                    })
                     .map_err(|_| {
                         internal(
                             &self.name,
@@ -68,7 +81,7 @@ impl ClusterLabels {
                         )
                     })
             })
-            .collect::<Result<Vec<&str>, CytoplexError>>()?;
+            .collect::<Result<Vec<Option<&str>>, CytoplexError>>()?;
         let column = Series::new(self.name.as_str().into(), values)
             .strict_cast(&self.dtype)
             .map_err(|error| internal(&self.name, &error.to_string()))?;

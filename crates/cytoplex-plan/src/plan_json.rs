@@ -47,7 +47,7 @@ use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
 use crate::aggregate::AggregateHow;
-use crate::cluster::{Cluster, ClusterMethod};
+use crate::cluster::{Cluster, ClusterMethod, RestrictTo};
 use crate::cross_cell::{CrossCellOp, HvgFlavor};
 use crate::device_placement::DeviceRequest;
 use crate::diffmap::Diffmap;
@@ -279,12 +279,18 @@ enum Step {
         resolution: f64,
         seed: u64,
         into: String,
+        /// Only written for a restricted clustering.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        restrict_to: Option<RestrictTo>,
     },
     Louvain {
         graph: String,
         resolution: f64,
         seed: u64,
         into: String,
+        /// Only written for a restricted clustering.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        restrict_to: Option<RestrictTo>,
     },
     Umap {
         graph: String,
@@ -650,6 +656,7 @@ impl Step {
                     resolution,
                     seed,
                     into,
+                    restrict_to,
                 } = node.params().clone();
                 match method {
                     ClusterMethod::Leiden => Self::Leiden {
@@ -657,12 +664,14 @@ impl Step {
                         resolution,
                         seed,
                         into,
+                        restrict_to,
                     },
                     ClusterMethod::Louvain => Self::Louvain {
                         graph,
                         resolution,
                         seed,
                         into,
+                        restrict_to,
                     },
                 }
             }
@@ -1076,24 +1085,28 @@ impl Step {
                 resolution,
                 seed,
                 into,
+                restrict_to,
             } => input.cluster(Cluster {
                 method: ClusterMethod::Leiden,
                 graph,
                 resolution,
                 seed,
                 into,
+                restrict_to,
             }),
             Self::Louvain {
                 graph,
                 resolution,
                 seed,
                 into,
+                restrict_to,
             } => input.cluster(Cluster {
                 method: ClusterMethod::Louvain,
                 graph,
                 resolution,
                 seed,
                 into,
+                restrict_to,
             }),
             Self::Diffmap {
                 graph,

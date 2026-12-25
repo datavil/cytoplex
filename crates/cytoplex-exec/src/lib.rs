@@ -106,6 +106,7 @@ mod scrublet_threshold;
 mod shuffled_order;
 mod sink;
 mod statistics;
+mod subclusters;
 mod tfidf;
 mod transition_matrix;
 mod umap;

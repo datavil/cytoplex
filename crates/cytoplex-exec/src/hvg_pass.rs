@@ -19,7 +19,7 @@ use std::sync::Arc;
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{HvgFlavor, PearsonResiduals};
 use cytoplex_store::{CellBlock, CellValues};
-use polars::prelude::{DataFrame, DataType, IdxCa, IdxSize};
+use polars::prelude::{DataFrame, DataType, IdxCa, IdxSize, Series};
 
 use crate::hvg::{SeuratV3Fit, seurat_v3_fit};
 use crate::kernels::KernelValue;
@@ -432,20 +432,15 @@ impl HvgAccumulator {
     }
 }
 
-/// The batch of each row of `block`: its `batch_key` value as text, from the block's
-/// computed columns or else the stored cell table.
+/// The value of the column of `batch` in each row of `block` as text, from the block's
+/// computed columns or else the stored cell table (a null stays null).
 ///
 /// # Errors
-/// `CP-E215` for a null value (naming the cell); `CP-E113` if the column cannot be
-/// read or cast to text.
-/// The `batch_key` value of each row of `block` as text (`function` names the method in
-/// the error for a null batch).
-pub(crate) fn row_labels(
-    function: &str,
+/// `CP-E113` if the column cannot be read or cast to text.
+pub(crate) fn row_text(
     batch: &BatchColumn,
     block: &PipelineBlock,
-    rows: usize,
-) -> Result<Vec<String>, CytoplexError> {
+) -> Result<Series, CytoplexError> {
     let corrupt = |problem: String| CytoplexError::CorruptTable {
         path: format!("{}/cells.parquet", batch.store),
         problem,
@@ -469,9 +464,27 @@ pub(crate) fn row_labels(
             .take(&positions()?)
             .map_err(|error| corrupt(error.to_string()))?,
     };
-    let text = series
+    series
         .cast(&DataType::String)
-        .map_err(|error| corrupt(error.to_string()))?;
+        .map_err(|error| corrupt(error.to_string()))
+}
+
+/// The `batch_key` value of each row of `block` as text (`function` names the method in
+/// the error for a null batch).
+///
+/// # Errors
+/// `CP-E215` for a null value (naming the cell); those of [`row_text`].
+pub(crate) fn row_labels(
+    function: &str,
+    batch: &BatchColumn,
+    block: &PipelineBlock,
+    rows: usize,
+) -> Result<Vec<String>, CytoplexError> {
+    let corrupt = |problem: String| CytoplexError::CorruptTable {
+        path: format!("{}/cells.parquet", batch.store),
+        problem,
+    };
+    let text = row_text(batch, block)?;
     let text = text.str().map_err(|error| corrupt(error.to_string()))?;
     let mut labels = Vec::with_capacity(rows);
     for (row, value) in text.iter().enumerate() {

@@ -48,6 +48,10 @@ pub enum ChainStep {
     Leiden,
     /// `louvain`, into the cell column `louvain`.
     Louvain,
+    /// `leiden` with `restrict_to`, into the cell column `leiden_R` (scanpy's name).
+    LeidenRestricted,
+    /// `louvain` with `restrict_to`, into the cell column `louvain_R`.
+    LouvainRestricted,
     /// `metacells` (task 6.16), into the cell column `metacells` (and the cell
     /// embedding `metacells_centroids`).
     Metacells,
@@ -79,8 +83,8 @@ impl ChainStep {
             Self::Umap => "umap",
             Self::Diffmap => "diffmap",
             Self::Dpt => "dpt",
-            Self::Leiden => "leiden",
-            Self::Louvain => "louvain",
+            Self::Leiden | Self::LeidenRestricted => "leiden",
+            Self::Louvain | Self::LouvainRestricted => "louvain",
             Self::Metacells => "metacells",
             Self::HarmonyIntegrate => "harmony_integrate",
         }
@@ -102,6 +106,8 @@ impl ChainStep {
             Self::Dpt => "dpt_pseudotime",
             Self::Leiden => "leiden",
             Self::Louvain => "louvain",
+            Self::LeidenRestricted => "leiden_R",
+            Self::LouvainRestricted => "louvain_R",
             Self::Metacells => "metacells",
             Self::HarmonyIntegrate => "X_pca_harmony",
         }
@@ -118,7 +124,12 @@ impl ChainStep {
             Self::Pca | Self::Lsi | Self::Umap | Self::Diffmap | Self::HarmonyIntegrate => {
                 Written::Embedding
             }
-            Self::Leiden | Self::Louvain | Self::Metacells | Self::Dpt => Written::CellColumn,
+            Self::Leiden
+            | Self::Louvain
+            | Self::LeidenRestricted
+            | Self::LouvainRestricted
+            | Self::Metacells
+            | Self::Dpt => Written::CellColumn,
         }
     }
 }

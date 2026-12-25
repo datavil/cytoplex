@@ -92,7 +92,7 @@ pub use atomic_dir::check_target;
 pub use cell_block::{CellBlock, CellBlockParts, CellData, CellValues, DenseValues};
 pub use commit_check::CommitCheck;
 pub use concat::{ConcatOptions, concat};
-pub use concat_tables::Join;
+pub use concat_tables::{Join, natural_order};
 pub use csr::CsrMatrix;
 pub use embedding_io::{Embedding, FloatValues, PcaVariance, read_embedding};
 pub use export_h5ad::{
