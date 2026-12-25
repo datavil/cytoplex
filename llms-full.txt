@@ -4755,7 +4755,8 @@ A layer of a plan, a sparse cells x features matrix: read-only and lazy.
 
 Taken from ``Atlas.layer(name)``. It reads nothing: ``names()``, ``schema()`` and
 ``estimate()`` answer from metadata, and the terminals ``to_scipy()``,
-``to_batches(n_cells=...)`` and ``to_dense(max_bytes=...)`` run the plan (task 7.3). There is no implicit dense
+``to_batches(n_cells=...)``, ``to_shuffled_batches(n_cells=..., seed=...)`` and
+``to_dense(max_bytes=...)`` run the plan (task 7.3). There is no implicit dense
 array (R8): no ``__array__``, and dense output only through ``to_dense``. It has
 no method that changes it or the plan (R2).
 
@@ -4942,6 +4943,81 @@ Examples
 [(1, 3), (1, 3)]
 >>> sum(int(batch.sum()) for batch in matrix.to_batches(n_cells=4096))
 13
+
+### Matrix.to_shuffled_batches
+
+```python
+Matrix.to_shuffled_batches(*, n_cells: int, seed: int, epoch: int | None = None, mix_blocks: int | None = None, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> Iterator[tuple[scipy.sparse.csr_matrix, numpy.NDArray[numpy.int64]]]
+```
+
+Run the plan and return an iterator over the matrix in shuffled batches of cells.
+
+For training a model by stochastic gradient descent on data larger than memory.
+Each item is a batch and the numbers of its rows: a SciPy CSR matrix of ``n_cells``
+cells drawn at random, and their positions in ``Atlas.cell_ids()``, to look up
+labels pulled once from the cell table. Every cell comes exactly once per epoch.
+
+The stored blocks of cells (4096 cells by default) are read in a random order, and
+each cell is drawn from ``mix_blocks`` blocks' worth of cells held in memory. That
+is a full shuffle only if the store has no more blocks than that. Cells stored next
+to each other, such as those of one sample, otherwise stay together to a degree:
+the more of the blocks are held, the closer a batch is to a random one
+(docs/guide/training.md has numbers, and a PyTorch data set).
+
+The plan runs once, in this call, before the first batch, as in ``to_batches``. A
+plan with steps would run again for each epoch: ``collect()`` it first, and make
+the batches from the result.
+
+Parameters
+----------
+n_cells : int
+    Cells per batch, 1 or more; the last batch may have fewer.
+seed : int
+    Seed of the order (the same arguments give the same batches).
+epoch : int or None, default=None
+    The pass over the cells, 0 or more; ``None`` for 0. Each epoch of a seed has its
+    own order.
+mix_blocks : int or None, default=None
+    The blocks' worth of cells each cell is drawn from, 1 or more; ``None`` for 16
+    (65,536 cells). More blocks mix better and take more memory: up to 1.5 times
+    that many blocks of this layer, and a few blocks more.
+memory_limit : str or int or None, default=None
+    The most memory this call and the iterator may add to the process, as
+    ``to_batches`` takes it, with the cells held to draw from. It does not change
+    the batches: if it is too small, lower ``mix_blocks``.
+threads : int or None, default=None
+    Threads that run the plan; ``None`` for one per CPU core. The batches do
+    not depend on it (R11).
+progress : callable or None, default=None
+    Called as ``progress(done, total)`` on the calling thread while the plan
+    runs; never for a plain ``scan``, which runs nothing.
+
+Returns
+-------
+collections.abc.Iterator of (scipy.sparse.csr_matrix, numpy.ndarray)
+    Each batch as ``to_batches`` gives it, and the ``int64`` positions of its rows;
+    copies the caller owns (R2). The iterator goes over the matrix once.
+
+Raises
+------
+PlanError
+    ``CP-E215``: an argument that is not accepted.
+MemoryLimitError
+    ``CP-E401``: the plan, the cells held and a batch cannot fit within
+    ``memory_limit``; raised before anything runs.
+CorruptStoreError
+    ``CP-E127``: the store changed since the ``scan``, or, from the iterator,
+    between two batches.
+NotImplementedYetError
+    ``CP-E601``: the plan has a step the executor does not run yet.
+
+Examples
+--------
+>>> atlas = scan(store)
+>>> cell_ids = atlas.cell_ids()
+>>> batches = atlas.layer("counts").to_shuffled_batches(n_cells=1, seed=0)
+>>> sorted((cell_ids[rows].to_list(), int(batch.sum())) for batch, rows in batches)
+[(['AAAC-1'], 6), (['AAAG-1'], 7)]
 
 ### Matrix.to_dense
 

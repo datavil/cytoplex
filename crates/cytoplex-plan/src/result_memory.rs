@@ -29,6 +29,15 @@ use crate::plan_schema::PlanSchema;
 const READ_PERCENT: u128 = 300;
 /// The same for `to_anndata`, which reads each array of the file once.
 const ANNDATA_PERCENT: u128 = 125;
+/// What is held of the blocks shuffled batches are drawn from, in percent of the rows still
+/// to come: a third more at most.
+const MIXED_PERCENT: u128 = 150;
+/// Beside them, in percent of one block: the block read, and what macOS's allocator keeps of
+/// the parts of blocks freed (measured: 380 to 450 MB with blocks of 56 MB, for 1 to 16
+/// blocks held; with `MallocSpaceEfficient=1` nothing).
+const SHUFFLED_BLOCK_PERCENT: u128 = 800;
+/// Bytes per cell of their order: a `u32` each, and one more for the cells drawn from.
+const ORDER_BYTES: u128 = 8;
 /// Bytes pandas holds per row of a table's index (a Python string and its pointer).
 const PANDAS_INDEX_BYTES: u128 = 120;
 
@@ -48,6 +57,9 @@ pub enum Returned {
         /// Entries of the layer's densest cell block, in percent of the mean
         /// ([`crate::PhysicalOptions::densest_block_percent`]).
         densest_block_percent: u64,
+        /// The blocks' worth of cells held to draw shuffled batches from (issue #36); 0 for
+        /// batches in the stored order.
+        mix_blocks: u64,
     },
     /// This layer as a dense array of 4-byte values.
     Dense(String),
@@ -77,14 +89,22 @@ impl Returned {
                 layer,
                 n_cells,
                 densest_block_percent,
+                mix_blocks,
             } => {
-                let held = |cells: u64| {
+                let held = |cells: u64, share: u128| {
                     percent(
                         cells_bytes(schema, layer, cells, *densest_block_percent),
-                        READ_PERCENT,
+                        share,
                     )
                 };
-                held(*n_cells).saturating_add(held(schema.atlas().tiling.cell_block_size))
+                let block = schema.atlas().tiling.cell_block_size;
+                let blocks = match mix_blocks {
+                    0 => held(block, READ_PERCENT),
+                    _ => held(block, SHUFFLED_BLOCK_PERCENT)
+                        .saturating_add(held(block.saturating_mul(*mix_blocks), MIXED_PERCENT))
+                        .saturating_add(rows(schema, Axis::Cells) * ORDER_BYTES),
+                };
+                held(*n_cells, READ_PERCENT).saturating_add(blocks)
             }
             Self::Dense(layer) => {
                 let sparse = member_bytes(schema, &Member::Layer(layer.clone()));

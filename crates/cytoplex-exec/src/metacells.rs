@@ -202,7 +202,7 @@ fn nearest(point: &[f64], centroids: &[f64], width: usize) -> u32 {
 
 impl Draws {
     /// Uniform in `0..n` (multiply-shift).
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         // The product's high half is below `n`.
         #[allow(clippy::cast_possible_truncation)]
         let pick = ((u128::from(self.next_u64()) * n as u128) >> 64) as usize;

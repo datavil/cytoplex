@@ -944,13 +944,15 @@ fn results_are_priced_at_their_arrays() {
         3 * layer + N_CELLS * N_FEATURES * 4 + RUN
     );
     // A batch and a cell block (4,096 cells), each at most the whole layer, however dense.
-    let batches = |n_cells: u64, densest_block_percent: u64| {
+    let mixed = |n_cells: u64, densest_block_percent: u64, mix_blocks: u64| {
         memory(Returned::Batches {
             layer: "counts".to_owned(),
             n_cells,
             densest_block_percent,
+            mix_blocks,
         })
     };
+    let batches = |n_cells: u64, percent: u64| mixed(n_cells, percent, 0);
     let cells = |rows: u64, percent: u64| {
         let rows = rows.min(N_CELLS);
         let entries = (2_000_000 * rows).div_ceil(N_CELLS) * percent;
@@ -960,6 +962,17 @@ fn results_are_priced_at_their_arrays() {
         assert_eq!(
             batches(n_cells, percent),
             3 * cells(n_cells, percent) + 3 * cells(4_096, percent) + RUN
+        );
+    }
+    // Shuffled ones (issue #36): eight blocks, one and a half times those mixed, the order.
+    for mix_blocks in [1, 2, u64::MAX] {
+        assert_eq!(
+            mixed(100, 100, mix_blocks),
+            3 * cells(100, 100)
+                + 8 * cells(4_096, 100)
+                + (3 * cells(mix_blocks.saturating_mul(4_096), 100)).div_ceil(2)
+                + 8 * N_CELLS
+                + RUN
         );
     }
     assert_eq!(

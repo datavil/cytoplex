@@ -1712,6 +1712,22 @@ Run the plan and return an iterator over the matrix in batches of cells.
 13
 ```
 
+### Matrix.to_shuffled_batches
+
+```python
+Matrix.to_shuffled_batches(*, n_cells: int, seed: int, epoch: int | None = None, mix_blocks: int | None = None, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> Iterator[tuple[scipy.sparse.csr_matrix, numpy.NDArray[numpy.int64]]]
+```
+
+Run the plan and return an iterator over the matrix in shuffled batches of cells.
+
+```python
+>>> atlas = scan(store)
+>>> cell_ids = atlas.cell_ids()
+>>> batches = atlas.layer("counts").to_shuffled_batches(n_cells=1, seed=0)
+>>> sorted((cell_ids[rows].to_list(), int(batch.sum())) for batch, rows in batches)
+[(['AAAC-1'], 6), (['AAAG-1'], 7)]
+```
+
 ### Matrix.to_dense
 
 ```python

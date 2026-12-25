@@ -59,6 +59,7 @@ TERMINALS = [
     "to_anndata",
     "to_scipy",
     "to_batches",
+    "to_shuffled_batches",
     "to_dense",
     "to_numpy",
     "graph",
@@ -159,6 +160,15 @@ def _call(
                 digest.update(array.tobytes())
         return digest.hexdigest
 
+    def to_shuffled_batches() -> Callable[[], str]:
+        digest = hashlib.sha256()
+        for batch, rows in plan.layer("log1p").to_shuffled_batches(
+            n_cells=1_000, seed=0, mix_blocks=4, **run
+        ):
+            for array in (batch.indptr, batch.indices, batch.data, rows):
+                digest.update(array.tobytes())
+        return digest.hexdigest
+
     def to_dense() -> Callable[[], str]:
         array = plan.layer("log1p").to_dense(max_bytes=10**9, **run)
         return lambda: _digest(array)
@@ -248,6 +258,7 @@ def _call(
         to_anndata,
         to_scipy,
         to_batches,
+        to_shuffled_batches,
         to_dense,
         to_numpy,
         wide_pca,

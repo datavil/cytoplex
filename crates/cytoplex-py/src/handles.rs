@@ -35,10 +35,14 @@ use crate::errors::to_py_err;
 use crate::handoff;
 use crate::lazy_table;
 use crate::materialize::{Materialized, materialize};
+use crate::shuffled_batches::{Shuffle, ShuffledBatches};
 use crate::terminal;
 
 /// The temporary store of a `collect()`ed `Atlas`, shared by the handles taken from it.
 type Collected = Option<Arc<tempfile::TempDir>>;
+
+/// `to_shuffled_batches`' default `mix_blocks` (issue #36: measured in performance.md).
+const DEFAULT_MIX_BLOCKS: u64 = 16;
 
 /// The store holding the members `reads` of `plan`'s output (task 5.19), for the
 /// terminal `method`, with the shared run arguments and what it returns.
@@ -585,7 +589,8 @@ fn count(value: Option<u64>) -> String {
 ///
 /// Taken from ``Atlas.layer(name)``. It reads nothing: ``names()``, ``schema()`` and
 /// ``estimate()`` answer from metadata, and the terminals ``to_scipy()``,
-/// ``to_batches(n_cells=...)`` and ``to_dense(max_bytes=...)`` run the plan (task 7.3). There is no implicit dense
+/// ``to_batches(n_cells=...)``, ``to_shuffled_batches(n_cells=..., seed=...)`` and
+/// ``to_dense(max_bytes=...)`` run the plan (task 7.3). There is no implicit dense
 /// array (R8): no ``__array__``, and dense output only through ``to_dense``. It has
 /// no method that changes it or the plan (R2).
 ///
@@ -700,6 +705,51 @@ impl PyMatrix {
             Layer::Float32(matrix) => handoff::to_dense(py, method, &matrix, max_bytes),
             Layer::Uint32(matrix) => handoff::to_dense(py, method, &matrix, max_bytes),
         }
+    }
+
+    /// Run the plan for batches of `n_cells` cells, with `mix_blocks` blocks held for
+    /// shuffled ones (0 in the stored order), into the store they are read from.
+    // One parameter per argument of the terminals that call it.
+    #[allow(clippy::too_many_arguments)]
+    fn batches(
+        &self,
+        py: Python<'_>,
+        method: &str,
+        n_cells: u64,
+        mix_blocks: u64,
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Materialized> {
+        // Before the run: a missing SciPy fails early, and a Ctrl-C while NumPy is first
+        // imported is a KeyboardInterrupt here, but a panic inside the numpy crate.
+        py.import("scipy.sparse")?;
+        let plan = self.handle.plan();
+        let layer = self.handle.schema();
+        let reads = vec![Member::Layer(layer.name.clone())];
+        // Only a limit needs to know how dense a batch may be.
+        let densest_block_percent = match terminal::memory_limit(py, method, memory_limit)? {
+            Some(_) => py
+                .detach(|| terminal::densest_scanned_percent(plan, reads.clone()))
+                .map_err(|error| to_py_err(py, &error))?,
+            None => 100,
+        };
+        run(
+            py,
+            method,
+            plan,
+            reads,
+            &self.collected,
+            memory_limit,
+            threads,
+            progress,
+            &Returned::Batches {
+                layer: layer.name.clone(),
+                n_cells,
+                densest_block_percent,
+                mix_blocks,
+            },
+        )
     }
 }
 
@@ -894,36 +944,137 @@ impl PyMatrix {
     ) -> PyResult<MatrixBatches> {
         let method = "Matrix.to_batches";
         let n_cells = crate::chain::integer(py, method, "n_cells", n_cells, 1)?;
-        // Before the run: a missing SciPy fails early, and a Ctrl-C while NumPy is first
-        // imported is a KeyboardInterrupt here, but a panic inside the numpy crate.
-        py.import("scipy.sparse")?;
-        let plan = self.handle.plan();
-        let layer = self.handle.schema();
-        let reads = vec![Member::Layer(layer.name.clone())];
-        // Only a limit needs to know how dense a batch may be.
-        let densest_block_percent = match terminal::memory_limit(py, method, memory_limit)? {
-            Some(_) => py
-                .detach(|| terminal::densest_scanned_percent(plan, reads.clone()))
-                .map_err(|error| to_py_err(py, &error))?,
-            None => 100,
+        let store = self.batches(py, method, n_cells, 0, memory_limit, threads, progress)?;
+        let (plan, layer) = (self.handle.plan(), self.handle.schema());
+        py.detach(|| MatrixBatches::open(store, plan.schema(), &layer.name, layer.dtype, n_cells))
+            .map_err(|error| to_py_err(py, &error))
+    }
+
+    /// Run the plan and return an iterator over the matrix in shuffled batches of cells.
+    ///
+    /// For training a model by stochastic gradient descent on data larger than memory.
+    /// Each item is a batch and the numbers of its rows: a SciPy CSR matrix of ``n_cells``
+    /// cells drawn at random, and their positions in ``Atlas.cell_ids()``, to look up
+    /// labels pulled once from the cell table. Every cell comes exactly once per epoch.
+    ///
+    /// The stored blocks of cells (4096 cells by default) are read in a random order, and
+    /// each cell is drawn from ``mix_blocks`` blocks' worth of cells held in memory. That
+    /// is a full shuffle only if the store has no more blocks than that. Cells stored next
+    /// to each other, such as those of one sample, otherwise stay together to a degree:
+    /// the more of the blocks are held, the closer a batch is to a random one
+    /// (docs/guide/training.md has numbers, and a PyTorch data set).
+    ///
+    /// The plan runs once, in this call, before the first batch, as in ``to_batches``. A
+    /// plan with steps would run again for each epoch: ``collect()`` it first, and make
+    /// the batches from the result.
+    ///
+    /// Parameters
+    /// ----------
+    /// n_cells : int
+    ///     Cells per batch, 1 or more; the last batch may have fewer.
+    /// seed : int
+    ///     Seed of the order (the same arguments give the same batches).
+    /// epoch : int or None, default=None
+    ///     The pass over the cells, 0 or more; ``None`` for 0. Each epoch of a seed has its
+    ///     own order.
+    /// mix_blocks : int or None, default=None
+    ///     The blocks' worth of cells each cell is drawn from, 1 or more; ``None`` for 16
+    ///     (65,536 cells). More blocks mix better and take more memory: up to 1.5 times
+    ///     that many blocks of this layer, and a few blocks more.
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory this call and the iterator may add to the process, as
+    ///     ``to_batches`` takes it, with the cells held to draw from. It does not change
+    ///     the batches: if it is too small, lower ``mix_blocks``.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core. The batches do
+    ///     not depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread while the plan
+    ///     runs; never for a plain ``scan``, which runs nothing.
+    ///
+    /// Returns
+    /// -------
+    /// collections.abc.Iterator of (scipy.sparse.csr_matrix, numpy.ndarray)
+    ///     Each batch as ``to_batches`` gives it, and the ``int64`` positions of its rows;
+    ///     copies the caller owns (R2). The iterator goes over the matrix once.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: an argument that is not accepted.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan, the cells held and a batch cannot fit within
+    ///     ``memory_limit``; raised before anything runs.
+    /// CorruptStoreError
+    ///     ``CP-E127``: the store changed since the ``scan``, or, from the iterator,
+    ///     between two batches.
+    /// NotImplementedYetError
+    ///     ``CP-E601``: the plan has a step the executor does not run yet.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store)
+    /// >>> cell_ids = atlas.cell_ids()
+    /// >>> batches = atlas.layer("counts").to_shuffled_batches(n_cells=1, seed=0)
+    /// >>> sorted((cell_ids[rows].to_list(), int(batch.sum())) for batch, rows in batches)
+    /// [(['AAAC-1'], 6), (['AAAG-1'], 7)]
+    #[pyo3(signature = (*, n_cells, seed, epoch = None, mix_blocks = None, memory_limit = None, threads = None, progress = None))]
+    #[gen_stub(override_return_type(type_repr = "collections.abc.Iterator[tuple[scipy.sparse.csr_matrix, numpy.typing.NDArray[numpy.int64]]]", imports = ("collections.abc", "scipy.sparse", "numpy.typing", "numpy")))]
+    // One parameter per Python argument.
+    #[allow(clippy::too_many_arguments)]
+    fn to_shuffled_batches(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] n_cells: &Bound<
+            '_,
+            PyAny,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))] epoch: Option<
+            &Bound<'_, PyAny>,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        mix_blocks: Option<&Bound<'_, PyAny>>,
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<ShuffledBatches> {
+        let method = "Matrix.to_shuffled_batches";
+        let integer = |parameter, value: Option<&Bound<'_, PyAny>>, minimum, default| {
+            value.map_or(Ok(default), |value| {
+                crate::chain::integer(py, method, parameter, value, minimum)
+            })
         };
-        let store = run(
+        let n_cells = integer("n_cells", Some(n_cells), 1, 0)?;
+        let shuffle = Shuffle {
+            seed: integer("seed", Some(seed), 0, 0)?,
+            epoch: integer("epoch", epoch, 0, 0)?,
+            mix_blocks: integer("mix_blocks", mix_blocks, 1, DEFAULT_MIX_BLOCKS)?,
+        };
+        let store = self.batches(
             py,
             method,
-            plan,
-            reads,
-            &self.collected,
+            n_cells,
+            shuffle.mix_blocks,
             memory_limit,
             threads,
             progress,
-            &Returned::Batches {
-                layer: layer.name.clone(),
-                n_cells,
-                densest_block_percent,
-            },
         )?;
-        py.detach(|| MatrixBatches::open(store, plan.schema(), &layer.name, layer.dtype, n_cells))
-            .map_err(|error| to_py_err(py, &error))
+        let (plan, layer) = (self.handle.plan(), self.handle.schema());
+        py.detach(|| {
+            ShuffledBatches::open(
+                store,
+                plan.schema(),
+                &layer.name,
+                layer.dtype,
+                n_cells,
+                shuffle,
+            )
+        })
+        .map_err(|error| to_py_err(py, &error))
     }
 
     /// Run the plan and return the matrix as a dense NumPy array, if it fits.

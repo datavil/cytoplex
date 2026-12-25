@@ -28,6 +28,7 @@ pub mod plan_validate;
 pub mod qc;
 pub mod rank_genes;
 pub mod run;
+pub mod shuffled_batches;
 pub mod sink_h5ad;
 pub mod stage;
 pub mod stage_collect;

@@ -98,6 +98,7 @@ mod scale;
 mod scrublet;
 mod scrublet_pass;
 mod scrublet_threshold;
+mod shuffled_order;
 mod sink;
 mod statistics;
 mod tfidf;
@@ -133,6 +134,7 @@ pub use recipe::provenance_plan;
 pub use run_control::{Progress, RunControl};
 pub use scrublet::{Doublets, ScrubletBatch, ScrubletResult, scrublet};
 pub use scrublet_pass::ScrubletStatistics;
+pub use shuffled_order::shuffled_order;
 pub use sink::{SinkMode, check_sink_target};
 pub use statistics::{
     BatchStatistics, ClippedMoments, FeatureMoments, GivenEmbedding, HighlyVariableGeneStatistics,

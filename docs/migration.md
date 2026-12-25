@@ -139,6 +139,7 @@ its default Blosc compression too; `scan` decompresses that on one thread.
 | `adata.X.toarray()` | `atlas.layer("counts").to_dense(max_bytes=2**30)` | Dense only when asked, within a size you state (R8). |
 | `adata.obsm["X_pca"]` | `atlas.embedding("X_pca").to_numpy()` | |
 | `adata.obsp["connectivities"]` | `atlas.graph("connectivities").to_scipy()` | |
+| `anndata.experimental.AnnLoader(adata, batch_size=1024, shuffle=True)` | `atlas.layer("log1p").to_shuffled_batches(n_cells=1024, seed=0)` | Batches as SciPy matrices with the numbers of their rows, read from the store. For PyTorch see [Training](guide/training.md). |
 | `adata.n_obs`, `adata.n_vars` | `atlas.count_cells()`, `atlas.count_features()` | More in [Reading features](anndata_migration.md). |
 
 ## Running

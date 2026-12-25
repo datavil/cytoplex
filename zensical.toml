@@ -23,6 +23,7 @@ nav = [
   { "Learn" = [
     { "Getting started" = "guide/getting-started.md" },
     { "How to" = "guide/how-to.md" },
+    { "Training" = "guide/training.md" },
     { "Moving from scanpy" = "migration.md" },
     { "Reading features" = "anndata_migration.md" },
     { "Names in expressions" = "col_names.md" },

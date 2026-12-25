@@ -58,12 +58,8 @@ impl MatrixBatches {
         dtype: LayerDtype,
         batch_cells: u64,
     ) -> Result<Self, CytoplexError> {
-        if store.is_scanned_store() {
-            store.source.check_schema(scanned)?;
-        }
-        let schema = store.source.schema()?;
-        let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
-        let reader = store.source.layer_reader(layer, grid)?;
+        let reader = open_layer(&store, scanned, layer)?;
+        let n_cells = reader.grid().n_cells();
         let reading = Reading {
             reader,
             store,
@@ -75,9 +71,90 @@ impl MatrixBatches {
         };
         Ok(Self {
             // Without cells there is no batch, and nothing to keep.
-            reading: (schema.n_cells > 0).then_some(reading),
+            reading: (n_cells > 0).then_some(reading),
         })
     }
+}
+
+/// A reader of `layer` of `store`. `scanned` is the schema the plan was built on, for a
+/// store that is read in place.
+///
+/// # Errors
+/// `CP-E127` if the store is not the one scanned; those of opening the layer.
+pub fn open_layer(
+    store: &Materialized,
+    scanned: &AtlasSchema,
+    layer: &str,
+) -> Result<FilesystemLayerReader, CytoplexError> {
+    if store.is_scanned_store() {
+        store.source.check_schema(scanned)?;
+    }
+    let schema = store.source.schema()?;
+    let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
+    store.source.layer_reader(layer, grid)
+}
+
+/// The whole cell block of the cells `first..end`.
+pub fn read_block(
+    reader: &FilesystemLayerReader,
+    first: u64,
+    end: u64,
+) -> Result<CellBlock, CytoplexError> {
+    let cells = AxisSelection::Range(first..end);
+    let blocks = reader
+        .cell_blocks(&cells, &AxisSelection::All, NonZeroUsize::MIN)?
+        .next();
+    match blocks {
+        Some(block) => Ok(block?.block),
+        None => unreachable!("a selection of cells yields their block"),
+    }
+}
+
+/// A value type of a stored layer.
+pub trait Stored: Copy {
+    /// Its name in the schema.
+    const DTYPE: LayerDtype;
+    /// `values`, if they are of this type.
+    fn of(values: CellValues<'_>) -> Option<&[Self]>;
+}
+
+impl Stored for f32 {
+    const DTYPE: LayerDtype = LayerDtype::Float32;
+    fn of(values: CellValues<'_>) -> Option<&[Self]> {
+        match values {
+            CellValues::F32(values) => Some(values),
+            CellValues::U32(_) => None,
+        }
+    }
+}
+
+impl Stored for u32 {
+    const DTYPE: LayerDtype = LayerDtype::Uint32;
+    fn of(values: CellValues<'_>) -> Option<&[Self]> {
+        match values {
+            CellValues::U32(values) => Some(values),
+            CellValues::F32(_) => None,
+        }
+    }
+}
+
+/// The values of a block of `layer`, of the type the schema gives.
+///
+/// # Errors
+/// `CP-E108`'s kind, [`CytoplexError::LayerDtype`], if they are of the other one.
+pub fn values_of<'a, T: Stored>(
+    block: &'a CellBlock,
+    layer: &str,
+) -> Result<&'a [T], CytoplexError> {
+    T::of(block.data()).ok_or_else(|| CytoplexError::LayerDtype {
+        layer: layer.to_owned(),
+        stored: match block.data() {
+            CellValues::F32(_) => layer_dtype_name(LayerDtype::Float32),
+            CellValues::U32(_) => layer_dtype_name(LayerDtype::Uint32),
+        }
+        .to_owned(),
+        requested: layer_dtype_name(T::DTYPE).to_owned(),
+    })
 }
 
 impl Reading {
@@ -88,30 +165,16 @@ impl Reading {
     /// The next batch, from one version of the store.
     fn next_batch(&mut self) -> Result<Layer, CytoplexError> {
         let batch = match self.dtype {
-            LayerDtype::Float32 => self
-                .build(|values| match values {
-                    CellValues::F32(values) => Some(values),
-                    CellValues::U32(_) => None,
-                })
-                .map(Layer::Float32),
-            LayerDtype::Uint32 => self
-                .build(|values| match values {
-                    CellValues::U32(values) => Some(values),
-                    CellValues::F32(_) => None,
-                })
-                .map(Layer::Uint32),
+            LayerDtype::Float32 => self.build().map(Layer::Float32),
+            LayerDtype::Uint32 => self.build().map(Layer::Uint32),
         };
         // A replaced store explains any other error, so it is reported first.
         self.store.source.check_scanned()?;
         batch
     }
 
-    /// Copy the rows of the next batch out of the cell blocks that hold them; `typed`
-    /// gives a block's values if they are of the layer's dtype.
-    fn build<T: Copy>(
-        &mut self,
-        typed: impl for<'a> Fn(CellValues<'a>) -> Option<&'a [T]>,
-    ) -> Result<CsrMatrix<T>, CytoplexError> {
+    /// Copy the rows of the next batch out of the cell blocks that hold them.
+    fn build<T: Stored>(&mut self) -> Result<CsrMatrix<T>, CytoplexError> {
         let (n_cells, size) = (
             self.reader.grid().n_cells(),
             self.reader.grid().cell_block_size(),
@@ -131,22 +194,14 @@ impl Reading {
             let block_end = (block_first + size).min(n_cells);
             let block = match self.block.take() {
                 Some(block) => block,
-                None => self.read_block(block_first, block_end)?,
+                None => read_block(&self.reader, block_first, block_end)?,
             };
             let stop = end.min(block_end);
             let rows = &block.indptr()
                 [(self.next_cell - block_first) as usize..=(stop - block_first) as usize];
             let (from, to) = (rows[0], rows[rows.len() - 1]);
             let entries = from as usize..to as usize;
-            let values = typed(block.data()).ok_or_else(|| CytoplexError::LayerDtype {
-                layer: self.layer.clone(),
-                stored: match block.data() {
-                    CellValues::F32(_) => layer_dtype_name(LayerDtype::Float32),
-                    CellValues::U32(_) => layer_dtype_name(LayerDtype::Uint32),
-                }
-                .to_owned(),
-                requested: layer_dtype_name(self.dtype).to_owned(),
-            })?;
+            let values = values_of::<T>(&block, &self.layer)?;
             let before = batch.indices.len() as u64;
             batch
                 .indptr
@@ -164,19 +219,6 @@ impl Reading {
         batch.indices.shrink_to_fit();
         batch.data.shrink_to_fit();
         Ok(batch)
-    }
-
-    /// The whole cell block of the cells `first..end`.
-    fn read_block(&self, first: u64, end: u64) -> Result<CellBlock, CytoplexError> {
-        let cells = AxisSelection::Range(first..end);
-        let blocks = self
-            .reader
-            .cell_blocks(&cells, &AxisSelection::All, NonZeroUsize::MIN)?
-            .next();
-        match blocks {
-            Some(block) => Ok(block?.block),
-            None => unreachable!("a selection of cells yields their block"),
-        }
     }
 }
 

@@ -3455,6 +3455,33 @@ Memory: peak of the process less that of one that stops before the steps.
   tells them apart soon: on a PCA tiled six times with little noise (102,246 cells) scanpy was
   stopped after 5 minutes, and cytoplex gives up after about as long (`CP-E215`).
 
+## Shuffled batches for training (issue #36)
+
+Dec 25, 2026, Apple M4 Pro (12 cores) on battery with other work running (load 8 to 13). Medians of 5
+interleaved rounds, one process per run. Simulated counts, 1,710 values per cell, 25,091 genes, batches of
+1,024 cells. Memory: what the run adds to the process.
+
+| Batches of | Cells | First batch (ms) | Each later one (ms) | One epoch (s) | Memory (MB) |
+| --- | --- | --- | --- | --- | --- |
+| `to_shuffled_batches`, 16 blocks | 200,000 | 413 | 5.5 | 1.5 | 1,684 |
+| `to_shuffled_batches`, all 49 blocks | 200,000 | 1,199 | 1.6 | 1.5 | 3,419 |
+| `to_shuffled_batches`, 16 blocks | 800,000 | 399 | 6.8 | 5.7 | 1,752 |
+| `to_batches` (stored order) | 200,000 | 28 | 5.2 | 1.0 | 316 |
+| `to_scipy()`, then random rows of it | 200,000 | 454 | 1.3 | 0.7 | 2,967 |
+| `take_cells(1024 random IDs)` | 200,000 | 495 | 473 | 93 (computed) | 742 |
+
+- **86 times faster than a plan run per batch,** which grows with the store: about 2 ms per 1,000 cells before the
+  first value is read (1.6 s at 800,000 cells). This is why the blocks are read directly, and
+  not by a few lines of Python around `take_cells`.
+- **A matrix that fits in memory is twice as fast there.** `to_shuffled_batches` is for those that do not.
+- **Mixing:** [the table](docs/guide/training.md#how-well-the-cells-are-mixed) of the training page. Drawing from a pool
+  refilled one block at a time mixes as well as shuffling groups of twice as many blocks (a
+  prototype's distance 0.23 against 0.38 for 16 blocks), and no batch is left with the last block alone.
+- **Memory limits:** the cells held take what is computed (1,231 MB for 16 blocks with
+  `MallocSpaceEfficient=1`). macOS's allocator keeps 380 to 450 MB of freed memory more, which a
+  `memory_limit` counts. `to_batches` does not count its own: with the least limit it accepts here,
+  224 MB, it adds 347.
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

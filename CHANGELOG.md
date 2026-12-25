@@ -29,6 +29,11 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   pseudotime of every cell from a root cell, as scanpy's `tl.diffmap` and `tl.dpt`. They write
   the embedding `X_diffmap` and the cell column `dpt_pseudotime`. The root is named by its
   `cell_id`. Branchings are not computed. (#41)
+- `Matrix.to_shuffled_batches(n_cells=..., seed=..., epoch=0, mix_blocks=16)` returns an iterator
+  over the cells of a layer in random batches, for training a model on data larger than memory.
+  Each item is a SciPy CSR matrix and the numbers of its rows, which find the labels. Every
+  cell comes once per epoch, and the same arguments give the same batches. The new page
+  "Training on shuffled batches" shows it with PyTorch, which stays optional. (#36)
 - Analytic Pearson residuals, as scanpy's `experimental.pp`, on raw counts (#40):
   - `highly_variable_genes(flavor="pearson_residuals", n_top_genes=2000)`, with `theta`, `clip` and
     `batch_key`, ranks the features by the variance of their residuals (`residual_variances`).
