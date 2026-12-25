@@ -8,7 +8,9 @@
 
 use cytoplex_algo::{DifferentialTest, PValueCorrection};
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::{GeneSetMethod, HvgFlavor, Metric, NeighborSearch, TsneInit, UmapInit};
+use cytoplex_plan::{
+    CellTypeScores, GeneSetMethod, HvgFlavor, Metric, NeighborSearch, TsneInit, UmapInit,
+};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyFloat, PyInt, PyList, PyString, PyTuple};
@@ -117,6 +119,19 @@ pub fn gene_set_method(
         &[
             ("ulm", GeneSetMethod::Ulm),
             ("aucell", GeneSetMethod::Aucell { n_up, seed }),
+        ],
+    )
+}
+
+/// `scores` of `annotate_cell_types`.
+pub fn cell_type_scores(value: &str) -> Result<CellTypeScores, CytoplexError> {
+    choose(
+        "annotate_cell_types",
+        "scores",
+        value,
+        &[
+            ("probability", CellTypeScores::Probability),
+            ("decision", CellTypeScores::Decision),
         ],
     )
 }

@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use cytoplex_core::{
-    AtlasSchema, Axis, Expr, ExprAxis, ExprNode, FeatureIds, FeatureQcMetric, Source,
+    AtlasSchema, Axis, ColumnDtype, Expr, ExprAxis, ExprNode, FeatureIds, FeatureQcMetric, Source,
 };
 use cytoplex_plan::{
     Columns, CountTarget, CrossCellOp, ElementwiseOp, GivenValues, JoinedValues, MapElementwise,
@@ -1142,6 +1142,27 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
             data.cells
                 .with_column(Column::new(params.into.as_str().into(), scores))
                 .unwrap();
+        }
+        CrossCellOp::AnnotateCellTypes {
+            layer: name,
+            params,
+        } => {
+            // A stand-in: the first type for every cell, its total as every number.
+            let totals: Vec<f64> = layer(data, name)?
+                .iter()
+                .map(|row| row.iter().sum::<f64>())
+                .collect();
+            for column in params.columns() {
+                let name = column.name.as_str().into();
+                let values = match column.dtype {
+                    ColumnDtype::Float64 => Column::new(name, &totals),
+                    _ => Column::new(
+                        name,
+                        vec![params.model.cell_types[0].as_str(); totals.len()],
+                    ),
+                };
+                data.cells.with_column(values).unwrap();
+            }
         }
         CrossCellOp::ScoreGeneSets {
             layer: name,

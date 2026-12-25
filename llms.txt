@@ -1093,6 +1093,25 @@ SCORE_GENE_SETS "counts" -> "ulm_*" sets=['TF1', 'TF2'] targets=3 method=ulm min
 ['cell_id', 'ulm_TF1', 'ulm_TF2']
 ```
 
+### Atlas.annotate_cell_types
+
+```python
+Atlas.annotate_cell_types(model: str | os.PathLike[str], /, *, by: Literal['id', 'symbol'] = 'id', layer: str | None = None, clusters: str | None = None, min_proportion: float | None = None, min_probability: float | None = None, scores: Literal['probability', 'decision'] | None = None, prefix: str = '') -> Atlas
+```
+
+Label each cell with a pretrained CellTypist model (celltypist's ``annotate``).
+
+```python
+``model`` is the path of a model of two cell types.
+
+>>> atlas = scan(store).normalize_total(1e4, layer="counts").log1p()
+>>> labelled = atlas.annotate_cell_types(model)
+>>> print(str(labelled).splitlines()[0])
+ANNOTATE_CELL_TYPES "log1p" -> "predicted_labels" model="model.pkl" cell_types=2 features=2/3
+>>> labelled.select("predicted_labels", "conf_score").columns
+['cell_id', 'predicted_labels', 'conf_score']
+```
+
 ### Atlas.rank_genes_groups
 
 ```python

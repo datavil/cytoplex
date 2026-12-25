@@ -36,6 +36,7 @@ import numpy as np
 import polars as pl
 import pytest
 from cytoplex import Atlas
+from fixtures.celltypist_models import model_bytes
 
 # pandas, scipy and anndata ship without complete type information; strict pyright
 # sees their members as unknown.
@@ -73,6 +74,7 @@ TERMINALS = [
     "tfidf_lsi",
     "gene_scores",
     "sample_downsample",
+    "cell_types",
 ]
 # The most a whole layer may add when read, in sizes of the matrix returned. Unsorted rows
 # are read and sorted in the matrix itself (1.0). Beside it are the ``float64`` values of
@@ -232,6 +234,19 @@ def _call(
         ).cells.to_polars(**run)
         return lambda: _digest(frame["total"].to_numpy())
 
+    def cell_types() -> Callable[[], str]:
+        ids = plan.features.to_polars()["feature_id"].to_list()
+        rng = np.random.default_rng(0)
+        path = store.parent / "model.pkl"
+        names = [f"type {index}" for index in range(30)]
+        weights = rng.normal(size=(30, len(ids)))
+        path.write_bytes(model_bytes(names, ids, weights, np.zeros(30)))
+        atlas = plan.annotate_cell_types(path, clusters="group", scores="decision")
+        scores = atlas.select("majority_voting", "conf_score", *names, **run)
+        labels = scores["majority_voting"].cast(pl.String).to_list()
+        numbers = scores.drop("cell_id", "majority_voting").to_numpy()
+        return lambda: _digest(np.array(labels), numbers)
+
     def graph() -> Callable[[], str]:
         atlas = plan.pca(layer="log1p", into="X_pca", n_components=5, seed=0)
         atlas = atlas.filter(cytoplex.cell_column("group") == "g0")
@@ -299,6 +314,7 @@ def _call(
         tfidf_lsi,
         gene_scores,
         sample_downsample,
+        cell_types,
         graph,
         to_polars,
         genes,

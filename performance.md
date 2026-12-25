@@ -3558,6 +3558,24 @@ median of 3 interleaved runs; trustworthiness with 5 neighbours (up to 5,000 cel
   scanpy 671, openTSNE 961. At 100,000 cells the step added 512 MB, and `estimate()` says 705;
   with perplexity 100, 1,633 and 2,057.
 
+## CellTypist models against celltypist (issue #38)
+
+Dec 26, 2026, Apple M4 Pro (12 cores) in use by other work, celltypist 1.7.1, the inputs of the gene set
+scores above. pbmc3k with the published `Immune_All_Low` (98 types, 3,094 of its 6,639 genes
+shared), the simulated cells with a random model of the same size whose genes are all shared.
+Labels, the vote within given clusters of about 25 cells and every type's probability. Seconds:
+the fastest call of two processes of 3 calls each. Peak: what the first call adds to the process.
+
+| Input | cytoplex (s) | celltypist (s) | cytoplex peak (MB) | celltypist peak (MB) |
+| --- | --- | --- | --- | --- |
+| pbmc3k | 0.16 | 0.56 | 201 | 265 |
+| 30,000 cells | 1.1 | 1.3 | 940 | 4,606 |
+
+- **About as fast on the larger input:** celltypist multiplies one dense matrix with the matrix
+  already in memory; cytoplex's time includes reading the store and the model.
+- **The peak is the layer**, held for the second pass. With `memory_limit="400MB"` it is 282 MB and
+  the call takes 3.0 s.
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

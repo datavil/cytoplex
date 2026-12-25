@@ -43,6 +43,7 @@ use cytoplex_core::{
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
+use crate::annotate::AnnotateCellTypes;
 use crate::downsample::CountTarget;
 use crate::gene_scores::{ScoreGeneSets, ScoreGenes};
 use crate::lsi::Lsi;
@@ -193,6 +194,13 @@ pub enum CrossCellOp {
         /// The sets, the method and the columns written.
         params: ScoreGeneSets,
     },
+    /// Each cell's type by a pretrained classifier from `layer` (issue #38).
+    AnnotateCellTypes {
+        /// The input layer.
+        layer: String,
+        /// The model, CellTypist's arguments and the columns written.
+        params: AnnotateCellTypes,
+    },
 }
 
 /// `pca`'s feature set as JSON: the expression's entries ([`ExprJson`]), as the plan JSON
@@ -325,6 +333,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::Scrublet { .. } => "SCRUBLET",
             CrossCellOp::ScoreGenes { .. } => "SCORE_GENES",
             CrossCellOp::ScoreGeneSets { .. } => "SCORE_GENE_SETS",
+            CrossCellOp::AnnotateCellTypes { .. } => "ANNOTATE_CELL_TYPES",
             CrossCellOp::NormalizePearsonResiduals { .. } => "NORMALIZE_PEARSON_RESIDUALS",
         }
     }
@@ -340,6 +349,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::Scrublet { .. } => "scrublet",
             CrossCellOp::ScoreGenes { .. } => "score_genes",
             CrossCellOp::ScoreGeneSets { .. } => "score_gene_sets",
+            CrossCellOp::AnnotateCellTypes { .. } => "annotate_cell_types",
             CrossCellOp::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
         }
     }
@@ -446,6 +456,9 @@ impl LogicalNode for CrossCell {
             CrossCellOp::Scrublet { layer, params } => write!(formatter, "{layer:?} {params}"),
             CrossCellOp::ScoreGenes { layer, params } => write!(formatter, "{layer:?} {params}"),
             CrossCellOp::ScoreGeneSets { layer, params } => write!(formatter, "{layer:?} {params}"),
+            CrossCellOp::AnnotateCellTypes { layer, params } => {
+                write!(formatter, "{layer:?} {params}")
+            }
         }
     }
 }
@@ -564,6 +577,9 @@ impl Transform for CrossCell {
             CrossCellOp::Scrublet { params, .. } => with_cell_columns(input, params.columns()),
             CrossCellOp::ScoreGenes { params, .. } => with_cell_columns(input, params.columns()),
             CrossCellOp::ScoreGeneSets { params, .. } => with_cell_columns(input, params.columns()),
+            CrossCellOp::AnnotateCellTypes { params, .. } => {
+                with_cell_columns(input, params.columns())
+            }
         }
     }
 
@@ -578,7 +594,8 @@ impl Transform for CrossCell {
             | CrossCellOp::Lsi { .. }
             | CrossCellOp::Scrublet { .. }
             | CrossCellOp::ScoreGenes { .. }
-            | CrossCellOp::ScoreGeneSets { .. } => None,
+            | CrossCellOp::ScoreGeneSets { .. }
+            | CrossCellOp::AnnotateCellTypes { .. } => None,
         }
     }
 
@@ -592,7 +609,8 @@ impl Transform for CrossCell {
             | CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Scrublet { .. }
             | CrossCellOp::ScoreGenes { .. }
-            | CrossCellOp::ScoreGeneSets { .. } => None,
+            | CrossCellOp::ScoreGeneSets { .. }
+            | CrossCellOp::AnnotateCellTypes { .. } => None,
         }
     }
 }

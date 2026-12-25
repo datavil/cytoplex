@@ -21,10 +21,10 @@ use cytoplex_core::{
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    Cluster, ClusterMethod, CountTarget, Diffmap, Dpt, GeneSet, GeneSetMethod, GivenValues,
-    HvgFlavor, Metric, NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan,
-    RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Sink, Tsne, TsneInit, Umap,
-    UmapInit, WithEmbedding,
+    AnnotateCellTypes, CellTypeModel, CellTypeScores, Cluster, ClusterMethod, CountTarget, Diffmap,
+    Dpt, GeneSet, GeneSetMethod, GivenValues, HvgFlavor, Metric, NeighborSearch, Neighbors,
+    PLAN_JSON_VERSION, PearsonResiduals, Plan, RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes,
+    Scrublet, Sink, Tsne, TsneInit, Umap, UmapInit, WithEmbedding,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -685,6 +685,28 @@ fn corpus() -> Vec<Arc<Plan>> {
             .unwrap(),
         );
     }
+    // Cell types.
+    let types = AnnotateCellTypes::new(Arc::new(CellTypeModel {
+        name: "Ünï.pkl".to_owned(),
+        cell_types: vec!["a/b".to_owned(), "c d".to_owned()],
+        n_features: 9,
+        features: vec!["G3".to_owned(), "G1".to_owned()],
+        same_symbol: std::collections::BTreeMap::from([("G1".to_owned(), vec!["G2".to_owned()])]),
+        means: vec![0.1 + 0.2, 0.0],
+        scales: vec![1e-300, 2.0],
+        coefficients: vec![-1.5, f64::from(0.1_f32)],
+        intercepts: vec![-0.5],
+    }));
+    plans.push(base.annotate_cell_types(None, types.clone()).unwrap());
+    let types = AnnotateCellTypes {
+        clusters: Some("batch".to_owned()),
+        min_proportion: 0.1 + 0.2,
+        min_probability: Some(0.5),
+        scores: Some(CellTypeScores::Decision),
+        prefix: "ct_".to_owned(),
+        ..types
+    };
+    plans.push(base.annotate_cell_types(Some("counts"), types).unwrap());
     // Sinks end plans.
     for sink in [
         Sink::Zarr {

@@ -140,6 +140,7 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "scrublet",
         "score_genes",
         "score_gene_sets",
+        "annotate_cell_types",
         "rank_genes_groups",
         "differential_expression",
         "on",

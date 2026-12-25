@@ -20,6 +20,7 @@ import cytoplex.qc
 import polars as pl
 import pytest
 from cytoplex import _cytoplex, cell_column, feature_column
+from fixtures.celltypist_models import model_bytes
 
 
 def _store(folder: Path) -> Path:
@@ -185,6 +186,11 @@ def test_algorithm_arguments_are_coded(store: Path) -> None:
             cytoplex.PlanError,
             "CP-E215",
             lambda: counts.score_genes([], seed=0),
+        ),
+        (
+            cytoplex.PlanError,
+            "CP-E215",
+            lambda: counts.annotate_cell_types("absent.pkl"),
         ),
         (
             cytoplex.PlanError,
@@ -373,6 +379,7 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "scrublet",
         "score_genes",
         "score_gene_sets",
+        "annotate_cell_types",
         "harmony_integrate",
         "rank_genes_groups",
         "on",
@@ -407,7 +414,14 @@ def test_docstring_examples_run(tmp_path: Path, source: str) -> None:
         assert "Examples" in docstring, name
         folder = tmp_path / source / name
         folder.mkdir(parents=True)
+        model = folder / "model.pkl"
+        model.write_bytes(
+            model_bytes(
+                ["A", "B"], ["ENSG01", "ENSG02", "none"], [[1.0, -1.0, 2.0]], [0.5]
+            )
+        )
         globs: dict[str, object] = {
+            "model": model,
             "scan": _cytoplex.scan,
             "store": _store(folder),
             "cell_column": cell_column,

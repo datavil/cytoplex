@@ -13,9 +13,10 @@ use std::sync::Arc;
 
 use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, FeatureQcMetric, Literal};
 use cytoplex_plan::{
-    Blocks, Cluster, ClusterMethod, Device, GeneSet, GeneSetMethod, HvgFlavor, Member, Metric,
-    NeighborSearch, Neighbors, OptimizeOptions, Output, PCA_MAX_POWER_ITERATIONS, PhysicalOptions,
-    PhysicalPlan, Plan, ScoreGeneSets, ScoreGenes, Sink, physical_plan,
+    AnnotateCellTypes, Blocks, CellTypeModel, Cluster, ClusterMethod, Device, GeneSet,
+    GeneSetMethod, HvgFlavor, Member, Metric, NeighborSearch, Neighbors, OptimizeOptions, Output,
+    PCA_MAX_POWER_ITERATIONS, PhysicalOptions, PhysicalPlan, Plan, ScoreGeneSets, ScoreGenes, Sink,
+    physical_plan,
 };
 
 use support::scan;
@@ -75,6 +76,24 @@ fn last(plan: &Arc<Plan>) -> (Option<Device>, u32, u32, bool, Blocks) {
 }
 
 const C: Blocks = Blocks::Cells(4096);
+
+/// A small model over the plan's features.
+fn cell_types(clusters: Option<&str>) -> AnnotateCellTypes {
+    AnnotateCellTypes {
+        clusters: clusters.map(str::to_owned),
+        ..AnnotateCellTypes::new(Arc::new(CellTypeModel {
+            name: "Ünï.pkl".to_owned(),
+            cell_types: vec!["a/b".to_owned(), "c d".to_owned()],
+            n_features: 9,
+            features: vec!["G3".to_owned(), "G1".to_owned()],
+            same_symbol: std::collections::BTreeMap::new(),
+            means: vec![0.1 + 0.2, 0.0],
+            scales: vec![1e-300, 2.0],
+            coefficients: vec![-1.5, f64::from(0.1_f32)],
+            intercepts: vec![-0.5],
+        }))
+    }
+}
 
 /// One plan per node kind and variant, with the passes its last node must show.
 fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
@@ -231,6 +250,22 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
                 },
             )
             .unwrap(),
+            2,
+            1,
+            C,
+        ),
+        (
+            "annotate_cell_types",
+            base.annotate_cell_types(Some("counts"), cell_types(None))
+                .unwrap(),
+            1,
+            0,
+            C,
+        ),
+        (
+            "annotate_cell_types with clusters",
+            base.annotate_cell_types(Some("counts"), cell_types(Some("batch")))
+                .unwrap(),
             2,
             1,
             C,

@@ -47,6 +47,7 @@ use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
 use crate::aggregate::AggregateHow;
+use crate::annotate::{AnnotateCellTypes, CellTypeModel, CellTypeScores};
 use crate::cluster::{Cluster, ClusterMethod, RestrictTo};
 use crate::cross_cell::{CrossCellOp, HvgFlavor};
 use crate::device_placement::DeviceRequest;
@@ -249,6 +250,16 @@ enum Step {
         scoring: GeneSetMethod,
         min_targets: u64,
         into: String,
+    },
+    /// `annotate_cell_types` (issue #38): the model by value, its features as IDs.
+    AnnotateCellTypes {
+        layer: String,
+        model: CellTypeModel,
+        clusters: Option<String>,
+        min_proportion: f64,
+        min_probability: Option<f64>,
+        scores: Option<CellTypeScores>,
+        prefix: String,
     },
     WithCells {
         columns: Vec<ColumnJson>,
@@ -626,6 +637,15 @@ impl Step {
                     min_targets: params.min_targets,
                     into: params.into,
                 },
+                CrossCellOp::AnnotateCellTypes { layer, params } => Self::AnnotateCellTypes {
+                    layer,
+                    model: params.model.as_ref().clone(),
+                    clusters: params.clusters,
+                    min_proportion: params.min_proportion,
+                    min_probability: params.min_probability,
+                    scores: params.scores,
+                    prefix: params.prefix,
+                },
             },
             Plan::WithColumns(node) => match node.params().columns() {
                 Columns::Cells(columns) => Self::WithCells {
@@ -871,6 +891,7 @@ impl Step {
             Self::Scrublet { .. } => "scrublet",
             Self::ScoreGenes { .. } => "score_genes",
             Self::ScoreGeneSets { .. } => "score_gene_sets",
+            Self::AnnotateCellTypes { .. } => "annotate_cell_types",
             Self::WithCells { .. } => "with_cells",
             Self::WithFeatures { .. } => "with_features",
             Self::JoinCells { .. } => "join_cells",
@@ -1093,6 +1114,25 @@ impl Step {
                     method: scoring,
                     min_targets,
                     into,
+                },
+            ),
+            Self::AnnotateCellTypes {
+                layer,
+                model,
+                clusters,
+                min_proportion,
+                min_probability,
+                scores,
+                prefix,
+            } => input.annotate_cell_types(
+                Some(&layer),
+                AnnotateCellTypes {
+                    model: Arc::new(model),
+                    clusters,
+                    min_proportion,
+                    min_probability,
+                    scores,
+                    prefix,
                 },
             ),
             Self::WithCells { columns } => {

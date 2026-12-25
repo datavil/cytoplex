@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 
 use cytoplex_error::CytoplexError;
 
+use crate::annotate::CellTypeMap;
 use crate::cell_block_pool::CellBlockPool;
 use crate::cell_steps::CellStep;
 use crate::cell_values::CellValueColumn;
@@ -54,6 +55,8 @@ pub(crate) enum Operator {
     Values(CellValueColumn),
     /// The apply pass of `score_genes` and `score_gene_sets` (issue #37).
     GeneScores(GeneScoreMap),
+    /// The apply pass of `annotate_cell_types` (issue #38).
+    CellTypes(CellTypeMap),
 }
 
 impl Operator {
@@ -82,6 +85,7 @@ impl Operator {
             Self::Doublets(columns) => columns.apply(block),
             Self::Values(column) => column.apply(block),
             Self::GeneScores(scores) => scores.apply(block, store),
+            Self::CellTypes(types) => types.apply(block, store),
         }
     }
 
@@ -93,7 +97,8 @@ impl Operator {
             | Self::Pearson(_)
             | Self::Tfidf(_)
             | Self::GeneScores(_)
-            | Self::Downsample(_) => true,
+            | Self::Downsample(_)
+            | Self::CellTypes(_) => true,
             Self::Cells(step) => step.reads_layers(),
             Self::Features(_) | Self::Labels(_) | Self::Doublets(_) | Self::Values(_) => false,
         }
@@ -104,7 +109,7 @@ impl Operator {
     pub(crate) fn columns_need_layers(&self) -> bool {
         match self {
             Self::Cells(step) => step.reads_layers(),
-            Self::GeneScores(_) => true,
+            Self::GeneScores(_) | Self::CellTypes(_) => true,
             Self::Maps(_)
             | Self::Features(_)
             | Self::Scale(_)
@@ -128,6 +133,7 @@ impl Operator {
             Self::Tfidf(tfidf) => vec![tfidf.input_layer()],
             Self::GeneScores(scores) => vec![scores.input_layer()],
             Self::Downsample(counts) => vec![counts.input_layer()],
+            Self::CellTypes(types) => vec![types.input_layer()],
             Self::Features(_) | Self::Labels(_) | Self::Doublets(_) | Self::Values(_) => Vec::new(),
         }
     }
@@ -172,7 +178,7 @@ pub(crate) fn kept_layers(
 /// The features (store positions) whose stored values a stream over `operators` giving the
 /// layers `output` can use, so the other feature blocks need no read (issue 35). `None` for
 /// every feature: an output layer no feature selection narrows, a map, `scale`, residuals
-/// or gene scores (their checks and cell totals cover every feature), or a cell step over
+/// gene scores or cell types (their checks and cell totals cover every feature), or a cell step over
 /// whole rows (a QC metric).
 pub(crate) fn read_features(
     operators: &[Operator],
@@ -186,7 +192,8 @@ pub(crate) fn read_features(
             | Operator::Pearson(_)
             | Operator::Tfidf(_)
             | Operator::GeneScores(_)
-            | Operator::Downsample(_) => {
+            | Operator::Downsample(_)
+            | Operator::CellTypes(_) => {
                 return None;
             }
             Operator::Cells(step) => {

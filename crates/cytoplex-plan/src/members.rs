@@ -166,6 +166,12 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
             | CrossCellOp::ScoreGeneSets { layer, .. } => {
                 reads.insert(Member::Layer(layer.clone()));
             }
+            CrossCellOp::AnnotateCellTypes { layer, params } => {
+                reads.insert(Member::Layer(layer.clone()));
+                if let Some(clusters) = &params.clusters {
+                    reads.insert(Member::CellColumn(clusters.clone()));
+                }
+            }
             CrossCellOp::Pca {
                 layer, features, ..
             } => {
@@ -270,6 +276,11 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
                 writes.insert(Member::Embedding(loadings_name(into)));
             }
             CrossCellOp::Scrublet { params, .. } => {
+                for column in params.columns() {
+                    writes.insert(Member::CellColumn(column.name));
+                }
+            }
+            CrossCellOp::AnnotateCellTypes { params, .. } => {
                 for column in params.columns() {
                     writes.insert(Member::CellColumn(column.name));
                 }

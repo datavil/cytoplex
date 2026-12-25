@@ -58,6 +58,10 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
     the same seed.
   - `score_gene_sets(network)` scores every set of a network of sources, targets and weights, such as
     CollecTRI, PROGENy or MSigDB, as decoupler's `mt.ulm`, or `mt.aucell` with `method="aucell"`.
+- `annotate_cell_types("Immune_All_Low.pkl", by="symbol")` labels each cell with a pretrained
+  CellTypist model, as `celltypist.annotate`; `clusters="leiden"` gives each cluster its most
+  frequent label (`majority_voting`). The model file is read without unpickling it, so it cannot run
+  code. (#38)
 - `convert()`, `scan()` and `from_anndata()` read the embeddings and graphs of an AnnData: the arrays
   of `obsm` and `varm` and the matrices of `obsp`, under their own names. A PCA, UMAP or
   neighbour graph in a file no longer has to be computed again. What an atlas cannot hold, such

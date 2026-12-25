@@ -43,7 +43,7 @@
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells", "sample",
             "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "downsample_counts", "lsi", "highly_variable_genes", "pca", "with_cells",
-            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
+            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "annotate_cell_types", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
       ]
@@ -95,6 +95,7 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "scrublet"}}}, "then": {"$ref": "#/$defs/scrublet"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "score_genes"}}}, "then": {"$ref": "#/$defs/score_genes"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "score_gene_sets"}}}, "then": {"$ref": "#/$defs/score_gene_sets"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "annotate_cell_types"}}}, "then": {"$ref": "#/$defs/annotate_cell_types"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_embedding"}}}, "then": {"$ref": "#/$defs/with_embedding"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "metacells"}}}, "then": {"$ref": "#/$defs/metacells"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "harmony_integrate"}}}, "then": {"$ref": "#/$defs/harmony_integrate"}},
@@ -566,6 +567,35 @@
         },
         "min_targets": {"$ref": "#/$defs/uint"},
         "into": {"type": "string"}
+      }
+    },
+    "annotate_cell_types": {
+      "required": ["layer", "model", "min_proportion", "prefix"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "layer": {"type": "string"},
+        "model": {
+          "type": "object",
+          "required": ["name", "cell_types", "n_features", "features", "means", "scales", "coefficients", "intercepts"],
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string"},
+            "cell_types": {"type": "array", "items": {"type": "string"}},
+            "n_features": {"$ref": "#/$defs/uint", "description": "Of the whole model."},
+            "features": {"type": "array", "items": {"type": "string"}, "description": "Feature IDs."},
+            "same_symbol": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}, "description": "By feature ID: the other features of its symbol, the first of which takes its place if a filter on data drops it."},
+            "means": {"type": "array", "items": {"type": "number"}, "description": "One per feature."},
+            "scales": {"type": "array", "items": {"type": "number"}, "description": "One per feature."},
+            "coefficients": {"type": "array", "items": {"type": "number"}, "description": "One per cell type and feature, cell type by cell type; two cell types share one row."},
+            "intercepts": {"type": "array", "items": {"type": "number"}, "description": "One per row of coefficients."}
+          }
+        },
+        "clusters": {"type": ["string", "null"], "description": "A cell column; null: no vote."},
+        "min_proportion": {"type": "number"},
+        "min_probability": {"type": ["number", "null"], "description": "null: the best cell type."},
+        "scores": {"enum": ["probability", "decision", null]},
+        "prefix": {"type": "string"}
       }
     },
     "sink": {

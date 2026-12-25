@@ -14,10 +14,11 @@ use cytoplex_core::{
     LayerDtype, Literal, NullTest,
 };
 use cytoplex_plan::{
-    CellScope, Cluster, ClusterMethod, CountTarget, CrossCellOp, Diffmap, Dpt, ElementwiseOp,
-    GeneSetMethod, HvgFlavor, Lsi, Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals,
-    Plan, PlanSchema, SampleCells, SampleSize, ScoreGeneSets, ScoreGenes, Sink, SparseMember,
-    Tfidf, Transform, Tsne, Umap, UmapInit, column_dtype, hvg_columns,
+    AnnotateCellTypes, CellScope, CellTypeModel, CellTypeScores, Cluster, ClusterMethod,
+    CountTarget, CrossCellOp, Diffmap, Dpt, ElementwiseOp, GeneSetMethod, HvgFlavor, Lsi, Metric,
+    NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema, SampleCells, SampleSize,
+    ScoreGeneSets, ScoreGenes, Sink, SparseMember, Tfidf, Transform, Tsne, Umap, UmapInit,
+    column_dtype, hvg_columns,
 };
 
 const SCHEMA: &str = r#"{
@@ -797,6 +798,83 @@ fn gene_scores_add_cell_columns() {
     let kept = layered().select_features(vec!["G2".to_owned()]).unwrap();
     let sets = kept.gene_sets("m", &twice, true, 1).unwrap();
     assert_eq!(sets[0].targets, ["G2"]);
+}
+
+#[test]
+fn cell_types_are_labels_of_the_models_genes() {
+    let model = |features: &[&str]| CellTypeModel {
+        name: "m.pkl".to_owned(),
+        cell_types: ["A", "B", "C"].map(str::to_owned).to_vec(),
+        n_features: features.len() as u64,
+        features: features.iter().map(|name| (*name).to_owned()).collect(),
+        same_symbol: std::collections::BTreeMap::new(),
+        means: (0..features.len()).map(|at| at as f64).collect(),
+        scales: vec![1.0; features.len()],
+        coefficients: (0..3 * features.len()).map(|at| at as f64).collect(),
+        intercepts: vec![0.0; 3],
+    };
+    // `TBCE` is the symbol of two features: the first one counts.
+    let found = layered()
+        .cell_type_model(model(&["none", "CD3E", "TBCE"]), true)
+        .unwrap();
+    assert_eq!(found.features, ["G3", "G1"]);
+    assert_eq!(found.n_features, 3);
+    assert_eq!(found.same_symbol["G1"], ["G2"]);
+    assert_eq!(found.means, [1.0, 2.0]);
+    assert_eq!(found.coefficients, [1.0, 2.0, 4.0, 5.0, 7.0, 8.0]);
+    // Once it is gone, the other one does, or when a filter on data drops it.
+    let kept = layered().select_features(vec!["G2".to_owned()]).unwrap();
+    let left = kept.cell_type_model(model(&["TBCE"]), true).unwrap();
+    assert_eq!(left.features, ["G2"]);
+
+    let params = AnnotateCellTypes {
+        clusters: Some("batch".to_owned()),
+        min_proportion: 0.25,
+        scores: Some(CellTypeScores::Probability),
+        ..AnnotateCellTypes::new(Arc::new(found.clone()))
+    };
+    let plan = layered().annotate_cell_types(None, params.clone()).unwrap();
+    assert_eq!(
+        first_line(&plan),
+        "ANNOTATE_CELL_TYPES \"log1p\" -> \"predicted_labels\" model=\"m.pkl\" cell_types=3 \
+         features=2/3 clusters=\"batch\" min_proportion=0.25 scores=probability"
+    );
+    let written: Vec<(String, String)> = params
+        .columns()
+        .into_iter()
+        .map(|column| (column.name, column.dtype.name().to_owned()))
+        .collect();
+    let expected = [
+        ("predicted_labels", "Enum"),
+        ("majority_voting", "Enum"),
+        ("conf_score", "Float64"),
+        ("A", "Float64"),
+        ("B", "Float64"),
+        ("C", "Float64"),
+    ];
+    assert_eq!(
+        written,
+        expected.map(|(name, dtype)| (name.to_owned(), dtype.to_owned()))
+    );
+
+    // Refused: no gene of the plan, and parts that do not fit each other (a plan's JSON).
+    let broken = CellTypeModel {
+        means: vec![0.0],
+        ..found
+    };
+    for error in [
+        layered()
+            .cell_type_model(model(&["CD3E"]), false)
+            .unwrap_err(),
+        layered()
+            .cell_type_model(broken.clone(), false)
+            .unwrap_err(),
+        layered()
+            .annotate_cell_types(None, AnnotateCellTypes::new(Arc::new(broken)))
+            .unwrap_err(),
+    ] {
+        assert_eq!(error.code(), "CP-E215");
+    }
 }
 
 #[test]

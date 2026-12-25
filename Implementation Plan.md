@@ -118,10 +118,10 @@ The gaps rated 7 or more against the single-cell best practices book (feature-ga
   - Depends: 6.2
   - Done when: ULM, AUCell and `score_genes` results match decoupler and scanpy on pbmc3k within stated tolerances; scoring streams with one block in memory.
   - Parity: [test_gene_scores.py](tests/test_gene_scores.py), against scanpy and decoupler; [tolerances](tests/parity/tolerances.toml).
-- [ ] **6.27 CellTypist annotation.** Apply a CellTypist logistic-regression model (its saved weights) as a per-cell streamed score, with majority voting over clusters. Origin: CellTypist (Python). Significance 7/10: automated cell-type labels from a pretrained reference.
+- [x] **6.27 CellTypist annotation.** Apply a CellTypist logistic-regression model (its saved weights) as a per-cell streamed score, with majority voting over clusters. Origin: CellTypist (Python). Significance 7/10: automated cell-type labels from a pretrained reference.
   - Depends: 6.2, 6.8
   - Done when: predicted labels and probabilities equal `celltypist.annotate` on pbmc3k with a published model, with and without majority voting.
-  - Parity: the test is written with the task, against the reference package named above; its [tolerances](tests/parity/tolerances.toml) entry is added then.
+  - Parity: [test_cell_types.py](tests/test_cell_types.py), against celltypist; [tolerances](tests/parity/tolerances.toml).
 
 ## 7. Python API (`cytoplex-py`, `python/cytoplex`)
 

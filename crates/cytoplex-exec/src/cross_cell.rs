@@ -30,6 +30,8 @@
 //! (see `scrublet_pass.rs`; run by the pipeline, which holds the thread pool).
 //! `score_genes` and `score_gene_sets` (issue #37): one pass of feature sums, then the
 //! scores of each block's cells (see `gene_scores.rs`; the pipeline gives it the features).
+//! `annotate_cell_types` (issue #38): with clusters, one pass of votes, then the labels of
+//! each block's cells (see `annotate.rs`; the pipeline makes and finishes its accumulator).
 //! Does not: run passes (see `reduction.rs`).
 
 use std::collections::BTreeSet;
@@ -38,11 +40,13 @@ use std::sync::Arc;
 use cytoplex_core::FeatureExpr;
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    CountTarget, ElementwiseOp, HvgFlavor, Lsi, MapElementwise, PearsonResiduals, Scrublet, Tfidf,
+    AnnotateCellTypes, CountTarget, ElementwiseOp, HvgFlavor, Lsi, MapElementwise,
+    PearsonResiduals, Scrublet, Tfidf,
 };
 use cytoplex_store::{CellBlock, CellValues};
 use polars::prelude::DataFrame;
 
+use crate::annotate::{VoteTable, Votes, combine_votes};
 use crate::downsample::{CellCounts, DownsampleMap};
 use crate::elementwise::{ElementwiseMaps, cell_totals};
 use crate::gene_scores::{FeatureSums, GeneScores};
@@ -131,6 +135,11 @@ pub(crate) enum CrossCellKind {
     Scrublet { layer: String, params: Scrublet },
     /// `score_genes` or `score_gene_sets` of `layer`.
     GeneScores { layer: String, scores: GeneScores },
+    /// `annotate_cell_types` of `layer`.
+    CellTypes {
+        layer: String,
+        params: AnnotateCellTypes,
+    },
 }
 
 impl CrossCellStage {
@@ -147,6 +156,7 @@ impl CrossCellStage {
             | CrossCellKind::Tfidf { .. }
             | CrossCellKind::GeneScores { .. }
             | CrossCellKind::Scrublet { .. } => 1,
+            CrossCellKind::CellTypes { params, .. } => u32::from(params.clusters.is_some()),
             CrossCellKind::HighlyVariableGenes { flavor, .. } => match flavor {
                 HvgFlavor::Seurat | HvgFlavor::CellRanger => 1,
                 HvgFlavor::SeuratV3 | HvgFlavor::PearsonResiduals => 2,
@@ -177,6 +187,7 @@ impl CrossCellStage {
             | CrossCellKind::Downsample { layer, .. }
             | CrossCellKind::Pca { layer, .. }
             | CrossCellKind::GeneScores { layer, .. }
+            | CrossCellKind::CellTypes { layer, .. }
             | CrossCellKind::Scrublet { layer, .. } => layer,
         }
     }
@@ -186,6 +197,7 @@ impl CrossCellStage {
         match &self.kind {
             CrossCellKind::HighlyVariableGenes { batch_key, .. } => batch_key.as_deref(),
             CrossCellKind::Scrublet { params, .. } => params.batch_key.as_deref(),
+            CrossCellKind::CellTypes { params, .. } => params.clusters.as_deref(),
             CrossCellKind::MedianNormalize { .. }
             | CrossCellKind::Scale { .. }
             | CrossCellKind::Pearson { .. }
@@ -224,6 +236,9 @@ impl CrossCellStage {
             }
             CrossCellKind::Tfidf { layer, .. } => {
                 Accumulator::Tfidf(layer.clone(), Box::new(FeatureTotals::new(n_features)))
+            }
+            CrossCellKind::CellTypes { .. } => {
+                unreachable!("the pipeline makes the votes itself (Votes::new)")
             }
             CrossCellKind::GeneScores { .. } => {
                 Accumulator::Sums(Box::new(FeatureSums::new(n_features)))
@@ -386,6 +401,9 @@ impl CrossCellStage {
             (Accumulator::Sums(_), _) => {
                 unreachable!("the pipeline finishes gene scores itself (FeatureSums::finish)")
             }
+            (Accumulator::Votes(_), _) => {
+                unreachable!("the pipeline finishes the votes itself (Votes::finish)")
+            }
             (Accumulator::Rows(_), _) => {
                 unreachable!("the pipeline runs scrublet itself (ScrubletAccumulator::finish)")
             }
@@ -412,6 +430,8 @@ pub(crate) enum Accumulator {
     Pca(Box<PcaAccumulator>),
     /// The feature sums of `score_genes` and `score_gene_sets`.
     Sums(Box<FeatureSums>),
+    /// The model of `annotate_cell_types` and its clusters' votes.
+    Votes(Box<Votes>),
     /// `scrublet`'s gathered rows.
     Rows(Box<ScrubletAccumulator>),
 }
@@ -436,6 +456,8 @@ pub(crate) enum Partial {
     Pca(Box<PcaPartial>),
     /// Feature sums (`score_genes`, `score_gene_sets`).
     Sums(Box<FeatureSums>),
+    /// Votes (`annotate_cell_types`).
+    Votes(VoteTable),
     /// Gathered rows (`scrublet`).
     Rows(Box<GatheredRows>),
 }
@@ -470,6 +492,10 @@ impl Partial {
                 left.combine(*right);
                 Self::CellCounts(left)
             }
+            (Self::Votes(mut left), Self::Votes(right)) => {
+                combine_votes(&mut left, right);
+                Self::Votes(left)
+            }
             (Self::Pca(left), Self::Pca(right)) => Self::Pca(Box::new(left.combine(*right))),
             (Self::Rows(left), Self::Rows(right)) => Self::Rows(Box::new(left.combine(*right))),
             _ => unreachable!("one pass's partials come from Accumulator::leaf"),
@@ -494,6 +520,7 @@ impl Accumulator {
             }
             Self::Sums(sums) => Partial::Sums(Box::new(FeatureSums::new(sums.n_features()))),
             Self::CellCounts(..) => Partial::CellCounts(Box::default()),
+            Self::Votes(_) => Partial::Votes(VoteTable::new()),
             Self::Pca(pca) => Partial::Pca(Box::new(pca.leaf(pass))),
             Self::Rows(rows) => Partial::Rows(Box::new(rows.leaf())),
         }
@@ -509,6 +536,7 @@ impl Accumulator {
             | Self::Tfidf(..)
             | Self::Sums(_)
             | Self::CellCounts(..)
+            | Self::Votes(_)
             | Self::Pca(_)
             | Self::Rows(_) => false,
             Self::Features(features) => features.sequential(pass),
@@ -526,6 +554,7 @@ impl Accumulator {
             | Self::Tfidf(..)
             | Self::Sums(_)
             | Self::CellCounts(..)
+            | Self::Votes(_)
             | Self::Features(_)
             | Self::Rows(_) => false,
         }
@@ -577,6 +606,7 @@ impl Accumulator {
                 totals.fold(layer, block);
                 Ok(())
             }
+            (Self::Votes(votes), Partial::Votes(partial)) => votes.fold(partial, layer, block),
             (Self::Pca(pca), Partial::Pca(partial)) => pca.fold(partial, &[(layer, block)]),
             (Self::Rows(rows), Partial::Rows(partial)) => rows.fold(partial, layer, block),
             _ => unreachable!("a pass's leaves come from Accumulator::leaf"),
@@ -667,6 +697,8 @@ impl Accumulator {
                 *totals = reduced;
             }
             (Self::CellCounts(_, totals), None) => **totals = CellCounts::default(),
+            (Self::Votes(votes), Some(Partial::Votes(reduced))) => votes.table = reduced,
+            (Self::Votes(votes), None) => votes.table = VoteTable::new(),
             (Self::Pca(pca), Some(Partial::Pca(reduced))) => pca.end_pass(pass, Some(*reduced))?,
             (Self::Pca(pca), None) => pca.end_pass(pass, None)?,
             (Self::Rows(rows), Some(Partial::Rows(reduced))) => rows.end_pass(Some(*reduced)),

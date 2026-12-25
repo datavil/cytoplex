@@ -1116,7 +1116,8 @@ fn held_input_bytes(node: &OptimizedNode, input: &PlanSchema, sizes: &BlockSizes
         | CrossCellOp::DownsampleCounts { layer, .. }
         | CrossCellOp::Scrublet { layer, .. }
         | CrossCellOp::ScoreGenes { layer, .. }
-        | CrossCellOp::ScoreGeneSets { layer, .. } => layer,
+        | CrossCellOp::ScoreGeneSets { layer, .. }
+        | CrossCellOp::AnnotateCellTypes { layer, .. } => layer,
     };
     let Some(layer) = input.layer(layer) else {
         return 0;
@@ -1583,6 +1584,8 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
                 CrossCellOp::Pca { .. } | CrossCellOp::Lsi { .. } => 0,
                 // Its leaves hold the gathered rows, counted in `statistics_bytes`.
                 CrossCellOp::Scrublet { .. } => 0,
+                // A few votes per cluster, whose number only the run knows (issue #38).
+                CrossCellOp::AnnotateCellTypes { .. } => 0,
                 // A sum and a flag per feature (issue #37).
                 CrossCellOp::ScoreGenes { .. } | CrossCellOp::ScoreGeneSets { .. } => {
                     n_features * 16
@@ -1599,6 +1602,9 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
     per_leaf * (window + reduction_subtrees(n_blocks))
 }
 
+/// What the copies a sink makes to record a plan take per number the plan holds.
+const RECORDED_VALUE: u128 = 270;
+
 /// What a join (issue #21) adds to the process on top of the frame its plan holds: the
 /// row of each cell or feature (`u32`) and a lookup from ID to row, the columns as Polars
 /// series, and the copies a sink makes to record the plan (as steps, as JSON text and as
@@ -1606,7 +1612,6 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
 fn join_bytes(join: &JoinTable, n_cells: u128, n_features: u128) -> u128 {
     const LOOKUP: u128 = 64;
     const RECORDED_ID: u128 = 260;
-    const RECORDED_VALUE: u128 = 270;
     let text = |values: &[String]| values.iter().map(|value| value.len() as u128).sum::<u128>();
     let rows = join.ids().len() as u128;
     let axis = match join.axis() {
@@ -1676,6 +1681,13 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                 // Counted in `pca_working_memory`.
                 CrossCellOp::Pca { .. } | CrossCellOp::Lsi { .. } => 0,
                 CrossCellOp::Scrublet { layer, params } => scrublet_bytes(layer, params, input),
+                // The model by feature and the feature IDs, and the copies a sink makes to
+                // record the plan (as `join_bytes`).
+                CrossCellOp::AnnotateCellTypes { params, .. } => {
+                    let numbers = params.model.coefficients.len() + 2 * params.model.means.len();
+                    n_features * (32 + u128::from(ASSUMED_STRING_BYTES))
+                        + numbers as u128 * (16 + RECORDED_VALUE)
+                }
                 // The feature sums and IDs, then what a cell's features count for: the
                 // targets as a sparse matrix, and AUCell's order of the features.
                 CrossCellOp::ScoreGenes { .. } => {

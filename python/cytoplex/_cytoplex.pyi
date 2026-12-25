@@ -2437,6 +2437,95 @@ class Atlas:
         >>> atlas.select("ulm_TF1", "ulm_TF2").columns
         ['cell_id', 'ulm_TF1', 'ulm_TF2']
         """
+    def annotate_cell_types(
+        self,
+        model: builtins.str | os.PathLike[builtins.str],
+        /,
+        *,
+        by: typing.Literal["id", "symbol"] = "id",
+        layer: builtins.str | None = None,
+        clusters: builtins.str | None = None,
+        min_proportion: builtins.float | None = None,
+        min_probability: builtins.float | None = None,
+        scores: typing.Literal["probability", "decision"] | None = None,
+        prefix: builtins.str = "",
+    ) -> Atlas:
+        r"""
+        Label each cell with a pretrained CellTypist model (celltypist's ``annotate``).
+
+        Adds cell columns: ``predicted_labels``, the cell type of the highest score;
+        ``conf_score``, its probability; and, with ``clusters``, ``majority_voting``, the most
+        frequent label in the cell's cluster. The scores are celltypist's, over the genes the
+        model and the plan share. The layer is read a block at a time, once more with
+        ``clusters``.
+
+        The model file is a Python pickle, which could run code when Python loads it. cytoplex
+        does not unpickle it: it reads the numbers and names itself, and refuses a file that
+        holds anything a CellTypist model does not need.
+
+        Parameters
+        ----------
+        model : str or os.PathLike
+            The path of a CellTypist model (``.pkl``), one of the published ones or written by
+            celltypist's ``Model.write``. celltypist keeps those it downloads in
+            ``~/.celltypist/data/models``; ``https://www.celltypist.org/models`` lists them.
+        by : {"id", "symbol"}, default="id"
+            Whether the model's genes are feature IDs or symbols of the plan. The published
+            models have symbols. Of features with one symbol, the first one left counts.
+        layer : str or None, default=None
+            The layer the model is applied to: ``log1p`` of counts normalized to 10,000 per
+            cell, over all genes. ``None`` for the layer the latest ``normalize_total``,
+            ``log1p`` or ``scale`` of the plan wrote, else the default layer.
+        clusters : str or None, default=None
+            A cell column of clusters that vote on one label each (celltypist's
+            ``over_clustering``); ``None`` for no vote. Small clusters work best: celltypist
+            runs Leiden with a resolution of 5 for less than 5,000 cells and up to 30 for
+            200,000 or more.
+        min_proportion : float, default=0.0
+            The least fraction of a cluster's cells its label needs (celltypist's
+            ``min_prop``); a cluster below it is ``"Heterogeneous"``.
+        min_probability : float or None, default=None
+            ``None`` gives each cell one type. A number gives it every type of a higher
+            probability, joined with ``|``, or ``"Unassigned"`` (celltypist's
+            ``mode="prob match"`` with this ``p_thres``, 0.5 there).
+        scores : {"probability", "decision"} or None, default=None
+            Add a column per cell type with its probability, or with the decision score the
+            probability is the sigmoid of. ``None`` for neither. An ``.h5ad`` file cannot hold
+            those whose cell type has a ``/`` in its name (``CP-E124``), a store can.
+        prefix : str, default=""
+            The start of every column's name.
+
+        Returns
+        -------
+        Atlas
+            A new plan; this one is unchanged. The model is read and copied into the plan once,
+            without the genes the plan does not have, so the plan JSON and a store's
+            provenance hold its numbers. Nothing is read from the store.
+
+        Raises
+        ------
+        PlanError
+            ``CP-E215``: ``model`` cannot be read, is no CellTypist model or shares no gene with
+            the plan; an argument is out of range; or a column name is not valid. When the plan
+            runs: a value of the layer is below 0 or above 9.22 (not such a ``log1p``), or a
+            cell has no cluster.
+        MissingMemberError
+            ``CP-E109``: ``layer`` is not a layer of the plan.
+        ResolutionError
+            ``CP-E210``: symbols on a store without them, or ``clusters`` is not a cell column.
+            ``CP-E214``: ``by`` or ``scores`` is none of the values above.
+
+        Examples
+        --------
+        ``model`` is the path of a model of two cell types.
+
+        >>> atlas = scan(store).normalize_total(1e4, layer="counts").log1p()
+        >>> labelled = atlas.annotate_cell_types(model)
+        >>> print(str(labelled).splitlines()[0])
+        ANNOTATE_CELL_TYPES "log1p" -> "predicted_labels" model="model.pkl" cell_types=2 features=2/3
+        >>> labelled.select("predicted_labels", "conf_score").columns
+        ['cell_id', 'predicted_labels', 'conf_score']
+        """
     def rank_genes_groups(
         self,
         groupby: builtins.str,

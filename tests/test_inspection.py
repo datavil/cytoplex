@@ -23,6 +23,7 @@ import pytest
 from cytoplex import _cytoplex, cell_column, feature_column
 from cytoplex.errors import CytoplexError, PlanError, StaleColumnError
 from cytoplex.qc import total_counts
+from fixtures.celltypist_models import model_bytes
 
 N_CELLS = 30
 N_FEATURES = 8
@@ -209,6 +210,7 @@ def test_peek_after_collect(store: Path) -> None:
         ("leiden", "graph:connectivities"),
         ("scrublet", "layer:counts"),
         ("score_genes", "layer:counts"),
+        ("annotate_cell_types", "layer:counts"),
         ("with_cells", "layer:fresh"),
     ],
 )
@@ -216,6 +218,8 @@ def test_peek_refuses_a_cell_table_that_needs_the_matrix(
     store: Path, step: str, member: str
 ) -> None:
     atlas = cytoplex.scan(store)
+    model = store.parent / "model.pkl"
+    model.write_bytes(model_bytes(["A", "B"], ["ENSG01"], [[1.0]], [0.0]))
     plans = {
         ("with_cells", "layer:counts"): atlas.with_cells(
             total=total_counts(layer="counts")
@@ -230,6 +234,9 @@ def test_peek_refuses_a_cell_table_that_needs_the_matrix(
         ("scrublet", "layer:counts"): atlas.scrublet(layer="counts", seed=0),
         ("score_genes", "layer:counts"): atlas.score_genes(
             ["ENSG01"], layer="counts", seed=0
+        ),
+        ("annotate_cell_types", "layer:counts"): atlas.annotate_cell_types(
+            model, layer="counts"
         ),
         ("with_cells", "layer:fresh"): atlas.log1p(
             layer="counts", into="fresh"

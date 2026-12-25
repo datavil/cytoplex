@@ -57,6 +57,7 @@ use cytoplex_store::{AtlasSource, FloatValues, LayerReader, StoreStorage, TableA
 use polars::prelude::DataFrame;
 use zarrs::storage::ReadableStorageTraits;
 
+use crate::annotate::Votes;
 use crate::block_stream::{BlockStream, StreamSource};
 use crate::cell_steps::{CellLeaf, CellStep, Evaluation, Take, is_block_leaf};
 use crate::cell_values::CellValueColumn;
@@ -1202,12 +1203,25 @@ impl Pipeline {
                 )?),
                 None => None,
             };
-            let mut accumulator = cross_cell.accumulator(
-                n_features,
-                cells,
-                &self.store,
-                feature_set.as_ref().map(FeatureSet::mask),
-            );
+            let mut accumulator = match &cross_cell.kind {
+                // Its model covers the features that reach it (issue #38).
+                CrossCellKind::CellTypes { layer, params } => {
+                    let clusters = params.clusters.as_ref().zip(cells);
+                    let clusters = clusters.map(|(name, table)| BatchColumn {
+                        name: name.clone(),
+                        table,
+                        store: self.store.clone(),
+                    });
+                    let ids = tables.features()?.ids(&self.store)?;
+                    Accumulator::Votes(Box::new(Votes::new(layer, params, &ids, clusters)?))
+                }
+                _ => cross_cell.accumulator(
+                    n_features,
+                    cells,
+                    &self.store,
+                    feature_set.as_ref().map(FeatureSet::mask),
+                ),
+            };
             let input = BTreeSet::from([cross_cell.input_layer().to_owned()]);
             // The input read once and held for every pass (task 5.12), if the physical
             // plan holds it; dropped when the passes end.
@@ -1283,6 +1297,14 @@ impl Pipeline {
                     .nodes
                     .insert(cross_cell.node, NodeStatistics::Scrublet(Box::new(found)));
                 operators.push(Operator::Doublets(columns));
+                continue;
+            }
+            if let Accumulator::Votes(votes) = accumulator {
+                let (found, columns) = votes.finish()?;
+                statistics
+                    .nodes
+                    .insert(cross_cell.node, NodeStatistics::CellTypes(Box::new(found)));
+                operators.push(Operator::CellTypes(columns));
                 continue;
             }
             if let (Accumulator::Sums(sums), CrossCellKind::GeneScores { layer, scores }) =
@@ -1659,6 +1681,15 @@ fn lower_node(
                 let kind = CrossCellKind::GeneScores {
                     layer: layer.clone(),
                     scores: GeneScores::Genes(params.clone()),
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::AnnotateCellTypes { layer, params } => {
+                let kind = CrossCellKind::CellTypes {
+                    layer: layer.clone(),
+                    params: params.clone(),
                 };
                 Ok(Some(Stage::CrossCell(CrossCellStage::new(
                     index, passes, kind,

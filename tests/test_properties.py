@@ -26,6 +26,7 @@ other cases (``CYTOPLEX_PROPERTY_SCALE=20 uv run pytest tests/test_properties.py
 
 import gzip
 import itertools
+import tempfile
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -38,6 +39,7 @@ import numpy as np
 import polars as pl
 import pytest
 from cytoplex import _cytoplex, feature_column
+from fixtures.celltypist_models import model_bytes
 from hypothesis import event, given
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
@@ -558,6 +560,28 @@ def _gene_scores(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"scores({layer}, {method})")
 
 
+def _cell_types(data: st.DataObject, chain: _Chain) -> _Chain | None:
+    layer = _layer(data, chain)
+    weights = [[float((i * j) % 5 - 2) for j in range(_N_FEATURES)] for i in range(3)]
+    names = [f"G{feature}" for feature in range(_N_FEATURES)]
+    clusters = data.draw(st.sampled_from((None, *chain.labels)), label="clusters")
+    least = data.draw(st.sampled_from((None, 0.5)), label="min_probability")
+    scores = data.draw(st.sampled_from((None, "probability", "decision")))
+    with tempfile.TemporaryDirectory() as folder:
+        model = Path(folder) / "model.pkl"
+        model.write_bytes(model_bytes(["a", "b", "c"], names, weights, [0.1, 0, 0]))
+        atlas = attempt(
+            lambda: chain.atlas.annotate_cell_types(
+                model,
+                layer=layer,
+                clusters=clusters,
+                min_probability=least,
+                scores=scores,
+            )
+        )
+    return atlas and chain.add(atlas, f"cell_types({layer}, {clusters}, {scores})")
+
+
 _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _with_cells,
     _with_features,
@@ -578,6 +602,7 @@ _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _umap,
     _scrublet,
     _gene_scores,
+    _cell_types,
 )
 
 
@@ -616,6 +641,7 @@ _STAGES: tuple[tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...], ...
         _highly_variable_features,
         _filter_features,
         _gene_scores,
+        _cell_types,
     ),
     (_pca, _lsi),
     (_neighbors,),

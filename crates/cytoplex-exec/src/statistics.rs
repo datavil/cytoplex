@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use cytoplex_plan::{GivenValues, HvgFlavor};
 
+use crate::annotate::CellTypeStatistics;
 use crate::diffmap::{DiffmapStatistics, DptStatistics};
 use crate::downsample::DownsampleStatistics;
 use crate::gene_scores::GeneScoreStatistics;
@@ -340,6 +341,9 @@ pub enum NodeStatistics {
     Scrublet(Box<ScrubletStatistics>),
     /// `score_genes`/`score_gene_sets`: the features scored over (issue #37).
     GeneScores(Box<GeneScoreStatistics>),
+    /// `annotate_cell_types`: the features scored over and the clusters' votes (issue #38;
+    /// no statistics pass without clusters).
+    CellTypes(Box<CellTypeStatistics>),
     /// `with_embedding`: the given rows, keyed to the cells that reached the node
     /// (task 6.11; no statistics passes, one pass to find the cells after a cell filter).
     WithEmbedding(Box<GivenEmbedding>),

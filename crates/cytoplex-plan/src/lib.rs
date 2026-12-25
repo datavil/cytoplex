@@ -38,6 +38,7 @@
 #![forbid(unsafe_code)]
 
 mod aggregate;
+mod annotate;
 mod chain_defaults;
 mod cluster;
 mod collect;
@@ -94,6 +95,7 @@ mod with_default_layer;
 mod with_embedding;
 
 pub use aggregate::{Aggregate, AggregateHow, GROUP_SIZE_COLUMN};
+pub use annotate::{AnnotateCellTypes, CellTypeModel, CellTypeScores, HETEROGENEOUS, UNASSIGNED};
 pub use chain_defaults::ChainStep;
 pub use cluster::{Cluster, ClusterMethod, RestrictTo};
 pub use cross_cell::{

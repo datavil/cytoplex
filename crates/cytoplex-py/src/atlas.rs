@@ -22,11 +22,12 @@ use cytoplex_core::{Axis, CellExpr, FeatureIds, H5adScan, OnDuplicateIds};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::SinkMode;
 use cytoplex_plan::{
-    AggregateHow, ChainStep, Cluster, ClusterMethod, CountTarget, DeviceRequest, Diffmap, Dpt,
-    Explain, HarmonyIntegrate, Lsi, Metacells, Neighbors, PearsonResiduals, PhysicalOptions, Plan,
-    RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, Tsne, Umap, one_of,
+    AggregateHow, AnnotateCellTypes, CellTypeModel, ChainStep, Cluster, ClusterMethod, CountTarget,
+    DeviceRequest, Diffmap, Dpt, Explain, HarmonyIntegrate, Lsi, Metacells, Neighbors,
+    PearsonResiduals, PhysicalOptions, Plan, RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes,
+    Scrublet, Tfidf, Tsne, Umap, one_of,
 };
-use cytoplex_store::{AtlasSource, StoreLayout};
+use cytoplex_store::{AtlasSource, CellTypistModel, StoreLayout};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyFloat, PyString, PyTuple};
 use pyo3::{IntoPyObjectExt, PyAny};
@@ -3162,6 +3163,146 @@ impl Atlas {
                 };
                 self.plan.score_gene_sets(layer, params)
             });
+        self.derive(py, plan)
+    }
+
+    /// Label each cell with a pretrained CellTypist model (celltypist's ``annotate``).
+    ///
+    /// Adds cell columns: ``predicted_labels``, the cell type of the highest score;
+    /// ``conf_score``, its probability; and, with ``clusters``, ``majority_voting``, the most
+    /// frequent label in the cell's cluster. The scores are celltypist's, over the genes the
+    /// model and the plan share. The layer is read a block at a time, once more with
+    /// ``clusters``.
+    ///
+    /// The model file is a Python pickle, which could run code when Python loads it. cytoplex
+    /// does not unpickle it: it reads the numbers and names itself, and refuses a file that
+    /// holds anything a CellTypist model does not need.
+    ///
+    /// Parameters
+    /// ----------
+    /// model : str or os.PathLike
+    ///     The path of a CellTypist model (``.pkl``), one of the published ones or written by
+    ///     celltypist's ``Model.write``. celltypist keeps those it downloads in
+    ///     ``~/.celltypist/data/models``; ``https://www.celltypist.org/models`` lists them.
+    /// by : {"id", "symbol"}, default="id"
+    ///     Whether the model's genes are feature IDs or symbols of the plan. The published
+    ///     models have symbols. Of features with one symbol, the first one left counts.
+    /// layer : str or None, default=None
+    ///     The layer the model is applied to: ``log1p`` of counts normalized to 10,000 per
+    ///     cell, over all genes. ``None`` for the layer the latest ``normalize_total``,
+    ///     ``log1p`` or ``scale`` of the plan wrote, else the default layer.
+    /// clusters : str or None, default=None
+    ///     A cell column of clusters that vote on one label each (celltypist's
+    ///     ``over_clustering``); ``None`` for no vote. Small clusters work best: celltypist
+    ///     runs Leiden with a resolution of 5 for less than 5,000 cells and up to 30 for
+    ///     200,000 or more.
+    /// min_proportion : float, default=0.0
+    ///     The least fraction of a cluster's cells its label needs (celltypist's
+    ///     ``min_prop``); a cluster below it is ``"Heterogeneous"``.
+    /// min_probability : float or None, default=None
+    ///     ``None`` gives each cell one type. A number gives it every type of a higher
+    ///     probability, joined with ``|``, or ``"Unassigned"`` (celltypist's
+    ///     ``mode="prob match"`` with this ``p_thres``, 0.5 there).
+    /// scores : {"probability", "decision"} or None, default=None
+    ///     Add a column per cell type with its probability, or with the decision score the
+    ///     probability is the sigmoid of. ``None`` for neither. An ``.h5ad`` file cannot hold
+    ///     those whose cell type has a ``/`` in its name (``CP-E124``), a store can.
+    /// prefix : str, default=""
+    ///     The start of every column's name.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. The model is read and copied into the plan once,
+    ///     without the genes the plan does not have, so the plan JSON and a store's
+    ///     provenance hold its numbers. Nothing is read from the store.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``model`` cannot be read, is no CellTypist model or shares no gene with
+    ///     the plan; an argument is out of range; or a column name is not valid. When the plan
+    ///     runs: a value of the layer is below 0 or above 9.22 (not such a ``log1p``), or a
+    ///     cell has no cluster.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``layer`` is not a layer of the plan.
+    /// ResolutionError
+    ///     ``CP-E210``: symbols on a store without them, or ``clusters`` is not a cell column.
+    ///     ``CP-E214``: ``by`` or ``scores`` is none of the values above.
+    ///
+    /// Examples
+    /// --------
+    /// ``model`` is the path of a model of two cell types.
+    ///
+    /// >>> atlas = scan(store).normalize_total(1e4, layer="counts").log1p()
+    /// >>> labelled = atlas.annotate_cell_types(model)
+    /// >>> print(str(labelled).splitlines()[0])
+    /// ANNOTATE_CELL_TYPES "log1p" -> "predicted_labels" model="model.pkl" cell_types=2 features=2/3
+    /// >>> labelled.select("predicted_labels", "conf_score").columns
+    /// ['cell_id', 'predicted_labels', 'conf_score']
+    #[pyo3(signature = (
+        model,
+        /,
+        *,
+        by = "id",
+        layer = None,
+        clusters = None,
+        min_proportion = None,
+        min_probability = None,
+        scores = None,
+        prefix = ""
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn annotate_cell_types(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "builtins.str | os.PathLike[builtins.str]", imports = ("os",)))]
+        model: PathBuf,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"id\", \"symbol\"]", imports = ("typing",)))]
+        by: &str,
+        layer: Option<&str>,
+        clusters: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        min_proportion: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        min_probability: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"probability\", \"decision\"] | None", imports = ("typing",)))]
+        scores: Option<&str>,
+        prefix: &str,
+    ) -> PyResult<Self> {
+        const METHOD: &str = "annotate_cell_types";
+        let by_symbol = by_symbol(py, METHOD, by)?;
+        let min_proportion =
+            chain::optional_float(py, METHOD, "min_proportion", min_proportion)?.unwrap_or(0.0);
+        let min_probability =
+            chain::optional_float(py, METHOD, "min_probability", min_probability)?;
+        let plan = py.detach(|| {
+            let scores = scores.map(chain::cell_type_scores).transpose()?;
+            let read = CellTypistModel::read(METHOD, "model", &model)?;
+            let named = CellTypeModel {
+                name: model
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                cell_types: read.cell_types,
+                n_features: read.features.len() as u64,
+                features: read.features,
+                same_symbol: std::collections::BTreeMap::new(),
+                means: read.means,
+                scales: read.scales,
+                coefficients: read.coefficients,
+                intercepts: read.intercepts,
+            };
+            let params = AnnotateCellTypes {
+                clusters: clusters.map(str::to_owned),
+                min_proportion,
+                min_probability,
+                scores,
+                prefix: prefix.to_owned(),
+                ..AnnotateCellTypes::new(Arc::new(self.plan.cell_type_model(named, by_symbol)?))
+            };
+            self.plan.annotate_cell_types(layer, params)
+        });
         self.derive(py, plan)
     }
 

@@ -652,3 +652,24 @@ kind = "margin"
 task = "10.2"
 tests = ["tests/test_tsne.py"]
 reason = "Issue #43: the trustworthiness at 5 and 15 neighbours may fall this far below scanpy's, as umap.trustworthiness_margin (measured 0.0006 below at 5, 0.0002 above at 15)."
+
+[cell_types.probabilities]
+value = 1e-12
+kind = "absolute"
+task = "6.27"
+tests = ["tests/test_cell_types.py"]
+reason = "celltypist multiplies a dense standardized matrix, cytoplex adds each stored value's difference from 0: the same float64 sums in another order. Labels are equal."
+
+[cell_types.decisions]
+value = 1e-9
+kind = "relative"
+task = "6.27"
+tests = ["tests/test_cell_types.py"]
+reason = "As cell_types.probabilities, for the scores before the sigmoid."
+
+[cell_types.decisions_near_zero]
+value = 1e-10
+kind = "absolute"
+task = "6.27"
+tests = ["tests/test_cell_types.py"]
+reason = "A score near 0 is a small difference of sums over thousands of genes."
