@@ -375,6 +375,19 @@ def _pearson_residuals(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"residuals({layer}->{into})", layers=layers)
 
 
+def _regress_out(data: st.DataObject, chain: _Chain) -> _Chain | None:
+    choices = [[label] for label in chain.labels]
+    if chain.cell_columns:
+        choices.append(list(chain.cell_columns))
+    if not choices:
+        return None
+    keys = data.draw(st.sampled_from(choices), label="keys")
+    layer = _layer(data, chain)
+    into, layers = _into(data, chain)
+    atlas = attempt(lambda: chain.atlas.regress_out(keys, layer=layer, into=into))
+    return atlas and chain.add(atlas, f"regress_out({layer}->{into})", layers=layers)
+
+
 def _tfidf(data: st.DataObject, chain: _Chain) -> _Chain | None:
     layer = _layer(data, chain)
     into, layers = _into(data, chain)
@@ -593,6 +606,7 @@ _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _log1p,
     _scale,
     _pearson_residuals,
+    _regress_out,
     _tfidf,
     _highly_variable_features,
     _pca,
@@ -638,6 +652,7 @@ _STAGES: tuple[tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...], ...
     (
         _scale,
         _pearson_residuals,
+        _regress_out,
         _highly_variable_features,
         _filter_features,
         _gene_scores,

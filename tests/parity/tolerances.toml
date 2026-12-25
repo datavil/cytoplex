@@ -680,3 +680,24 @@ kind = "absolute"
 task = "6.27"
 tests = ["tests/test_cell_types.py"]
 reason = "A score near 0 is a small difference of sums over thousands of genes."
+
+[regress_out.values]
+value = 1e-7
+kind = "absolute"
+task = "10.2"
+tests = ["tests/test_regress_out.py"]
+reason = "Relative to the largest value of the feature: float64 on both sides, cytoplex's rounded once to float32 (measured 6.5e-8)."
+
+[regress_out.pca_variance]
+value = 1e-3
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_regress_out.py"]
+reason = "As pca.variance."
+
+[regress_out.pca_angle]
+value = 1e-2
+kind = "absolute"
+task = "10.2"
+tests = ["tests/test_regress_out.py"]
+reason = "As pca.all_angle: the largest principal angle (rad) between the two embeddings (measured 5e-5)."

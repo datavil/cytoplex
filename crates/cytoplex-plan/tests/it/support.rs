@@ -913,6 +913,63 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                 .collect();
             data.layers.insert(into.clone(), rows);
         }
+        CrossCellOp::RegressOut {
+            layer: name,
+            into,
+            regressors,
+        } => {
+            // One key is enough for these tests: a category's means, or a line.
+            let [key] = regressors.keys.as_slice() else {
+                return Err("the model regresses out one key".to_owned());
+            };
+            let input = layer(data, name)?;
+            let n_features = data.features.height();
+            let column = data.cells.column(key).map_err(|error| error.to_string())?;
+            let rows = if regressors.categorical {
+                let text = column
+                    .cast(&DataType::String)
+                    .map_err(|error| error.to_string())?;
+                let text = text.str().map_err(|error| error.to_string())?;
+                let labels: Vec<Option<&str>> = text.iter().collect();
+                (input.iter().zip(&labels))
+                    .map(|(row, label)| {
+                        let group: Vec<Vec<f64>> = (input.iter().zip(&labels))
+                            .filter(|(_, other)| *other == label)
+                            .map(|(row, _)| row.clone())
+                            .collect();
+                        let (means, _) = feature_moments(&group, n_features);
+                        row.iter()
+                            .zip(means)
+                            .map(|(value, mean)| value - mean)
+                            .collect()
+                    })
+                    .collect()
+            } else {
+                let column = column
+                    .cast(&DataType::Float64)
+                    .map_err(|error| error.to_string())?;
+                let x: Vec<f64> = (column.f64().map_err(|error| error.to_string())?.iter())
+                    .map(|value| value.ok_or("a null regressor"))
+                    .collect::<Result<_, _>>()?;
+                let mean = x.iter().sum::<f64>() / x.len() as f64;
+                let spread: f64 = x.iter().map(|x| (x - mean).powi(2)).sum();
+                let (means, _) = feature_moments(input, n_features);
+                let slope = |feature: usize| {
+                    let product: f64 = (input.iter().zip(&x))
+                        .map(|(row, x)| (x - mean) * row[feature])
+                        .sum();
+                    if spread > 0.0 { product / spread } else { 0.0 }
+                };
+                (input.iter().zip(&x))
+                    .map(|(row, x)| {
+                        (0..n_features)
+                            .map(|f| row[f] - means[f] - slope(f) * (x - mean))
+                            .collect()
+                    })
+                    .collect()
+            };
+            data.layers.insert(into.clone(), rows);
+        }
         CrossCellOp::DownsampleCounts {
             layer: name,
             into,

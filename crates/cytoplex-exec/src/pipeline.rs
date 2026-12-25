@@ -1189,9 +1189,12 @@ impl Pipeline {
                 Stage::CrossCell(cross_cell) => cross_cell,
             };
             let n_features = usize::try_from(tables.n_features()).unwrap_or(usize::MAX);
-            let cells = match cross_cell.batch_key() {
-                Some(batch_key) => Some(tables.cells(&["cell_id", batch_key])?),
-                None => None,
+            let mut columns = cross_cell.cell_columns();
+            let cells = if columns.is_empty() {
+                None
+            } else {
+                columns.push("cell_id");
+                Some(tables.cells(&columns)?)
             };
             // The features a `pca` over a feature set uses, among the features present here
             // (as a QC metric's feature set, task 6.14).
@@ -1595,6 +1598,20 @@ fn lower_node(
                     layer: layer.clone(),
                     into: into.clone(),
                     residuals: *residuals,
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::RegressOut {
+                layer,
+                into,
+                regressors,
+            } => {
+                let kind = CrossCellKind::RegressOut {
+                    layer: layer.clone(),
+                    into: into.clone(),
+                    regressors: regressors.clone(),
                 };
                 Ok(Some(Stage::CrossCell(CrossCellStage::new(
                     index, passes, kind,

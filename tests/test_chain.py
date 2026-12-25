@@ -191,6 +191,10 @@ def test_algorithm_arguments_are_coded(store: Path) -> None:
             cytoplex.PlanError,
             "CP-E215",
             lambda: counts.annotate_cell_types("absent.pkl"),
+        ),
+        (
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: counts.score_genes_cell_cycle(s_genes=[], g2m_genes=[], seed=0),
         ),
         (
@@ -366,6 +370,7 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "log1p",
         "scale",
         "normalize_pearson_residuals",
+        "regress_out",
         "tfidf",
         "lsi",
         "highly_variable_genes",

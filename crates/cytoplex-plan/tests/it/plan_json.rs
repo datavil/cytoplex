@@ -443,6 +443,10 @@ fn corpus() -> Vec<Arc<Plan>> {
             );
         }
     }
+    for keys in [&["total", "flag"][..], &["batch"]] {
+        let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+        plans.push(base.regress_out(&keys, Some("counts"), "r").unwrap());
+    }
     // Cross-cell steps.
     for flavor in [
         HvgFlavor::Seurat,
@@ -1300,6 +1304,7 @@ enum Step {
     Log1p(String),
     Scale(bool, Option<f64>, String),
     Pearson(f64, Option<f64>, String),
+    RegressOut(Vec<String>, String),
     Hvg(HvgFlavor, Option<u64>, bool),
     Pca(u64, u64, String),
     WithCells(String, CellExpr),
@@ -1356,6 +1361,8 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(center, max, into)| Step::Scale(center, max, into)),
         1 => (positive(), proptest::option::of(positive()), name())
             .prop_map(|(theta, clip, into)| Step::Pearson(theta, clip, into)),
+        1 => (ids(vec!["total", "score", "flag", "batch", "missing"]), name())
+            .prop_map(|(keys, into)| Step::RegressOut(keys, into)),
         2 => (
             prop::sample::select(vec![HvgFlavor::Seurat, HvgFlavor::CellRanger, HvgFlavor::SeuratV3, HvgFlavor::PearsonResiduals]),
             proptest::option::of(0..5_u64),
@@ -1393,6 +1400,7 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Result<Arc<Plan>, CytoplexError> {
         Step::Pearson(theta, clip, into) => {
             plan.normalize_pearson_residuals(None, &into, theta, clip)
         }
+        Step::RegressOut(keys, into) => plan.regress_out(&keys, None, &into),
         Step::Scale(center, max, into) => plan.scale(None, &into, center, max),
         Step::Hvg(flavor, n, batch) => {
             plan.highly_variable_genes(None, flavor, n, batch.then_some("batch"))

@@ -180,6 +180,14 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
                     expr_reads(features, input, &mut reads);
                 }
             }
+            CrossCellOp::RegressOut {
+                layer, regressors, ..
+            } => {
+                reads.insert(Member::Layer(layer.clone()));
+                for key in &regressors.keys {
+                    reads.insert(Member::CellColumn(key.clone()));
+                }
+            }
             CrossCellOp::HighlyVariableGenes {
                 layer, batch_key, ..
             } => {
@@ -261,7 +269,8 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
             CrossCellOp::Scale { into, .. }
             | CrossCellOp::Tfidf { into, .. }
             | CrossCellOp::DownsampleCounts { into, .. }
-            | CrossCellOp::NormalizePearsonResiduals { into, .. } => {
+            | CrossCellOp::NormalizePearsonResiduals { into, .. }
+            | CrossCellOp::RegressOut { into, .. } => {
                 writes.insert(Member::Layer(into.clone()));
             }
             CrossCellOp::HighlyVariableGenes {

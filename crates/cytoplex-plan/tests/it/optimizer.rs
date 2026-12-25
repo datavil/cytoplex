@@ -829,6 +829,7 @@ enum Step {
     Log1p(&'static str, &'static str),
     Scale(bool, Option<f64>, &'static str, &'static str),
     Pearson(Option<f64>, &'static str, &'static str),
+    RegressOut(&'static str, &'static str, &'static str),
     Hvg(HvgFlavor, Option<u64>, bool),
     Pca(u64, &'static str),
     WithCells(&'static str, CellExpr),
@@ -866,6 +867,8 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(center, max, layer, into)| Step::Scale(center, max, layer, into)),
         1 => (proptest::option::of(0.0..3.0_f64), layers(), layers())
             .prop_map(|(clip, layer, into)| Step::Pearson(clip, layer, into)),
+        2 => (prop::sample::select(vec!["batch", "total_counts", "score", "double"]), layers(), layers())
+            .prop_map(|(key, layer, into)| Step::RegressOut(key, layer, into)),
         1 => (
             prop::sample::select(vec![HvgFlavor::Seurat, HvgFlavor::CellRanger, HvgFlavor::SeuratV3, HvgFlavor::PearsonResiduals]),
             proptest::option::of(1..5_u64),
@@ -898,6 +901,9 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Option<Arc<Plan>> {
         Step::Log1p(layer, into) => plan.log1p(Some(layer), into),
         Step::Pearson(clip, layer, into) => {
             plan.normalize_pearson_residuals(Some(layer), into, 100.0, clip)
+        }
+        Step::RegressOut(key, layer, into) => {
+            plan.regress_out(&[key.to_owned()], Some(layer), into)
         }
         Step::Scale(center, max, layer, into) => plan.scale(Some(layer), into, center, max),
         Step::Hvg(flavor, n, batch) => {

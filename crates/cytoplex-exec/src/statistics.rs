@@ -26,6 +26,7 @@ use crate::metacells::MetacellStatistics;
 use crate::neighbors::NeighborStatistics;
 use crate::pca::PcaStatistics;
 use crate::pearson::PearsonStatistics;
+use crate::regress_out::RegressionStatistics;
 use crate::scrublet_pass::ScrubletStatistics;
 use crate::tfidf::TfidfStatistics;
 use crate::tsne::TsneStatistics;
@@ -316,6 +317,8 @@ pub enum NodeStatistics {
     Scale(Box<ScaleStatistics>),
     /// `normalize_pearson_residuals`: the features' totals and the clip (issue #40).
     PearsonResiduals(Box<PearsonStatistics>),
+    /// `regress_out`: what the cell columns explain of each feature (issue #87).
+    RegressOut(Box<RegressionStatistics>),
     /// `tfidf`: each feature's weight (issue #46).
     Tfidf(Box<TfidfStatistics>),
     /// `downsample_counts`: the counts of the matrix before it (issue #86).

@@ -26,6 +26,7 @@ use crate::feature_steps::FeatureSelection;
 use crate::gene_scores::GeneScoreMap;
 use crate::pearson::PearsonMap;
 use crate::pipeline_block::PipelineBlock;
+use crate::regress_out::RegressOutMap;
 use crate::scale::ScaleMap;
 use crate::scrublet_pass::DoubletColumns;
 use crate::tfidf::TfidfMap;
@@ -43,6 +44,8 @@ pub(crate) enum Operator {
     Scale(ScaleMap),
     /// `normalize_pearson_residuals`' apply pass (issue #40).
     Pearson(PearsonMap),
+    /// `regress_out`'s apply pass (issue #87).
+    RegressOut(RegressOutMap),
     /// `tfidf`'s apply pass (issue #46).
     Tfidf(TfidfMap),
     /// The apply pass of a `downsample_counts` (issue #86).
@@ -79,6 +82,7 @@ impl Operator {
             Self::Features(selection) => selection.apply(block, pool),
             Self::Scale(scale) => scale.apply(block, pool, store),
             Self::Pearson(residuals) => residuals.apply(block, pool, store),
+            Self::RegressOut(residuals) => residuals.apply(block, pool, store),
             Self::Tfidf(tfidf) => tfidf.apply(block, pool, store),
             Self::Downsample(counts) => counts.apply(block, pool, store),
             Self::Labels(labels) => labels.apply(block),
@@ -95,6 +99,7 @@ impl Operator {
             Self::Maps(_)
             | Self::Scale(_)
             | Self::Pearson(_)
+            | Self::RegressOut(_)
             | Self::Tfidf(_)
             | Self::GeneScores(_)
             | Self::Downsample(_)
@@ -114,6 +119,7 @@ impl Operator {
             | Self::Features(_)
             | Self::Scale(_)
             | Self::Pearson(_)
+            | Self::RegressOut(_)
             | Self::Tfidf(_)
             | Self::Downsample(_)
             | Self::Labels(_)
@@ -130,6 +136,7 @@ impl Operator {
             Self::Cells(step) => step.layers(),
             Self::Scale(scale) => vec![scale.input_layer()],
             Self::Pearson(residuals) => vec![residuals.input_layer()],
+            Self::RegressOut(residuals) => vec![residuals.input_layer()],
             Self::Tfidf(tfidf) => vec![tfidf.input_layer()],
             Self::GeneScores(scores) => vec![scores.input_layer()],
             Self::Downsample(counts) => vec![counts.input_layer()],
@@ -190,6 +197,7 @@ pub(crate) fn read_features(
             Operator::Maps(_)
             | Operator::Scale(_)
             | Operator::Pearson(_)
+            | Operator::RegressOut(_)
             | Operator::Tfidf(_)
             | Operator::GeneScores(_)
             | Operator::Downsample(_)

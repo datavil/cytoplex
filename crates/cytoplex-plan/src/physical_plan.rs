@@ -9,7 +9,7 @@
 //! | Node | Statistics | Apply | Blocks |
 //! | --- | --- | --- | --- |
 //! | scan, `filter_cells`, `filter_features` on metadata, `select_features`, `take_cells`, `normalize_total(target_sum)`, `log1p`, `with_cells` reading the matrix, sink | 0 | 1 | cells |
-//! | `normalize_total` (median), `scale`, `normalize_pearson_residuals`, `filter_features` reading the matrix, a fused pass starting with a median `normalize_total` | 1 | 1 | cells |
+//! | `normalize_total` (median), `scale`, `normalize_pearson_residuals`, `regress_out`, `filter_features` reading the matrix, a fused pass starting with a median `normalize_total` | 1 | 1 | cells |
 //! | `highly_variable_genes` (`seurat`, `cell_ranger`), `with_features` reading the matrix | 1 | 0 | cells |
 //! | `highly_variable_genes` (`seurat_v3`: moments, then clipped variances; `pearson_residuals`: totals, then the residuals' variances) | 2 | 0 | cells |
 //! | `pca` (streamed randomized block Krylov: at most `2 +` [`PCA_MAX_POWER_ITERATIONS`]) | up to 32 | 0 | cells |
@@ -465,6 +465,7 @@ fn execution(
             Plan::CrossCell(cross_cell) => match cross_cell.params().op() {
                 CrossCellOp::Scale { .. }
                 | CrossCellOp::NormalizePearsonResiduals { .. }
+                | CrossCellOp::RegressOut { .. }
                 | CrossCellOp::Tfidf { .. } => streamed(1, true),
                 // A target for the matrix is first shared out over the cells (issue #86).
                 CrossCellOp::DownsampleCounts { .. } => mapped(plan.cell_scope()),

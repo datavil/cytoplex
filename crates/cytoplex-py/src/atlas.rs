@@ -1307,6 +1307,86 @@ impl Atlas {
         self.derive(py, plan)
     }
 
+    /// Remove what cell columns explain of each feature (scanpy's ``pp.regress_out``).
+    ///
+    /// Each feature is fitted by least squares on the columns and an intercept, over the
+    /// cells that reach the step, and replaced by its residuals. One column of categories,
+    /// such as a batch, removes each category's mean instead, which is the same fit.
+    ///
+    /// Do not use it by default. It removes every difference that goes with the columns, and
+    /// biology often does: cell types differ in their total counts and their mitochondrial
+    /// share, and a batch or a cell cycle phase can hold a cell type of its own. The total
+    /// counts are ``normalize_total``'s work already. For batches prefer
+    /// ``harmony_integrate``, which corrects the embedding, and for differential expression
+    /// test the values before this step, with the column in the design (``aggregate``, then
+    /// ``deseq2``). It helps where a known technical effect still drives the
+    /// first components and the groups of interest do not differ in it.
+    ///
+    /// Every cell gets a residual for every feature, so the layer is dense (``explain()``
+    /// notes it, ``estimate()`` gives its size): select the features first, such as with
+    /// ``filter(feature_column("highly_variable"))``. The residuals are centred at 0 and can
+    /// be negative, so no step that needs counts or ``log1p`` values can read them. Writes
+    /// ``float32``.
+    ///
+    /// Parameters
+    /// ----------
+    /// keys : str or sequence of str
+    ///     Numeric or boolean cell columns, fitted together, or one column of categories.
+    ///     A column of integers is a number, also when it holds labels. A column that the
+    ///     others explain already changes nothing.
+    /// layer : str or None, default=None
+    ///     The layer read, normally the ``log1p`` one; ``None`` for the layer the latest
+    ///     ``normalize_total``, ``log1p`` or ``scale`` of the plan wrote, else the default
+    ///     layer.
+    /// into : str or None, default=None
+    ///     The layer written (a new name, or an existing layer to replace);
+    ///     ``None`` for ``"regressed"``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: no key, a column of categories beside other keys, or a column of
+    ///     cell IDs; when the plan runs, a cell has no value (null, ``NaN`` or infinite) in
+    ///     a column.
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the layer
+    ///     ``"regressed"``; pass ``into=`` to name the output.
+    /// ResolutionError
+    ///     ``CP-E210``: a cell column is not in the plan.
+    ///     ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+    ///     has no default layer.
+    /// MissingMemberError
+    ///     ``CP-E109``: the layer is not in the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).with_cells(depth=total_counts(layer="counts"))
+    /// >>> print(atlas.regress_out("depth", layer="counts"))
+    /// REGRESS_OUT "counts" -> "regressed" keys=["depth"]
+    /// WITH_CELLS "depth" = total_counts(layer='counts')
+    /// SCAN "..." (2 cells x 3 features)
+    #[pyo3(signature = (keys, *, layer = None, into = None))]
+    fn regress_out(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "builtins.str | collections.abc.Sequence[builtins.str]", imports = ("collections.abc",)))]
+        keys: &Bound<'_, PyAny>,
+        layer: Option<&str>,
+        into: Option<&str>,
+    ) -> PyResult<Self> {
+        let keys = match keys.extract::<String>() {
+            Ok(key) => vec![key],
+            Err(_) => chain::strings(py, "regress_out", "keys", keys)?,
+        };
+        let plan = (self.plan).into_or_default(ChainStep::RegressOut, into);
+        let plan = plan.and_then(|into| self.plan.regress_out(&keys, layer, &into));
+        self.derive(py, plan)
+    }
+
     /// Draw counts at random until a cell or the matrix has a given number of them (scanpy's
     /// ``pp.downsample_counts``).
     ///

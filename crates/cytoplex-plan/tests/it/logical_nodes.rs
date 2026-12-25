@@ -581,6 +581,38 @@ fn pearson_residuals_are_a_dense_layer_of_a_null_model() {
 }
 
 #[test]
+fn regress_out_is_a_dense_layer_of_numbers_or_one_column_of_categories() {
+    let keys = |keys: &[&str]| -> Vec<String> { keys.iter().map(|&key| key.into()).collect() };
+    let plan = layered()
+        .regress_out(&keys(&["total", "score"]), None, "regressed")
+        .unwrap();
+    let schema = plan.output_schema();
+    assert_eq!(schema.layer("regressed").unwrap().nnz, 12, "4 x 3");
+    assert_eq!(layer_nnz(schema, "regressed"), None, "a bound");
+    assert_eq!(plan.cell_scope(), CellScope::CrossCell);
+    assert_eq!(
+        first_line(&plan),
+        "REGRESS_OUT \"log1p\" -> \"regressed\" keys=[\"total\", \"score\"]"
+    );
+    assert_eq!(plan.chain_layer(), Some("regressed"));
+    layered().regress_out(&keys(&["batch"]), None, "r").unwrap();
+    for refused in [
+        &[][..],
+        &["batch", "score"],
+        &["score", "batch"],
+        &["batch", "batch"],
+        &["cell_id"],
+    ] {
+        let error = layered()
+            .regress_out(&keys(refused), None, "r")
+            .unwrap_err();
+        assert_eq!(error.code(), "CP-E215", "{refused:?}");
+    }
+    let missing = layered().regress_out(&keys(&["missing"]), None, "r");
+    assert_eq!(missing.unwrap_err().code(), "CP-E210");
+}
+
+#[test]
 fn tfidf_is_as_sparse_as_its_input() {
     let plan = layered()
         .tfidf(Some("counts"), "tfidf", Tfidf::default())

@@ -183,6 +183,11 @@ enum Step {
         /// `null` or absent for the square root of the number of cells.
         clip: Option<f64>,
     },
+    RegressOut {
+        layer: String,
+        into: String,
+        keys: Vec<String>,
+    },
     Tfidf {
         layer: String,
         into: String,
@@ -539,6 +544,15 @@ impl Step {
                     theta: residuals.theta,
                     clip: residuals.clip,
                 },
+                CrossCellOp::RegressOut {
+                    layer,
+                    into,
+                    regressors,
+                } => Self::RegressOut {
+                    layer,
+                    into,
+                    keys: regressors.keys,
+                },
                 CrossCellOp::Tfidf {
                     layer,
                     into,
@@ -888,6 +902,7 @@ impl Step {
             Self::Scale { .. } => "scale",
             Self::HighlyVariableGenes { .. } => "highly_variable_genes",
             Self::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
+            Self::RegressOut { .. } => "regress_out",
             Self::Tfidf { .. } => "tfidf",
             Self::DownsampleCounts { .. } => "downsample_counts",
             Self::Lsi { .. } => "lsi",
@@ -992,6 +1007,7 @@ impl Step {
                 theta,
                 clip,
             } => input.normalize_pearson_residuals(Some(&layer), &into, theta, clip),
+            Self::RegressOut { layer, into, keys } => input.regress_out(&keys, Some(&layer), &into),
             Self::Tfidf {
                 layer,
                 into,

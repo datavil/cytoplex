@@ -30,6 +30,8 @@ pub enum ChainStep {
     Scale,
     /// `normalize_pearson_residuals`, into the layer `pearson_residuals`.
     NormalizePearsonResiduals,
+    /// `regress_out`, into the layer `regressed`.
+    RegressOut,
     /// `tfidf`, into the layer `tfidf`.
     Tfidf,
     /// `downsample_counts`, into the layer `downsampled`.
@@ -78,6 +80,7 @@ impl ChainStep {
             Self::Log1p => "log1p",
             Self::Scale => "scale",
             Self::NormalizePearsonResiduals => "normalize_pearson_residuals",
+            Self::RegressOut => "regress_out",
             Self::Tfidf => "tfidf",
             Self::DownsampleCounts => "downsample_counts",
             Self::Lsi => "lsi",
@@ -100,6 +103,7 @@ impl ChainStep {
             Self::Log1p => "log1p",
             Self::Scale => "scaled",
             Self::NormalizePearsonResiduals => "pearson_residuals",
+            Self::RegressOut => "regressed",
             Self::Tfidf => "tfidf",
             Self::DownsampleCounts => "downsampled",
             Self::Lsi => "X_lsi",
@@ -124,6 +128,7 @@ impl ChainStep {
             | Self::Scale
             | Self::NormalizePearsonResiduals
             | Self::DownsampleCounts
+            | Self::RegressOut
             | Self::Tfidf => Written::Layer,
             Self::Pca
             | Self::Lsi

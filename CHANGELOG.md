@@ -67,6 +67,10 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   CellTypist model, as `celltypist.annotate`; `clusters="leiden"` gives each cluster its most
   frequent label (`majority_voting`). The model file is read without unpickling it, so it cannot run
   code. (#38)
+- `regress_out(keys, layer=None, into=None)` removes what cell columns explain of each feature, as
+  scanpy's `pp.regress_out`: numeric columns fitted together, or the mean of each category of one
+  column. It writes the dense layer `regressed`, so select the features first. The docstring says
+  when not to use it: it also removes the biology that goes with the columns. (#87)
 - `convert()`, `scan()` and `from_anndata()` read the embeddings and graphs of an AnnData: the arrays
   of `obsm` and `varm` and the matrices of `obsp`, under their own names. A PCA, UMAP or
   neighbour graph in a file no longer has to be computed again. What an atlas cannot hold, such

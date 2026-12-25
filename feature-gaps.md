@@ -64,6 +64,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 36 | Lineage tracing trees (Cassiopeia) | missing (interop) | 2 | |
 | 37 | Bulk deconvolution (MuSiC) | missing (interop) | 2 | |
 | 38 | Cell-level mixed models (MAST, glmmTMB) | missing | 2 | |
+| 39 | Regressing out cell columns (`regress_out`) | present (`regress_out`, issue #87) | 4 | |
 
 ## 2. Native or interop?
 

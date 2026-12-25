@@ -41,7 +41,7 @@ use cytoplex_core::FeatureExpr;
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
     AnnotateCellTypes, CountTarget, ElementwiseOp, HvgFlavor, Lsi, MapElementwise,
-    PearsonResiduals, Scrublet, Tfidf,
+    PearsonResiduals, Regressors, Scrublet, Tfidf,
 };
 use cytoplex_store::{CellBlock, CellValues};
 use polars::prelude::DataFrame;
@@ -56,6 +56,7 @@ use crate::operator::Operator;
 use crate::pca::{Baseline, PCA_PASSES, PcaAccumulator, PcaPartial};
 use crate::pearson::{CountTotals, PearsonMap, PearsonStatistics};
 use crate::pipeline_block::PipelineBlock;
+use crate::regress_out::{RegressionAccumulator, RegressionSums, RegressorColumns};
 use crate::scale::{ScaleMap, ScaleStatistics, fold_moments};
 use crate::scrublet_pass::{GatheredRows, ScrubletAccumulator};
 use crate::statistics::{FeatureMoments, NodeStatistics};
@@ -106,6 +107,12 @@ pub(crate) enum CrossCellKind {
         zero_center: bool,
         max_value: Option<f64>,
     },
+    /// `regress_out` of `layer` into layer `into`.
+    RegressOut {
+        layer: String,
+        into: String,
+        regressors: Regressors,
+    },
     /// `tfidf` of `layer` into layer `into`.
     Tfidf {
         layer: String,
@@ -153,6 +160,7 @@ impl CrossCellStage {
             CrossCellKind::MedianNormalize { .. }
             | CrossCellKind::Scale { .. }
             | CrossCellKind::Pearson { .. }
+            | CrossCellKind::RegressOut { .. }
             | CrossCellKind::Tfidf { .. }
             | CrossCellKind::GeneScores { .. }
             | CrossCellKind::Scrublet { .. } => 1,
@@ -183,6 +191,7 @@ impl CrossCellStage {
             CrossCellKind::HighlyVariableGenes { layer, .. }
             | CrossCellKind::Scale { layer, .. }
             | CrossCellKind::Pearson { layer, .. }
+            | CrossCellKind::RegressOut { layer, .. }
             | CrossCellKind::Tfidf { layer, .. }
             | CrossCellKind::Downsample { layer, .. }
             | CrossCellKind::Pca { layer, .. }
@@ -192,19 +201,28 @@ impl CrossCellStage {
         }
     }
 
-    /// The `batch_key` cell column the passes read, if any.
-    pub(crate) fn batch_key(&self) -> Option<&str> {
+    /// The cell columns the passes read (`batch_key`, or `regress_out`'s keys).
+    pub(crate) fn cell_columns(&self) -> Vec<&str> {
         match &self.kind {
-            CrossCellKind::HighlyVariableGenes { batch_key, .. } => batch_key.as_deref(),
-            CrossCellKind::Scrublet { params, .. } => params.batch_key.as_deref(),
-            CrossCellKind::CellTypes { params, .. } => params.clusters.as_deref(),
+            CrossCellKind::HighlyVariableGenes { batch_key, .. } => {
+                batch_key.as_deref().into_iter().collect()
+            }
+            CrossCellKind::Scrublet { params, .. } => {
+                params.batch_key.as_deref().into_iter().collect()
+            }
+            CrossCellKind::RegressOut { regressors, .. } => {
+                regressors.keys.iter().map(String::as_str).collect()
+            }
+            CrossCellKind::CellTypes { params, .. } => {
+                params.clusters.as_deref().into_iter().collect()
+            }
             CrossCellKind::MedianNormalize { .. }
             | CrossCellKind::Scale { .. }
             | CrossCellKind::Pearson { .. }
             | CrossCellKind::Tfidf { .. }
             | CrossCellKind::GeneScores { .. }
             | CrossCellKind::Downsample { .. }
-            | CrossCellKind::Pca { .. } => None,
+            | CrossCellKind::Pca { .. } => Vec::new(),
         }
     }
 
@@ -217,7 +235,7 @@ impl CrossCellStage {
     }
 
     /// An empty accumulator for a stream of `n_features` features; `cells` is the store's
-    /// cell table (`store` its path), which a `batch_key` is read from; `feature_set`
+    /// cell table (`store` its path), which the cell columns are read from; `feature_set`
     /// flags the features of [`CrossCellStage::feature_set`] among the stream's.
     pub(crate) fn accumulator(
         &self,
@@ -233,6 +251,14 @@ impl CrossCellStage {
             }
             CrossCellKind::Pearson { layer, .. } => {
                 Accumulator::Counts(layer.clone(), Box::new(CountTotals::new(n_features)))
+            }
+            CrossCellKind::RegressOut { regressors, .. } => {
+                let columns = RegressorColumns {
+                    regressors: regressors.clone(),
+                    table: cells.unwrap_or_default(),
+                    store: store.to_owned(),
+                };
+                Accumulator::Regression(Box::new(RegressionAccumulator::new(columns, n_features)))
             }
             CrossCellKind::Tfidf { layer, .. } => {
                 Accumulator::Tfidf(layer.clone(), Box::new(FeatureTotals::new(n_features)))
@@ -387,11 +413,22 @@ impl CrossCellStage {
                     Some(Operator::Downsample(apply)),
                 )
             }
+            (
+                Accumulator::Regression(regression),
+                CrossCellKind::RegressOut { layer, into, .. },
+            ) => {
+                let (statistics, apply) = regression.finish(layer, into);
+                (
+                    NodeStatistics::RegressOut(Box::new(statistics)),
+                    Some(Operator::RegressOut(apply)),
+                )
+            }
             (Accumulator::Pca(pca), _) => (NodeStatistics::Pca(Box::new(pca.finish())), None),
             (
                 Accumulator::Totals(_)
                 | Accumulator::Moments(_)
                 | Accumulator::Counts(..)
+                | Accumulator::Regression(_)
                 | Accumulator::Tfidf(..)
                 | Accumulator::CellCounts(..),
                 _,
@@ -422,6 +459,8 @@ pub(crate) enum Accumulator {
     Moments(Box<FeatureMoments>),
     /// The layer `normalize_pearson_residuals` reads and its features' totals.
     Counts(String, Box<CountTotals>),
+    /// `regress_out`'s sums.
+    Regression(Box<RegressionAccumulator>),
     /// The layer `tfidf` reads and its features' totals.
     Tfidf(String, Box<FeatureTotals>),
     /// The layer `downsample_counts` reads and its cells' totals.
@@ -448,6 +487,8 @@ pub(crate) enum Partial {
     Moments(Box<FeatureMoments>),
     /// Each feature's total count (`normalize_pearson_residuals`).
     Counts(Box<CountTotals>),
+    /// The columns' and features' products (`regress_out`).
+    Regression(Box<RegressionSums>),
     /// Each feature's total (`tfidf`).
     Tfidf(Box<FeatureTotals>),
     /// Each cell's total count (`downsample_counts`).
@@ -479,6 +520,10 @@ impl Partial {
             (Self::Counts(mut left), Self::Counts(right)) => {
                 left.combine(&right);
                 Self::Counts(left)
+            }
+            (Self::Regression(mut left), Self::Regression(right)) => {
+                left.combine(*right);
+                Self::Regression(left)
             }
             (Self::Tfidf(mut left), Self::Tfidf(right)) => {
                 left.combine(&right);
@@ -518,6 +563,7 @@ impl Accumulator {
             Self::Tfidf(_, totals) => {
                 Partial::Tfidf(Box::new(FeatureTotals::new(totals.n_features())))
             }
+            Self::Regression(regression) => Partial::Regression(Box::new(regression.leaf())),
             Self::Sums(sums) => Partial::Sums(Box::new(FeatureSums::new(sums.n_features()))),
             Self::CellCounts(..) => Partial::CellCounts(Box::default()),
             Self::Votes(_) => Partial::Votes(VoteTable::new()),
@@ -533,6 +579,7 @@ impl Accumulator {
             Self::Totals(_)
             | Self::Moments(_)
             | Self::Counts(..)
+            | Self::Regression(_)
             | Self::Tfidf(..)
             | Self::Sums(_)
             | Self::CellCounts(..)
@@ -551,6 +598,7 @@ impl Accumulator {
             Self::Totals(_)
             | Self::Moments(_)
             | Self::Counts(..)
+            | Self::Regression(_)
             | Self::Tfidf(..)
             | Self::Sums(_)
             | Self::CellCounts(..)
@@ -600,6 +648,9 @@ impl Accumulator {
             }
             (Self::Moments(_), Partial::Moments(moments)) => fold_moments(moments, layer),
             (Self::Counts(..), Partial::Counts(totals)) => totals.fold(layer),
+            (Self::Regression(regression), Partial::Regression(sums)) => {
+                regression.fold(sums, layer, block)
+            }
             (Self::Tfidf(..), Partial::Tfidf(totals)) => totals.fold(layer),
             (Self::Sums(_), Partial::Sums(sums)) => sums.fold(layer),
             (Self::CellCounts(..), Partial::CellCounts(totals)) => {
@@ -685,6 +736,10 @@ impl Accumulator {
                 *totals = reduced;
             }
             (Self::Counts(_, totals), None) => **totals = CountTotals::new(totals.n_features()),
+            (Self::Regression(regression), Some(Partial::Regression(reduced))) => {
+                regression.end_pass(Some(*reduced));
+            }
+            (Self::Regression(regression), None) => regression.end_pass(None),
             (Self::Tfidf(layer, totals), Some(Partial::Tfidf(reduced))) => {
                 reduced.check_values(layer)?;
                 *totals = reduced;

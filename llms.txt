@@ -789,6 +789,22 @@ NORMALIZE_PEARSON_RESIDUALS "counts" -> "pearson_residuals" theta=100
 SCAN "..." (2 cells x 3 features)
 ```
 
+### Atlas.regress_out
+
+```python
+Atlas.regress_out(keys: str | Sequence[str], *, layer: str | None = None, into: str | None = None) -> Atlas
+```
+
+Remove what cell columns explain of each feature (scanpy's ``pp.regress_out``).
+
+```python
+>>> atlas = scan(store).with_cells(depth=total_counts(layer="counts"))
+>>> print(atlas.regress_out("depth", layer="counts"))
+REGRESS_OUT "counts" -> "regressed" keys=["depth"]
+WITH_CELLS "depth" = total_counts(layer='counts')
+SCAN "..." (2 cells x 3 features)
+```
+
 ### Atlas.downsample_counts
 
 ```python

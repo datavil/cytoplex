@@ -71,7 +71,7 @@
 //! | Node | Bytes per block in flight |
 //! | --- | --- |
 //! | scan, per layer read (reading) | the larger of reading its tiles (`tiles` + `feature blocks x 2 x K x 4`: zarrs decodes whole inner chunks of `K` entries, [`ASSUMED_NNZ_CHUNK_SIZE`], of `indices` and `data`, every tile of a block at once at most) and joining them (`tiles` + `rows x 12 + 8` + the joined `indices` and `data`, allocated once at their size: `e x (4 + value bytes)`, issue #69), with `tiles = feature blocks x (C + 1) x 4 + e x (4 + value bytes)` |
-//! | a node writing layers in its pass (`normalize_total`, `log1p`, a fused pass, `scale`) | per layer written: `e x 8 + (rows + 1) x 8` (`float32` values; `scale` with centring and `normalize_pearson_residuals` are dense: `e = rows x n_features`) |
+//! | a node writing layers in its pass (`normalize_total`, `log1p`, a fused pass, `scale`) | per layer written: `e x 8 + (rows + 1) x 8` (`float32` values; `scale` with centring, `normalize_pearson_residuals` and `regress_out` are dense: `e = rows x n_features`) |
 //! | sink `zarr` | per layer, once (issue #2): the rows of a store cell block it gathers (a tile holds all `C` rows, however small the stream's blocks), `nnz x min(C, n_cells) / n_cells x (4 + value bytes) + (C + 1) x 8`; the shard it fills, `S x (4 + value bytes)` ([`ASSUMED_NNZ_SHARD_SIZE`]); writing that shard, `min(S, nnz) x (6 + value bytes)` (its `uint16` indices, and its compressed chunks one by one and joined, at half their size); one `indptr` shard and its compressed copy, `2 x feature blocks x (C + 1) x 4`; and 8 bytes per tile |
 //! | sink `h5ad` | per layer: `e x 8`, and once the chunk each of its three arrays fills ([`H5AD_CHUNK_BYTES`] each); once per file [`HDF5_LIBRARY_BYTES`] and its copy of both tables' values; a `zarr` sink's too when the layer's positions may not fit `int32` (it then goes through a temporary store) |
 //!
@@ -1109,6 +1109,7 @@ fn held_input_bytes(node: &OptimizedNode, input: &PlanSchema, sizes: &BlockSizes
     let layer = match cross_cell.params().op() {
         CrossCellOp::Scale { layer, .. }
         | CrossCellOp::NormalizePearsonResiduals { layer, .. }
+        | CrossCellOp::RegressOut { layer, .. }
         | CrossCellOp::HighlyVariableGenes { layer, .. }
         | CrossCellOp::Pca { layer, .. }
         | CrossCellOp::Lsi { layer, .. }
@@ -1580,6 +1581,10 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
                 | CrossCellOp::NormalizePearsonResiduals { .. }
                 | CrossCellOp::Tfidf { .. }
                 | CrossCellOp::HighlyVariableGenes { .. } => n_features * 16,
+                // A feature's sums, in the pass and in its result (issue #87).
+                CrossCellOp::RegressOut { regressors, .. } => {
+                    n_features * 8 * u128::from(regressors.sums_per_feature(input))
+                }
                 // Counted in `pca_working_memory`.
                 CrossCellOp::Pca { .. } | CrossCellOp::Lsi { .. } => 0,
                 // Its leaves hold the gathered rows, counted in `statistics_bytes`.
@@ -1678,6 +1683,10 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                 | CrossCellOp::NormalizePearsonResiduals { .. }
                 | CrossCellOp::Tfidf { .. }
                 | CrossCellOp::HighlyVariableGenes { .. } => n_features * 16,
+                // A feature's sums, in the pass and in its result (issue #87).
+                CrossCellOp::RegressOut { regressors, .. } => {
+                    n_features * 8 * u128::from(regressors.sums_per_feature(input))
+                }
                 // Counted in `pca_working_memory`.
                 CrossCellOp::Pca { .. } | CrossCellOp::Lsi { .. } => 0,
                 CrossCellOp::Scrublet { layer, params } => scrublet_bytes(layer, params, input),

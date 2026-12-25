@@ -114,6 +114,7 @@ its default Blosc compression too; `scan` decompresses that on one thread.
 | `mu.atac.pp.tfidf(adata)` (muon) | `atlas.tfidf(layer="counts")` | Writes the sparse layer `tfidf`; the totals are those of the cells and features the step sees, so filter first. |
 | `adata[:, adata.var["highly_variable"]]` | `atlas.filter(feature_column("highly_variable"))` | |
 | `sc.pp.scale(adata, max_value=10)` | `atlas.scale(max_value=10)` | Writes `scaled`. |
+| `sc.pp.regress_out(adata, ["total_counts", "pct_counts_mt"])` | `atlas.regress_out(["total_counts", "pct_counts_mt"])` | Writes the dense layer `regressed`; `filter(feature_column("highly_variable"))` first. Before `scale`, as in scanpy. It also removes the biology that goes with the columns: for batches prefer `harmony_integrate`, for differential expression put the column in the design of `deseq2`. |
 
 ## Embeddings, graphs and clustering
 

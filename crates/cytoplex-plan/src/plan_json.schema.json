@@ -43,7 +43,7 @@
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells", "sample",
             "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "downsample_counts", "lsi", "highly_variable_genes", "pca", "with_cells",
-            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "annotate_cell_types", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
+            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "annotate_cell_types", "regress_out", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
       ]
@@ -77,6 +77,7 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "log1p"}}}, "then": {"$ref": "#/$defs/log1p"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "scale"}}}, "then": {"$ref": "#/$defs/scale"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "normalize_pearson_residuals"}}}, "then": {"$ref": "#/$defs/normalize_pearson_residuals"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "regress_out"}}}, "then": {"$ref": "#/$defs/regress_out"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "highly_variable_genes"}}}, "then": {"$ref": "#/$defs/highly_variable_genes"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "tfidf"}}}, "then": {"$ref": "#/$defs/tfidf"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "lsi"}}}, "then": {"$ref": "#/$defs/lsi"}},
@@ -249,6 +250,16 @@
         "into": {"type": "string"},
         "theta": {"type": "number"},
         "clip": {"$ref": "#/$defs/number_or_null", "description": "null for the square root of the number of cells."}
+      }
+    },
+    "regress_out": {
+      "required": ["layer", "into", "keys"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "layer": {"type": "string"},
+        "into": {"type": "string"},
+        "keys": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "Numeric or boolean cell columns, or one column of categories."}
       }
     },
     "tfidf": {

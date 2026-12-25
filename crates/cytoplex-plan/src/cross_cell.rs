@@ -16,6 +16,7 @@
 //!   `highly_variable_intersection`.
 //! - `normalize_pearson_residuals` writes layer `into`, dense as a centred `scale`'s (see
 //!   `pearson.rs`).
+//! - `regress_out` writes layer `into`, dense too (see `regress_out.rs`).
 //! - `pca` adds the cell embedding `into` (`n_components` wide) and the feature embedding
 //!   `<into>_loadings` (scanpy's `varm['PCs']`), both `float32`. With `features` (scanpy's
 //!   `mask_var`, task 6.14) the components are computed over the features where that
@@ -52,6 +53,7 @@ use crate::node::{CellScope, LogicalNode, Transform};
 use crate::pearson::PearsonResiduals;
 use crate::plan::Plan;
 use crate::plan_schema::{PlanSchema, SparseMember};
+use crate::regress_out::Regressors;
 use crate::scrublet::Scrublet;
 use crate::tfidf::Tfidf;
 
@@ -119,6 +121,15 @@ pub enum CrossCellOp {
         into: String,
         /// The null model.
         residuals: PearsonResiduals,
+    },
+    /// `layer` less what cell columns explain of each feature, as layer `into` (issue #87).
+    RegressOut {
+        /// The input layer.
+        layer: String,
+        /// The output layer.
+        into: String,
+        /// The cell columns.
+        regressors: Regressors,
     },
     /// Principal components of `layer`.
     Pca {
@@ -339,6 +350,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::ScoreGeneSets { .. } => "SCORE_GENE_SETS",
             CrossCellOp::AnnotateCellTypes { .. } => "ANNOTATE_CELL_TYPES",
             CrossCellOp::NormalizePearsonResiduals { .. } => "NORMALIZE_PEARSON_RESIDUALS",
+            CrossCellOp::RegressOut { .. } => "REGRESS_OUT",
         }
     }
 
@@ -355,6 +367,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::ScoreGeneSets { .. } => "score_gene_sets",
             CrossCellOp::AnnotateCellTypes { .. } => "annotate_cell_types",
             CrossCellOp::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
+            CrossCellOp::RegressOut { .. } => "regress_out",
         }
     }
 
@@ -410,6 +423,11 @@ impl LogicalNode for CrossCell {
                 into,
                 residuals,
             } => write!(formatter, "{layer:?} -> {into:?} {residuals}"),
+            CrossCellOp::RegressOut {
+                layer,
+                into,
+                regressors,
+            } => write!(formatter, "{layer:?} -> {into:?} {regressors}"),
             CrossCellOp::Pca {
                 layer,
                 into,
@@ -543,11 +561,12 @@ impl Transform for CrossCell {
                 };
                 input.clone().with_layer(layer, false)
             }
-            CrossCellOp::NormalizePearsonResiduals { into, .. } => {
+            CrossCellOp::NormalizePearsonResiduals { into, .. }
+            | CrossCellOp::RegressOut { into, .. } => {
                 let layer = LayerSchema {
                     name: into.clone(),
                     dtype: LayerDtype::Float32,
-                    // A bound: a feature without counts has no residuals.
+                    // A bound: a feature without counts, or one explained in full, has none.
                     nnz: input
                         .axis_len_bound(Axis::Cells)
                         .saturating_mul(input.axis_len_bound(Axis::Features)),
@@ -592,6 +611,7 @@ impl Transform for CrossCell {
             CrossCellOp::Scale { into, .. }
             | CrossCellOp::NormalizePearsonResiduals { into, .. }
             | CrossCellOp::DownsampleCounts { into, .. }
+            | CrossCellOp::RegressOut { into, .. }
             | CrossCellOp::Tfidf { into, .. } => Some(into),
             CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Pca { .. }
@@ -610,6 +630,7 @@ impl Transform for CrossCell {
             | CrossCellOp::Tfidf { .. }
             | CrossCellOp::DownsampleCounts { .. }
             | CrossCellOp::NormalizePearsonResiduals { .. }
+            | CrossCellOp::RegressOut { .. }
             | CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Scrublet { .. }
             | CrossCellOp::ScoreGenes { .. }

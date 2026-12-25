@@ -25,7 +25,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cytoplex_core::{FeatureIds, Tiling};
+use cytoplex_core::{CellExpr, FeatureIds, QcMetric, Tiling};
 use cytoplex_exec::{CellValues, ExecuteOptions, FeatureMoments, NodeStatistics, Pipeline};
 use cytoplex_plan::{
     GeneSet, GeneSetMethod, HvgFlavor, Member, OptimizeOptions, Output, PhysicalOptions,
@@ -149,6 +149,14 @@ fn cases(base: &Arc<Plan>, layer: &str, ids: &[String]) -> Vec<(&'static str, Ou
         let layer = Output::members(&residuals, [Member::Layer("residuals".to_owned())]);
         cases.push(("normalize_pearson_residuals", layer.unwrap()));
     }
+    // Issue #87: the products of the cells' totals and the features, then the residuals.
+    let depth = CellExpr::qc(Some(layer.to_owned()), QcMetric::TotalCounts).unwrap();
+    let regressed = base
+        .with_cells([("depth".to_owned(), depth)])
+        .and_then(|plan| plan.regress_out(&["depth".to_owned()], Some(layer), "regressed"))
+        .unwrap();
+    let regressed = Output::members(&regressed, [Member::Layer("regressed".to_owned())]);
+    cases.push(("regress_out", regressed.unwrap()));
     // Issue #37: sums over the cells, then the cells' scores.
     let genes: Vec<String> = ids.iter().step_by(ids.len() / 9 + 1).cloned().collect();
     let score = base
@@ -250,6 +258,12 @@ fn fingerprint(store: &Path, output: &Output, options: RunOptions) -> (u64, usiz
                 }
                 n_statistics += model.feature_totals().len();
             }
+            NodeStatistics::RegressOut(fit) => {
+                for coefficient in fit.coefficients().into_iter().flatten() {
+                    coefficient.to_bits().hash(&mut hasher);
+                    n_statistics += 1;
+                }
+            }
             NodeStatistics::GeneScores(scores) => {
                 scores.n_targets().hash(&mut hasher);
                 scores.reference_genes().hash(&mut hasher);
@@ -258,6 +272,8 @@ fn fingerprint(store: &Path, output: &Output, options: RunOptions) -> (u64, usiz
             _ => panic!("a statistics kind this test does not know"),
         }
     }
+    // Apart from the columns: a block split in two gives columns, layers, columns, layers.
+    let mut layers_hasher = DefaultHasher::new();
     for block in stream {
         let block = block.unwrap();
         for column in block.columns.columns() {
@@ -276,12 +292,13 @@ fn fingerprint(store: &Path, output: &Output, options: RunOptions) -> (u64, usiz
                     layer.indptr()[row] as usize,
                     layer.indptr()[row + 1] as usize,
                 );
-                (name, cell).hash(&mut hasher);
-                layer.indices()[start..end].hash(&mut hasher);
-                values[start..end].hash(&mut hasher);
+                (name, cell).hash(&mut layers_hasher);
+                layer.indices()[start..end].hash(&mut layers_hasher);
+                values[start..end].hash(&mut layers_hasher);
             }
         }
     }
+    layers_hasher.finish().hash(&mut hasher);
     (hasher.finish(), n_statistics)
 }
 

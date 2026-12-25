@@ -3435,6 +3435,40 @@ pbmc3k: 2,700 cells. Simulated peaks: 10,000 cells x 100,000 peaks, 63 million c
 - **50 components of the simulated peaks**, of which 42 are noise of nearly one size, do not settle
   in the 32 passes `pca` and `lsi` allow: 34 s (one run), with the warning that says so.
 
+## Regressing out cell columns against scanpy (issue #87)
+
+Dec 26, 2026, Apple M4 Pro (12 cores) on battery with other work running (load 5 to 13), scanpy
+1.12.5; 30,000 simulated cells x 2,000 genes, 9.5% of the entries counted, log values. Two
+interleaved rounds, one process per run, the faster round shown. cytoplex reads the store each time; scanpy has the
+matrix in memory. First: the first run of a process (scanpy compiles its numba code or loads it).
+Peak: what that run adds to the process.
+
+| Step | cytoplex first / best (s) | scanpy first / best (s) | cytoplex peak (MB) | scanpy peak (MB) |
+| --- | --- | --- | --- | --- |
+| `regress_out(["depth", "genes"])`, as a matrix | 0.97 / 0.32 | 0.48 / 0.03 | 953 | 811 |
+| `regress_out("batch")`, 8 categories, as a matrix | 0.93 / 0.30 | 10.98 / 8.89 | 919 | 4,065 |
+| `regress_out` on 2 columns, `scale(max_value=10)`, `pca`, 50 components | 6.90 / 6.55 | 2.35 / 1.66 | 824 | 1,075 |
+
+- **Numeric columns are 10 times slower than scanpy's compiled loop**, and the matrix takes twice
+  the memory: a residual is stored with its position (8 bytes), scanpy's array is dense (4).
+- **The PCA after it is 4 times slower than scanpy's, and takes 12 times the CPU time.** Without
+  `regress_out` the same `scale` and `pca` take 0.81 s: a scaled layer has one value per gene where
+  nothing was counted, which `pca` leaves out (issue #29), and a residual's depends on the cell.
+- **Under a `memory_limit`:** the PCA with 400 MB adds 156 MB and takes 16.6 s, as every pass
+  computes the residuals again. Writing the layer to a store with 300 MB adds 231 MB and takes
+  0.39 s.
+- **The correction can stay implicit inside `pca`** (a numpy and SciPy prototype, not in cytoplex):
+  the residuals are the sparse values less a product of two thin matrices, the cell columns and the
+  coefficients, also after `scale`, whose clipped entries (0.1% of all) are a sparse matrix of their
+  own. pbmc3k's 2,000 genes with 2 columns and 50 components, against the SVD of the dense matrix:
+
+  | Cells | Case | Largest relative difference of a singular value | Dense | Implicit |
+  | --- | --- | --- | --- | --- |
+  | 2,700 | residuals | 1.7e-15 | 0.2 s, 43 MB | 0.1 s, 6 MB |
+  | 2,700 | residuals, scaled and clipped at 10 | 1.9e-15 | 0.2 s, 43 MB | 0.2 s, 6 MB |
+  | 16,200 | residuals | 2.0e-15 | 0.7 s, 259 MB | 0.5 s, 23 MB |
+  | 16,200 | residuals, scaled and clipped at 10 | 2.1e-15 | 1.3 s, 259 MB | 0.8 s, 23 MB |
+
 ## Diffusion map and pseudotime against scanpy (issue #41)
 
 Dec 25, 2026, Apple M4 Pro (12 cores) on battery and in use, scanpy 1.12.5; `diffmap` with 15

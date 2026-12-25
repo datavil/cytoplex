@@ -211,6 +211,14 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
         ("hvg seurat_v3", hvg(HvgFlavor::SeuratV3), 2, 2, C),
         ("hvg pearson", hvg(HvgFlavor::PearsonResiduals), 2, 2, C),
         (
+            "regress_out",
+            base.regress_out(&["batch".to_owned()], Some("counts"), "residuals")
+                .unwrap(),
+            2,
+            1,
+            C,
+        ),
+        (
             "normalize_pearson_residuals",
             base.normalize_pearson_residuals(Some("counts"), "residuals", 100.0, None)
                 .unwrap(),

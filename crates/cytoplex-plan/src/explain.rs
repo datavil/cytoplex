@@ -292,7 +292,8 @@ fn note(node: &Plan) -> Option<String> {
                  (see estimate()); for PCA, give pca the unscaled layer, which it centres \
                  implicitly"
             )),
-            CrossCellOp::NormalizePearsonResiduals { into, .. } => Some(format!(
+            CrossCellOp::NormalizePearsonResiduals { into, .. }
+            | CrossCellOp::RegressOut { into, .. } => Some(format!(
                 "densifies: stores every feature of every cell in {into:?} (see estimate()); \
                  keep the features you need first, such as filter(feature_column(\
                  'highly_variable'))"

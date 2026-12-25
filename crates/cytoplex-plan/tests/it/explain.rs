@@ -289,6 +289,11 @@ fn a_centred_scale_notes_that_it_densifies() {
     let explanation = residuals.explanation();
     let note = explanation.logical()[0].note.as_deref().unwrap();
     assert!(note.starts_with("densifies"), "{note}");
+    let regressed = scan()
+        .regress_out(&["batch".to_owned()], Some("counts"), "residuals")
+        .unwrap();
+    let regressed = regressed.explanation();
+    assert_eq!(regressed.logical()[0].note.as_deref(), Some(note));
 
     let uncentred = scan().scale(Some("counts"), "scaled", false, None).unwrap();
     assert!(uncentred.explanation().logical()[0].note.is_none());
