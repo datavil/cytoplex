@@ -10,7 +10,8 @@ new method without an example fails here.
 
 Each example runs in a fresh folder, with the namespace ``llms.txt`` states: every name
 of ``cytoplex`` and ``cytoplex.qc``, ``store`` (2 cells x 3 features, layer ``counts``) and
-``store_with_members`` (the same, listing an embedding and a graph). Small stores keep
+``store_with_members`` (the same, listing an embedding and a graph) and ``model`` (a
+CellTypist model of two cell types). Small stores keep
 the whole file under a few seconds.
 """
 
@@ -27,6 +28,7 @@ import cytoplex.dtypes
 import cytoplex.qc
 import pytest
 from cytoplex import _cytoplex
+from fixtures.celltypist_models import model_bytes
 
 _LLMS = Path(__file__).resolve().parents[1] / "llms.txt"
 
@@ -139,6 +141,10 @@ def stores(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Both stores, built once; each example gets its own copy."""
     folder = tmp_path_factory.mktemp("stores")
     _with_members(_store(folder), folder)
+    features = ["ENSG01", "ENSG02", "OTHER"]
+    (folder / "model.pkl").write_bytes(
+        model_bytes(["B", "T"], features, [[1.0, -1.0, 0.5]], [0.0])
+    )
     return folder
 
 
@@ -159,6 +165,7 @@ def test_example_runs(
         **{name: getattr(cytoplex.qc, name) for name in cytoplex.qc.__all__},
         "store": tmp_path / "pbmc.cpx",
         "store_with_members": tmp_path / "members.cpx",
+        "model": tmp_path / "model.pkl",
     }
     test = doctest.DocTestParser().get_doctest(source, namespace, name, None, 0)
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)

@@ -23,9 +23,12 @@ from typing import Any
 import cytoplex
 import numpy as np
 import pytest
+from cytoplex import cell_column, qc
+
+pytest.importorskip("scanpy")
+
 import scanpy as sc
 from anndata import AnnData
-from cytoplex import cell_column, qc
 from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
 from numpy.typing import NDArray

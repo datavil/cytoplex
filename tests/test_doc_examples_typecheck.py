@@ -38,6 +38,7 @@ from cytoplex.qc import ({", ".join(sorted(cytoplex.qc.__all__))})
 
 store = Path("store.cpx")
 store_with_members = Path("members.cpx")
+model = Path("model.pkl")
 '''
 
 # Docstrings not part of the public surface: a helper module that ``Atlas.to_anndata``

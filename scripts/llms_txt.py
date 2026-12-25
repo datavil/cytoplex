@@ -75,7 +75,8 @@ The examples run as doctests (`tests/test_llms_txt.py`) in a namespace holding e
 name of `cytoplex` and `cytoplex.qc`, and `store`: the path of a small `.cpx` store of 2
 cells (`AAAC-1`, `AAAG-1`) by 3 features (`CD3E`, `CD4`, `MS4A1`) with one integer
 layer `counts`; `store_with_members` is a copy whose schema also lists an embedding
-`X_pca` and a graph `connectivities`.
+`X_pca` and a graph `connectivities`; `model` is the path of a CellTypist model of two
+cell types.
 """
 
 

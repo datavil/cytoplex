@@ -27,7 +27,6 @@ from typing import Any
 
 import cytoplex
 import numpy as np
-import pandas as pd
 import polars as pl
 import pytest
 from cytoplex import _cytoplex
@@ -39,6 +38,7 @@ pytest.importorskip("scanpy")
 os.environ.setdefault("CELLTYPIST_FOLDER", tempfile.mkdtemp(prefix="celltypist-"))
 celltypist = pytest.importorskip("celltypist")
 
+import pandas as pd
 import scanpy as sc
 from anndata import AnnData
 from fixtures.interop import to_anndata
@@ -88,14 +88,13 @@ def _annotate(adata: Any, model: Path, **args: Any) -> Any:
 
 def _assert_numbers(cells: pl.DataFrame, expected: Any, *, decision: bool) -> None:
     assert cells.columns[-expected.shape[1] :] == [str(name) for name in expected]
-    kind = "decisions" if decision else "probabilities"
     assert_close(
         cells.select(expected.columns).to_numpy(),
         expected.to_numpy(),
         relative=tolerance("cell_types.decisions") if decision else 0.0,
-        absolute=tolerance(
-            "cell_types.decisions_near_zero" if decision else f"cell_types.{kind}"
-        ),
+        absolute=tolerance("cell_types.decisions_near_zero")
+        if decision
+        else tolerance("cell_types.probabilities"),
     )
 
 

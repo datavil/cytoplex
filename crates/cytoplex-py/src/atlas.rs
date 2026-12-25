@@ -3232,8 +3232,6 @@ impl Atlas {
     ///
     /// Examples
     /// --------
-    /// ``model`` is the path of a model of two cell types.
-    ///
     /// >>> atlas = scan(store).normalize_total(1e4, layer="counts").log1p()
     /// >>> labelled = atlas.annotate_cell_types(model)
     /// >>> print(str(labelled).splitlines()[0])
