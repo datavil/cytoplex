@@ -180,11 +180,12 @@ pub enum CrossCellOp {
         /// scanpy's arguments and the columns written.
         params: Scrublet,
     },
-    /// Each cell's score of one list of genes in `layer` (issue #37).
+    /// Each cell's score of one list of genes in `layer` (issue #37), or of the two of the
+    /// cell cycle with its phase (issue #83).
     ScoreGenes {
         /// The input layer.
         layer: String,
-        /// The genes, scanpy's arguments and the column written.
+        /// The genes, scanpy's arguments and the columns written.
         params: ScoreGenes,
     },
     /// Each cell's score of every set of a network in `layer` (issue #37).
@@ -331,6 +332,9 @@ impl LogicalNode for CrossCell {
             CrossCellOp::DownsampleCounts { .. } => "DOWNSAMPLE_COUNTS",
             CrossCellOp::Lsi { .. } => "LSI",
             CrossCellOp::Scrublet { .. } => "SCRUBLET",
+            CrossCellOp::ScoreGenes { ref params, .. } if params.cell_cycle.is_some() => {
+                "SCORE_GENES_CELL_CYCLE"
+            }
             CrossCellOp::ScoreGenes { .. } => "SCORE_GENES",
             CrossCellOp::ScoreGeneSets { .. } => "SCORE_GENE_SETS",
             CrossCellOp::AnnotateCellTypes { .. } => "ANNOTATE_CELL_TYPES",

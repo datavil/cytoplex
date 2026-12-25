@@ -7,6 +7,8 @@
 //! - `score_genes`: rank the pool's features by mean, cut them into bins, draw reference
 //!   genes from each bin a listed gene is in with numpy's generator as scanpy does, and
 //!   score a cell by the mean of its listed genes less the mean of the reference genes;
+//!   With two lists (`score_genes_cell_cycle`, issue #83) the phase is that of the higher
+//!   score, S if they are equal, and G1 where both are below 0;
 //! - `ulm`: the t-value of the slope of a cell's values on a set's weights, over the
 //!   features some cell has (decoupler's `empty=True`), from sums over the stored values;
 //! - `aucell`: rank a cell's features, highest first, ties in a seeded order as decoupler's,
@@ -21,9 +23,11 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::{GeneSetMethod, ScoreGeneSets, ScoreGenes};
+use cytoplex_plan::{CELL_CYCLE_PHASES, GeneSetMethod, ScoreGeneSets, ScoreGenes};
 use cytoplex_store::{CellBlock, CellValues};
-use polars::prelude::{Column, DataFrame, NamedFrom, Series};
+use polars::prelude::{
+    Column, DataFrame, DataType, FrozenCategories, NamedFrom, PolarsError, PolarsResult, Series,
+};
 
 use crate::kernels::KernelValue;
 use crate::numpy_random::{LegacyRandom, random_order};
@@ -39,7 +43,7 @@ pub(crate) enum GeneScores {
 impl GeneScores {
     fn method(&self) -> &'static str {
         match self {
-            Self::Genes(_) => "score_genes",
+            Self::Genes(params) => params.method(),
             Self::Sets(_) => "score_gene_sets",
         }
     }
@@ -156,19 +160,40 @@ impl FeatureSums {
         ids: &[String],
         positions: &HashMap<&str, usize>,
     ) -> Result<(GeneScoreStatistics, Scorer), CytoplexError> {
-        const METHOD: &str = "score_genes";
+        let mut statistics = GeneScoreStatistics::default();
+        let mut lists = Vec::new();
+        for (parameter, genes) in params.gene_lists() {
+            let (n_pool, reference, list) =
+                self.scored_list(params, (parameter, genes), ids, positions)?;
+            statistics.n_features = n_pool;
+            statistics.n_targets.push(list.n_listed as u64);
+            statistics.reference_genes.extend(reference);
+            lists.push(list);
+        }
+        Ok((statistics, Scorer::Genes(lists)))
+    }
+
+    /// The size of the pool, the reference genes of the list `genes` and what each feature
+    /// is to it.
+    fn scored_list(
+        &self,
+        params: &ScoreGenes,
+        (parameter, genes): (&str, &[String]),
+        ids: &[String],
+        positions: &HashMap<&str, usize>,
+    ) -> Result<(u64, Vec<String>, ScoredList), CytoplexError> {
         let found = |names: &[String]| -> Vec<usize> {
             names
                 .iter()
                 .filter_map(|name| positions.get(name.as_str()).copied())
                 .collect()
         };
-        let listed = found(&params.gene_list);
+        let listed = found(genes);
         if listed.is_empty() {
             return Err(refused(
-                METHOD,
-                "gene_list",
-                &format!("({} genes)", params.gene_list.len()),
+                params.method(),
+                parameter,
+                &format!("({} genes)", genes.len()),
                 "an earlier filter dropped every one of them",
                 "genes that reach the step",
             ));
@@ -185,7 +210,7 @@ impl FeatureSums {
         let reference = if self.n_cells == 0 {
             BTreeSet::new()
         } else {
-            self.reference_genes(params, &pool, &listed, &is_listed)?
+            self.reference_genes(params, parameter, &pool, &listed, &is_listed)?
         };
         let mut roles = vec![Role::Unused; ids.len()];
         for &gene in &reference {
@@ -194,25 +219,20 @@ impl FeatureSums {
         for &gene in &listed {
             roles[gene] = Role::Listed;
         }
-        let statistics = GeneScoreStatistics {
-            n_features: pool.len() as u64,
-            n_targets: vec![listed.len() as u64],
-            reference_genes: reference.iter().map(|&gene| ids[gene].clone()).collect(),
+        let list = ScoredList {
+            roles,
+            n_listed: listed.len() as f64,
+            n_reference: reference.len() as f64,
         };
-        Ok((
-            statistics,
-            Scorer::Genes {
-                roles,
-                n_listed: listed.len() as f64,
-                n_reference: reference.len() as f64,
-            },
-        ))
+        let reference = reference.iter().map(|&gene| ids[gene].clone()).collect();
+        Ok((pool.len() as u64, reference, list))
     }
 
     /// The reference genes scanpy draws from the bins the listed genes are in.
     fn reference_genes(
         &self,
         params: &ScoreGenes,
+        parameter: &str,
         pool: &[usize],
         listed: &[usize],
         is_listed: &[bool],
@@ -225,7 +245,7 @@ impl FeatureSums {
         let per_bin = (pool.len() as f64 / (params.n_bins - 1) as f64).round_ties_even() as usize;
         if per_bin == 0 {
             return Err(refused(
-                "score_genes",
+                params.method(),
                 "n_bins",
                 &params.n_bins.to_string(),
                 &format!("{} genes cannot fill that many bins", pool.len()),
@@ -272,12 +292,18 @@ impl FeatureSums {
         reference.retain(|&gene| !is_listed[gene]);
         if reference.is_empty() {
             return Err(refused(
-                "score_genes",
-                "gene_list",
+                params.method(),
+                parameter,
                 &format!("({} genes)", listed.len()),
-                "every gene drawn from their bins is one of them, so no reference is left; \
-                 a smaller n_bins, a larger ctrl_size or gene_pool, or ctrl_as_ref=False \
-                 leaves some",
+                &format!(
+                    "every gene drawn from their bins is one of them, so no reference is left; \
+                     a smaller n_bins, a larger {} or gene_pool, or ctrl_as_ref=False leaves some",
+                    // The shorter list sets the other's `ctrl_size`.
+                    match params.cell_cycle {
+                        None => "ctrl_size",
+                        Some(_) => "gene list",
+                    }
+                ),
                 "genes that share their bins with others",
             ));
         }
@@ -371,7 +397,7 @@ impl FeatureSums {
 }
 
 /// What the statistics pass of `score_genes` or `score_gene_sets` found.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct GeneScoreStatistics {
     n_features: u64,
     n_targets: Vec<u64>,
@@ -384,12 +410,12 @@ impl GeneScoreStatistics {
         self.n_features
     }
 
-    /// The genes of the list, or the targets of each set, among those features.
+    /// The genes of each list, or the targets of each set, among those features.
     pub fn n_targets(&self) -> &[u64] {
         &self.n_targets
     }
 
-    /// The IDs of `score_genes`' reference genes, in feature order.
+    /// The IDs of `score_genes`' reference genes, in feature order, list after list.
     pub fn reference_genes(&self) -> &[String] {
         &self.reference_genes
     }
@@ -445,14 +471,19 @@ impl Network {
     }
 }
 
+/// What each feature is to one list of `score_genes`.
+#[derive(Debug)]
+struct ScoredList {
+    roles: Vec<Role>,
+    n_listed: f64,
+    n_reference: f64,
+}
+
 /// How a row is scored.
 #[derive(Debug)]
 enum Scorer {
-    Genes {
-        roles: Vec<Role>,
-        n_listed: f64,
-        n_reference: f64,
-    },
+    /// A score per list; after two, the phase of the cell cycle.
+    Genes(Vec<ScoredList>),
     Ulm {
         network: Network,
         n_features: f64,
@@ -506,11 +537,23 @@ impl GeneScoreMap {
             CellValues::F32(values) => self.score(input, values),
             CellValues::U32(values) => self.score(input, values),
         };
+        let internal = |error: PolarsError| CytoplexError::InvalidCellBlock {
+            context: "gene scores".to_owned(),
+            problem: error.to_string(),
+        };
+        // The one column more than there are scores is the phase.
+        let phases = match (&columns[..], self.names.get(2)) {
+            ([s, g2m], Some(name)) if matches!(self.scorer.as_ref(), Scorer::Genes(_)) => {
+                Some(phase_column(name, &s.values, &g2m.values).map_err(internal)?)
+            }
+            _ => None,
+        };
         let columns: Vec<Column> = self
             .names
             .iter()
             .zip(columns)
             .map(|(name, scores)| scores.into_column(name))
+            .chain(phases)
             .collect();
         let rows = block.cells.len();
         let computed = std::mem::replace(&mut block.columns, DataFrame::empty_with_height(rows));
@@ -524,10 +567,7 @@ impl GeneScoreMap {
         block.columns = computed
             .drop_many(replaced)
             .hstack(&columns)
-            .map_err(|error| CytoplexError::InvalidCellBlock {
-                context: "gene scores".to_owned(),
-                problem: error.to_string(),
-            })?;
+            .map_err(internal)?;
         Ok(block)
     }
 
@@ -545,25 +585,24 @@ impl GeneScoreMap {
             });
         let n_rows = input.indptr().len().saturating_sub(1);
         match self.scorer.as_ref() {
-            Scorer::Genes {
-                roles,
-                n_listed,
-                n_reference,
-            } => {
-                let mut scores = Scores::new(n_rows);
-                for row in rows {
-                    let (mut listed, mut reference) = (0.0, 0.0);
-                    for (feature, value) in row {
-                        match roles[feature as usize] {
-                            Role::Unused => {}
-                            Role::Listed => listed += value,
-                            Role::Reference => reference += value,
+            Scorer::Genes(lists) => lists
+                .iter()
+                .map(|list| {
+                    let mut scores = Scores::new(n_rows);
+                    for row in rows.clone() {
+                        let (mut listed, mut reference) = (0.0, 0.0);
+                        for (feature, value) in row {
+                            match list.roles[feature as usize] {
+                                Role::Unused => {}
+                                Role::Listed => listed += value,
+                                Role::Reference => reference += value,
+                            }
                         }
+                        scores.push(Some(listed / list.n_listed - reference / list.n_reference));
                     }
-                    scores.push(Some(listed / n_listed - reference / n_reference));
-                }
-                vec![scores]
-            }
+                    scores
+                })
+                .collect(),
             Scorer::Ulm {
                 network,
                 n_features,
@@ -623,6 +662,28 @@ impl GeneScoreMap {
                 columns
             }
         }
+    }
+}
+
+/// The phase of each cell from its S and G2/M scores, as scanpy's
+/// `tl.score_genes_cell_cycle`; every block has the same categories.
+fn phase_column(name: &str, s: &[f64], g2m: &[f64]) -> PolarsResult<Column> {
+    let phases: Vec<&str> = s.iter().zip(g2m).map(|(&s, &g2m)| phase(s, g2m)).collect();
+    let categories = FrozenCategories::new(CELL_CYCLE_PHASES)?;
+    let series = Series::new(name.into(), phases);
+    Ok(series
+        .strict_cast(&DataType::from_frozen_categories(categories))?
+        .into())
+}
+
+fn phase(s: f64, g2m: f64) -> &'static str {
+    let [g1_phase, s_phase, g2m_phase] = CELL_CYCLE_PHASES;
+    if s < 0.0 && g2m < 0.0 {
+        g1_phase
+    } else if g2m > s {
+        g2m_phase
+    } else {
+        s_phase
     }
 }
 
@@ -820,6 +881,21 @@ mod tests {
                 .map(|x| n_up - x)
                 .sum();
             assert_eq!(largest_area(n_targets, n_up), expected);
+        }
+    }
+
+    #[test]
+    fn the_phase_is_scanpys_on_ties_and_zeros() {
+        for (s, g2m, expected) in [
+            (0.0, 0.0, "S"),
+            (0.5, 0.5, "S"),
+            (-0.5, -0.1, "G1"),
+            (-0.1, -0.1, "G1"),
+            (-0.1, 0.0, "G2M"),
+            (0.0, -0.1, "S"),
+            (0.1, 0.2, "G2M"),
+        ] {
+            assert_eq!(phase(s, g2m), expected, "{s} {g2m}");
         }
     }
 

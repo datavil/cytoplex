@@ -83,8 +83,8 @@ pub(crate) fn rows(py: Python<'_>, network: &Bound<'_, PyAny>) -> PyResult<Vec<N
         .collect())
 }
 
-/// Raise a `UserWarning` that names the genes `score_genes` ignores, as scanpy warns.
-pub(crate) fn warn_ignored(py: Python<'_>, missing: &[String]) -> PyResult<()> {
+/// Raise a `UserWarning` that names the genes `method` ignores, as scanpy warns.
+pub(crate) fn warn_ignored(py: Python<'_>, method: &str, missing: &[String]) -> PyResult<()> {
     if missing.is_empty() {
         return Ok(());
     }
@@ -98,7 +98,7 @@ pub(crate) fn warn_ignored(py: Python<'_>, missing: &[String]) -> PyResult<()> {
         shown.push_str(&format!(", ... {} more", missing.len() - SHOWN_GENES));
     }
     let message = format!(
-        "score_genes ignores {} genes that are no features of the plan: {shown}",
+        "{method} ignores {} genes that are no features of the plan: {shown}",
         missing.len()
     );
     let message = CString::new(message.replace('\0', " ")).unwrap_or_default();

@@ -534,7 +534,18 @@
         "ctrl_size": {"$ref": "#/$defs/uint"},
         "n_bins": {"$ref": "#/$defs/uint"},
         "seed": {"$ref": "#/$defs/uint"},
-        "into": {"type": "string"}
+        "into": {"type": "string"},
+        "cell_cycle": {
+          "description": "Only for score_genes_cell_cycle: gene_list and into are then those of S phase. An older cytoplex refuses a plan with this key (CP-E217).",
+          "type": ["object", "null"],
+          "required": ["g2m_genes", "g2m_into", "phase_into"],
+          "additionalProperties": false,
+          "properties": {
+            "g2m_genes": {"type": "array", "items": {"type": "string"}, "description": "Feature IDs."},
+            "g2m_into": {"type": "string"},
+            "phase_into": {"type": "string"}
+          }
+        }
       }
     },
     "score_gene_sets": {

@@ -5,7 +5,8 @@
 //! Does: resolve each name to a feature ID once, when the plan is built (R6), by ID or by
 //! symbol; leave out the names the plan has no feature for, as the references do; refuse a
 //! symbol of several features, a pair given twice, a weight that is not finite and sets of
-//! too few targets; and name the `Float64` cell columns written. Both are cross-cell steps
+//! too few targets; and name the cell columns written: `Float64` scores, and the phase of
+//! `score_genes_cell_cycle` (issue #83), which is `score_genes` with a second list. Both are cross-cell steps
 //! (`CrossCellOp`): one pass over the layer finds the features' means, or which features no
 //! cell has, before the cells are scored.
 //! Does not: score cells (cytoplex-exec's `gene_scores.rs`).
@@ -46,7 +47,26 @@ pub struct ScoreGenes {
     pub seed: u64,
     /// The cell column written.
     pub into: String,
+    /// The second list of `score_genes_cell_cycle`; `gene_list` is then that of S phase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell_cycle: Option<CellCycle>,
 }
+
+/// What `score_genes_cell_cycle` scores and writes beside the S phase score (issue #83).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CellCycle {
+    /// The IDs of the G2/M phase genes, each once; scored as `gene_list` is, from the same
+    /// seed.
+    pub g2m_genes: Arc<[String]>,
+    /// The cell column of their score.
+    pub g2m_into: String,
+    /// The cell column of the phase, one of [`CELL_CYCLE_PHASES`].
+    pub phase_into: String,
+}
+
+/// The phases of `score_genes_cell_cycle`, in the order of the column's categories.
+pub const CELL_CYCLE_PHASES: [&str; 3] = ["G1", "S", "G2M"];
 
 impl ScoreGenes {
     /// scanpy's defaults for `gene_list`, seed 0, scanpy's column name.
@@ -59,24 +79,58 @@ impl ScoreGenes {
             n_bins: 25,
             seed: 0,
             into: "score".to_owned(),
+            cell_cycle: None,
         }
     }
 
-    /// The cell column written.
+    /// The name of the method that takes these parameters.
+    pub fn method(&self) -> &'static str {
+        match self.cell_cycle {
+            None => "score_genes",
+            Some(_) => "score_genes_cell_cycle",
+        }
+    }
+
+    /// Each list scored, with the name of its parameter.
+    pub fn gene_lists(&self) -> Vec<(&'static str, &[String])> {
+        match &self.cell_cycle {
+            None => vec![("gene_list", &self.gene_list)],
+            Some(cycle) => vec![
+                ("s_genes", &self.gene_list),
+                ("g2m_genes", &cycle.g2m_genes),
+            ],
+        }
+    }
+
+    /// The cell columns written: a score per list, then the phase.
     pub fn columns(&self) -> Vec<ColumnSchema> {
-        vec![ColumnSchema::new(self.into.clone(), ColumnDtype::Float64)]
+        let score = |name: &String| ColumnSchema::new(name.clone(), ColumnDtype::Float64);
+        let mut columns = vec![score(&self.into)];
+        if let Some(cycle) = &self.cell_cycle {
+            columns.push(score(&cycle.g2m_into));
+            let phases = ColumnDtype::Enum {
+                n_categories: Some(CELL_CYCLE_PHASES.len() as u64),
+                ordered: false,
+            };
+            columns.push(ColumnSchema::new(cycle.phase_into.clone(), phases));
+        }
+        columns
     }
 }
 
 impl fmt::Display for ScoreGenes {
     /// The arguments as `explain` prints them.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "-> {:?} gene_list={}",
-            self.into,
-            shown(self.gene_list.iter().map(String::as_str))
-        )?;
+        let columns: Vec<String> = self
+            .columns()
+            .iter()
+            .map(|column| format!("{:?}", column.name))
+            .collect();
+        write!(formatter, "-> {}", columns.join(", "))?;
+        for (parameter, genes) in self.gene_lists() {
+            let genes = shown(genes.iter().map(String::as_str));
+            write!(formatter, " {parameter}={genes}")?;
+        }
         if let Some(pool) = &self.gene_pool {
             write!(formatter, " gene_pool=({} genes)", pool.len())?;
         }
@@ -381,46 +435,51 @@ impl Plan {
     /// This plan with the score of `params.gene_list` in each cell as the cell column
     /// `params.into`: the mean of the genes in `layer` (or the layer of the chain) less the
     /// mean of reference genes of similar expression, as scanpy's `tl.score_genes`. A listed
-    /// gene that an earlier filter on data drops is left out when the plan runs.
+    /// gene that an earlier filter on data drops is left out when the plan runs. With
+    /// `params.cell_cycle`, scanpy's `tl.score_genes_cell_cycle`: a score per list and the
+    /// phase they give.
     ///
     /// # Errors
     /// `CP-E109` and `CP-E211` for the layer as [`Plan::scale`]; `CP-E215` for no gene, a
     /// `gene_pool` without a listed gene, `ctrl_size` of 0, `n_bins` below 2, a seed of more
-    /// than 32 bits or a column name that breaks format.md §5.6 or is reserved; `CP-E216` if
+    /// than 32 bits or a column name that is given twice, breaks format.md §5.6 or is reserved; `CP-E216` if
     /// this plan ends in a sink.
     pub fn score_genes(
         self: &Arc<Self>,
         layer: Option<&str>,
         params: ScoreGenes,
     ) -> Result<Arc<Self>, CytoplexError> {
-        const METHOD: &str = "score_genes";
-        self.check_open(METHOD)?;
-        let layer = self.input_layer(METHOD, layer)?;
+        let method = params.method();
+        self.check_open(method)?;
+        let layer = self.input_layer(method, layer)?;
         let refuse = |parameter: &str, value: &str, problem: &str, accepted: &str| {
             Err(Self::invalid_argument(
-                METHOD, parameter, value, problem, accepted,
+                method, parameter, value, problem, accepted,
             ))
         };
-        if params.gene_list.is_empty() {
-            return refuse(
-                "gene_list",
-                "[]",
-                "none of the genes is a feature of the plan",
-                "at least one feature ID of the plan (by='symbol' for symbols)",
-            );
-        }
-        if let Some(pool) = &params.gene_pool {
-            let pool: HashSet<&str> = pool.iter().map(String::as_str).collect();
-            if let Some(gene) = params
-                .gene_list
-                .iter()
-                .find(|gene| !pool.contains(gene.as_str()))
+        let pool: Option<HashSet<&str>> = params
+            .gene_pool
+            .as_ref()
+            .map(|pool| pool.iter().map(String::as_str).collect());
+        for (parameter, genes) in params.gene_lists() {
+            if genes.is_empty() {
+                return refuse(
+                    parameter,
+                    "[]",
+                    "none of the genes is a feature of the plan",
+                    "at least one feature ID of the plan (by='symbol' for symbols)",
+                );
+            }
+            if let Some(pool) = &pool
+                && let Some(gene) = genes.iter().find(|gene| !pool.contains(gene.as_str()))
             {
                 return refuse(
                     "gene_pool",
                     &format!("({} genes)", pool.len()),
-                    &format!("{} of gene_list is not in it", quoted(gene)),
-                    "a list that holds every gene of gene_list (None for every feature)",
+                    &format!("{} of {parameter} is not in it", quoted(gene)),
+                    &format!(
+                        "a list that holds every gene of {parameter} (None for every feature)"
+                    ),
                 );
             }
         }
@@ -443,7 +502,18 @@ impl Plan {
                 "an int from 0 to 4294967295",
             );
         }
-        Self::check_column_name(METHOD, "into", Axis::Cells, &params.into)?;
+        let mut names = HashSet::new();
+        for column in params.columns() {
+            Self::check_column_name(method, "into", Axis::Cells, &column.name)?;
+            if !names.insert(column.name.clone()) {
+                return refuse(
+                    "into",
+                    &quoted(&column.name),
+                    "two columns would have this name",
+                    "a name of its own for each column",
+                );
+            }
+        }
         self.cross_cell(CrossCellOp::ScoreGenes { layer, params })
     }
 

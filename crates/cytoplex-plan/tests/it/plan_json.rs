@@ -21,10 +21,10 @@ use cytoplex_core::{
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    AnnotateCellTypes, CellTypeModel, CellTypeScores, Cluster, ClusterMethod, CountTarget, Diffmap,
-    Dpt, GeneSet, GeneSetMethod, GivenValues, HvgFlavor, Metric, NeighborSearch, Neighbors,
-    PLAN_JSON_VERSION, PearsonResiduals, Plan, RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes,
-    Scrublet, Sink, Tsne, TsneInit, Umap, UmapInit, WithEmbedding,
+    AnnotateCellTypes, CellCycle, CellTypeModel, CellTypeScores, Cluster, ClusterMethod,
+    CountTarget, Diffmap, Dpt, GeneSet, GeneSetMethod, GivenValues, HvgFlavor, Metric,
+    NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan, RestrictTo, SampleSize,
+    ScoreGeneSets, ScoreGenes, Scrublet, Sink, Tsne, TsneInit, Umap, UmapInit, WithEmbedding,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -645,6 +645,21 @@ fn corpus() -> Vec<Arc<Plan>> {
                 n_bins: 2,
                 seed: u64::from(u32::MAX),
                 into: "Ünï score".to_owned(),
+                cell_cycle: None,
+            },
+        )
+        .unwrap(),
+    );
+    plans.push(
+        base.score_genes(
+            None,
+            ScoreGenes {
+                cell_cycle: Some(CellCycle {
+                    g2m_genes: ids(&["G3", "G1"]).into(),
+                    g2m_into: "Ünï score".to_owned(),
+                    phase_into: "phase".to_owned(),
+                }),
+                ..ScoreGenes::new(ids(&["G2"]))
             },
         )
         .unwrap(),

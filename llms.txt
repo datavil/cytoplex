@@ -1072,6 +1072,25 @@ SCORE_GENES "log1p" -> "t_cell" gene_list=['ENSG01'] ctrl_as_ref=true ctrl_size=
 Float64
 ```
 
+### Atlas.score_genes_cell_cycle
+
+```python
+Atlas.score_genes_cell_cycle(*, s_genes: Sequence[str], g2m_genes: Sequence[str], by: Literal['id', 'symbol'] = 'id', layer: str | None = None, ctrl_as_ref: bool = True, gene_pool: Sequence[str] | None = None, n_bins: int | None = None, seed: int, into: tuple[str, str, str] | None = None) -> Atlas
+```
+
+Score each cell for the S and G2/M phases of the cell cycle and name its phase (scanpy's ``tl.score_genes_cell_cycle``).
+
+```python
+>>> atlas = scan(store).normalize_total(1e4, layer="counts").log1p()
+>>> scored = atlas.score_genes_cell_cycle(
+...     s_genes=["ENSG01"], g2m_genes=["ENSG02"], n_bins=3, ctrl_as_ref=False, seed=0
+... )
+>>> print(str(scored).splitlines()[0])
+SCORE_GENES_CELL_CYCLE "log1p" -> "S_score", "G2M_score", "phase" s_genes=['ENSG01'] g2m_genes=['ENSG02'] ctrl_as_ref=false ctrl_size=1 n_bins=3 seed=0
+>>> scored.pull("phase").to_list()
+['S', 'G2M']
+```
+
 ### Atlas.score_gene_sets
 
 ```python

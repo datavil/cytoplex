@@ -117,7 +117,9 @@ pub use estimate_aggregate::AGGREGATE_BLOCKS_IN_FLIGHT;
 pub use estimate_tables::{ASSUMED_CATEGORY_BYTES, ASSUMED_STRING_BYTES};
 pub use explain::{DeviceEntry, Explain, LogicalEntry, OptimizedEntry, OutputEntry};
 pub use filter::{Filter, Predicate};
-pub use gene_scores::{GeneSet, GeneSetMethod, NetworkRow, ScoreGeneSets, ScoreGenes};
+pub use gene_scores::{
+    CELL_CYCLE_PHASES, CellCycle, GeneSet, GeneSetMethod, NetworkRow, ScoreGeneSets, ScoreGenes,
+};
 pub use handles::{EDGE_COLUMNS, Embedding, Estimate, Graph, Matrix, Modality, Table};
 pub use harmony::{HARMONY_MAX_ITERATIONS, HarmonyIntegrate};
 pub use join_table::{JoinTable, JoinedColumn, JoinedValues};

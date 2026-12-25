@@ -286,7 +286,9 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
                 }
             }
             CrossCellOp::ScoreGenes { params, .. } => {
-                writes.insert(Member::CellColumn(params.into.clone()));
+                for column in params.columns() {
+                    writes.insert(Member::CellColumn(column.name));
+                }
             }
             CrossCellOp::ScoreGeneSets { params, .. } => {
                 for column in params.columns() {

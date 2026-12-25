@@ -604,6 +604,13 @@ task = "10.2"
 tests = ["tests/test_diffusion.py"]
 reason = "Issue #41: largest difference of the pseudotime (0 to 1) from scanpy's on the same graph and root (measured 7e-6): l / (1 - l) multiplies the float32 rounding of scanpy's eigenvalues near 1."
 
+[score_genes_cell_cycle.scores]
+value = 1e-12
+kind = "absolute"
+task = "6.26"
+tests = ["tests/test_cell_cycle.py"]
+reason = "Issue #83: as score_genes.values, whose code gives both scores; the phases are equal."
+
 [score_genes.values]
 value = 1e-12
 kind = "absolute"

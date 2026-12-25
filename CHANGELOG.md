@@ -56,6 +56,8 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 - Gene set scores of each cell, as cell columns (#37):
   - `score_genes(gene_list, seed=0)` is scanpy's `tl.score_genes`, with the same reference genes for
     the same seed.
+  - `score_genes_cell_cycle(s_genes=..., g2m_genes=..., seed=0)` is scanpy's
+    `tl.score_genes_cell_cycle`: the cell columns `S_score`, `G2M_score` and `phase`. (#83)
   - `score_gene_sets(network)` scores every set of a network of sources, targets and weights, such as
     CollecTRI, PROGENy or MSigDB, as decoupler's `mt.ulm`, or `mt.aucell` with `method="aucell"`.
 - `annotate_cell_types("Immune_All_Low.pkl", by="symbol")` labels each cell with a pretrained

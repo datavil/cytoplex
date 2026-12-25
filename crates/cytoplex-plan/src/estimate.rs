@@ -1690,8 +1690,9 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                 }
                 // The feature sums and IDs, then what a cell's features count for: the
                 // targets as a sparse matrix, and AUCell's order of the features.
-                CrossCellOp::ScoreGenes { .. } => {
-                    n_features * (32 + u128::from(ASSUMED_STRING_BYTES))
+                CrossCellOp::ScoreGenes { params, .. } => {
+                    let n_lists = params.gene_lists().len() as u128;
+                    n_features * (32 + u128::from(ASSUMED_STRING_BYTES)) * n_lists
                 }
                 CrossCellOp::ScoreGeneSets { params, .. } => {
                     n_features * (64 + u128::from(ASSUMED_STRING_BYTES))

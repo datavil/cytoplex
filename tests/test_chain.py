@@ -191,6 +191,7 @@ def test_algorithm_arguments_are_coded(store: Path) -> None:
             cytoplex.PlanError,
             "CP-E215",
             lambda: counts.annotate_cell_types("absent.pkl"),
+            lambda: counts.score_genes_cell_cycle(s_genes=[], g2m_genes=[], seed=0),
         ),
         (
             cytoplex.PlanError,
@@ -378,6 +379,7 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "dpt",
         "scrublet",
         "score_genes",
+        "score_genes_cell_cycle",
         "score_gene_sets",
         "annotate_cell_types",
         "harmony_integrate",

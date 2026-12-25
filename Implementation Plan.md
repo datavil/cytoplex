@@ -117,7 +117,7 @@ The gaps rated 7 or more against the single-cell best practices book (feature-ga
 - [x] **6.26 Gene set and TF activity scores.** A per-cell scoring step for a weighted gene-set network (ULM first, then AUCell), taking the network as a Polars frame (CollecTRI, PROGENy or MSigDB supplied by the user, e.g. from decoupler), plus scanpy's `score_genes`. Origin: decoupler (Python and R), scanpy. Significance 7/10: pathway and transcription-factor activity per cell.
   - Depends: 6.2
   - Done when: ULM, AUCell and `score_genes` results match decoupler and scanpy on pbmc3k within stated tolerances; scoring streams with one block in memory.
-  - Parity: [test_gene_scores.py](tests/test_gene_scores.py), against scanpy and decoupler; [tolerances](tests/parity/tolerances.toml).
+  - Parity: [test_gene_scores.py](tests/test_gene_scores.py), against scanpy and decoupler, and [test_cell_cycle.py](tests/test_cell_cycle.py) (issue #83); [tolerances](tests/parity/tolerances.toml).
 - [x] **6.27 CellTypist annotation.** Apply a CellTypist logistic-regression model (its saved weights) as a per-cell streamed score, with majority voting over clusters. Origin: CellTypist (Python). Significance 7/10: automated cell-type labels from a pretrained reference.
   - Depends: 6.2, 6.8
   - Done when: predicted labels and probabilities equal `celltypist.annotate` on pbmc3k with a published model, with and without majority voting.

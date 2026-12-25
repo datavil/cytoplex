@@ -22,8 +22,8 @@ use cytoplex_core::{Axis, CellExpr, FeatureIds, H5adScan, OnDuplicateIds};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::SinkMode;
 use cytoplex_plan::{
-    AggregateHow, AnnotateCellTypes, CellTypeModel, ChainStep, Cluster, ClusterMethod, CountTarget,
-    DeviceRequest, Diffmap, Dpt, Explain, HarmonyIntegrate, Lsi, Metacells, Neighbors,
+    AggregateHow, AnnotateCellTypes, CellCycle, CellTypeModel, ChainStep, Cluster, ClusterMethod,
+    CountTarget, DeviceRequest, Diffmap, Dpt, Explain, HarmonyIntegrate, Lsi, Metacells, Neighbors,
     PearsonResiduals, PhysicalOptions, Plan, RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes,
     Scrublet, Tfidf, Tsne, Umap, one_of,
 };
@@ -3030,7 +3030,149 @@ impl Atlas {
             ..defaults
         };
         let scored = self.derive(py, self.plan.score_genes(layer, params))?;
-        gene_network::warn_ignored(py, &missing)?;
+        gene_network::warn_ignored(py, METHOD, &missing)?;
+        Ok(scored)
+    }
+
+    /// Score each cell for the S and G2/M phases of the cell cycle and name its phase
+    /// (scanpy's ``tl.score_genes_cell_cycle``).
+    ///
+    /// Adds three cell columns: the two scores (``Float64``) and the phase (``Enum`` of
+    /// ``"G1"``, ``"S"`` and ``"G2M"``), called ``"S_score"``, ``"G2M_score"`` and ``"phase"``
+    /// unless ``into`` names them. Each score is that of ``score_genes`` with a ``ctrl_size`` of
+    /// the length of the shorter list, and both start from the same seed, as in scanpy. The
+    /// phase is that of the higher score, ``"S"`` if they are equal, and ``"G1"`` where both
+    /// are below 0. Use a normalised, log-transformed layer. The layer is read twice, a block
+    /// at a time.
+    ///
+    /// Parameters
+    /// ----------
+    /// s_genes : list of str
+    ///     Genes of S phase: feature IDs, or symbols with ``by="symbol"``. Those the plan does
+    ///     not have are ignored, with a ``UserWarning``, but count in the length of the list,
+    ///     as in scanpy.
+    /// g2m_genes : list of str
+    ///     Genes of G2/M phase, in the same way.
+    /// by : {"id", "symbol"}, default="id"
+    ///     Whether the lists and ``gene_pool`` hold feature IDs or symbols.
+    /// layer : str or None, default=None
+    ///     The layer scored; ``None`` for the layer the latest ``normalize_total``,
+    ///     ``log1p`` or ``scale`` of the plan wrote, else the default layer.
+    /// ctrl_as_ref : bool, default=True
+    ///     Whether listed genes count among the genes drawn from a bin, as in ``score_genes``.
+    /// gene_pool : list of str or None, default=None
+    ///     The genes the reference genes are drawn from, the genes of both lists included;
+    ///     ``None`` for every feature.
+    /// n_bins : int, default=25
+    ///     Bins of mean expression.
+    /// seed : int
+    ///     Seed of the draws (R7, R11), up to 4294967295; scanpy's default is 0.
+    /// into : tuple of (str, str, str) or None, default=None
+    ///     Names of the S score, G2/M score and phase columns.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: no gene of a list is a feature of the plan, ``gene_pool`` lacks one, an
+    ///     argument is out of range or a name of ``into`` is not valid or is given twice. When
+    ///     the plan runs: a value of the layer is not finite, there are too few genes for the
+    ///     bins, or no reference gene is left.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``layer`` is not a layer of the plan.
+    /// ResolutionError
+    ///     ``CP-E204``: a symbol of several features. ``CP-E210``: symbols on a store
+    ///     without them. ``CP-E214``: ``by`` is not ``"id"`` or ``"symbol"``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).normalize_total(1e4, layer="counts").log1p()
+    /// >>> scored = atlas.score_genes_cell_cycle(
+    /// ...     s_genes=["ENSG01"], g2m_genes=["ENSG02"], n_bins=3, ctrl_as_ref=False, seed=0
+    /// ... )
+    /// >>> print(str(scored).splitlines()[0])
+    /// SCORE_GENES_CELL_CYCLE "log1p" -> "S_score", "G2M_score", "phase" s_genes=['ENSG01'] g2m_genes=['ENSG02'] ctrl_as_ref=false ctrl_size=1 n_bins=3 seed=0
+    /// >>> scored.pull("phase").to_list()
+    /// ['S', 'G2M']
+    #[pyo3(signature = (
+        *,
+        s_genes,
+        g2m_genes,
+        by = "id",
+        layer = None,
+        ctrl_as_ref = true,
+        gene_pool = None,
+        n_bins = None,
+        seed,
+        into = None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn score_genes_cell_cycle(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "collections.abc.Sequence[builtins.str]", imports = ("collections.abc",)))]
+        s_genes: &Bound<'_, PyAny>,
+        #[gen_stub(override_type(type_repr = "collections.abc.Sequence[builtins.str]", imports = ("collections.abc",)))]
+        g2m_genes: &Bound<'_, PyAny>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"id\", \"symbol\"]", imports = ("typing",)))]
+        by: &str,
+        layer: Option<&str>,
+        ctrl_as_ref: bool,
+        #[gen_stub(override_type(type_repr = "collections.abc.Sequence[builtins.str] | None", imports = ("collections.abc",)))]
+        gene_pool: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))] n_bins: Option<
+            &Bound<'_, PyAny>,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+        into: Option<(String, String, String)>,
+    ) -> PyResult<Self> {
+        const METHOD: &str = "score_genes_cell_cycle";
+        let by_symbol = by_symbol(py, METHOD, by)?;
+        // The IDs, the names without a feature and how many names were given.
+        let named = |parameter: &str, value: &Bound<'_, PyAny>| {
+            let names = chain::strings(py, METHOD, parameter, value)?;
+            self.plan
+                .features_named(METHOD, &names, by_symbol)
+                .map(|(ids, missing)| (ids, missing, names.len() as u64))
+                .map_err(|error| to_py_err(py, &error))
+        };
+        let (s_ids, mut missing, n_s) = named("s_genes", s_genes)?;
+        let (g2m_ids, g2m_missing, n_g2m) = named("g2m_genes", g2m_genes)?;
+        missing.extend(g2m_missing);
+        let gene_pool = gene_pool
+            .map(|pool| named("gene_pool", pool))
+            .transpose()?
+            .map(|(pool, ..)| pool.into());
+        let (into, g2m_into, phase_into) = into.unwrap_or_else(|| {
+            let [s, g2m, phase] = ["S_score", "G2M_score", "phase"].map(str::to_owned);
+            (s, g2m, phase)
+        });
+        let defaults = ScoreGenes::new(s_ids);
+        let params = ScoreGenes {
+            gene_pool,
+            ctrl_as_ref,
+            // An empty list is refused by its own name.
+            ctrl_size: n_s.min(n_g2m).max(1),
+            n_bins: chain::optional_integer(py, METHOD, "n_bins", n_bins, 2)?
+                .unwrap_or(defaults.n_bins),
+            seed: chain::integer(py, METHOD, "seed", seed, 0)?,
+            into,
+            cell_cycle: Some(CellCycle {
+                g2m_genes: g2m_ids.into(),
+                g2m_into,
+                phase_into,
+            }),
+            ..defaults
+        };
+        let scored = self.derive(py, self.plan.score_genes(layer, params))?;
+        gene_network::warn_ignored(py, METHOD, &missing)?;
         Ok(scored)
     }
 

@@ -14,7 +14,7 @@ use cytoplex_core::{
     LayerDtype, Literal, NullTest,
 };
 use cytoplex_plan::{
-    AnnotateCellTypes, CellScope, CellTypeModel, CellTypeScores, Cluster, ClusterMethod,
+    AnnotateCellTypes, CellCycle, CellScope, CellTypeModel, CellTypeScores, Cluster, ClusterMethod,
     CountTarget, CrossCellOp, Diffmap, Dpt, ElementwiseOp, GeneSetMethod, HvgFlavor, Lsi, Metric,
     NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema, SampleCells, SampleSize,
     ScoreGeneSets, ScoreGenes, Sink, SparseMember, Tfidf, Transform, Tsne, Umap, UmapInit,
@@ -738,6 +738,39 @@ fn gene_scores_add_cell_columns() {
         "SCORE_GENES \"log1p\" -> \"score\" gene_list=['G2'] ctrl_as_ref=true ctrl_size=50 \
          n_bins=25 seed=0"
     );
+
+    // The cell cycle (issue #83): two scores and the phase, each under a name of its own.
+    let cycle = |g2m_genes: &[&str], phase_into: &str| ScoreGenes {
+        into: "s".to_owned(),
+        cell_cycle: Some(CellCycle {
+            g2m_genes: g2m_genes.iter().map(|gene| (*gene).to_owned()).collect(),
+            g2m_into: "g2m".to_owned(),
+            phase_into: phase_into.to_owned(),
+        }),
+        ..genes.clone()
+    };
+    let plan = layered()
+        .score_genes(None, cycle(&["G1"], "phase"))
+        .unwrap();
+    assert!(names(&plan).ends_with(&["s", "g2m", "phase"].map(str::to_owned)));
+    assert_eq!(
+        first_line(&plan),
+        "SCORE_GENES_CELL_CYCLE \"log1p\" -> \"s\", \"g2m\", \"phase\" s_genes=['G2'] \
+         g2m_genes=['G1'] ctrl_as_ref=true ctrl_size=50 n_bins=25 seed=0"
+    );
+    for (refused, problem) in [
+        (cycle(&[], "phase"), "g2m_genes"),
+        (cycle(&["G1"], "s"), "into"),
+        (cycle(&["G1"], "cell_id"), "into"),
+    ] {
+        let error = layered().score_genes(None, refused).unwrap_err();
+        assert_eq!(error.code(), "CP-E215");
+        let text = error.to_string();
+        assert!(
+            text.contains("score_genes_cell_cycle") && text.contains(problem),
+            "{text}"
+        );
+    }
 
     let rows = [
         ("b", "G1", 1.0),

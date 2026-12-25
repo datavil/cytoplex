@@ -55,7 +55,7 @@ use crate::diffmap::Diffmap;
 use crate::downsample::CountTarget;
 use crate::dpt::Dpt;
 use crate::filter::Predicate;
-use crate::gene_scores::{GeneSet, GeneSetMethod, ScoreGeneSets, ScoreGenes};
+use crate::gene_scores::{CellCycle, GeneSet, GeneSetMethod, ScoreGeneSets, ScoreGenes};
 use crate::harmony::HarmonyIntegrate;
 use crate::join_table::JoinTable;
 use crate::join_table_json::{JoinedColumnJson, read_join};
@@ -242,6 +242,9 @@ enum Step {
         n_bins: u64,
         seed: u64,
         into: String,
+        /// Only for `score_genes_cell_cycle` (issue #83).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cell_cycle: Option<CellCycle>,
     },
     /// `score_gene_sets` (issue #37): the sets by value, their targets as feature IDs.
     ScoreGeneSets {
@@ -629,6 +632,7 @@ impl Step {
                     n_bins: params.n_bins,
                     seed: params.seed,
                     into: params.into,
+                    cell_cycle: params.cell_cycle,
                 },
                 CrossCellOp::ScoreGeneSets { layer, params } => Self::ScoreGeneSets {
                     layer,
@@ -1089,6 +1093,7 @@ impl Step {
                 n_bins,
                 seed,
                 into,
+                cell_cycle,
             } => input.score_genes(
                 Some(&layer),
                 ScoreGenes {
@@ -1099,6 +1104,7 @@ impl Step {
                     n_bins,
                     seed,
                     into,
+                    cell_cycle,
                 },
             ),
             Self::ScoreGeneSets {
