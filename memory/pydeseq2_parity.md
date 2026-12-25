@@ -26,3 +26,9 @@ Task 6.20 (Dec 2, 2026). `differential_expression(method="deseq2")` matches PyDE
 - Read PyDESeq2's source for each step (size factors, `fit_rough_dispersions`,
   `fit_moments_dispersions`, `irls_solver`, `fit_alpha_mle`, `trimmed_mean`, the
   lowess in `independent_filtering`): the docs omit the clipping and fallbacks.
+- **Since issue #65 three steps follow R's DESeq2, not PyDESeq2 0.7**: p-value 1 for features
+  emptied by the outlier replacement, the genes of the trend, and the prior's variance with
+  3 or fewer residual degrees of freedom. PyDESeq2's main branch has the first two; when it is
+  released, drop `_fit_as_r` from `tests/test_deseq2.py`.
+- **DESeq2's source runs in base R without Bioconductor**: evaluate the one function out of
+  `R/core.R` on an S3 stand-in (`mcols`, `dispersionFunction` and `[` are all it needs).

@@ -120,7 +120,7 @@ pub use feature_steps::Features;
 pub use harmony::{HarmonyResult, HarmonyStatistics, harmony};
 pub use kernels::{KernelValue, Kernels, SUM_LANES, combine_lanes, log1p};
 pub use leiden::{ClusterStatistics, Clustering, cluster, partition_quality};
-pub use loess::loess_fitted;
+pub use loess::{loess_at, loess_fitted};
 pub use metacells::{MetacellGrouping, MetacellStatistics, metacells};
 pub use neighbors::{NeighborGraph, NeighborStatistics, nearest_neighbors};
 pub use neighbors_clusters::{APPROXIMATE_PROBES, CLUSTER_ITERATIONS};

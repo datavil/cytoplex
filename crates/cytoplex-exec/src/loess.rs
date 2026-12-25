@@ -31,6 +31,15 @@ const CELL: f64 = 0.2;
 /// # Panics
 /// If `x` and `y` differ in length (a cytoplex bug: the caller pairs them).
 pub fn loess_fitted(x: &[f64], y: &[f64], span: f64) -> Vec<f64> {
+    loess_at(x, y, span, x)
+}
+
+/// The curve of [`loess_fitted`] at other points `at`, each between the smallest and the
+/// largest `x`: R's `predict(loess(y ~ x, span = span), at)`.
+///
+/// # Panics
+/// If `x` and `y` differ in length (a cytoplex bug: the caller pairs them).
+pub fn loess_at(x: &[f64], y: &[f64], span: f64, at: &[f64]) -> Vec<f64> {
     assert_eq!(x.len(), y.len(), "loess: one y per x");
     let n = x.len();
     if n == 0 {
@@ -45,7 +54,7 @@ pub fn loess_fitted(x: &[f64], y: &[f64], span: f64) -> Vec<f64> {
         .iter()
         .map(|&vertex| local_fit(x, y, vertex, n_local, span))
         .collect();
-    x.iter()
+    at.iter()
         .map(|&z| interpolate(&vertices, &fits, z))
         .collect()
 }

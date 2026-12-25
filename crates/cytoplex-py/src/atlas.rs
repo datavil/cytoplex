@@ -2708,6 +2708,8 @@ impl Atlas {
     /// A feature left with no count once its outliers are replaced has a p-value of 1, as in
     /// R's DESeq2, not null.
     /// The dispersion trend is fitted to the features R's DESeq2 takes.
+    /// With 3 or fewer residual degrees of freedom (2 against 2 samples), the prior's
+    /// variance is estimated as R's DESeq2 does.
     /// Log fold changes are not shrunk. The arguments and the plan's layer and columns are
     /// checked now; the plan runs only when the returned frame is collected (R1), with the
     /// GIL released. The fit holds the samples x kept features counts in ``float64``.

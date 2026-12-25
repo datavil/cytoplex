@@ -14,9 +14,10 @@ cell type) with 4 or 8 samples per condition, so the fit takes each of PyDESeq2'
 paths: the parametric and the mean dispersion trend, Cook's outliers dropped (fewer
 than 7 replicates) and refitted (7 or more), and a covariate.
 
-Two steps follow R's DESeq2 where PyDESeq2 0.7 does not (issue #65). The tolerances stay;
-``_fit_as_r`` gives PyDESeq2 R's genes for the dispersion trend, and a feature
-emptied by the outlier replacement has a test of its own.
+Three steps follow R's DESeq2 where PyDESeq2 0.7 does not (issue #65). The tolerances stay;
+``_fit_as_r`` gives PyDESeq2 R's genes for the dispersion trend, a feature emptied by the
+outlier replacement has a test of its own, and 3 or fewer residual degrees of freedom are
+compared with DESeq2's function in the Rust tests (``deseq2_prior.rs``).
 """
 
 # pandas, anndata, scanpy, decoupler and pydeseq2 ship without complete type

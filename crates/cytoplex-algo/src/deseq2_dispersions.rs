@@ -9,11 +9,13 @@
 //! parametric trend `a0 + a1 / mean` (a gamma GLM with identity link, on the features R's
 //! DESeq2 takes, falling back to the trimmed mean of
 //! the dispersions as PyDESeq2 does); the prior's variance (the MAD of the log
-//! residuals, less `trigamma((n - p) / 2)`, at least 0.25); and the robust estimate
+//! residuals, less `trigamma((n - p) / 2)`, at least 0.25; with 3 or fewer residual degrees
+//! of freedom R's own estimate, `deseq2_prior.rs`); and the robust estimate
 //! Cook's distances use (`robust_method_of_moments_disp`).
 //! Does not: fit the GLM's coefficients (`deseq2_glm.rs`).
 
 use crate::deseq2_glm::{Design, dnb_nll, inverse, log_abs_det, nb_nll};
+use crate::deseq2_prior::{FEW_DEGREES, matched_variance};
 use crate::distributions::{NORMAL_UPPER_QUARTILE, trigamma};
 
 /// The rough dispersion of one feature's normalised counts (PyDESeq2's
@@ -324,12 +326,12 @@ pub(crate) fn median(values: &[f64]) -> f64 {
 /// The prior's squared log residual and variance (PyDESeq2's `fit_dispersion_prior`):
 /// the scaled MAD of `ln genewise - ln fitted` over the features whose gene-wise
 /// dispersion is at least `100 * min_disp`, squared; less `trigamma((n - p) / 2)`, at
-/// least 0.25.
+/// least 0.25, or R's [`matched_variance`] when `n - p` is 3 or less (issue #65).
 pub(crate) fn prior(
     genewise: &[f64],
     fitted: &[f64],
     min_disp: f64,
-    residual_degrees: f64,
+    residual_degrees: usize,
 ) -> (f64, f64) {
     let residuals: Vec<f64> = genewise
         .iter()
@@ -341,7 +343,11 @@ pub(crate) fn prior(
     let deviations: Vec<f64> = residuals.iter().map(|r| (r - center).abs()).collect();
     let mad = median(&deviations) / NORMAL_UPPER_QUARTILE;
     let squared = mad * mad;
-    let variance = (squared - trigamma(residual_degrees / 2.0)).max(0.25);
+    let variance = if residual_degrees <= FEW_DEGREES {
+        matched_variance(&residuals, residual_degrees)
+    } else {
+        (squared - trigamma(residual_degrees as f64 / 2.0)).max(0.25)
+    };
     (squared, variance)
 }
 

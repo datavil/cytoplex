@@ -105,6 +105,9 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 - `differential_expression(method="deseq2")` fits the dispersion trend to the features R's DESeq2
   uses, no longer to those PyDESeq2 0.7 does. A few calls near the threshold can change: 858 to
   857 on the pasilla data with the gene filter, 841 to 832 without it. (#65)
+- `differential_expression(method="deseq2")` with 3 or fewer residual degrees of freedom, such as
+  2 against 2 samples, estimates the prior of the dispersions as R's DESeq2 does. Calls can change
+  where dispersions vary much between features: 587 to 638 with 2 against 3 pasilla samples. (#65)
 - `pca()` on small inputs is about a fifth faster: on pbmc3k's 2,000 highly variable genes 0.14 s
   instead of 0.18 s scaled (scanpy: 0.09 s) and 0.10 s instead of 0.12 s on log values. The last
   digits of a PCA may differ from 0.3.0's. (#29)

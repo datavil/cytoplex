@@ -284,12 +284,8 @@ pub(crate) fn fit(
         .collect();
     let trend = fit_trend(&genewise_dispersions, &means, options.min_disp);
     let fitted: Vec<f64> = means.iter().map(|mean| trend.at(*mean)).collect();
-    let (squared_log_residual, variance) = prior(
-        &genewise_dispersions,
-        &fitted,
-        options.min_disp,
-        (n - width) as f64,
-    );
+    let (squared_log_residual, variance) =
+        prior(&genewise_dispersions, &fitted, options.min_disp, n - width);
     let prior = Prior {
         squared_log_residual,
         variance,

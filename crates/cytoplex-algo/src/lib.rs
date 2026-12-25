@@ -17,6 +17,7 @@ mod deseq2;
 mod deseq2_dispersions;
 mod deseq2_fit;
 mod deseq2_glm;
+mod deseq2_prior;
 mod deseq2_wald;
 mod distributions;
 mod filter_by_expression;
