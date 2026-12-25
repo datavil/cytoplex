@@ -2969,6 +2969,8 @@ trend, MAP dispersions, Cook's outliers refitted in conditions with 7 or more
 samples) and tested as ``DeseqStats(contrast=[condition, test,
 reference]).summary()`` (the p-values of Cook's outliers dropped, independent
 filtering at ``alpha``, then Benjamini-Hochberg). Every covariate is categorical.
+A feature left with no count once its outliers are replaced has a p-value of 1, as in
+R's DESeq2, not null.
 Log fold changes are not shrunk. The arguments and the plan's layer and columns are
 checked now; the plan runs only when the returned frame is collected (R1), with the
 GIL released. The fit holds the samples x kept features counts in ``float64``.

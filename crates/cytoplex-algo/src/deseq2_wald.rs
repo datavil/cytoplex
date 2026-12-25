@@ -3,7 +3,8 @@
 //!
 //! Does: per feature, the contrast's log fold change and its standard error from the
 //! fitted model (`wald_test`: `mu` floored at `min_mu`, a `1e-6` ridge), the statistic
-//! and its two-sided normal p-value; the p-values of Cook's outliers discarded; then
+//! and its two-sided normal p-value; the p-values of Cook's outliers discarded,
+//! and 1 for the features they leave without a count, as in R; then
 //! DESeq2's independent filtering: Benjamini-Hochberg (scipy's
 //! `false_discovery_control`) over the features whose base mean reaches each of 50
 //! quantile cutoffs, the cutoff picked from a lowess fit of the rejections at `alpha`
@@ -77,16 +78,18 @@ pub(crate) fn wald(
             }
         })
         .collect();
+    for (test, &outlier) in tests.iter_mut().zip(&fit.cooks_outlier) {
+        if outlier {
+            test.p_value = f64::NAN;
+        }
+    }
+    // After the Cook's distance filter, as in DESeq2's `results` (`R/results.R`): the filter
+    // still sees the replaced outliers of these features (issue #65).
     for (test, &all_zero) in tests.iter_mut().zip(&fit.new_all_zero) {
         if all_zero {
             test.standard_error = 0.0;
             test.statistic = 0.0;
             test.p_value = 1.0;
-        }
-    }
-    for (test, &outlier) in tests.iter_mut().zip(&fit.cooks_outlier) {
-        if outlier {
-            test.p_value = f64::NAN;
         }
     }
     let p_values: Vec<f64> = tests.iter().map(|test| test.p_value).collect();

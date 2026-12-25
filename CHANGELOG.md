@@ -99,6 +99,9 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Changed
 
+- `differential_expression(method="deseq2")` gives a feature left with no count, once its outliers
+  are replaced, a p-value of 1 as R's DESeq2 does; it was null. Only without the gene filter and
+  with 7 or more samples a condition. (#65)
 - `pca()` on small inputs is about a fifth faster: on pbmc3k's 2,000 highly variable genes 0.14 s
   instead of 0.18 s scaled (scanpy: 0.09 s) and 0.10 s instead of 0.12 s on log values. The last
   digits of a PCA may differ from 0.3.0's. (#29)

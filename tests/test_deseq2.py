@@ -478,3 +478,72 @@ def test_low_counts_without_the_filter_match_pydeseq2(tmp_path: Path) -> None:
         _assert_close(
             frame[column], reference[name], rtol=tolerance("deseq2.tests"), atol=0.0
         )
+
+
+def test_a_feature_with_only_replaced_outliers_has_p_value_1(tmp_path: Path) -> None:
+    """Issue #65: a feature whose only count is an outlier has no count left once it is
+    replaced. R's DESeq2 gives it fold change 0 and p-value 1 (``results``, after the Cook's
+    distance filter); PyDESeq2 0.7 lets that filter discard the p-value, and gives 1 since
+    scverse/PyDESeq2#568. Every other feature is PyDESeq2 0.7's."""
+    anndata = pytest.importorskip("anndata")
+    pytest.importorskip("pydeseq2")
+    import cytoplex
+    import pandas as pd
+    from pydeseq2.dds import DeseqDataSet
+    from pydeseq2.ds import DeseqStats
+
+    rng = np.random.default_rng(5)
+    n_features, n_emptied = 300, 6
+    condition = np.repeat(["ctrl", "stim"], 8)
+    mean = np.exp(rng.normal(5.0, 1.2, n_features)) * np.ones((16, 1))
+    mean[8:, 100:140] *= 3
+    counts = rng.negative_binomial(10, 10 / (10 + mean))
+    counts[:, :n_emptied] = 0
+    counts[3, :n_emptied] = 300
+    counts[5, n_emptied : n_emptied + 4] *= 50  # replaced, with counts left
+    names = [f"s{index}" for index in range(16)]
+    features = [f"g{index}" for index in range(n_features)]
+    obs = pd.DataFrame({"condition": pd.Categorical(condition)}, index=names)
+    anndata.AnnData(
+        counts.astype(np.float32), obs=obs, var=pd.DataFrame(index=features)
+    ).write_h5ad(tmp_path / "bulk.h5ad")
+    cytoplex.convert(tmp_path / "bulk.h5ad", tmp_path / "bulk.cpx")
+    frame = (
+        _cytoplex.scan(tmp_path / "bulk.cpx")
+        .differential_expression(
+            "condition",
+            test="stim",
+            reference="ctrl",
+            layer="counts",
+            filter_by_expression=False,
+        )
+        .collect()
+    )
+    emptied = frame.head(n_emptied)
+    for column, value in [
+        ("base_mean", 0.0),
+        ("log2_fold_change", 0.0),
+        ("log2_fold_change_se", 0.0),
+        ("statistic", 0.0),
+        ("p_value", 1.0),
+    ]:
+        assert emptied[column].to_list() == [value] * n_emptied, column
+
+    table = pd.DataFrame(counts, index=names, columns=features)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        dds = DeseqDataSet(counts=table, metadata=obs, design="~condition", quiet=True)
+        dds.deseq2()
+        stats = DeseqStats(dds, contrast=["condition", "stim", "ctrl"], quiet=True)
+        stats.summary()
+        # The exception: these features only, then PyDESeq2's own adjustment again.
+        assert stats.p_values.iloc[:n_emptied].isna().all()
+        stats.p_values.iloc[:n_emptied] = 1.0
+        stats._independent_filtering()  # pyright: ignore[reportPrivateUsage]
+    for column, reference in [
+        ("p_value", stats.p_values),
+        ("adjusted_p_value", stats.padj),
+    ]:
+        _assert_close(
+            frame[column], reference, rtol=tolerance("deseq2.tests"), atol=0.0
+        )
