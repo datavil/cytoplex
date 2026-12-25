@@ -21,7 +21,6 @@ from typing import Any, Literal
 
 import cytoplex
 import numpy as np
-import pandas as pd
 import polars as pl
 import pytest
 from cytoplex import _cytoplex
@@ -30,6 +29,7 @@ from cytoplex.qc import cells_detected
 pytest.importorskip("scanpy")
 dc = pytest.importorskip("decoupler")
 
+import pandas as pd
 import scanpy as sc
 from anndata import AnnData
 from fixtures.interop import to_anndata
