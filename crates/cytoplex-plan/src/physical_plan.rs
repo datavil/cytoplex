@@ -493,6 +493,8 @@ fn execution(
             Plan::Neighbors(_)
             | Plan::Cluster(_)
             | Plan::Umap(_)
+            | Plan::Diffmap(_)
+            | Plan::Dpt(_)
             | Plan::WithEmbedding(_)
             | Plan::JoinTable(_)
             | Plan::Metacells(_)

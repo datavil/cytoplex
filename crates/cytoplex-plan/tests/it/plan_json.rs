@@ -21,8 +21,9 @@ use cytoplex_core::{
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    Cluster, ClusterMethod, GivenValues, HvgFlavor, Metric, NeighborSearch, Neighbors,
-    PLAN_JSON_VERSION, PearsonResiduals, Plan, Scrublet, Sink, Umap, UmapInit, WithEmbedding,
+    Cluster, ClusterMethod, Diffmap, Dpt, GivenValues, HvgFlavor, Metric, NeighborSearch,
+    Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan, Scrublet, Sink, Umap, UmapInit,
+    WithEmbedding,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -540,6 +541,9 @@ fn corpus() -> Vec<Arc<Plan>> {
         );
     }
     plans.push(graphs.umap(Umap::default()).unwrap());
+    let map = graphs.diffmap(Diffmap::default()).unwrap();
+    plans.push(map.dpt(Dpt::new("cell-1")).unwrap());
+    plans.push(map);
     // A cell embedding given by value (task 6.11), in both dtypes, after a cell filter.
     let given = |width: u64, values| WithEmbedding::new("X_scVI", width, values);
     plans.push(

@@ -38,7 +38,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 10 | Doublet detection by scDblFinder | partial (`scrublet` present) | 6 | |
 | 11 | scran pooling size factors | missing | 6 | |
 | 12 | Integration metrics (scIB / scib-metrics) | missing | 6 | |
-| 13 | Diffusion map and diffusion pseudotime | missing | 6 | |
+| 13 | Diffusion map and diffusion pseudotime | present (`diffmap`, `dpt`, #41); no branchings | 6 | |
 | 14 | Compositional analysis (scCODA, tascCODA, Milo) | partial (cell counts per group through `select` + Polars) | 6 | |
 | 15 | Reference mapping (scArches / scVI query, label transfer) | partial (interop, 6.11) | 6 | |
 | 16 | Multiple modalities in one store (CITE-seq ADT, Multiome) | partial (10x import keeps antibody features as genes; `modality()` handle exists, but format v0 reserves `modalities` and writes none) | 6 | |
@@ -159,7 +159,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 | feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
-| [Diffusion map and DPT](https://www.sc-best-practices.org/trajectories/pseudotemporal) | scanpy (`tl.diffmap`, `tl.dpt`) | Py | pseudotime from diffusion components | missing | 6 |
+| [Diffusion map and DPT](https://www.sc-best-practices.org/trajectories/pseudotemporal) | scanpy (`tl.diffmap`, `tl.dpt`) | Py | pseudotime from diffusion components | present (`diffmap`, `dpt`); no branchings | 6 |
 | [Palantir](https://www.sc-best-practices.org/trajectories/pseudotemporal) | palantir | Py | pseudotime and fate probabilities; the book's pick | missing (interop) | 4 |
 | [PAGA](https://www.sc-best-practices.org/trajectories/pseudotemporal) | scanpy (`tl.paga`) | Py | coarse graph of cluster connectivity | missing | 5 |
 | [RNA velocity (scVelo)](https://www.sc-best-practices.org/trajectories/rna-velocity) | scvelo | Py | direction of change from spliced and unspliced counts | partial (both layers import from `.h5ad`; no moments or model) | 5 |

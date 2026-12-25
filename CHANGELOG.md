@@ -25,6 +25,10 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
     `X_lsi_loadings`; `neighbors()` takes it by default and
     `embedding("X_lsi").variance_ratio()` gives each component's share. `drop_first=True` leaves
     out the first component, which mostly follows the depth of the cells.
+- `diffmap(seed=...)` and `dpt(root)`: the diffusion map of the neighbour graph and the
+  pseudotime of every cell from a root cell, as scanpy's `tl.diffmap` and `tl.dpt`. They write
+  the embedding `X_diffmap` and the cell column `dpt_pseudotime`. The root is named by its
+  `cell_id`. Branchings are not computed. (#41)
 - Analytic Pearson residuals, as scanpy's `experimental.pp`, on raw counts (#40):
   - `highly_variable_genes(flavor="pearson_residuals", n_top_genes=2000)`, with `theta`, `clip` and
     `batch_key`, ranks the features by the variance of their residuals (`residual_variances`).

@@ -895,6 +895,36 @@ Lay the cells of a cell graph out in a few dimensions (scanpy's ``umap``).
 UMAP "connectivities" -> "X_umap" n_components=2 min_dist=0.5 spread=1 n_epochs=auto alpha=1 gamma=1 negative_sample_rate=5 init=Spectral seed=0
 ```
 
+### Atlas.diffmap
+
+```python
+Atlas.diffmap(*, graph: str = 'connectivities', into: str | None = None, n_components: int | None = None, seed: int) -> Atlas
+```
+
+Compute the diffusion map of a cell graph (scanpy's ``diffmap``).
+
+```python
+>>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+>>> atlas = atlas.neighbors(n_neighbors=2).diffmap(seed=0)
+>>> print(str(atlas).splitlines()[0])
+DIFFMAP "connectivities" -> "X_diffmap" n_components=15 seed=0
+```
+
+### Atlas.dpt
+
+```python
+Atlas.dpt(root: str, *, graph: str = 'connectivities', embedding: str = 'X_diffmap', into: str | None = None, n_components: int | None = None) -> Atlas
+```
+
+Order cells by diffusion pseudotime from a root cell (scanpy's ``dpt``).
+
+```python
+>>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+>>> atlas = atlas.neighbors(n_neighbors=2).diffmap(seed=0).dpt("AAAC-1")
+>>> print(str(atlas).splitlines()[0])
+DPT "X_diffmap" on "connectivities" -> "dpt_pseudotime" root="AAAC-1" n_components=10
+```
+
 ### Atlas.metacells
 
 ```python

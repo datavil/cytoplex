@@ -582,3 +582,24 @@ kind = "relative"
 task = "5.6"
 tests = ["tests/test_stress_equivalences.py"]
 reason = "As equivalence.statistics, for the products of the cells' embeddings, relative to the largest: the solver stops within pca.embedding of the exact answer, wherever it started."
+
+[diffmap.eigenvalues]
+value = 5e-7
+kind = "absolute"
+task = "10.2"
+tests = ["tests/test_diffusion.py"]
+reason = "Issue #41: eigenvalues of the transition matrix on the same graph (measured 2.8e-8): scanpy works in float32, cytoplex in float64."
+
+[diffmap.vectors]
+value = 1e-6
+kind = "absolute"
+task = "10.2"
+tests = ["tests/test_diffusion.py"]
+reason = "Issue #41: 1 - |cosine| of each component with scanpy's on the same graph, where its eigenvalue stands apart from its neighbours (measured 4.2e-9)."
+
+[dpt.pseudotime]
+value = 1e-4
+kind = "absolute"
+task = "10.2"
+tests = ["tests/test_diffusion.py"]
+reason = "Issue #41: largest difference of the pseudotime (0 to 1) from scanpy's on the same graph and root (measured 7e-6): l / (1 - l) multiplies the float32 rounding of scanpy's eigenvalues near 1."

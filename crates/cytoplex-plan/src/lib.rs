@@ -43,7 +43,9 @@ mod cluster;
 mod collect;
 mod cross_cell;
 mod device_placement;
+mod diffmap;
 mod display_tree;
+mod dpt;
 mod estimate;
 mod estimate_aggregate;
 mod estimate_tables;
@@ -95,6 +97,8 @@ pub use cross_cell::{
 };
 pub use cytoplex_gpu::{Device, Devices, WgpuBackend};
 pub use device_placement::{BlockMoves, DEVICE_NAMES, DeviceRequest, Placement, place};
+pub use diffmap::{DIFFMAP_MAX_COMPONENTS, DIFFMAP_MIN_COMPONENTS, Diffmap, diffmap_basis_columns};
+pub use dpt::Dpt;
 pub use estimate::{
     ASSUMED_NNZ_CHUNK_SIZE, ASSUMED_NNZ_SHARD_SIZE, BLOCK_OVERHEAD_PERCENT, CostEstimate,
     H5AD_CHUNK_BYTES, HDF5_LIBRARY_BYTES, HELD_BLOCK_BYTES, PCA_FIRST_CHECK, PCA_KEPT_DIRECTIONS,

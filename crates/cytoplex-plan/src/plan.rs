@@ -33,6 +33,8 @@ use cytoplex_error::CytoplexError;
 
 use crate::cluster::Cluster;
 use crate::cross_cell::CrossCell;
+use crate::diffmap::Diffmap;
+use crate::dpt::Dpt;
 use crate::filter::Filter;
 use crate::harmony::HarmonyIntegrate;
 use crate::join_table::JoinTable;
@@ -84,6 +86,10 @@ pub enum Plan {
     Cluster(Node<Cluster>),
     /// Lay out a cell graph (UMAP).
     Umap(Node<Umap>),
+    /// Compute the diffusion map of a cell graph (issue #41).
+    Diffmap(Node<Diffmap>),
+    /// Order cells by diffusion pseudotime from a root cell (issue #41).
+    Dpt(Node<Dpt>),
     /// Add a cell embedding given by value (`with_embedding`, task 6.11).
     WithEmbedding(Node<WithEmbedding>),
     /// Group cells into metacells by e-means (task 6.16, opt-in).
@@ -155,6 +161,8 @@ impl Plan {
             Self::Neighbors(node) => of(node),
             Self::Cluster(node) => of(node),
             Self::Umap(node) => of(node),
+            Self::Diffmap(node) => of(node),
+            Self::Dpt(node) => of(node),
             Self::WithEmbedding(node) => of(node),
             Self::Metacells(node) => of(node),
             Self::HarmonyIntegrate(node) => of(node),
@@ -177,6 +185,8 @@ impl Plan {
             Self::Neighbors(node) => &mut node.input,
             Self::Cluster(node) => &mut node.input,
             Self::Umap(node) => &mut node.input,
+            Self::Diffmap(node) => &mut node.input,
+            Self::Dpt(node) => &mut node.input,
             Self::WithEmbedding(node) => &mut node.input,
             Self::Metacells(node) => &mut node.input,
             Self::HarmonyIntegrate(node) => &mut node.input,
@@ -206,6 +216,8 @@ impl Plan {
             (Self::Neighbors(left), Self::Neighbors(right)) => left.params() == right.params(),
             (Self::Cluster(left), Self::Cluster(right)) => left.params() == right.params(),
             (Self::Umap(left), Self::Umap(right)) => left.params() == right.params(),
+            (Self::Diffmap(left), Self::Diffmap(right)) => left.params() == right.params(),
+            (Self::Dpt(left), Self::Dpt(right)) => left.params() == right.params(),
             (Self::WithEmbedding(left), Self::WithEmbedding(right)) => {
                 left.params() == right.params()
             }

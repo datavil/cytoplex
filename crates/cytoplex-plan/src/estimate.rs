@@ -114,6 +114,9 @@
 //! is the larger of the blocks with the largest node's working memory and the blocks with
 //! the writer, by what a limit bounds ([`CostEstimate::process_memory`]).
 //!
+//! `diffmap` and `dpt` (issue #41) hold their graph's transition matrix and the vectors they
+//! work on (`in_memory_working`), freed before the next node.
+//!
 //! `pca` (task 6.5) holds its Krylov basis, `n_features x K x 8` with `K` the most columns
 //! the run lets it reach ([`pca_basis_columns`]: a check compresses it, issue #29), and its
 //! means, `n_features x 8`. Each pass allocates and frees, priced as the blocks are: the
@@ -157,6 +160,7 @@ use cytoplex_core::{
 
 use crate::cross_cell::{CrossCellOp, HvgFlavor, pca_components};
 use crate::device_placement::DeviceRequest;
+use crate::diffmap::diffmap_basis_columns;
 use crate::estimate_tables::{ASSUMED_CATEGORY_BYTES, TableReads, table_bytes};
 use crate::filter::Predicate;
 use crate::join_table::{JoinTable, JoinedValues};
@@ -329,6 +333,42 @@ impl WorkingMemory {
             self
         }
     }
+}
+
+/// What a `diffmap` or `dpt` step works in (issue #41), over `input`: its graph twice (as
+/// read, and between the cells reaching it), the transition matrix (a position and a
+/// `float64` an entry) with the mirrored edges its symmetry check sorts, and either the
+/// eigensolver's basis with the vectors taken from it, or the diffusion map twice with
+/// two `float64` vectors per component. 0 for the other in-memory steps (their working
+/// memory is not priced).
+fn in_memory_working(node: &OptimizedNode, input: &PlanSchema) -> WorkingMemory {
+    let atlas = input.atlas();
+    let n_cells = u128::from(atlas.n_cells);
+    let graph = |name: &str| {
+        input.graph(name).map_or(0, |graph| {
+            2 * graph_bytes(atlas, graph) + u128::from(graph.nnz) * (12 + 8) + (n_cells + 1) * 16
+        })
+    };
+    let Operation::Node(plan) = node.operation() else {
+        return WorkingMemory::default();
+    };
+    let held = match plan.as_ref() {
+        Plan::Diffmap(diffmap) => {
+            let n_components = diffmap.params().n_components;
+            // The basis, one vector to grow it, two more of its product, and the pairs.
+            let vectors = diffmap_basis_columns(n_components) + 3 + n_components;
+            graph(&diffmap.params().graph) + n_cells * u128::from(vectors) * 8
+        }
+        Plan::Dpt(dpt) => {
+            let params = dpt.params();
+            let map = input.embedding(&params.embedding);
+            graph(&params.graph)
+                + map.map_or(0, |map| 2 * embedding_bytes(atlas, map))
+                + n_cells * u128::from(params.n_components) * 16
+        }
+        _ => 0,
+    };
+    WorkingMemory { held, passing: 0 }
 }
 
 /// What a PCA works in while its passes run, over `input` in blocks of `sizes`, `window`
@@ -580,6 +620,7 @@ impl PhysicalPlan {
             let input = node.input().map(|input| &schemas[input]);
             let Blocks::Cells(cell_block_size) = execution.blocks() else {
                 resident += node_resident(node, schema, input);
+                working = working.larger(in_memory_working(node, input.unwrap_or(schema)));
                 continue;
             };
             let density = self.options().densest_block_percent;

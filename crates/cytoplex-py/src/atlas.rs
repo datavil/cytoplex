@@ -22,8 +22,9 @@ use cytoplex_core::{Axis, CellExpr, FeatureIds, H5adScan, OnDuplicateIds};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::SinkMode;
 use cytoplex_plan::{
-    AggregateHow, ChainStep, Cluster, ClusterMethod, DeviceRequest, Explain, HarmonyIntegrate, Lsi,
-    Metacells, Neighbors, PearsonResiduals, PhysicalOptions, Plan, Scrublet, Tfidf, Umap,
+    AggregateHow, ChainStep, Cluster, ClusterMethod, DeviceRequest, Diffmap, Dpt, Explain,
+    HarmonyIntegrate, Lsi, Metacells, Neighbors, PearsonResiduals, PhysicalOptions, Plan, Scrublet,
+    Tfidf, Umap,
 };
 use cytoplex_store::{AtlasSource, StoreLayout};
 use pyo3::prelude::*;
@@ -1840,6 +1841,148 @@ impl Atlas {
                 .map_err(|error| to_py_err(py, &error))?,
         };
         self.derive(py, self.plan.umap(parameters))
+    }
+
+    /// Compute the diffusion map of a cell graph (scanpy's ``diffmap``).
+    ///
+    /// Adds the cell embedding ``into`` (``float32``, ``n_components`` wide): the
+    /// eigenvectors of the graph's transition matrix, by falling eigenvalue. The first
+    /// column (index 0) is the steady state and says nothing about the cells: plot from
+    /// column 1. ``dpt`` orders the cells along the map.
+    ///
+    /// Parameters
+    /// ----------
+    /// graph : str, default="connectivities"
+    ///     The cell graph, such as the connectivities ``neighbors`` declares.
+    /// into : str or None, default=None
+    ///     The cell embedding written; ``None`` for ``"X_diffmap"``.
+    /// n_components : int, default=15
+    ///     Components kept, the steady state included (scanpy's ``n_comps``; 3 to 100,
+    ///     and fewer than the cells).
+    /// seed : int
+    ///     Seed of the eigensolver's start (R7, R11). It decides the coordinates only
+    ///     where eigenvalues repeat, as in a graph of several separate parts.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``n_components`` out of range, or an ``into`` that is not a valid
+    ///     embedding name; when the plan runs, a graph that is not symmetric or too few
+    ///     cells.
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the embedding
+    ///     ``"X_diffmap"``; pass ``into=`` to name the output.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``graph`` is not a cell graph of the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+    /// >>> atlas = atlas.neighbors(n_neighbors=2).diffmap(seed=0)
+    /// >>> print(str(atlas).splitlines()[0])
+    /// DIFFMAP "connectivities" -> "X_diffmap" n_components=15 seed=0
+    #[pyo3(signature = (*, graph = "connectivities", into = None, n_components = None, seed))]
+    fn diffmap(
+        &self,
+        py: Python<'_>,
+        graph: &str,
+        into: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_components: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+    ) -> PyResult<Self> {
+        let parameters = Diffmap {
+            graph: graph.to_owned(),
+            n_components: chain::optional_integer(py, "diffmap", "n_components", n_components, 1)?
+                .unwrap_or(Diffmap::default().n_components),
+            seed: chain::integer(py, "diffmap", "seed", seed, 0)?,
+            into: (self.plan.into_or_default(ChainStep::Diffmap, into))
+                .map_err(|error| to_py_err(py, &error))?,
+        };
+        self.derive(py, self.plan.diffmap(parameters))
+    }
+
+    /// Order cells by diffusion pseudotime from a root cell (scanpy's ``dpt``).
+    ///
+    /// Adds the cell column ``into`` (``float32``): each cell's distance from the root
+    /// along the diffusion map, 0 at the root and 1 at the farthest cell. A cell in a part
+    /// of the graph the root is not connected to gets infinity, as in scanpy.
+    ///
+    /// Parameters
+    /// ----------
+    /// root : str
+    ///     The ``cell_id`` of the root cell, where the process starts (scanpy's
+    ///     ``uns["iroot"]``, by ID instead of position).
+    /// graph : str, default="connectivities"
+    ///     The cell graph the diffusion map was computed on.
+    /// embedding : str, default="X_diffmap"
+    ///     The diffusion map, as ``diffmap`` writes it (or scanpy, in a file read).
+    /// into : str or None, default=None
+    ///     The cell column written; ``None`` for ``"dpt_pseudotime"``.
+    /// n_components : int, default=10
+    ///     Leading components used, the steady state included (scanpy's ``n_dcs``).
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``n_components`` is 0 or more than the diffusion map has, or
+    ///     ``into`` is not a valid column name; when the plan runs, an ``embedding``
+    ///     that is not a diffusion map of ``graph``.
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the cell column
+    ///     ``"dpt_pseudotime"``; pass ``into=`` to name the output.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``graph`` or ``embedding`` is not one of the plan; call
+    ///     ``diffmap`` first.
+    /// ResolutionError
+    ///     ``CP-E210``: when the plan runs, no cell has the ID ``root``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+    /// >>> atlas = atlas.neighbors(n_neighbors=2).diffmap(seed=0).dpt("AAAC-1")
+    /// >>> print(str(atlas).splitlines()[0])
+    /// DPT "X_diffmap" on "connectivities" -> "dpt_pseudotime" root="AAAC-1" n_components=10
+    #[pyo3(signature = (
+        root,
+        *,
+        graph = "connectivities",
+        embedding = "X_diffmap",
+        into = None,
+        n_components = None
+    ))]
+    fn dpt(
+        &self,
+        py: Python<'_>,
+        root: &str,
+        graph: &str,
+        embedding: &str,
+        into: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_components: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let defaults = Dpt::new(root);
+        let parameters = Dpt {
+            graph: graph.to_owned(),
+            embedding: embedding.to_owned(),
+            n_components: chain::optional_integer(py, "dpt", "n_components", n_components, 1)?
+                .unwrap_or(defaults.n_components),
+            into: (self.plan.into_or_default(ChainStep::Dpt, into))
+                .map_err(|error| to_py_err(py, &error))?,
+            ..defaults
+        };
+        self.derive(py, self.plan.dpt(parameters))
     }
 
     /// Group the cells into many small groups, metacells, by e-means (opt-in).

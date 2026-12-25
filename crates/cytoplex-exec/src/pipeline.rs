@@ -49,9 +49,9 @@ use cytoplex_core::{
 use cytoplex_error::CytoplexError;
 use cytoplex_gpu::DeviceKernels;
 use cytoplex_plan::{
-    Blocks, Cluster, Columns, CrossCellOp, HarmonyIntegrate, JoinTable, Member, Members, Metacells,
-    Metric, NeighborSearch, Neighbors, Operation, PhysicalPlan, Plan, Predicate, Scan, Umap,
-    WithEmbedding, centroids_name, loadings_name,
+    Blocks, Cluster, Columns, CrossCellOp, Diffmap, Dpt, HarmonyIntegrate, JoinTable, Member,
+    Members, Metacells, Metric, NeighborSearch, Neighbors, Operation, PhysicalPlan, Plan,
+    Predicate, Scan, Umap, WithEmbedding, centroids_name, loadings_name,
 };
 use cytoplex_store::{AtlasSource, FloatValues, LayerReader, StoreStorage, TableAxis, TileGrid};
 use polars::prelude::DataFrame;
@@ -59,10 +59,12 @@ use zarrs::storage::ReadableStorageTraits;
 
 use crate::block_stream::{BlockStream, StreamSource};
 use crate::cell_steps::{CellLeaf, CellStep, Evaluation, Take, is_block_leaf};
+use crate::cell_values::CellValueColumn;
 use crate::cluster_graph::CellGraph;
 use crate::cluster_labels::ClusterLabels;
 use crate::connectivities::{self, ConnectivityGraph};
 use crate::cross_cell::{Accumulator, CrossCellKind, CrossCellStage, starts_with_median};
+use crate::diffmap::{self, DiffmapStatistics, DptStatistics};
 use crate::elementwise::ElementwiseMaps;
 use crate::expression::Prepared;
 use crate::feature_steps::{FeatureStepKind, Features, collect_inputs, pass_layers};
@@ -83,10 +85,12 @@ use crate::recipe::Recipes;
 use crate::reduction::reduce_pass;
 use crate::run_control::RunControl;
 use crate::run_members::{
-    EmbeddingSource, GraphSource, Rows, StoredMembers, collect_cell_labels, collect_cells,
+    EmbeddingSource, GraphSource, KeyedGraph, Rows, StoredMembers, collect_cell_labels,
+    collect_cells,
 };
 use crate::sink::SinkSpec;
 use crate::statistics::{GivenEmbedding, NodeStatistics, Statistics};
+use crate::transition_matrix::TransitionMatrix;
 use crate::umap::{self, UmapStatistics};
 
 /// How a pipeline runs, apart from the plan.
@@ -136,6 +140,10 @@ pub(crate) enum Stage {
     Cluster(ClusterStage),
     /// `umap` (task 6.9), laid out in memory once its graph is computed.
     Umap(UmapStage),
+    /// `diffmap` (issue #41), computed in memory once its graph is.
+    Diffmap(DiffmapStage),
+    /// `dpt` (issue #41), computed in memory once its graph and diffusion map are.
+    Dpt(DptStage),
     /// `with_embedding` (task 6.11): given values, keyed to the cells reaching it.
     Embedding(EmbeddingStage),
     /// `metacells` (task 6.16), grouped in memory once its embedding is computed.
@@ -203,6 +211,33 @@ pub(crate) struct UmapStage {
     filtered: bool,
 }
 
+/// A `diffmap` node and where its graph comes from.
+#[derive(Debug, Clone)]
+pub(crate) struct DiffmapStage {
+    /// The node's index in the optimized plan.
+    node: usize,
+    params: Diffmap,
+    /// The graph's source (resolved by `Pipeline::new`).
+    graph: GraphSource,
+    /// As [`ClusterStage::filtered`].
+    filtered: bool,
+}
+
+/// A `dpt` node and where its graph and diffusion map come from.
+#[derive(Debug, Clone)]
+pub(crate) struct DptStage {
+    /// The node's index in the optimized plan.
+    node: usize,
+    params: Dpt,
+    /// The graph's source (resolved by `Pipeline::new`).
+    graph: GraphSource,
+    /// The diffusion map's source (resolved by `Pipeline::new`).
+    embedding: EmbeddingSource,
+    /// Whether a cell filter or `take_cells` lies between the graph or the diffusion map
+    /// and the node: its cells are then those reaching it.
+    filtered: bool,
+}
+
 /// A `neighbors` node and where its embedding comes from.
 #[derive(Debug, Clone)]
 pub(crate) struct NeighborStage {
@@ -226,6 +261,8 @@ impl Stage {
             Self::Neighbors(stage) => stage.filtered,
             Self::Cluster(stage) => stage.filtered,
             Self::Umap(stage) => stage.filtered,
+            Self::Diffmap(stage) => stage.filtered,
+            Self::Dpt(stage) => stage.filtered,
             Self::Embedding(stage) => stage.filtered,
             Self::Metacells(stage) => stage.filtered,
             // The pass that reads each cell's batch.
@@ -564,6 +601,8 @@ impl Pipeline {
             | Stage::Neighbors(_)
             | Stage::Cluster(_)
             | Stage::Umap(_)
+            | Stage::Diffmap(_)
+            | Stage::Dpt(_)
             | Stage::Embedding(_)
             | Stage::Metacells(_)
             | Stage::Harmony(_) => passes,
@@ -880,6 +919,79 @@ impl Pipeline {
                     statistics
                         .nodes
                         .insert(stage.node, NodeStatistics::Umap(Box::new(found)));
+                    continue;
+                }
+                Stage::Diffmap(stage) => {
+                    let graph = members.keyed_graph(&stage.graph, &statistics)?;
+                    let graph = if stage.filtered {
+                        Arc::new(graph.induced(&cells_pass(&operators)?, &stage.params.graph)?)
+                    } else {
+                        graph
+                    };
+                    let (eigenvalues, embedding) = thread_pool.install(|| {
+                        let matrix = transitions(&graph, "diffmap")?;
+                        let params = &stage.params;
+                        diffmap::diffusion_map(&matrix, params.n_components, params.seed, &control)
+                    })?;
+                    let found = DiffmapStatistics {
+                        cells: Arc::clone(&graph.cells),
+                        eigenvalues,
+                        embedding,
+                    };
+                    statistics
+                        .nodes
+                        .insert(stage.node, NodeStatistics::Diffmap(Box::new(found)));
+                    continue;
+                }
+                Stage::Dpt(stage) => {
+                    let params = &stage.params;
+                    let root = tables.root_cell(&params.root)?;
+                    let graph = members.keyed_graph(&stage.graph, &statistics)?;
+                    let map = members.rows(&stage.embedding, &statistics)?;
+                    // The map's eigenvalues belong to the graph between the cells it was
+                    // computed on, whatever a later filter kept.
+                    let used = usize::try_from(params.n_components).unwrap_or(usize::MAX);
+                    let eigenvalues = thread_pool.install(|| {
+                        let own = if graph.cells == map.keys {
+                            Arc::clone(&graph)
+                        } else {
+                            Arc::new(
+                                graph
+                                    .induced(&map.keys, &params.graph)
+                                    .map_err(|_| map_of_other_cells(params))?,
+                            )
+                        };
+                        let matrix = transitions(&own, "dpt")?;
+                        let values = map.values.to_f32();
+                        diffmap::map_eigenvalues(&matrix, &values, map.width, used, params)
+                    })?;
+                    let (graph, cells) = if stage.filtered {
+                        let kept = cells_pass(&operators)?;
+                        let graph = Arc::new(graph.induced(&kept, &params.graph)?);
+                        (graph, Arc::new(kept))
+                    } else {
+                        (Arc::clone(&graph), Arc::clone(&graph.cells))
+                    };
+                    let Some(root) = cells.iter().position(|&cell| cell == root) else {
+                        return Err(root_removed(&params.root));
+                    };
+                    let values = map.take(&cells, "embedding", &params.embedding)?.to_f32();
+                    let pseudotime = Arc::new(diffmap::pseudotime(
+                        &values,
+                        map.width,
+                        &eigenvalues,
+                        (&graph.indptr, &graph.indices),
+                        root,
+                    ));
+                    operators.push(Operator::Values(CellValueColumn::new(
+                        &params.into,
+                        &cells,
+                        &pseudotime,
+                    )));
+                    let found = DptStatistics { cells, pseudotime };
+                    statistics
+                        .nodes
+                        .insert(stage.node, NodeStatistics::Dpt(Box::new(found)));
                     continue;
                 }
                 Stage::Embedding(stage) => {
@@ -1440,6 +1552,23 @@ fn lower_node(
             },
             filtered: false,
         }))),
+        Plan::Diffmap(node) => Ok(Some(Stage::Diffmap(DiffmapStage {
+            node: index,
+            params: node.params().clone(),
+            graph: GraphSource::Stored {
+                name: node.params().graph.clone(),
+            },
+            filtered: false,
+        }))),
+        Plan::Dpt(node) => Ok(Some(Stage::Dpt(DptStage {
+            node: index,
+            params: node.params().clone(),
+            graph: GraphSource::Stored {
+                name: node.params().graph.clone(),
+            },
+            embedding: EmbeddingSource::Diffmap { node: usize::MAX },
+            filtered: false,
+        }))),
         Plan::Metacells(node) => Ok(Some(Stage::Metacells(MetacellStage {
             node: index,
             params: node.params().clone(),
@@ -1753,6 +1882,14 @@ impl RunTables {
             .collect()
     }
 
+    /// The store position of the root cell `id` of a `dpt` step.
+    ///
+    /// # Errors
+    /// `CP-E210` if the store has no such cell.
+    fn root_cell(&mut self, id: &str) -> Result<u64, CytoplexError> {
+        Ok(self.cell_positions(&[id.to_owned()], &format!("dpt(root={id:?})"))?[0])
+    }
+
     /// The store position of the cell `id` that a feature expression reads from `layer`.
     ///
     /// # Errors
@@ -1987,6 +2124,60 @@ pub(crate) struct ResolvedMembers {
     pub(crate) graphs: BTreeMap<String, GraphSource>,
 }
 
+/// `CP-E215` for the distances graph of a `neighbors` step: `method` reads
+/// connectivities, as scanpy's does.
+fn refuse_distances(source: &GraphSource, name: &str, method: &str) -> Result<(), CytoplexError> {
+    if !matches!(
+        source,
+        GraphSource::Neighbors {
+            distances: true,
+            ..
+        }
+    ) {
+        return Ok(());
+    }
+    Err(CytoplexError::InvalidArgument {
+        function: method.to_owned(),
+        parameter: "graph".to_owned(),
+        value: format!("'{name}'"),
+        problem: "it is the distances graph of a neighbors step".to_owned(),
+        accepted: "the connectivities graph of a neighbors step".to_owned(),
+    })
+}
+
+/// The transition matrix of `graph`, checked as clustering checks a graph (a stored one
+/// may be anything); `method` names the step in errors.
+fn transitions(graph: &KeyedGraph, method: &str) -> Result<TransitionMatrix, CytoplexError> {
+    let weights = graph.weights.to_f32();
+    CellGraph::new(&graph.indptr, &graph.indices, &weights)?;
+    TransitionMatrix::new(&graph.indptr, &graph.indices, &weights, method)
+}
+
+/// `CP-E215` for a `dpt` whose diffusion map has cells its graph does not.
+fn map_of_other_cells(params: &Dpt) -> CytoplexError {
+    CytoplexError::InvalidArgument {
+        function: "dpt".to_owned(),
+        parameter: "embedding".to_owned(),
+        value: format!("'{}'", params.embedding),
+        problem: format!(
+            "it holds cells that the graph '{}' does not, so it was computed on another graph",
+            params.graph
+        ),
+        accepted: "the embedding a diffmap() step computes on this graph".to_owned(),
+    }
+}
+
+/// `CP-E210` for a `dpt` root cell that no longer reaches the step.
+fn root_removed(root: &str) -> CytoplexError {
+    CytoplexError::UnknownName {
+        kind: "cell".to_owned(),
+        name: root.to_owned(),
+        expression: format!("dpt(root={root:?})"),
+        problem: "an earlier step (a cell filter or take_cells) removed it".to_owned(),
+        suggestions: Box::default(),
+    }
+}
+
 /// Point every `neighbors` stage at the source of its embedding, and every clustering
 /// and `umap` at the source of its graph: the nearest stage below that writes it (a
 /// `pca`, `umap` or `neighbors`; a later one of the same name replaces it) or the
@@ -2088,22 +2279,36 @@ fn resolve_members(
                 let (source, filtered) = graphs
                     .get(name)
                     .ok_or_else(|| missing("graph", name, "umap"))?;
-                if let GraphSource::Neighbors {
-                    distances: true, ..
-                } = source
-                {
-                    return Err(CytoplexError::InvalidArgument {
-                        function: "umap".to_owned(),
-                        parameter: "graph".to_owned(),
-                        value: format!("'{name}'"),
-                        problem: "it is the distances graph of a neighbors step".to_owned(),
-                        accepted: "the connectivities graph of a neighbors step".to_owned(),
-                    });
-                }
+                refuse_distances(source, name, "umap")?;
                 umap.graph = source.clone();
                 umap.filtered = *filtered;
                 let layout = EmbeddingSource::Umap { node: umap.node };
                 embeddings.insert(umap.params.into.clone(), (layout, false));
+            }
+            Stage::Diffmap(diffmap) => {
+                let name = &diffmap.params.graph;
+                let (source, filtered) = graphs
+                    .get(name)
+                    .ok_or_else(|| missing("graph", name, "diffmap"))?;
+                refuse_distances(source, name, "diffmap")?;
+                diffmap.graph = source.clone();
+                diffmap.filtered = *filtered;
+                let map = EmbeddingSource::Diffmap { node: diffmap.node };
+                embeddings.insert(diffmap.params.into.clone(), (map, false));
+            }
+            Stage::Dpt(dpt) => {
+                let name = &dpt.params.graph;
+                let (graph, graph_filtered) = graphs
+                    .get(name)
+                    .ok_or_else(|| missing("graph", name, "dpt"))?;
+                refuse_distances(graph, name, "dpt")?;
+                let name = &dpt.params.embedding;
+                let (embedding, map_filtered) = embeddings
+                    .get(name)
+                    .ok_or_else(|| missing("embedding", name, "dpt"))?;
+                dpt.graph = graph.clone();
+                dpt.embedding = embedding.clone();
+                dpt.filtered = *graph_filtered || *map_filtered;
             }
             Stage::Embedding(stage) => {
                 stage.filtered = cells_removed;

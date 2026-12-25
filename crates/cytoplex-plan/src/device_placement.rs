@@ -392,6 +392,8 @@ pub(crate) fn operations(node: &OptimizedNode) -> Vec<&'static str> {
                 | Plan::Neighbors(_)
                 | Plan::Cluster(_)
                 | Plan::Umap(_)
+                | Plan::Diffmap(_)
+                | Plan::Dpt(_)
                 | Plan::Metacells(_)
                 | Plan::HarmonyIntegrate(_) => false,
             };

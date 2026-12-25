@@ -14,9 +14,9 @@ use cytoplex_core::{
     LayerDtype, Literal, NullTest,
 };
 use cytoplex_plan::{
-    CellScope, Cluster, ClusterMethod, CrossCellOp, ElementwiseOp, HvgFlavor, Lsi, Metric,
-    NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema, Sink, SparseMember,
-    Tfidf, Umap, UmapInit, column_dtype, hvg_columns,
+    CellScope, Cluster, ClusterMethod, CrossCellOp, Diffmap, Dpt, ElementwiseOp, HvgFlavor, Lsi,
+    Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema, Sink,
+    SparseMember, Tfidf, Umap, UmapInit, column_dtype, hvg_columns,
 };
 
 const SCHEMA: &str = r#"{
@@ -1130,6 +1130,59 @@ fn cluster_adds_a_label_column_without_a_category_count() {
     ] {
         assert_eq!(scan().cluster(bad).unwrap_err().code(), "CP-E215");
     }
+}
+
+// --- Diffmap and Dpt (issue #41) -------------------------------------------------
+
+#[test]
+fn diffmap_adds_an_embedding_and_dpt_a_column() {
+    let map = scan().diffmap(Diffmap::default()).unwrap();
+    let embedding = map.output_schema().embedding("X_diffmap").unwrap();
+    assert_eq!((embedding.axis, embedding.width), (Axis::Cells, 15));
+    assert_eq!(embedding.dtype, FloatDtype::Float32);
+    let plan = map.dpt(Dpt::new("c1")).unwrap();
+    let column = plan
+        .output_schema()
+        .column(Axis::Cells, "dpt_pseudotime")
+        .unwrap();
+    assert_eq!(column.dtype, ColumnDtype::Float32);
+    assert_eq!(
+        plan.to_string().lines().next().unwrap(),
+        "DPT \"X_diffmap\" on \"connectivities\" -> \"dpt_pseudotime\" root=\"c1\" \
+         n_components=10"
+    );
+}
+
+#[test]
+fn diffmap_and_dpt_check_their_arguments() {
+    for n_components in [0, 2, 101, u64::MAX] {
+        let bad = Diffmap {
+            n_components,
+            ..Diffmap::default()
+        };
+        assert_eq!(scan().diffmap(bad).unwrap_err().code(), "CP-E215");
+    }
+    let bad = Diffmap {
+        graph: "none".to_owned(),
+        ..Diffmap::default()
+    };
+    assert_eq!(scan().diffmap(bad).unwrap_err().code(), "CP-E109");
+    // Without a diffusion map.
+    assert_eq!(scan().dpt(Dpt::new("c1")).unwrap_err().code(), "CP-E109");
+    let map = scan().diffmap(Diffmap::default()).unwrap();
+    assert_eq!(map.dpt(Dpt::new("")).unwrap_err().code(), "CP-E210");
+    for n_components in [0, 16] {
+        let bad = Dpt {
+            n_components,
+            ..Dpt::new("c1")
+        };
+        assert_eq!(map.dpt(bad).unwrap_err().code(), "CP-E215");
+    }
+    let bad = Dpt {
+        into: "cell_id".to_owned(),
+        ..Dpt::new("c1")
+    };
+    assert_eq!(map.dpt(bad).unwrap_err().code(), "CP-E215");
 }
 
 // --- Umap -----------------------------------------------------------------------

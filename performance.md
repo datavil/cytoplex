@@ -3435,6 +3435,26 @@ pbmc3k: 2,700 cells. Simulated peaks: 10,000 cells x 100,000 peaks, 63 million c
 - **50 components of the simulated peaks**, of which 42 are noise of nearly one size, do not settle
   in the 32 passes `pca` and `lsi` allow: 34 s (one run), with the warning that says so.
 
+## Diffusion map and pseudotime against scanpy (issue #41)
+
+Dec 25, 2026, Apple M4 Pro (12 cores) on battery and in use, scanpy 1.12.5; `diffmap` with 15
+components, then `dpt`, on one neighbour graph (15 neighbours) both read. Seconds of the two steps,
+median of 3 interleaved runs (cytoplex reads the graph from its store, scanpy has it in memory).
+Memory: peak of the process less that of one that stops before the steps.
+
+| Cells | cytoplex, 12 threads (s) | scanpy (s) | cytoplex memory (MB) | scanpy memory (MB) |
+| --- | --- | --- | --- | --- |
+| pbmc3k, 2,700 | 0.05 | 0.02 | 11 | 1 |
+| two bone marrow samples, 17,041 | 0.25 | 0.20 | 36 | 21 |
+| simulated tree, 100,000 | 0.48 | 0.95 | 173 | 122 |
+
+- On one thread the 100,000 cells take 1.4 s; scanpy, which uses one here, 0.9 to 1.2 s.
+- The least `memory_limit` accepted for the 100,000 cells is 232 MB; with 250 to 400 MB the run
+  added 162 to 170 MB.
+- A graph whose cells form long chains has hundreds of eigenvalues within 1e-5 of 1 and no solver
+  tells them apart soon: on a PCA tiled six times with little noise (102,246 cells) scanpy was
+  stopped after 5 minutes, and cytoplex gives up after about as long (`CP-E215`).
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

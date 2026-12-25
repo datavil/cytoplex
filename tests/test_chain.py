@@ -360,6 +360,8 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "leiden",
         "louvain",
         "umap",
+        "diffmap",
+        "dpt",
         "scrublet",
         "harmony_integrate",
         "rank_genes_groups",

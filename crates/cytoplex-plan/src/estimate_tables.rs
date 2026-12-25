@@ -141,9 +141,12 @@ fn node_tables(plan: &Plan) -> (bool, bool) {
         | Plan::Neighbors(_)
         | Plan::Cluster(_)
         | Plan::Umap(_)
+        | Plan::Diffmap(_)
         | Plan::WithEmbedding(_)
         | Plan::Metacells(_)
         | Plan::HarmonyIntegrate(_) => (false, false),
+        // It finds its root cell by ID.
+        Plan::Dpt(_) => (true, false),
     }
 }
 

@@ -38,6 +38,10 @@ pub enum ChainStep {
     Pca,
     /// `umap`, into the cell embedding `X_umap`.
     Umap,
+    /// `diffmap`, into the cell embedding `X_diffmap`.
+    Diffmap,
+    /// `dpt`, into the cell column `dpt_pseudotime`.
+    Dpt,
     /// `leiden`, into the cell column `leiden`.
     Leiden,
     /// `louvain`, into the cell column `louvain`.
@@ -70,6 +74,8 @@ impl ChainStep {
             Self::Lsi => "lsi",
             Self::Pca => "pca",
             Self::Umap => "umap",
+            Self::Diffmap => "diffmap",
+            Self::Dpt => "dpt",
             Self::Leiden => "leiden",
             Self::Louvain => "louvain",
             Self::Metacells => "metacells",
@@ -88,6 +94,8 @@ impl ChainStep {
             Self::Lsi => "X_lsi",
             Self::Pca => "X_pca",
             Self::Umap => "X_umap",
+            Self::Diffmap => "X_diffmap",
+            Self::Dpt => "dpt_pseudotime",
             Self::Leiden => "leiden",
             Self::Louvain => "louvain",
             Self::Metacells => "metacells",
@@ -102,8 +110,10 @@ impl ChainStep {
             | Self::Scale
             | Self::NormalizePearsonResiduals
             | Self::Tfidf => Written::Layer,
-            Self::Pca | Self::Lsi | Self::Umap | Self::HarmonyIntegrate => Written::Embedding,
-            Self::Leiden | Self::Louvain | Self::Metacells => Written::CellColumn,
+            Self::Pca | Self::Lsi | Self::Umap | Self::Diffmap | Self::HarmonyIntegrate => {
+                Written::Embedding
+            }
+            Self::Leiden | Self::Louvain | Self::Metacells | Self::Dpt => Written::CellColumn,
         }
     }
 }

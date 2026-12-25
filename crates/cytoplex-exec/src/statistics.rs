@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use cytoplex_plan::{GivenValues, HvgFlavor};
 
+use crate::diffmap::{DiffmapStatistics, DptStatistics};
 use crate::harmony::HarmonyStatistics;
 use crate::leiden::ClusterStatistics;
 use crate::metacells::MetacellStatistics;
@@ -324,6 +325,10 @@ pub enum NodeStatistics {
     /// `umap`: the layout of a `neighbors` node's connectivities (task 6.9; no
     /// statistics passes, it runs after that node's search).
     Umap(Box<UmapStatistics>),
+    /// `diffmap`: the diffusion map of a cell graph (issue #41; no statistics passes).
+    Diffmap(Box<DiffmapStatistics>),
+    /// `dpt`: each cell's diffusion pseudotime (issue #41; no statistics passes).
+    Dpt(Box<DptStatistics>),
     /// `scrublet`: doublet scores and calls (task 6.12; one pass gathers its input).
     Scrublet(Box<ScrubletStatistics>),
     /// `with_embedding`: the given rows, keyed to the cells that reached the node

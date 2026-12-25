@@ -542,6 +542,47 @@ fn apply(plan: &Plan, data: &mut Data) -> Result<(), String> {
                 .insert(params.into.clone(), (Axis::Cells, rows));
             Ok(())
         }
+        Plan::Diffmap(node) => {
+            // A stand-in map: each cell's graph row sum, then the seed, per component.
+            let params = node.params();
+            let graph = data
+                .graphs
+                .get(&params.graph)
+                .ok_or_else(|| format!("missing graph {}", params.graph))?;
+            let rows = graph
+                .iter()
+                .map(|row| {
+                    let sum = row.iter().sum::<f64>();
+                    (0..params.n_components)
+                        .map(|axis| sum * (axis + 1) as f64 + params.seed as f64)
+                        .collect()
+                })
+                .collect();
+            data.embeddings
+                .insert(params.into.clone(), (Axis::Cells, rows));
+            Ok(())
+        }
+        Plan::Dpt(node) => {
+            // A stand-in order that depends on the graph and the map's rows.
+            let params = node.params();
+            let graph = data
+                .graphs
+                .get(&params.graph)
+                .ok_or_else(|| format!("missing graph {}", params.graph))?;
+            let (_, map) = data
+                .embeddings
+                .get(&params.embedding)
+                .ok_or_else(|| format!("missing embedding {}", params.embedding))?;
+            let values: Vec<f32> = graph
+                .iter()
+                .zip(map)
+                .map(|(edges, row)| (edges.iter().sum::<f64>() + row[0]) as f32)
+                .collect();
+            data.cells
+                .with_column(Column::new(params.into.as_str().into(), values))
+                .unwrap();
+            Ok(())
+        }
         Plan::WithEmbedding(node) => {
             // Row r for the r-th cell present here.
             let params = node.params();

@@ -43,7 +43,7 @@
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells",
             "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "lsi", "highly_variable_genes", "pca", "with_cells",
-            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "scrublet", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
+            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
       ]
@@ -87,6 +87,8 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "leiden"}}}, "then": {"$ref": "#/$defs/cluster"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "louvain"}}}, "then": {"$ref": "#/$defs/cluster"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "umap"}}}, "then": {"$ref": "#/$defs/umap"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "diffmap"}}}, "then": {"$ref": "#/$defs/diffmap"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "dpt"}}}, "then": {"$ref": "#/$defs/dpt"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "scrublet"}}}, "then": {"$ref": "#/$defs/scrublet"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_embedding"}}}, "then": {"$ref": "#/$defs/with_embedding"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "metacells"}}}, "then": {"$ref": "#/$defs/metacells"}},
@@ -342,6 +344,31 @@
         "init": {"enum": ["spectral", "random"]},
         "seed": {"$ref": "#/$defs/uint"},
         "into": {"type": "string"}
+      }
+    },
+    "diffmap": {
+      "description": "diffmap: the diffusion map of a cell graph (issue #41).",
+      "required": ["graph", "n_components", "seed", "into"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "graph": {"type": "string"},
+        "n_components": {"$ref": "#/$defs/uint", "description": "3 to 100, and below the cells reaching the node (CP-E215)."},
+        "seed": {"$ref": "#/$defs/uint"},
+        "into": {"type": "string", "description": "The cell embedding written."}
+      }
+    },
+    "dpt": {
+      "description": "dpt: diffusion pseudotime from a root cell (issue #41).",
+      "required": ["root", "graph", "embedding", "n_components", "into"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "root": {"type": "string", "description": "The cell_id of the root cell."},
+        "graph": {"type": "string", "description": "The cell graph the diffusion map was computed on."},
+        "embedding": {"type": "string", "description": "The diffusion map."},
+        "n_components": {"$ref": "#/$defs/uint", "description": "1 to the embedding's width (CP-E215)."},
+        "into": {"type": "string", "description": "The cell column written."}
       }
     },
     "with_embedding": {

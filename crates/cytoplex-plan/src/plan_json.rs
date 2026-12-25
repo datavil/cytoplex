@@ -50,6 +50,8 @@ use crate::aggregate::AggregateHow;
 use crate::cluster::{Cluster, ClusterMethod};
 use crate::cross_cell::{CrossCellOp, HvgFlavor};
 use crate::device_placement::DeviceRequest;
+use crate::diffmap::Diffmap;
+use crate::dpt::Dpt;
 use crate::filter::Predicate;
 use crate::harmony::HarmonyIntegrate;
 use crate::join_table::JoinTable;
@@ -253,6 +255,21 @@ enum Step {
         negative_sample_rate: u64,
         init: UmapInit,
         seed: u64,
+        into: String,
+    },
+    /// `diffmap` (issue #41).
+    Diffmap {
+        graph: String,
+        n_components: u64,
+        seed: u64,
+        into: String,
+    },
+    /// `dpt` (issue #41).
+    Dpt {
+        root: String,
+        graph: String,
+        embedding: String,
+        n_components: u64,
         into: String,
     },
     /// `with_embedding` (task 6.11): the values row-major, each written as the
@@ -588,6 +605,36 @@ impl Step {
                     into,
                 }
             }
+            Plan::Diffmap(node) => {
+                let Diffmap {
+                    graph,
+                    n_components,
+                    seed,
+                    into,
+                } = node.params().clone();
+                Self::Diffmap {
+                    graph,
+                    n_components,
+                    seed,
+                    into,
+                }
+            }
+            Plan::Dpt(node) => {
+                let Dpt {
+                    root,
+                    graph,
+                    embedding,
+                    n_components,
+                    into,
+                } = node.params().clone();
+                Self::Dpt {
+                    root,
+                    graph,
+                    embedding,
+                    n_components,
+                    into,
+                }
+            }
             Plan::WithEmbedding(node) => {
                 let params = node.params();
                 let values = match &**params.values() {
@@ -687,6 +734,8 @@ impl Step {
             Self::Leiden { .. } => "leiden",
             Self::Louvain { .. } => "louvain",
             Self::Umap { .. } => "umap",
+            Self::Diffmap { .. } => "diffmap",
+            Self::Dpt { .. } => "dpt",
             Self::WithEmbedding { .. } => "with_embedding",
             Self::Metacells { .. } => "metacells",
             Self::HarmonyIntegrate { .. } => "harmony_integrate",
@@ -882,6 +931,30 @@ impl Step {
                 graph,
                 resolution,
                 seed,
+                into,
+            }),
+            Self::Diffmap {
+                graph,
+                n_components,
+                seed,
+                into,
+            } => input.diffmap(Diffmap {
+                graph,
+                n_components,
+                seed,
+                into,
+            }),
+            Self::Dpt {
+                root,
+                graph,
+                embedding,
+                n_components,
+                into,
+            } => input.dpt(Dpt {
+                root,
+                graph,
+                embedding,
+                n_components,
                 into,
             }),
             Self::Umap {

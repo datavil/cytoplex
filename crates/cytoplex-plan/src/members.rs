@@ -202,6 +202,13 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
         Plan::Umap(node) => {
             reads.insert(Member::Graph(node.params().graph.clone()));
         }
+        Plan::Diffmap(node) => {
+            reads.insert(Member::Graph(node.params().graph.clone()));
+        }
+        Plan::Dpt(node) => {
+            reads.insert(Member::Graph(node.params().graph.clone()));
+            reads.insert(Member::Embedding(node.params().embedding.clone()));
+        }
         Plan::WithEmbedding(_) | Plan::JoinTable(_) => {}
         Plan::Metacells(node) => {
             reads.insert(Member::Embedding(node.params().embedding.clone()));
@@ -278,6 +285,12 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
         }
         Plan::Umap(node) => {
             writes.insert(Member::Embedding(node.params().into.clone()));
+        }
+        Plan::Diffmap(node) => {
+            writes.insert(Member::Embedding(node.params().into.clone()));
+        }
+        Plan::Dpt(node) => {
+            writes.insert(Member::CellColumn(node.params().into.clone()));
         }
         Plan::JoinTable(node) => {
             let join = node.params();

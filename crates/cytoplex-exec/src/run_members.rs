@@ -39,6 +39,8 @@ pub(crate) enum EmbeddingSource {
     Loadings { node: usize },
     /// The layout of the `umap` node at this index.
     Umap { node: usize },
+    /// The diffusion map of the `diffmap` node at this index (issue #41).
+    Diffmap { node: usize },
     /// The values of the `with_embedding` node at this index (task 6.11).
     Given { node: usize },
     /// The centroids of the `metacells` node at this index (task 6.16).
@@ -55,6 +57,7 @@ impl EmbeddingSource {
             Self::Loadings { .. } => Axis::Features,
             Self::Pca { .. }
             | Self::Umap { .. }
+            | Self::Diffmap { .. }
             | Self::Given { .. }
             | Self::Metacells { .. }
             | Self::Harmony { .. } => Axis::Cells,
@@ -272,6 +275,11 @@ impl StoredMembers {
                 umap.layout().n_components(),
                 FloatValues::F32(umap.layout().embedding().to_vec()),
             ),
+            (EmbeddingSource::Diffmap { .. }, Some(NodeStatistics::Diffmap(map))) => Rows::new(
+                Arc::clone(&map.cells),
+                map.eigenvalues().len(),
+                FloatValues::F32(map.embedding().to_vec()),
+            ),
             (EmbeddingSource::Given { .. }, Some(NodeStatistics::WithEmbedding(given))) => {
                 let values = match &*given.values {
                     GivenValues::Float32(values) => FloatValues::F32(values.clone()),
@@ -332,6 +340,7 @@ fn source_node(source: &EmbeddingSource) -> Option<usize> {
         EmbeddingSource::Pca { node }
         | EmbeddingSource::Loadings { node }
         | EmbeddingSource::Umap { node }
+        | EmbeddingSource::Diffmap { node }
         | EmbeddingSource::Given { node }
         | EmbeddingSource::Metacells { node }
         | EmbeddingSource::Harmony { node } => Some(*node),

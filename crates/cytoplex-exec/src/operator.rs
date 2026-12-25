@@ -3,8 +3,8 @@
 //! Does: dispatch one block to per-cell maps (`normalize_total`, `log1p`, fused or
 //! not), a cell step (`filter_cells`, `take_cells`, `with_cells`) or a feature selection
 //! (the remap a `filter_features`/`select_features` step leaves for later blocks),
-//! `scale`'s apply pass (task 6.4), a clustering's labels (task 6.8) or Scrublet's
-//! columns (task 6.12); say
+//! `scale`'s apply pass (task 6.4), a clustering's labels (task 6.8), Scrublet's
+//! columns (task 6.12) or another step's values; say
 //! whether an operator reads layers and which a block keeps after each operator
 //! ([`kept_layers`], task 5.16); give each new stream counters of its own and
 //! check them at the stream's end.
@@ -17,6 +17,7 @@ use cytoplex_error::CytoplexError;
 
 use crate::cell_block_pool::CellBlockPool;
 use crate::cell_steps::CellStep;
+use crate::cell_values::CellValueColumn;
 use crate::cluster_labels::ClusterLabels;
 use crate::elementwise::ElementwiseMaps;
 use crate::feature_steps::FeatureSelection;
@@ -45,6 +46,8 @@ pub(crate) enum Operator {
     Labels(ClusterLabels),
     /// Scrublet's scores and calls as computed cell columns (task 6.12).
     Doublets(DoubletColumns),
+    /// A step's values as a computed cell column (`dpt`, issue #41).
+    Values(CellValueColumn),
 }
 
 impl Operator {
@@ -70,6 +73,7 @@ impl Operator {
             Self::Tfidf(tfidf) => tfidf.apply(block, pool, store),
             Self::Labels(labels) => labels.apply(block),
             Self::Doublets(columns) => columns.apply(block),
+            Self::Values(column) => column.apply(block),
         }
     }
 
@@ -78,7 +82,7 @@ impl Operator {
         match self {
             Self::Maps(_) | Self::Scale(_) | Self::Pearson(_) | Self::Tfidf(_) => true,
             Self::Cells(step) => step.reads_layers(),
-            Self::Features(_) | Self::Labels(_) | Self::Doublets(_) => false,
+            Self::Features(_) | Self::Labels(_) | Self::Doublets(_) | Self::Values(_) => false,
         }
     }
 
@@ -91,7 +95,7 @@ impl Operator {
             Self::Scale(scale) => vec![scale.input_layer()],
             Self::Pearson(residuals) => vec![residuals.input_layer()],
             Self::Tfidf(tfidf) => vec![tfidf.input_layer()],
-            Self::Features(_) | Self::Labels(_) | Self::Doublets(_) => Vec::new(),
+            Self::Features(_) | Self::Labels(_) | Self::Doublets(_) | Self::Values(_) => Vec::new(),
         }
     }
 
@@ -157,7 +161,7 @@ pub(crate) fn read_features(
                 features.extend(selection.old_features());
                 return Some(features);
             }
-            Operator::Labels(_) | Operator::Doublets(_) => {}
+            Operator::Labels(_) | Operator::Doublets(_) | Operator::Values(_) => {}
         }
     }
     output.is_empty().then_some(features)
