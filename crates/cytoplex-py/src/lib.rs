@@ -24,6 +24,7 @@ pub mod lazy_source;
 pub mod lazy_table;
 pub mod materialize;
 pub mod pack;
+pub mod paga;
 pub mod pca_features;
 pub mod plan_validate;
 pub mod qc;

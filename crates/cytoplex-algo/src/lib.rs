@@ -10,7 +10,8 @@
 //! expression (task 6.10, [`rank_genes_groups`]): Welch's t-test and Wilcoxon's
 //! rank-sum test per group, folded from a plan's output stream into one Polars frame.
 //! Pseudobulk differential expression (task 6.20, [`deseq2`]): edgeR's `filterByExpr`
-//! and DESeq2's negative-binomial Wald test (as PyDESeq2) on aggregated samples.
+//! and DESeq2's negative-binomial Wald test (as PyDESeq2) on aggregated samples. The
+//! connections between groups of cells in a cell graph (issue #44, [`paga()`]), as scanpy's.
 #![forbid(unsafe_code)]
 
 mod deseq2;
@@ -23,6 +24,7 @@ mod distributions;
 mod filter_by_expression;
 mod group_labels;
 mod lbfgsb_1d;
+mod paga;
 mod rank_genes;
 mod rank_genes_moments;
 mod rank_genes_wilcoxon;
@@ -30,6 +32,7 @@ mod rank_genes_wilcoxon;
 pub use cytoplex_exec::{CellQc, FeatureSet, QcValues};
 pub use deseq2::{DESEQ2_COLUMNS, Deseq2, deseq2};
 pub use filter_by_expression::FilterByExpression;
+pub use paga::{PAGA_COLUMNS, paga};
 pub use rank_genes::{
     DEFAULT_MAX_RANK_VALUES, DifferentialTest, PValueCorrection, RANK_GENES_COLUMNS,
     RankGenesGroups, rank_genes_groups,

@@ -43,6 +43,9 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   pseudotime of every cell from a root cell, as scanpy's `tl.diffmap` and `tl.dpt`. They write
   the embedding `X_diffmap` and the cell column `dpt_pseudotime`. The root is named by its
   `cell_id`. Branchings are not computed. (#41)
+- `paga("leiden")`: how strongly the groups of cells are connected in the neighbour graph, with
+  scanpy's `tl.paga` values. It returns a `pl.LazyFrame` with one row for each two connected groups;
+  nothing is stored. (#44)
 - `Matrix.to_shuffled_batches(n_cells=..., seed=..., epoch=0, mix_blocks=16)` returns an iterator
   over the cells of a layer in random batches, for training a model on data larger than memory.
   Each item is a SciPy CSR matrix and the numbers of its rows, which find the labels. Every

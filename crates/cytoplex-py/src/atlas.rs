@@ -39,7 +39,7 @@ use crate::expr::{AnyExpr, PyCellExpr, PyFeatureExpr, SidedExpr, axis_argument};
 use crate::handles::{PyEmbedding, PyGraph, PyMatrix, PyModality, PyTable};
 use crate::pca_features::PcaFeatures;
 use crate::run::run_plan;
-use crate::{chain, deseq2, gene_network, handoff, join_frame, rank_genes, terminal};
+use crate::{chain, deseq2, gene_network, handoff, join_frame, paga, rank_genes, terminal};
 
 /// A lazy, immutable plan over a cytoplex store.
 ///
@@ -3574,6 +3574,87 @@ impl Atlas {
             self.collected.clone(),
             parameters,
             threads,
+        )
+    }
+
+    /// Measure how strongly groups of cells are connected in the neighbour graph: PAGA
+    /// (scanpy's ``tl.paga``).
+    ///
+    /// Counts the edges between every two groups and divides them by the number expected
+    /// if each cell's edges ended at random cells. The values are scanpy's (model v1.2)
+    /// on the same graph and labels. The table is returned and not stored, as a store has
+    /// no place for a groups by groups member. The arguments are checked now; the plan
+    /// runs only when the returned frame is collected (R1), with the GIL released.
+    /// Cells with a null label are left out with their edges, as if filtered away first.
+    ///
+    /// Parameters
+    /// ----------
+    /// by : str
+    ///     The cell column whose values are the groups, such as ``"leiden"``.
+    /// graph : str, default="distances"
+    ///     The cell graph whose edges are counted; their weights are not used. scanpy
+    ///     counts those of ``distances``, each cell's nearest neighbours; the
+    ///     ``connectivities`` hold every edge in both directions and give other values.
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory collecting the frame may add to the process, as
+    ///     ``Atlas.collect`` takes it. The rows of the frame are not counted: they are few
+    ///     unless ``by`` has nearly as many groups as cells.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core. The result does not
+    ///     depend on it (R11).
+    ///
+    /// Returns
+    /// -------
+    /// polars.LazyFrame
+    ///     One row for each two groups with an edge between them, each pair once, in the
+    ///     groups' order (an ``Enum`` column's categories, numbers by value, else text
+    ///     sorted): ``group`` and ``other_group`` (``String``), ``connectivity``
+    ///     (``Float64``, above 0 and at most 1), ``n_edges`` (``UInt64``, in either
+    ///     direction), ``expected_n_edges`` (``Float64``) and ``in_tree``
+    ///     (``Boolean``: whether the pair is in the tree of the strongest connections,
+    ///     scanpy's ``connectivities_tree``). Two groups without a row have
+    ///     connectivity 0. Collecting it runs the plan and returns a new frame the
+    ///     caller owns (R2).
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: a ``memory_limit`` or ``threads`` that is not accepted; when
+    ///     collected, no cell has a label.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``by`` or ``graph`` is not in the plan.
+    /// MemoryLimitError
+    ///     ``CP-E401``: when collected, the plan cannot run within ``memory_limit``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+    /// >>> frame = atlas.neighbors(n_neighbors=2).paga("cell_id")
+    /// >>> frame.collect().rows()
+    /// [('AAAC-1', 'AAAG-1', 1.0, 2, 2.0, True)]
+    #[pyo3(signature = (by, /, *, graph = "distances", memory_limit = None, threads = None))]
+    #[gen_stub(override_return_type(type_repr = "polars.LazyFrame", imports = ("polars",)))]
+    fn paga<'py>(
+        &self,
+        py: Python<'py>,
+        by: String,
+        graph: &str,
+        #[gen_stub(override_type(type_repr = "builtins.str | builtins.int | None", imports = ()))]
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))] threads: Option<
+            &Bound<'_, PyAny>,
+        >,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        terminal::memory_limit(py, "paga", memory_limit)?;
+        terminal::threads(py, "paga", threads)?;
+        paga::lazy_frame(
+            py,
+            Arc::clone(&self.plan),
+            self.collected.clone(),
+            by,
+            graph.to_owned(),
+            memory_limit.map(|limit| limit.clone().unbind()),
+            threads.map(|threads| threads.clone().unbind()),
         )
     }
 

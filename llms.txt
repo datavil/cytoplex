@@ -1144,6 +1144,21 @@ Rank the features of each group by a differential expression test (scanpy's ``ra
 ['group', 'feature_id', 'statistic', 'log_fold_change', 'p_value', 'adjusted_p_value']
 ```
 
+### Atlas.paga
+
+```python
+Atlas.paga(by: str, /, *, graph: str = 'distances', memory_limit: str | int | None = None, threads: int | None = None) -> polars.LazyFrame
+```
+
+Measure how strongly groups of cells are connected in the neighbour graph: PAGA (scanpy's ``tl.paga``).
+
+```python
+>>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
+>>> frame = atlas.neighbors(n_neighbors=2).paga("cell_id")
+>>> frame.collect().rows()
+[('AAAC-1', 'AAAG-1', 1.0, 2, 2.0, True)]
+```
+
 ### Atlas.differential_expression
 
 ```python

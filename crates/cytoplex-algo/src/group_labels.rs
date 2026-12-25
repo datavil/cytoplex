@@ -29,7 +29,7 @@ pub(crate) struct GroupColumn {
 
 /// How the labels of a column sort (scanpy's category order).
 #[derive(Debug, Default)]
-enum LabelOrder {
+pub(crate) enum LabelOrder {
     /// As text (strings: pandas sorts new categories).
     #[default]
     Text,
@@ -37,6 +37,43 @@ enum LabelOrder {
     Numeric,
     /// By position in the `Enum`'s categories (a categorical keeps its order).
     Categories(HashMap<String, usize>),
+}
+
+impl LabelOrder {
+    /// The order of the labels of a column of `dtype`.
+    pub(crate) fn of(dtype: &DataType) -> Self {
+        match dtype {
+            DataType::Enum(categories, _) => Self::Categories(
+                categories
+                    .categories()
+                    .values_iter()
+                    .enumerate()
+                    .map(|(position, label)| (label.to_owned(), position))
+                    .collect(),
+            ),
+            dtype if dtype.is_primitive_numeric() => Self::Numeric,
+            _ => Self::Text,
+        }
+    }
+
+    /// The order of two labels.
+    pub(crate) fn compare(&self, left: &str, right: &str) -> Ordering {
+        match self {
+            Self::Text => left.cmp(right),
+            Self::Numeric => {
+                let value = |label: &str| label.parse::<f64>().unwrap_or(f64::NAN);
+                value(left)
+                    .total_cmp(&value(right))
+                    .then_with(|| left.cmp(right))
+            }
+            Self::Categories(positions) => {
+                let position = |label: &str| positions.get(label).copied().unwrap_or(usize::MAX);
+                position(left)
+                    .cmp(&position(right))
+                    .then_with(|| left.cmp(right))
+            }
+        }
+    }
 }
 
 impl GroupColumn {
@@ -54,21 +91,7 @@ impl GroupColumn {
 
     /// The order of two labels of this column (as seen in the last block read).
     pub(crate) fn compare(&self, left: &str, right: &str) -> Ordering {
-        match &self.order {
-            LabelOrder::Text => left.cmp(right),
-            LabelOrder::Numeric => {
-                let value = |label: &str| label.parse::<f64>().unwrap_or(f64::NAN);
-                value(left)
-                    .total_cmp(&value(right))
-                    .then_with(|| left.cmp(right))
-            }
-            LabelOrder::Categories(positions) => {
-                let position = |label: &str| positions.get(label).copied().unwrap_or(usize::MAX);
-                position(left)
-                    .cmp(&position(right))
-                    .then_with(|| left.cmp(right))
-            }
-        }
+        self.order.compare(left, right)
     }
 
     fn corrupt(&self, problem: String) -> CytoplexError {
@@ -110,18 +133,7 @@ impl GroupColumn {
                 .take(&positions)
                 .map_err(|error| self.corrupt(error.to_string()))?
         };
-        self.order = match series.dtype() {
-            DataType::Enum(categories, _) => LabelOrder::Categories(
-                categories
-                    .categories()
-                    .values_iter()
-                    .enumerate()
-                    .map(|(position, label)| (label.to_owned(), position))
-                    .collect(),
-            ),
-            dtype if dtype.is_primitive_numeric() => LabelOrder::Numeric,
-            _ => LabelOrder::Text,
-        };
+        self.order = LabelOrder::of(series.dtype());
         let text = series
             .cast(&DataType::String)
             .map_err(|error| self.corrupt(error.to_string()))?;

@@ -43,7 +43,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 15 | Reference mapping (scArches / scVI query, label transfer) | partial (interop, 6.11) | 6 | |
 | 16 | Multiple modalities in one store (CITE-seq ADT, Multiome) | partial (10x import keeps antibody features as genes; `modality()` handle exists, but format v0 reserves `modalities` and writes none) | 6 | |
 | 17 | t-SNE | present (`tsne`, #43) | 5 | |
-| 18 | PAGA | missing | 5 | |
+| 18 | PAGA | present (`paga`, #44); no RNA velocity, no start for `umap` | 5 | |
 | 19 | Sub-clustering (`restrict_to`) | present (`leiden(restrict_to=)`, #84) | 5 | |
 | 20 | BBKNN (batch-balanced kNN graph) | missing | 5 | |
 | 21 | RNA velocity (scVelo) | partial (spliced and unspliced layers import from `.h5ad`; no model) | 5 | |
@@ -162,7 +162,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | --- | --- | --- | --- | --- | --- |
 | [Diffusion map and DPT](https://www.sc-best-practices.org/trajectories/pseudotemporal) | scanpy (`tl.diffmap`, `tl.dpt`) | Py | pseudotime from diffusion components | present (`diffmap`, `dpt`); no branchings | 6 |
 | [Palantir](https://www.sc-best-practices.org/trajectories/pseudotemporal) | palantir | Py | pseudotime and fate probabilities; the book's pick | missing (interop) | 4 |
-| [PAGA](https://www.sc-best-practices.org/trajectories/pseudotemporal) | scanpy (`tl.paga`) | Py | coarse graph of cluster connectivity | missing | 5 |
+| [PAGA](https://www.sc-best-practices.org/trajectories/pseudotemporal) | scanpy (`tl.paga`) | Py | coarse graph of cluster connectivity | present (`paga`) | 5 |
 | [RNA velocity (scVelo)](https://www.sc-best-practices.org/trajectories/rna-velocity) | scvelo | Py | direction of change from spliced and unspliced counts | partial (both layers import from `.h5ad`; no moments or model) | 5 |
 | [CellRank](https://www.sc-best-practices.org/trajectories/rna-velocity) | cellrank | Py | fates from velocity or other kernels | missing (interop) | 4 |
 | [Lineage trees (Cassiopeia)](https://www.sc-best-practices.org/trajectories/lineage-tracing) | cassiopeia | Py | reconstruct trees from CRISPR lineage barcodes | missing (interop) | 2 |

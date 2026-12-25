@@ -3576,6 +3576,19 @@ the fastest call of two processes of 3 calls each. Peak: what the first call add
 - **The peak is the layer**, held for the second pass. With `memory_limit="400MB"` it is 282 MB and
   the call takes 3.0 s.
 
+## PAGA against scanpy (issue #44)
+
+Dec 26, 2026, Apple M4 Pro (12 cores), scanpy 1.12.5; `paga` on one graph (15 neighbours) and the
+same Leiden clusters. Median seconds of 5 runs in turns; cytoplex reads the graph and the labels
+from a store each time, scanpy has them in memory. The connectivities are equal bit for bit.
+
+| Cells | Groups | cytoplex (s) | scanpy (s) |
+| --- | --- | --- | --- |
+| pbmc3k, 2,700 | 10 | 0.013 | 0.021 |
+| two bone marrow samples, 17,041 | 27 | 0.004 | 0.13 |
+| simulated tree, 100,000 | 11 | 0.010 | 0.51 |
+| simulated tree, 100,000 | 131 | 0.014 | 1.01 |
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

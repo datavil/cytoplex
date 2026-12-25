@@ -147,3 +147,31 @@ scanpy: `sc.pl.dotplot(adata, marker_genes, groupby="leiden")`.
 >>> markers_dotplot = cl.dotplot(adata, marker_genes, group_by="leiden")
 
 ```
+
+## PAGA graph
+
+scanpy: `sc.pl.paga(adata)`, which draws it here too: `atlas.paga` returns a table, and scanpy
+wants it as two matrices in `uns`.
+
+```python
+>>> import scanpy as sc
+>>> import scipy.sparse as sp
+>>> edges = result.paga("leiden").collect()
+>>> names = list(adata.obs["leiden"].cat.categories)
+>>> pairs = (
+...     [names.index(name) for name in edges["group"]],
+...     [names.index(name) for name in edges["other_group"]],
+... )
+>>> def matrix(values):
+...     half = sp.csr_matrix((values, pairs), shape=(len(names), len(names)))
+...     return half + half.T
+>>> connectivity = edges["connectivity"].to_numpy()
+>>> adata.uns["paga"] = {
+...     "connectivities": matrix(connectivity),
+...     "connectivities_tree": matrix(connectivity * edges["in_tree"].to_numpy()),
+...     "groups": "leiden",
+... }
+>>> adata.uns["leiden_sizes"] = adata.obs["leiden"].value_counts(sort=False).to_numpy()
+>>> axes = sc.pl.paga(adata, show=False)
+
+```
