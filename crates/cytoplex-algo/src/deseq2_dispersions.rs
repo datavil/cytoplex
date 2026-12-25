@@ -6,8 +6,8 @@
 //! one feature, with or without the log-normal prior (`fit_alpha_mle`, minimised over
 //! `ln alpha` in `[ln min_disp, ln max_disp]` by scipy's L-BFGS-B as PyDESeq2 runs it,
 //! its grid search where that fails); the
-//! parametric trend `a0 + a1 / mean` (a gamma GLM with identity link, refitted without
-//! the features 15 times above or 1e4 times below it, falling back to the trimmed mean of
+//! parametric trend `a0 + a1 / mean` (a gamma GLM with identity link, on the features R's
+//! DESeq2 takes, falling back to the trimmed mean of
 //! the dispersions as PyDESeq2 does); the prior's variance (the MAD of the log
 //! residuals, less `trigamma((n - p) / 2)`, at least 0.25); and the robust estimate
 //! Cook's distances use (`robust_method_of_moments_disp`).
@@ -241,69 +241,67 @@ fn gamma_glm(x: &[f64], y: &[f64]) -> Option<[f64; 2]> {
 }
 
 /// The parametric trend of `dispersions` against `normed_means` (features with a
-/// dispersion), as PyDESeq2's `_fit_parametric_dispersion_trend`; the mean trend of
-/// [`mean_trend`] when it fails or a coefficient falls to `1e-10` or below.
+/// dispersion), on the features R's DESeq2 1.54.2 fits it to (`estimateDispersionsFit` and
+/// `parametricDispersionFit`, `R/core.R`; issue #65): those above `100 * min_disp`, and
+/// before every fit, the first included, those of them more than 1e-4 and less than 15
+/// times the curve so far, which starts at `0.1 + 1 / mean`. A feature left out of one fit
+/// can come back in the next. The mean trend of [`mean_trend`] when a fit fails, a
+/// coefficient falls to `1e-10` or below, or the curve still moves after 11 fits (where
+/// DESeq2 takes a local regression).
 pub(crate) fn fit_trend(dispersions: &[f64], normed_means: &[f64], min_disp: f64) -> Trend {
-    let mut features: Vec<usize> = (0..dispersions.len())
-        .filter(|&feature| {
-            let covariate = 1.0 / normed_means[feature];
-            covariate.is_finite() && dispersions[feature].is_finite()
+    let usable: Vec<(f64, f64)> = dispersions
+        .iter()
+        .zip(normed_means)
+        .map(|(dispersion, mean)| (1.0 / mean, *dispersion))
+        .filter(|(covariate, dispersion)| {
+            covariate.is_finite() && dispersion.is_finite() && *dispersion > 100.0 * min_disp
         })
         .collect();
-    let mut old = [0.1_f64, 0.1];
-    let mut coefficients = [1.0_f64, 1.0];
-    while coefficients.iter().all(|c| *c > 1e-10)
-        && coefficients
+    let mut coefficients = [0.1_f64, 1.0];
+    for _ in 0..11 {
+        let (x, y): (Vec<f64>, Vec<f64>) = usable
             .iter()
-            .zip(&old)
-            .map(|(new, old)| (new / old).abs().ln().powi(2))
-            .sum::<f64>()
-            >= 1e-6
-    {
-        old = coefficients;
-        let x: Vec<f64> = features
-            .iter()
-            .map(|&feature| 1.0 / normed_means[feature])
-            .collect();
-        let y: Vec<f64> = features
-            .iter()
-            .map(|&feature| dispersions[feature])
-            .collect();
-        let Some(fitted) = gamma_glm(&x, &y) else {
-            return mean_trend(dispersions, min_disp);
+            .filter(|(covariate, dispersion)| {
+                let ratio = dispersion / (coefficients[0] + coefficients[1] * covariate);
+                ratio > 1e-4 && ratio < 15.0
+            })
+            .copied()
+            .unzip();
+        let Some(fitted) = gamma_glm(&x, &y).filter(|fitted| fitted.iter().all(|c| *c > 1e-10))
+        else {
+            break;
         };
-        if fitted.iter().any(|c| *c <= 1e-10) {
-            return mean_trend(dispersions, min_disp);
-        }
+        let moved: f64 = fitted
+            .iter()
+            .zip(&coefficients)
+            .map(|(new, old)| (new / old).ln().powi(2))
+            .sum();
         coefficients = fitted;
-        features.retain(|&feature| {
-            let ratio =
-                dispersions[feature] / (coefficients[0] + coefficients[1] / normed_means[feature]);
-            // PyDESeq2 keeps a feature whose ratio is NaN; `!(1e-4..15.0).contains` would
-            // drop it.
-            #[allow(clippy::manual_range_contains)]
-            let keep = !(ratio < 1e-4 || ratio >= 15.0);
-            keep
-        });
+        if moved < 1e-6 {
+            return Trend::Parametric {
+                a0: coefficients[0],
+                a1: coefficients[1],
+            };
+        }
     }
-    Trend::Parametric {
-        a0: coefficients[0],
-        a1: coefficients[1],
-    }
+    mean_trend(dispersions, min_disp)
 }
 
 /// The mean trend (PyDESeq2's `_fit_mean_dispersion_trend`): scipy's `trim_mean` with
-/// `proportiontocut=0.001` of the dispersions above `10 * min_disp`.
+/// `proportiontocut=0.001` of the dispersions above `10 * min_disp`; `min_disp` when there
+/// is none (counts that vary no more than Poisson counts).
 pub(crate) fn mean_trend(dispersions: &[f64], min_disp: f64) -> Trend {
     let mut kept: Vec<f64> = dispersions
         .iter()
         .copied()
         .filter(|value| *value > 10.0 * min_disp)
         .collect();
+    if kept.is_empty() {
+        return Trend::Mean(min_disp);
+    }
     kept.sort_by(f64::total_cmp);
     let cut = (0.001 * kept.len() as f64) as usize;
-    let middle =
-        &kept[cut.min(kept.len())..kept.len().saturating_sub(cut).max(cut.min(kept.len()))];
+    let middle = &kept[cut..kept.len() - cut];
     Trend::Mean(middle.iter().sum::<f64>() / middle.len() as f64)
 }
 
@@ -409,6 +407,47 @@ mod tests {
         assert_eq!(median(&[4.0, 1.0, 2.0, 3.0]), 2.5);
         assert!(median(&[]).is_nan());
         assert_eq!(trimmed_mean(&[1.0, 2.0, 3.0, 100.0], 0.25), 2.5);
+    }
+
+    /// Issue #65: the curve is fitted to the features R's DESeq2 takes. The expected
+    /// coefficients are those of DESeq2 1.54.2's `parametricDispersionFit`, its source run
+    /// unchanged in base R 4.5.2 on the dispersions above `100 * min_disp`; R's `glm` stops
+    /// within about 1e-5 of the solution.
+    #[test]
+    fn the_trend_uses_the_features_deseq2_takes() {
+        let means: Vec<f64> = (1..=300).map(|i| 0.7 * f64::from(i)).collect();
+        let dispersions: Vec<f64> = (1..=300)
+            .zip(&means)
+            .map(|(i, mean)| {
+                let curve = 0.05 + 2.0 / mean;
+                match i {
+                    // More than 15 times the first curve, not the last: they come back.
+                    6 | 16 => 18.0 * (0.1 + 1.0 / mean),
+                    _ if i % 50 == 9 => 5e-7,
+                    // Always too far above.
+                    _ if i % 50 == 7 => 40.0 * curve,
+                    // At the minimum: never used.
+                    _ if i % 10 == 3 => 1e-8,
+                    _ if i % 2 == 0 => 1.4 * curve,
+                    _ => 0.6 * curve,
+                }
+            })
+            .collect();
+        let Trend::Parametric { a0, a1 } = fit_trend(&dispersions, &means, 1e-8) else {
+            panic!("expected a parametric trend")
+        };
+        assert!(
+            (a0 / 0.040_845_855 - 1.0).abs() < 1e-4 && (a1 / 3.585_629_5 - 1.0).abs() < 1e-4,
+            "{a0} {a1}"
+        );
+    }
+
+    #[test]
+    fn dispersions_all_at_the_minimum_give_the_minimum() {
+        assert_eq!(
+            fit_trend(&[1e-8; 5], &[1.0, 2.0, 3.0, 4.0, 5.0], 1e-8),
+            Trend::Mean(1e-8)
+        );
     }
 
     #[test]

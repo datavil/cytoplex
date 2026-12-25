@@ -13,6 +13,10 @@ tolerances ``deseq2.base_mean``, ``deseq2.log2_fold_change`` and ``deseq2.tests`
 cell type) with 4 or 8 samples per condition, so the fit takes each of PyDESeq2's
 paths: the parametric and the mean dispersion trend, Cook's outliers dropped (fewer
 than 7 replicates) and refitted (7 or more), and a covariate.
+
+Two steps follow R's DESeq2 where PyDESeq2 0.7 does not (issue #65). The tolerances stay;
+``_fit_as_r`` gives PyDESeq2 R's genes for the dispersion trend, and a feature
+emptied by the outlier replacement has a test of its own.
 """
 
 # pandas, anndata, scanpy, decoupler and pydeseq2 ship without complete type
@@ -106,6 +110,46 @@ def _pseudobulk(path: Path, covariates: list[str]) -> Any:
     return bulk
 
 
+def _fit_as_r(dds: Any) -> None:
+    """``dds.deseq2()``, the parametric trend fitted on the genes R's DESeq2 takes.
+
+    PyDESeq2 0.7 starts from every gene and never takes back one it dropped. R
+    (``estimateDispersionsFit`` and ``parametricDispersionFit``) leaves out the genes at the
+    minimum dispersion and selects again before each fit, the first included; so does
+    PyDESeq2 after 0.7 (scverse/PyDESeq2#566 and #575). Only that selection is replaced: the
+    GLM and every other step are PyDESeq2's.
+    """
+
+    def fit_trend(vst: bool = False) -> None:
+        genes = dds.var.loc[dds.non_zero_genes]
+        genes = genes[genes["genewise_dispersions"] > 100 * dds.min_disp]
+        dispersions = genes["genewise_dispersions"]
+        covariate = 1 / genes["_normed_means"]
+        coefficients = np.array([0.1, 1.0])
+        for _ in range(11):
+            old = coefficients
+            ratio = dispersions / (old[0] + old[1] * covariate)
+            used = (ratio > 1e-4) & (ratio < 15)
+            coefficients, _, converged = dds.inference.dispersion_trend_gamma_glm(
+                covariate[used], dispersions[used]
+            )
+            if not converged or (coefficients <= 1e-10).any():
+                break
+            if (np.log(coefficients / old) ** 2).sum() < 1e-6:
+                dds.uns["trend_coeffs"] = dict(
+                    zip(("a0", "a1"), map(float, coefficients), strict=True)
+                )
+                dds.uns["disp_function_type"] = "parametric"
+                dds.var["fitted_dispersions"] = (
+                    coefficients[0] + coefficients[1] / dds.var["_normed_means"]
+                ).where(dds.var["non_zero"])
+                return
+        dds._fit_mean_dispersion_trend(vst)
+
+    dds._fit_parametric_dispersion_trend = fit_trend
+    dds.deseq2()
+
+
 def _reference(path: Path, covariates: list[str], **filter_options: Any) -> Any:
     """PyDESeq2's results on the features decoupler's ``filter_by_expr`` keeps."""
     pytest.importorskip("pydeseq2")
@@ -132,7 +176,7 @@ def _reference(path: Path, covariates: list[str], **filter_options: Any) -> Any:
             design="~" + " + ".join([*covariates, "condition"]),
             quiet=True,
         )
-        dds.deseq2()
+        _fit_as_r(dds)
         stats = DeseqStats(dds, contrast=["condition", "stim", "ctrl"], quiet=True)
         stats.summary()
     return stats.results_df, dds
@@ -422,7 +466,8 @@ def test_two_combinations_with_one_name_are_refused(tmp_path: Path) -> None:
 def test_low_counts_without_the_filter_match_pydeseq2(tmp_path: Path) -> None:
     """Low-count features, ``filter_by_expression=False``, 11 samples: gene-wise
     dispersions reach PyDESeq2's upper bound, ``max(10, n_samples)`` (11 here, not 10),
-    which also moves the mean trend (bug-hunter, 6.20: fold changes off by 0.06)."""
+    which also moved the mean trend this data had before issue #65 (bug-hunter, 6.20: fold
+    changes off by 0.06)."""
     anndata = pytest.importorskip("anndata")
     pytest.importorskip("pydeseq2")
     import cytoplex
@@ -462,11 +507,13 @@ def test_low_counts_without_the_filter_match_pydeseq2(tmp_path: Path) -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         dds = DeseqDataSet(counts=table, metadata=obs, design="~condition", quiet=True)
-        dds.deseq2()
+        _fit_as_r(dds)
         stats = DeseqStats(dds, contrast=["condition", "stim", "ctrl"], quiet=True)
         stats.summary()
-    assert dds.uns["disp_function_type"] == "mean"
+    # On R's genes the trend is parametric, as R's own function finds (issue #65).
+    assert dds.uns["disp_function_type"] == "parametric"
     assert bool((dds.var["genewise_dispersions"] > 10).any())
+    assert bool((dds.var["dispersions"] > 10).any())
     reference = stats.results_df.loc[frame["feature_id"].to_list()]
     _assert_close(
         frame["log2_fold_change"],
@@ -533,7 +580,7 @@ def test_a_feature_with_only_replaced_outliers_has_p_value_1(tmp_path: Path) -> 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         dds = DeseqDataSet(counts=table, metadata=obs, design="~condition", quiet=True)
-        dds.deseq2()
+        _fit_as_r(dds)
         stats = DeseqStats(dds, contrast=["condition", "stim", "ctrl"], quiet=True)
         stats.summary()
         # The exception: these features only, then PyDESeq2's own adjustment again.
