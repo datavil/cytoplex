@@ -44,6 +44,7 @@ use crate::neighbors::Neighbors;
 use crate::node::{CellScope, Input, LogicalNode, Node, NodeId, NodeState, Transform};
 use crate::on_device::OnDevice;
 use crate::plan_schema::PlanSchema;
+use crate::sample::SampleCells;
 use crate::scan::Scan;
 use crate::select_features::SelectFeatures;
 use crate::sink::Sink;
@@ -71,6 +72,8 @@ pub enum Plan {
     SelectFeatures(Node<SelectFeatures>),
     /// Keep the cells named by ID.
     TakeCells(Node<TakeCells>),
+    /// Keep cells drawn at random (`sample`, issue #86).
+    SampleCells(Node<SampleCells>),
     /// Map a layer value by value (`normalize_total`, `log1p`).
     MapElementwise(Node<MapElementwise>),
     /// A step over all cells (`scale`, `highly_variable_genes`, `pca`).
@@ -154,6 +157,7 @@ impl Plan {
             Self::Filter(node) => of(node),
             Self::SelectFeatures(node) => of(node),
             Self::TakeCells(node) => of(node),
+            Self::SampleCells(node) => of(node),
             Self::MapElementwise(node) => of(node),
             Self::CrossCell(node) => of(node),
             Self::WithColumns(node) => of(node),
@@ -178,6 +182,7 @@ impl Plan {
             Self::Filter(node) => &mut node.input,
             Self::SelectFeatures(node) => &mut node.input,
             Self::TakeCells(node) => &mut node.input,
+            Self::SampleCells(node) => &mut node.input,
             Self::MapElementwise(node) => &mut node.input,
             Self::CrossCell(node) => &mut node.input,
             Self::WithColumns(node) => &mut node.input,
@@ -207,6 +212,7 @@ impl Plan {
                 left.params() == right.params()
             }
             (Self::TakeCells(left), Self::TakeCells(right)) => left.params() == right.params(),
+            (Self::SampleCells(left), Self::SampleCells(right)) => left.params() == right.params(),
             (Self::MapElementwise(left), Self::MapElementwise(right)) => {
                 left.params() == right.params()
             }

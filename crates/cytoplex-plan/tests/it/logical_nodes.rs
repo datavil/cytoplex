@@ -14,10 +14,10 @@ use cytoplex_core::{
     LayerDtype, Literal, NullTest,
 };
 use cytoplex_plan::{
-    CellScope, Cluster, ClusterMethod, CrossCellOp, Diffmap, Dpt, ElementwiseOp, GeneSetMethod,
-    HvgFlavor, Lsi, Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema,
-    ScoreGeneSets, ScoreGenes, Sink, SparseMember, Tfidf, Umap, UmapInit, column_dtype,
-    hvg_columns,
+    CellScope, Cluster, ClusterMethod, CountTarget, CrossCellOp, Diffmap, Dpt, ElementwiseOp,
+    GeneSetMethod, HvgFlavor, Lsi, Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals,
+    Plan, PlanSchema, SampleCells, SampleSize, ScoreGeneSets, ScoreGenes, Sink, SparseMember,
+    Tfidf, Transform, Umap, UmapInit, column_dtype, hvg_columns,
 };
 
 const SCHEMA: &str = r#"{
@@ -285,6 +285,94 @@ fn take_cells_sets_the_cells_exactly() {
             .code(),
         "CP-E215"
     );
+}
+
+// --- SampleCells (issue #86) -----------------------------------------------------
+
+#[test]
+fn sample_bounds_the_cells_left() {
+    let cells = |size, by| {
+        let plan = scan().sample(size, by, 4).unwrap();
+        assert_eq!(plan.changes_axis(), Some(Axis::Cells));
+        assert_eq!(plan.cell_scope(), CellScope::CrossCell);
+        let schema = plan.output_schema();
+        (schema.n_cells(), schema.atlas().n_cells)
+    };
+    let n_cells = scan().output_schema().atlas().n_cells;
+    let half = n_cells / 2;
+    assert_eq!(cells(SampleSize::Count(2), None), (Some(2), 2));
+    assert_eq!(
+        cells(SampleSize::Count(1_000), None),
+        (Some(n_cells), n_cells)
+    );
+    assert_eq!(cells(SampleSize::Fraction(0.5), None), (Some(half), half));
+    assert_eq!(cells(SampleSize::Count(2), Some("batch")), (None, n_cells));
+    assert_eq!(
+        cells(SampleSize::Fraction(0.5), Some("batch")),
+        (None, half)
+    );
+    let line = |size, by| first_line(&scan().sample(size, by, 4).unwrap());
+    assert_eq!(
+        line(SampleSize::Count(2), Some("batch")),
+        "SAMPLE n=2 by=\"batch\" seed=4"
+    );
+    assert_eq!(
+        line(SampleSize::Fraction(0.5), None),
+        "SAMPLE fraction=0.5 seed=4"
+    );
+}
+
+#[test]
+fn the_shares_of_the_groups_stay_below_the_bound() {
+    // 0.7 of 10 and of 80 cells are 7 and 56, but 0.7 of 90 is 62.99999999999999.
+    for (fraction, sizes) in [(0.7, [10, 80]), (0.35, [20, 160]), (0.82, [50, 100])] {
+        let size = SampleSize::Fraction(fraction);
+        let kept: u64 = sizes.into_iter().map(|cells| size.of(cells)).sum();
+        let mut atlas = scan().output_schema().atlas().clone();
+        atlas.n_cells = sizes.into_iter().sum();
+        let input = PlanSchema::of_store(atlas);
+        let node = SampleCells::new(size, Some("batch".to_owned()), 0);
+        assert!(node.output_schema(&input).axis_len_bound(Axis::Cells) >= kept);
+    }
+}
+
+#[test]
+fn sample_refuses_what_is_no_number_or_share() {
+    let code = |size, by| scan().sample(size, by, 0).unwrap_err().code();
+    assert_eq!(code(SampleSize::Count(0), None), "CP-E215");
+    for share in [0.0, -0.5, 1.5, f64::NAN, f64::INFINITY] {
+        assert_eq!(code(SampleSize::Fraction(share), None), "CP-E215");
+    }
+    assert_eq!(code(SampleSize::Count(1), Some("missing")), "CP-E210");
+}
+
+#[test]
+fn downsample_counts_writes_counts_and_is_per_cell_without_a_total() {
+    let plan = |target| {
+        scan()
+            .downsample_counts(Some("counts"), "fewer", target, 9)
+            .unwrap()
+    };
+    let layer = |plan: &Arc<Plan>| {
+        let schema = plan.output_schema();
+        assert_eq!(layer_nnz(schema, "fewer"), None, "a bound");
+        let layer = schema.layer("fewer").unwrap();
+        (layer.dtype, layer.nnz)
+    };
+    let per_cell = plan(CountTarget::PerCell(1_000));
+    assert_eq!(per_cell.cell_scope(), CellScope::PerCell);
+    assert_eq!(layer(&per_cell), (LayerDtype::Uint32, 7));
+    assert_eq!(
+        first_line(&per_cell),
+        "DOWNSAMPLE_COUNTS \"counts\" -> \"fewer\" counts_per_cell=1000 seed=9"
+    );
+    let total = plan(CountTarget::Total(3));
+    assert_eq!(total.cell_scope(), CellScope::CrossCell);
+    assert_eq!(layer(&total), (LayerDtype::Uint32, 3));
+    for target in [CountTarget::PerCell(0), CountTarget::Total(0)] {
+        let refused = scan().downsample_counts(Some("counts"), "fewer", target, 0);
+        assert_eq!(refused.unwrap_err().code(), "CP-E215");
+    }
 }
 
 // --- MapElementwise -------------------------------------------------------------

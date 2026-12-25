@@ -499,6 +499,59 @@ class Atlas:
         TAKE_CELLS ['AAAG-1']
         SCAN "..." (2 cells x 3 features)
         """
+    def sample(
+        self,
+        n: builtins.int | None = None,
+        *,
+        fraction: builtins.float | None = None,
+        by: builtins.str | None = None,
+        seed: builtins.int,
+    ) -> Atlas:
+        r"""
+        Keep cells drawn at random (scanpy's ``pp.sample``).
+
+        With ``by``, the number or the share is drawn from each group, so
+        ``sample(500, by="cell_type", seed=0)`` keeps 500 cells of every cell type. The cells
+        are drawn without replacement from those that reach the step, and stay in the store's
+        order. The same seed gives the same cells on any number of threads.
+
+        Parameters
+        ----------
+        n : int or None, default=None
+            How many cells are kept, of each group with ``by``. A group with fewer keeps all of
+            its cells. Give ``n`` or ``fraction``.
+        fraction : float or None, default=None
+            The share of the cells that is kept, above 0 and at most 1, of each group with
+            ``by``; the number of cells is rounded down.
+        by : str or None, default=None
+            The cell column whose values are the groups; ``None`` to draw from all cells as
+            one.
+        seed : int
+            The seed of the draw.
+
+        Returns
+        -------
+        Atlas
+            A new plan; this one is unchanged. Nothing is read or copied.
+
+        Raises
+        ------
+        PlanError
+            ``CP-E215``: both or neither of ``n`` and ``fraction`` are given, ``n`` is less
+            than 1, or ``fraction`` is not above 0 and at most 1; when the plan runs, a cell
+            has no value (null) in ``by``.
+        ResolutionError
+            ``CP-E210``: ``by`` is not a cell column of the plan.
+
+        Examples
+        --------
+        >>> atlas = scan(store)
+        >>> print(atlas.sample(1, seed=0))
+        SAMPLE n=1 seed=0
+        SCAN "..." (2 cells x 3 features)
+        >>> atlas.sample(1, seed=0).count_cells()
+        1
+        """
     def with_cells(self, **columns: CellExpr[ExprDtype] | ColExpr[ExprDtype]) -> Atlas:
         r"""
         Add or replace cell columns, each computed from a cell expression.
@@ -1072,6 +1125,67 @@ class Atlas:
         --------
         >>> print(scan(store).normalize_pearson_residuals(layer="counts"))
         NORMALIZE_PEARSON_RESIDUALS "counts" -> "pearson_residuals" theta=100
+        SCAN "..." (2 cells x 3 features)
+        """
+    def downsample_counts(
+        self,
+        counts_per_cell: builtins.int | None = None,
+        *,
+        total_counts: builtins.int | None = None,
+        seed: builtins.int,
+        layer: builtins.str | None = None,
+        into: builtins.str | None = None,
+    ) -> Atlas:
+        r"""
+        Draw counts at random until a cell or the matrix has a given number of them (scanpy's
+        ``pp.downsample_counts``).
+
+        Every count is as likely to be kept as any other, without replacement. With
+        ``counts_per_cell``, a cell with more counts is drawn down to that number and a cell
+        with fewer keeps its own; it is computed block by block. With ``total_counts``, the
+        counts of the whole matrix are drawn down to that number, which takes one more pass,
+        for the total of each cell. The same seed gives the same counts on any number of
+        threads. Features left without counts in a cell are not stored.
+
+        Parameters
+        ----------
+        counts_per_cell : int or None, default=None
+            The most counts a cell keeps. Give this or ``total_counts``.
+        total_counts : int or None, default=None
+            The most counts the whole matrix keeps, over the cells and features that reach the
+            step.
+        seed : int
+            The seed of the draw.
+        layer : str or None, default=None
+            The layer read, raw counts; ``None`` for the layer the latest step of the plan
+            wrote, else the default layer.
+        into : str or None, default=None
+            The layer written, ``uint32`` (a new name, or an existing layer to replace);
+            ``None`` for ``"downsampled"``.
+
+        Returns
+        -------
+        Atlas
+            A new plan; this one is unchanged. Nothing is read or copied.
+
+        Raises
+        ------
+        PlanError
+            ``CP-E215``: both or neither of ``counts_per_cell`` and ``total_counts`` are
+            given, or it is less than 1; when the plan runs, the layer holds values that are
+            not counts.
+            ``CP-E220``: ``into`` is ``None`` and the plan already has the layer
+            ``"downsampled"``; pass ``into=`` to name the output.
+        ResolutionError
+            ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+            has no default layer.
+        MissingMemberError
+            ``CP-E109``: the layer is not in the plan.
+
+        Examples
+        --------
+        >>> print(scan(store).downsample_counts(1000, seed=0, layer="counts"))
+        DOWNSAMPLE_COUNTS "counts" -> "downsampled" counts_per_cell=1000 seed=0
         SCAN "..." (2 cells x 3 features)
         """
     def tfidf(

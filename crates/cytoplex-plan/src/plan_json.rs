@@ -51,6 +51,7 @@ use crate::cluster::{Cluster, ClusterMethod};
 use crate::cross_cell::{CrossCellOp, HvgFlavor};
 use crate::device_placement::DeviceRequest;
 use crate::diffmap::Diffmap;
+use crate::downsample::CountTarget;
 use crate::dpt::Dpt;
 use crate::filter::Predicate;
 use crate::gene_scores::{GeneSet, GeneSetMethod, ScoreGeneSets, ScoreGenes};
@@ -60,10 +61,12 @@ use crate::join_table_json::{JoinedColumnJson, read_join};
 use crate::lsi::Lsi;
 use crate::map_elementwise::ElementwiseOp;
 use crate::metacells::Metacells;
+use crate::names::one_of;
 use crate::neighbors::{Metric, NeighborSearch, Neighbors};
 use crate::node::NodeId;
 use crate::pearson::PearsonResiduals;
 use crate::plan::Plan;
+use crate::sample::SampleSize;
 use crate::scrublet::Scrublet;
 use crate::sink::Sink;
 use crate::tfidf::Tfidf;
@@ -138,6 +141,15 @@ enum Step {
     TakeCells {
         cell_ids: Vec<String>,
     },
+    Sample {
+        /// Cells drawn; `null` or absent with `fraction`.
+        n: Option<u64>,
+        /// The share of the cells drawn; `null` or absent with `n`.
+        fraction: Option<f64>,
+        /// The cell column of the groups; `null` or absent for all cells as one.
+        by: Option<String>,
+        seed: u64,
+    },
     NormalizeTotal {
         layer: String,
         into: String,
@@ -176,6 +188,15 @@ enum Step {
         log_tf: bool,
         log_idf: bool,
         log_tfidf: bool,
+    },
+    DownsampleCounts {
+        layer: String,
+        into: String,
+        /// `null` or absent with `total_counts`.
+        counts_per_cell: Option<u64>,
+        /// `null` or absent with `counts_per_cell`.
+        total_counts: Option<u64>,
+        seed: u64,
     },
     Lsi {
         layer: String,
@@ -420,6 +441,18 @@ impl Step {
             Plan::SelectFeatures(node) => Self::SelectFeatures {
                 feature_ids: node.params().feature_ids().to_vec(),
             },
+            Plan::SampleCells(node) => {
+                let (n, fraction) = match node.params().size() {
+                    SampleSize::Count(n) => (Some(n), None),
+                    SampleSize::Fraction(fraction) => (None, Some(fraction)),
+                };
+                Self::Sample {
+                    n,
+                    fraction,
+                    by: node.params().by().map(str::to_owned),
+                    seed: node.params().seed(),
+                }
+            }
             Plan::TakeCells(node) => Self::TakeCells {
                 cell_ids: node.params().cell_ids().to_vec(),
             },
@@ -483,6 +516,24 @@ impl Step {
                     log_idf: weights.log_idf,
                     log_tfidf: weights.log_tfidf,
                 },
+                CrossCellOp::DownsampleCounts {
+                    layer,
+                    into,
+                    target,
+                    seed,
+                } => {
+                    let (counts_per_cell, total_counts) = match target {
+                        CountTarget::PerCell(counts) => (Some(counts), None),
+                        CountTarget::Total(counts) => (None, Some(counts)),
+                    };
+                    Self::DownsampleCounts {
+                        layer,
+                        into,
+                        counts_per_cell,
+                        total_counts,
+                        seed,
+                    }
+                }
                 CrossCellOp::Lsi {
                     layer,
                     into,
@@ -755,12 +806,14 @@ impl Step {
             Self::FilterFeatures { .. } => "filter_features",
             Self::SelectFeatures { .. } => "select_features",
             Self::TakeCells { .. } => "take_cells",
+            Self::Sample { .. } => "sample",
             Self::NormalizeTotal { .. } => "normalize_total",
             Self::Log1p { .. } => "log1p",
             Self::Scale { .. } => "scale",
             Self::HighlyVariableGenes { .. } => "highly_variable_genes",
             Self::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
             Self::Tfidf { .. } => "tfidf",
+            Self::DownsampleCounts { .. } => "downsample_counts",
             Self::Lsi { .. } => "lsi",
             Self::Pca { .. } => "pca",
             Self::Scrublet { .. } => "scrublet",
@@ -807,6 +860,22 @@ impl Step {
             }
             Self::SelectFeatures { feature_ids } => input.select_features(feature_ids),
             Self::TakeCells { cell_ids } => input.take_cells(cell_ids),
+            Self::Sample {
+                n,
+                fraction,
+                by,
+                seed,
+            } => {
+                let size = Located::at(
+                    "",
+                    one_of(
+                        "sample",
+                        ("n", n.map(SampleSize::Count)),
+                        ("fraction", fraction.map(SampleSize::Fraction)),
+                    ),
+                )?;
+                input.sample(size, by.as_deref(), seed)
+            }
             Self::NormalizeTotal {
                 layer,
                 into,
@@ -860,6 +929,23 @@ impl Step {
                     log_tfidf,
                 };
                 input.tfidf(Some(&layer), &into, weights)
+            }
+            Self::DownsampleCounts {
+                layer,
+                into,
+                counts_per_cell,
+                total_counts,
+                seed,
+            } => {
+                let target = Located::at(
+                    "",
+                    one_of(
+                        "downsample_counts",
+                        ("counts_per_cell", counts_per_cell.map(CountTarget::PerCell)),
+                        ("total_counts", total_counts.map(CountTarget::Total)),
+                    ),
+                )?;
+                input.downsample_counts(Some(&layer), &into, target, seed)
             }
             Self::Lsi {
                 layer,

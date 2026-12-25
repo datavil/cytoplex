@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, Literal};
 use cytoplex_plan::{
-    Cluster, ClusterMethod, HvgFlavor, Member, Metric, NeighborSearch, Neighbors, OptimizeOptions,
-    OptimizedPlan, Output, Plan, Sink, all_members, optimize,
+    Cluster, ClusterMethod, CountTarget, HvgFlavor, Member, Metric, NeighborSearch, Neighbors,
+    OptimizeOptions, OptimizedPlan, Output, Plan, SampleSize, Sink, all_members, optimize,
 };
 use proptest::prelude::*;
 
@@ -822,6 +822,8 @@ enum Step {
     FilterFeatures(FeatureExpr),
     SelectFeatures(Vec<String>),
     TakeCells(Vec<String>),
+    Sample(SampleSize, bool),
+    Downsample(CountTarget, &'static str, &'static str),
     NormalizeTotal(Option<f64>, &'static str, &'static str),
     Log1p(&'static str, &'static str),
     Scale(bool, Option<f64>, &'static str, &'static str),
@@ -848,6 +850,14 @@ fn step() -> impl Strategy<Value = Step> {
         1 => feature_expr().prop_map(Step::FilterFeatures),
         1 => ids(vec!["G0", "G1", "G2", "G3", "G5"]).prop_map(Step::SelectFeatures),
         1 => ids(vec!["c0", "c2", "c5", "c9", "c3"]).prop_map(Step::TakeCells),
+        1 => (prop_oneof![(0..9_u64).prop_map(SampleSize::Count), (0.0..1.2_f64).prop_map(SampleSize::Fraction)], any::<bool>())
+            .prop_map(|(size, by)| Step::Sample(size, by)),
+        1 => (
+            prop_oneof![(0..40_u64).prop_map(CountTarget::PerCell), (0..200_u64).prop_map(CountTarget::Total)],
+            prop::sample::select(vec!["counts", "log1p", "a"]),
+            prop::sample::select(vec!["a", "b", "counts"])
+        )
+            .prop_map(|(target, layer, into)| Step::Downsample(target, layer, into)),
         3 => (proptest::option::of(1.0..1e4_f64), layers(), layers())
             .prop_map(|(sum, layer, into)| Step::NormalizeTotal(sum, layer, into)),
         3 => (layers(), layers()).prop_map(|(layer, into)| Step::Log1p(layer, into)),
@@ -879,6 +889,10 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Option<Arc<Plan>> {
         Step::FilterFeatures(predicate) => plan.filter_features(&predicate),
         Step::SelectFeatures(ids) => plan.select_features(ids),
         Step::TakeCells(ids) => plan.take_cells(ids),
+        Step::Sample(size, by) => plan.sample(size, by.then_some("batch"), 3),
+        Step::Downsample(target, layer, into) => {
+            plan.downsample_counts(Some(layer), into, target, 5)
+        }
         Step::NormalizeTotal(sum, layer, into) => plan.normalize_total(sum, Some(layer), into),
         Step::Log1p(layer, into) => plan.log1p(Some(layer), into),
         Step::Pearson(clip, layer, into) => {

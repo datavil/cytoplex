@@ -115,7 +115,7 @@ fn node_tables(plan: &Plan) -> (bool, bool) {
                 true,
             ),
         },
-        Plan::TakeCells(_) => (true, false),
+        Plan::TakeCells(_) | Plan::SampleCells(_) => (true, false),
         // It finds each ID in the table.
         Plan::JoinTable(node) => match node.params().axis() {
             Axis::Cells => (true, false),

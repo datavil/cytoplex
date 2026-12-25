@@ -22,13 +22,13 @@ use cytoplex_core::{Axis, CellExpr, FeatureIds, H5adScan, OnDuplicateIds};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::SinkMode;
 use cytoplex_plan::{
-    AggregateHow, ChainStep, Cluster, ClusterMethod, DeviceRequest, Diffmap, Dpt, Explain,
-    HarmonyIntegrate, Lsi, Metacells, Neighbors, PearsonResiduals, PhysicalOptions, Plan,
-    ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, Umap,
+    AggregateHow, ChainStep, Cluster, ClusterMethod, CountTarget, DeviceRequest, Diffmap, Dpt,
+    Explain, HarmonyIntegrate, Lsi, Metacells, Neighbors, PearsonResiduals, PhysicalOptions, Plan,
+    SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, Umap, one_of,
 };
 use cytoplex_store::{AtlasSource, StoreLayout};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyString, PyTuple};
+use pyo3::types::{PyDict, PyFloat, PyString, PyTuple};
 use pyo3::{IntoPyObjectExt, PyAny};
 use pyo3_stub_gen::derive::*;
 
@@ -533,6 +533,81 @@ impl Atlas {
     ) -> PyResult<Self> {
         let cell_ids = chain::strings(py, "take_cells", "cell_ids", cell_ids)?;
         self.derive(py, self.plan.take_cells(cell_ids))
+    }
+
+    /// Keep cells drawn at random (scanpy's ``pp.sample``).
+    ///
+    /// With ``by``, the number or the share is drawn from each group, so
+    /// ``sample(500, by="cell_type", seed=0)`` keeps 500 cells of every cell type. The cells
+    /// are drawn without replacement from those that reach the step, and stay in the store's
+    /// order. The same seed gives the same cells on any number of threads.
+    ///
+    /// Parameters
+    /// ----------
+    /// n : int or None, default=None
+    ///     How many cells are kept, of each group with ``by``. A group with fewer keeps all of
+    ///     its cells. Give ``n`` or ``fraction``.
+    /// fraction : float or None, default=None
+    ///     The share of the cells that is kept, above 0 and at most 1, of each group with
+    ///     ``by``; the number of cells is rounded down.
+    /// by : str or None, default=None
+    ///     The cell column whose values are the groups; ``None`` to draw from all cells as
+    ///     one.
+    /// seed : int
+    ///     The seed of the draw.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: both or neither of ``n`` and ``fraction`` are given, ``n`` is less
+    ///     than 1, or ``fraction`` is not above 0 and at most 1; when the plan runs, a cell
+    ///     has no value (null) in ``by``.
+    /// ResolutionError
+    ///     ``CP-E210``: ``by`` is not a cell column of the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store)
+    /// >>> print(atlas.sample(1, seed=0))
+    /// SAMPLE n=1 seed=0
+    /// SCAN "..." (2 cells x 3 features)
+    /// >>> atlas.sample(1, seed=0).count_cells()
+    /// 1
+    #[pyo3(signature = (n = None, *, fraction = None, by = None, seed))]
+    fn sample(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))] n: Option<
+            &Bound<'_, PyAny>,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        fraction: Option<&Bound<'_, PyAny>>,
+        by: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+    ) -> PyResult<Self> {
+        const METHOD: &str = "sample";
+        if let Some(share) = n.filter(|n| n.is_instance_of::<PyFloat>()) {
+            let accepted = "an int of 1 or more, or fraction= for a share of the cells";
+            let error = chain::refuse(METHOD, "n", share, "it is not an int", accepted)?;
+            return self.derive(py, Err(error));
+        }
+        let n = chain::optional_integer(py, METHOD, "n", n, 1)?;
+        let fraction = chain::optional_float(py, METHOD, "fraction", fraction)?;
+        let seed = chain::integer(py, METHOD, "seed", seed, 0)?;
+        let size = one_of(
+            METHOD,
+            ("n", n.map(SampleSize::Count)),
+            ("fraction", fraction.map(SampleSize::Fraction)),
+        );
+        self.derive(py, size.and_then(|size| self.plan.sample(size, by, seed)))
     }
 
     /// Add or replace cell columns, each computed from a cell expression.
@@ -1218,6 +1293,87 @@ impl Atlas {
         let plan = plan.and_then(|into| {
             self.plan
                 .normalize_pearson_residuals(layer, &into, theta, clip)
+        });
+        self.derive(py, plan)
+    }
+
+    /// Draw counts at random until a cell or the matrix has a given number of them (scanpy's
+    /// ``pp.downsample_counts``).
+    ///
+    /// Every count is as likely to be kept as any other, without replacement. With
+    /// ``counts_per_cell``, a cell with more counts is drawn down to that number and a cell
+    /// with fewer keeps its own; it is computed block by block. With ``total_counts``, the
+    /// counts of the whole matrix are drawn down to that number, which takes one more pass,
+    /// for the total of each cell. The same seed gives the same counts on any number of
+    /// threads. Features left without counts in a cell are not stored.
+    ///
+    /// Parameters
+    /// ----------
+    /// counts_per_cell : int or None, default=None
+    ///     The most counts a cell keeps. Give this or ``total_counts``.
+    /// total_counts : int or None, default=None
+    ///     The most counts the whole matrix keeps, over the cells and features that reach the
+    ///     step.
+    /// seed : int
+    ///     The seed of the draw.
+    /// layer : str or None, default=None
+    ///     The layer read, raw counts; ``None`` for the layer the latest step of the plan
+    ///     wrote, else the default layer.
+    /// into : str or None, default=None
+    ///     The layer written, ``uint32`` (a new name, or an existing layer to replace);
+    ///     ``None`` for ``"downsampled"``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: both or neither of ``counts_per_cell`` and ``total_counts`` are
+    ///     given, or it is less than 1; when the plan runs, the layer holds values that are
+    ///     not counts.
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the layer
+    ///     ``"downsampled"``; pass ``into=`` to name the output.
+    /// ResolutionError
+    ///     ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+    ///     has no default layer.
+    /// MissingMemberError
+    ///     ``CP-E109``: the layer is not in the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> print(scan(store).downsample_counts(1000, seed=0, layer="counts"))
+    /// DOWNSAMPLE_COUNTS "counts" -> "downsampled" counts_per_cell=1000 seed=0
+    /// SCAN "..." (2 cells x 3 features)
+    #[pyo3(signature = (counts_per_cell = None, *, total_counts = None, seed, layer = None, into = None))]
+    fn downsample_counts(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        counts_per_cell: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        total_counts: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+        layer: Option<&str>,
+        into: Option<&str>,
+    ) -> PyResult<Self> {
+        const METHOD: &str = "downsample_counts";
+        let per_cell = chain::optional_integer(py, METHOD, "counts_per_cell", counts_per_cell, 1)?;
+        let total = chain::optional_integer(py, METHOD, "total_counts", total_counts, 1)?;
+        let seed = chain::integer(py, METHOD, "seed", seed, 0)?;
+        let target = one_of(
+            METHOD,
+            ("counts_per_cell", per_cell.map(CountTarget::PerCell)),
+            ("total_counts", total.map(CountTarget::Total)),
+        );
+        let plan = target.and_then(|target| {
+            let into = (self.plan).into_or_default(ChainStep::DownsampleCounts, into)?;
+            self.plan.downsample_counts(layer, &into, target, seed)
         });
         self.derive(py, plan)
     }

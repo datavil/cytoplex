@@ -32,6 +32,8 @@ pub enum ChainStep {
     NormalizePearsonResiduals,
     /// `tfidf`, into the layer `tfidf`.
     Tfidf,
+    /// `downsample_counts`, into the layer `downsampled`.
+    DownsampleCounts,
     /// `lsi`, into the cell embedding `X_lsi` (and the feature embedding `X_lsi_loadings`).
     Lsi,
     /// `pca`, into the cell embedding `X_pca` (and the feature embedding `X_pca_loadings`).
@@ -71,6 +73,7 @@ impl ChainStep {
             Self::Scale => "scale",
             Self::NormalizePearsonResiduals => "normalize_pearson_residuals",
             Self::Tfidf => "tfidf",
+            Self::DownsampleCounts => "downsample_counts",
             Self::Lsi => "lsi",
             Self::Pca => "pca",
             Self::Umap => "umap",
@@ -91,6 +94,7 @@ impl ChainStep {
             Self::Scale => "scaled",
             Self::NormalizePearsonResiduals => "pearson_residuals",
             Self::Tfidf => "tfidf",
+            Self::DownsampleCounts => "downsampled",
             Self::Lsi => "X_lsi",
             Self::Pca => "X_pca",
             Self::Umap => "X_umap",
@@ -109,6 +113,7 @@ impl ChainStep {
             | Self::Log1p
             | Self::Scale
             | Self::NormalizePearsonResiduals
+            | Self::DownsampleCounts
             | Self::Tfidf => Written::Layer,
             Self::Pca | Self::Lsi | Self::Umap | Self::Diffmap | Self::HarmonyIntegrate => {
                 Written::Embedding

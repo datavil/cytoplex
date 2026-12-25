@@ -23,6 +23,8 @@
 //! `pca` (task 6.5): a sketch pass, the Krylov product passes and a projection pass
 //! (see `pca.rs`); a product pass after its basis stopped growing is skipped.
 //! `tfidf` (issue #46): one pass of feature totals, then its apply pass (see `tfidf.rs`).
+//! `downsample_counts` (issue #86): one pass of cell totals with a target for the matrix,
+//! none with one per cell, then its apply pass (see `downsample.rs`).
 //! `lsi` (issue #46): `pca`'s passes without the centring.
 //! `scrublet` (task 6.12): one pass gathering its input's rows, then Scrublet on them
 //! (see `scrublet_pass.rs`; run by the pipeline, which holds the thread pool).
@@ -36,11 +38,12 @@ use std::sync::Arc;
 use cytoplex_core::FeatureExpr;
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    ElementwiseOp, HvgFlavor, Lsi, MapElementwise, PearsonResiduals, Scrublet, Tfidf,
+    CountTarget, ElementwiseOp, HvgFlavor, Lsi, MapElementwise, PearsonResiduals, Scrublet, Tfidf,
 };
 use cytoplex_store::{CellBlock, CellValues};
 use polars::prelude::DataFrame;
 
+use crate::downsample::{CellCounts, DownsampleMap};
 use crate::elementwise::{ElementwiseMaps, cell_totals};
 use crate::gene_scores::{FeatureSums, GeneScores};
 use crate::hvg_pass::{BatchColumn, GroupPartial, HvgAccumulator};
@@ -105,6 +108,13 @@ pub(crate) enum CrossCellKind {
         into: String,
         weights: Tfidf,
     },
+    /// `downsample_counts` of `layer` into layer `into`.
+    Downsample {
+        layer: String,
+        into: String,
+        target: CountTarget,
+        seed: u64,
+    },
     /// `pca` of `layer`, or its `lsi`.
     Pca {
         layer: String,
@@ -141,6 +151,10 @@ impl CrossCellStage {
                 HvgFlavor::Seurat | HvgFlavor::CellRanger => 1,
                 HvgFlavor::SeuratV3 | HvgFlavor::PearsonResiduals => 2,
             },
+            CrossCellKind::Downsample { target, .. } => match target {
+                CountTarget::PerCell(_) => 0,
+                CountTarget::Total(_) => 1,
+            },
             CrossCellKind::Pca { .. } => PCA_PASSES,
         };
         assert_eq!(
@@ -160,6 +174,7 @@ impl CrossCellStage {
             | CrossCellKind::Scale { layer, .. }
             | CrossCellKind::Pearson { layer, .. }
             | CrossCellKind::Tfidf { layer, .. }
+            | CrossCellKind::Downsample { layer, .. }
             | CrossCellKind::Pca { layer, .. }
             | CrossCellKind::GeneScores { layer, .. }
             | CrossCellKind::Scrublet { layer, .. } => layer,
@@ -176,6 +191,7 @@ impl CrossCellStage {
             | CrossCellKind::Pearson { .. }
             | CrossCellKind::Tfidf { .. }
             | CrossCellKind::GeneScores { .. }
+            | CrossCellKind::Downsample { .. }
             | CrossCellKind::Pca { .. } => None,
         }
     }
@@ -211,6 +227,9 @@ impl CrossCellStage {
             }
             CrossCellKind::GeneScores { .. } => {
                 Accumulator::Sums(Box::new(FeatureSums::new(n_features)))
+            }
+            CrossCellKind::Downsample { layer, .. } => {
+                Accumulator::CellCounts(layer.clone(), Box::default())
             }
             CrossCellKind::Pca {
                 layer,
@@ -337,12 +356,29 @@ impl CrossCellStage {
                     Some(Operator::Tfidf(apply)),
                 )
             }
+            (
+                Accumulator::CellCounts(_, totals),
+                CrossCellKind::Downsample {
+                    layer,
+                    into,
+                    target,
+                    seed,
+                },
+            ) => {
+                let (apply, statistics) =
+                    DownsampleMap::new(layer.clone(), into.clone(), *target, *seed, *totals);
+                (
+                    NodeStatistics::Downsample(Box::new(statistics)),
+                    Some(Operator::Downsample(apply)),
+                )
+            }
             (Accumulator::Pca(pca), _) => (NodeStatistics::Pca(Box::new(pca.finish())), None),
             (
                 Accumulator::Totals(_)
                 | Accumulator::Moments(_)
                 | Accumulator::Counts(..)
-                | Accumulator::Tfidf(..),
+                | Accumulator::Tfidf(..)
+                | Accumulator::CellCounts(..),
                 _,
             ) => {
                 unreachable!("a stage's accumulator comes from CrossCellStage::accumulator")
@@ -370,6 +406,8 @@ pub(crate) enum Accumulator {
     Counts(String, Box<CountTotals>),
     /// The layer `tfidf` reads and its features' totals.
     Tfidf(String, Box<FeatureTotals>),
+    /// The layer `downsample_counts` reads and its cells' totals.
+    CellCounts(String, Box<CellCounts>),
     /// `pca`'s sketch, basis and rows.
     Pca(Box<PcaAccumulator>),
     /// The feature sums of `score_genes` and `score_gene_sets`.
@@ -392,6 +430,8 @@ pub(crate) enum Partial {
     Counts(Box<CountTotals>),
     /// Each feature's total (`tfidf`).
     Tfidf(Box<FeatureTotals>),
+    /// Each cell's total count (`downsample_counts`).
+    CellCounts(Box<CellCounts>),
     /// A leaf of a `pca` pass.
     Pca(Box<PcaPartial>),
     /// Feature sums (`score_genes`, `score_gene_sets`).
@@ -426,6 +466,10 @@ impl Partial {
                 left.combine(&right);
                 Self::Sums(left)
             }
+            (Self::CellCounts(mut left), Self::CellCounts(right)) => {
+                left.combine(*right);
+                Self::CellCounts(left)
+            }
             (Self::Pca(left), Self::Pca(right)) => Self::Pca(Box::new(left.combine(*right))),
             (Self::Rows(left), Self::Rows(right)) => Self::Rows(Box::new(left.combine(*right))),
             _ => unreachable!("one pass's partials come from Accumulator::leaf"),
@@ -449,6 +493,7 @@ impl Accumulator {
                 Partial::Tfidf(Box::new(FeatureTotals::new(totals.n_features())))
             }
             Self::Sums(sums) => Partial::Sums(Box::new(FeatureSums::new(sums.n_features()))),
+            Self::CellCounts(..) => Partial::CellCounts(Box::default()),
             Self::Pca(pca) => Partial::Pca(Box::new(pca.leaf(pass))),
             Self::Rows(rows) => Partial::Rows(Box::new(rows.leaf())),
         }
@@ -463,6 +508,7 @@ impl Accumulator {
             | Self::Counts(..)
             | Self::Tfidf(..)
             | Self::Sums(_)
+            | Self::CellCounts(..)
             | Self::Pca(_)
             | Self::Rows(_) => false,
             Self::Features(features) => features.sequential(pass),
@@ -479,6 +525,7 @@ impl Accumulator {
             | Self::Counts(..)
             | Self::Tfidf(..)
             | Self::Sums(_)
+            | Self::CellCounts(..)
             | Self::Features(_)
             | Self::Rows(_) => false,
         }
@@ -526,6 +573,10 @@ impl Accumulator {
             (Self::Counts(..), Partial::Counts(totals)) => totals.fold(layer),
             (Self::Tfidf(..), Partial::Tfidf(totals)) => totals.fold(layer),
             (Self::Sums(_), Partial::Sums(sums)) => sums.fold(layer),
+            (Self::CellCounts(..), Partial::CellCounts(totals)) => {
+                totals.fold(layer, block);
+                Ok(())
+            }
             (Self::Pca(pca), Partial::Pca(partial)) => pca.fold(partial, &[(layer, block)]),
             (Self::Rows(rows), Partial::Rows(partial)) => rows.fold(partial, layer, block),
             _ => unreachable!("a pass's leaves come from Accumulator::leaf"),
@@ -611,6 +662,11 @@ impl Accumulator {
             (Self::Tfidf(_, totals), None) => **totals = FeatureTotals::new(totals.n_features()),
             (Self::Sums(sums), Some(Partial::Sums(reduced))) => *sums = reduced,
             (Self::Sums(sums), None) => **sums = FeatureSums::new(sums.n_features()),
+            (Self::CellCounts(layer, totals), Some(Partial::CellCounts(reduced))) => {
+                reduced.check_values(layer)?;
+                *totals = reduced;
+            }
+            (Self::CellCounts(_, totals), None) => **totals = CellCounts::default(),
             (Self::Pca(pca), Some(Partial::Pca(reduced))) => pca.end_pass(pass, Some(*reduced))?,
             (Self::Pca(pca), None) => pca.end_pass(pass, None)?,
             (Self::Rows(rows), Some(Partial::Rows(reduced))) => rows.end_pass(Some(*reduced)),

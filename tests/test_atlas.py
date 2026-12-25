@@ -110,6 +110,8 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "filter",
         "select_features",
         "take_cells",
+        "sample",
+        "downsample_counts",
         "with_cells",
         "with_features",
         "with_embedding",

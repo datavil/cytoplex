@@ -350,6 +350,8 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "filter",
         "select_features",
         "take_cells",
+        "sample",
+        "downsample_counts",
         "with_cells",
         "with_features",
         "with_embedding",

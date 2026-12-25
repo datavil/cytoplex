@@ -581,6 +581,23 @@ TAKE_CELLS ['AAAG-1']
 SCAN "..." (2 cells x 3 features)
 ```
 
+### Atlas.sample
+
+```python
+Atlas.sample(n: int | None = None, *, fraction: float | None = None, by: str | None = None, seed: int) -> Atlas
+```
+
+Keep cells drawn at random (scanpy's ``pp.sample``).
+
+```python
+>>> atlas = scan(store)
+>>> print(atlas.sample(1, seed=0))
+SAMPLE n=1 seed=0
+SCAN "..." (2 cells x 3 features)
+>>> atlas.sample(1, seed=0).count_cells()
+1
+```
+
 ### Atlas.with_cells
 
 ```python
@@ -768,6 +785,20 @@ Replace counts by their analytic Pearson residuals (scanpy's ``experimental.pp.n
 ```python
 >>> print(scan(store).normalize_pearson_residuals(layer="counts"))
 NORMALIZE_PEARSON_RESIDUALS "counts" -> "pearson_residuals" theta=100
+SCAN "..." (2 cells x 3 features)
+```
+
+### Atlas.downsample_counts
+
+```python
+Atlas.downsample_counts(counts_per_cell: int | None = None, *, total_counts: int | None = None, seed: int, layer: str | None = None, into: str | None = None) -> Atlas
+```
+
+Draw counts at random until a cell or the matrix has a given number of them (scanpy's ``pp.downsample_counts``).
+
+```python
+>>> print(scan(store).downsample_counts(1000, seed=0, layer="counts"))
+DOWNSAMPLE_COUNTS "counts" -> "downsampled" counts_per_cell=1000 seed=0
 SCAN "..." (2 cells x 3 features)
 ```
 

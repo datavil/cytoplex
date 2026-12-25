@@ -26,8 +26,10 @@
 //!   two embeddings as `pca` (see `lsi.rs`; issue #46).
 //! - `scrublet` adds the cell columns of its doublet scores (`Float64`) and calls
 //!   (`Boolean`), replacing columns of the same names (task 6.12, see `scrublet.rs`).
+//! - `downsample_counts` writes layer `into` (`uint32`) with at most the input's `nnz`, and is
+//!   per-cell with a target per cell (issue #86, see `downsample.rs`).
 //!
-//! None changes an axis; all are cross-cell (statistics pass, then output).
+//! None changes an axis; all others are cross-cell (statistics pass, then output).
 //! Does not: compute anything (6.3, 6.4, 6.5), or check what only data shows (that
 //! `seurat_v3` and Pearson residuals read counts).
 
@@ -41,6 +43,7 @@ use cytoplex_core::{
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
+use crate::downsample::CountTarget;
 use crate::gene_scores::{ScoreGeneSets, ScoreGenes};
 use crate::lsi::Lsi;
 use crate::names::MemberGroup;
@@ -144,6 +147,17 @@ pub enum CrossCellOp {
         into: String,
         /// muon's parameters.
         weights: Tfidf,
+    },
+    /// Counts of `layer` drawn at random until `target` are left, as layer `into`.
+    DownsampleCounts {
+        /// The input layer (counts).
+        layer: String,
+        /// The output layer.
+        into: String,
+        /// How many counts are kept.
+        target: CountTarget,
+        /// The random seed (R7: required, never global).
+        seed: u64,
     },
     /// The truncated SVD of `layer`, not centred.
     Lsi {
@@ -306,6 +320,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::HighlyVariableGenes { .. } => "HIGHLY_VARIABLE_GENES",
             CrossCellOp::Pca { .. } => "PCA",
             CrossCellOp::Tfidf { .. } => "TFIDF",
+            CrossCellOp::DownsampleCounts { .. } => "DOWNSAMPLE_COUNTS",
             CrossCellOp::Lsi { .. } => "LSI",
             CrossCellOp::Scrublet { .. } => "SCRUBLET",
             CrossCellOp::ScoreGenes { .. } => "SCORE_GENES",
@@ -320,6 +335,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::HighlyVariableGenes { .. } => "highly_variable_genes",
             CrossCellOp::Pca { .. } => "pca",
             CrossCellOp::Tfidf { .. } => "tfidf",
+            CrossCellOp::DownsampleCounts { .. } => "downsample_counts",
             CrossCellOp::Lsi { .. } => "lsi",
             CrossCellOp::Scrublet { .. } => "scrublet",
             CrossCellOp::ScoreGenes { .. } => "score_genes",
@@ -333,7 +349,13 @@ impl LogicalNode for CrossCell {
     }
 
     fn cell_scope(&self) -> CellScope {
-        CellScope::CrossCell
+        match self.op {
+            CrossCellOp::DownsampleCounts {
+                target: CountTarget::PerCell(_),
+                ..
+            } => CellScope::PerCell,
+            _ => CellScope::CrossCell,
+        }
     }
 
     fn describe(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -397,6 +419,12 @@ impl LogicalNode for CrossCell {
                 into,
                 weights,
             } => write!(formatter, "{layer:?} -> {into:?} {weights}"),
+            CrossCellOp::DownsampleCounts {
+                layer,
+                into,
+                target,
+                seed,
+            } => write!(formatter, "{layer:?} -> {into:?} {target} seed={seed}"),
             CrossCellOp::Lsi {
                 layer,
                 into,
@@ -484,6 +512,20 @@ impl Transform for CrossCell {
                 };
                 input.clone().with_layer(layer, exact)
             }
+            CrossCellOp::DownsampleCounts {
+                layer,
+                into,
+                target,
+                ..
+            } => {
+                let nnz = input.layer(layer).map_or(0, |layer| layer.nnz);
+                let layer = LayerSchema {
+                    name: into.clone(),
+                    dtype: LayerDtype::Uint32,
+                    nnz: nnz.min(target.most_counts(input.axis_len_bound(Axis::Cells))),
+                };
+                input.clone().with_layer(layer, false)
+            }
             CrossCellOp::NormalizePearsonResiduals { into, .. } => {
                 let layer = LayerSchema {
                     name: into.clone(),
@@ -529,6 +571,7 @@ impl Transform for CrossCell {
         match &self.op {
             CrossCellOp::Scale { into, .. }
             | CrossCellOp::NormalizePearsonResiduals { into, .. }
+            | CrossCellOp::DownsampleCounts { into, .. }
             | CrossCellOp::Tfidf { into, .. } => Some(into),
             CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Pca { .. }
@@ -544,6 +587,7 @@ impl Transform for CrossCell {
             CrossCellOp::Pca { into, .. } | CrossCellOp::Lsi { into, .. } => Some(into),
             CrossCellOp::Scale { .. }
             | CrossCellOp::Tfidf { .. }
+            | CrossCellOp::DownsampleCounts { .. }
             | CrossCellOp::NormalizePearsonResiduals { .. }
             | CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Scrublet { .. }

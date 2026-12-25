@@ -117,6 +117,7 @@ READS: dict[str, Callable[[_cytoplex.Atlas], pl.DataFrame]] = {
         .select("meta:double", "meta:group")
     ),
     "take_cells": lambda atlas: atlas.take_cells(["c7", "c2"]).select("meta:group"),
+    "sample": lambda atlas: atlas.sample(2, by="group", seed=0).select("meta:score"),
     # The input and the group column of an outlier flag.
     "is_outlier": lambda atlas: atlas.select(
         flag=qc.is_outlier(cell_column("score"), 1.0, by="group")

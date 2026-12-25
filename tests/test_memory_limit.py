@@ -72,6 +72,7 @@ TERMINALS = [
     "residual_pca",
     "tfidf_lsi",
     "gene_scores",
+    "sample_downsample",
 ]
 # The most a whole layer may add when read, in sizes of the matrix returned. Unsorted rows
 # are read and sorted in the matrix itself (1.0). Beside it are the ``float64`` values of
@@ -223,6 +224,14 @@ def _call(
         scores = atlas.select("score", "ulm_a", "aucell_a", **run)
         return lambda: _digest(scores.drop("cell_id").to_numpy())
 
+    def sample_downsample() -> Callable[[], str]:
+        atlas = cytoplex.scan(str(store)).sample(1_000, by="group", seed=0)
+        atlas = atlas.downsample_counts(total_counts=10**7, seed=0, layer="counts")
+        frame = atlas.with_cells(
+            total=cytoplex.qc.total_counts(layer="downsampled")
+        ).cells.to_polars(**run)
+        return lambda: _digest(frame["total"].to_numpy())
+
     def graph() -> Callable[[], str]:
         atlas = plan.pca(layer="log1p", into="X_pca", n_components=5, seed=0)
         atlas = atlas.filter(cytoplex.cell_column("group") == "g0")
@@ -289,6 +298,7 @@ def _call(
         residual_pca,
         tfidf_lsi,
         gene_scores,
+        sample_downsample,
         graph,
         to_polars,
         genes,

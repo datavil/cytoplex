@@ -17,6 +17,7 @@ use std::sync::Arc;
 use cytoplex_plan::{GivenValues, HvgFlavor};
 
 use crate::diffmap::{DiffmapStatistics, DptStatistics};
+use crate::downsample::DownsampleStatistics;
 use crate::gene_scores::GeneScoreStatistics;
 use crate::harmony::HarmonyStatistics;
 use crate::leiden::ClusterStatistics;
@@ -315,6 +316,8 @@ pub enum NodeStatistics {
     PearsonResiduals(Box<PearsonStatistics>),
     /// `tfidf`: each feature's weight (issue #46).
     Tfidf(Box<TfidfStatistics>),
+    /// `downsample_counts`: the counts of the matrix before it (issue #86).
+    Downsample(Box<DownsampleStatistics>),
     /// `pca`: the embedding, loadings and variances (task 6.5); `lsi`'s too (issue #46).
     Pca(Box<PcaStatistics>),
     /// `neighbors`: the distance and connectivity graphs (tasks 6.6, 6.7; no statistics

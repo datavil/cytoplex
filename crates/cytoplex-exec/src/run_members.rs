@@ -381,8 +381,9 @@ where
     })
 }
 
-/// As [`collect_cells`], with each cell's label in `batch` (the block's computed column
-/// or the stored one, as text), for `function`'s messages.
+/// As [`collect_cells`], calling `keep` with the labels of each block's cells in `batch` (the
+/// block's computed column or the stored one, as text). For the messages of `function`, whose
+/// argument `parameter` names the column of each cell's `noun`.
 ///
 /// # Errors
 /// Any error of the stream; `CP-E215` for a cell without a label (null); `CP-E113` if
@@ -390,46 +391,47 @@ where
 pub(crate) fn collect_cell_labels<S>(
     source: &StreamSource<S>,
     thread_pool: &rayon::ThreadPool,
-    function: &str,
+    (function, parameter, noun): (&str, &str, &str),
     batch: &BatchColumn,
-) -> Result<(Vec<u64>, Vec<String>), CytoplexError>
+    keep: &mut (dyn FnMut(Vec<String>) + Send),
+) -> Result<Vec<u64>, CytoplexError>
 where
     S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
 {
+    // `row_labels` speaks of the `batch_key` most methods have.
+    let renamed = |error| match error {
+        CytoplexError::InvalidArgument {
+            function,
+            value,
+            problem,
+            accepted,
+            ..
+        } => CytoplexError::InvalidArgument {
+            function,
+            parameter: parameter.to_owned(),
+            value,
+            problem: match problem.strip_suffix("batch (null)") {
+                Some(cell) => format!("{cell}{noun} (null)"),
+                None => problem,
+            },
+            accepted,
+        },
+        other => other,
+    };
     let pool = CellBlockPool::new(source.window.get());
     thread_pool.install(|| {
-        let (mut cells, mut labels) = (Vec::new(), Vec::new());
+        let mut cells = Vec::new();
         let mut windows = Windows::open(source, &pool)?;
         while let Some(items) = windows.next_window() {
             for item in items {
                 let block = item?;
-                let found =
-                    row_labels(function, batch, &block, block.cells.len()).map_err(|error| {
-                        match error {
-                            // Harmony names its batch column `key`, not `batch_key`.
-                            CytoplexError::InvalidArgument {
-                                function,
-                                value,
-                                problem,
-                                accepted,
-                                ..
-                            } => CytoplexError::InvalidArgument {
-                                function,
-                                parameter: "key".to_owned(),
-                                value,
-                                problem,
-                                accepted,
-                            },
-                            other => other,
-                        }
-                    })?;
-                labels.extend(found);
+                keep(row_labels(function, batch, &block, block.cells.len()).map_err(renamed)?);
                 cells.extend_from_slice(&block.cells);
                 for (_, layer) in block.layers {
                     pool.recycle(layer);
                 }
             }
         }
-        Ok((cells, labels))
+        Ok(cells)
     })
 }

@@ -22,9 +22,9 @@ use cytoplex_core::{
     AtlasSchema, Axis, Expr, ExprAxis, ExprNode, FeatureIds, FeatureQcMetric, Source,
 };
 use cytoplex_plan::{
-    Columns, CrossCellOp, ElementwiseOp, GivenValues, JoinedValues, MapElementwise, Member,
-    Members, Operation, OptimizeOptions, OptimizedPlan, Output, Plan, Predicate, hvg_columns,
-    loadings_name, optimize, pca_components,
+    Columns, CountTarget, CrossCellOp, ElementwiseOp, GivenValues, JoinedValues, MapElementwise,
+    Member, Members, Operation, OptimizeOptions, OptimizedPlan, Output, Plan, Predicate,
+    hvg_columns, loadings_name, optimize, pca_components,
 };
 use polars::prelude::*;
 
@@ -407,6 +407,37 @@ fn apply(plan: &Plan, data: &mut Data) -> Result<(), String> {
         }
         Plan::TakeCells(node) => {
             let rows = positions(&ids(&data.cells, "cell_id"), node.params().cell_ids())?;
+            select_cells(data, &rows);
+            Ok(())
+        }
+        Plan::SampleCells(node) => {
+            // A stand-in draw: the first of each group in an order of the cells' IDs alone.
+            let sample = node.params();
+            let labels: Vec<Option<String>> = match sample.by() {
+                Some(by) => data
+                    .cells
+                    .column(by)
+                    .and_then(|column| column.cast(&DataType::String))
+                    .map_err(|error| error.to_string())?
+                    .str()
+                    .map_err(|error| error.to_string())?
+                    .iter()
+                    .map(|label| label.map(str::to_owned))
+                    .collect(),
+                None => vec![Some(String::new()); data.cells.height()],
+            };
+            let ids = ids(&data.cells, "cell_id");
+            let mut groups: BTreeMap<&Option<String>, Vec<usize>> = BTreeMap::new();
+            for (row, label) in labels.iter().enumerate() {
+                groups.entry(label).or_default().push(row);
+            }
+            let mut rows = Vec::new();
+            for mut group in groups.into_values() {
+                group.sort_by_key(|&row| ids[row].bytes().rev().collect::<Vec<_>>());
+                group.truncate(sample.size().of(group.len() as u64) as usize);
+                rows.extend(group);
+            }
+            rows.sort_unstable();
             select_cells(data, &rows);
             Ok(())
         }
@@ -855,6 +886,37 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                             } else {
                                 0.0
                             }
+                        })
+                        .collect()
+                })
+                .collect();
+            data.layers.insert(into.clone(), rows);
+        }
+        CrossCellOp::DownsampleCounts {
+            layer: name,
+            into,
+            target,
+            ..
+        } => {
+            // A stand-in draw: at most the target of each cell, or what the cells before
+            // leave of the matrix's.
+            let mut left = match target {
+                CountTarget::PerCell(_) => f64::INFINITY,
+                CountTarget::Total(counts) => *counts as f64,
+            };
+            let rows = layer(data, name)?
+                .iter()
+                .map(|row| {
+                    let mut of_cell = match target {
+                        CountTarget::PerCell(counts) => *counts as f64,
+                        CountTarget::Total(_) => left,
+                    };
+                    row.iter()
+                        .map(|value| {
+                            let kept = value.min(of_cell);
+                            of_cell -= kept;
+                            left -= kept;
+                            kept
                         })
                         .collect()
                 })

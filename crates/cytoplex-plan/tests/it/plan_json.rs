@@ -21,9 +21,9 @@ use cytoplex_core::{
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    Cluster, ClusterMethod, Diffmap, Dpt, GeneSet, GeneSetMethod, GivenValues, HvgFlavor, Metric,
-    NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan, ScoreGeneSets,
-    ScoreGenes, Scrublet, Sink, Umap, UmapInit, WithEmbedding,
+    Cluster, ClusterMethod, CountTarget, Diffmap, Dpt, GeneSet, GeneSetMethod, GivenValues,
+    HvgFlavor, Metric, NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan,
+    SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Sink, Umap, UmapInit, WithEmbedding,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -1225,6 +1225,8 @@ enum Step {
     FilterFeatures(&'static str),
     SelectFeatures(Vec<String>),
     TakeCells(Vec<String>),
+    Sample(SampleSize, bool),
+    Downsample(CountTarget, &'static str, &'static str),
     NormalizeTotal(Option<f64>, String),
     Log1p(String),
     Scale(bool, Option<f64>, String),
@@ -1271,6 +1273,14 @@ fn step() -> impl Strategy<Value = Step> {
         2 => prop::sample::select(vec!["highly_variable", "mean", "n_cells"]).prop_map(Step::FilterFeatures),
         1 => ids(vec!["G1", "G2", "G3"]).prop_map(Step::SelectFeatures),
         1 => ids(vec!["c1", "c2", "c3", "c4", "c5"]).prop_map(Step::TakeCells),
+        1 => (prop_oneof![(0..9_u64).prop_map(SampleSize::Count), (0.0..1.2_f64).prop_map(SampleSize::Fraction)], any::<bool>())
+            .prop_map(|(size, by)| Step::Sample(size, by)),
+        1 => (
+            prop_oneof![(0..40_u64).prop_map(CountTarget::PerCell), (0..200_u64).prop_map(CountTarget::Total)],
+            prop::sample::select(vec!["counts", "log1p", "a"]),
+            prop::sample::select(vec!["a", "b", "counts"])
+        )
+            .prop_map(|(target, layer, into)| Step::Downsample(target, layer, into)),
         2 => (proptest::option::of(positive()), name()).prop_map(|(sum, into)| Step::NormalizeTotal(sum, into)),
         2 => name().prop_map(Step::Log1p),
         2 => (any::<bool>(), proptest::option::of(positive()), name())
@@ -1305,6 +1315,10 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Result<Arc<Plan>, CytoplexError> {
         Step::FilterFeatures(column) => plan.filter_features(&feature(column)),
         Step::SelectFeatures(ids) => plan.select_features(ids),
         Step::TakeCells(ids) => plan.take_cells(ids),
+        Step::Sample(size, by) => plan.sample(size, by.then_some("batch"), 3),
+        Step::Downsample(target, layer, into) => {
+            plan.downsample_counts(Some(layer), into, target, 5)
+        }
         Step::NormalizeTotal(sum, into) => plan.normalize_total(sum, None, &into),
         Step::Log1p(into) => plan.log1p(None, &into),
         Step::Pearson(theta, clip, into) => {

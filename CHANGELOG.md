@@ -17,6 +17,13 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Added
 
+- Random subsets, as scanpy's `pp.sample` and `pp.downsample_counts`. Both need a `seed` and give
+  the same result on any number of threads (#86):
+  - `sample(500, by="cell_type", seed=0)` keeps 500 cells of every cell type;
+    `sample(fraction=0.1, seed=0)` keeps a tenth of all cells.
+  - `downsample_counts(1000, seed=0)` draws every cell down to at most 1,000 counts, and
+    `downsample_counts(total_counts=..., seed=0)` the whole matrix to a total, into the `uint32`
+    layer `downsampled`.
 - TF-IDF and LSI for chromatin accessibility (ATAC), as muon's `atac.pp.tfidf` and
   `atac.tl.lsi` (#46):
   - `tfidf(scale_factor=1e4, log_tf=True, log_idf=True, log_tfidf=False)` weights the counts into

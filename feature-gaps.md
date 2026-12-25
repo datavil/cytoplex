@@ -118,6 +118,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | [Gene filter by detected cells](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scanpy (`filter_genes`) | Py | drop genes seen in too few cells | present (`filter(qc.cells_detected() >= n)`, 6.13) | 8 |
 | [Ambient RNA correction (SoupX)](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | SoupX | R | estimate the soup from empty droplets and subtract it | missing | 7 |
 | [Doublet detection (scDblFinder)](https://www.sc-best-practices.org/preprocessing-visualization/quality-control) | scDblFinder | R | simulated doublets scored by neighbourhood; the book's choice | partial (`scrublet`, same idea, scanpy's method) | 6 |
+| Random subsets (`pp.sample`, `pp.downsample_counts`) | scanpy | Py | as many cells of each type, or as many counts in each cell | present (`sample`, `downsample_counts`; issue #86) | 5 |
 | [Doublets by co-expressed exclusive markers (ADT)](https://www.sc-best-practices.org/surface-protein/doublet-detection) | book's own rule | Py | flag cells positive for two lineages | present (a `filter` on `col(...)` thresholds) | 3 |
 
 ### 3.3 Normalization, feature selection, dimensionality reduction

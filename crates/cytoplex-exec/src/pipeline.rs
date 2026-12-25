@@ -51,7 +51,7 @@ use cytoplex_gpu::DeviceKernels;
 use cytoplex_plan::{
     Blocks, Cluster, Columns, CrossCellOp, Diffmap, Dpt, HarmonyIntegrate, JoinTable, Member,
     Members, Metacells, Metric, NeighborSearch, Neighbors, Operation, PhysicalPlan, Plan,
-    Predicate, Scan, Umap, WithEmbedding, centroids_name, loadings_name,
+    Predicate, SampleCells, Scan, Umap, WithEmbedding, centroids_name, loadings_name,
 };
 use cytoplex_store::{AtlasSource, FloatValues, LayerReader, StoreStorage, TableAxis, TileGrid};
 use polars::prelude::DataFrame;
@@ -89,6 +89,7 @@ use crate::run_members::{
     EmbeddingSource, GraphSource, KeyedGraph, Rows, StoredMembers, collect_cell_labels,
     collect_cells,
 };
+use crate::sample_cells::{self, CellGroups};
 use crate::sink::SinkSpec;
 use crate::statistics::{GivenEmbedding, NodeStatistics, Statistics};
 use crate::transition_matrix::TransitionMatrix;
@@ -268,6 +269,8 @@ impl Stage {
             Self::Metacells(stage) => stage.filtered,
             // The pass that reads each cell's batch.
             Self::Harmony(_) => true,
+            // The pass that finds the cells a `sample` draws from (issue #86).
+            Self::Cells(CellStage::Sample(_), _) => true,
             _ => false,
         }
     }
@@ -279,6 +282,8 @@ impl Stage {
 pub(crate) enum CellStage {
     Filter(Prepared),
     Take(Vec<String>),
+    /// Keep cells drawn at random (issue #86), found by a pass of their own.
+    Sample(SampleCells),
     Columns(Vec<(String, Prepared, ColumnDtype)>),
     Join(JoinTable),
 }
@@ -288,7 +293,7 @@ impl CellStage {
     fn outliers(&self) -> Vec<Outlier> {
         let prepared: Vec<&Prepared> = match self {
             Self::Filter(prepared) => vec![prepared],
-            Self::Take(_) | Self::Join(_) => Vec::new(),
+            Self::Take(_) | Self::Sample(_) | Self::Join(_) => Vec::new(),
             Self::Columns(columns) => columns.iter().map(|(_, prepared, _)| prepared).collect(),
         };
         outlier::distinct(prepared.into_iter().flat_map(Prepared::outliers).cloned())
@@ -715,12 +720,16 @@ impl Pipeline {
         let cells_pass =
             |operators: &[Operator]| collect_cells(&cells_source(operators), &thread_pool);
         // The same pass, with each cell's label in a cell column (task 6.21).
-        let labels_pass = |operators: &[Operator], batch: &BatchColumn| {
+        let labels_pass = |operators: &[Operator],
+                           argument,
+                           batch: &BatchColumn,
+                           keep: &mut (dyn FnMut(Vec<String>) + Send)| {
             collect_cell_labels(
                 &cells_source(operators),
                 &thread_pool,
-                "harmony_integrate",
+                argument,
                 batch,
+                keep,
             )
         };
         let mut timings = BTreeMap::new();
@@ -740,6 +749,29 @@ impl Pipeline {
                 Stage::Cells(cell_stage, gpu) => {
                     if let Some(join) = joins.remove(&position) {
                         operators.push(Operator::Cells(join));
+                        continue;
+                    }
+                    if let CellStage::Sample(sample) = cell_stage {
+                        let positions = match sample.by() {
+                            Some(by) => {
+                                let batch = BatchColumn {
+                                    name: by.to_owned(),
+                                    table: tables.cells(&["cell_id", by])?,
+                                    store: self.store.clone(),
+                                };
+                                let mut groups = CellGroups::default();
+                                let argument = ("sample", "by", "group");
+                                let cells =
+                                    labels_pass(&operators, argument, &batch, &mut |labels| {
+                                        groups.add(labels);
+                                    })?;
+                                sample_cells::draw(sample, &cells, Some(&groups))
+                            }
+                            None => sample_cells::draw(sample, &cells_pass(&operators)?, None),
+                        };
+                        let take = Take::new(positions, &[]);
+                        let step = CellStep::take(take, tables.cells(&[])?, &self.store);
+                        operators.push(Operator::Cells(step));
                         continue;
                     }
                     let embeddings = self.embedding_rows(position, &mut members, &statistics)?;
@@ -1058,7 +1090,11 @@ impl Pipeline {
                         table: tables.cells(&["cell_id", &stage.params.key])?,
                         store: self.store.clone(),
                     };
-                    let (cells, labels) = labels_pass(&operators, &batch)?;
+                    let mut labels = Vec::new();
+                    let argument = ("harmony_integrate", "key", "batch");
+                    let cells = labels_pass(&operators, argument, &batch, &mut |found| {
+                        labels.extend(found);
+                    })?;
                     let values = rows.take(&cells, "embedding", &stage.params.embedding)?;
                     let values = match values {
                         FloatValues::F32(values) => values,
@@ -1487,6 +1523,22 @@ fn lower_node(
                     index, passes, kind,
                 ))))
             }
+            CrossCellOp::DownsampleCounts {
+                layer,
+                into,
+                target,
+                seed,
+            } => {
+                let kind = CrossCellKind::Downsample {
+                    layer: layer.clone(),
+                    into: into.clone(),
+                    target: *target,
+                    seed: *seed,
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
             CrossCellOp::Lsi {
                 layer,
                 n_components,
@@ -1625,6 +1677,10 @@ fn lower_node(
         })),
         Plan::TakeCells(node) => Ok(Some(Stage::Cells(
             CellStage::Take(node.params().cell_ids().to_vec()),
+            None,
+        ))),
+        Plan::SampleCells(node) => Ok(Some(Stage::Cells(
+            CellStage::Sample(node.params().clone()),
             None,
         ))),
         Plan::JoinTable(node) => {
@@ -1952,6 +2008,9 @@ impl RunTables {
                 let table = self.cells(&[])?;
                 CellStep::take(Take::new(positions, ids), table, &self.store)
             }
+            CellStage::Sample(_) => {
+                unreachable!("the pipeline draws the cells of a sample itself")
+            }
             CellStage::Join(join) => {
                 let table = self.cells(&["cell_id"])?;
                 let path = format!("{}/cells.parquet", self.store);
@@ -2268,7 +2327,7 @@ fn resolve_members(
                     embeddings.insert(loadings_name(into), (loadings, false));
                 }
             }
-            Stage::Cells(CellStage::Filter(_) | CellStage::Take(_), _) => {
+            Stage::Cells(CellStage::Filter(_) | CellStage::Take(_) | CellStage::Sample(_), _) => {
                 cells_removed = true;
                 for entry in embeddings.values_mut() {
                     entry.1 = true;

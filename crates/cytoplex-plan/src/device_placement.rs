@@ -376,6 +376,7 @@ pub(crate) fn operations(node: &OptimizedNode) -> Vec<&'static str> {
                 | Plan::OnDevice(_)
                 | Plan::SelectFeatures(_)
                 | Plan::TakeCells(_)
+                | Plan::SampleCells(_)
                 | Plan::Sink(_) => true,
                 Plan::Filter(filter) => match filter.params().predicate() {
                     Predicate::Cells(predicate) => predicate.is_metadata_only(),

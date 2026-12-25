@@ -96,6 +96,8 @@ its default Blosc compression too; `scan` decompresses that on one thread.
 | `adata[adata.obs["leiden"].isin(["1", "2"])]` | `atlas.filter(cell_column("leiden").is_in(["1", "2"]))` | A cell without a label is in neither the filter nor its opposite `~`. |
 | `adata.obs["cell_type"] = adata.obs["leiden"].map({"0": "T cell"})` | `atlas.with_cells(cell_type=cell_column("leiden").replace({"0": "T cell"}))` | Labels the dict leaves out stay as they are; pandas gives them `NaN`. |
 | `adata.obs = adata.obs.join(frame)` | `atlas.join_cells(frame, on="cell_id")` | A Polars frame with a column of cell IDs; cells not in it get null. `join_features` does the same for `var`. |
+| `sc.pp.sample(adata, n=1000)`, `sc.pp.sample(adata, 0.1)` | `atlas.sample(1000, seed=0)`, `atlas.sample(fraction=0.1, seed=0)` | Without replacement, in the store's order; the seed is required. |
+| 500 cells of each cell type, by a loop or `groupby("cell_type").sample(500)` on `obs` | `atlas.sample(500, by="cell_type", seed=0)` | A type with fewer cells keeps all of them. |
 | `sc.pp.scrublet(adata, batch_key="sample")` | `atlas.scrublet(batch_key="sample", seed=0)` | Adds the doublet score and call as cell columns. |
 
 ## Preprocessing
@@ -108,6 +110,7 @@ its default Blosc compression too; `scan` decompresses that on one thread.
 | `sc.pp.highly_variable_genes(adata, n_top_genes=2000, batch_key="sample")` | `atlas.highly_variable_genes(n_top_genes=2000, batch_key="sample")` | Adds `highly_variable` and the flavour's statistics as feature columns. Short alias: `atlas.hvg(...)`. |
 | `sc.experimental.pp.highly_variable_genes(adata, n_top_genes=2000)` | `atlas.highly_variable_genes(layer="counts", flavor="pearson_residuals", n_top_genes=2000)` | On raw counts; adds `residual_variances`. |
 | `sc.experimental.pp.normalize_pearson_residuals(adata)` | `atlas.normalize_pearson_residuals(layer="counts")` | Writes the dense layer `pearson_residuals`; `filter(feature_column("highly_variable"))` first, as scanpy's recipe does. |
+| `sc.pp.downsample_counts(adata, counts_per_cell=1000)` | `atlas.downsample_counts(1000, seed=0, layer="counts")` | Writes the `uint32` layer `downsampled`; `total_counts=` draws the whole matrix down. |
 | `mu.atac.pp.tfidf(adata)` (muon) | `atlas.tfidf(layer="counts")` | Writes the sparse layer `tfidf`; the totals are those of the cells and features the step sees, so filter first. |
 | `adata[:, adata.var["highly_variable"]]` | `atlas.filter(feature_column("highly_variable"))` | |
 | `sc.pp.scale(adata, max_value=10)` | `atlas.scale(max_value=10)` | Writes `scaled`. |

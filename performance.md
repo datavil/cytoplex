@@ -3503,6 +3503,26 @@ before), the larger of the two processes.
   cytoplex's time includes reading the store.
 - **The peak is the layer**, held for the second pass. A `memory_limit` that leaves no room for it
   has each pass read the store again, a block at a time.
+## Random subsets against scanpy (issue #86)
+
+Dec 26, 2026, Apple M4 Pro (12 cores) on battery and in use (load 4), scanpy 1.12.5. Medians of 3
+interleaved rounds, one process per run. cytoplex reads the store and returns a SciPy matrix each time;
+scanpy has the matrix in memory. Seconds; in brackets the CPU seconds.
+
+| Step | pbmc3k, cytoplex | pbmc3k, scanpy | 40,000 cells, cytoplex | 40,000 cells, scanpy |
+| --- | --- | --- | --- | --- |
+| `downsample_counts(1000)` | 0.066 (0.16) | 0.136 (0.14) | 0.26 (1.4) | 1.50 (1.5) |
+| `downsample_counts(total_counts=...)` | 0.064 (0.15) | 0.223 (0.22) | 0.25 (1.2) | 2.36 (2.4) |
+| `sample(fraction=0.1)` | 0.056 (0.09) | 0.003 (0.00) | 0.11 (0.43) | 0.009 (0.01) |
+
+40,000 cells: simulated counts, 500 values per cell, 25,000 genes; drawn down to 20 million counts
+(pbmc3k: 2 million).
+
+- **Drawing cells is faster in scanpy** once the matrix is in memory: it only takes rows. The time
+  here is that of reading them.
+- **Memory:** without a limit cytoplex adds 108 to 129 MB for pbmc3k and 339 to 476 MB for the 40,000
+  cells, the result included. Read in batches of 1,000 with
+  `memory_limit="300MB"`, a draw per cell adds 137 MB and one to a total 123, in 1.4 and 1.3 s.
 
 ## Reproducing
 

@@ -1037,7 +1037,7 @@ fn rewrites_blocks(node: &OptimizedNode) -> bool {
     match node.operation() {
         Operation::Node(plan) => matches!(
             plan.as_ref(),
-            Plan::Filter(_) | Plan::TakeCells(_) | Plan::SelectFeatures(_)
+            Plan::Filter(_) | Plan::TakeCells(_) | Plan::SampleCells(_) | Plan::SelectFeatures(_)
         ),
         _ => false,
     }
@@ -1050,7 +1050,10 @@ fn rewrites_blocks(node: &OptimizedNode) -> bool {
 fn is_cell_or_feature_step(node: &OptimizedNode) -> bool {
     match node.operation() {
         Operation::Node(plan) => match plan.as_ref() {
-            Plan::Filter(_) | Plan::TakeCells(_) | Plan::SelectFeatures(_) => true,
+            Plan::Filter(_)
+            | Plan::TakeCells(_)
+            | Plan::SampleCells(_)
+            | Plan::SelectFeatures(_) => true,
             Plan::WithColumns(node) => matches!(node.params().columns(), Columns::Cells(_)),
             Plan::JoinTable(node) => node.params().axis() == Axis::Cells,
             _ => false,
@@ -1096,6 +1099,7 @@ fn held_input_bytes(node: &OptimizedNode, input: &PlanSchema, sizes: &BlockSizes
         | CrossCellOp::Pca { layer, .. }
         | CrossCellOp::Lsi { layer, .. }
         | CrossCellOp::Tfidf { layer, .. }
+        | CrossCellOp::DownsampleCounts { layer, .. }
         | CrossCellOp::Scrublet { layer, .. }
         | CrossCellOp::ScoreGenes { layer, .. }
         | CrossCellOp::ScoreGeneSets { layer, .. } => layer,
@@ -1510,6 +1514,17 @@ fn feature_qc_layers(plan: &Plan) -> u128 {
 /// group's index (`u32`) and the value again while its group's median is taken.
 const OUTLIER_CELL_BYTES: u128 = 20;
 
+/// What `sample` holds per cell that reaches it (issue #86): its position (`u64`) and its
+/// group's number (`u32`) in vectors that grow by doubling, both beside its random key (24
+/// bytes), and the positions kept, copied once.
+const SAMPLE_CELL_BYTES: u128 = 72;
+/// Beside it with groups: the group's name in a hash map, if every cell is a group (a table
+/// that grows by doubling, at most 7/8 full, and the text).
+const SAMPLE_LABEL_BYTES: u128 = 128;
+/// What `downsample_counts` to a total holds per cell: its position and its counts (`u64`
+/// each, in vectors that grow by doubling and are joined pairwise), then what it keeps.
+const DOWNSAMPLE_CELL_BYTES: u128 = 72;
+
 /// The outlier flags of a cell step (task 6.22): one gathered value per cell each.
 fn outlier_leaves(plan: &Plan) -> u128 {
     let roots: Vec<&ExprNode> = match plan {
@@ -1558,6 +1573,8 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
                 CrossCellOp::ScoreGenes { .. } | CrossCellOp::ScoreGeneSets { .. } => {
                     n_features * 16
                 }
+                // Its leaves hold a total per cell, counted in `statistics_bytes`.
+                CrossCellOp::DownsampleCounts { .. } => 0,
             },
             // A feature step's per-feature QC metrics (task 6.13): detected cells and a sum
             // per feature, for each layer read.
@@ -1625,6 +1642,13 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                 Predicate::Cells(_) => n_cells * OUTLIER_CELL_BYTES * outlier_leaves(plan),
                 Predicate::Features(_) => 0,
             },
+            Plan::SampleCells(sample) => {
+                let label = match sample.params().by() {
+                    Some(_) => SAMPLE_LABEL_BYTES,
+                    None => 0,
+                };
+                n_cells * (SAMPLE_CELL_BYTES + label)
+            }
             Plan::JoinTable(join) => join_bytes(join.params(), n_cells, n_features),
             Plan::WithColumns(_) => {
                 n_features * 16 * feature_qc_layers(plan)
@@ -1647,6 +1671,10 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                     n_features * (64 + u128::from(ASSUMED_STRING_BYTES))
                         + params.n_edges() as u128 * 32
                 }
+                CrossCellOp::DownsampleCounts { .. } => match plan.cell_scope() {
+                    CellScope::PerCell => 0,
+                    CellScope::CrossCell => n_cells * DOWNSAMPLE_CELL_BYTES,
+                },
             },
             _ => 0,
         },

@@ -458,13 +458,16 @@ fn execution(
             Plan::Scan(_) => streamed(0, true),
             Plan::WithDefaultLayer(_) | Plan::OnDevice(_) => held(Blocks::None),
             // A cell filter with an outlier flag: one pass for its medians (task 6.22).
-            Plan::Filter(_) => mapped(plan.cell_scope()),
+            // `sample`: one pass finds the cells drawn from (issue #86).
+            Plan::Filter(_) | Plan::SampleCells(_) => mapped(plan.cell_scope()),
             Plan::SelectFeatures(_) | Plan::TakeCells(_) | Plan::Sink(_) => streamed(0, true),
             Plan::MapElementwise(_) => mapped(plan.cell_scope()),
             Plan::CrossCell(cross_cell) => match cross_cell.params().op() {
                 CrossCellOp::Scale { .. }
                 | CrossCellOp::NormalizePearsonResiduals { .. }
                 | CrossCellOp::Tfidf { .. } => streamed(1, true),
+                // A target for the matrix is first shared out over the cells (issue #86).
+                CrossCellOp::DownsampleCounts { .. } => mapped(plan.cell_scope()),
                 CrossCellOp::HighlyVariableGenes { flavor, .. } => match flavor {
                     HvgFlavor::Seurat | HvgFlavor::CellRanger => streamed(1, false),
                     HvgFlavor::SeuratV3 | HvgFlavor::PearsonResiduals => streamed(2, false),

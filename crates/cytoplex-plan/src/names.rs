@@ -138,3 +138,28 @@ impl Plan {
         }
     }
 }
+
+/// The one of two arguments of `method` that is given, or `CP-E215` for both or neither.
+///
+/// # Errors
+/// `CP-E215` unless exactly one is given.
+pub fn one_of<T>(
+    method: &str,
+    first: (&str, Option<T>),
+    second: (&str, Option<T>),
+) -> Result<T, CytoplexError> {
+    let refuse = |value: &str, problem: &str| {
+        Err(Plan::invalid_argument(
+            method,
+            first.0,
+            value,
+            problem,
+            &format!("exactly one of {} and {}", first.0, second.0),
+        ))
+    };
+    match (first.1, second.1) {
+        (Some(value), None) | (None, Some(value)) => Ok(value),
+        (None, None) => refuse("None", &format!("{} is not given either", second.0)),
+        (Some(_), Some(_)) => refuse("given", &format!("{} is given too", second.0)),
+    }
+}

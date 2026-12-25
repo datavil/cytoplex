@@ -19,6 +19,7 @@ use crate::cell_block_pool::CellBlockPool;
 use crate::cell_steps::CellStep;
 use crate::cell_values::CellValueColumn;
 use crate::cluster_labels::ClusterLabels;
+use crate::downsample::DownsampleMap;
 use crate::elementwise::ElementwiseMaps;
 use crate::feature_steps::FeatureSelection;
 use crate::gene_scores::GeneScoreMap;
@@ -43,6 +44,8 @@ pub(crate) enum Operator {
     Pearson(PearsonMap),
     /// `tfidf`'s apply pass (issue #46).
     Tfidf(TfidfMap),
+    /// The apply pass of a `downsample_counts` (issue #86).
+    Downsample(DownsampleMap),
     /// A clustering's labels as a computed cell column (task 6.8).
     Labels(ClusterLabels),
     /// Scrublet's scores and calls as computed cell columns (task 6.12).
@@ -74,6 +77,7 @@ impl Operator {
             Self::Scale(scale) => scale.apply(block, pool, store),
             Self::Pearson(residuals) => residuals.apply(block, pool, store),
             Self::Tfidf(tfidf) => tfidf.apply(block, pool, store),
+            Self::Downsample(counts) => counts.apply(block, pool, store),
             Self::Labels(labels) => labels.apply(block),
             Self::Doublets(columns) => columns.apply(block),
             Self::Values(column) => column.apply(block),
@@ -88,7 +92,8 @@ impl Operator {
             | Self::Scale(_)
             | Self::Pearson(_)
             | Self::Tfidf(_)
-            | Self::GeneScores(_) => true,
+            | Self::GeneScores(_)
+            | Self::Downsample(_) => true,
             Self::Cells(step) => step.reads_layers(),
             Self::Features(_) | Self::Labels(_) | Self::Doublets(_) | Self::Values(_) => false,
         }
@@ -105,6 +110,7 @@ impl Operator {
             | Self::Scale(_)
             | Self::Pearson(_)
             | Self::Tfidf(_)
+            | Self::Downsample(_)
             | Self::Labels(_)
             | Self::Doublets(_)
             | Self::Values(_) => false,
@@ -121,6 +127,7 @@ impl Operator {
             Self::Pearson(residuals) => vec![residuals.input_layer()],
             Self::Tfidf(tfidf) => vec![tfidf.input_layer()],
             Self::GeneScores(scores) => vec![scores.input_layer()],
+            Self::Downsample(counts) => vec![counts.input_layer()],
             Self::Features(_) | Self::Labels(_) | Self::Doublets(_) | Self::Values(_) => Vec::new(),
         }
     }
@@ -178,7 +185,10 @@ pub(crate) fn read_features(
             | Operator::Scale(_)
             | Operator::Pearson(_)
             | Operator::Tfidf(_)
-            | Operator::GeneScores(_) => return None,
+            | Operator::GeneScores(_)
+            | Operator::Downsample(_) => {
+                return None;
+            }
             Operator::Cells(step) => {
                 if !step.add_features(&mut features) {
                     return None;

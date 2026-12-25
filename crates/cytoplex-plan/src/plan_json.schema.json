@@ -41,8 +41,8 @@
         {"properties": {"step": {"properties": {"method": {
           "description": "Only the first node of a plan is a scan.",
           "enum": [
-            "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells",
-            "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "lsi", "highly_variable_genes", "pca", "with_cells",
+            "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells", "sample",
+            "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "downsample_counts", "lsi", "highly_variable_genes", "pca", "with_cells",
             "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
@@ -71,6 +71,8 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "filter_features"}}}, "then": {"$ref": "#/$defs/filter"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "select_features"}}}, "then": {"$ref": "#/$defs/select_features"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "take_cells"}}}, "then": {"$ref": "#/$defs/take_cells"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "sample"}}}, "then": {"$ref": "#/$defs/sample"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "downsample_counts"}}}, "then": {"$ref": "#/$defs/downsample_counts"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "normalize_total"}}}, "then": {"$ref": "#/$defs/normalize_total"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "log1p"}}}, "then": {"$ref": "#/$defs/log1p"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "scale"}}}, "then": {"$ref": "#/$defs/scale"}},
@@ -167,6 +169,31 @@
       "required": ["cell_ids"],
       "additionalProperties": false,
       "properties": {"method": true, "cell_ids": {"$ref": "#/$defs/strings"}}
+    },
+    "sample": {
+      "required": ["seed"],
+      "description": "Exactly one of n and fraction.",
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "n": {"$ref": "#/$defs/uint_or_null", "description": "Cells drawn, of each group with by."},
+        "fraction": {"$ref": "#/$defs/number_or_null", "description": "The share of the cells drawn."},
+        "by": {"$ref": "#/$defs/string_or_null", "description": "The cell column of the groups."},
+        "seed": {"$ref": "#/$defs/uint"}
+      }
+    },
+    "downsample_counts": {
+      "required": ["layer", "into", "seed"],
+      "description": "Exactly one of counts_per_cell and total_counts.",
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "layer": {"type": "string"},
+        "into": {"type": "string"},
+        "counts_per_cell": {"$ref": "#/$defs/uint_or_null"},
+        "total_counts": {"$ref": "#/$defs/uint_or_null"},
+        "seed": {"$ref": "#/$defs/uint"}
+      }
     },
     "normalize_total": {
       "required": ["layer", "into"],

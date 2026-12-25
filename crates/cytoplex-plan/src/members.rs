@@ -144,6 +144,11 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
         | Plan::SelectFeatures(_)
         | Plan::TakeCells(_)
         | Plan::Sink(_) => {}
+        Plan::SampleCells(node) => {
+            if let Some(by) = node.params().by() {
+                reads.insert(Member::CellColumn(by.to_owned()));
+            }
+        }
         Plan::Filter(node) => match node.params().predicate() {
             Predicate::Cells(predicate) => expr_reads(predicate, input, &mut reads),
             Predicate::Features(predicate) => expr_reads(predicate, input, &mut reads),
@@ -154,6 +159,7 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
         Plan::CrossCell(node) => match node.params().op() {
             CrossCellOp::Scale { layer, .. }
             | CrossCellOp::Tfidf { layer, .. }
+            | CrossCellOp::DownsampleCounts { layer, .. }
             | CrossCellOp::Lsi { layer, .. }
             | CrossCellOp::NormalizePearsonResiduals { layer, .. }
             | CrossCellOp::ScoreGenes { layer, .. }
@@ -234,6 +240,7 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
         | Plan::Filter(_)
         | Plan::SelectFeatures(_)
         | Plan::TakeCells(_)
+        | Plan::SampleCells(_)
         | Plan::Sink(_) => {}
         Plan::MapElementwise(node) => {
             writes.insert(Member::Layer(node.params().output_layer().to_owned()));
@@ -241,6 +248,7 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
         Plan::CrossCell(node) => match node.params().op() {
             CrossCellOp::Scale { into, .. }
             | CrossCellOp::Tfidf { into, .. }
+            | CrossCellOp::DownsampleCounts { into, .. }
             | CrossCellOp::NormalizePearsonResiduals { into, .. } => {
                 writes.insert(Member::Layer(into.clone()));
             }
