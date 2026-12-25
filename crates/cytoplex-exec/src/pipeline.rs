@@ -68,6 +68,7 @@ use crate::diffmap::{self, DiffmapStatistics, DptStatistics};
 use crate::elementwise::ElementwiseMaps;
 use crate::expression::Prepared;
 use crate::feature_steps::{FeatureStepKind, Features, collect_inputs, pass_layers};
+use crate::gene_scores::GeneScores;
 use crate::harmony::{self, HarmonyStatistics};
 use crate::held_input::{HeldInput, stream_baseline};
 use crate::held_store::HeldStore;
@@ -698,10 +699,7 @@ impl Pipeline {
         // One pass over the steps so far, keeping only the cells (task 5.11): the
         // layers are read only if a cell step reads them.
         let cells_source = |operators: &[Operator]| {
-            let reads_layers = operators.iter().any(|operator| match operator {
-                Operator::Cells(step) => step.reads_layers(),
-                _ => false,
-            });
+            let reads_layers = operators.iter().any(Operator::columns_need_layers);
             let (readers, operators): (_, Vec<Operator>) = if reads_layers {
                 (Arc::clone(&readers), operators.to_vec())
             } else {
@@ -1182,6 +1180,18 @@ impl Pipeline {
                 operators.push(Operator::Doublets(columns));
                 continue;
             }
+            if let (Accumulator::Sums(sums), CrossCellKind::GeneScores { layer, scores }) =
+                (&accumulator, &cross_cell.kind)
+            {
+                // Its genes are found among the features that reach it (issue #37).
+                let ids = tables.features()?.ids(&self.store)?;
+                let (found, columns) = sums.finish(layer, scores, &ids)?;
+                statistics
+                    .nodes
+                    .insert(cross_cell.node, NodeStatistics::GeneScores(Box::new(found)));
+                operators.push(Operator::GeneScores(columns));
+                continue;
+            }
             let (mut node_statistics, apply) = cross_cell.finish(accumulator);
             if let NodeStatistics::Pca(pca) = &mut node_statistics {
                 // The features its loadings' rows are (task 5.11).
@@ -1208,11 +1218,8 @@ impl Pipeline {
         // The output's stream reads the store only for the layers it outputs or a cell
         // step reads; without any, it streams the cells' rows through the cell steps
         // alone, with nothing to map.
-        let reads_layers = !self.output_layers.is_empty()
-            || operators.iter().any(|operator| match operator {
-                Operator::Cells(step) => step.reads_layers(),
-                _ => false,
-            });
+        let reads_layers =
+            !self.output_layers.is_empty() || operators.iter().any(Operator::columns_need_layers);
         let readers = if reads_layers {
             readers
         } else {
@@ -1522,6 +1529,24 @@ fn lower_node(
                 let kind = CrossCellKind::Scrublet {
                     layer: layer.clone(),
                     params: params.clone(),
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::ScoreGenes { layer, params } => {
+                let kind = CrossCellKind::GeneScores {
+                    layer: layer.clone(),
+                    scores: GeneScores::Genes(params.clone()),
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::ScoreGeneSets { layer, params } => {
+                let kind = CrossCellKind::GeneScores {
+                    layer: layer.clone(),
+                    scores: GeneScores::Sets(params.clone()),
                 };
                 Ok(Some(Stage::CrossCell(CrossCellStage::new(
                     index, passes, kind,

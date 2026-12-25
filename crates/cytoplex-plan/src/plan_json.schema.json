@@ -43,7 +43,7 @@
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells",
             "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "lsi", "highly_variable_genes", "pca", "with_cells",
-            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
+            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
       ]
@@ -90,6 +90,8 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "diffmap"}}}, "then": {"$ref": "#/$defs/diffmap"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "dpt"}}}, "then": {"$ref": "#/$defs/dpt"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "scrublet"}}}, "then": {"$ref": "#/$defs/scrublet"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "score_genes"}}}, "then": {"$ref": "#/$defs/score_genes"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "score_gene_sets"}}}, "then": {"$ref": "#/$defs/score_gene_sets"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_embedding"}}}, "then": {"$ref": "#/$defs/with_embedding"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "metacells"}}}, "then": {"$ref": "#/$defs/metacells"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "harmony_integrate"}}}, "then": {"$ref": "#/$defs/harmony_integrate"}},
@@ -460,6 +462,53 @@
         "seed": {"$ref": "#/$defs/uint"},
         "score_into": {"type": "string"},
         "predicted_into": {"type": "string"}
+      }
+    },
+    "score_genes": {
+      "required": ["layer", "gene_list", "ctrl_as_ref", "ctrl_size", "n_bins", "seed", "into"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "layer": {"type": "string"},
+        "gene_list": {"type": "array", "items": {"type": "string"}, "description": "Feature IDs."},
+        "gene_pool": {"oneOf": [{"type": "null"}, {"type": "array", "items": {"type": "string"}}], "description": "null: every feature."},
+        "ctrl_as_ref": {"type": "boolean"},
+        "ctrl_size": {"$ref": "#/$defs/uint"},
+        "n_bins": {"$ref": "#/$defs/uint"},
+        "seed": {"$ref": "#/$defs/uint"},
+        "into": {"type": "string"}
+      }
+    },
+    "score_gene_sets": {
+      "required": ["layer", "sets", "scoring", "min_targets", "into"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "layer": {"type": "string"},
+        "sets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "targets"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string"},
+              "targets": {"type": "array", "items": {"type": "string"}, "description": "Feature IDs."},
+              "weights": {"oneOf": [{"type": "null"}, {"type": "array", "items": {"type": "number"}}], "description": "One per target; null: each is 1."}
+            }
+          }
+        },
+        "scoring": {
+          "type": "object",
+          "required": ["name"],
+          "properties": {
+            "name": {"enum": ["ulm", "aucell"]},
+            "n_up": {"$ref": "#/$defs/uint_or_null", "description": "aucell; null: 5% of the features."},
+            "seed": {"$ref": "#/$defs/uint", "description": "aucell."}
+          }
+        },
+        "min_targets": {"$ref": "#/$defs/uint"},
+        "into": {"type": "string"}
       }
     },
     "sink": {

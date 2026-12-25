@@ -1047,6 +1047,38 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                 .with_column(Column::new(params.predicted_into.as_str().into(), calls))
                 .unwrap();
         }
+        CrossCellOp::ScoreGenes {
+            layer: name,
+            params,
+        } => {
+            // A stand-in: each cell's total times the genes listed.
+            let scores: Vec<f64> = layer(data, name)?
+                .iter()
+                .map(|row| row.iter().sum::<f64>() * params.gene_list.len() as f64)
+                .collect();
+            data.cells
+                .with_column(Column::new(params.into.as_str().into(), scores))
+                .unwrap();
+        }
+        CrossCellOp::ScoreGeneSets {
+            layer: name,
+            params,
+        } => {
+            // A stand-in: each cell's total times the place of the set.
+            let totals: Vec<f64> = layer(data, name)?
+                .iter()
+                .map(|row| row.iter().sum::<f64>())
+                .collect();
+            for (place, column) in params.columns().into_iter().enumerate() {
+                let scores: Vec<f64> = totals
+                    .iter()
+                    .map(|total| total * (place + 1) as f64)
+                    .collect();
+                data.cells
+                    .with_column(Column::new(column.name.as_str().into(), scores))
+                    .unwrap();
+            }
+        }
     }
     Ok(())
 }

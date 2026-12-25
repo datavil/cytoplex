@@ -208,6 +208,7 @@ def test_peek_after_collect(store: Path) -> None:
         ("with_cells", "embedding:X_pca"),
         ("leiden", "graph:connectivities"),
         ("scrublet", "layer:counts"),
+        ("score_genes", "layer:counts"),
         ("with_cells", "layer:fresh"),
     ],
 )
@@ -227,6 +228,9 @@ def test_peek_refuses_a_cell_table_that_needs_the_matrix(
         ),
         ("leiden", "graph:connectivities"): atlas.leiden(seed=0, into="cluster"),
         ("scrublet", "layer:counts"): atlas.scrublet(layer="counts", seed=0),
+        ("score_genes", "layer:counts"): atlas.score_genes(
+            ["ENSG01"], layer="counts", seed=0
+        ),
         ("with_cells", "layer:fresh"): atlas.log1p(
             layer="counts", into="fresh"
         ).with_cells(total=total_counts(layer="fresh")),

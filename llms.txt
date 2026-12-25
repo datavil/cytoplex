@@ -1003,6 +1003,45 @@ Score every cell as a possible doublet (scanpy's ``pp.scrublet``).
 SCRUBLET "counts" -> ["doublet_score", "predicted_doublet"] sim_doublet_ratio=2 expected_doublet_rate=0.05 stdev_doublet_rate=0.02 n_prin_comps=30 n_neighbors=auto threshold=auto seed=0
 ```
 
+### Atlas.score_genes
+
+```python
+Atlas.score_genes(gene_list: Sequence[str], /, *, by: Literal['id', 'symbol'] = 'id', layer: str | None = None, into: str = 'score', ctrl_as_ref: bool = True, ctrl_size: int | None = None, gene_pool: Sequence[str] | None = None, n_bins: int | None = None, seed: int) -> Atlas
+```
+
+Score each cell for a list of genes (scanpy's ``tl.score_genes``).
+
+```python
+>>> atlas = scan(store).normalize_total(1e4, layer="counts").log1p()
+>>> scored = atlas.score_genes(["CD3E"], by="symbol", n_bins=2, into="t_cell", seed=0)
+>>> print(str(scored).splitlines()[0])
+SCORE_GENES "log1p" -> "t_cell" gene_list=['ENSG01'] ctrl_as_ref=true ctrl_size=50 n_bins=2 seed=0
+>>> scored.pull("t_cell").dtype
+Float64
+```
+
+### Atlas.score_gene_sets
+
+```python
+Atlas.score_gene_sets(network: polars.DataFrame, /, *, by: Literal['id', 'symbol'] = 'id', method: Literal['ulm', 'aucell'] = 'ulm', layer: str | None = None, into: str | None = None, min_targets: int | None = None, n_up: int | None = None, seed: int | None = None) -> Atlas
+```
+
+Score each cell for every gene set of a network (decoupler's ``mt.ulm`` and ``mt.aucell``).
+
+```python
+>>> import polars as pl
+>>> network = pl.DataFrame({
+...     "source": ["TF1", "TF1", "TF2"],
+...     "target": ["ENSG01", "ENSG03", "ENSG03"],
+...     "weight": [1.0, -1.0, 1.0],
+... })
+>>> atlas = scan(store).score_gene_sets(network, layer="counts", min_targets=1)
+>>> print(str(atlas).splitlines()[0])
+SCORE_GENE_SETS "counts" -> "ulm_*" sets=['TF1', 'TF2'] targets=3 method=ulm min_targets=1
+>>> atlas.select("ulm_TF1", "ulm_TF2").columns
+['cell_id', 'ulm_TF1', 'ulm_TF2']
+```
+
 ### Atlas.rank_genes_groups
 
 ```python

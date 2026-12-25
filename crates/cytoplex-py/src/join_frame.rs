@@ -92,7 +92,7 @@ pub(crate) fn joined_frame(
 }
 
 /// The name of the dtype class of `series`, without its parameters.
-fn dtype_name(series: &Bound<'_, PyAny>) -> PyResult<String> {
+pub(crate) fn dtype_name(series: &Bound<'_, PyAny>) -> PyResult<String> {
     series
         .getattr("dtype")?
         .call_method0("base_type")?
@@ -100,7 +100,7 @@ fn dtype_name(series: &Bound<'_, PyAny>) -> PyResult<String> {
         .extract()
 }
 
-fn text(py: Python<'_>, series: &Bound<'_, PyAny>) -> PyResult<Vec<Option<String>>> {
+pub(crate) fn text(py: Python<'_>, series: &Bound<'_, PyAny>) -> PyResult<Vec<Option<String>>> {
     let string = py.import("polars")?.getattr("String")?;
     series
         .call_method1("cast", (string,))?

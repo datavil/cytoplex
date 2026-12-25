@@ -161,7 +161,9 @@ use cytoplex_core::{
 use crate::cross_cell::{CrossCellOp, HvgFlavor, pca_components};
 use crate::device_placement::DeviceRequest;
 use crate::diffmap::diffmap_basis_columns;
-use crate::estimate_tables::{ASSUMED_CATEGORY_BYTES, TableReads, table_bytes};
+use crate::estimate_tables::{
+    ASSUMED_CATEGORY_BYTES, ASSUMED_STRING_BYTES, TableReads, table_bytes,
+};
 use crate::filter::Predicate;
 use crate::join_table::{JoinTable, JoinedValues};
 use crate::map_elementwise::ElementwiseOp;
@@ -1094,7 +1096,9 @@ fn held_input_bytes(node: &OptimizedNode, input: &PlanSchema, sizes: &BlockSizes
         | CrossCellOp::Pca { layer, .. }
         | CrossCellOp::Lsi { layer, .. }
         | CrossCellOp::Tfidf { layer, .. }
-        | CrossCellOp::Scrublet { layer, .. } => layer,
+        | CrossCellOp::Scrublet { layer, .. }
+        | CrossCellOp::ScoreGenes { layer, .. }
+        | CrossCellOp::ScoreGeneSets { layer, .. } => layer,
     };
     let Some(layer) = input.layer(layer) else {
         return 0;
@@ -1550,6 +1554,10 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
                 CrossCellOp::Pca { .. } | CrossCellOp::Lsi { .. } => 0,
                 // Its leaves hold the gathered rows, counted in `statistics_bytes`.
                 CrossCellOp::Scrublet { .. } => 0,
+                // A sum and a flag per feature (issue #37).
+                CrossCellOp::ScoreGenes { .. } | CrossCellOp::ScoreGeneSets { .. } => {
+                    n_features * 16
+                }
             },
             // A feature step's per-feature QC metrics (task 6.13): detected cells and a sum
             // per feature, for each layer read.
@@ -1630,6 +1638,15 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                 // Counted in `pca_working_memory`.
                 CrossCellOp::Pca { .. } | CrossCellOp::Lsi { .. } => 0,
                 CrossCellOp::Scrublet { layer, params } => scrublet_bytes(layer, params, input),
+                // The feature sums and IDs, then what a cell's features count for: the
+                // targets as a sparse matrix, and AUCell's order of the features.
+                CrossCellOp::ScoreGenes { .. } => {
+                    n_features * (32 + u128::from(ASSUMED_STRING_BYTES))
+                }
+                CrossCellOp::ScoreGeneSets { params, .. } => {
+                    n_features * (64 + u128::from(ASSUMED_STRING_BYTES))
+                        + params.n_edges() as u128 * 32
+                }
             },
             _ => 0,
         },

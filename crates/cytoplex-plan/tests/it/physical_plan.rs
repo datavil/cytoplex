@@ -13,9 +13,9 @@ use std::sync::Arc;
 
 use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, FeatureQcMetric, Literal};
 use cytoplex_plan::{
-    Blocks, Cluster, ClusterMethod, Device, HvgFlavor, Member, Metric, NeighborSearch, Neighbors,
-    OptimizeOptions, Output, PCA_MAX_POWER_ITERATIONS, PhysicalOptions, PhysicalPlan, Plan, Sink,
-    physical_plan,
+    Blocks, Cluster, ClusterMethod, Device, GeneSet, GeneSetMethod, HvgFlavor, Member, Metric,
+    NeighborSearch, Neighbors, OptimizeOptions, Output, PCA_MAX_POWER_ITERATIONS, PhysicalOptions,
+    PhysicalPlan, Plan, ScoreGeneSets, ScoreGenes, Sink, physical_plan,
 };
 
 use support::scan;
@@ -204,6 +204,34 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
                 .unwrap(),
             2,
             2,
+            C,
+        ),
+        (
+            "score_genes",
+            base.score_genes(Some("counts"), ScoreGenes::new(vec!["G1".to_owned()]))
+                .unwrap(),
+            2,
+            1,
+            C,
+        ),
+        (
+            "score_gene_sets",
+            base.score_gene_sets(
+                Some("counts"),
+                ScoreGeneSets {
+                    sets: Arc::new([GeneSet {
+                        name: "a".to_owned(),
+                        targets: vec!["G1".to_owned()],
+                        weights: None,
+                    }]),
+                    method: GeneSetMethod::Ulm,
+                    min_targets: 1,
+                    into: "ulm".to_owned(),
+                },
+            )
+            .unwrap(),
+            2,
+            1,
             C,
         ),
         (

@@ -155,7 +155,9 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
             CrossCellOp::Scale { layer, .. }
             | CrossCellOp::Tfidf { layer, .. }
             | CrossCellOp::Lsi { layer, .. }
-            | CrossCellOp::NormalizePearsonResiduals { layer, .. } => {
+            | CrossCellOp::NormalizePearsonResiduals { layer, .. }
+            | CrossCellOp::ScoreGenes { layer, .. }
+            | CrossCellOp::ScoreGeneSets { layer, .. } => {
                 reads.insert(Member::Layer(layer.clone()));
             }
             CrossCellOp::Pca {
@@ -254,6 +256,14 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
                 writes.insert(Member::Embedding(loadings_name(into)));
             }
             CrossCellOp::Scrublet { params, .. } => {
+                for column in params.columns() {
+                    writes.insert(Member::CellColumn(column.name));
+                }
+            }
+            CrossCellOp::ScoreGenes { params, .. } => {
+                writes.insert(Member::CellColumn(params.into.clone()));
+            }
+            CrossCellOp::ScoreGeneSets { params, .. } => {
                 for column in params.columns() {
                     writes.insert(Member::CellColumn(column.name));
                 }

@@ -23,8 +23,8 @@ use cytoplex_error::CytoplexError;
 use cytoplex_exec::SinkMode;
 use cytoplex_plan::{
     AggregateHow, ChainStep, Cluster, ClusterMethod, DeviceRequest, Diffmap, Dpt, Explain,
-    HarmonyIntegrate, Lsi, Metacells, Neighbors, PearsonResiduals, PhysicalOptions, Plan, Scrublet,
-    Tfidf, Umap,
+    HarmonyIntegrate, Lsi, Metacells, Neighbors, PearsonResiduals, PhysicalOptions, Plan,
+    ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, Umap,
 };
 use cytoplex_store::{AtlasSource, StoreLayout};
 use pyo3::prelude::*;
@@ -38,7 +38,7 @@ use crate::expr::{AnyExpr, PyCellExpr, PyFeatureExpr, SidedExpr, axis_argument};
 use crate::handles::{PyEmbedding, PyGraph, PyMatrix, PyModality, PyTable};
 use crate::pca_features::PcaFeatures;
 use crate::run::run_plan;
-use crate::{chain, deseq2, handoff, join_frame, rank_genes, terminal};
+use crate::{chain, deseq2, gene_network, handoff, join_frame, rank_genes, terminal};
 
 /// A lazy, immutable plan over a cytoplex store.
 ///
@@ -2556,6 +2556,264 @@ impl Atlas {
             predicted_into,
         };
         self.derive(py, self.plan.scrublet(layer, parameters))
+    }
+
+    /// Score each cell for a list of genes (scanpy's ``tl.score_genes``).
+    ///
+    /// Adds one cell column: the mean of the listed genes in the cell less the mean of
+    /// reference genes of similar expression. As scanpy: the genes of ``gene_pool`` are cut
+    /// into bins by their mean over the cells, and ``ctrl_size`` genes are drawn from each bin
+    /// that holds a listed gene. One seed draws the genes scanpy's ``random_state`` draws.
+    /// Use a normalised, log-transformed layer. The layer is read twice, a block at a time.
+    ///
+    /// Parameters
+    /// ----------
+    /// gene_list : list of str
+    ///     The genes scored: feature IDs, or symbols with ``by="symbol"``. Those the plan does
+    ///     not have are ignored, with a ``UserWarning``; those an earlier filter on data drops
+    ///     are left out when the plan runs.
+    /// by : {"id", "symbol"}, default="id"
+    ///     Whether ``gene_list`` and ``gene_pool`` hold feature IDs or symbols.
+    /// layer : str or None, default=None
+    ///     The layer scored; ``None`` for the layer the latest ``normalize_total``,
+    ///     ``log1p`` or ``scale`` of the plan wrote, else the default layer.
+    /// into : str, default="score"
+    ///     The cell column written (scanpy's ``score_name``).
+    /// ctrl_as_ref : bool, default=True
+    ///     Whether listed genes count among the genes drawn from a bin, and are taken out
+    ///     after the draw, as in scanpy 1; ``False`` takes them out before it.
+    /// ctrl_size : int, default=50
+    ///     Reference genes drawn from each bin.
+    /// gene_pool : list of str or None, default=None
+    ///     The genes the reference genes are drawn from, listed genes included; ``None`` for
+    ///     every feature.
+    /// n_bins : int, default=25
+    ///     Bins of mean expression.
+    /// seed : int
+    ///     Seed of the draws (R7, R11), up to 4294967295; scanpy's default is 0.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: no listed gene is a feature of the plan, ``gene_pool`` lacks one, an
+    ///     argument is out of range or ``into`` is not a valid column name. When the plan
+    ///     runs: a value of the layer is not finite, there are too few genes for the bins, or
+    ///     no reference gene is left.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``layer`` is not a layer of the plan.
+    /// ResolutionError
+    ///     ``CP-E204``: a symbol of several features. ``CP-E210``: symbols on a store
+    ///     without them. ``CP-E214``: ``by`` is not ``"id"`` or ``"symbol"``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).normalize_total(1e4, layer="counts").log1p()
+    /// >>> scored = atlas.score_genes(["CD3E"], by="symbol", n_bins=2, into="t_cell", seed=0)
+    /// >>> print(str(scored).splitlines()[0])
+    /// SCORE_GENES "log1p" -> "t_cell" gene_list=['ENSG01'] ctrl_as_ref=true ctrl_size=50 n_bins=2 seed=0
+    /// >>> scored.pull("t_cell").dtype
+    /// Float64
+    #[pyo3(signature = (
+        gene_list,
+        /,
+        *,
+        by = "id",
+        layer = None,
+        into = "score",
+        ctrl_as_ref = true,
+        ctrl_size = None,
+        gene_pool = None,
+        n_bins = None,
+        seed
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn score_genes(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "collections.abc.Sequence[builtins.str]", imports = ("collections.abc",)))]
+        gene_list: &Bound<'_, PyAny>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"id\", \"symbol\"]", imports = ("typing",)))]
+        by: &str,
+        layer: Option<&str>,
+        into: &str,
+        ctrl_as_ref: bool,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        ctrl_size: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "collections.abc.Sequence[builtins.str] | None", imports = ("collections.abc",)))]
+        gene_pool: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))] n_bins: Option<
+            &Bound<'_, PyAny>,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
+            '_,
+            PyAny,
+        >,
+    ) -> PyResult<Self> {
+        const METHOD: &str = "score_genes";
+        let by_symbol = by_symbol(py, METHOD, by)?;
+        let named = |parameter: &str, value: &Bound<'_, PyAny>| {
+            let names = chain::strings(py, METHOD, parameter, value)?;
+            self.plan
+                .features_named(METHOD, &names, by_symbol)
+                .map_err(|error| to_py_err(py, &error))
+        };
+        let (genes, missing) = named("gene_list", gene_list)?;
+        let pool = gene_pool
+            .map(|pool| named("gene_pool", pool))
+            .transpose()?
+            .map(|(pool, _)| pool.into());
+        let defaults = ScoreGenes::new(genes);
+        let params = ScoreGenes {
+            gene_pool: pool,
+            ctrl_as_ref,
+            ctrl_size: chain::optional_integer(py, METHOD, "ctrl_size", ctrl_size, 1)?
+                .unwrap_or(defaults.ctrl_size),
+            n_bins: chain::optional_integer(py, METHOD, "n_bins", n_bins, 2)?
+                .unwrap_or(defaults.n_bins),
+            seed: chain::integer(py, METHOD, "seed", seed, 0)?,
+            into: into.to_owned(),
+            ..defaults
+        };
+        let scored = self.derive(py, self.plan.score_genes(layer, params))?;
+        gene_network::warn_ignored(py, &missing)?;
+        Ok(scored)
+    }
+
+    /// Score each cell for every gene set of a network (decoupler's ``mt.ulm`` and
+    /// ``mt.aucell``).
+    ///
+    /// Adds one ``Float64`` cell column per set, named ``<into>_<source>``: the activity of
+    /// a transcription factor (CollecTRI), a pathway (PROGENy) or any gene set (MSigDB) in
+    /// each cell. Give the network as decoupler does, such as
+    /// ``pl.from_pandas(decoupler.op.collectri())``. The sets are scored one cell at a time
+    /// over the features some cell has a value for. The layer is read twice, a block at a
+    /// time.
+    ///
+    /// Parameters
+    /// ----------
+    /// network : polars.DataFrame
+    ///     One row per set and target: ``source`` (the set), ``target`` (the feature) and,
+    ///     optionally, ``weight`` (1 without it). Other columns and targets the plan does not
+    ///     have are ignored.
+    /// by : {"id", "symbol"}, default="id"
+    ///     Whether ``target`` holds feature IDs or symbols.
+    /// method : {"ulm", "aucell"}, default="ulm"
+    ///     ``"ulm"``: the t-value of the slope of the cell's values on the set's weights (0
+    ///     for a feature that is no target), positive for an active set. ``"aucell"``: how
+    ///     early the targets come among the cell's features, highest value first, from 0 to 1;
+    ///     it ignores ``weight``.
+    /// layer : str or None, default=None
+    ///     The layer scored; ``None`` for the layer the latest ``normalize_total``,
+    ///     ``log1p`` or ``scale`` of the plan wrote, else the default layer. Use a
+    ///     log-transformed layer for ``"ulm"``.
+    /// into : str or None, default=None
+    ///     The start of the columns' names; ``None`` for the method's name (``ulm_STAT1``).
+    /// min_targets : int, default=5
+    ///     The least targets of a set (decoupler's ``tmin``). A set with fewer among the
+    ///     plan's features gets no column. One that falls short only when the plan runs
+    ///     (an earlier filter on data drops its targets, or no cell has them) is null.
+    /// n_up : int or None, default=None
+    ///     For ``"aucell"``: the features from the top that count; ``None`` for 5% of them.
+    /// seed : int, default=0
+    ///     For ``"aucell"``: seed of the order in which features of equal value are ranked
+    ///     (R7, R11). 0 gives decoupler's order.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. The network is copied into the plan once, so
+    ///     the plan JSON and a store's provenance hold it whole. Nothing is read from the
+    ///     store. A cell without values is null in every column.
+    ///
+    /// Raises
+    /// ------
+    /// ExpressionError
+    ///     ``CP-E205``: ``network`` is not a ``polars.DataFrame``.
+    /// PlanError
+    ///     ``CP-E215``: ``network`` lacks a column, holds a null, a weight that is not
+    ///     finite, a pair twice or a symbol of several features, or no set has
+    ///     ``min_targets`` targets; an argument is out of range, or a column name is not valid
+    ///     (a set's name with a ``:``). When the plan runs: a value of the layer is not
+    ///     finite, or ``n_up`` is more than the features.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``layer`` is not a layer of the plan.
+    /// ResolutionError
+    ///     ``CP-E210``: symbols on a store without them. ``CP-E214``: ``by`` or ``method``
+    ///     is none of the values above.
+    ///
+    /// Examples
+    /// --------
+    /// >>> import polars as pl
+    /// >>> network = pl.DataFrame({
+    /// ...     "source": ["TF1", "TF1", "TF2"],
+    /// ...     "target": ["ENSG01", "ENSG03", "ENSG03"],
+    /// ...     "weight": [1.0, -1.0, 1.0],
+    /// ... })
+    /// >>> atlas = scan(store).score_gene_sets(network, layer="counts", min_targets=1)
+    /// >>> print(str(atlas).splitlines()[0])
+    /// SCORE_GENE_SETS "counts" -> "ulm_*" sets=['TF1', 'TF2'] targets=3 method=ulm min_targets=1
+    /// >>> atlas.select("ulm_TF1", "ulm_TF2").columns
+    /// ['cell_id', 'ulm_TF1', 'ulm_TF2']
+    #[pyo3(signature = (
+        network,
+        /,
+        *,
+        by = "id",
+        method = "ulm",
+        layer = None,
+        into = None,
+        min_targets = None,
+        n_up = None,
+        seed = None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn score_gene_sets(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "polars.DataFrame", imports = ("polars",)))]
+        network: &Bound<'_, PyAny>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"id\", \"symbol\"]", imports = ("typing",)))]
+        by: &str,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"ulm\", \"aucell\"]", imports = ("typing",)))]
+        method: &str,
+        layer: Option<&str>,
+        into: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        min_targets: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))] n_up: Option<
+            &Bound<'_, PyAny>,
+        >,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))] seed: Option<
+            &Bound<'_, PyAny>,
+        >,
+    ) -> PyResult<Self> {
+        const METHOD: &str = "score_gene_sets";
+        let by_symbol = by_symbol(py, METHOD, by)?;
+        let n_up = chain::optional_integer(py, METHOD, "n_up", n_up, 2)?;
+        let seed = chain::optional_integer(py, METHOD, "seed", seed, 0)?.unwrap_or(0);
+        let scoring =
+            chain::gene_set_method(method, n_up, seed).map_err(|error| to_py_err(py, &error))?;
+        let min_targets =
+            chain::optional_integer(py, METHOD, "min_targets", min_targets, 1)?.unwrap_or(5);
+        let rows = gene_network::rows(py, network)?;
+        let plan = self
+            .plan
+            .gene_sets(METHOD, &rows, by_symbol, min_targets)
+            .and_then(|sets| {
+                let params = ScoreGeneSets {
+                    sets: sets.into(),
+                    method: scoring,
+                    min_targets,
+                    into: into.unwrap_or(method).to_owned(),
+                };
+                self.plan.score_gene_sets(layer, params)
+            });
+        self.derive(py, plan)
     }
 
     /// Rank the features of each group by a differential expression test (scanpy's

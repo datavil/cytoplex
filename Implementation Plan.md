@@ -114,10 +114,10 @@ The gaps rated 7 or more against the single-cell best practices book (feature-ga
   - Depends: 2.6, 6.8
   - Done when: the estimated contamination fraction and corrected counts match SoupX on a fixture exported from R, within stated tolerances; the soup sum and the correction both stream.
   - Parity: the test is written with the task, against the reference package named above; its [tolerances](tests/parity/tolerances.toml) entry is added then.
-- [ ] **6.26 Gene set and TF activity scores.** A per-cell scoring step for a weighted gene-set network (ULM first, then AUCell), taking the network as a Polars frame (CollecTRI, PROGENy or MSigDB supplied by the user, e.g. from decoupler), plus scanpy's `score_genes`. Origin: decoupler (Python and R), scanpy. Significance 7/10: pathway and transcription-factor activity per cell.
+- [x] **6.26 Gene set and TF activity scores.** A per-cell scoring step for a weighted gene-set network (ULM first, then AUCell), taking the network as a Polars frame (CollecTRI, PROGENy or MSigDB supplied by the user, e.g. from decoupler), plus scanpy's `score_genes`. Origin: decoupler (Python and R), scanpy. Significance 7/10: pathway and transcription-factor activity per cell.
   - Depends: 6.2
   - Done when: ULM, AUCell and `score_genes` results match decoupler and scanpy on pbmc3k within stated tolerances; scoring streams with one block in memory.
-  - Parity: the test is written with the task, against the reference package named above; its [tolerances](tests/parity/tolerances.toml) entry is added then.
+  - Parity: [test_gene_scores.py](tests/test_gene_scores.py), against scanpy and decoupler; [tolerances](tests/parity/tolerances.toml).
 - [ ] **6.27 CellTypist annotation.** Apply a CellTypist logistic-regression model (its saved weights) as a per-cell streamed score, with majority voting over clusters. Origin: CellTypist (Python). Significance 7/10: automated cell-type labels from a pretrained reference.
   - Depends: 6.2, 6.8
   - Done when: predicted labels and probabilities equal `celltypist.annotate` on pbmc3k with a published model, with and without majority voting.

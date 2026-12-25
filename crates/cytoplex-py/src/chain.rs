@@ -8,7 +8,7 @@
 
 use cytoplex_algo::{DifferentialTest, PValueCorrection};
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::{HvgFlavor, Metric, NeighborSearch, UmapInit};
+use cytoplex_plan::{GeneSetMethod, HvgFlavor, Metric, NeighborSearch, UmapInit};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyFloat, PyInt, PyString, PyTuple};
@@ -90,6 +90,23 @@ pub fn search(value: &str) -> Result<NeighborSearch, CytoplexError> {
         &[
             ("exact", NeighborSearch::Exact),
             ("approximate", NeighborSearch::Approximate),
+        ],
+    )
+}
+
+/// `method` of `score_gene_sets`, with the arguments only `aucell` takes.
+pub fn gene_set_method(
+    value: &str,
+    n_up: Option<u64>,
+    seed: u64,
+) -> Result<GeneSetMethod, CytoplexError> {
+    choose(
+        "score_gene_sets",
+        "method",
+        value,
+        &[
+            ("ulm", GeneSetMethod::Ulm),
+            ("aucell", GeneSetMethod::Aucell { n_up, seed }),
         ],
     )
 }

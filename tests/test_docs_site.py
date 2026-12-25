@@ -50,6 +50,7 @@ NAMES: dict[str, object] = {
     "qc": cytoplex.qc,
     "atlas": _cytoplex.Atlas,
     "adata": None,
+    "network": None,
     "frame": pl.DataFrame(),
 }
 # The public classes of the extension, by name: what a call may return.

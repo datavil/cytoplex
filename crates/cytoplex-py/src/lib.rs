@@ -16,6 +16,7 @@ pub mod deseq2;
 pub mod errors;
 pub mod expr;
 pub mod from_anndata;
+pub mod gene_network;
 pub mod handles;
 pub mod handoff;
 pub mod join_frame;

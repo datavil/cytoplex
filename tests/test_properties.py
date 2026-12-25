@@ -26,6 +26,7 @@ other cases (``CYTOPLEX_PROPERTY_SCALE=20 uv run pytest tests/test_properties.py
 
 import gzip
 import itertools
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -34,6 +35,7 @@ from typing import Any
 import cytoplex
 import cytoplex.qc
 import numpy as np
+import polars as pl
 import pytest
 from cytoplex import _cytoplex, feature_column
 from hypothesis import event, given
@@ -519,6 +521,43 @@ def _scrublet(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"scrublet({layer})")
 
 
+def _gene_scores(data: st.DataObject, chain: _Chain) -> _Chain | None:
+    layer = _layer(data, chain)
+    features = data.draw(
+        st.lists(
+            st.sampled_from([f"G{feature}" for feature in range(_N_FEATURES)]),
+            min_size=1,
+            max_size=6,
+            unique=True,
+        ),
+        label="scored",
+    )
+    method = data.draw(st.sampled_from(("genes", "ulm", "aucell")), label="scores")
+
+    def score() -> _cytoplex.Atlas:
+        if method == "genes":
+            return chain.atlas.score_genes(features, layer=layer, n_bins=2, seed=3)
+        network = pl.DataFrame(
+            {
+                "source": ["a", "b"] * len(features),
+                "target": [feature for feature in features for _ in range(2)],
+                "weight": [float(index % 5 - 2) for index in range(2 * len(features))],
+            }
+        )
+        return chain.atlas.score_gene_sets(
+            network,
+            layer=layer,
+            method="ulm" if method == "ulm" else "aucell",
+            min_targets=1,
+            n_up=2 if method == "aucell" else None,
+        )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)  # features no longer there
+        atlas = attempt(score)
+    return atlas and chain.add(atlas, f"scores({layer}, {method})")
+
+
 _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _with_cells,
     _with_features,
@@ -538,6 +577,7 @@ _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _cluster,
     _umap,
     _scrublet,
+    _gene_scores,
 )
 
 
@@ -570,7 +610,13 @@ _STAGES: tuple[tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...], ...
     ),
     (_normalize_total,),
     (_log1p, _tfidf),
-    (_scale, _pearson_residuals, _highly_variable_features, _filter_features),
+    (
+        _scale,
+        _pearson_residuals,
+        _highly_variable_features,
+        _filter_features,
+        _gene_scores,
+    ),
     (_pca, _lsi),
     (_neighbors,),
     (_cluster, _umap),

@@ -32,7 +32,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 4 | Analytic Pearson residuals (normalization and HVG flavor) | `flavor="pearson_residuals"` and `normalize_pearson_residuals` (issue #40) | 7 | **6.23 Pearson residuals.** `normalize_pearson_residuals(theta, clip)` as a lazy per-block map from gene and cell totals (two statistics passes), and `highly_variable_genes(flavor="pearson_residuals")`; parity with `sc.experimental.pp`. |
 | 5 | Deviance-based feature selection (scry) | missing | 7 | **6.24 Deviance gene selection.** `highly_variable_genes(flavor="deviance")` (binomial deviance per gene on counts, optional `batch_key`), parity with scry's `devianceFeatureSelection`. One streamed pass. |
 | 6 | Ambient RNA removal (SoupX) | missing | 7 | **6.25 Ambient RNA.** Import the raw (unfiltered) 10x matrix as a second source, estimate the soup profile from empty droplets, correct counts per cluster (SoupX method), parity with SoupX on a fixture. Soup sum and correction both stream. |
-| 7 | Gene set and TF activity scoring (decoupler ULM / AUCell, PROGENy, CollecTRI; `score_genes`) | missing | 7 | **6.26 Gene set scores.** A per-cell scoring step for a weighted gene set network (ULM, then AUCell), taking the network as a Polars frame (user supplies CollecTRI, PROGENy or MSigDB from decoupler); parity with decoupler. |
+| 7 | Gene set and TF activity scoring (decoupler ULM / AUCell, PROGENy, CollecTRI; `score_genes`) | `score_genes` and `score_gene_sets` (`ulm`, `aucell`; issue #37) | 7 | **6.26 Gene set scores.** A per-cell scoring step for a weighted gene set network (ULM, then AUCell), taking the network as a Polars frame (user supplies CollecTRI, PROGENy or MSigDB from decoupler); parity with decoupler. |
 | 8 | Automated annotation with a pretrained classifier (CellTypist) | missing | 7 | **6.27 CellTypist models.** Apply a CellTypist logistic-regression model (its JSON/pkl weights) as a per-cell streamed score with majority voting over clusters; parity with `celltypist.annotate`. |
 | 9 | Marker-gene helpers (`pts` fractions, `filter_rank_genes_groups`) | partial (`rank_genes_groups` t-test and Wilcoxon; no fractions or filter) | 6 | |
 | 10 | Doublet detection by scDblFinder | partial (`scrublet` present) | 6 | |
@@ -177,8 +177,8 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | [scCODA / tascCODA](https://www.sc-best-practices.org/conditions/compositional) | pertpy | Py | Bayesian test of cell-type proportions | partial (counts via `select` + Polars; no model) | 6 |
 | [Milo](https://www.sc-best-practices.org/conditions/compositional) | pertpy, miloR | Py, R | differential abundance in kNN neighbourhoods | missing | 5 |
 | [GSEA on ranked statistics](https://www.sc-best-practices.org/conditions/gsea-pathway) | decoupler (fgsea method) | Py | enrichment of gene sets in a contrast | missing | 6 |
-| [ULM / AUCell per-cell scores](https://www.sc-best-practices.org/conditions/gsea-pathway) | decoupler | Py | per-cell activity of a gene set | missing | 7 |
-| [PROGENy, MSigDB resources](https://www.sc-best-practices.org/conditions/gsea-pathway) | decoupler (OmniPath) | Py | pathway footprints and gene sets | missing (resource; cytoplex would take them as a frame) | 5 |
+| [ULM / AUCell per-cell scores](https://www.sc-best-practices.org/conditions/gsea-pathway) | decoupler | Py | per-cell activity of a gene set | present (`score_gene_sets`) | 7 |
+| [PROGENy, MSigDB resources](https://www.sc-best-practices.org/conditions/gsea-pathway) | decoupler (OmniPath) | Py | pathway footprints and gene sets | partial (`score_gene_sets` takes them as a frame; no download) | 5 |
 | [Guide assignment](https://www.sc-best-practices.org/conditions/perturbation-modeling) | pertpy | Py | give each cell its CRISPR guide | missing | 3 |
 | [Mixscape](https://www.sc-best-practices.org/conditions/perturbation-modeling) | pertpy | Py | split perturbed from escaping cells | missing | 4 |
 | [E-distance and E-test](https://www.sc-best-practices.org/conditions/perturbation-modeling) | pertpy | Py | size and test of a perturbation's effect | missing | 4 |
@@ -188,7 +188,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
 | [LIANA consensus, CellPhoneDB](https://www.sc-best-practices.org/mechanisms/cell-cell-communication) | liana | Py | ligand-receptor scores between clusters | partial (`aggregate(how="mean")` gives cluster means; no fractions or scoring) | 5 |
-| [TF activity from CollecTRI (ULM)](https://www.sc-best-practices.org/mechanisms/gene-regulatory-networks) | decoupler | Py | TF activity from its targets' expression | missing (same kernel as 3.6's ULM) | 6 |
+| [TF activity from CollecTRI (ULM)](https://www.sc-best-practices.org/mechanisms/gene-regulatory-networks) | decoupler | Py | TF activity from its targets' expression | present (`score_gene_sets`) | 6 |
 | [SCENIC / SCENIC+](https://www.sc-best-practices.org/mechanisms/gene-regulatory-networks) | pySCENIC, scenicplus | Py | GRN inference; the book prefers prior networks | missing (interop) | 2 |
 
 ### 3.8 Spatial

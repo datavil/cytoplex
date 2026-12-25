@@ -28,7 +28,8 @@ use std::time::Duration;
 use cytoplex_core::{FeatureIds, Tiling};
 use cytoplex_exec::{CellValues, ExecuteOptions, FeatureMoments, NodeStatistics, Pipeline};
 use cytoplex_plan::{
-    HvgFlavor, Member, OptimizeOptions, Output, PhysicalOptions, PhysicalPlan, Plan, physical_plan,
+    GeneSet, GeneSetMethod, HvgFlavor, Member, OptimizeOptions, Output, PhysicalOptions,
+    PhysicalPlan, Plan, ScoreGeneSets, ScoreGenes, physical_plan,
 };
 use cytoplex_store::{
     CellBlock, ConvertOptions, LayerSpec, LayerWriteOptions, StoreWriter, TableAxis, ValueDtype,
@@ -111,7 +112,7 @@ fn scan(store: &Path) -> Arc<Plan> {
 /// The plans of every statistics pass the executor runs, by name: HVG feature columns
 /// (statistics only; `cell_ranger` on the wide-ranging store, `seurat_v3` on counts) and a layer after a median
 /// `normalize_total`.
-fn cases(base: &Arc<Plan>, layer: &str) -> Vec<(&'static str, Output)> {
+fn cases(base: &Arc<Plan>, layer: &str, ids: &[String]) -> Vec<(&'static str, Output)> {
     let median = base
         .normalize_total(None, Some(layer), "norm")
         .unwrap()
@@ -147,6 +148,36 @@ fn cases(base: &Arc<Plan>, layer: &str) -> Vec<(&'static str, Output)> {
             .unwrap();
         let layer = Output::members(&residuals, [Member::Layer("residuals".to_owned())]);
         cases.push(("normalize_pearson_residuals", layer.unwrap()));
+    }
+    // Issue #37: sums over the cells, then the cells' scores.
+    let genes: Vec<String> = ids.iter().step_by(ids.len() / 9 + 1).cloned().collect();
+    let score = base
+        .score_genes(
+            Some(layer),
+            ScoreGenes {
+                ctrl_size: 3,
+                n_bins: 4,
+                ..ScoreGenes::new(genes.clone())
+            },
+        )
+        .unwrap();
+    let ulm = ScoreGeneSets {
+        sets: Arc::new([GeneSet {
+            name: "a".to_owned(),
+            weights: Some(genes.iter().map(|gene| gene.len() as f64 - 3.3).collect()),
+            targets: genes,
+        }]),
+        method: GeneSetMethod::Ulm,
+        min_targets: 1,
+        into: "ulm".to_owned(),
+    };
+    let ulm = base.score_gene_sets(Some(layer), ulm).unwrap();
+    for (name, plan, column) in [
+        ("score_genes", score, "score"),
+        ("score_gene_sets", ulm, "ulm_a"),
+    ] {
+        let column = Member::CellColumn(column.to_owned());
+        cases.push((name, Output::members(&plan, [column]).unwrap()));
     }
     cases
 }
@@ -219,11 +250,22 @@ fn fingerprint(store: &Path, output: &Output, options: RunOptions) -> (u64, usiz
                 }
                 n_statistics += model.feature_totals().len();
             }
+            NodeStatistics::GeneScores(scores) => {
+                scores.n_targets().hash(&mut hasher);
+                scores.reference_genes().hash(&mut hasher);
+                n_statistics += usize::try_from(scores.n_features()).unwrap();
+            }
             _ => panic!("a statistics kind this test does not know"),
         }
     }
     for block in stream {
         let block = block.unwrap();
+        for column in block.columns.columns() {
+            let values = column.f64().unwrap();
+            for (cell, value) in block.cells.iter().zip(values.iter()) {
+                (cell, value.map(f64::to_bits)).hash(&mut hasher);
+            }
+        }
         for (name, layer) in &block.layers {
             let values: Vec<u32> = match layer.data() {
                 CellValues::F32(values) => values.iter().map(|value| value.to_bits()).collect(),
@@ -248,7 +290,11 @@ fn assert_bit_identical(name: &str, store: &Path, runs: &[RunOptions]) {
     let schema = open_atlas_schema(store).unwrap();
     let layer = schema.layers[0].name.clone();
     let base = scan(store);
-    for (case, output) in cases(&base, &layer) {
+    for (case, output) in cases(
+        &base,
+        &layer,
+        &read_ids(store, TableAxis::Features, schema.n_features).unwrap(),
+    ) {
         let (expected, n_statistics) = fingerprint(store, &output, RunOptions::threads(1));
         assert!(n_statistics > 0, "{name} {case}: no statistics computed");
         for &options in runs {
@@ -511,7 +557,7 @@ proptest! {
         let store = work.path().join("atlas.cpx");
         write_store(&store);
         let base = scan(&store);
-        for (case, output) in cases(&base, "values") {
+        for (case, output) in cases(&base, "values", &read_ids(&store, TableAxis::Features, N_FEATURES as u64).unwrap()) {
             let expected = fingerprint(&store, &output, RunOptions::threads(1));
             let options = RunOptions {
                 threads,

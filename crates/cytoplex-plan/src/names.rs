@@ -109,7 +109,12 @@ impl Plan {
         name: &str,
     ) -> Result<(), CytoplexError> {
         let reserved = reserved_columns(axis);
-        let problem = column_name_problem(name).or_else(|| {
+        // A NUL ends a name in Arrow's C interface: Polars aborts the process on one (R10).
+        let nul = || {
+            name.contains('\0')
+                .then(|| "it holds a NUL character".to_owned())
+        };
+        let problem = column_name_problem(name).or_else(nul).or_else(|| {
             reserved
                 .contains(&name)
                 .then(|| format!("'{name}' is reserved for the store"))

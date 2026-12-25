@@ -2045,6 +2045,172 @@ class Atlas:
         >>> print(str(scan(store).scrublet(layer="counts", seed=0)).splitlines()[0])
         SCRUBLET "counts" -> ["doublet_score", "predicted_doublet"] sim_doublet_ratio=2 expected_doublet_rate=0.05 stdev_doublet_rate=0.02 n_prin_comps=30 n_neighbors=auto threshold=auto seed=0
         """
+    def score_genes(
+        self,
+        gene_list: collections.abc.Sequence[builtins.str],
+        /,
+        *,
+        by: typing.Literal["id", "symbol"] = "id",
+        layer: builtins.str | None = None,
+        into: builtins.str = "score",
+        ctrl_as_ref: builtins.bool = True,
+        ctrl_size: builtins.int | None = None,
+        gene_pool: collections.abc.Sequence[builtins.str] | None = None,
+        n_bins: builtins.int | None = None,
+        seed: builtins.int,
+    ) -> Atlas:
+        r"""
+        Score each cell for a list of genes (scanpy's ``tl.score_genes``).
+
+        Adds one cell column: the mean of the listed genes in the cell less the mean of
+        reference genes of similar expression. As scanpy: the genes of ``gene_pool`` are cut
+        into bins by their mean over the cells, and ``ctrl_size`` genes are drawn from each bin
+        that holds a listed gene. One seed draws the genes scanpy's ``random_state`` draws.
+        Use a normalised, log-transformed layer. The layer is read twice, a block at a time.
+
+        Parameters
+        ----------
+        gene_list : list of str
+            The genes scored: feature IDs, or symbols with ``by="symbol"``. Those the plan does
+            not have are ignored, with a ``UserWarning``; those an earlier filter on data drops
+            are left out when the plan runs.
+        by : {"id", "symbol"}, default="id"
+            Whether ``gene_list`` and ``gene_pool`` hold feature IDs or symbols.
+        layer : str or None, default=None
+            The layer scored; ``None`` for the layer the latest ``normalize_total``,
+            ``log1p`` or ``scale`` of the plan wrote, else the default layer.
+        into : str, default="score"
+            The cell column written (scanpy's ``score_name``).
+        ctrl_as_ref : bool, default=True
+            Whether listed genes count among the genes drawn from a bin, and are taken out
+            after the draw, as in scanpy 1; ``False`` takes them out before it.
+        ctrl_size : int, default=50
+            Reference genes drawn from each bin.
+        gene_pool : list of str or None, default=None
+            The genes the reference genes are drawn from, listed genes included; ``None`` for
+            every feature.
+        n_bins : int, default=25
+            Bins of mean expression.
+        seed : int
+            Seed of the draws (R7, R11), up to 4294967295; scanpy's default is 0.
+
+        Returns
+        -------
+        Atlas
+            A new plan; this one is unchanged. Nothing is read or copied.
+
+        Raises
+        ------
+        PlanError
+            ``CP-E215``: no listed gene is a feature of the plan, ``gene_pool`` lacks one, an
+            argument is out of range or ``into`` is not a valid column name. When the plan
+            runs: a value of the layer is not finite, there are too few genes for the bins, or
+            no reference gene is left.
+        MissingMemberError
+            ``CP-E109``: ``layer`` is not a layer of the plan.
+        ResolutionError
+            ``CP-E204``: a symbol of several features. ``CP-E210``: symbols on a store
+            without them. ``CP-E214``: ``by`` is not ``"id"`` or ``"symbol"``.
+
+        Examples
+        --------
+        >>> atlas = scan(store).normalize_total(1e4, layer="counts").log1p()
+        >>> scored = atlas.score_genes(["CD3E"], by="symbol", n_bins=2, into="t_cell", seed=0)
+        >>> print(str(scored).splitlines()[0])
+        SCORE_GENES "log1p" -> "t_cell" gene_list=['ENSG01'] ctrl_as_ref=true ctrl_size=50 n_bins=2 seed=0
+        >>> scored.pull("t_cell").dtype
+        Float64
+        """
+    def score_gene_sets(
+        self,
+        network: polars.DataFrame,
+        /,
+        *,
+        by: typing.Literal["id", "symbol"] = "id",
+        method: typing.Literal["ulm", "aucell"] = "ulm",
+        layer: builtins.str | None = None,
+        into: builtins.str | None = None,
+        min_targets: builtins.int | None = None,
+        n_up: builtins.int | None = None,
+        seed: builtins.int | None = None,
+    ) -> Atlas:
+        r"""
+        Score each cell for every gene set of a network (decoupler's ``mt.ulm`` and
+        ``mt.aucell``).
+
+        Adds one ``Float64`` cell column per set, named ``<into>_<source>``: the activity of
+        a transcription factor (CollecTRI), a pathway (PROGENy) or any gene set (MSigDB) in
+        each cell. Give the network as decoupler does, such as
+        ``pl.from_pandas(decoupler.op.collectri())``. The sets are scored one cell at a time
+        over the features some cell has a value for. The layer is read twice, a block at a
+        time.
+
+        Parameters
+        ----------
+        network : polars.DataFrame
+            One row per set and target: ``source`` (the set), ``target`` (the feature) and,
+            optionally, ``weight`` (1 without it). Other columns and targets the plan does not
+            have are ignored.
+        by : {"id", "symbol"}, default="id"
+            Whether ``target`` holds feature IDs or symbols.
+        method : {"ulm", "aucell"}, default="ulm"
+            ``"ulm"``: the t-value of the slope of the cell's values on the set's weights (0
+            for a feature that is no target), positive for an active set. ``"aucell"``: how
+            early the targets come among the cell's features, highest value first, from 0 to 1;
+            it ignores ``weight``.
+        layer : str or None, default=None
+            The layer scored; ``None`` for the layer the latest ``normalize_total``,
+            ``log1p`` or ``scale`` of the plan wrote, else the default layer. Use a
+            log-transformed layer for ``"ulm"``.
+        into : str or None, default=None
+            The start of the columns' names; ``None`` for the method's name (``ulm_STAT1``).
+        min_targets : int, default=5
+            The least targets of a set (decoupler's ``tmin``). A set with fewer among the
+            plan's features gets no column. One that falls short only when the plan runs
+            (an earlier filter on data drops its targets, or no cell has them) is null.
+        n_up : int or None, default=None
+            For ``"aucell"``: the features from the top that count; ``None`` for 5% of them.
+        seed : int, default=0
+            For ``"aucell"``: seed of the order in which features of equal value are ranked
+            (R7, R11). 0 gives decoupler's order.
+
+        Returns
+        -------
+        Atlas
+            A new plan; this one is unchanged. The network is copied into the plan once, so
+            the plan JSON and a store's provenance hold it whole. Nothing is read from the
+            store. A cell without values is null in every column.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: ``network`` is not a ``polars.DataFrame``.
+        PlanError
+            ``CP-E215``: ``network`` lacks a column, holds a null, a weight that is not
+            finite, a pair twice or a symbol of several features, or no set has
+            ``min_targets`` targets; an argument is out of range, or a column name is not valid
+            (a set's name with a ``:``). When the plan runs: a value of the layer is not
+            finite, or ``n_up`` is more than the features.
+        MissingMemberError
+            ``CP-E109``: ``layer`` is not a layer of the plan.
+        ResolutionError
+            ``CP-E210``: symbols on a store without them. ``CP-E214``: ``by`` or ``method``
+            is none of the values above.
+
+        Examples
+        --------
+        >>> import polars as pl
+        >>> network = pl.DataFrame({
+        ...     "source": ["TF1", "TF1", "TF2"],
+        ...     "target": ["ENSG01", "ENSG03", "ENSG03"],
+        ...     "weight": [1.0, -1.0, 1.0],
+        ... })
+        >>> atlas = scan(store).score_gene_sets(network, layer="counts", min_targets=1)
+        >>> print(str(atlas).splitlines()[0])
+        SCORE_GENE_SETS "counts" -> "ulm_*" sets=['TF1', 'TF2'] targets=3 method=ulm min_targets=1
+        >>> atlas.select("ulm_TF1", "ulm_TF2").columns
+        ['cell_id', 'ulm_TF1', 'ulm_TF2']
+        """
     def rank_genes_groups(
         self,
         groupby: builtins.str,

@@ -41,6 +41,7 @@ use cytoplex_core::{
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
+use crate::gene_scores::{ScoreGeneSets, ScoreGenes};
 use crate::lsi::Lsi;
 use crate::names::MemberGroup;
 use crate::node::{CellScope, LogicalNode, Transform};
@@ -163,6 +164,20 @@ pub enum CrossCellOp {
         layer: String,
         /// scanpy's arguments and the columns written.
         params: Scrublet,
+    },
+    /// Each cell's score of one list of genes in `layer` (issue #37).
+    ScoreGenes {
+        /// The input layer.
+        layer: String,
+        /// The genes, scanpy's arguments and the column written.
+        params: ScoreGenes,
+    },
+    /// Each cell's score of every set of a network in `layer` (issue #37).
+    ScoreGeneSets {
+        /// The input layer.
+        layer: String,
+        /// The sets, the method and the columns written.
+        params: ScoreGeneSets,
     },
 }
 
@@ -293,6 +308,8 @@ impl LogicalNode for CrossCell {
             CrossCellOp::Tfidf { .. } => "TFIDF",
             CrossCellOp::Lsi { .. } => "LSI",
             CrossCellOp::Scrublet { .. } => "SCRUBLET",
+            CrossCellOp::ScoreGenes { .. } => "SCORE_GENES",
+            CrossCellOp::ScoreGeneSets { .. } => "SCORE_GENE_SETS",
             CrossCellOp::NormalizePearsonResiduals { .. } => "NORMALIZE_PEARSON_RESIDUALS",
         }
     }
@@ -305,6 +322,8 @@ impl LogicalNode for CrossCell {
             CrossCellOp::Tfidf { .. } => "tfidf",
             CrossCellOp::Lsi { .. } => "lsi",
             CrossCellOp::Scrublet { .. } => "scrublet",
+            CrossCellOp::ScoreGenes { .. } => "score_genes",
+            CrossCellOp::ScoreGeneSets { .. } => "score_gene_sets",
             CrossCellOp::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
         }
     }
@@ -397,6 +416,8 @@ impl LogicalNode for CrossCell {
                 )
             }
             CrossCellOp::Scrublet { layer, params } => write!(formatter, "{layer:?} {params}"),
+            CrossCellOp::ScoreGenes { layer, params } => write!(formatter, "{layer:?} {params}"),
+            CrossCellOp::ScoreGeneSets { layer, params } => write!(formatter, "{layer:?} {params}"),
         }
     }
 }
@@ -413,6 +434,16 @@ fn with_decomposition(input: &PlanSchema, into: &str, width: u64) -> PlanSchema 
         .clone()
         .with_embedding(embedding(into.to_owned(), Axis::Cells))
         .with_embedding(embedding(loadings_name(into), Axis::Features))
+}
+
+/// `input` with `columns` added to (or replaced in) its cell table.
+fn with_cell_columns(
+    input: &PlanSchema,
+    columns: impl IntoIterator<Item = ColumnSchema>,
+) -> PlanSchema {
+    columns.into_iter().fold(input.clone(), |schema, column| {
+        schema.with_column(Axis::Cells, column)
+    })
 }
 
 impl Transform for CrossCell {
@@ -488,12 +519,9 @@ impl Transform for CrossCell {
                 let width = pca_components(*n_components, pca_limit(input));
                 with_decomposition(input, into, width.saturating_sub(output.dropped()))
             }
-            CrossCellOp::Scrublet { params, .. } => params
-                .columns()
-                .into_iter()
-                .fold(input.clone(), |schema, column| {
-                    schema.with_column(Axis::Cells, column)
-                }),
+            CrossCellOp::Scrublet { params, .. } => with_cell_columns(input, params.columns()),
+            CrossCellOp::ScoreGenes { params, .. } => with_cell_columns(input, params.columns()),
+            CrossCellOp::ScoreGeneSets { params, .. } => with_cell_columns(input, params.columns()),
         }
     }
 
@@ -505,7 +533,9 @@ impl Transform for CrossCell {
             CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Pca { .. }
             | CrossCellOp::Lsi { .. }
-            | CrossCellOp::Scrublet { .. } => None,
+            | CrossCellOp::Scrublet { .. }
+            | CrossCellOp::ScoreGenes { .. }
+            | CrossCellOp::ScoreGeneSets { .. } => None,
         }
     }
 
@@ -516,7 +546,9 @@ impl Transform for CrossCell {
             | CrossCellOp::Tfidf { .. }
             | CrossCellOp::NormalizePearsonResiduals { .. }
             | CrossCellOp::HighlyVariableGenes { .. }
-            | CrossCellOp::Scrublet { .. } => None,
+            | CrossCellOp::Scrublet { .. }
+            | CrossCellOp::ScoreGenes { .. }
+            | CrossCellOp::ScoreGeneSets { .. } => None,
         }
     }
 }

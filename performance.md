@@ -3482,6 +3482,26 @@ interleaved rounds, one process per run. Simulated counts, 1,710 values per cell
   `memory_limit` counts. `to_batches` does not count its own: with the least limit it accepts here,
   224 MB, it adds 347.
 
+## Gene set scores against scanpy and decoupler (issue #37)
+
+Dec 25, 2026, Apple M4 Pro (12 cores) in use by other work, scanpy 1.12.5, decoupler 2.3.1; pbmc3k (2,700
+cells x 13,714 genes) and 30,000 simulated cells x 20,000 genes (103 million values), log-normalized;
+300 sets of 10 to 139 targets. Seconds: the fastest call of two processes of up to 3 calls each;
+cytoplex reads the store each time, the references have the matrix in memory. Peak: what the
+first call adds to the process on the larger input (the references' matrix, 0.8 GB, is there
+before), the larger of the two processes.
+
+| Step | pbmc3k: cytoplex (s) | reference (s) | 30,000 cells: cytoplex (s) | reference (s) | cytoplex peak (MB) | reference peak (MB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `score_genes` | 0.03 | 0.02 | 0.28 | 0.21 | 816 | 57 |
+| `score_gene_sets`, ulm | 0.13 | 0.19 | 0.96 | 8.5 | 957 | 7,319 |
+| `score_gene_sets`, aucell | 0.15 | 1.3 | 1.4 | 25 | 896 | 2,686 |
+
+- **`score_genes` is not faster than scanpy:** both take a few sums over the matrix, and
+  cytoplex's time includes reading the store.
+- **The peak is the layer**, held for the second pass. A `memory_limit` that leaves no room for it
+  has each pass read the store again, a block at a time.
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

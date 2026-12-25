@@ -21,9 +21,9 @@ use cytoplex_core::{
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    Cluster, ClusterMethod, Diffmap, Dpt, GivenValues, HvgFlavor, Metric, NeighborSearch,
-    Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan, Scrublet, Sink, Umap, UmapInit,
-    WithEmbedding,
+    Cluster, ClusterMethod, Diffmap, Dpt, GeneSet, GeneSetMethod, GivenValues, HvgFlavor, Metric,
+    NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan, ScoreGeneSets,
+    ScoreGenes, Scrublet, Sink, Umap, UmapInit, WithEmbedding,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -596,6 +596,63 @@ fn corpus() -> Vec<Arc<Plan>> {
         )
         .unwrap(),
     );
+    // Gene set scores.
+    let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    plans.push(
+        base.score_genes(None, ScoreGenes::new(ids(&["G2"])))
+            .unwrap(),
+    );
+    plans.push(
+        base.score_genes(
+            Some("counts"),
+            ScoreGenes {
+                gene_list: ids(&["G3", "G1"]).into(),
+                gene_pool: Some(ids(&["G1", "G3"]).into()),
+                ctrl_as_ref: false,
+                ctrl_size: 1,
+                n_bins: 2,
+                seed: u64::from(u32::MAX),
+                into: "Ünï score".to_owned(),
+            },
+        )
+        .unwrap(),
+    );
+    for method in [
+        GeneSetMethod::Ulm,
+        GeneSetMethod::Aucell {
+            n_up: None,
+            seed: u64::MAX,
+        },
+        GeneSetMethod::Aucell {
+            n_up: Some(2),
+            seed: 0,
+        },
+    ] {
+        let sets = vec![
+            GeneSet {
+                name: "Ünï set".to_owned(),
+                targets: ids(&["G3", "G1"]),
+                weights: Some(vec![0.1 + 0.2, -1e-300]),
+            },
+            GeneSet {
+                name: "b".to_owned(),
+                targets: ids(&["G2"]),
+                weights: None,
+            },
+        ];
+        plans.push(
+            base.score_gene_sets(
+                None,
+                ScoreGeneSets {
+                    sets: sets.into(),
+                    method,
+                    min_targets: 1,
+                    into: "tf".to_owned(),
+                },
+            )
+            .unwrap(),
+        );
+    }
     // Sinks end plans.
     for sink in [
         Sink::Zarr {

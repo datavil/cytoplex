@@ -33,6 +33,7 @@ from typing import Any
 
 import cytoplex
 import numpy as np
+import polars as pl
 import pytest
 from cytoplex import Atlas
 
@@ -70,6 +71,7 @@ TERMINALS = [
     "residual_genes",
     "residual_pca",
     "tfidf_lsi",
+    "gene_scores",
 ]
 # The most a whole layer may add when read, in sizes of the matrix returned. Unsorted rows
 # are read and sorted in the matrix itself (1.0). Beside it are the ``float64`` values of
@@ -202,6 +204,14 @@ def _call(
         array = atlas.lsi(n_components=10, seed=0).embedding("X_lsi").to_numpy(**run)
         return lambda: _digest(array)
 
+    def gene_scores() -> Callable[[], str]:
+        ids = plan.features.to_polars()["feature_id"].to_list()
+        network = pl.DataFrame({"source": ["a"] * 40, "target": ids[:40]})
+        atlas = plan.score_genes(ids[:20], n_bins=5, seed=0).score_gene_sets(network)
+        atlas = atlas.score_gene_sets(network, method="aucell")
+        scores = atlas.select("score", "ulm_a", "aucell_a", **run)
+        return lambda: _digest(scores.drop("cell_id").to_numpy())
+
     def graph() -> Callable[[], str]:
         atlas = plan.pca(layer="log1p", into="X_pca", n_components=5, seed=0)
         atlas = atlas.filter(cytoplex.cell_column("group") == "g0")
@@ -265,6 +275,7 @@ def _call(
         residual_genes,
         residual_pca,
         tfidf_lsi,
+        gene_scores,
         graph,
         to_polars,
         genes,

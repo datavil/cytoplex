@@ -184,6 +184,11 @@ def test_algorithm_arguments_are_coded(store: Path) -> None:
         (
             cytoplex.PlanError,
             "CP-E215",
+            lambda: counts.score_genes([], seed=0),
+        ),
+        (
+            cytoplex.PlanError,
+            "CP-E215",
             lambda: counts.pca(into="p", n_components=1, seed=0).neighbors(
                 "p",
                 metric="manhattan",  # pyright: ignore[reportArgumentType]
@@ -363,6 +368,8 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "diffmap",
         "dpt",
         "scrublet",
+        "score_genes",
+        "score_gene_sets",
         "harmony_integrate",
         "rank_genes_groups",
         "on",

@@ -603,3 +603,24 @@ kind = "absolute"
 task = "10.2"
 tests = ["tests/test_diffusion.py"]
 reason = "Issue #41: largest difference of the pseudotime (0 to 1) from scanpy's on the same graph and root (measured 7e-6): l / (1 - l) multiplies the float32 rounding of scanpy's eigenvalues near 1."
+
+[score_genes.values]
+value = 1e-12
+kind = "absolute"
+task = "6.26"
+tests = ["tests/test_gene_scores.py"]
+reason = "A difference of two means near 0, so absolute; the genes drawn are scanpy's own, the rest is the order of float64 sums."
+
+[score_gene_sets.ulm]
+value = 1e-9
+kind = "relative"
+task = "6.26"
+tests = ["tests/test_gene_scores.py"]
+reason = "decoupler's correlation in float64 from centred values, cytoplex's from sums over the stored ones; aucell compares bit for bit."
+
+[score_gene_sets.ulm_near_zero]
+value = 1e-10
+kind = "absolute"
+task = "6.26"
+tests = ["tests/test_gene_scores.py"]
+reason = "A t-value near 0 is a small difference of large sums: at most 2e-13 apart on pbmc3k."

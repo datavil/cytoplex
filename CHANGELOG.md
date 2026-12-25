@@ -39,6 +39,11 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
     `batch_key`, ranks the features by the variance of their residuals (`residual_variances`).
   - `normalize_pearson_residuals(theta=100, clip=None)` writes the residuals to a layer, in place of
     `normalize_total` and `log1p` before `pca`. The layer is dense: select the features first.
+- Gene set scores of each cell, as cell columns (#37):
+  - `score_genes(gene_list, seed=0)` is scanpy's `tl.score_genes`, with the same reference genes for
+    the same seed.
+  - `score_gene_sets(network)` scores every set of a network of sources, targets and weights, such as
+    CollecTRI, PROGENy or MSigDB, as decoupler's `mt.ulm`, or `mt.aucell` with `method="aucell"`.
 - `convert()`, `scan()` and `from_anndata()` read the embeddings and graphs of an AnnData: the arrays
   of `obsm` and `varm` and the matrices of `obsp`, under their own names. A PCA, UMAP or
   neighbour graph in a file no longer has to be computed again. What an atlas cannot hold, such
@@ -199,6 +204,8 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Fixed
 
+- A NUL character in the name of a computed column is refused (`CP-E215`). It ended the Python
+  process when the column was read. (#37)
 - `select()`, `pull()` and `with_cells()` of an embedding's column, such as `select("X_pca:0")` after
   a `pca()`, no longer hold every scanned layer in memory for a pass that reads none: a peak of
   0.7 GB instead of 2.2 GB on 102,750 cells and 2,000 scaled genes. (#29)

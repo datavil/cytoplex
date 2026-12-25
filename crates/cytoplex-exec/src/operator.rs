@@ -21,6 +21,7 @@ use crate::cell_values::CellValueColumn;
 use crate::cluster_labels::ClusterLabels;
 use crate::elementwise::ElementwiseMaps;
 use crate::feature_steps::FeatureSelection;
+use crate::gene_scores::GeneScoreMap;
 use crate::pearson::PearsonMap;
 use crate::pipeline_block::PipelineBlock;
 use crate::scale::ScaleMap;
@@ -48,6 +49,8 @@ pub(crate) enum Operator {
     Doublets(DoubletColumns),
     /// A step's values as a computed cell column (`dpt`, issue #41).
     Values(CellValueColumn),
+    /// The apply pass of `score_genes` and `score_gene_sets` (issue #37).
+    GeneScores(GeneScoreMap),
 }
 
 impl Operator {
@@ -74,15 +77,37 @@ impl Operator {
             Self::Labels(labels) => labels.apply(block),
             Self::Doublets(columns) => columns.apply(block),
             Self::Values(column) => column.apply(block),
+            Self::GeneScores(scores) => scores.apply(block, store),
         }
     }
 
     /// Whether it needs the blocks' layers (a feature selection only remaps what is there).
     pub(crate) fn reads_layers(&self) -> bool {
         match self {
-            Self::Maps(_) | Self::Scale(_) | Self::Pearson(_) | Self::Tfidf(_) => true,
+            Self::Maps(_)
+            | Self::Scale(_)
+            | Self::Pearson(_)
+            | Self::Tfidf(_)
+            | Self::GeneScores(_) => true,
             Self::Cells(step) => step.reads_layers(),
             Self::Features(_) | Self::Labels(_) | Self::Doublets(_) | Self::Values(_) => false,
+        }
+    }
+
+    /// Whether the cells or cell columns it gives come from the blocks' layers, so that even
+    /// a stream without output layers has to read them (a map only gives a layer).
+    pub(crate) fn columns_need_layers(&self) -> bool {
+        match self {
+            Self::Cells(step) => step.reads_layers(),
+            Self::GeneScores(_) => true,
+            Self::Maps(_)
+            | Self::Features(_)
+            | Self::Scale(_)
+            | Self::Pearson(_)
+            | Self::Tfidf(_)
+            | Self::Labels(_)
+            | Self::Doublets(_)
+            | Self::Values(_) => false,
         }
     }
 
@@ -95,6 +120,7 @@ impl Operator {
             Self::Scale(scale) => vec![scale.input_layer()],
             Self::Pearson(residuals) => vec![residuals.input_layer()],
             Self::Tfidf(tfidf) => vec![tfidf.input_layer()],
+            Self::GeneScores(scores) => vec![scores.input_layer()],
             Self::Features(_) | Self::Labels(_) | Self::Doublets(_) | Self::Values(_) => Vec::new(),
         }
     }
@@ -138,9 +164,9 @@ pub(crate) fn kept_layers(
 
 /// The features (store positions) whose stored values a stream over `operators` giving the
 /// layers `output` can use, so the other feature blocks need no read (issue 35). `None` for
-/// every feature: an output layer no feature selection narrows, a map, `scale` or residuals (their
-/// checks and cell totals cover every feature), or a cell step over whole rows (a QC
-/// metric).
+/// every feature: an output layer no feature selection narrows, a map, `scale`, residuals
+/// or gene scores (their checks and cell totals cover every feature), or a cell step over
+/// whole rows (a QC metric).
 pub(crate) fn read_features(
     operators: &[Operator],
     output: &BTreeSet<String>,
@@ -148,9 +174,11 @@ pub(crate) fn read_features(
     let mut features = BTreeSet::new();
     for operator in operators {
         match operator {
-            Operator::Maps(_) | Operator::Scale(_) | Operator::Pearson(_) | Operator::Tfidf(_) => {
-                return None;
-            }
+            Operator::Maps(_)
+            | Operator::Scale(_)
+            | Operator::Pearson(_)
+            | Operator::Tfidf(_)
+            | Operator::GeneScores(_) => return None,
             Operator::Cells(step) => {
                 if !step.add_features(&mut features) {
                     return None;

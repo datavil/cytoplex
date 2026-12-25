@@ -14,9 +14,10 @@ use cytoplex_core::{
     LayerDtype, Literal, NullTest,
 };
 use cytoplex_plan::{
-    CellScope, Cluster, ClusterMethod, CrossCellOp, Diffmap, Dpt, ElementwiseOp, HvgFlavor, Lsi,
-    Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema, Sink,
-    SparseMember, Tfidf, Umap, UmapInit, column_dtype, hvg_columns,
+    CellScope, Cluster, ClusterMethod, CrossCellOp, Diffmap, Dpt, ElementwiseOp, GeneSetMethod,
+    HvgFlavor, Lsi, Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema,
+    ScoreGeneSets, ScoreGenes, Sink, SparseMember, Tfidf, Umap, UmapInit, column_dtype,
+    hvg_columns,
 };
 
 const SCHEMA: &str = r#"{
@@ -628,6 +629,86 @@ fn highly_variable_genes_adds_the_flavours_columns() {
         .highly_variable_genes(None, HvgFlavor::Seurat, Some(0), None)
         .unwrap_err();
     assert_eq!(zero.code(), "CP-E215");
+}
+
+#[test]
+fn gene_scores_add_cell_columns() {
+    let names = |plan: &Arc<Plan>| {
+        let columns = &plan.output_schema().table(Axis::Cells).columns;
+        columns
+            .iter()
+            .map(|column| column.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let genes = ScoreGenes::new(vec!["G2".to_owned()]);
+    // `score` is replaced in place, whatever its dtype was.
+    let plan = layered().score_genes(None, genes.clone()).unwrap();
+    assert_eq!(names(&plan), names(&layered()));
+    assert_eq!(
+        first_line(&plan),
+        "SCORE_GENES \"log1p\" -> \"score\" gene_list=['G2'] ctrl_as_ref=true ctrl_size=50 \
+         n_bins=25 seed=0"
+    );
+
+    let rows = [
+        ("b", "G1", 1.0),
+        ("a", "CD3E", 0.5),
+        ("a", "none", 2.0),
+        ("c", "none", 1.0),
+    ]
+    .map(|(set, target, weight)| (set.to_owned(), target.to_owned(), weight));
+    // By ID only `G1` is a feature; by symbol only `CD3E` names one.
+    let by_id = layered().gene_sets("m", &rows, false, 1).unwrap();
+    assert_eq!(by_id.len(), 1);
+    assert_eq!(
+        (by_id[0].name.as_str(), &by_id[0].targets[..]),
+        ("b", &["G1".to_owned()][..])
+    );
+    let sets = layered().gene_sets("m", &rows, true, 1).unwrap();
+    assert_eq!(sets.len(), 1);
+    assert_eq!(sets[0].targets, ["G3"]);
+    assert_eq!(sets[0].weights, Some(vec![0.5]));
+    let params = ScoreGeneSets {
+        sets: sets.into(),
+        method: GeneSetMethod::Aucell {
+            n_up: None,
+            seed: 7,
+        },
+        min_targets: 1,
+        into: "tf".to_owned(),
+    };
+    let plan = layered().score_gene_sets(None, params.clone()).unwrap();
+    assert_eq!(names(&plan).last().unwrap(), "tf_a");
+    assert_eq!(
+        first_line(&plan),
+        "SCORE_GENE_SETS \"log1p\" -> \"tf_*\" sets=['a'] targets=1 method=aucell n_up=auto \
+         seed=7 min_targets=1"
+    );
+
+    // Refused: a symbol of two features, too few targets, repeated names (a plan's JSON).
+    let twice = [("a".to_owned(), "TBCE".to_owned(), 1.0)];
+    for error in [
+        layered().gene_sets("m", &twice, true, 1).unwrap_err(),
+        layered().gene_sets("m", &rows, false, 2).unwrap_err(),
+        layered()
+            .score_gene_sets(
+                None,
+                ScoreGeneSets {
+                    sets: vec![params.sets[0].clone(), params.sets[0].clone()].into(),
+                    ..params
+                },
+            )
+            .unwrap_err(),
+        layered()
+            .score_genes(None, ScoreGenes { n_bins: 1, ..genes })
+            .unwrap_err(),
+    ] {
+        assert_eq!(error.code(), "CP-E215");
+    }
+    // The one symbol that is left names the other feature.
+    let kept = layered().select_features(vec!["G2".to_owned()]).unwrap();
+    let sets = kept.gene_sets("m", &twice, true, 1).unwrap();
+    assert_eq!(sets[0].targets, ["G2"]);
 }
 
 #[test]

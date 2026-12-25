@@ -475,6 +475,10 @@ fn execution(
                 },
                 // One pass gathers the layer's rows; the columns join the stream after.
                 CrossCellOp::Scrublet { .. } => streamed(1, true),
+                // One pass sums the features; the cells are scored as they stream by.
+                CrossCellOp::ScoreGenes { .. } | CrossCellOp::ScoreGeneSets { .. } => {
+                    streamed(1, true)
+                }
             },
             Plan::WithColumns(with_columns) => {
                 let metadata_only = match with_columns.params().columns() {

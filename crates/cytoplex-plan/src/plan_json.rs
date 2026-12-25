@@ -53,6 +53,7 @@ use crate::device_placement::DeviceRequest;
 use crate::diffmap::Diffmap;
 use crate::dpt::Dpt;
 use crate::filter::Predicate;
+use crate::gene_scores::{GeneSet, GeneSetMethod, ScoreGeneSets, ScoreGenes};
 use crate::harmony::HarmonyIntegrate;
 use crate::join_table::JoinTable;
 use crate::join_table_json::{JoinedColumnJson, read_join};
@@ -206,6 +207,26 @@ enum Step {
         seed: u64,
         score_into: String,
         predicted_into: String,
+    },
+    /// `score_genes` (issue #37).
+    ScoreGenes {
+        layer: String,
+        gene_list: Vec<String>,
+        /// `null` or absent for every feature.
+        gene_pool: Option<Vec<String>>,
+        ctrl_as_ref: bool,
+        ctrl_size: u64,
+        n_bins: u64,
+        seed: u64,
+        into: String,
+    },
+    /// `score_gene_sets` (issue #37): the sets by value, their targets as feature IDs.
+    ScoreGeneSets {
+        layer: String,
+        sets: Vec<GeneSet>,
+        scoring: GeneSetMethod,
+        min_targets: u64,
+        into: String,
     },
     WithCells {
         columns: Vec<ColumnJson>,
@@ -516,6 +537,23 @@ impl Step {
                         predicted_into,
                     }
                 }
+                CrossCellOp::ScoreGenes { layer, params } => Self::ScoreGenes {
+                    layer,
+                    gene_list: params.gene_list.to_vec(),
+                    gene_pool: params.gene_pool.as_deref().map(<[String]>::to_vec),
+                    ctrl_as_ref: params.ctrl_as_ref,
+                    ctrl_size: params.ctrl_size,
+                    n_bins: params.n_bins,
+                    seed: params.seed,
+                    into: params.into,
+                },
+                CrossCellOp::ScoreGeneSets { layer, params } => Self::ScoreGeneSets {
+                    layer,
+                    sets: params.sets.to_vec(),
+                    scoring: params.method,
+                    min_targets: params.min_targets,
+                    into: params.into,
+                },
             },
             Plan::WithColumns(node) => match node.params().columns() {
                 Columns::Cells(columns) => Self::WithCells {
@@ -726,6 +764,8 @@ impl Step {
             Self::Lsi { .. } => "lsi",
             Self::Pca { .. } => "pca",
             Self::Scrublet { .. } => "scrublet",
+            Self::ScoreGenes { .. } => "score_genes",
+            Self::ScoreGeneSets { .. } => "score_gene_sets",
             Self::WithCells { .. } => "with_cells",
             Self::WithFeatures { .. } => "with_features",
             Self::JoinCells { .. } => "join_cells",
@@ -878,6 +918,42 @@ impl Step {
                     seed,
                     score_into,
                     predicted_into,
+                },
+            ),
+            Self::ScoreGenes {
+                layer,
+                gene_list,
+                gene_pool,
+                ctrl_as_ref,
+                ctrl_size,
+                n_bins,
+                seed,
+                into,
+            } => input.score_genes(
+                Some(&layer),
+                ScoreGenes {
+                    gene_list: gene_list.into(),
+                    gene_pool: gene_pool.map(Into::into),
+                    ctrl_as_ref,
+                    ctrl_size,
+                    n_bins,
+                    seed,
+                    into,
+                },
+            ),
+            Self::ScoreGeneSets {
+                layer,
+                sets,
+                scoring,
+                min_targets,
+                into,
+            } => input.score_gene_sets(
+                Some(&layer),
+                ScoreGeneSets {
+                    sets: sets.into(),
+                    method: scoring,
+                    min_targets,
+                    into,
                 },
             ),
             Self::WithCells { columns } => {

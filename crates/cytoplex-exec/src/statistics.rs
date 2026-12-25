@@ -17,6 +17,7 @@ use std::sync::Arc;
 use cytoplex_plan::{GivenValues, HvgFlavor};
 
 use crate::diffmap::{DiffmapStatistics, DptStatistics};
+use crate::gene_scores::GeneScoreStatistics;
 use crate::harmony::HarmonyStatistics;
 use crate::leiden::ClusterStatistics;
 use crate::metacells::MetacellStatistics;
@@ -331,6 +332,8 @@ pub enum NodeStatistics {
     Dpt(Box<DptStatistics>),
     /// `scrublet`: doublet scores and calls (task 6.12; one pass gathers its input).
     Scrublet(Box<ScrubletStatistics>),
+    /// `score_genes`/`score_gene_sets`: the features scored over (issue #37).
+    GeneScores(Box<GeneScoreStatistics>),
     /// `with_embedding`: the given rows, keyed to the cells that reached the node
     /// (task 6.11; no statistics passes, one pass to find the cells after a cell filter).
     WithEmbedding(Box<GivenEmbedding>),
