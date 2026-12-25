@@ -3479,8 +3479,10 @@ interleaved rounds, one process per run. Simulated counts, 1,710 values per cell
   prototype's distance 0.23 against 0.38 for 16 blocks), and no batch is left with the last block alone.
 - **Memory limits:** the cells held take what is computed (1,231 MB for 16 blocks with
   `MallocSpaceEfficient=1`). macOS's allocator keeps 380 to 450 MB of freed memory more, which a
-  `memory_limit` counts. `to_batches` does not count its own: with the least limit it accepts here,
-  224 MB, it adds 347.
+  `memory_limit` counts. `to_batches` did not count its own: with the least limit it accepted here,
+  224 MB, it added 347. It now counts six blocks beside the batch and accepts no less than 382 MB
+  (348 added). Batches of 10,000 cells kept more memory with every batch, 1,204 MB for a limit of 632;
+  each now gets arrays of one size, which are used again: 509 MB.
 
 ## Gene set scores against scanpy and decoupler (issue #37)
 

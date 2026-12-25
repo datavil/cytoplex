@@ -29,6 +29,13 @@ use crate::plan_schema::PlanSchema;
 const READ_PERCENT: u128 = 300;
 /// The same for `to_anndata`, which reads each array of the file once.
 const ANNDATA_PERCENT: u128 = 125;
+/// Batches in stored order, in percent of a batch: the one being built and the one before it,
+/// which a loop's variable still holds.
+const STORED_BATCH_PERCENT: u128 = 200;
+/// Beside it, in percent of one block: the block read, and what macOS's allocator keeps of
+/// the parts of blocks freed (measured: 210 to 330 MB with blocks of 56 MB; with
+/// `MallocSpaceEfficient=1` a third less).
+const STORED_BLOCK_PERCENT: u128 = 600;
 /// What is held of the blocks shuffled batches are drawn from, in percent of the rows still
 /// to come: a third more at most.
 const MIXED_PERCENT: u128 = 150;
@@ -98,13 +105,14 @@ impl Returned {
                     )
                 };
                 let block = schema.atlas().tiling.cell_block_size;
-                let blocks = match mix_blocks {
-                    0 => held(block, READ_PERCENT),
-                    _ => held(block, SHUFFLED_BLOCK_PERCENT)
+                match mix_blocks {
+                    0 => held(*n_cells, STORED_BATCH_PERCENT)
+                        .saturating_add(held(block, STORED_BLOCK_PERCENT)),
+                    _ => held(*n_cells, READ_PERCENT)
+                        .saturating_add(held(block, SHUFFLED_BLOCK_PERCENT))
                         .saturating_add(held(block.saturating_mul(*mix_blocks), MIXED_PERCENT))
                         .saturating_add(rows(schema, Axis::Cells) * ORDER_BYTES),
-                };
-                held(*n_cells, READ_PERCENT).saturating_add(blocks)
+                }
             }
             Self::Dense(layer) => {
                 let sparse = member_bytes(schema, &Member::Layer(layer.clone()));

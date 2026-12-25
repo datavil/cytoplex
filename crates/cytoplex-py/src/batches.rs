@@ -2,7 +2,9 @@
 //!
 //! Does: read a layer of a store from its first cell to its last, one stored cell block at
 //! a time, and cut it into SciPy CSR matrices of `n_cells` rows. At most one decoded cell
-//! block is held beside the batch being built. The store is the one the plan scans, or the
+//! block is held beside the batch being built. The arrays of a batch larger than a block have
+//! room for the most such a batch can hold, the same for each: arrays that grew to the size of
+//! each batch left pieces that macOS's allocator kept, more with every batch. The store is the one the plan scans, or the
 //! temporary store [`materialize`](crate::materialize::materialize) wrote; the iterator
 //! owns that one and deletes it with the last batch, on any error, and on drop. A store
 //! replaced while it is read is `CP-E127`: its stamp is checked after every batch, before
@@ -43,6 +45,8 @@ struct Reading {
     next_cell: u64,
     /// The cell block `next_cell` is in, once a batch ended inside it.
     block: Option<CellBlock>,
+    /// The most entries a batch larger than a cell block can have.
+    most_entries: usize,
 }
 
 impl MatrixBatches {
@@ -60,6 +64,7 @@ impl MatrixBatches {
     ) -> Result<Self, CytoplexError> {
         let reader = open_layer(&store, scanned, layer)?;
         let n_cells = reader.grid().n_cells();
+        let most_entries = most_entries(&reader, batch_cells);
         let reading = Reading {
             reader,
             store,
@@ -68,12 +73,33 @@ impl MatrixBatches {
             batch_cells,
             next_cell: 0,
             block: None,
+            most_entries,
         };
         Ok(Self {
             // Without cells there is no batch, and nothing to keep.
             reading: (n_cells > 0).then_some(reading),
         })
     }
+}
+
+/// The most entries of the cell blocks `batch_cells` consecutive cells can lie in.
+fn most_entries(reader: &FilesystemLayerReader, batch_cells: u64) -> usize {
+    let grid = reader.grid();
+    let entries = reader.cell_block_entries().unwrap_or_else(|| {
+        // A dense matrix, which may hold a value in every place.
+        (0..grid.n_cell_blocks())
+            .map(|block| grid.rows(block) * grid.n_features())
+            .collect()
+    });
+    let blocks = batch_cells
+        .div_ceil(grid.cell_block_size())
+        .saturating_add(1);
+    let blocks = usize::try_from(blocks).unwrap_or(usize::MAX);
+    let most = entries
+        .windows(blocks.clamp(1, entries.len().max(1)))
+        .map(|blocks| blocks.iter().sum::<u64>())
+        .max();
+    usize::try_from(most.unwrap_or(0)).unwrap_or(usize::MAX)
 }
 
 /// A reader of `layer` of `store`. `scanned` is the schema the plan was built on, for a
@@ -189,6 +215,12 @@ impl Reading {
             data: Vec::new(),
         };
         batch.indptr.push(0);
+        let larger_than_a_block = self.batch_cells > size;
+        if larger_than_a_block {
+            // Room not used takes no memory: the system gives pages when they are written.
+            batch.indices.reserve_exact(self.most_entries);
+            batch.data.reserve_exact(self.most_entries);
+        }
         while self.next_cell < end {
             let block_first = self.next_cell / size * size;
             let block_end = (block_first + size).min(n_cells);
@@ -215,9 +247,11 @@ impl Reading {
                 self.block = Some(block);
             }
         }
-        // The caller keeps these arrays: without the room they grew by.
-        batch.indices.shrink_to_fit();
-        batch.data.shrink_to_fit();
+        if !larger_than_a_block {
+            // The caller keeps these arrays: without the room they grew by.
+            batch.indices.shrink_to_fit();
+            batch.data.shrink_to_fit();
+        }
         Ok(batch)
     }
 }

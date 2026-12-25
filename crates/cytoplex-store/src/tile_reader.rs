@@ -161,7 +161,7 @@ impl<S: ?Sized + ReadableStorageTraits + 'static> LayerReader<S> {
     /// Entries of each cell block, or `None` for a matrix of an `.h5ad` file that does not
     /// tell without being read (a dense one). Reads nothing: the positions were read when
     /// the layer was opened.
-    pub(crate) fn cell_block_entries(&self) -> Option<Vec<u64>> {
+    pub fn cell_block_entries(&self) -> Option<Vec<u64>> {
         let blocks = 0..self.grid.n_cell_blocks();
         match &self.layer {
             Backing::Tiles(layer) => {

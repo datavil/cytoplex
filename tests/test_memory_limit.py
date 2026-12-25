@@ -162,6 +162,17 @@ def _call(
                 digest.update(array.tobytes())
         return digest.hexdigest
 
+    def stored_batches(n_cells: int = 100) -> Callable[[], str]:
+        digest = hashlib.sha256()
+        for batch in (
+            cytoplex.scan(str(store)).layer("counts").to_batches(n_cells=n_cells, **run)
+        ):
+            digest.update(batch.data.tobytes())
+        return digest.hexdigest
+
+    def wide_batches() -> Callable[[], str]:
+        return stored_batches(5_000)
+
     def to_shuffled_batches() -> Callable[[], str]:
         digest = hashlib.sha256()
         for batch, rows in plan.layer("log1p").to_shuffled_batches(
@@ -268,6 +279,8 @@ def _call(
         to_anndata,
         to_scipy,
         to_batches,
+        stored_batches,
+        wide_batches,
         to_shuffled_batches,
         to_dense,
         to_numpy,
@@ -567,6 +580,39 @@ def test_a_limit_that_cannot_hold_is_refused_before_reading(
         _call(emptied, terminal, target, memory_limit=needed, threads=4)()
     assert failed.value.code != "CP-E401"
     assert not target.exists()
+
+
+@needs_peak
+def test_batches_of_dense_blocks_stay_within_the_least_limit(
+    growing: Path, tmp_path: Path
+) -> None:
+    """macOS's allocator keeps parts of each block it frees, which was not counted: over
+    cell blocks of up to 2,800 entries per cell, batches added a quarter more than the least
+    limit they accepted."""
+    limit = _needed(growing, "stored_batches", tmp_path / "never")
+    report = _in_fresh_process(growing, "stored_batches", tmp_path / "never", limit, 1)
+    (run,) = report["runs"]
+    added = run["peak"] - run["start"]
+    print(f"stored_batches: limit {limit}, added {added}")
+    assert 0 < added <= limit, report
+
+
+@needs_peak
+def test_batches_over_several_blocks_do_not_add_up(
+    growing: Path, tmp_path: Path
+) -> None:
+    """The arrays such batches were joined in grew anew for each, and macOS kept pieces of
+    them, more with every batch: 932 MB for a limit of 777."""
+    store = tmp_path / "long.cpx"
+    cytoplex.concat(
+        [growing] * 3, store, keys=["a", "b", "c"], on_duplicate_ids="suffix"
+    )
+    limit = _needed(store, "wide_batches", tmp_path / "never")
+    report = _in_fresh_process(store, "wide_batches", tmp_path / "never", limit, 1)
+    (run,) = report["runs"]
+    added = run["peak"] - run["start"]
+    print(f"wide_batches: limit {limit}, added {added}")
+    assert 0 < added <= limit, report
 
 
 def test_batches_count_one_at_a_time(store: Path) -> None:
