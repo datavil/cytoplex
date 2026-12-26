@@ -146,7 +146,8 @@ def _fraction(atlas: _cytoplex.Atlas) -> float:
     return float(values.item())
 
 
-# SoupX's formulas on dense arrays, written from the paper and the package's manual.
+# SoupX's method on dense arrays: the paper's formulas, and the marker test, limits and
+# prior known from what the R source does (deviations.md).
 
 
 def _adjusted(p: Any) -> NDArray[np.float64]:

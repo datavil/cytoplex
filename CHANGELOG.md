@@ -15,6 +15,9 @@ workflow refuses a tag without that section, `scripts/release_version.py`).
 Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3". cytoplex 0.3.x and older
 cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
+**Plots:** plotting an `Atlas` of this version needs cellestial 1.1.1 or later
+(`pip install --upgrade "cytoplex[plot]"`), as genes are now called features.
+
 ### Added
 
 - Random subsets, as scanpy's `pp.sample` and `pp.downsample_counts`. Both need a `seed` and give

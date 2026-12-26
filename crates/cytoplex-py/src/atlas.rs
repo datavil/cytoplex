@@ -3608,6 +3608,10 @@ impl Atlas {
     /// will do), and run this before features are filtered. The layer is read a block at a
     /// time, usually about 9 times.
     ///
+    /// The estimate is too high for nearly clean samples, as SoupX's is: 0.08 for a true
+    /// 0.02 in our tests, which made the counts worse. Pass ``contamination`` when you
+    /// expect less than about 0.05.
+    ///
     /// Parameters
     /// ----------
     /// profile : polars.DataFrame
