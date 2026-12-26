@@ -465,6 +465,20 @@ The number of cells and features, ``(n_cells, n_features)``, as the plan knows t
 (2, 3)
 ```
 
+### Atlas.pl
+
+```python
+Atlas.pl: Plots
+```
+
+Plots of this atlas, drawn by cellestial (scanpy's ``sc.pl``).
+
+```python
+>>> atlas = scan(store).with_default_layer("counts")
+>>> atlas.pl
+Atlas.pl: cellestial's plots of this atlas, such as .umap(key=...); dir() lists them
+```
+
 ### Atlas.cells
 
 ```python

@@ -20,6 +20,9 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Added
 
+- `atlas.pl`: cellestial's plots as methods of an atlas, such as `atlas.pl.umap(key="leiden")` or
+  `atlas.pl.dotplot(genes, group_by="leiden")`, close to scanpy's `sc.pl`. cytoplex passes the call
+  on and draws nothing itself. Needs cellestial 1.1.1 or later. (#50)
 - Random subsets, as scanpy's `pp.sample` and `pp.downsample_counts`. Both need a `seed` and give
   the same result on any number of threads (#86):
   - `sample(500, by="cell_type", seed=0)` keeps 500 cells of every cell type;

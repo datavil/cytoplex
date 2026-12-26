@@ -4599,6 +4599,39 @@ impl Atlas {
         function.call(PyTuple::new(py, arguments.collect::<Vec<_>>())?, kwargs)
     }
 
+    /// Plots of this atlas, drawn by cellestial (scanpy's ``sc.pl``).
+    ///
+    /// ``atlas.pl.umap(key="leiden")`` is ``cellestial.umap(atlas, key="leiden")``: cytoplex
+    /// draws nothing itself. ``dir(atlas.pl)`` lists the plots, those of the installed
+    /// cellestial that read an atlas, and ``help(atlas.pl.umap)`` shows cellestial's
+    /// documentation. Only the columns a plot needs are read.
+    ///
+    /// Every plot runs this plan. Where it still has a ``umap`` or a ``leiden`` to compute,
+    /// each plot computes it again: ``collect()`` it once, or write it with ``sink_zarr``
+    /// and plot the store (docs/plotting.md).
+    ///
+    /// Returns
+    /// -------
+    /// Plots
+    ///     The plots, bound to this plan; nothing is read or imported until one is called.
+    ///     Its attributes raise ``ModuleNotFoundError`` without cellestial
+    ///     (``pip install "cytoplex[plot]"``), ``ImportError`` for one too old, and
+    ///     ``AttributeError`` for a name that is no plot of an atlas.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).with_default_layer("counts")
+    /// >>> atlas.pl
+    /// Atlas.pl: cellestial's plots of this atlas, such as .umap(key=...); dir() lists them
+    #[getter]
+    #[gen_stub(override_return_type(type_repr = "Plots", imports = ()))]
+    fn pl<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
+        slf.py()
+            .import("cytoplex._plots")?
+            .getattr("Plots")?
+            .call1((slf,))
+    }
+
     /// The cell table: a read-only, lazy handle (nothing is read).
     ///
     /// Returns

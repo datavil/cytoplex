@@ -25,3 +25,6 @@ theme sets the font face `"Bold"`, which ggrust warns about (`GgrustWarning`, ex
   avoids it.
 - Doctest a markdown file with `DocTestParser().get_doctest(text, ...)` and
   `runner.run(test, clear_globs=False)` to inspect the objects the examples made.
+- `Atlas.pl` (issue 50, `python/cytoplex/_plots.py`) offers the cellestial functions whose first
+  parameter is `data` annotated with `Atlas`. cellestial 1.1.0 reads an atlas by cytoplex 0.3's
+  names (`genes`, `gene_expression`, `features()`), so it breaks on 0.4: 1.1.1 is the least.

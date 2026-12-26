@@ -1,7 +1,8 @@
 # Plotting cytoplex results with cellestial
 
 cytoplex draws no plots (decided by the user, Nov 13, 2026). Results go to
-[cellestial](https://pypi.org/project/cellestial/), which reads an `anndata.AnnData`.
+[cellestial](https://pypi.org/project/cellestial/), which reads an `Atlas` ([`atlas.pl`](#on-the-atlas-atlaspl))
+or an `anndata.AnnData`.
 `Atlas.to_anndata()` runs a plan and returns its output as one, under scanpy's names:
 
 - cell embeddings in `obsm` as `X_<name>` (`pca` becomes `X_pca`, `umap` becomes
@@ -20,6 +21,34 @@ cytoplex draws no plots (decided by the user, Nov 13, 2026). Results go to
 The `Atlas` itself keeps no `obs`/`var` (R4): the `AnnData` is a copy the caller
 owns. Install the plotting extra with `pip install "cytoplex[plot]"` (anndata and
 cellestial).
+
+## On the atlas: `atlas.pl`
+
+`atlas.pl` draws the same plots without an `AnnData`, close to scanpy's `sc.pl`. It needs
+cellestial 1.1.1 or later.
+
+```python
+atlas.pl.umap(key="leiden")  # the same as cl.umap(atlas, key="leiden")
+atlas.pl.dotplot(["CD14", "NKG7"], group_by="leiden")
+```
+
+Only the columns a plot needs are read, so the matrix never has to fit in memory. Features are
+found by ID or by symbol. `dir(atlas.pl)` lists the plots, `help(atlas.pl.umap)` shows
+cellestial's documentation. The tissue plots `cl.spatial` and `cl.spatials` do not read an atlas:
+give them `atlas.to_anndata()`.
+
+**Every plot runs the plan.** If the plan computes a UMAP, each plot computes it again. Run it
+once first, and plot the result:
+
+```python
+result = atlas.pca(seed=0).neighbors().umap(seed=0).leiden(seed=0).collect()
+result.pl.umap(key="leiden")
+result.pl.umap(key="CD14")
+```
+
+`sink_zarr` and `scan` do the same, and keep the result.
+
+## Through an `AnnData`
 
 The examples below are one per plot of scanpy's
 [clustering tutorial](https://scanpy.scverse.org/en/stable/tutorials/basics/clustering.html):

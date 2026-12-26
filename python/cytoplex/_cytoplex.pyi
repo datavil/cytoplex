@@ -30,6 +30,7 @@ import polars
 import scipy.sparse
 import typing_extensions
 
+from cytoplex._plots import Plots  # pyright: ignore[reportUnusedImport]
 from cytoplex.dtypes import Boolean, ExprDtype, Numeric, String, Unknown
 
 __all__ = [
@@ -203,6 +204,34 @@ class Atlas:
         --------
         >>> scan(store).shape
         (2, 3)
+        """
+    @property
+    def pl(self) -> Plots:
+        r"""
+        Plots of this atlas, drawn by cellestial (scanpy's ``sc.pl``).
+
+        ``atlas.pl.umap(key="leiden")`` is ``cellestial.umap(atlas, key="leiden")``: cytoplex
+        draws nothing itself. ``dir(atlas.pl)`` lists the plots, those of the installed
+        cellestial that read an atlas, and ``help(atlas.pl.umap)`` shows cellestial's
+        documentation. Only the columns a plot needs are read.
+
+        Every plot runs this plan. Where it still has a ``umap`` or a ``leiden`` to compute,
+        each plot computes it again: ``collect()`` it once, or write it with ``sink_zarr``
+        and plot the store (docs/plotting.md).
+
+        Returns
+        -------
+        Plots
+            The plots, bound to this plan; nothing is read or imported until one is called.
+            Its attributes raise ``ModuleNotFoundError`` without cellestial
+            (``pip install "cytoplex[plot]"``), ``ImportError`` for one too old, and
+            ``AttributeError`` for a name that is no plot of an atlas.
+
+        Examples
+        --------
+        >>> atlas = scan(store).with_default_layer("counts")
+        >>> atlas.pl
+        Atlas.pl: cellestial's plots of this atlas, such as .umap(key=...); dir() lists them
         """
     @property
     def cells(self) -> Table:

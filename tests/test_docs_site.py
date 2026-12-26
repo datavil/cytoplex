@@ -74,7 +74,8 @@ def _cytoplex_cells() -> list[str]:
         cells = [cell.strip() for cell in line.strip().strip("|").split(" | ")]
         assert len(cells) == 3, line
         snippets += re.findall(r"`([^`]+)`", cells[1])
-    return snippets
+    # `atlas.pl` passes on to cellestial: its names are tested in test_plots_accessor.py.
+    return [snippet for snippet in snippets if ".pl." not in snippet]
 
 
 CELLS = _cytoplex_cells()

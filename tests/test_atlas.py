@@ -155,6 +155,8 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         # Plotting hand-off (task 7.8).
         "to_anndata",
         "cells",
+        # cellestial's plots (issue 50).
+        "pl",
         "names",
         "features",
         "layer",

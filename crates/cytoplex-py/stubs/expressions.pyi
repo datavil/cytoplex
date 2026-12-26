@@ -25,6 +25,8 @@ from typing import (
     overload,
 )
 
+# For the generated part (`Atlas.pl`).
+from cytoplex._plots import Plots  # noqa: F401  # pyright: ignore[reportUnusedImport]
 from cytoplex.dtypes import Boolean, ExprDtype, Numeric, String, Unknown
 
 class ColumnLineage(TypedDict):
