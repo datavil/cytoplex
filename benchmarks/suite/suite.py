@@ -179,7 +179,8 @@ def prepare(size: str, data_dir: Path, keep_free: int) -> dict[str, Any]:
     shape_file = folder / "shape.json"
     # About 1,450 entries of 8 bytes per cell, written three times: file, store, output.
     shapes.check_space(folder, (SIZES[size] or 2_700) * 1_450 * 8 * 3, keep_free)
-    if not shape_file.exists():
+    # Data made before genes became features (#74) are made again.
+    if not shape_file.exists() or "n_features" not in shape_file.read_text():
         h5ad.unlink(missing_ok=True)
         shutil.rmtree(store, ignore_errors=True)
         store.unlink(missing_ok=True)
@@ -828,8 +829,9 @@ def main() -> int:
                 notices.append(
                     f"The baseline is provisional: {baseline['provisional']}"
                 )
-    table = markdown(result, changes, absent, known_steps())
+    # The numbers first: a table that fails must not lose hours of runs.
     (output / "results.json").write_text(json.dumps(result, indent=1) + "\n")
+    table = markdown(result, changes, absent, known_steps())
     (output / "results.md").write_text(table + "\n")
     if arguments.update_baseline and not failures:
         baseline_path.write_text(json.dumps(result, indent=1) + "\n")
