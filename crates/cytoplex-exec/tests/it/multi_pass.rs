@@ -32,7 +32,7 @@ use cytoplex_exec::{
 };
 use cytoplex_plan::{
     Explain, HvgFlavor, Member, OptimizeOptions, Output, PhysicalOptions, PhysicalPlan, Plan,
-    physical_plan,
+    ScoreGenes, physical_plan,
 };
 use cytoplex_store::{
     CellBlock, ConvertOptions, LayerSpec, LayerWriteOptions, StoreWriter, TableAxis, ValueDtype,
@@ -871,4 +871,87 @@ fn a_column_of_an_embedding_is_no_pass_over_the_store() {
         }
     }
     assert!(firsts.windows(2).all(|pair| pair[0] == pair[1]));
+}
+
+/// One statistics pass and a cell column computed from a layer are two passes over the
+/// store, which the held store saves: the plan held it, and the run did not, so it read
+/// the store twice where `estimate()` said once.
+#[test]
+fn a_column_of_a_layer_after_one_statistics_pass_holds_the_store() {
+    let work = tempfile::tempdir().unwrap();
+    let store = work.path().join("atlas.cpx");
+    write_store(&store);
+    let storage = RecordingStore::new(FilesystemStore::new(&store).unwrap());
+    let base = scan(&store);
+    let (_, _, one_pass) = run(&layer_output(&base, "counts"), &storage, threads(2));
+    let data_reads = |reads: &Reads| -> u64 {
+        let data = reads.iter().filter(|((key, _), _)| key.contains("/data/"));
+        data.map(|(_, count)| count).sum()
+    };
+    let scaled = base.scale(Some("counts"), "scaled", true, None).unwrap();
+    let value = CellExpr::feature_values(Some("scaled".to_owned()), "G0");
+    let kept = Expr::binary(value.clone(), BinaryOp::Gt, Literal::Float(-1.0e6)).unwrap();
+    let genes: Arc<[String]> = Arc::new(["G0".to_owned(), "G1".to_owned()]);
+    let params = ScoreGenes {
+        ctrl_size: 3,
+        n_bins: 4,
+        ..ScoreGenes::new(genes)
+    };
+    let score = params.into.clone();
+    let raw = CellExpr::feature_values(Some("counts".to_owned()), "G0");
+    let kept_raw = Expr::binary(raw, BinaryOp::Gt, Literal::Float(-1.0)).unwrap();
+    for (name, plan, column, streamed) in [
+        // No statistics pass: the filter's own pass, which no output reads a layer of
+        // (`estimate()` said 0).
+        (
+            "filter",
+            base.filter_cells(&kept_raw).unwrap(),
+            "cell_id",
+            1,
+        ),
+        (
+            "scaled feature",
+            scaled.with_cells([("g0".to_owned(), value)]).unwrap(),
+            "g0",
+            2,
+        ),
+        (
+            "scaled filter",
+            scaled.filter_cells(&kept).unwrap(),
+            "cell_id",
+            2,
+        ),
+        (
+            "gene scores",
+            base.score_genes(Some("counts"), params).unwrap(),
+            score.as_str(),
+            2,
+        ),
+    ] {
+        let output = Output::members(&plan, vec![Member::CellColumn(column.to_owned())]).unwrap();
+        let mut columns = Vec::new();
+        for (hold_store_bytes, expected) in [(0, streamed), (u64::MAX, 1)] {
+            let physical = physical_plan(
+                std::slice::from_ref(&output),
+                OptimizeOptions::ALL,
+                PhysicalOptions {
+                    hold_store_bytes,
+                    ..options()
+                },
+            );
+            assert_eq!(u64::from(physical.estimate().passes()), expected, "{name}");
+            let (blocks, _, reads) = run(&physical, &storage, threads(2));
+            assert_eq!(
+                data_reads(&reads),
+                expected * data_reads(&one_pass),
+                "{name}, holding {hold_store_bytes} bytes"
+            );
+            let values: Vec<String> = blocks
+                .iter()
+                .map(|block| format!("{:?}", block.columns))
+                .collect();
+            columns.push(values);
+        }
+        assert_eq!(columns[0], columns[1], "{name}");
+    }
 }

@@ -274,6 +274,19 @@ pub(crate) struct NeighborStage {
 }
 
 impl Stage {
+    /// Whether the operator it leaves in the output's stream takes cells or cell columns
+    /// from the blocks' layers ([`Operator::columns_need_layers`], before it is built).
+    fn columns_need_layers(&self) -> bool {
+        match self {
+            Self::Cells(stage, _) => stage.reads_layers(),
+            Self::CrossCell(stage) => matches!(
+                stage.kind,
+                CrossCellKind::GeneScores { .. } | CrossCellKind::CellTypes { .. }
+            ),
+            _ => false,
+        }
+    }
+
     /// Whether the stage streams the cells reaching it once more, to know which they
     /// are (task 5.11).
     fn collects_cells(&self) -> bool {
@@ -317,6 +330,17 @@ impl CellStage {
             Self::Columns(columns) => columns.iter().map(|(_, prepared, _)| prepared).collect(),
         };
         outlier::distinct(prepared.into_iter().flat_map(Prepared::outliers).cloned())
+    }
+
+    /// Whether the cells or columns it gives come from the blocks' layers.
+    fn reads_layers(&self) -> bool {
+        match self {
+            Self::Filter(prepared) => prepared.reads_layers(),
+            Self::Columns(columns) => {
+                (columns.iter()).any(|(_, prepared, _)| prepared.reads_layers())
+            }
+            Self::Take(_) | Self::Sample(_) | Self::Join(_) => false,
+        }
     }
 }
 
@@ -641,10 +665,13 @@ impl Pipeline {
         });
         // The held store (task 12.10) is read in a pass of its own, when this output
         // passes over the store's layers more than once (the plan's count covers all
-        // of its outputs): its statistics passes and, if it reads layers, its stream.
+        // of its outputs): its statistics passes and, if it reads layers, its stream, for
+        // the output or for a cell step.
+        let stream_reads_layers =
+            !self.output_layers.is_empty() || self.stages.iter().any(Stage::columns_need_layers);
         let store_passes = passes
             .saturating_sub(1)
-            .saturating_add(u64::from(!self.output_layers.is_empty()));
+            .saturating_add(u64::from(stream_reads_layers));
         let holds_store = self.holds_store && !self.layers.is_empty() && store_passes >= 2;
         let passes = passes.saturating_add(u64::from(holds_store));
         control.set_total(self.grid.n_cells().saturating_mul(passes));

@@ -903,26 +903,23 @@ impl PhysicalPlan {
         let executions = self.executions();
         let mut statistics_passes = 0_u32;
         let mut passes_saved = 0_u32;
-        let mut streamed_writes = Vec::new();
-        // Whether a cell step of the stream reads layers. The executor streams the cells'
-        // rows without them otherwise, as for a column taken from an embedding.
+        // Whether a cell step of the stream reads layers: the output's stream runs every
+        // cell step the optimizer kept, whatever the output reads. The executor streams the
+        // cells' rows without layers otherwise, as for a column taken from an embedding.
         let mut steps_read_layers = false;
         for (index, (node, execution)) in nodes.iter().zip(executions).enumerate() {
             statistics_passes = statistics_passes.saturating_add(execution.statistics_passes());
             passes_saved = passes_saved.saturating_add(execution.passes_saved());
             if matches!(execution.blocks(), Blocks::Cells(_)) && execution.apply_pass() && index > 0
             {
-                streamed_writes.extend(node.writes());
                 steps_read_layers |= is_cell_step(node)
                     && (node.reads().iter()).any(|member| matches!(member, Member::Layer(_)));
             }
         }
-        let reads_stream = self.optimized().outputs().iter().any(|output| {
-            output.reads().iter().any(|member| {
-                matches!(member, Member::Layer(_))
-                    || (steps_read_layers && streamed_writes.contains(member))
-            })
-        });
+        let reads_stream = steps_read_layers
+            || self.optimized().outputs().iter().any(|output| {
+                (output.reads().iter()).any(|member| matches!(member, Member::Layer(_)))
+            });
         let streams = executions
             .iter()
             .any(|execution| matches!(execution.blocks(), Blocks::Cells(_)));
@@ -1000,13 +997,20 @@ impl PhysicalPlan {
     }
 }
 
-/// Whether `node` is a cell filter or cell columns: a step the output's stream runs on every
-/// block, with the layers it reads.
+/// Whether `node` is a cell filter, cell columns, or a cross-cell step that writes cell
+/// columns from a layer: a step the output's stream runs on every block, with the layers it
+/// reads.
 fn is_cell_step(node: &OptimizedNode) -> bool {
     match node.operation() {
         Operation::Node(plan) => match plan.as_ref() {
             Plan::Filter(filter) => matches!(filter.params().predicate(), Predicate::Cells(_)),
             Plan::WithColumns(columns) => matches!(columns.params().columns(), Columns::Cells(_)),
+            Plan::CrossCell(cross_cell) => matches!(
+                cross_cell.params().op(),
+                CrossCellOp::ScoreGenes { .. }
+                    | CrossCellOp::ScoreGeneSets { .. }
+                    | CrossCellOp::AnnotateCellTypes { .. }
+            ),
             _ => false,
         },
         _ => false,

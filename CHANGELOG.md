@@ -231,6 +231,10 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
 
 ### Fixed
 
+- `estimate()` and `explain()` count every pass over the store that a run makes. A cell filter, a
+  gene's column or a gene set score that reads a layer was missed when the output held no layer, so
+  `estimate()` said half the passes and bytes, or none; and with one statistics pass before it, such
+  as `scale()`, the run read the store twice where the plan holds it in memory.
 - A NUL character in the name of a computed column is refused (`CP-E215`). It ended the Python
   process when the column was read. (#37)
 - `to_batches()` keeps to the `memory_limit` it accepts, on macOS too. Batches of more cells than a

@@ -72,6 +72,20 @@ impl Prepared {
         leaves
     }
 
+    /// Whether a value it computes comes from the blocks' layers: what
+    /// `CellStep::reads_layers` gives once the step is built.
+    pub(crate) fn reads_layers(&self) -> bool {
+        self.nested_leaves().iter().any(|leaf| {
+            !matches!(
+                leaf,
+                Source::Column { .. }
+                    | Source::Col { .. }
+                    | Source::Embedding { .. }
+                    | Source::Outlier(_)
+            )
+        })
+    }
+
     /// The values over `frame`'s rows, `frame` holding the columns it reads and
     /// `leaf_values` one series per leaf of [`Prepared::leaves`], in that order. `table`
     /// names the table in errors and `A` is its axis.
