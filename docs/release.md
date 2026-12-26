@@ -87,7 +87,7 @@ for cytoplex releases:
 | 0.1.x | 0.2 | 0.1, 0.2 |
 | 0.2.x | 0.2 | 0.1, 0.2 |
 | 0.3.x | 0.2 | 0.1, 0.2 |
-| 0.4.x (not released yet) | 0.3 | 0.1, 0.2, 0.3 |
+| 0.4.x | 0.3 | 0.1, 0.2, 0.3 |
 
 The table's last row is checked against `SUPPORTED_FORMAT_VERSIONS` in
 `crates/cytoplex-store/src/store_version.rs` by `tests/test_release.py`. While it is the
@@ -165,7 +165,7 @@ on PyPI is never replaced: a broken release is yanked on PyPI and followed by a 
 The docs are published at <https://cytoplex.datavil.org>. They describe the released version:
 `.github/workflows/docs.yml` publishes them from the tag once `release.yml` has published it.
 A push to `main` only builds them. To publish a tag's docs by hand, run
-`gh workflow run docs.yml -f ref=v0.3.0`.
+`gh workflow run docs.yml -f ref=v0.4.0`.
 
 ### Once: set up the site
 
