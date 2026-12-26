@@ -21,10 +21,11 @@ use cytoplex_core::{
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    AnnotateCellTypes, CellCycle, CellTypeModel, CellTypeScores, Cluster, ClusterMethod,
-    CountTarget, Diffmap, Dpt, GeneSet, GeneSetMethod, GivenValues, HvgFlavor, Metric,
-    NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan, RestrictTo, SampleSize,
-    ScoreGeneSets, ScoreGenes, Scrublet, Sink, Tsne, TsneInit, Umap, UmapInit, WithEmbedding,
+    AmbientRna, AnnotateCellTypes, CellCycle, CellTypeModel, CellTypeScores, Cluster,
+    ClusterMethod, CountTarget, Diffmap, Dpt, GeneSet, GeneSetMethod, GivenValues, HvgFlavor,
+    Metric, NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan, RestrictTo,
+    SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Sink, Tsne, TsneInit, Umap, UmapInit,
+    WithEmbedding,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -726,6 +727,25 @@ fn corpus() -> Vec<Arc<Plan>> {
         ..types
     };
     plans.push(base.annotate_cell_types(Some("counts"), types).unwrap());
+    // Ambient RNA removal, estimated and given.
+    for contamination in [None, Some(0.1 + 0.2)] {
+        plans.push(
+            base.remove_ambient(
+                Some("counts"),
+                "corrected",
+                AmbientRna {
+                    feature_ids: base.features().to_vec().into(),
+                    ambient_counts: (0..base.features().len())
+                        .map(|count| count as f64 / 3.0)
+                        .collect(),
+                    clusters: "cell_id".to_owned(),
+                    contamination,
+                    contamination_into: "Ünï rho".to_owned(),
+                },
+            )
+            .unwrap(),
+        );
+    }
     // Sinks end plans.
     for sink in [
         Sink::Zarr {

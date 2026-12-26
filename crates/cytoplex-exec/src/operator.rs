@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 
 use cytoplex_error::CytoplexError;
 
+use crate::ambient_rna::AmbientMap;
 use crate::annotate::CellTypeMap;
 use crate::cell_block_pool::CellBlockPool;
 use crate::cell_steps::CellStep;
@@ -60,6 +61,8 @@ pub(crate) enum Operator {
     GeneScores(GeneScoreMap),
     /// The apply pass of `annotate_cell_types` (issue #38).
     CellTypes(CellTypeMap),
+    /// The apply pass of `remove_ambient` (issue #39).
+    Ambient(AmbientMap),
 }
 
 impl Operator {
@@ -90,6 +93,7 @@ impl Operator {
             Self::Values(column) => column.apply(block),
             Self::GeneScores(scores) => scores.apply(block, store),
             Self::CellTypes(types) => types.apply(block, store),
+            Self::Ambient(ambient) => ambient.apply(block, pool, store),
         }
     }
 
@@ -102,6 +106,7 @@ impl Operator {
             | Self::RegressOut(_)
             | Self::Tfidf(_)
             | Self::GeneScores(_)
+            | Self::Ambient(_)
             | Self::Downsample(_)
             | Self::CellTypes(_) => true,
             Self::Cells(step) => step.reads_layers(),
@@ -114,7 +119,7 @@ impl Operator {
     pub(crate) fn columns_need_layers(&self) -> bool {
         match self {
             Self::Cells(step) => step.reads_layers(),
-            Self::GeneScores(_) | Self::CellTypes(_) => true,
+            Self::GeneScores(_) | Self::Ambient(_) | Self::CellTypes(_) => true,
             Self::Maps(_)
             | Self::Features(_)
             | Self::Scale(_)
@@ -141,6 +146,7 @@ impl Operator {
             Self::GeneScores(scores) => vec![scores.input_layer()],
             Self::Downsample(counts) => vec![counts.input_layer()],
             Self::CellTypes(types) => vec![types.input_layer()],
+            Self::Ambient(ambient) => vec![ambient.input_layer()],
             Self::Features(_) | Self::Labels(_) | Self::Doublets(_) | Self::Values(_) => Vec::new(),
         }
     }
@@ -200,6 +206,7 @@ pub(crate) fn read_features(
             | Operator::RegressOut(_)
             | Operator::Tfidf(_)
             | Operator::GeneScores(_)
+            | Operator::Ambient(_)
             | Operator::Downsample(_)
             | Operator::CellTypes(_) => {
                 return None;

@@ -6,6 +6,7 @@
 
 use pyo3::prelude::*;
 
+pub mod ambient_profile;
 pub mod atlas;
 pub mod batches;
 pub mod chain;

@@ -99,7 +99,7 @@ optional), and M7 has not started.
 
 | Open task | What it is | Notes |
 |---|---|---|
-| 6.20–6.27 (M7) | Best-practice features: pseudobulk DE, Harmony, MAD-based outlier QC, Pearson residuals, deviance HVG, SoupX, feature-set scores, CellTypist | None started. 6.20, 6.21 and 6.22 have no open dependencies between them and can run in parallel |
+| 6.20–6.27 (M7) | Best-practice features: pseudobulk DE, Harmony, MAD-based outlier QC, Pearson residuals, deviance HVG, SoupX, feature-set scores, CellTypist | Done but for 6.24, deviance gene selection |
 | 12.14 | Push feature selections down into the store read | Follows 10.4. Runs on a stored layer do it (issue 35); layers computed in the plan do not yet. Then choose the feature tile size `G` |
 | 12.13 | PCA's held input kept on Metal | Optional and unscheduled. It costs peak memory |
 | 9.3, 9.4, 9.7, 9.11 | CUDA PCA, GPU neighbours, GPU CI, DLPack from the device | Deferred. The Mac comes first |

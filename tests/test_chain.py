@@ -387,6 +387,8 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "score_genes_cell_cycle",
         "score_gene_sets",
         "annotate_cell_types",
+        "ambient_profile",
+        "remove_ambient",
         "harmony_integrate",
         "paga",
         "rank_genes_groups",

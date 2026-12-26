@@ -701,3 +701,17 @@ kind = "absolute"
 task = "10.2"
 tests = ["tests/test_regress_out.py"]
 reason = "As pca.all_angle: the largest principal angle (rad) between the two embeddings (measured 5e-5)."
+
+[remove_ambient.counts]
+value = 1e-6
+kind = "relative"
+task = "6.25"
+tests = ["tests/test_ambient_rna.py"]
+reason = "The corrected counts are written as float32; the reference computes in float64."
+
+[remove_ambient.counts_near_zero]
+value = 1e-9
+kind = "absolute"
+task = "6.25"
+tests = ["tests/test_ambient_rna.py"]
+reason = "What is left of a count is a difference: at most 3e-12 apart in float64 on pbmc3k."

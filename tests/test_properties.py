@@ -595,6 +595,31 @@ def _cell_types(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"cell_types({layer}, {clusters}, {scores})")
 
 
+def _remove_ambient(data: st.DataObject, chain: _Chain) -> _Chain | None:
+    layer = _layer(data, chain)
+    clusters = data.draw(st.sampled_from((*chain.labels, "cell_id")), label="clusters")
+    contamination = data.draw(
+        st.sampled_from((None, 0.0, 0.2, 1.0)), label="contamination"
+    )
+    into = data.draw(st.sampled_from(("corrected", "counts")), label="into")
+    profile = pl.DataFrame(
+        {
+            "feature_id": [f"G{feature}" for feature in range(_N_FEATURES)],
+            "counts": [feature % 5 for feature in range(_N_FEATURES)],
+        }
+    )
+    atlas = attempt(
+        lambda: chain.atlas.remove_ambient(
+            profile,
+            clusters=clusters,
+            contamination=contamination,
+            layer=layer,
+            into=into,
+        )
+    )
+    return atlas and chain.add(atlas, f"remove_ambient({layer}, {clusters}->{into})")
+
+
 _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _with_cells,
     _with_features,
@@ -617,6 +642,7 @@ _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _scrublet,
     _gene_scores,
     _cell_types,
+    _remove_ambient,
 )
 
 
@@ -647,7 +673,7 @@ _STAGES: tuple[tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...], ...
         _select_features,
         _take_cells,
     ),
-    (_normalize_total,),
+    (_normalize_total, _remove_ambient),
     (_log1p, _tfidf),
     (
         _scale,

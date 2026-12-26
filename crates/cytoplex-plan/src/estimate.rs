@@ -161,6 +161,7 @@ use cytoplex_core::{
     LayerSchema, Source,
 };
 
+use crate::ambient_rna::AmbientRna;
 use crate::cross_cell::{CrossCellOp, HvgFlavor, pca_components};
 use crate::device_placement::DeviceRequest;
 use crate::diffmap::diffmap_basis_columns;
@@ -1010,6 +1011,7 @@ fn is_cell_step(node: &OptimizedNode) -> bool {
                 CrossCellOp::ScoreGenes { .. }
                     | CrossCellOp::ScoreGeneSets { .. }
                     | CrossCellOp::AnnotateCellTypes { .. }
+                    | CrossCellOp::RemoveAmbient { .. }
             ),
             _ => false,
         },
@@ -1121,6 +1123,7 @@ fn held_input_bytes(node: &OptimizedNode, input: &PlanSchema, sizes: &BlockSizes
         | CrossCellOp::DownsampleCounts { layer, .. }
         | CrossCellOp::Scrublet { layer, .. }
         | CrossCellOp::ScoreGenes { layer, .. }
+        | CrossCellOp::RemoveAmbient { layer, .. }
         | CrossCellOp::ScoreGeneSets { layer, .. }
         | CrossCellOp::AnnotateCellTypes { layer, .. } => layer,
     };
@@ -1595,6 +1598,10 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
                 CrossCellOp::Scrublet { .. } => 0,
                 // A few votes per cluster, whose number only the run knows (issue #38).
                 CrossCellOp::AnnotateCellTypes { .. } => 0,
+                // Two sums and a number of cells per feature and cluster (issue #39).
+                CrossCellOp::RemoveAmbient { params, .. } => {
+                    n_features * 20 * ambient_clusters(params, input)
+                }
                 // A sum and a flag per feature (issue #37).
                 CrossCellOp::ScoreGenes { .. } | CrossCellOp::ScoreGeneSets { .. } => {
                     n_features * 16
@@ -1642,6 +1649,37 @@ fn join_bytes(join: &JoinTable, n_cells: u128, n_features: u128) -> u128 {
         })
         .sum();
     axis * 4 + rows * (LOOKUP + RECORDED_ID) + 4 * text(join.ids()) + columns
+}
+
+/// Clusters assumed for a column whose number of values the plan does not know (issue #39).
+const ASSUMED_CLUSTERS: u128 = 30;
+
+/// The clusters `remove_ambient` sums over: the categories of its column, if it has them.
+fn ambient_clusters(params: &AmbientRna, input: &PlanSchema) -> u128 {
+    match input.column(Axis::Cells, &params.clusters) {
+        Some(column) => match column.dtype {
+            ColumnDtype::Enum {
+                n_categories: Some(n_categories),
+                ..
+            } => u128::from(n_categories).max(1),
+            _ => ASSUMED_CLUSTERS,
+        },
+        None => ASSUMED_CLUSTERS,
+    }
+}
+
+/// What `remove_ambient` keeps (issue #39): the profile and its IDs; per feature and
+/// cluster the sums, the soup and the share (6 values of 8 bytes); and, to estimate the
+/// contamination, a rank per cell for each of up to 100 markers, twice while it grows.
+fn ambient_bytes(params: &AmbientRna, input: &PlanSchema) -> u128 {
+    let n_features = u128::from(input.atlas().n_features);
+    let ranks = if params.contamination.is_none() {
+        u128::from(input.atlas().n_cells) * 800
+    } else {
+        0
+    };
+    n_features * (48 * ambient_clusters(params, input) + 64 + u128::from(ASSUMED_STRING_BYTES))
+        + ranks
 }
 
 /// The state a cross-cell node keeps from its statistics passes, over its input.
@@ -1701,6 +1739,7 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                     n_features * (32 + u128::from(ASSUMED_STRING_BYTES))
                         + numbers as u128 * (16 + RECORDED_VALUE)
                 }
+                CrossCellOp::RemoveAmbient { params, .. } => ambient_bytes(params, input),
                 // The feature sums and IDs, then what a cell's features count for: the
                 // targets as a sparse matrix, and AUCell's order of the features.
                 CrossCellOp::ScoreGenes { params, .. } => {

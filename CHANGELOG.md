@@ -71,6 +71,12 @@ cannot read a store this version writes (`CP-E115`), a plain RNA store included.
   scanpy's `pp.regress_out`: numeric columns fitted together, or the mean of each category of one
   column. It writes the dense layer `regressed`, so select the features first. The docstring says
   when not to use it: it also removes the biology that goes with the columns. (#87)
+- Ambient RNA removal, the method of SoupX (#39):
+  - `ambient_profile(max_counts=100)`, on a scan of the raw matrix, sums what the empty droplets
+    hold into a frame with a row per feature.
+  - `remove_ambient(profile, clusters="leiden")` estimates the contamination, or takes yours
+    (`contamination=0.1`), and writes the corrected counts to the layer `corrected` and the fraction
+    to the cell column `contamination`.
 - `convert()`, `scan()` and `from_anndata()` read the embeddings and graphs of an AnnData: the arrays
   of `obsm` and `varm` and the matrices of `obsp`, under their own names. A PCA, UMAP or
   neighbour graph in a file no longer has to be computed again. What an atlas cannot hold, such

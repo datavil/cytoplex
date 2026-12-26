@@ -75,6 +75,7 @@ TERMINALS = [
     "gene_scores",
     "sample_downsample",
     "cell_types",
+    "ambient",
 ]
 # The most a whole layer may add when read, in sizes of the matrix returned. Unsorted rows
 # are read and sorted in the matrix itself (1.0). Beside it are the ``float64`` values of
@@ -247,6 +248,15 @@ def _call(
         numbers = scores.drop("cell_id", "majority_voting").to_numpy()
         return lambda: _digest(np.array(labels), numbers)
 
+    def ambient() -> Callable[[], str]:
+        ids = plan.features.to_polars()["feature_id"]
+        profile = pl.DataFrame({"feature_id": ids, "counts": range(1, len(ids) + 1)})
+        atlas = cytoplex.scan(store).remove_ambient(
+            profile, clusters="group", contamination=0.1, layer="counts"
+        )
+        matrix = atlas.layer("corrected").to_scipy(**run)
+        return lambda: _digest(matrix.data)
+
     def graph() -> Callable[[], str]:
         atlas = plan.pca(layer="log1p", into="X_pca", n_components=5, seed=0)
         atlas = atlas.filter(cytoplex.cell_column("group") == "g0")
@@ -315,6 +325,7 @@ def _call(
         gene_scores,
         sample_downsample,
         cell_types,
+        ambient,
         graph,
         to_polars,
         genes,

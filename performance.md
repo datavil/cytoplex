@@ -3623,6 +3623,28 @@ from a store each time, scanpy has them in memory. The connectivities are equal 
 | simulated tree, 100,000 | 11 | 0.010 | 0.51 |
 | simulated tree, 100,000 | 131 | 0.014 | 1.01 |
 
+## Ambient RNA removal against pysoupx (issue #39)
+
+Dec 26, 2026, Apple M4 Pro (12 cores) in use by other work, so rough numbers; pysoupx 0.1.1 (a Python port of SoupX; R's own was
+not run). pbmc3k with 10% of ambient counts added (2,700 cells x 32,738 genes, 2.5 million values;
+20,000 empty droplets) and 12 resampled copies of it (32,400 cells, 22.4 million values; 240,000
+empty droplets); 7 clusters, the contamination estimated. Seconds: the fastest of 3 calls;
+cytoplex reads the stores each time, pysoupx has the matrices in memory. Peak: what the first call
+adds to the process (pysoupx's matrices are there before).
+
+| Input | Step | cytoplex (s) | pysoupx (s) | cytoplex peak (MB) | pysoupx peak (MB) |
+| --- | --- | --- | --- | --- | --- |
+| 2,700 cells | profile | 0.01 | 0.01 | | |
+| 2,700 cells | estimate and correct | 0.12 | 0.31 | 130 | 480 |
+| 32,400 cells | profile | 0.11 | 0.06 | | |
+| 32,400 cells | estimate and correct | 0.33 | 2.1 | 390 | 3,580 |
+
+- **The peaks are of both steps**, and include the corrected matrix returned.
+- **The profile is slower** than a sum over a matrix that is already in memory: its time is
+  reading the store.
+- The counts are read about 9 times: from memory if they fit, else from the store. Written to a
+  store, the larger input takes 0.5 s, and 0.9 s with `memory_limit="500MB"`.
+
 ## Reproducing
 
 Scripts and commands: [benchmarks/scanpy_workflow](benchmarks/scanpy_workflow/README.md).

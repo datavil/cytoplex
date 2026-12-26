@@ -17,7 +17,10 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, FeatureExpr, Source};
+use cytoplex_core::{
+    Axis, BinaryOp, CellExpr, ColumnDtype, ExprNode, FeatureExpr, FeatureQcMetric, Literal,
+    QcMetric, Source,
+};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::{ExecuteOptions, Features, Pipeline, scan_source};
 use cytoplex_plan::{Aggregate, Columns, JoinedValues, Member, Output, Plan, Returned, Scan};
@@ -291,6 +294,79 @@ pub fn pull_features_column<'py>(
     let frame = DataFrame::new_infer_height(vec![values])
         .map_err(|error| polars_error(py, plan, &error))?;
     handoff::to_polars(py, frame)?.call_method1("to_series", (0,))
+}
+
+/// The ambient profile of a raw matrix (issue #39): each feature's counts in the droplets
+/// of `plan` with at least one count and fewer than `max_counts`, and its fraction of them.
+pub fn ambient_profile<'py>(
+    py: Python<'py>,
+    function: &str,
+    plan: &Arc<Plan>,
+    layer: Option<String>,
+    max_counts: f64,
+    args: RunArgs<'_, 'py>,
+) -> PyResult<Bound<'py, PyAny>> {
+    // Polars orders NaN above every number, so every droplet would pass.
+    if max_counts.is_nan() || max_counts <= 0.0 {
+        return Err(refuse(
+            py,
+            function,
+            "max_counts",
+            &max_counts.to_string(),
+            "an empty droplet has at least one count and fewer than this",
+            "a float above 0, such as 100",
+        ));
+    }
+    let column = hidden(0);
+    let computed = (|| {
+        let total = CellExpr::qc(layer.clone(), QcMetric::TotalCounts)?;
+        let some = CellExpr::binary(total.clone(), BinaryOp::Gt, Literal::Float(0.0))?;
+        let few = CellExpr::binary(total, BinaryOp::Lt, Literal::Float(max_counts))?;
+        let empty = plan.filter_cells(&CellExpr::binary(some, BinaryOp::And, few)?)?;
+        let counts = FeatureExpr::qc(layer, FeatureQcMetric::TotalCounts);
+        let counts = empty.resolve(&counts)?;
+        empty.with_features([(column.clone(), counts)])
+    })()
+    .map_err(|error| to_py_err(py, &error))?;
+    let streamed = stream(
+        py,
+        function,
+        &computed,
+        vec![Member::FeatureColumn(column.clone())],
+        args,
+        &Returned::Columns(Axis::Features, 1),
+    )?;
+    let ids = present_features(&streamed.staged.plan, streamed.features.as_ref());
+    let counts = match &streamed.features {
+        Some(features) => features
+            .table()
+            .column(&column)
+            .and_then(|counts| counts.cast(&DataType::Float64))
+            .map_err(|error| polars_error(py, plan, &error))?,
+        // Never for a plan with `with_features`.
+        None => Series::new_empty(column.as_str().into(), &DataType::Float64).into_column(),
+    };
+    let total = (counts.as_materialized_series())
+        .sum::<f64>()
+        .map_err(|error| polars_error(py, plan, &error))?;
+    if total <= 0.0 || total.is_nan() {
+        return Err(refuse(
+            py,
+            function,
+            "max_counts",
+            &max_counts.to_string(),
+            "no droplet has at least one count and fewer than this",
+            "a scan of the raw (unfiltered) matrix, or a larger max_counts",
+        ));
+    }
+    let fractions = &counts / total;
+    let frame = DataFrame::new_infer_height(vec![
+        Series::new("feature_id".into(), ids).into_column(),
+        counts.with_name("counts".into()),
+        fractions.with_name("fraction".into()),
+    ])
+    .map_err(|error| polars_error(py, plan, &error))?;
+    handoff::to_polars(py, frame)
 }
 
 /// `cell_id` and the `named` cell features of `plan`'s output, as a Rust frame: every

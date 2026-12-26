@@ -44,6 +44,7 @@ use cytoplex_core::{
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
+use crate::ambient_rna::AmbientRna;
 use crate::annotate::AnnotateCellTypes;
 use crate::downsample::CountTarget;
 use crate::gene_scores::{ScoreGeneSets, ScoreGenes};
@@ -213,6 +214,15 @@ pub enum CrossCellOp {
         /// The model, CellTypist's arguments and the columns written.
         params: AnnotateCellTypes,
     },
+    /// The counts of `layer` less the ambient ones, as layer `into` (issue #39).
+    RemoveAmbient {
+        /// The input layer (counts).
+        layer: String,
+        /// The output layer.
+        into: String,
+        /// The profile, the clusters, the contamination and the column written.
+        params: AmbientRna,
+    },
 }
 
 /// `pca`'s feature set as JSON: the expression's entries ([`ExprJson`]), as the plan JSON
@@ -349,6 +359,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::ScoreGenes { .. } => "SCORE_GENES",
             CrossCellOp::ScoreGeneSets { .. } => "SCORE_GENE_SETS",
             CrossCellOp::AnnotateCellTypes { .. } => "ANNOTATE_CELL_TYPES",
+            CrossCellOp::RemoveAmbient { .. } => "REMOVE_AMBIENT",
             CrossCellOp::NormalizePearsonResiduals { .. } => "NORMALIZE_PEARSON_RESIDUALS",
             CrossCellOp::RegressOut { .. } => "REGRESS_OUT",
         }
@@ -366,6 +377,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::ScoreGenes { .. } => "score_genes",
             CrossCellOp::ScoreGeneSets { .. } => "score_gene_sets",
             CrossCellOp::AnnotateCellTypes { .. } => "annotate_cell_types",
+            CrossCellOp::RemoveAmbient { .. } => "remove_ambient",
             CrossCellOp::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
             CrossCellOp::RegressOut { .. } => "regress_out",
         }
@@ -481,6 +493,11 @@ impl LogicalNode for CrossCell {
             CrossCellOp::AnnotateCellTypes { layer, params } => {
                 write!(formatter, "{layer:?} {params}")
             }
+            CrossCellOp::RemoveAmbient {
+                layer,
+                into,
+                params,
+            } => write!(formatter, "{layer:?} -> {into:?} {params}"),
         }
     }
 }
@@ -603,6 +620,19 @@ impl Transform for CrossCell {
             CrossCellOp::AnnotateCellTypes { params, .. } => {
                 with_cell_columns(input, params.columns())
             }
+            CrossCellOp::RemoveAmbient {
+                layer,
+                into,
+                params,
+            } => {
+                let layer = LayerSchema {
+                    name: into.clone(),
+                    dtype: LayerDtype::Float32,
+                    // A bound: a count that is all ambient is not stored.
+                    nnz: input.layer(layer).map_or(0, |layer| layer.nnz),
+                };
+                with_cell_columns(input, params.columns()).with_layer(layer, false)
+            }
         }
     }
 
@@ -612,6 +642,7 @@ impl Transform for CrossCell {
             | CrossCellOp::NormalizePearsonResiduals { into, .. }
             | CrossCellOp::DownsampleCounts { into, .. }
             | CrossCellOp::RegressOut { into, .. }
+            | CrossCellOp::RemoveAmbient { into, .. }
             | CrossCellOp::Tfidf { into, .. } => Some(into),
             CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Pca { .. }
@@ -634,6 +665,7 @@ impl Transform for CrossCell {
             | CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Scrublet { .. }
             | CrossCellOp::ScoreGenes { .. }
+            | CrossCellOp::RemoveAmbient { .. }
             | CrossCellOp::ScoreGeneSets { .. }
             | CrossCellOp::AnnotateCellTypes { .. } => None,
         }

@@ -196,6 +196,10 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
                     reads.insert(Member::CellColumn(batch_key.clone()));
                 }
             }
+            CrossCellOp::RemoveAmbient { layer, params, .. } => {
+                reads.insert(Member::Layer(layer.clone()));
+                reads.insert(Member::CellColumn(params.clusters.clone()));
+            }
             CrossCellOp::Scrublet { layer, params } => {
                 reads.insert(Member::Layer(layer.clone()));
                 if let Some(batch_key) = &params.batch_key {
@@ -293,6 +297,10 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
                 for column in params.columns() {
                     writes.insert(Member::CellColumn(column.name));
                 }
+            }
+            CrossCellOp::RemoveAmbient { into, params, .. } => {
+                writes.insert(Member::Layer(into.clone()));
+                writes.insert(Member::CellColumn(params.contamination_into.clone()));
             }
             CrossCellOp::ScoreGenes { params, .. } => {
                 for column in params.columns() {

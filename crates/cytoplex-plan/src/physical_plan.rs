@@ -61,6 +61,7 @@ use std::sync::Arc;
 use cytoplex_error::CytoplexError;
 use cytoplex_gpu::{Device, Devices};
 
+use crate::ambient_rna::AMBIENT_PASSES;
 use crate::cross_cell::{CrossCellOp, HvgFlavor};
 use crate::device_placement::{DeviceRequest, Placement, operations, place};
 use crate::node::{CellScope, LogicalNode};
@@ -483,6 +484,11 @@ fn execution(
                 CrossCellOp::AnnotateCellTypes { params, .. } => {
                     streamed(u32::from(params.clusters.is_some()), true)
                 }
+                // A bound: it ends once the shares of the cells are found (issue #39).
+                CrossCellOp::RemoveAmbient { .. } => Execution {
+                    stops_early: true,
+                    ..streamed(AMBIENT_PASSES, true)
+                },
                 // One pass sums the features; the cells are scored as they stream by.
                 CrossCellOp::ScoreGenes { .. } | CrossCellOp::ScoreGeneSets { .. } => {
                     streamed(1, true)

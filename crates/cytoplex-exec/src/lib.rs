@@ -46,6 +46,7 @@
 //! `unsafe` is allowed here, only in kernels, each block with a `// SAFETY:` note.
 
 mod aggregate;
+mod ambient_rna;
 mod annotate;
 mod block_stream;
 mod cell_block_pool;
@@ -120,6 +121,7 @@ mod umap_sgd_parallel;
 mod umap_spectral;
 
 pub use aggregate::aggregate_store;
+pub use ambient_rna::AmbientStatistics;
 pub use annotate::{CellTypeStatistics, ClusterVote};
 pub use block_stream::BlockStream;
 pub use cell_block_pool::CellBlockPool;

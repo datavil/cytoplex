@@ -14,11 +14,11 @@ use cytoplex_core::{
     LayerDtype, Literal, NullTest,
 };
 use cytoplex_plan::{
-    AnnotateCellTypes, CellCycle, CellScope, CellTypeModel, CellTypeScores, Cluster, ClusterMethod,
-    CountTarget, CrossCellOp, Diffmap, Dpt, ElementwiseOp, GeneSetMethod, HvgFlavor, Lsi, Metric,
-    NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema, SampleCells, SampleSize,
-    ScoreGeneSets, ScoreGenes, Sink, SparseMember, Tfidf, Transform, Tsne, Umap, UmapInit,
-    column_dtype, hvg_columns,
+    AmbientRna, AnnotateCellTypes, CellCycle, CellScope, CellTypeModel, CellTypeScores, Cluster,
+    ClusterMethod, CountTarget, CrossCellOp, Diffmap, Dpt, ElementwiseOp, GeneSetMethod, HvgFlavor,
+    Lsi, Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema,
+    SampleCells, SampleSize, ScoreGeneSets, ScoreGenes, Sink, SparseMember, Tfidf, Transform, Tsne,
+    Umap, UmapInit, column_dtype, hvg_columns,
 };
 
 const SCHEMA: &str = r#"{
@@ -939,6 +939,79 @@ fn cell_types_are_labels_of_the_models_genes() {
             .unwrap_err(),
     ] {
         assert_eq!(error.code(), "CP-E215");
+    }
+}
+
+#[test]
+fn remove_ambient_adds_a_layer_and_a_cell_column() {
+    let plan = layered();
+    let params = AmbientRna {
+        feature_ids: plan.features().to_vec().into(),
+        ambient_counts: vec![2.0; plan.features().len()].into(),
+        clusters: "cell_id".to_owned(),
+        contamination: None,
+        contamination_into: "rho".to_owned(),
+    };
+    let remove = |params: AmbientRna| plan.remove_ambient(Some("counts"), "corrected", params);
+    let removed = remove(params.clone()).unwrap();
+    let schema = removed.output_schema();
+    let layer = schema.layer("corrected").unwrap();
+    assert_eq!(layer.dtype, LayerDtype::Float32);
+    assert_eq!(
+        schema.column(Axis::Cells, "rho").unwrap().dtype,
+        ColumnDtype::Float64
+    );
+    assert_eq!(
+        first_line(&removed),
+        format!(
+            "REMOVE_AMBIENT \"counts\" -> \"corrected\" clusters=\"cell_id\" contamination=auto \
+             -> \"rho\" profile={} features",
+            plan.features().len()
+        )
+    );
+    // Refused: a contamination that is no fraction, and profiles that are not of this plan.
+    let ids = &params.feature_ids;
+    let counts = |count: f64| vec![count; ids.len()].into();
+    for wrong in [
+        AmbientRna {
+            contamination: Some(1.5),
+            ..params.clone()
+        },
+        AmbientRna {
+            contamination: Some(f64::NAN),
+            ..params.clone()
+        },
+        AmbientRna {
+            feature_ids: ids[1..].to_vec().into(),
+            ..params.clone()
+        },
+        AmbientRna {
+            feature_ids: ids[1..].to_vec().into(),
+            ambient_counts: vec![1.0; ids.len() - 1].into(),
+            ..params.clone()
+        },
+        AmbientRna {
+            feature_ids: vec![ids[0].clone(); ids.len()].into(),
+            ..params.clone()
+        },
+        AmbientRna {
+            ambient_counts: counts(0.0),
+            ..params.clone()
+        },
+        AmbientRna {
+            ambient_counts: counts(-1.0),
+            ..params.clone()
+        },
+        AmbientRna {
+            ambient_counts: counts(f64::INFINITY),
+            ..params.clone()
+        },
+        AmbientRna {
+            contamination_into: String::new(),
+            ..params.clone()
+        },
+    ] {
+        assert_eq!(remove(wrong).unwrap_err().code(), "CP-E215");
     }
 }
 

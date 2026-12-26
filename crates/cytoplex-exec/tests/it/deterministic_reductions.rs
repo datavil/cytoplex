@@ -18,6 +18,7 @@
 // A test crate: helpers outside `#[test]` fns may unwrap too (clippy.toml allows it in tests).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
@@ -25,11 +26,11 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cytoplex_core::{CellExpr, FeatureIds, QcMetric, Tiling};
+use cytoplex_core::{BinaryOp, CellExpr, FeatureIds, Literal, QcMetric, Tiling};
 use cytoplex_exec::{CellValues, ExecuteOptions, FeatureMoments, NodeStatistics, Pipeline};
 use cytoplex_plan::{
-    GeneSet, GeneSetMethod, HvgFlavor, Member, OptimizeOptions, Output, PhysicalOptions,
-    PhysicalPlan, Plan, ScoreGeneSets, ScoreGenes, physical_plan,
+    AmbientRna, GeneSet, GeneSetMethod, HvgFlavor, Member, OptimizeOptions, Output,
+    PhysicalOptions, PhysicalPlan, Plan, ScoreGeneSets, ScoreGenes, physical_plan,
 };
 use cytoplex_store::{
     CellBlock, ConvertOptions, LayerSpec, LayerWriteOptions, StoreWriter, TableAxis, ValueDtype,
@@ -157,6 +158,31 @@ fn cases(base: &Arc<Plan>, layer: &str, ids: &[String]) -> Vec<(&'static str, Ou
         .unwrap();
     let regressed = Output::members(&regressed, [Member::Layer("regressed".to_owned())]);
     cases.push(("regress_out", regressed.unwrap()));
+    // Issue #39: sums, then the shares of the soup, over the cells of two clusters.
+    if layer != "values" {
+        let total = CellExpr::qc(Some(layer.to_owned()), QcMetric::TotalCounts).unwrap();
+        let large = CellExpr::binary(total, BinaryOp::Gt, Literal::Int(2000)).unwrap();
+        let params = AmbientRna {
+            feature_ids: ids.to_vec().into(),
+            ambient_counts: (0..ids.len()).map(|id| (id % 7) as f64).collect(),
+            clusters: "large".to_owned(),
+            contamination: Some(0.2),
+            contamination_into: "contamination".to_owned(),
+        };
+        let corrected = base
+            .with_cells([("large".to_owned(), large)])
+            .unwrap()
+            .remove_ambient(Some(layer), "corrected", params)
+            .unwrap();
+        let members = [
+            Member::Layer("corrected".to_owned()),
+            Member::CellColumn("contamination".to_owned()),
+        ];
+        cases.push((
+            "remove_ambient",
+            Output::members(&corrected, members).unwrap(),
+        ));
+    }
     // Issue #37: sums over the cells, then the cells' scores.
     let genes: Vec<String> = ids.iter().step_by(ids.len() / 9 + 1).cloned().collect();
     let score = base
@@ -264,6 +290,10 @@ fn fingerprint(store: &Path, output: &Output, options: RunOptions) -> (u64, usiz
                     n_statistics += 1;
                 }
             }
+            NodeStatistics::Ambient(ambient) => {
+                ambient.contamination().to_bits().hash(&mut hasher);
+                n_statistics += 1;
+            }
             NodeStatistics::GeneScores(scores) => {
                 scores.n_targets().hash(&mut hasher);
                 scores.reference_genes().hash(&mut hasher);
@@ -272,14 +302,24 @@ fn fingerprint(store: &Path, output: &Output, options: RunOptions) -> (u64, usiz
             _ => panic!("a statistics kind this test does not know"),
         }
     }
-    // Apart from the columns: a block split in two gives columns, layers, columns, layers.
+    // Each column and the layers apart: a block split in two gives column a, column b,
+    // layers, column a, column b, layers.
+    let mut column_hashers: BTreeMap<String, DefaultHasher> = BTreeMap::new();
     let mut layers_hasher = DefaultHasher::new();
     for block in stream {
         let block = block.unwrap();
         for column in block.columns.columns() {
+            let hasher = column_hashers.entry(column.name().to_string()).or_default();
+            // The clusters of `remove_ambient` are booleans.
+            if let Ok(values) = column.bool() {
+                for (cell, value) in block.cells.iter().zip(values.iter()) {
+                    (cell, value).hash(hasher);
+                }
+                continue;
+            }
             let values = column.f64().unwrap();
             for (cell, value) in block.cells.iter().zip(values.iter()) {
-                (cell, value.map(f64::to_bits)).hash(&mut hasher);
+                (cell, value.map(f64::to_bits)).hash(hasher);
             }
         }
         for (name, layer) in &block.layers {
@@ -297,6 +337,9 @@ fn fingerprint(store: &Path, output: &Output, options: RunOptions) -> (u64, usiz
                 values[start..end].hash(&mut layers_hasher);
             }
         }
+    }
+    for (name, column) in column_hashers {
+        (name, column.finish()).hash(&mut hasher);
     }
     layers_hasher.finish().hash(&mut hasher);
     (hasher.finish(), n_statistics)

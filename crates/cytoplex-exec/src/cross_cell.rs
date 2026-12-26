@@ -26,6 +26,8 @@
 //! `downsample_counts` (issue #86): one pass of cell totals with a target for the matrix,
 //! none with one per cell, then its apply pass (see `downsample.rs`).
 //! `lsi` (issue #46): `pca`'s passes without the centring.
+//! `remove_ambient` (issue #39): the clusters' sums, the tests of its markers and the
+//! passes that find the cells' shares, then its apply pass (see `ambient_rna.rs`).
 //! `scrublet` (task 6.12): one pass gathering its input's rows, then Scrublet on them
 //! (see `scrublet_pass.rs`; run by the pipeline, which holds the thread pool).
 //! `score_genes` and `score_gene_sets` (issue #37): one pass of feature sums, then the
@@ -40,12 +42,13 @@ use std::sync::Arc;
 use cytoplex_core::FeatureExpr;
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    AnnotateCellTypes, CountTarget, ElementwiseOp, HvgFlavor, Lsi, MapElementwise,
-    PearsonResiduals, Regressors, Scrublet, Tfidf,
+    AMBIENT_PASSES, AmbientRna, AnnotateCellTypes, CountTarget, ElementwiseOp, HvgFlavor, Lsi,
+    MapElementwise, PearsonResiduals, Regressors, Scrublet, Tfidf,
 };
 use cytoplex_store::{CellBlock, CellValues};
 use polars::prelude::DataFrame;
 
+use crate::ambient_rna::{AmbientAccumulator, AmbientPartial};
 use crate::annotate::{VoteTable, Votes, combine_votes};
 use crate::downsample::{CellCounts, DownsampleMap};
 use crate::elementwise::{ElementwiseMaps, cell_totals};
@@ -147,6 +150,12 @@ pub(crate) enum CrossCellKind {
         layer: String,
         params: AnnotateCellTypes,
     },
+    /// `remove_ambient` of `layer` into layer `into`.
+    Ambient {
+        layer: String,
+        into: String,
+        params: AmbientRna,
+    },
 }
 
 impl CrossCellStage {
@@ -174,6 +183,7 @@ impl CrossCellStage {
                 CountTarget::Total(_) => 1,
             },
             CrossCellKind::Pca { .. } => PCA_PASSES,
+            CrossCellKind::Ambient { .. } => AMBIENT_PASSES,
         };
         assert_eq!(
             passes, needed,
@@ -197,6 +207,7 @@ impl CrossCellStage {
             | CrossCellKind::Pca { layer, .. }
             | CrossCellKind::GeneScores { layer, .. }
             | CrossCellKind::CellTypes { layer, .. }
+            | CrossCellKind::Ambient { layer, .. }
             | CrossCellKind::Scrublet { layer, .. } => layer,
         }
     }
@@ -213,6 +224,7 @@ impl CrossCellStage {
             CrossCellKind::RegressOut { regressors, .. } => {
                 regressors.keys.iter().map(String::as_str).collect()
             }
+            CrossCellKind::Ambient { params, .. } => vec![params.clusters.as_str()],
             CrossCellKind::CellTypes { params, .. } => {
                 params.clusters.as_deref().into_iter().collect()
             }
@@ -305,6 +317,20 @@ impl CrossCellStage {
                     });
                 Accumulator::Features(Box::new(HvgAccumulator::new(
                     layer, *flavor, *residuals, n_features, batch,
+                )))
+            }
+            CrossCellKind::Ambient {
+                layer,
+                into,
+                params,
+            } => {
+                let column = BatchColumn {
+                    name: params.clusters.clone(),
+                    table: cells.unwrap_or_default(),
+                    store: store.to_owned(),
+                };
+                Accumulator::Ambient(Box::new(AmbientAccumulator::new(
+                    layer, into, params, n_features, column,
                 )))
             }
             CrossCellKind::Scrublet { params, .. } => {
@@ -441,6 +467,9 @@ impl CrossCellStage {
             (Accumulator::Votes(_), _) => {
                 unreachable!("the pipeline finishes the votes itself (Votes::finish)")
             }
+            (Accumulator::Ambient(_), _) => {
+                unreachable!("the pipeline finishes it itself (AmbientAccumulator::finish)")
+            }
             (Accumulator::Rows(_), _) => {
                 unreachable!("the pipeline runs scrublet itself (ScrubletAccumulator::finish)")
             }
@@ -473,6 +502,8 @@ pub(crate) enum Accumulator {
     Votes(Box<Votes>),
     /// `scrublet`'s gathered rows.
     Rows(Box<ScrubletAccumulator>),
+    /// `remove_ambient`'s sums, estimate and shares.
+    Ambient(Box<AmbientAccumulator>),
 }
 
 /// What one leaf of a pass's reduction holds (task 5.6): the sums over one store cell
@@ -501,6 +532,8 @@ pub(crate) enum Partial {
     Votes(VoteTable),
     /// Gathered rows (`scrublet`).
     Rows(Box<GatheredRows>),
+    /// A leaf of a `remove_ambient` pass.
+    Ambient(Box<AmbientPartial>),
 }
 
 impl Partial {
@@ -541,6 +574,10 @@ impl Partial {
                 combine_votes(&mut left, right);
                 Self::Votes(left)
             }
+            (Self::Ambient(mut left), Self::Ambient(right)) => {
+                left.combine(*right);
+                Self::Ambient(left)
+            }
             (Self::Pca(left), Self::Pca(right)) => Self::Pca(Box::new(left.combine(*right))),
             (Self::Rows(left), Self::Rows(right)) => Self::Rows(Box::new(left.combine(*right))),
             _ => unreachable!("one pass's partials come from Accumulator::leaf"),
@@ -569,6 +606,7 @@ impl Accumulator {
             Self::Votes(_) => Partial::Votes(VoteTable::new()),
             Self::Pca(pca) => Partial::Pca(Box::new(pca.leaf(pass))),
             Self::Rows(rows) => Partial::Rows(Box::new(rows.leaf())),
+            Self::Ambient(ambient) => Partial::Ambient(Box::new(ambient.leaf(pass))),
         }
     }
 
@@ -585,6 +623,7 @@ impl Accumulator {
             | Self::CellCounts(..)
             | Self::Votes(_)
             | Self::Pca(_)
+            | Self::Ambient(_)
             | Self::Rows(_) => false,
             Self::Features(features) => features.sequential(pass),
         }
@@ -595,6 +634,7 @@ impl Accumulator {
     pub(crate) fn skips(&self, pass: u32) -> bool {
         match self {
             Self::Pca(pca) => pca.skips(pass),
+            Self::Ambient(ambient) => ambient.skips(pass),
             Self::Totals(_)
             | Self::Moments(_)
             | Self::Counts(..)
@@ -660,6 +700,9 @@ impl Accumulator {
             (Self::Votes(votes), Partial::Votes(partial)) => votes.fold(partial, layer, block),
             (Self::Pca(pca), Partial::Pca(partial)) => pca.fold(partial, &[(layer, block)]),
             (Self::Rows(rows), Partial::Rows(partial)) => rows.fold(partial, layer, block),
+            (Self::Ambient(ambient), Partial::Ambient(partial)) => {
+                ambient.fold(pass, partial, layer, block)
+            }
             _ => unreachable!("a pass's leaves come from Accumulator::leaf"),
         }
     }
@@ -758,6 +801,10 @@ impl Accumulator {
             (Self::Pca(pca), None) => pca.end_pass(pass, None)?,
             (Self::Rows(rows), Some(Partial::Rows(reduced))) => rows.end_pass(Some(*reduced)),
             (Self::Rows(rows), None) => rows.end_pass(None),
+            (Self::Ambient(ambient), Some(Partial::Ambient(reduced))) => {
+                ambient.end_pass(pass, Some(*reduced))?;
+            }
+            (Self::Ambient(ambient), None) => ambient.end_pass(pass, None)?,
             _ => unreachable!("a pass's reduction comes from Accumulator::leaf"),
         }
         Ok(())

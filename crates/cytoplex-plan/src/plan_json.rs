@@ -47,6 +47,7 @@ use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
 use crate::aggregate::AggregateHow;
+use crate::ambient_rna::AmbientRna;
 use crate::annotate::{AnnotateCellTypes, CellTypeModel, CellTypeScores};
 use crate::cluster::{Cluster, ClusterMethod, RestrictTo};
 use crate::cross_cell::{CrossCellOp, HvgFlavor};
@@ -268,6 +269,18 @@ enum Step {
         min_probability: Option<f64>,
         scores: Option<CellTypeScores>,
         prefix: String,
+    },
+    /// `remove_ambient` (issue #39): the profile by value, `ambient_counts[i]` of
+    /// `feature_ids[i]`.
+    RemoveAmbient {
+        layer: String,
+        into: String,
+        feature_ids: Vec<String>,
+        ambient_counts: Vec<f64>,
+        clusters: String,
+        /// `null` to estimate it.
+        contamination: Option<f64>,
+        contamination_into: String,
     },
     WithCells {
         columns: Vec<ColumnJson>,
@@ -648,6 +661,19 @@ impl Step {
                     into: params.into,
                     cell_cycle: params.cell_cycle,
                 },
+                CrossCellOp::RemoveAmbient {
+                    layer,
+                    into,
+                    params,
+                } => Self::RemoveAmbient {
+                    layer,
+                    into,
+                    feature_ids: params.feature_ids.to_vec(),
+                    ambient_counts: params.ambient_counts.to_vec(),
+                    clusters: params.clusters,
+                    contamination: params.contamination,
+                    contamination_into: params.contamination_into,
+                },
                 CrossCellOp::ScoreGeneSets { layer, params } => Self::ScoreGeneSets {
                     layer,
                     sets: params.sets.to_vec(),
@@ -911,6 +937,7 @@ impl Step {
             Self::ScoreGenes { .. } => "score_genes",
             Self::ScoreGeneSets { .. } => "score_gene_sets",
             Self::AnnotateCellTypes { .. } => "annotate_cell_types",
+            Self::RemoveAmbient { .. } => "remove_ambient",
             Self::WithCells { .. } => "with_cells",
             Self::WithFeatures { .. } => "with_features",
             Self::JoinCells { .. } => "join_cells",
@@ -1155,6 +1182,25 @@ impl Step {
                     min_probability,
                     scores,
                     prefix,
+                },
+            ),
+            Self::RemoveAmbient {
+                layer,
+                into,
+                feature_ids,
+                ambient_counts,
+                clusters,
+                contamination,
+                contamination_into,
+            } => input.remove_ambient(
+                Some(&layer),
+                &into,
+                AmbientRna {
+                    feature_ids: feature_ids.into(),
+                    ambient_counts: ambient_counts.into(),
+                    clusters,
+                    contamination,
+                    contamination_into,
                 },
             ),
             Self::WithCells { columns } => {

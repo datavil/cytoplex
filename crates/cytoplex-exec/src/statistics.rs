@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use cytoplex_plan::{GivenValues, HvgFlavor};
 
+use crate::ambient_rna::AmbientStatistics;
 use crate::annotate::CellTypeStatistics;
 use crate::diffmap::{DiffmapStatistics, DptStatistics};
 use crate::downsample::DownsampleStatistics;
@@ -347,6 +348,8 @@ pub enum NodeStatistics {
     /// `annotate_cell_types`: the features scored over and the clusters' votes (issue #38;
     /// no statistics pass without clusters).
     CellTypes(Box<CellTypeStatistics>),
+    /// `remove_ambient`: the contamination (issue #39).
+    Ambient(Box<AmbientStatistics>),
     /// `with_embedding`: the given rows, keyed to the cells that reached the node
     /// (task 6.11; no statistics passes, one pass to find the cells after a cell filter).
     WithEmbedding(Box<GivenEmbedding>),

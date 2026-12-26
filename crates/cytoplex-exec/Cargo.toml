@@ -44,6 +44,8 @@ tempfile = "3.27.0"
 faer = { version = "0.24.4", default-features = false, features = ["std", "linalg"] }
 # Sinks record the plan in `provenance.json` and recomputed columns read it back (task 5.11).
 serde_json = "1.0.154"
+# lgamma for the tails and posteriors of ambient RNA removal (issue #39); the version already locked.
+libm = "0.2.16"
 
 [dev-dependencies]
 # Counts allocations for the 5.1 Done-when check (a global allocator, no unsafe here).

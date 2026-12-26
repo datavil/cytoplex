@@ -38,6 +38,7 @@
 #![forbid(unsafe_code)]
 
 mod aggregate;
+mod ambient_rna;
 mod annotate;
 mod chain_defaults;
 mod cluster;
@@ -96,6 +97,7 @@ mod with_default_layer;
 mod with_embedding;
 
 pub use aggregate::{Aggregate, AggregateHow, GROUP_SIZE_COLUMN};
+pub use ambient_rna::{AMBIENT_MAX_SHARE_PASSES, AMBIENT_PASSES, AmbientRna};
 pub use annotate::{AnnotateCellTypes, CellTypeModel, CellTypeScores, HETEROGENEOUS, UNASSIGNED};
 pub use chain_defaults::ChainStep;
 pub use cluster::{Cluster, ClusterMethod, RestrictTo};

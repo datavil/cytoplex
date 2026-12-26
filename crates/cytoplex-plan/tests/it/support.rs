@@ -1221,6 +1221,27 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                 data.cells.with_column(values).unwrap();
             }
         }
+        CrossCellOp::RemoveAmbient {
+            layer: name,
+            into,
+            params,
+        } => {
+            // A stand-in: every value less the fraction.
+            let fraction = params.contamination.unwrap_or(0.25);
+            let rows = layer(data, name)?;
+            let corrected: Vec<Vec<f64>> = rows
+                .iter()
+                .map(|row| row.iter().map(|value| value * (1.0 - fraction)).collect())
+                .collect();
+            let fractions = vec![fraction; corrected.len()];
+            data.layers.insert(into.clone(), corrected);
+            data.cells
+                .with_column(Column::new(
+                    params.contamination_into.as_str().into(),
+                    fractions,
+                ))
+                .unwrap();
+        }
         CrossCellOp::ScoreGeneSets {
             layer: name,
             params,

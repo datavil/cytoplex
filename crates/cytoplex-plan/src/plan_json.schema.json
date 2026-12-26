@@ -43,7 +43,7 @@
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells", "sample",
             "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "downsample_counts", "lsi", "highly_variable_genes", "pca", "with_cells",
-            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "annotate_cell_types", "regress_out", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
+            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "annotate_cell_types", "regress_out", "remove_ambient", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
       ]
@@ -97,6 +97,7 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "score_genes"}}}, "then": {"$ref": "#/$defs/score_genes"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "score_gene_sets"}}}, "then": {"$ref": "#/$defs/score_gene_sets"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "annotate_cell_types"}}}, "then": {"$ref": "#/$defs/annotate_cell_types"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "remove_ambient"}}}, "then": {"$ref": "#/$defs/remove_ambient"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_embedding"}}}, "then": {"$ref": "#/$defs/with_embedding"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "metacells"}}}, "then": {"$ref": "#/$defs/metacells"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "harmony_integrate"}}}, "then": {"$ref": "#/$defs/harmony_integrate"}},
@@ -618,6 +619,20 @@
         "min_probability": {"type": ["number", "null"], "description": "null: the best cell type."},
         "scores": {"enum": ["probability", "decision", null]},
         "prefix": {"type": "string"}
+      }
+    },
+    "remove_ambient": {
+      "required": ["layer", "into", "feature_ids", "ambient_counts", "clusters", "contamination", "contamination_into"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "layer": {"type": "string"},
+        "into": {"type": "string"},
+        "feature_ids": {"type": "array", "items": {"type": "string"}},
+        "ambient_counts": {"type": "array", "items": {"type": "number"}, "description": "One per feature ID."},
+        "clusters": {"type": "string", "description": "A cell column."},
+        "contamination": {"oneOf": [{"type": "null"}, {"type": "number"}], "description": "null: estimated."},
+        "contamination_into": {"type": "string"}
       }
     },
     "sink": {

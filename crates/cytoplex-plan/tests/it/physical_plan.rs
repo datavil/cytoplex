@@ -13,10 +13,10 @@ use std::sync::Arc;
 
 use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, FeatureQcMetric, Literal};
 use cytoplex_plan::{
-    AnnotateCellTypes, Blocks, CellTypeModel, Cluster, ClusterMethod, Device, GeneSet,
-    GeneSetMethod, HvgFlavor, Member, Metric, NeighborSearch, Neighbors, OptimizeOptions, Output,
-    PCA_MAX_POWER_ITERATIONS, PhysicalOptions, PhysicalPlan, Plan, ScoreGeneSets, ScoreGenes, Sink,
-    physical_plan,
+    AMBIENT_PASSES, AmbientRna, AnnotateCellTypes, Blocks, CellTypeModel, Cluster, ClusterMethod,
+    Device, GeneSet, GeneSetMethod, HvgFlavor, Member, Metric, NeighborSearch, Neighbors,
+    OptimizeOptions, Output, PCA_MAX_POWER_ITERATIONS, PhysicalOptions, PhysicalPlan, Plan,
+    ScoreGeneSets, ScoreGenes, Sink, physical_plan,
 };
 
 use support::scan;
@@ -243,6 +243,24 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
             C,
         ),
         (
+            "remove_ambient",
+            base.remove_ambient(
+                Some("counts"),
+                "corrected",
+                AmbientRna {
+                    feature_ids: base.features().to_vec().into(),
+                    ambient_counts: vec![1.0; base.features().len()].into(),
+                    clusters: "cell_id".to_owned(),
+                    contamination: None,
+                    contamination_into: "contamination".to_owned(),
+                },
+            )
+            .unwrap(),
+            AMBIENT_PASSES + 1,
+            AMBIENT_PASSES,
+            C,
+        ),
+        (
             "score_gene_sets",
             base.score_gene_sets(
                 Some("counts"),
@@ -372,9 +390,12 @@ fn every_node_kind_has_a_device_and_passes() {
         let text = plan.physical(PhysicalOptions::default()).to_string();
         assert_eq!(text.lines().count(), plan.nodes().count() + 1, "{case}");
         for line in text.lines().skip(1) {
-            // Only `pca`'s passes are an upper limit (issue #1).
-            let pca = line.split(' ').nth(1) == Some("PCA");
-            let passes = if pca { "passes<=32 (" } else { "passes=" };
+            // Only the passes of `pca` (issue #1) and `remove_ambient` are an upper limit.
+            let passes = match line.split(' ').nth(1) {
+                Some("PCA") => "passes<=32 (",
+                Some("REMOVE_AMBIENT") => "passes<=43 (",
+                _ => "passes=",
+            };
             assert!(
                 line.contains(&format!(" [device=cpu {passes}")),
                 "{case}: no device or passes in {line:?}"

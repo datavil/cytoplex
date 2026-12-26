@@ -2674,6 +2674,144 @@ class Atlas:
         >>> labelled.select("predicted_labels", "conf_score").columns
         ['cell_id', 'predicted_labels', 'conf_score']
         """
+    def ambient_profile(
+        self,
+        *,
+        layer: builtins.str | None = None,
+        max_counts: builtins.float | None = None,
+        memory_limit: builtins.str | builtins.int | None = None,
+        threads: builtins.int | None = None,
+        progress: collections.abc.Callable[
+            [builtins.int, builtins.int], builtins.object
+        ]
+        | None = None,
+    ) -> polars.DataFrame:
+        r"""
+        The ambient RNA profile of a raw (unfiltered) matrix: what its empty droplets hold.
+
+        Run it on a scan of the raw matrix, the one with every barcode, and give the result
+        to ``remove_ambient`` on the cells of the same sample. A droplet counts as empty if
+        it has at least one count and fewer than ``max_counts`` (SoupX's
+        ``estimateSoup(soupRange = c(0, 100))``). Runs the plan now, reading only ``layer``
+        (R1), a block at a time; nothing is written.
+
+        Parameters
+        ----------
+        layer : str or None, default=None
+            The layer of raw counts; ``None`` for the plan's default layer.
+        max_counts : float, default=100
+            A droplet with this many counts or more is not empty.
+        memory_limit : str or int or None, default=None
+            The most memory this call may add to the process, as ``Atlas.collect`` takes it.
+        threads : int or None, default=None
+            Threads that run the plan; ``None`` for one per CPU core. The result does not
+            depend on it (R11).
+        progress : callable or None, default=None
+            Called as ``progress(done, total)`` on the calling thread while the plan runs.
+
+        Returns
+        -------
+        polars.DataFrame
+            A new frame the caller owns (R2), one row per feature in the plan's order:
+            ``feature_id`` (``String``), ``counts`` (``Float64``, over the empty droplets)
+            and ``fraction`` (``Float64``, of all those counts; it adds up to 1).
+
+        Raises
+        ------
+        PlanError
+            ``CP-E215``: no droplet is empty (a filtered matrix, or a ``max_counts`` that is
+            too low), or an argument that is not accepted.
+        ResolutionError
+            ``CP-E211``: ``layer`` is ``None`` and the plan has no default layer.
+        MissingMemberError
+            ``CP-E109``: ``layer`` is not a layer of the plan.
+        MemoryLimitError
+            ``CP-E401``: the plan cannot run within ``memory_limit``.
+
+        Examples
+        --------
+        >>> scan(store).ambient_profile(layer="counts").columns
+        ['feature_id', 'counts', 'fraction']
+        """
+    def remove_ambient(
+        self,
+        profile: polars.DataFrame,
+        /,
+        *,
+        clusters: builtins.str,
+        contamination: builtins.float | None = None,
+        layer: builtins.str | None = None,
+        into: builtins.str | None = None,
+        contamination_into: builtins.str = "contamination",
+    ) -> Atlas:
+        r"""
+        Remove ambient RNA from the counts of each cell (SoupX's ``autoEstCont`` and
+        ``adjustCounts``).
+
+        Every droplet also holds RNA of broken cells, so a cell shows a little of the
+        markers of the others. This takes the fraction ``contamination`` of each cluster's
+        counts away, shared among the features as in the ``profile`` of the empty droplets
+        and among the cells by their totals, never more than a count. Without
+        ``contamination`` it is estimated, one for all cells, from marker features in the
+        clusters that do not express them. Cluster the cells first (a rough clustering
+        will do), and run this before features are filtered. The layer is read a block at a
+        time, usually about 9 times.
+
+        Parameters
+        ----------
+        profile : polars.DataFrame
+            What ``ambient_profile`` gives for the raw matrix of the same sample:
+            ``feature_id`` and ``counts``, with every feature of this plan. Other columns
+            and features are ignored.
+        clusters : str
+            The cell column of the clusters, such as ``"leiden"``.
+        contamination : float or None, default=None
+            The fraction of the counts that is ambient, from 0 to 1; ``None`` estimates it.
+        layer : str or None, default=None
+            The layer of raw counts; ``None`` for the layer the latest ``normalize_total``,
+            ``log1p`` or ``scale`` of the plan wrote, else the default layer. After a
+            clustering, name the counts: ``layer="counts"``.
+        into : str or None, default=None
+            The layer written (a new name, or an existing layer to replace); ``None`` for
+            ``"corrected"``. ``float32``, not rounded, with the counts that were all ambient
+            left out.
+        contamination_into : str, default="contamination"
+            The ``Float64`` cell column written: the fraction used, the same in every cell.
+
+        Returns
+        -------
+        Atlas
+            A new plan; this one is unchanged. The profile is copied into the plan once, so
+            the plan JSON and a store's provenance hold it whole. Nothing is read from the
+            store.
+
+        Raises
+        ------
+        ExpressionError
+            ``CP-E205``: ``profile`` is not a ``polars.DataFrame``.
+        PlanError
+            ``CP-E215``: ``profile`` lacks a column or a feature of the plan, or holds a
+            null, a feature twice or a count that is negative or not finite;
+            ``contamination`` is not from 0 to 1; a name is not valid. When the plan runs:
+            the layer does not hold counts, a cell has no cluster, there are more than 100
+            clusters, or the contamination cannot be estimated (no marker feature, or more
+            than half of the counts).
+            ``CP-E220``: ``into`` is ``None`` and the plan already has the layer
+            ``"corrected"``; pass ``into=`` to name the output.
+        MissingMemberError
+            ``CP-E109``: ``layer`` is not a layer of the plan.
+        ResolutionError
+            ``CP-E210``: no cell column ``clusters``. ``CP-E211``: ``layer`` is ``None``, no
+            step wrote a layer and the plan has no default layer.
+
+        Examples
+        --------
+        >>> raw = scan(store).with_default_layer("counts")
+        >>> atlas = raw.with_cells(cluster=cell_column("cell_id") == "AAAC-1")
+        >>> atlas = atlas.remove_ambient(raw.ambient_profile(), clusters="cluster", contamination=0.1)
+        >>> print(str(atlas).splitlines()[0])
+        REMOVE_AMBIENT "counts" -> "corrected" clusters="cluster" contamination=0.1 -> "contamination" profile=3 features
+        """
     def rank_genes_groups(
         self,
         groupby: builtins.str,

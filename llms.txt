@@ -1146,6 +1146,35 @@ ANNOTATE_CELL_TYPES "log1p" -> "predicted_labels" model="model.pkl" cell_types=2
 ['cell_id', 'predicted_labels', 'conf_score']
 ```
 
+### Atlas.ambient_profile
+
+```python
+Atlas.ambient_profile(*, layer: str | None = None, max_counts: float | None = None, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> polars.DataFrame
+```
+
+The ambient RNA profile of a raw (unfiltered) matrix: what its empty droplets hold.
+
+```python
+>>> scan(store).ambient_profile(layer="counts").columns
+['feature_id', 'counts', 'fraction']
+```
+
+### Atlas.remove_ambient
+
+```python
+Atlas.remove_ambient(profile: polars.DataFrame, /, *, clusters: str, contamination: float | None = None, layer: str | None = None, into: str | None = None, contamination_into: str = 'contamination') -> Atlas
+```
+
+Remove ambient RNA from the counts of each cell (SoupX's ``autoEstCont`` and ``adjustCounts``).
+
+```python
+>>> raw = scan(store).with_default_layer("counts")
+>>> atlas = raw.with_cells(cluster=cell_column("cell_id") == "AAAC-1")
+>>> atlas = atlas.remove_ambient(raw.ambient_profile(), clusters="cluster", contamination=0.1)
+>>> print(str(atlas).splitlines()[0])
+REMOVE_AMBIENT "counts" -> "corrected" clusters="cluster" contamination=0.1 -> "contamination" profile=3 features
+```
+
 ### Atlas.rank_genes_groups
 
 ```python
