@@ -1163,8 +1163,9 @@ Returns
 Plots
     The plots, bound to this plan; nothing is read or imported until one is called.
     Its attributes raise ``ModuleNotFoundError`` without cellestial
-    (``pip install "cytoplex[plot]"``), ``ImportError`` for one too old, and
-    ``AttributeError`` for a name that is no plot of an atlas.
+    (``pip install "cytoplex[plot]"``), ``PackageVersionError`` (``CP-E702``) for
+    one too old, and ``PlotNotFoundError`` (``CP-E701``) for a name that is no
+    plot of an atlas.
 
 Examples
 --------
@@ -7905,6 +7906,28 @@ Examples
 >>> isinstance(error, NotImplementedError)
 True
 
+### PackageVersionError
+
+```python
+class PackageVersionError(CytoplexError, ImportError)
+```
+
+An optional package is installed in a version this cytoplex cannot use.
+
+Subclasses `CytoplexError` and `ImportError`. Raised with these codes:
+
+- ``CP-E702``: An optional package is older than this cytoplex needs.
+
+See `CytoplexError` for the parameters and attributes.
+
+Examples
+--------
+>>> error = PackageVersionError("CP-E702", feature="atlas.pl", package="cellestial", least="1.1.1", version="1.1.0")
+>>> error.code
+'CP-E702'
+>>> isinstance(error, ImportError)
+True
+
 ### PlanError
 
 ```python
@@ -7932,6 +7955,28 @@ Examples
 >>> error.code
 'CP-E129'
 >>> isinstance(error, ValueError)
+True
+
+### PlotNotFoundError
+
+```python
+class PlotNotFoundError(CytoplexError, AttributeError)
+```
+
+`Atlas.pl` has no plot of that name for an atlas.
+
+Subclasses `CytoplexError` and `AttributeError`. Raised with these codes:
+
+- ``CP-E701``: A name asked of `Atlas.pl` is not a plot of an atlas.
+
+See `CytoplexError` for the parameters and attributes.
+
+Examples
+--------
+>>> error = PlotNotFoundError("CP-E701", name="umpa", problem="cellestial has no such plot of an atlas", suggestions=["umap"], solution="check the spelling")
+>>> error.code
+'CP-E701'
+>>> isinstance(error, AttributeError)
 True
 
 ### RemovedFeatureError

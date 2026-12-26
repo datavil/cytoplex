@@ -18,6 +18,8 @@ from collections.abc import Callable
 from types import MethodType, ModuleType
 from typing import TYPE_CHECKING, Any, TypeGuard
 
+from cytoplex.errors import PackageVersionError, PlotNotFoundError
+
 if TYPE_CHECKING:
     from cytoplex import Atlas
 
@@ -45,17 +47,22 @@ def _cellestial() -> ModuleType:
     except ModuleNotFoundError as error:
         if error.name != "cellestial":
             raise  # one of its own dependencies: say which
-        message = 'Atlas.pl draws with cellestial, which is not installed: pip install "cytoplex[plot]"'
-        raise ModuleNotFoundError(message, name="cellestial") from None
+        error.msg = (
+            "atlas.pl draws with cellestial, which is not installed: "
+            'pip install "cytoplex[plot]"'
+        )
+        raise
     version = str(cellestial.__version__)
     numbers = tuple(int(part) for part in re.findall(r"\d+", version)[:3])
     if numbers < LEAST_CELLESTIAL:
         least = ".".join(map(str, LEAST_CELLESTIAL))
-        message = (
-            f"Atlas.pl needs cellestial {least} or later, and {version} is installed: "
-            'pip install --upgrade "cytoplex[plot]"'
+        raise PackageVersionError(
+            "CP-E702",
+            feature="atlas.pl",
+            package="cellestial",
+            least=least,
+            version=version,
         )
-        raise ImportError(message, name="cellestial")
     return cellestial
 
 
@@ -78,28 +85,28 @@ class Plots:
         self._atlas = atlas
 
     def __getattr__(self, name: str) -> Callable[..., Any]:
+        problem = "cellestial has no such plot of an atlas"
+        solution = "check the spelling"
+        close: list[str] = []
         # Python and notebooks probe for special names: no plot, and no reason to import.
-        if name.startswith("_"):
-            message = f"'Atlas.pl' has no attribute '{name}'"
-            raise AttributeError(message, name=name, obj=self)
-        cellestial = _cellestial()
-        function = getattr(cellestial, name, None)
-        if _takes(function, "Atlas"):
-            return MethodType(function, self._atlas)
-        if _takes(function, "AnnData"):
-            message = (
-                f"cellestial's '{name}' does not read an atlas: call "
-                f'cellestial.{name}(atlas.to_anndata(var_names="symbol"), ...)'
-            )
-        elif function is not None and name in getattr(cellestial, "__all__", ()):
-            message = f"'{name}' is not a plot of an atlas: use cellestial.{name}"
-        else:
-            message = f"'Atlas.pl' has no plot '{name}'"
-            if close := difflib.get_close_matches(name, dir(self), n=3):
-                message += "; did you mean " + ", ".join(map(repr, close)) + "?"
+        if not name.startswith("_"):
+            cellestial = _cellestial()
+            function = getattr(cellestial, name, None)
+            if _takes(function, "Atlas"):
+                return MethodType(function, self._atlas)
+            if _takes(function, "AnnData"):
+                problem = "cellestial's does not read an atlas"
+                solution = (
+                    f"call cellestial.{name}(atlas.to_anndata(var_names='symbol'), ...)"
+                )
+            elif function is not None and name in getattr(cellestial, "__all__", ()):
+                problem = "it is not a plot"
+                solution = f"use cellestial.{name}"
             else:
-                message += "; dir(atlas.pl) lists them"
-        raise AttributeError(message, name=name, obj=self)
+                close = difflib.get_close_matches(name, dir(self), n=3)
+        raise PlotNotFoundError(
+            "CP-E701", name=name, problem=problem, suggestions=close, solution=solution
+        )
 
     def __dir__(self) -> list[str]:
         cellestial = _cellestial()

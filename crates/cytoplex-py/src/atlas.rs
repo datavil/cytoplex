@@ -4615,8 +4615,9 @@ impl Atlas {
     /// Plots
     ///     The plots, bound to this plan; nothing is read or imported until one is called.
     ///     Its attributes raise ``ModuleNotFoundError`` without cellestial
-    ///     (``pip install "cytoplex[plot]"``), ``ImportError`` for one too old, and
-    ///     ``AttributeError`` for a name that is no plot of an atlas.
+    ///     (``pip install "cytoplex[plot]"``), ``PackageVersionError`` (``CP-E702``) for
+    ///     one too old, and ``PlotNotFoundError`` (``CP-E701``) for a name that is no
+    ///     plot of an atlas.
     ///
     /// Examples
     /// --------

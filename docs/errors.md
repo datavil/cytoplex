@@ -25,6 +25,7 @@ Ranges:
 - `CP-E4xx`: memory
 - `CP-E5xx`: devices
 - `CP-E6xx`: not implemented yet (a documented method whose task is not done)
+- `CP-E7xx`: plots and optional packages
 
 ## Exception classes
 
@@ -48,6 +49,8 @@ Ranges:
 | `InputFileError` | `ValueError` | An input file given to convert has a format, encoding or value cytoplex cannot import. | [CP-E120](#cp-e120), [CP-E121](#cp-e121) |
 | `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [CP-E129](#cp-e129), [CP-E215](#cp-e215), [CP-E216](#cp-e216), [CP-E217](#cp-e217), [CP-E218](#cp-e218), [CP-E219](#cp-e219), [CP-E220](#cp-e220), [CP-E221](#cp-e221) |
 | `RunCancelledError` | `RuntimeError` | A run was cancelled before it finished (Ctrl-C, or its progress callback raised). | [CP-E503](#cp-e503) |
+| `PlotNotFoundError` | `AttributeError` | `Atlas.pl` has no plot of that name for an atlas. | [CP-E701](#cp-e701) |
+| `PackageVersionError` | `ImportError` | An optional package is installed in a version this cytoplex cannot use. | [CP-E702](#cp-e702) |
 | `NotImplementedYetError` | `NotImplementedError` | A documented method is not implemented yet in this cytoplex version; its task in the implementation plan adds it. | [CP-E601](#cp-e601) |
 
 ## CP-E101
@@ -832,3 +835,29 @@ A documented method is called before the task that implements it is done.
 - Fields:
     - `method` (str): The method called, as Class.method. Example: `Matrix.to_scipy`.
     - `task` (str): The task of the implementation plan that implements it. Example: `7.5`.
+
+## CP-E701
+
+A name asked of `Atlas.pl` is not a plot of an atlas.
+
+- Class: `PlotNotFoundError`
+- Message: `atlas.pl has no plot '{name}': {problem}{suggestions}`
+- Hint: `{solution}; dir(atlas.pl) lists the plots`
+- Fields:
+    - `name` (str): The name asked for. Example: `umpa`.
+    - `problem` (str): Why it is not one. Example: `cellestial has no such plot of an atlas`.
+    - `suggestions` (suggestions): Up to three plots whose names are closest to `name`, best first; empty when none is close. Example: `'umap'`.
+    - `solution` (str): What to call instead. Example: `check the spelling`.
+
+## CP-E702
+
+An optional package is older than this cytoplex needs.
+
+- Class: `PackageVersionError`
+- Message: `{feature} needs {package} {least} or later, and {version} is installed`
+- Hint: `upgrade it: pip install --upgrade 'cytoplex[plot]'`
+- Fields:
+    - `feature` (str): What needs the package. Example: `atlas.pl`.
+    - `package` (str): The package. Example: `cellestial`.
+    - `least` (str): The first version that works. Example: `1.1.1`.
+    - `version` (str): The version installed. Example: `1.1.0`.

@@ -397,7 +397,7 @@ wheels = [
 
 [[package]]
 name = "cellestial"
-version = "1.0.2"
+version = "1.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anndata", version = "0.12.19", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -411,9 +411,9 @@ dependencies = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6f/66/f29239c27e7b6bcbca9fbc4808b32c674756bf1a72087828b8c3d657267c/cellestial-1.0.2.tar.gz", hash = "sha256:bed186825afcd85b389206dc79f929f4b821ac124b55424d224313855d135b0f", size = 157942, upload-time = "2026-12-04T05:53:36.548Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4c/27/37e7e40e145e1b2e23f483d3bd8e11b2ef1866da7e8ae21d32e830caf2fd/cellestial-1.1.1.tar.gz", hash = "sha256:de7bb6ef93e81538dfd44ec707d41bccb3e91b451041580667b44073568d5680", size = 173153, upload-time = "2026-12-26T15:39:33.914Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/22/43/d315616e2a696ac584a9791959ea94e93fe58a372eceb50cc138ff261a25/cellestial-1.0.2-py3-none-any.whl", hash = "sha256:3ce5f7646676d1a7f4b81d81893c7f78a09357b2fdc971224fea4e69133e1b7f", size = 218442, upload-time = "2026-12-04T05:53:35.067Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/9e/6e51be97525213cef296d279571fa58befb21165fecbb81fdb903605e7af/cellestial-1.1.1-py3-none-any.whl", hash = "sha256:cf8ef009ba723db6674d6537555c2f89b62cf8f6dea552f495c5c5b9a5f52f36", size = 233993, upload-time = "2026-12-26T15:39:32.531Z" },
 ]
 
 [[package]]
@@ -906,7 +906,7 @@ interop = [
 [package.metadata]
 requires-dist = [
     { name = "anndata", marker = "python_full_version >= '3.11' and extra == 'plot'", specifier = ">=0.12.19" },
-    { name = "cellestial", marker = "python_full_version >= '3.11' and extra == 'plot'", specifier = ">=1.0.1" },
+    { name = "cellestial", marker = "python_full_version >= '3.11' and extra == 'plot'", specifier = ">=1.1.1" },
     { name = "numpy", specifier = ">=1.23.2" },
     { name = "polars", specifier = ">=1.30" },
     { name = "scipy", specifier = ">=1.9.2" },
@@ -916,7 +916,7 @@ provides-extras = ["plot"]
 [package.metadata.requires-dev]
 dev = [
     { name = "anndata", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=0.12.19" },
-    { name = "cellestial", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=1.0.1" },
+    { name = "cellestial", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=1.1.1" },
     { name = "celltypist", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=1.7.1" },
     { name = "cmake", specifier = ">=3.31" },
     { name = "decoupler", marker = "(python_full_version >= '3.12' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and platform_machine != 'ARM64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=2.0" },

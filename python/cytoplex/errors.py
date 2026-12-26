@@ -28,7 +28,9 @@ __all__ = [
     "MemoryLimitError",
     "MissingMemberError",
     "NotImplementedYetError",
+    "PackageVersionError",
     "PlanError",
+    "PlotNotFoundError",
     "RemovedFeatureError",
     "ResolutionError",
     "RunCancelledError",
@@ -567,6 +569,44 @@ class RunCancelledError(CytoplexError, RuntimeError):
     >>> error.code
     'CP-E503'
     >>> isinstance(error, RuntimeError)
+    True
+    """
+
+
+class PlotNotFoundError(CytoplexError, AttributeError):
+    """`Atlas.pl` has no plot of that name for an atlas.
+
+    Subclasses `CytoplexError` and `AttributeError`. Raised with these codes:
+
+    - ``CP-E701``: A name asked of `Atlas.pl` is not a plot of an atlas.
+
+    See `CytoplexError` for the parameters and attributes.
+
+    Examples
+    --------
+    >>> error = PlotNotFoundError("CP-E701", name="umpa", problem="cellestial has no such plot of an atlas", suggestions=["umap"], solution="check the spelling")
+    >>> error.code
+    'CP-E701'
+    >>> isinstance(error, AttributeError)
+    True
+    """
+
+
+class PackageVersionError(CytoplexError, ImportError):
+    """An optional package is installed in a version this cytoplex cannot use.
+
+    Subclasses `CytoplexError` and `ImportError`. Raised with these codes:
+
+    - ``CP-E702``: An optional package is older than this cytoplex needs.
+
+    See `CytoplexError` for the parameters and attributes.
+
+    Examples
+    --------
+    >>> error = PackageVersionError("CP-E702", feature="atlas.pl", package="cellestial", least="1.1.1", version="1.1.0")
+    >>> error.code
+    'CP-E702'
+    >>> isinstance(error, ImportError)
     True
     """
 
@@ -1304,6 +1344,30 @@ _REGISTRY: Final[dict[str, _Entry]] = {
         fields=(
             _Field("method", "str"),
             _Field("task", "str"),
+        ),
+    ),
+    "CP-E701": _Entry(
+        class_name="PlotNotFoundError",
+        message="atlas.pl has no plot '{name}': {problem}{suggestions}",
+        hint="{solution}; dir(atlas.pl) lists the plots",
+        docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e701",
+        fields=(
+            _Field("name", "str"),
+            _Field("problem", "str"),
+            _Field("suggestions", "suggestions"),
+            _Field("solution", "str"),
+        ),
+    ),
+    "CP-E702": _Entry(
+        class_name="PackageVersionError",
+        message="{feature} needs {package} {least} or later, and {version} is installed",
+        hint="upgrade it: pip install --upgrade 'cytoplex[plot]'",
+        docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e702",
+        fields=(
+            _Field("feature", "str"),
+            _Field("package", "str"),
+            _Field("least", "str"),
+            _Field("version", "str"),
         ),
     ),
 }

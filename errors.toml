@@ -11,6 +11,7 @@
 #   CP-E1xx storage    CP-E2xx names, axes and expressions (plan build)
 #   CP-E3xx lineage    CP-E4xx memory    CP-E5xx devices
 #   CP-E6xx not implemented yet (a documented method whose task is not done)
+#   CP-E7xx plots and optional packages
 #
 # Templates: `{field}` inserts a field. Field types are `str`, `int` (a non-negative
 # integer, u64 in Rust), `list[str]` (rendered as 'a', 'b', 'c'; a list shortened for
@@ -100,6 +101,14 @@ doc = "A plan method is given an argument outside what it accepts, or cannot ext
 [classes.RunCancelledError]
 base = "RuntimeError"
 doc = "A run was cancelled before it finished (Ctrl-C, or its progress callback raised)."
+
+[classes.PlotNotFoundError]
+base = "AttributeError"
+doc = "`Atlas.pl` has no plot of that name for an atlas."
+
+[classes.PackageVersionError]
+base = "ImportError"
+doc = "An optional package is installed in a version this cytoplex cannot use."
 
 [classes.NotImplementedYetError]
 base = "NotImplementedError"
@@ -952,4 +961,32 @@ hint = "inspect the data without reading it through names(), schema() and estima
 fields = [
     { name = "method", type = "str", doc = "The method called, as Class.method.", example = "Matrix.to_scipy" },
     { name = "task", type = "str", doc = "The task of the implementation plan that implements it.", example = "7.5" },
+]
+
+[[errors]]
+code = "CP-E701"
+variant = "PlotNotFound"
+class = "PlotNotFoundError"
+summary = "A name asked of `Atlas.pl` is not a plot of an atlas."
+message = "atlas.pl has no plot '{name}': {problem}{suggestions}"
+hint = "{solution}; dir(atlas.pl) lists the plots"
+fields = [
+    { name = "name", type = "str", doc = "The name asked for.", example = "umpa" },
+    { name = "problem", type = "str", doc = "Why it is not one.", example = "cellestial has no such plot of an atlas" },
+    { name = "suggestions", type = "suggestions", doc = "Up to three plots whose names are closest to `name`, best first; empty when none is close.", example = ["umap"] },
+    { name = "solution", type = "str", doc = "What to call instead.", example = "check the spelling" },
+]
+
+[[errors]]
+code = "CP-E702"
+variant = "PackageVersion"
+class = "PackageVersionError"
+summary = "An optional package is older than this cytoplex needs."
+message = "{feature} needs {package} {least} or later, and {version} is installed"
+hint = "upgrade it: pip install --upgrade 'cytoplex[plot]'"
+fields = [
+    { name = "feature", type = "str", doc = "What needs the package.", example = "atlas.pl" },
+    { name = "package", type = "str", doc = "The package.", example = "cellestial" },
+    { name = "least", type = "str", doc = "The first version that works.", example = "1.1.1" },
+    { name = "version", type = "str", doc = "The version installed.", example = "1.1.0" },
 ]

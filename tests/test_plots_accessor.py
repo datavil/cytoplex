@@ -74,17 +74,18 @@ def test_dir_lists_the_plots_that_read_an_atlas(atlas: cytoplex.Atlas) -> None:
 @pytest.mark.parametrize(
     ("name", "message"),
     [
-        ("umpa", "no plot 'umpa'; did you mean 'umap'?"),
-        ("qqqq", "no plot 'qqqq'; dir(atlas.pl) lists them"),
+        ("umpa", "no such plot of an atlas; did you mean 'umap'"),
+        ("qqqq", "dir(atlas.pl) lists the plots"),
         ("spatial", "cellestial.spatial(atlas.to_anndata("),
-        ("layout", "is not a plot of an atlas: use cellestial.layout"),
+        ("layout", "use cellestial.layout"),
     ],
 )
 def test_another_name_is_refused(
     atlas: cytoplex.Atlas, name: str, message: str
 ) -> None:
-    with pytest.raises(AttributeError) as raised:
+    with pytest.raises(cytoplex.errors.PlotNotFoundError) as raised:
         getattr(atlas.pl, name)
+    assert isinstance(raised.value, AttributeError)
     assert message in str(raised.value)
 
 

@@ -52,7 +52,9 @@ EXPECTED_ALL = [
     "MemoryLimitError",
     "MissingMemberError",
     "NotImplementedYetError",
+    "PackageVersionError",
     "PlanError",
+    "PlotNotFoundError",
     "RemovedFeatureError",
     "ResolutionError",
     "RunCancelledError",
@@ -122,7 +124,7 @@ def test_every_exception_class_is_exported() -> None:
         if isinstance(value := getattr(cytoplex.errors, name), type)
         and issubclass(value, cytoplex.CytoplexError)
     }
-    assert len(classes) == 20
+    assert len(classes) == 22
     assert classes == {name for name in EXPECTED_ALL if name[0].isupper()} - {"Atlas"}
     for name in classes:
         assert getattr(cytoplex, name) is getattr(cytoplex.errors, name)

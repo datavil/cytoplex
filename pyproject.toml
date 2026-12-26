@@ -49,7 +49,7 @@ Issues = "https://github.com/datavil/cytoplex/issues"
 # cellestial (decided by the user, Nov 13, 2026). Not needed by anything else in cytoplex.
 plot = [
     "anndata>=0.12.19; python_version >= '3.11'",
-    "cellestial>=1.0.1; python_version >= '3.11'",
+    "cellestial>=1.1.1; python_version >= '3.11'",
 ]
 
 [dependency-groups]
@@ -93,7 +93,7 @@ dev = [
     # CellTypist reference (issue #38): the labels and scores of its published models.
     "celltypist>=1.7.1; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
     # Plotting examples of docs/plotting.md (task 7.8), run as tests.
-    "cellestial>=1.0.1; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
+    "cellestial>=1.1.1; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
     # Polars converts pandas columns through it (cellestial's plots). Not the extra
     # `polars[pyarrow]` in the override below, which would reach every platform: pyarrow
     # has no Windows ARM64 wheels.
@@ -129,7 +129,7 @@ features = ["extension-module"]
 strip = true
 
 [tool.uv]
-# cellestial 1.0.2 caps polars < 2 (and pandas < 3 on Python 3.11); the dev env runs
+# cellestial 1.1.1 caps polars < 2 (and pandas < 3 on Python 3.11); the dev env runs
 # polars 2 and pandas 3, with which its plots build (task 7.8, checked on cellestial
 # 0.62.1 and 1.0.2). Lifts the caps for the dev env only: users of `cytoplex[plot]` get
 # cellestial's own pins.

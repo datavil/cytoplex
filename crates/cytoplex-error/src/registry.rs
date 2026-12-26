@@ -649,11 +649,35 @@ pub enum CytoplexError {
         /// The task of the implementation plan that implements it.
         task: String,
     },
+    /// CP-E701: A name asked of `Atlas.pl` is not a plot of an atlas.
+    #[error("CP-E701: atlas.pl has no plot '{name}': {problem}{}", did_you_mean(.suggestions))]
+    PlotNotFound {
+        /// The name asked for.
+        name: String,
+        /// Why it is not one.
+        problem: String,
+        /// Up to three plots whose names are closest to `name`, best first; empty when none is close.
+        suggestions: Box<[String]>,
+        /// What to call instead.
+        solution: String,
+    },
+    /// CP-E702: An optional package is older than this cytoplex needs.
+    #[error("CP-E702: {feature} needs {package} {least} or later, and {version} is installed")]
+    PackageVersion {
+        /// What needs the package.
+        feature: String,
+        /// The package.
+        package: String,
+        /// The first version that works.
+        least: String,
+        /// The version installed.
+        version: String,
+    },
 }
 
 impl CytoplexError {
     /// Every registered code, in `errors.toml` order.
-    pub const CODES: [&'static str; 66] = [
+    pub const CODES: [&'static str; 68] = [
         "CP-E101",
         "CP-E102",
         "CP-E103",
@@ -720,6 +744,8 @@ impl CytoplexError {
         "CP-E504",
         "CP-E505",
         "CP-E601",
+        "CP-E701",
+        "CP-E702",
     ];
 
     /// The stable `CP-Exxx` code.
@@ -791,6 +817,8 @@ impl CytoplexError {
             Self::DeviceNotFound { .. } => "CP-E504",
             Self::DeviceFailure { .. } => "CP-E505",
             Self::NotImplementedYet { .. } => "CP-E601",
+            Self::PlotNotFound { .. } => "CP-E701",
+            Self::PackageVersion { .. } => "CP-E702",
         }
     }
 
@@ -863,6 +891,8 @@ impl CytoplexError {
             Self::DeviceNotFound { .. } => "DeviceError",
             Self::DeviceFailure { .. } => "DeviceError",
             Self::NotImplementedYet { .. } => "NotImplementedYetError",
+            Self::PlotNotFound { .. } => "PlotNotFoundError",
+            Self::PackageVersion { .. } => "PackageVersionError",
         }
     }
 
@@ -1067,6 +1097,12 @@ impl CytoplexError {
             Self::NotImplementedYet { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e601"
             }
+            Self::PlotNotFound { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e701"
+            }
+            Self::PackageVersion { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e702"
+            }
         }
     }
 
@@ -1270,6 +1306,12 @@ impl CytoplexError {
             }
             Self::NotImplementedYet { .. } => {
                 String::from("inspect the data without reading it through names(), schema() and estimate() until then")
+            }
+            Self::PlotNotFound { solution, .. } => {
+                format!("{solution}; dir(atlas.pl) lists the plots")
+            }
+            Self::PackageVersion { .. } => {
+                String::from("upgrade it: pip install --upgrade 'cytoplex[plot]'")
             }
         }
     }
@@ -1598,6 +1640,18 @@ impl CytoplexError {
                 ("method", FieldValue::Str(method.clone())),
                 ("task", FieldValue::Str(task.clone())),
             ],
+            Self::PlotNotFound { name, problem, suggestions, solution } => vec![
+                ("name", FieldValue::Str(name.clone())),
+                ("problem", FieldValue::Str(problem.clone())),
+                ("suggestions", FieldValue::StrList(suggestions.to_vec())),
+                ("solution", FieldValue::Str(solution.clone())),
+            ],
+            Self::PackageVersion { feature, package, least, version } => vec![
+                ("feature", FieldValue::Str(feature.clone())),
+                ("package", FieldValue::Str(package.clone())),
+                ("least", FieldValue::Str(least.clone())),
+                ("version", FieldValue::Str(version.clone())),
+            ],
         }
     }
 
@@ -1925,6 +1979,18 @@ impl CytoplexError {
             Self::NotImplementedYet {
                 method: "Matrix.to_scipy".to_owned(),
                 task: "7.5".to_owned(),
+            },
+            Self::PlotNotFound {
+                name: "umpa".to_owned(),
+                problem: "cellestial has no such plot of an atlas".to_owned(),
+                suggestions: vec!["umap".to_owned()].into_boxed_slice(),
+                solution: "check the spelling".to_owned(),
+            },
+            Self::PackageVersion {
+                feature: "atlas.pl".to_owned(),
+                package: "cellestial".to_owned(),
+                least: "1.1.1".to_owned(),
+                version: "1.1.0".to_owned(),
             },
         ]
     }

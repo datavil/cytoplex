@@ -51,6 +51,8 @@ BUILTIN_BASES = (
     "LookupError",
     "IndexError",
     "NotImplementedError",
+    "AttributeError",
+    "ImportError",
 )
 # Names the Python base class already uses, and names that are not Rust identifiers.
 RESERVED_FIELDS = frozenset(
