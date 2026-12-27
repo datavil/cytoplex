@@ -4,6 +4,9 @@ Each modality must equal its slice of the plain conversion and of what scanpy re
 ``.h5`` files and Matrix Market folders and for both layouts. What does not fit the input is
 refused with a coded error and leaves nothing behind. The Rust test
 ``crates/cytoplex-store/tests/it/import_modalities.rs`` varies block sizes and budgets.
+
+Issue 52: the guide's examples run on a file with genes and proteins, and splitting such an
+atlas before normalizing gives what RNA alone gives.
 """
 
 # h5py, scipy and scanpy ship without complete type information.
@@ -19,6 +22,7 @@ import cytoplex
 import numpy as np
 import polars as pl
 import pytest
+from cytoplex import feature_column
 from numpy.typing import NDArray
 from polars.testing import assert_frame_equal
 
@@ -304,3 +308,30 @@ def test_the_guide_makes_a_store_from_a_10x_file(
     monkeypatch.chdir(tmp_path)
     exec(_guide("Make one from a 10x file"), {})  # noqa: S102
     assert cytoplex.scan("cite.cpx").modalities == ["rna", "protein"]
+
+
+def test_the_guide_splits_one_matrix_before_normalizing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path, "mtx", ids=[f"F{each}" for each in range(len(IDS))])
+    monkeypatch.chdir(tmp_path)
+    cytoplex.convert(path, "one_matrix.cpx")
+    names: dict[str, Any] = {}
+    exec(_guide("Split an atlas loaded as one matrix"), names)  # noqa: S102
+    genes = np.array(TYPES) == RNA
+    counts = _counts().astype(np.float64)
+    np.testing.assert_array_equal(_dense(names["protein"]), counts[:, ~genes])
+
+    totals = np.maximum(counts[:, genes].sum(axis=1, keepdims=True), 1)
+    expected = np.log1p(counts[:, genes] / totals * 1e4)
+    np.testing.assert_allclose(_dense(names["rna"], "log1p"), expected, rtol=1e-5)
+    # What the guide warns of: the proteins in the total make every gene's value smaller.
+    whole = cytoplex.scan("one_matrix.cpx").normalize_total(1e4, layer="counts").log1p()
+    whole = whole.filter(feature_column("feature_type") == RNA)
+    distorted = _dense(whole, "log1p")
+    assert (distorted[expected > 0] < 0.8 * expected[expected > 0]).all()
+    # The easier way gives the same as the split.
+    cytoplex.convert(path, "cite.cpx", modalities=KINDS)
+    rna = cytoplex.scan("cite.cpx").modality("rna")
+    rna = rna.normalize_total(1e4, layer="counts").log1p()
+    np.testing.assert_array_equal(_dense(rna, "log1p"), _dense(names["rna"], "log1p"))

@@ -1,7 +1,7 @@
 # Store format 0.3: a proposal
 
 Status: decisions 1 to 4 were accepted by the user on Dec 19, 2026, and 8 on Dec 21, 2026; 5
-to 7 are still recommendations. Steps 5 to 8 of §9 are built. It covers
+to 7 are still recommendations. Steps 1 and 5 to 8 of §9 are built. It covers
 [#16](https://github.com/datavil/cytoplex/issues/16) and
 [#42](https://github.com/datavil/cytoplex/issues/42) in one format change, and splits the work
 for [#51](https://github.com/datavil/cytoplex/issues/51). The rules move to
@@ -363,7 +363,7 @@ step can land alone.
 closes #16. Steps 6 to 11 close #42. A release makes sense after step 9: CITE-seq then works from
 file to saved result.
 
-**Step 8** is done (#55): see §7.2.
+**Step 8** is done (#55), and step 1 (#52): see §7.2.
 
 **Step 7** is done (#54). `sink_zarr`, `sink_h5ad` and `to_anndata` on a joint atlas are refused
 with `CP-E133` until step 9, `collect` runs, and `schema()` lists only the name and `same_cells`

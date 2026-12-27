@@ -32,6 +32,9 @@ file needs a name: one you leave out is an error that lists it
 ([`CP-E120`](../errors.md#cp-e120)), so no data goes missing unseen. Both modalities have all
 cells of the file.
 
+Without `modalities=`, all features end up in one matrix. That needs care before normalizing:
+see [below](#split-an-atlas-loaded-as-one-matrix).
+
 ## Open the store and take one modality
 
 ```python
@@ -93,6 +96,32 @@ labels = joint.cells.to_polars().select("cell_id", "leiden")
 protein = protein.join_cells(labels, on="cell_id")
 protein.rank_genes_groups("leiden", layer="counts").collect()
 ```
+
+## Split an atlas loaded as one matrix
+
+A 10x file converted without `modalities=` gives one atlas with genes and proteins side by side.
+Split it by `feature_type` **before** normalizing:
+
+```python
+import cytoplex as cp
+
+atlas = cp.scan("one_matrix.cpx")
+kind = cp.feature_column("feature_type")
+rna = atlas.filter(kind == "Gene Expression")
+protein = atlas.filter(kind == "Antibody Capture")
+
+rna = rna.normalize_total(1e4, layer="counts").log1p()
+```
+
+`normalize_total` divides each cell by its total count. On the whole matrix that total includes
+the proteins, and they are few features with many counts: in the two bone marrow samples of the
+[clustering tutorial](../tutorials/clustering.md), 140 proteins hold about half of a cell's
+counts, and in one cell in ten less than about 20% or more than about 80%. A cell with much protein would then get
+lower values for all its genes, though its RNA is the same. Proteins also need a normalization
+of their own.
+
+`convert(..., modalities=)` is the easier way: the split is done once, in the file, and cannot be
+forgotten.
 
 ## Everywhere a path is asked for
 

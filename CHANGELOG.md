@@ -26,6 +26,9 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0
   embedding. Steps that need a matrix are refused there (`CP-E131`), and so is writing it without
   its modalities (`CP-E133`); an unknown modality is `CP-E132`. How to:
   [Several modalities](docs/guide/modalities.md). (#54)
+- The docs show how to split a CITE-seq atlas loaded as one matrix by `feature_type` before
+  normalizing, and why: [Several modalities](docs/guide/modalities.md#split-an-atlas-loaded-as-one-matrix).
+  (#52)
 - `transfer_labels("reference.cpx", "cell_type")` takes over a label from an annotated store, as
   scanpy's `tl.ingest`: projects the new cells into the reference's PCA, gives each the most frequent
   label of its 15 nearest reference cells, and writes the share that agrees as
