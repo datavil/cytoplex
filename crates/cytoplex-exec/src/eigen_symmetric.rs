@@ -350,12 +350,9 @@ impl Basis {
 /// `x . y` in eight running sums (the compiler vectorises them; the same bits anywhere).
 fn dot(x: &[f64], y: &[f64]) -> f64 {
     let mut lanes = [0.0; 8];
-    let (x_parts, y_parts) = (x.chunks_exact(8), y.chunks_exact(8));
-    let rest: f64 = (x_parts.remainder().iter())
-        .zip(y_parts.remainder())
-        .map(|(a, b)| a * b)
-        .sum();
-    for (a, b) in x_parts.zip(y_parts) {
+    let ((x_parts, x_rest), (y_parts, y_rest)) = (x.as_chunks::<8>(), y.as_chunks::<8>());
+    let rest: f64 = x_rest.iter().zip(y_rest).map(|(a, b)| a * b).sum();
+    for (a, b) in x_parts.iter().zip(y_parts) {
         for lane in 0..8 {
             lanes[lane] += a[lane] * b[lane];
         }

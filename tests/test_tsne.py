@@ -20,7 +20,6 @@ import cytoplex
 import numpy as np
 import pytest
 from cytoplex import _cytoplex, cell_column
-from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
 from numpy.typing import NDArray
 from parity import tolerance
@@ -28,6 +27,8 @@ from parity import tolerance
 sc: Any = pytest.importorskip("scanpy")
 ad: Any = pytest.importorskip("anndata")
 manifold: Any = pytest.importorskip("sklearn.manifold")
+
+from fixtures.interop import to_anndata
 
 
 @pytest.fixture(scope="module")

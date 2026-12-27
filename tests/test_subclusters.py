@@ -23,7 +23,6 @@ import polars as pl
 import pytest
 from cytoplex import _cytoplex, cell_column
 from cytoplex.errors import CytoplexError, PlanError, ResolutionError
-from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
 from numpy.typing import NDArray
 from parity import tolerance
@@ -33,6 +32,8 @@ ad: Any = pytest.importorskip("anndata")
 pd: Any = pytest.importorskip("pandas")
 pytest.importorskip("leidenalg")
 metrics: Any = pytest.importorskip("sklearn.metrics")
+
+from fixtures.interop import to_anndata
 
 # Cells per part; parts are far from each other, so no edge joins two of them.
 SIZES = {"a": 40, "b": 30, "c": 20, "d": 12}

@@ -26,7 +26,7 @@ import polars as pl
 import pytest
 from cytoplex import _cytoplex
 
-pytest.importorskip("scipy")
+pytest.importorskip("anndata")
 
 import pandas as pd
 from anndata import AnnData

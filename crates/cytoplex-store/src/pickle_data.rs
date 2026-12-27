@@ -281,7 +281,7 @@ impl<'a> Machine<'a> {
         let dict = self.top()?;
         match &mut self.items[dict] {
             Item::Dict(items) if new.len().is_multiple_of(2) => {
-                items.extend(new.chunks_exact(2).map(|pair| (pair[0], pair[1])));
+                items.extend(new.as_chunks().0.iter().map(|&[key, value]| (key, value)));
             }
             _ => return refuse("it sets keys of something that is not a dict"),
         }
@@ -652,9 +652,11 @@ impl<'a> Pickle<'a> {
                 bytes
                     .chunks_exact(width)
                     .map(|text| {
-                        let points = text.chunks_exact(4).map(|point| {
-                            u32::from_le_bytes([point[0], point[1], point[2], point[3]])
-                        });
+                        let points = text
+                            .as_chunks()
+                            .0
+                            .iter()
+                            .map(|&point| u32::from_le_bytes(point));
                         let text: Option<String> = points.map(char::from_u32).collect();
                         // numpy fills a text up with NULs.
                         text.map(|text| text.trim_end_matches('\0').to_owned())

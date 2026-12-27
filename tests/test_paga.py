@@ -18,7 +18,6 @@ import numpy as np
 import polars as pl
 import pytest
 from cytoplex import _cytoplex, cell_column
-from fixtures.interop import to_anndata
 from fixtures.registry import load_fixture
 from numpy.typing import NDArray
 
@@ -26,6 +25,8 @@ sc: Any = pytest.importorskip("scanpy")
 ad: Any = pytest.importorskip("anndata")
 pd: Any = pytest.importorskip("pandas")
 sparse: Any = pytest.importorskip("scipy.sparse")
+
+from fixtures.interop import to_anndata
 
 SCHEMA = {
     "group": pl.String,

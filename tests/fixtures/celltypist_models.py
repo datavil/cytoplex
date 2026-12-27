@@ -108,7 +108,11 @@ def model_bytes(
     }
     modules: dict[str, ModuleType] = {}
     for name, stand_in in names.items():
-        modules[name] = ModuleType(name)
+        # The packages above it too, for platforms without scikit-learn.
+        parts = name.split(".")
+        for end in range(1, len(parts) + 1):
+            package = ".".join(parts[:end])
+            modules.setdefault(package, ModuleType(package))
         setattr(modules[name], stand_in.__name__, stand_in)
     content = {
         "Model": model,
