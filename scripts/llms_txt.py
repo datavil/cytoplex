@@ -41,9 +41,7 @@ NAMESPACES = ("cytoplex", "cytoplex.qc", "cytoplex.dtypes")
 
 # What an item without an example says instead (`tests/test_llms_txt.py` allows no
 # other item to lack one).
-NO_EXAMPLE = {
-    "Modality": "no atlas has a modality yet: scan reads one modality at a time",
-}
+NO_EXAMPLE: dict[str, str] = {}
 
 INTRODUCTION = """\
 cytoplex is a lazy, streaming single-cell analysis library written in Rust and used from
@@ -75,7 +73,8 @@ The examples run as doctests (`tests/test_llms_txt.py`) in a namespace holding e
 name of `cytoplex` and `cytoplex.qc`, and `store`: the path of a small `.cpx` store of 2
 cells (`AAAC-1`, `AAAG-1`) by 3 features (`CD3E`, `CD4`, `MS4A1`) with one integer
 layer `counts`; `store_with_members` is a copy whose schema also lists an embedding
-`X_pca` and a graph `connectivities`; `reference` is the path of an annotated store with a
+`X_pca` and a graph `connectivities`; `multimodal_store` has `store` as each of its
+modalities `rna` and `protein`; `reference` is the path of an annotated store with a
 PCA; `model` is the path of a CellTypist model of two cell types.
 """
 

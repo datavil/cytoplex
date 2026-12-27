@@ -164,6 +164,7 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "embedding",
         "graph",
         "modality",
+        "modalities",
         "to_json",
         "explain",
         "estimate",

@@ -54,7 +54,7 @@ fn read(
     layout: &DataFrame,
     names: Option<&[String]>,
 ) -> Result<DataFrame, CytoplexError> {
-    let schema = plan.schema();
+    let schema = plan.root().schema();
     source.check_schema(schema)?;
     let frame = match names {
         None => source.table(axis)?,

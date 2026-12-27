@@ -213,7 +213,8 @@ pub fn materialize(
         terminal::check_unrun(py, function, memory_limit, threads, progress, result)?;
         // The plan answers from the scan's snapshot (handles, estimates): a store
         // replaced since then is refused, never read as it is now (bug-hunter).
-        py.detach(|| source.check_schema(plan.schema()))
+        // The scan's own schema: a collected atlas's lists modalities its store has not.
+        py.detach(|| source.check_schema(plan.root().schema()))
             .map_err(|error| to_py_err(py, &error))?;
         return Ok(Materialized {
             source,

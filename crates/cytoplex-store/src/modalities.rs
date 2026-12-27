@@ -152,22 +152,15 @@ impl MultimodalStore {
     /// The modality `name`.
     ///
     /// # Errors
-    /// `CP-E109` if the store has no modality named `name` (case-sensitive).
+    /// `CP-E132` if the store has no modality named `name` (case-sensitive); `CP-E109` if it
+    /// has none at all.
     pub fn modality(&self, name: &str) -> Result<&StoredModality, CytoplexError> {
         self.modalities
             .iter()
             .find(|modality| modality.name == name)
             .ok_or_else(|| {
-                let names = self
-                    .modalities
-                    .iter()
-                    .map(|modality| modality.name.as_str());
-                CytoplexError::MissingMember {
-                    kind: MODALITY_KIND.to_owned(),
-                    name: name.to_owned(),
-                    store: self.path.display().to_string(),
-                    suggestions: cytoplex_core::suggest(name, names).into(),
-                }
+                self.schema
+                    .unknown_modality(name, &self.path.display().to_string())
             })
     }
 
@@ -176,7 +169,7 @@ impl MultimodalStore {
     /// it checks.
     ///
     /// # Errors
-    /// - `CP-E109` if the store has no modality named `name`.
+    /// - Those of [`MultimodalStore::modality`].
     /// - `CP-E122` if a cell of the modality is not in the root's cell table, or
     ///   `same_cells` is true and the cells or their order differ.
     /// - `CP-E113`, `CP-E101` or `CP-E110` if an ID column cannot be read.

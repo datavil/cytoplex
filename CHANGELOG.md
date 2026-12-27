@@ -16,6 +16,12 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0
 
 ### Added
 
+- Work on one modality of a store with several, such as RNA and proteins: `scan` opens the store,
+  `modalities` lists them and `modality("rna")` gives an ordinary atlas of one. The atlas of the
+  store itself has the shared cell columns, embeddings and graphs, for example to cluster on a joint
+  embedding. Steps that need a matrix are refused there (`CP-E131`), and so is writing it without
+  its modalities (`CP-E133`); an unknown modality is `CP-E132`. How to:
+  [Several modalities](docs/guide/modalities.md). (#54)
 - `transfer_labels("reference.cpx", "cell_type")` takes over a label from an annotated store, as
   scanpy's `tl.ingest`: projects the new cells into the reference's PCA, gives each the most frequent
   label of its 15 nearest reference cells, and writes the share that agrees as
@@ -44,6 +50,9 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0
   On pbmc3k the tie correction finds 18,071 significant rows instead of 4,849, and averaging the
   expression turns the sign of 191 of their fold changes. Wilcoxon is slower than the t-test and holds more
   memory: 2.3 s and 1.3 GB instead of 0.25 s and 0.36 GB on 53,000 cells (performance.md).
+- `cytoplex.Modality` is gone, and `Atlas.modality(name)` returns an `Atlas`: no store had
+  modalities so far, so the method always raised. The type `ModalitySchema` now has the keys `name`
+  and `same_cells`. (#54)
 
 ## [0.4.0] - 2026-12-27
 

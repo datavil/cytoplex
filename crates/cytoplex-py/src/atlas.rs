@@ -36,7 +36,7 @@ use pyo3_stub_gen::derive::*;
 use crate::data_access::{self, RunArgs};
 use crate::errors::to_py_err;
 use crate::expr::{AnyExpr, PyCellExpr, PyFeatureExpr, SidedExpr, axis_argument};
-use crate::handles::{PyEmbedding, PyGraph, PyMatrix, PyModality, PyTable};
+use crate::handles::{PyEmbedding, PyGraph, PyMatrix, PyTable};
 use crate::pca_features::PcaFeatures;
 use crate::run::run_plan;
 use crate::{
@@ -238,6 +238,29 @@ impl Atlas {
         (self.plan.schema().graphs.iter())
             .map(|graph| graph.name.clone())
             .collect()
+    }
+
+    /// The names of the modalities of a store with several, in the store's order.
+    ///
+    /// Such an atlas is the joint level of the store: the cells of all modalities with the
+    /// columns, embeddings and graphs they share. It has no features and no layers;
+    /// ``modality(name)`` gives the atlas of one modality, which has.
+    ///
+    /// Returns
+    /// -------
+    /// list of str
+    ///     A new list; reads no data. Empty for any other store, whose one matrix has no name,
+    ///     and for the atlas of one modality.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(multimodal_store).modalities
+    /// ['rna', 'protein']
+    /// >>> scan(store).modalities
+    /// []
+    #[getter]
+    fn modalities(&self) -> Vec<String> {
+        self.plan.schema().modality_names()
     }
 
     /// The number of cells and features, ``(n_cells, n_features)``, as the plan knows them
@@ -4476,6 +4499,8 @@ impl Atlas {
     ///     store, or it is (or lies inside) the store or file the plan reads, the one
     ///     before a ``collect()`` or ``aggregate()`` included. ``CP-E104``: a bad ``layout``.
     /// PlanError
+    ///     ``CP-E133``: the plan starts at a store with modalities, which it would leave
+    ///     out; write one of them (``modality``).
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     ///     accepted. ``CP-E216``: the plan already ends in a sink.
     /// MemoryLimitError
@@ -4515,6 +4540,7 @@ impl Atlas {
         progress: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         let layout = StoreLayout::parse(layout).map_err(|error| to_py_err(py, &error))?;
+        (self.plan.check_keeps_modalities("sink_zarr")).map_err(|error| to_py_err(py, &error))?;
         crate::materialize::sink(
             py,
             "sink_zarr",
@@ -4577,6 +4603,8 @@ impl Atlas {
     ///     ``collect()`` or ``aggregate()`` included.
     ///     ``CP-E124``: a name ``.h5ad`` cannot hold.
     /// PlanError
+    ///     ``CP-E133``: the plan starts at a store with modalities, which it would leave
+    ///     out; write one of them (``modality``).
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     ///     accepted. ``CP-E216``: the plan already ends in a sink.
     /// MemoryLimitError
@@ -4610,6 +4638,7 @@ impl Atlas {
         threads: Option<&Bound<'_, PyAny>>,
         progress: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
+        (self.plan.check_keeps_modalities("sink_h5ad")).map_err(|error| to_py_err(py, &error))?;
         let target = cytoplex_plan::Sink::H5ad {
             path: path.display().to_string(),
         };
@@ -4679,6 +4708,8 @@ impl Atlas {
     /// Raises
     /// ------
     /// PlanError
+    ///     ``CP-E133``: the plan starts at a store with modalities, which it would leave
+    ///     out; export one of them (``modality``).
     ///     ``CP-E215``: ``var_names`` is not a text feature column of the plan, or a
     ///     ``memory_limit``, ``threads`` or ``progress`` that is not accepted.
     ///     ``CP-E216``: the plan already ends in a sink.
@@ -4864,6 +4895,9 @@ impl Atlas {
     /// ------
     /// MissingMemberError
     ///     ``CP-E109``: the store has no layer named ``name``.
+    /// StoreInputError
+    ///     ``CP-E131``: the store has several modalities, so its layers are in those
+    ///     (``modality``).
     ///
     /// Examples
     /// --------
@@ -4936,37 +4970,62 @@ impl Atlas {
             .map_err(|error| to_py_err(py, &error))
     }
 
-    /// A modality, as a read-only, lazy handle (nothing is read).
+    /// One modality of a store with several, as an ordinary atlas.
     ///
-    /// An atlas reads one modality, so for now this always raises. In a store with several,
-    /// each is a store of its own: ``scan("<store>/modalities/<name>")``.
+    /// Each modality has its own cells, features, layers, embeddings and graphs, and every
+    /// method of ``Atlas`` works on it. The new plan starts at the modality, so its cell table
+    /// holds the modality's own columns. Bring in the shared ones of the store with
+    /// ``join_cells``. It is what ``scan("<store>/modalities/<name>")`` gives, also for a store
+    /// that is one file.
     ///
     /// Parameters
     /// ----------
     /// name : str
-    ///     Name of a modality of the store, as stored (case-sensitive).
+    ///     Name of a modality, one of ``modalities`` (case-sensitive).
     ///
     /// Returns
     /// -------
-    /// Modality
-    ///     A new handle on the modality.
+    /// Atlas
+    ///     A new plan with one ``SCAN`` step. Only the modality's metadata is read (its
+    ///     ``schema.json``, feature IDs and symbols), nothing is copied.
     ///
     /// Raises
     /// ------
     /// MissingMemberError
-    ///     ``CP-E109``: the store has no modality named ``name``.
+    ///     ``CP-E132``: the store has no modality named ``name``; the message lists those it
+    ///     has. ``CP-E109``: it has none at all.
+    /// PlanError
+    ///     ``CP-E215``: this atlas already has steps, which the modality would not have.
+    /// CorruptStoreError
+    ///     ``CP-E127``: the store was replaced since it was scanned.
     ///
     /// Examples
     /// --------
-    /// >>> scan(store).modality("adt")
+    /// >>> cite = scan(multimodal_store)
+    /// >>> rna = cite.modality("rna")
+    /// >>> rna.shape
+    /// (2, 3)
+    /// >>> rna.log1p(layer="counts").layers
+    /// ['counts', 'log1p']
+    /// >>> cite.modality("adt")
     /// Traceback (most recent call last):
     /// ...
-    /// cytoplex.errors.MissingMemberError: CP-E109: no modality named 'adt' in the store at '...'...
+    /// cytoplex.errors.MissingMemberError: CP-E132: no modality named 'adt' in the store at '...'; it has 'rna', 'protein'...
     #[pyo3(signature = (name, /))]
-    fn modality(&self, py: Python<'_>, name: &str) -> PyResult<PyModality> {
-        cytoplex_plan::Modality::new(&self.plan, name)
-            .map(PyModality::new)
-            .map_err(|error| to_py_err(py, &error))
+    fn modality(&self, py: Python<'_>, name: &str) -> PyResult<Self> {
+        (self.plan.check_modality(name)).map_err(|error| to_py_err(py, &error))?;
+        let root = self.plan.root();
+        let source = py
+            .detach(|| {
+                let store = cytoplex_exec::scan_source(root);
+                store.check_schema(root.schema())?;
+                store.modality(name)
+            })
+            .map_err(|error| to_py_err(py, &error))?;
+        Ok(Self {
+            plan: open_source(py, &source)?,
+            collected: None,
+        })
     }
 
     /// One value of every cell (or feature) of the plan's output, as a Polars ``Series``.
@@ -5307,13 +5366,16 @@ impl Atlas {
     ///     running the plan can tell, after a filter on that axis), ``tiling``
     ///     (``cell_block_size``, ``feature_block_size``), ``default_layer`` (as the
     ///     property), ``cells`` and ``features`` (as
-    ///     ``Table.schema()``), and the lists ``layers``, ``embeddings``, ``graphs``
-    ///     and ``modalities`` (as the handles' ``schema()``), stored members first,
-    ///     then those the plan adds in plan order (a written store sorts them by
-    ///     name). As for the handles, an ``nnz`` is an upper bound once a step changes
-    ///     the cells or features or builds the member (``estimate()`` of the handle then
-    ///     says ``None``), a stored column that a step made stale is still listed (a
-    ///     run drops it), and a column the plan computes has no ``lineage`` yet.
+    ///     ``Table.schema()``), the lists ``layers``, ``embeddings`` and ``graphs``
+    ///     (as the handles' ``schema()``), stored members first, then those the plan adds
+    ///     in plan order (a written store sorts them by name), and the list
+    ///     ``modalities``, in the store's order: the ``name`` of each and ``same_cells``,
+    ///     whether it has exactly this atlas's stored cells in the same order.
+    ///     ``modality(name).schema()`` describes one. As for the handles, an ``nnz`` is an
+    ///     upper bound once a step changes the cells or features or builds the member
+    ///     (``estimate()`` of the handle then says ``None``), a stored column that a step
+    ///     made stale is still listed (a run drops it), and a column the plan computes has
+    ///     no ``lineage`` yet.
     ///     Nothing is read from the store.
     ///
     /// Examples
@@ -5957,6 +6019,11 @@ impl Atlas {
         threads: Option<&Bound<'_, PyAny>>,
         progress: Option<Bound<'_, PyAny>>,
     ) -> PyResult<u64> {
+        // A plan from its JSON may end in a sink, which `sink_zarr` would have refused.
+        if matches!(&*self.plan, Plan::Sink(_)) {
+            (self.plan.check_keeps_modalities(self.plan.node().method()))
+                .map_err(|error| to_py_err(py, &error))?;
+        }
         let run = terminal::run_arguments(
             py,
             "Atlas._execute",
@@ -6232,7 +6299,10 @@ pub fn from_json(py: Python<'_>, text: &str) -> PyResult<Atlas> {
 /// Returns
 /// -------
 /// Atlas
-///     A new plan with one ``SCAN`` step. Nothing of the matrix is read or copied.
+///     A new plan with one ``SCAN`` step. Nothing of the matrix is read or copied. Of a store
+///     with several modalities it is the joint level, which has their shared cells and no
+///     matrix: take one with ``modality(name)``, or scan it by its path,
+///     ``"<store>/modalities/<name>"``.
 ///
 /// Raises
 /// ------

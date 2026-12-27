@@ -24,6 +24,7 @@ nav = [
     { "Getting started" = "guide/getting-started.md" },
     { "How to" = "guide/how-to.md" },
     { "Training" = "guide/training.md" },
+    { "Several modalities" = "guide/modalities.md" },
     { "Moving from scanpy" = "migration.md" },
     { "Coming from Seurat" = "seurat_migration.md" },
     { "Reading features" = "anndata_migration.md" },

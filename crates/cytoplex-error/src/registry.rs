@@ -308,8 +308,32 @@ pub enum CytoplexError {
         store: String,
         /// Its modalities, in the store's order.
         modalities: Vec<String>,
-        /// The folder of the first one.
+        /// The first one.
+        modality: String,
+        /// The path of the first one, a complete store.
         folder: String,
+    },
+    /// CP-E132: A store with modalities has none of the name asked for.
+    #[error("CP-E132: no modality named '{name}' in the store at '{store}'; it has {}", quoted_list(.modalities))]
+    UnknownModality {
+        /// The name asked for.
+        name: String,
+        /// The store path.
+        store: String,
+        /// Its modalities, in the store's order.
+        modalities: Vec<String>,
+    },
+    /// CP-E133: Writing the joint level of a store with modalities would leave the modalities out.
+    #[error("CP-E133: {method} cannot write a plan on the store at '{store}': its modalities ({}) would be left out", quoted_list(.modalities))]
+    ModalitiesLeftOut {
+        /// The method that writes.
+        method: String,
+        /// The store path.
+        store: String,
+        /// Its modalities, in the store's order.
+        modalities: Vec<String>,
+        /// The first one.
+        modality: String,
     },
     /// CP-E201: A name matches more than one thing on its axis.
     #[error("CP-E201: ambiguous name '{name}': it matches {}", quoted_list(.candidates))]
@@ -701,7 +725,7 @@ pub enum CytoplexError {
 
 impl CytoplexError {
     /// Every registered code, in `errors.toml` order.
-    pub const CODES: [&'static str; 70] = [
+    pub const CODES: [&'static str; 72] = [
         "CP-E101",
         "CP-E102",
         "CP-E103",
@@ -733,6 +757,8 @@ impl CytoplexError {
         "CP-E129",
         "CP-E130",
         "CP-E131",
+        "CP-E132",
+        "CP-E133",
         "CP-E201",
         "CP-E202",
         "CP-E203",
@@ -808,6 +834,8 @@ impl CytoplexError {
             Self::PseudobulkSamples { .. } => "CP-E129",
             Self::AggregateGroupNames { .. } => "CP-E130",
             Self::MultimodalStore { .. } => "CP-E131",
+            Self::UnknownModality { .. } => "CP-E132",
+            Self::ModalitiesLeftOut { .. } => "CP-E133",
             Self::AmbiguousName { .. } => "CP-E201",
             Self::MixedAxes { .. } => "CP-E202",
             Self::RemovedFeature { .. } => "CP-E203",
@@ -884,6 +912,8 @@ impl CytoplexError {
             Self::PseudobulkSamples { .. } => "PlanError",
             Self::AggregateGroupNames { .. } => "DuplicateIdError",
             Self::MultimodalStore { .. } => "StoreInputError",
+            Self::UnknownModality { .. } => "MissingMemberError",
+            Self::ModalitiesLeftOut { .. } => "PlanError",
             Self::AmbiguousName { .. } => "ResolutionError",
             Self::MixedAxes { .. } => "AxisError",
             Self::RemovedFeature { .. } => "RemovedFeatureError",
@@ -1021,6 +1051,12 @@ impl CytoplexError {
             }
             Self::MultimodalStore { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e131"
+            }
+            Self::UnknownModality { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e132"
+            }
+            Self::ModalitiesLeftOut { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e133"
             }
             Self::AmbiguousName { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e201"
@@ -1235,8 +1271,14 @@ impl CytoplexError {
             Self::AggregateGroupNames { .. } => {
                 String::from("the groups become cells, and cell IDs are unique: recode one of the columns before aggregate so no two combinations join to one name (with_cells(...) to replace '_' in its values, for example), or group by fewer columns")
             }
-            Self::MultimodalStore { folder, .. } => {
-                format!("give one modality's folder, which is a complete store: cytoplex.scan('{folder}')")
+            Self::MultimodalStore { store, modality, folder, .. } => {
+                format!("work on one modality, for example cytoplex.scan('{store}').modality('{modality}'); a call that takes the path of a store takes the modality's own, '{folder}'")
+            }
+            Self::UnknownModality { modalities, .. } => {
+                format!("pass one of these names: {}; they are case-sensitive", quoted_list(modalities))
+            }
+            Self::ModalitiesLeftOut { modality, .. } => {
+                format!("write one modality on its own, starting from modality('{modality}'), or take the joint results out: cells.to_polars(), embedding(...).to_numpy()")
             }
             Self::AmbiguousName { candidates, .. } => {
                 format!("pass one full name instead, one of {}; where two share a full name, use cell_column(...) or feature_column(...), col(..., layer=...), or cell_embedding(...) or feature_embedding(...)", quoted_list(candidates))
@@ -1508,10 +1550,22 @@ impl CytoplexError {
                 ("first", FieldValue::Str(first.clone())),
                 ("second", FieldValue::Str(second.clone())),
             ],
-            Self::MultimodalStore { store, modalities, folder } => vec![
+            Self::MultimodalStore { store, modalities, modality, folder } => vec![
                 ("store", FieldValue::Str(store.clone())),
                 ("modalities", FieldValue::StrList(modalities.clone())),
+                ("modality", FieldValue::Str(modality.clone())),
                 ("folder", FieldValue::Str(folder.clone())),
+            ],
+            Self::UnknownModality { name, store, modalities } => vec![
+                ("name", FieldValue::Str(name.clone())),
+                ("store", FieldValue::Str(store.clone())),
+                ("modalities", FieldValue::StrList(modalities.clone())),
+            ],
+            Self::ModalitiesLeftOut { method, store, modalities, modality } => vec![
+                ("method", FieldValue::Str(method.clone())),
+                ("store", FieldValue::Str(store.clone())),
+                ("modalities", FieldValue::StrList(modalities.clone())),
+                ("modality", FieldValue::Str(modality.clone())),
             ],
             Self::AmbiguousName { name, candidates } => vec![
                 ("name", FieldValue::Str(name.clone())),
@@ -1863,7 +1917,19 @@ impl CytoplexError {
             Self::MultimodalStore {
                 store: "cite.cpx".to_owned(),
                 modalities: vec!["rna".to_owned(), "protein".to_owned()],
+                modality: "rna".to_owned(),
                 folder: "cite.cpx/modalities/rna".to_owned(),
+            },
+            Self::UnknownModality {
+                name: "adt".to_owned(),
+                store: "cite.cpx".to_owned(),
+                modalities: vec!["rna".to_owned(), "protein".to_owned()],
+            },
+            Self::ModalitiesLeftOut {
+                method: "sink_zarr".to_owned(),
+                store: "cite.cpx".to_owned(),
+                modalities: vec!["rna".to_owned(), "protein".to_owned()],
+                modality: "rna".to_owned(),
             },
             Self::AmbiguousName {
                 name: "CD3E".to_owned(),

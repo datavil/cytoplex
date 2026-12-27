@@ -31,7 +31,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use cytoplex_error::CytoplexError;
+use cytoplex_error::{CytoplexError, quoted_list};
 
 use crate::col_name::ColName;
 use crate::expr::{ColExpr, Expr, ExprAxis, ExprNode, Operand, source_code};
@@ -72,6 +72,8 @@ pub struct Resolver<'a> {
     /// or the one the scanned store records.
     chain_layer: Option<&'a str>,
     store: &'a str,
+    /// The store with the modalities `schema` lists: `store`, or the one it came from.
+    multimodal_store: &'a str,
 }
 
 /// One thing a `col(...)` name can mean on the axis it is used on.
@@ -248,7 +250,36 @@ impl<'a> Resolver<'a> {
             default_layer,
             chain_layer: None,
             store,
+            multimodal_store: store,
         }
+    }
+
+    /// This resolver, naming `store` in errors as the store that has the modalities of the
+    /// schema (after a `collect()` the store read is a temporary one).
+    pub fn with_multimodal_store(self, store: &'a str) -> Self {
+        Self {
+            multimodal_store: store,
+            ..self
+        }
+    }
+
+    /// `CP-E131` if the schema is the joint level of a store with modalities, which has no
+    /// features and no layers: what needs one is told where they are.
+    fn check_one_matrix(&self) -> Result<(), CytoplexError> {
+        self.schema.check_one_matrix(self.multimodal_store)
+    }
+
+    /// `problem` of a column that is not there, and for a store with modalities that each has
+    /// tables of its own.
+    fn or_in_a_modality(&self, problem: &str) -> String {
+        if self.schema.modalities.is_empty() {
+            return problem.to_owned();
+        }
+        format!(
+            "{problem}; the store's modalities ({}) have tables, features and layers of their \
+             own, see Atlas.modality",
+            quoted_list(&self.schema.modality_names())
+        )
     }
 
     /// This resolver, reading a feature named without a layer (`col('CD3E')`) from
@@ -479,6 +510,7 @@ impl<'a> Resolver<'a> {
         symbol: &str,
         expression: &str,
     ) -> Result<String, CytoplexError> {
+        self.check_one_matrix()?;
         let unknown = |kind: String, name: &str, problem: String, suggestions: Vec<String>| {
             CytoplexError::UnknownName {
                 kind,
@@ -574,6 +606,7 @@ impl<'a> Resolver<'a> {
         fallback: Option<&str>,
         expression: &str,
     ) -> Result<String, CytoplexError> {
+        self.check_one_matrix()?;
         match layer {
             Some(layer) if self.has_layer(layer) => Ok(layer.to_owned()),
             Some(layer) => Err(CytoplexError::MissingMember {
@@ -619,7 +652,9 @@ impl<'a> Resolver<'a> {
                     unknown(
                         format!("{word} column"),
                         name,
-                        format!("the {word} table has no column with this name"),
+                        self.or_in_a_modality(&format!(
+                            "the {word} table has no column with this name"
+                        )),
                         self.column_suggestions(A::AXIS, name),
                     )
                 })?;
@@ -632,7 +667,9 @@ impl<'a> Resolver<'a> {
                     unknown(
                         format!("{word} column"),
                         name,
-                        format!("the {word} table has no column with this name"),
+                        self.or_in_a_modality(&format!(
+                            "the {word} table has no column with this name"
+                        )),
                         self.column_suggestions(A::AXIS, name),
                     )
                 })?;
@@ -646,6 +683,7 @@ impl<'a> Resolver<'a> {
                 (source.clone(), ExprDtype::of_column(column.dtype))
             }
             Source::FeatureValues { layer, feature_id } => {
+                self.check_one_matrix()?;
                 if !self.feature_ids.contains(feature_id) {
                     return Err(unknown(
                         "feature".to_owned(),
@@ -1101,7 +1139,10 @@ impl<'a> Resolver<'a> {
             }),
             Err(error @ CytoplexError::UnknownName { .. }) => Ok(Meaning::Nothing(error)),
             // The layer of `layer=`: missing whatever the axis.
-            Err(error @ CytoplexError::MissingMember { .. }) => Err(error),
+            Err(
+                error @ (CytoplexError::MissingMember { .. }
+                | CytoplexError::MultimodalStore { .. }),
+            ) => Err(error),
             Err(_) => Ok(Meaning::Something(format!(
                 "{} on the {}",
                 source_code::<A>(source),
@@ -1291,7 +1332,10 @@ impl<'a> Resolver<'a> {
                 } else {
                     match axis {
                         Axis::Cells => {
-                            "it is not a column of the cell table, a feature ID or a gene symbol"
+                            return self.or_in_a_modality(
+                                "it is not a column of the cell table, a feature ID or a gene \
+                                 symbol",
+                            );
                         }
                         Axis::Features if self.feature_layer().is_none() => {
                             "it is not a column of the feature table (for a cell ID, pass \
@@ -1323,10 +1367,10 @@ impl<'a> Resolver<'a> {
                     });
                 }
                 if reasons.is_empty() {
-                    reasons.push(format!(
+                    reasons.push(self.or_in_a_modality(&format!(
                         "'{prefix}' is not '{META_PREFIX}', a layer or a {} embedding",
                         axis_word(axis)
-                    ));
+                    )));
                 }
                 reasons.join("; ")
             }

@@ -220,9 +220,15 @@ impl Scan {
     }
 
     /// The scan's output schema: the store's, with every size exact (the schema of
-    /// a store's scan; an aggregated root's is built by `Plan::aggregate`).
+    /// a store's scan; an aggregated root's is built by `Plan::aggregate`). After a
+    /// `collect()` on the joint level of a store with modalities it still lists them, which
+    /// the store `collect()` wrote does not (issue #54).
     pub fn output_schema(&self) -> PlanSchema {
-        PlanSchema::of_store(AtlasSchema::clone(&self.schema))
+        let mut schema = AtlasSchema::clone(&self.schema);
+        if let Some(before) = self.collected().or(self.writer()) {
+            schema.modalities.clone_from(&before.schema().modalities);
+        }
+        PlanSchema::of_store(schema)
     }
 
     pub(crate) fn shared_source(&self) -> Arc<str> {
@@ -265,8 +271,13 @@ impl LogicalNode for Scan {
         }
         write!(
             formatter,
-            "({} cells x {} features)",
+            "({} cells x {} features",
             self.schema.n_cells, self.schema.n_features
-        )
+        )?;
+        if !self.schema.modalities.is_empty() {
+            let names = self.schema.modality_names().join(", ");
+            write!(formatter, ", modalities {names}")?;
+        }
+        formatter.write_str(")")
     }
 }

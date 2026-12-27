@@ -1,4 +1,4 @@
-"""Task 3.6: the handles ``Table``, ``Matrix``, ``Embedding``, ``Graph``, ``Modality``.
+"""Task 3.6: the handles ``Table``, ``Matrix``, ``Embedding``, ``Graph``.
 
 Done when: no handle exposes a method that mutates, checked by a stub test
 (``test_stub_handles_expose_no_mutation``, which reads ``_cytoplex.pyi``, and its run-time
@@ -27,13 +27,13 @@ from typing import Any
 import cytoplex
 import pytest
 from cytoplex import _cytoplex
+from fixtures.multimodal import two_modalities
 
 HANDLES: dict[str, type] = {
     "Table": _cytoplex.Table,
     "Matrix": _cytoplex.Matrix,
     "Embedding": _cytoplex.Embedding,
     "Graph": _cytoplex.Graph,
-    "Modality": _cytoplex.Modality,
 }
 
 # The fixed surface of each handle. Every handle has names(), schema() and estimate();
@@ -51,7 +51,6 @@ TERMINALS = {
     },
     "Embedding": {"to_numpy", "to_torch", "variance_ratio"},
     "Graph": {"to_scipy", "to_edges"},
-    "Modality": set[str](),
 }
 # The only dunders a handle defines. No __setattr__/__delattr__/__setitem__/
 # __delitem__ (mutation), no __getitem__ (R4), no __array__ (R8), no __iter__.
@@ -381,11 +380,15 @@ def _run_examples(
     parser = doctest.DocTestParser()
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
     without_examples: list[str] = []
+    multimodal_store = store.with_name("cite.cpx")
+    if not multimodal_store.exists():
+        two_modalities(store, multimodal_store)
     for name, docstring in docstrings:
         globs = {
             "scan": _cytoplex.scan,
             "store": store,
             "store_with_members": store_with_members,
+            "multimodal_store": multimodal_store,
         }
         test = parser.get_doctest(docstring, globs, name, None, 0)
         if not test.examples:
@@ -395,15 +398,11 @@ def _run_examples(
     return runner.tries, without_examples
 
 
-# No atlas has a Modality yet, so its methods have no runnable example.
-NO_EXAMPLE = {"Modality.names", "Modality.schema", "Modality.estimate"}
-
-
 def test_runtime_docstring_examples_run(store: Path, store_with_members: Path) -> None:
     docstrings = _docstrings_runtime()
     tries, without = _run_examples(docstrings, store, store_with_members)
-    assert set(without) == NO_EXAMPLE
-    assert tries >= len(docstrings) - len(NO_EXAMPLE)
+    assert without == []
+    assert tries >= len(docstrings)
 
 
 def test_stub_docstrings_match_runtime(store: Path, store_with_members: Path) -> None:

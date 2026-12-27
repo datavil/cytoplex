@@ -32,7 +32,7 @@ use crate::graph_io::{Graph, read_graph};
 use crate::layer_open::ValueDtype;
 use crate::selection::AxisSelection;
 use crate::store_schema::{SchemaLayer, StoreSchema, read_atlas_schema, read_schema};
-use crate::store_storage::{StoreStorage, canonical_store_path};
+use crate::store_storage::{StoreStorage, protected_paths};
 use crate::store_version::check_format_version;
 use crate::table_axis::TableAxis;
 use crate::table_io::read_table;
@@ -147,16 +147,17 @@ pub fn sink_h5ad_checked(
     file.commit(before_commit)
 }
 
-/// `CP-E123` if `target` lies inside the store: a writer adds no members (format.md §2).
+/// `CP-E123` if `target` lies inside the store, or the one that lists it as a modality: a
+/// writer adds no members (format.md §2).
 fn check_outside_store(store: &Path, target: &Path) -> Result<(), CytoplexError> {
     let parent = match target.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
-    let (Ok(store), Ok(parent)) = (canonical_store_path(store), parent.canonicalize()) else {
+    let Ok(parent) = parent.canonicalize() else {
         return Ok(()); // A missing parent is reported by `AtomicFile::create`.
     };
-    if parent.starts_with(&store) {
+    if (protected_paths(store).iter()).any(|held| parent.starts_with(held)) {
         return Err(CytoplexError::OutputExists {
             path: target.display().to_string(),
             problem: "it is inside the store being exported".to_owned(),

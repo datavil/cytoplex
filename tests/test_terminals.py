@@ -169,7 +169,6 @@ def test_stub_declares_one_return_type_per_terminal() -> None:
             "Matrix",
             "Embedding",
             "Graph",
-            "Modality",
         }:
             for item in node.body:
                 if isinstance(item, ast.FunctionDef) and (

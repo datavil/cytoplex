@@ -5,17 +5,18 @@
 //! types are `CP-E122`), check the tiling and the modality list (format.md §2.2), and
 //! derive the [`StoreSchema`] view (tile grid, layers with their value dtype, the
 //! `ordered` flag of every `Enum` column). A store with modalities has no matrix of its own:
-//! what reads one refuses it (`CP-E131`), so its joint cells are never taken for the data.
+//! what reads one (`read_schema`) refuses it (`CP-E131`), so its joint cells are never taken
+//! for the data. A scan opens the joint level ([`open_atlas_schema`]).
 //! Does not: check that `schema.json` agrees with the members it describes (each reader
 //! checks what it opens: the tile reader the layer arrays, `read_table` the tables).
 
 use std::path::Path;
 
-use cytoplex_core::{AtlasSchema, ColumnDtype, ColumnSchema, member_name_problem};
+use cytoplex_core::{AtlasSchema, ColumnDtype, ColumnSchema};
 use cytoplex_error::CytoplexError;
 
 use crate::layer_open::ValueDtype;
-use crate::modalities::modality_path;
+use crate::modalities::MultimodalStore;
 use crate::old_names::StoreNames;
 use crate::store_storage::StoreStorage;
 use crate::store_version::check_format_version;
@@ -89,9 +90,7 @@ pub(crate) fn read_atlas_schema_of(
         };
         corrupt(problem)
     })?;
-    if !schema.modalities.is_empty()
-        && let Some(problem) = modalities_problem(&schema)
-    {
+    if let Some(problem) = schema.modalities_problem() {
         return Err(corrupt(problem));
     }
     if let Some((_, name)) = schema.marked_cell_column() {
@@ -108,56 +107,23 @@ pub(crate) fn read_atlas_schema_of(
     Ok(schema)
 }
 
-/// What makes the modality list of `schema` one no store has (format.md §2.2). The names
-/// become paths, so they are checked before any is opened.
-fn modalities_problem(schema: &AtlasSchema) -> Option<String> {
-    if schema.n_features != 0 || !schema.layers.is_empty() {
-        return Some("it lists modalities, so it cannot have features or layers itself".to_owned());
-    }
-    for (position, entry) in schema.modalities.iter().enumerate() {
-        let name = &entry.name;
-        if let Some(rule) = member_name_problem(name) {
-            return Some(format!("it lists a modality named '{name}': {rule}"));
-        }
-        if schema.modalities[..position]
-            .iter()
-            .any(|earlier| earlier.name.eq_ignore_ascii_case(name))
-        {
-            return Some(format!("it lists the modality '{name}' twice"));
-        }
-    }
-    None
-}
-
-/// `CP-E131` if `schema`, of the store at `store`, has modalities.
-fn check_one_modality(store: &Path, schema: &AtlasSchema) -> Result<(), CytoplexError> {
-    let Some(first) = schema.modalities.first() else {
-        return Ok(());
-    };
-    Err(CytoplexError::MultimodalStore {
-        store: store.display().to_string(),
-        modalities: schema
-            .modalities
-            .iter()
-            .map(|entry| entry.name.clone())
-            .collect(),
-        folder: modality_path(store, &first.name).display().to_string(),
-    })
-}
-
 /// Check that `store` is a local cytoplex store of a supported format version, then read
-/// its `schema.json` (what a scan needs; reads no table or matrix).
+/// its `schema.json` (what a scan needs; reads no table or matrix). Of a store with
+/// modalities this is the joint level, and each modality is checked too
+/// ([`MultimodalStore::open`]).
 ///
 /// # Errors
 /// - `CP-E116`, `CP-E115` if `store` is not a cytoplex store of a supported version.
-/// - `CP-E131` if it has modalities: each is a store to open on its own.
+/// - `CP-E122` if a modality breaks format.md §2.2.
 /// - As [`read_atlas_schema`] otherwise.
 pub fn open_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
     let store_text = store.display().to_string();
     let storage = StoreStorage::open(store)?;
     check_format_version(&storage, &store_text)?;
     let schema = read_atlas_schema_of(&storage, store)?;
-    check_one_modality(store, &schema)?;
+    if !schema.modalities.is_empty() {
+        MultimodalStore::open(store)?;
+    }
     Ok(schema)
 }
 
@@ -167,7 +133,7 @@ pub fn open_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
 /// As [`read_atlas_schema`], and `CP-E131` if the store has modalities.
 pub(crate) fn read_schema(store: &Path) -> Result<StoreSchema, CytoplexError> {
     let schema = read_atlas_schema(store)?;
-    check_one_modality(store, &schema)?;
+    schema.check_one_matrix(&store.display().to_string())?;
     let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
     let layers = schema
         .layers

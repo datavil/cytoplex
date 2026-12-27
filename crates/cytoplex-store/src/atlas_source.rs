@@ -30,6 +30,7 @@ use crate::h5ad_source::{
 use crate::import_file::input_stamp;
 use crate::layer_io::read_layer;
 use crate::layer_open::ValueDtype;
+use crate::modalities::modality_path;
 use crate::store_schema::open_atlas_schema;
 use crate::store_storage::{StorePlace, StoreStorage, read_store_file};
 use crate::table_axis::TableAxis;
@@ -122,6 +123,18 @@ impl AtlasSource {
             options.layer = h5ad_x_layer(&self.path)?;
         }
         Ok(self)
+    }
+
+    /// Modality `name` of this store with several (format.md §2.2), a store of its own at
+    /// `<store>/modalities/<name>`, as it is in the version scanned. The caller checked that
+    /// the store has it.
+    ///
+    /// # Errors
+    /// Those of [`AtlasSource::scan_store`], and `CP-E127` if the store was replaced.
+    pub fn modality(&self, name: &str) -> Result<Self, CytoplexError> {
+        // The store is checked after the modality's own stamp was taken, so that stamp is of
+        // the version scanned.
+        self.of_one_store(|| Self::scan_store(modality_path(&self.path, name)))
     }
 
     /// Which version of the store its reads must come from; `None` for an `.h5ad` file.

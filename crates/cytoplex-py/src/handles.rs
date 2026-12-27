@@ -1,4 +1,4 @@
-//! The Python handles `Table`, `Matrix`, `Embedding`, `Graph` and `Modality` (task 3.6).
+//! The Python handles `Table`, `Matrix`, `Embedding` and `Graph` (task 3.6).
 //!
 //! Does: wrap the cytoplex-plan handles in frozen pyclasses with no constructor, no setter
 //! and no method that mutates (R2); convert `names()`, `schema()` (the handle's part of
@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use cytoplex_core::{
     Axis, CellExpr, ColumnDtype, ColumnSchema, EmbeddingSchema, FeatureExpr, FloatDtype,
-    GraphSchema, LayerDtype, LayerSchema, ModalitySchema, TableSchema,
+    GraphSchema, LayerDtype, LayerSchema, ModalityEntry, TableSchema,
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{Estimate, Member, Plan, Returned};
@@ -160,17 +160,11 @@ fn graph_dict<'py>(py: Python<'py>, graph: &GraphSchema) -> PyResult<Bound<'py, 
     Ok(dict)
 }
 
-/// A modality's schema (provisional, task 3.1), as a new dict.
-fn modality_dict<'py>(py: Python<'py>, modality: &ModalitySchema) -> PyResult<Bound<'py, PyDict>> {
-    let layers = PyList::empty(py);
-    for layer in &modality.layers {
-        layers.append(layer_dict(py, layer)?)?;
-    }
+/// A `modalities` entry of `schema.json`, as a new dict.
+fn modality_dict<'py>(py: Python<'py>, modality: &ModalityEntry) -> PyResult<Bound<'py, PyDict>> {
     let dict = PyDict::new(py);
     dict.set_item("name", &modality.name)?;
-    dict.set_item("n_features", modality.n_features)?;
-    dict.set_item("features", table_dict(py, &modality.features)?)?;
-    dict.set_item("layers", layers)?;
+    dict.set_item("same_cells", modality.same_cells)?;
     Ok(dict)
 }
 
@@ -197,6 +191,10 @@ pub fn atlas_schema_dict<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'p
     for graph in &schema.graphs {
         graphs.append(graph_dict(py, graph)?)?;
     }
+    let modalities = PyList::empty(py);
+    for modality in &schema.modalities {
+        modalities.append(modality_dict(py, modality)?)?;
+    }
     let dict = PyDict::new(py);
     dict.set_item("n_cells", output.n_cells())?;
     dict.set_item("n_features", output.n_features())?;
@@ -207,8 +205,7 @@ pub fn atlas_schema_dict<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'p
     dict.set_item("layers", layers)?;
     dict.set_item("embeddings", embeddings)?;
     dict.set_item("graphs", graphs)?;
-    // A plan reads one modality, so it lists none (the store reader refuses a root).
-    dict.set_item("modalities", PyList::empty(py))?;
+    dict.set_item("modalities", modalities)?;
     Ok(dict)
 }
 
@@ -1933,86 +1930,12 @@ impl PyGraph {
     }
 }
 
-/// A modality of a plan, a second feature space on the same cells: read-only and lazy.
-///
-/// Taken from ``Atlas.modality(name)``. Provisional: ``scan`` reads one modality at a
-/// time (the folder ``modalities/<name>`` of a store with several is a store), so no
-/// atlas has one yet. It has no method that changes it or the plan (R2).
-///
-/// Examples
-/// --------
-/// >>> scan(store).modality("adt")
-/// Traceback (most recent call last):
-/// ...
-/// cytoplex.errors.MissingMemberError: CP-E109: no modality named 'adt' in the store at '...'...
-#[gen_stub_pyclass(module = "cytoplex._cytoplex")]
-#[pyclass(frozen, module = "cytoplex", name = "Modality")]
-pub struct PyModality {
-    handle: cytoplex_plan::Modality,
-}
-
-impl PyModality {
-    /// Wrap a cytoplex-plan modality handle.
-    pub fn new(handle: cytoplex_plan::Modality) -> Self {
-        Self { handle }
-    }
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl PyModality {
-    /// The names of its layers.
-    ///
-    /// Returns
-    /// -------
-    /// list of str
-    ///     A new list; reads no data.
-    fn names(&self) -> Vec<String> {
-        self.handle.names()
-    }
-
-    /// The modality's schema (provisional, as no atlas has one yet).
-    ///
-    /// Returns
-    /// -------
-    /// dict
-    ///     A new dict with ``name``, ``n_features``, ``features`` (a table entry) and
-    ///     ``layers`` (layer entries). Changing it changes nothing else.
-    #[gen_stub(override_return_type(type_repr = "ModalitySchema", imports = ()))]
-    fn schema<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        modality_dict(py, self.handle.schema())
-    }
-
-    /// What the modality looks like, from metadata alone (no data is read).
-    ///
-    /// Returns
-    /// -------
-    /// dict
-    ///     A new dict: ``n_rows`` (cells), ``n_columns`` (features), ``nnz`` and
-    ///     ``dense_bytes`` (``None``).
-    #[gen_stub(override_return_type(type_repr = "Estimate", imports = ()))]
-    fn estimate<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        estimate_dict(py, self.handle.estimate())
-    }
-
-    /// One line, from metadata only.
-    fn __repr__(&self) -> String {
-        let estimate = self.handle.estimate();
-        format!(
-            "<Modality '{}': {} cells x {} features>",
-            self.handle.schema().name,
-            count(estimate.n_rows),
-            count(estimate.n_columns),
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use pyo3::PyClass;
     use pyo3::pyclass::boolean_struct::True;
 
-    use super::{PyEmbedding, PyGraph, PyMatrix, PyModality, PyTable};
+    use super::{PyEmbedding, PyGraph, PyMatrix, PyTable};
 
     fn frozen<T: PyClass<Frozen = True>>() {}
 
@@ -2024,6 +1947,5 @@ mod tests {
         frozen::<PyMatrix>();
         frozen::<PyEmbedding>();
         frozen::<PyGraph>();
-        frozen::<PyModality>();
     }
 }

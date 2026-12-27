@@ -452,6 +452,7 @@ class MissingMemberError(CytoplexError, LookupError):
     Subclasses `CytoplexError` and `LookupError`. Raised with these codes:
 
     - ``CP-E109``: A layer, embedding, graph or modality is not in the store.
+    - ``CP-E132``: A store with modalities has none of the name asked for.
 
     See `CytoplexError` for the parameters and attributes.
 
@@ -534,6 +535,7 @@ class PlanError(CytoplexError, ValueError):
     Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 
     - ``CP-E129``: The samples of a pseudobulk test cannot be fitted (found when the plan runs).
+    - ``CP-E133``: Writing the joint level of a store with modalities would leave the modalities out.
     - ``CP-E215``: A plan method is given an argument value outside what it accepts.
     - ``CP-E216``: A plan that ends in a sink is extended with another step.
     - ``CP-E217``: Text given to from_json is not a plan JSON, or breaks its format.
@@ -963,12 +965,36 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E131": _Entry(
         class_name="StoreInputError",
         message="the store at '{store}' keeps its data in modalities ({modalities}), so there is no single matrix to read",
-        hint="give one modality's folder, which is a complete store: cytoplex.scan('{folder}')",
+        hint="work on one modality, for example cytoplex.scan('{store}').modality('{modality}'); a call that takes the path of a store takes the modality's own, '{folder}'",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e131",
         fields=(
             _Field("store", "str"),
             _Field("modalities", "list[str]"),
+            _Field("modality", "str"),
             _Field("folder", "str"),
+        ),
+    ),
+    "CP-E132": _Entry(
+        class_name="MissingMemberError",
+        message="no modality named '{name}' in the store at '{store}'; it has {modalities}",
+        hint="pass one of these names: {modalities}; they are case-sensitive",
+        docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e132",
+        fields=(
+            _Field("name", "str"),
+            _Field("store", "str"),
+            _Field("modalities", "list[str]"),
+        ),
+    ),
+    "CP-E133": _Entry(
+        class_name="PlanError",
+        message="{method} cannot write a plan on the store at '{store}': its modalities ({modalities}) would be left out",
+        hint="write one modality on its own, starting from modality('{modality}'), or take the joint results out: cells.to_polars(), embedding(...).to_numpy()",
+        docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e133",
+        fields=(
+            _Field("method", "str"),
+            _Field("store", "str"),
+            _Field("modalities", "list[str]"),
+            _Field("modality", "str"),
         ),
     ),
     "CP-E201": _Entry(

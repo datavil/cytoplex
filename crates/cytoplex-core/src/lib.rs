@@ -56,8 +56,7 @@ pub use removed_features::RemovedFeatures;
 pub use resolve::{META_PREFIX, Resolver, SYMBOL_COLUMN};
 pub use schema::{
     AtlasSchema, Axis, DEFAULT_CELL_BLOCK_SIZE, DEFAULT_FEATURE_BLOCK_SIZE, EmbeddingSchema,
-    FloatDtype, GraphSchema, LayerDtype, LayerSchema, ModalityEntry, ModalitySchema, TableSchema,
-    Tiling,
+    FloatDtype, GraphSchema, LayerDtype, LayerSchema, ModalityEntry, TableSchema, Tiling,
 };
 pub use schema_column::{ColumnDtype, ColumnSchema, Lineage};
 pub use suggest::{MAX_SUGGESTIONS, MIN_SIMILARITY, closest, similarity, suggest};

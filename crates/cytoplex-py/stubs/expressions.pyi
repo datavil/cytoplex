@@ -87,12 +87,10 @@ class GraphSchema(TypedDict):
     nnz: int
 
 class ModalitySchema(TypedDict):
-    """A modality's schema (provisional: no atlas has one yet)."""
+    """One ``modalities`` entry of ``schema.json``."""
 
     name: str
-    n_features: int
-    features: TableSchema
-    layers: list[LayerSchema]
+    same_cells: bool
 
 class TilingSchema(TypedDict):
     """The ``tiling`` entry of ``schema.json``: the tile sizes of every layer."""

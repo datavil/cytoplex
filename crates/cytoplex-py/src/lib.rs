@@ -63,7 +63,6 @@ fn _cytoplex(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<handles::PyMatrix>()?;
     module.add_class::<handles::PyEmbedding>()?;
     module.add_class::<handles::PyGraph>()?;
-    module.add_class::<handles::PyModality>()?;
     module.add_class::<expr::PyCellExpr>()?;
     module.add_class::<expr::PyFeatureExpr>()?;
     module.add_class::<expr::PyColExpr>()?;

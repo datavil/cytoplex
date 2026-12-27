@@ -4,13 +4,13 @@
 with ``--check``, so the file is what the docstrings say). These tests hold it to the
 built package: every public item has an entry (the names of ``cytoplex``, ``cytoplex.qc`` and
 ``cytoplex.dtypes``, every public class of the extension and its public methods and
-properties), every entry has an example (Modality's methods aside, as no store can
-build one yet), and every example runs as a doctest, from the text an agent reads. A
+properties), every entry has an example, and every example runs as a doctest, from the text an agent reads. A
 new method without an example fails here.
 
 Each example runs in a fresh folder, with the namespace ``llms.txt`` states: every name
 of ``cytoplex`` and ``cytoplex.qc``, ``store`` (2 cells x 3 features, layer ``counts``) and
-``store_with_members`` (the same, listing an embedding and a graph) and ``model`` (a
+``store_with_members`` (the same, listing an embedding and a graph), ``multimodal_store``
+(with ``store`` as its modalities ``rna`` and ``protein``) and ``model`` (a
 CellTypist model of two cell types). Small stores keep
 the whole file under a few seconds.
 """
@@ -30,16 +30,12 @@ import pytest
 from cytoplex import _cytoplex
 from fixtures.celltypist_models import model_bytes
 from fixtures.label_references import write_reference
+from fixtures.multimodal import two_modalities
 
 _LLMS = Path(__file__).resolve().parents[1] / "llms.txt"
 
 # Items with no runnable example, and why (llms.txt says so in their entry).
-NO_EXAMPLE = {
-    # No atlas has a modality yet (`scan` reads one at a time).
-    "Modality.names",
-    "Modality.schema",
-    "Modality.estimate",
-}
+NO_EXAMPLE: set[str] = set()
 
 
 def public_surface() -> set[str]:
@@ -97,8 +93,6 @@ def test_no_item_is_listed_twice() -> None:
 def test_every_entry_has_an_example() -> None:
     without = {name for name, entry in _ENTRIES.items() if example(entry) is None}
     assert without == NO_EXAMPLE
-    for name in NO_EXAMPLE:
-        assert "No example: no atlas has a modality yet" in _ENTRIES[name]
 
 
 def _store(folder: Path) -> Path:
@@ -141,7 +135,9 @@ def _with_members(store: Path, folder: Path) -> Path:
 def stores(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Both stores, built once; each example gets its own copy."""
     folder = tmp_path_factory.mktemp("stores")
-    _with_members(_store(folder), folder)
+    store = _store(folder)
+    _with_members(store, folder)
+    two_modalities(store, folder / "cite.cpx")
     features = ["ENSG01", "ENSG02", "OTHER"]
     (folder / "model.pkl").write_bytes(
         model_bytes(["B", "T"], features, [[1.0, -1.0, 0.5]], [0.0])
@@ -167,6 +163,7 @@ def test_example_runs(
         **{name: getattr(cytoplex.qc, name) for name in cytoplex.qc.__all__},
         "store": tmp_path / "pbmc.cpx",
         "store_with_members": tmp_path / "members.cpx",
+        "multimodal_store": tmp_path / "cite.cpx",
         "model": tmp_path / "model.pkl",
         "reference": tmp_path / "reference.cpx",
     }

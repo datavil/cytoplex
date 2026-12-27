@@ -1666,15 +1666,15 @@ fn snapshot(
 }
 
 /// What makes `schema` one no store has: the checks the store reader makes beyond
-/// serde (a scanned store lists no modalities, block sizes are positive), and names that
+/// serde (a store that lists modalities has no matrix, block sizes are positive), and names that
 /// repeat within a member group or a table (the writers refuse them; a plan built on
 /// them would resolve a name to whichever came first). With the problem, where it is
 /// within the schema (a JSON Pointer).
 fn schema_problem(schema: &AtlasSchema) -> Option<(String, String)> {
-    if !schema.modalities.is_empty() {
+    if let Some(problem) = schema.modalities_problem() {
         return Some((
             "/modalities".to_owned(),
-            "its schema lists modalities, but a plan scans one modality's store".to_owned(),
+            format!("of its schema, {problem}"),
         ));
     }
     for (name, size) in [
@@ -1768,7 +1768,17 @@ fn schema_problem(schema: &AtlasSchema) -> Option<(String, String)> {
 impl Plan {
     /// The plan JSON of this plan: one line of text, the same for equal plans (see the
     /// module documentation for the format). [`Plan::from_json`] reads it back.
-    pub fn to_json(&self) -> String {
+    ///
+    /// After a `collect()` on the joint level of a store with modalities it is the longer plan
+    /// a sink records ([`Plan::recorded`]): the temporary store does not say that there are
+    /// modalities, so a plan that only scans it could be written without them unnoticed.
+    pub fn to_json(self: &Arc<Self>) -> String {
+        if !self.schema().modalities.is_empty()
+            && self.root().writer().is_some()
+            && let Ok(recorded) = self.recorded()
+        {
+            return recorded.to_json();
+        }
         let mut nodes: Vec<&Self> = self.staged_nodes().collect();
         nodes.reverse();
         let nodes = nodes

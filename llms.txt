@@ -33,7 +33,8 @@ The examples run as doctests (`tests/test_llms_txt.py`) in a namespace holding e
 name of `cytoplex` and `cytoplex.qc`, and `store`: the path of a small `.cpx` store of 2
 cells (`AAAC-1`, `AAAG-1`) by 3 features (`CD3E`, `CD4`, `MS4A1`) with one integer
 layer `counts`; `store_with_members` is a copy whose schema also lists an embedding
-`X_pca` and a graph `connectivities`; `reference` is the path of an annotated store with a
+`X_pca` and a graph `connectivities`; `multimodal_store` has `store` as each of its
+modalities `rna` and `protein`; `reference` is the path of an annotated store with a
 PCA; `model` is the path of a CellTypist model of two cell types.
 
 Every public item with its signature, summary and example; `llms-full.txt` has the whole docstrings (parameters, returns, raises, copies).
@@ -449,6 +450,21 @@ The names of the plan's cell graphs, in stored order, then those its steps add.
 
 ```python
 >>> scan(store).graphs
+[]
+```
+
+### Atlas.modalities
+
+```python
+Atlas.modalities: list[str]
+```
+
+The names of the modalities of a store with several, in the store's order.
+
+```python
+>>> scan(multimodal_store).modalities
+['rna', 'protein']
+>>> scan(store).modalities
 []
 ```
 
@@ -1400,16 +1416,22 @@ cytoplex.errors.MissingMemberError: CP-E109: no graph named 'connectivities' in 
 ### Atlas.modality
 
 ```python
-Atlas.modality(name: str, /) -> Modality
+Atlas.modality(name: str, /) -> Atlas
 ```
 
-A modality, as a read-only, lazy handle (nothing is read).
+One modality of a store with several, as an ordinary atlas.
 
 ```python
->>> scan(store).modality("adt")
+>>> cite = scan(multimodal_store)
+>>> rna = cite.modality("rna")
+>>> rna.shape
+(2, 3)
+>>> rna.log1p(layer="counts").layers
+['counts', 'log1p']
+>>> cite.modality("adt")
 Traceback (most recent call last):
 ...
-cytoplex.errors.MissingMemberError: CP-E109: no modality named 'adt' in the store at '...'...
+cytoplex.errors.MissingMemberError: CP-E132: no modality named 'adt' in the store at '...'; it has 'rna', 'protein'...
 ```
 
 ### Atlas.pull
@@ -1976,51 +1998,6 @@ Run the plan and return the matrix as a dense PyTorch tensor on ``device``, if i
 >>> scan(store).layer("counts").to_torch(device="cpu", max_bytes=1024).shape  # doctest: +SKIP
 torch.Size([2, 3])
 ```
-
-### Modality
-
-```python
-class Modality
-```
-
-A modality of a plan, a second feature space on the same cells: read-only and lazy.
-
-```python
->>> scan(store).modality("adt")
-Traceback (most recent call last):
-...
-cytoplex.errors.MissingMemberError: CP-E109: no modality named 'adt' in the store at '...'...
-```
-
-### Modality.names
-
-```python
-Modality.names() -> list[str]
-```
-
-The names of its layers.
-
-No example: no atlas has a modality yet: scan reads one modality at a time.
-
-### Modality.schema
-
-```python
-Modality.schema() -> ModalitySchema
-```
-
-The modality's schema (provisional, as no atlas has one yet).
-
-No example: no atlas has a modality yet: scan reads one modality at a time.
-
-### Modality.estimate
-
-```python
-Modality.estimate() -> Estimate
-```
-
-What the modality looks like, from metadata alone (no data is read).
-
-No example: no atlas has a modality yet: scan reads one modality at a time.
 
 ### Table
 

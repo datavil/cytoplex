@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use cytoplex_core::{AtlasSchema, Axis, FeatureIds, LayerDtype};
-use cytoplex_plan::{EDGE_COLUMNS, Embedding, Estimate, Graph, Matrix, Modality, Plan, Table};
+use cytoplex_plan::{EDGE_COLUMNS, Embedding, Estimate, Graph, Matrix, Plan, Table};
 
 fn schema() -> AtlasSchema {
     serde_json::from_str(
@@ -124,7 +124,6 @@ fn missing_members_are_ky_e109() {
         Matrix::new(&plan, "Counts").err().unwrap(),
         Embedding::new(&plan, "connectivities").err().unwrap(),
         Graph::new(&plan, "X_pca").err().unwrap(),
-        Modality::new(&plan, "adt").err().unwrap(),
     ];
     let texts: Vec<String> = errors.iter().map(ToString::to_string).collect();
     assert_eq!(
@@ -133,7 +132,6 @@ fn missing_members_are_ky_e109() {
             "CP-E109: no layer named 'Counts' in the store at 'pbmc.cpx'; did you mean 'counts'?",
             "CP-E109: no embedding named 'connectivities' in the store at 'pbmc.cpx'",
             "CP-E109: no graph named 'X_pca' in the store at 'pbmc.cpx'",
-            "CP-E109: no modality named 'adt' in the store at 'pbmc.cpx'",
         ]
     );
     assert!(errors.iter().all(|error| error.code() == "CP-E109"));

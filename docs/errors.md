@@ -43,11 +43,11 @@ Ranges:
 | `CorruptStoreError` | `ValueError` | A store on disk breaks the store format (docs/format.md). | [CP-E107](#cp-e107), [CP-E113](#cp-e113), [CP-E116](#cp-e116), [CP-E122](#cp-e122), [CP-E126](#cp-e126), [CP-E127](#cp-e127) |
 | `FormatVersionError` | `ValueError` | A store has a format_version this cytoplex does not read (format.md section 11). | [CP-E115](#cp-e115) |
 | `StoreIOError` | `RuntimeError` | The file system or the Zarr layer failed while reading or writing a store. | [CP-E110](#cp-e110) |
-| `MissingMemberError` | `LookupError` | A layer, embedding, graph or modality is not in the store. | [CP-E109](#cp-e109) |
+| `MissingMemberError` | `LookupError` | A layer, embedding, graph or modality is not in the store. | [CP-E109](#cp-e109), [CP-E132](#cp-e132) |
 | `LayerDtypeError` | `TypeError` | A layer is read with a value dtype other than the one it stores. | [CP-E108](#cp-e108) |
 | `ExpressionError` | `TypeError` | An expression is given an operand, or used in a context, that it does not support. | [CP-E205](#cp-e205), [CP-E206](#cp-e206), [CP-E207](#cp-e207), [CP-E209](#cp-e209), [CP-E212](#cp-e212), [CP-E213](#cp-e213) |
 | `InputFileError` | `ValueError` | An input file given to convert has a format, encoding or value cytoplex cannot import. | [CP-E120](#cp-e120), [CP-E121](#cp-e121) |
-| `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [CP-E129](#cp-e129), [CP-E215](#cp-e215), [CP-E216](#cp-e216), [CP-E217](#cp-e217), [CP-E218](#cp-e218), [CP-E219](#cp-e219), [CP-E220](#cp-e220), [CP-E221](#cp-e221), [CP-E224](#cp-e224), [CP-E225](#cp-e225) |
+| `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [CP-E129](#cp-e129), [CP-E133](#cp-e133), [CP-E215](#cp-e215), [CP-E216](#cp-e216), [CP-E217](#cp-e217), [CP-E218](#cp-e218), [CP-E219](#cp-e219), [CP-E220](#cp-e220), [CP-E221](#cp-e221), [CP-E224](#cp-e224), [CP-E225](#cp-e225) |
 | `RunCancelledError` | `RuntimeError` | A run was cancelled before it finished (Ctrl-C, or its progress callback raised). | [CP-E503](#cp-e503) |
 | `PlotNotFoundError` | `AttributeError` | `Atlas.pl` has no plot of that name for an atlas. | [CP-E701](#cp-e701) |
 | `PackageVersionError` | `ImportError` | An optional package is installed in a version this cytoplex cannot use. | [CP-E702](#cp-e702) |
@@ -416,11 +416,37 @@ A store with modalities is given where a store with one matrix is needed (format
 
 - Class: `StoreInputError`
 - Message: `the store at '{store}' keeps its data in modalities ({modalities}), so there is no single matrix to read`
-- Hint: `give one modality's folder, which is a complete store: cytoplex.scan('{folder}')`
+- Hint: `work on one modality, for example cytoplex.scan('{store}').modality('{modality}'); a call that takes the path of a store takes the modality's own, '{folder}'`
 - Fields:
     - `store` (str): The store path. Example: `cite.cpx`.
     - `modalities` (list[str]): Its modalities, in the store's order. Example: `'rna', 'protein'`.
-    - `folder` (str): The folder of the first one. Example: `cite.cpx/modalities/rna`.
+    - `modality` (str): The first one. Example: `rna`.
+    - `folder` (str): The path of the first one, a complete store. Example: `cite.cpx/modalities/rna`.
+
+## CP-E132
+
+A store with modalities has none of the name asked for.
+
+- Class: `MissingMemberError`
+- Message: `no modality named '{name}' in the store at '{store}'; it has {modalities}`
+- Hint: `pass one of these names: {modalities}; they are case-sensitive`
+- Fields:
+    - `name` (str): The name asked for. Example: `adt`.
+    - `store` (str): The store path. Example: `cite.cpx`.
+    - `modalities` (list[str]): Its modalities, in the store's order. Example: `'rna', 'protein'`.
+
+## CP-E133
+
+Writing the joint level of a store with modalities would leave the modalities out.
+
+- Class: `PlanError`
+- Message: `{method} cannot write a plan on the store at '{store}': its modalities ({modalities}) would be left out`
+- Hint: `write one modality on its own, starting from modality('{modality}'), or take the joint results out: cells.to_polars(), embedding(...).to_numpy()`
+- Fields:
+    - `method` (str): The method that writes. Example: `sink_zarr`.
+    - `store` (str): The store path. Example: `cite.cpx`.
+    - `modalities` (list[str]): Its modalities, in the store's order. Example: `'rna', 'protein'`.
+    - `modality` (str): The first one. Example: `rna`.
 
 ## CP-E201
 

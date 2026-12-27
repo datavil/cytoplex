@@ -26,6 +26,7 @@ use zarrs::storage::{
     StorageError, StoreKey, StorePrefix, WritableStorageTraits,
 };
 
+use crate::atomic_dir::is_cytoplex_store;
 use crate::modalities::{MODALITIES, modality_path};
 use crate::positioned::read_exact_at;
 use crate::zarr_arrays::store_io;
@@ -79,13 +80,36 @@ impl StorePlace {
 ///
 /// # Errors
 /// As [`Path::canonicalize`].
-pub fn canonical_store_path(store: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn canonical_store_path(store: &Path) -> std::io::Result<PathBuf> {
     match StorePlace::of(store) {
         StorePlace::File(file, inside) if !inside.is_empty() => {
             Ok(file.canonicalize()?.join(inside.trim_end_matches('/')))
         }
         _ => store.canonicalize(),
     }
+}
+
+/// The paths no writer that reads `store` may write to, into or over, with every link
+/// resolved: the store, and for a modality (`cite.cpx/modalities/rna`) the store that lists it.
+/// That one is found by the path as given too, as a modality's folder may be a link to
+/// elsewhere. Empty if there is no such store.
+pub fn protected_paths(store: &Path) -> Vec<PathBuf> {
+    let Ok(resolved) = canonical_store_path(store) else {
+        return Vec::new();
+    };
+    let whole_store = |modality: &Path| {
+        (modality.parent())
+            .filter(|group| group.file_name().is_some_and(|name| name == MODALITIES))
+            .and_then(Path::parent)
+            .and_then(|whole| std::path::absolute(whole).ok())
+            .filter(|whole| is_cytoplex_store(whole))
+            .and_then(|whole| whole.canonicalize().ok())
+    };
+    let whole = [whole_store(store), whole_store(&resolved)];
+    let mut paths = vec![resolved];
+    paths.extend(whole.into_iter().flatten());
+    paths.dedup();
+    paths
 }
 
 /// Whether the file `path` is meant as a one-file store: it is named `.cpx`, or starts as a

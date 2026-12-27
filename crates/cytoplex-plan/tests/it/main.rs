@@ -21,6 +21,7 @@ mod handles;
 mod join_table;
 mod lineage;
 mod logical_nodes;
+mod modalities;
 mod normalize_log1p_explain;
 mod optimizer;
 mod peek;

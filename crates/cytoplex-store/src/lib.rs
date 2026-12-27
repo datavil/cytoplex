@@ -118,7 +118,7 @@ pub use selection::AxisSelection;
 pub use store_json::ImportSource;
 pub use store_layout::StoreLayout;
 pub use store_schema::{open_atlas_schema, read_atlas_schema};
-pub use store_storage::{StoreStorage, canonical_store_path, read_store_file};
+pub use store_storage::{StoreStorage, protected_paths, read_store_file};
 pub use store_version::{
     FORMAT_VERSION, FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, MAX_U16_FEATURE_BLOCK_SIZE,
     SUPPORTED_FORMAT_VERSIONS, check_format_version,

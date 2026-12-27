@@ -13,10 +13,11 @@ use std::path::{Path, PathBuf};
 use cytoplex_core::{Axis, ModalityEntry};
 use cytoplex_error::CytoplexError;
 use cytoplex_store::{
-    CellBlock, ConcatOptions, CsrMatrix, Embedding, FloatValues, Graph, ImportSource, LayerSpec,
-    LayerWriteOptions, MultimodalStore, SinkH5adOptions, StoreLayout, StoreWriter, TableAxis,
-    Tiling, ValueDtype, check_target, concat, open_atlas_schema, read_atlas_schema, read_embedding,
-    read_graph, read_ids, read_layer, sink_h5ad,
+    AtlasSource, CellBlock, ConcatOptions, CsrMatrix, Embedding, FloatValues, Graph, ImportSource,
+    LayerSpec, LayerWriteOptions, MultimodalStore, SinkH5adOptions, StoreLayout, StoreWriter,
+    TableAxis, TileGrid, Tiling, ValueDtype, check_target, concat, open_atlas_schema,
+    protected_paths, read_atlas_schema, read_embedding, read_graph, read_ids, read_layer,
+    sink_h5ad,
 };
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 use serde_json::Value;
@@ -249,7 +250,7 @@ fn modalities_and_the_joint_level_round_trip() {
     assert_eq!(store.cell_rows("rna").unwrap(), [0, 1, 2, 3, 4]);
     assert_eq!(store.cell_rows("protein").unwrap(), [5, 2, 0, 4]);
     let missing = store.modality("Protein").unwrap_err();
-    assert_eq!(missing.code(), "CP-E109");
+    assert_eq!(missing.code(), "CP-E132");
     assert!(missing.to_string().contains("'protein'"), "{missing}");
 }
 
@@ -397,7 +398,6 @@ fn what_reads_one_matrix_refuses_a_root_with_modalities() {
     let (parent, target) = cite();
     let out = parent.path().join("out.cpx");
     let errors = [
-        open_atlas_schema(&target).unwrap_err(),
         sink_h5ad(
             &target,
             &parent.path().join("out.h5ad"),
@@ -421,6 +421,58 @@ fn what_reads_one_matrix_refuses_a_root_with_modalities() {
 }
 
 /// Write `cite.cpx`, damage it, and give the error of opening it.
+#[test]
+fn a_scan_opens_the_joint_level_and_each_modality() {
+    for layout in [StoreLayout::Folder, StoreLayout::File] {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("cite.cpx");
+        write_cite_as(layout, &target);
+        let store = AtlasSource::scan_store(&target).unwrap();
+        let schema = store.schema().unwrap();
+        assert_eq!(schema.modality_names(), ["rna", "protein"]);
+        assert_eq!(store.embedding("X_pca").unwrap().width, 2);
+        assert_eq!(store.graph("wnn").unwrap(), joint_graph());
+        let rna = store.modality("rna").unwrap();
+        assert_eq!(rna.path(), target.join("modalities").join("rna"));
+        assert_eq!(rna.ids(TableAxis::Cells, 5).unwrap(), RNA);
+        let grid = TileGrid::new(5, 4, rna.schema().unwrap().tiling).unwrap();
+        rna.layer_reader("counts", grid).unwrap();
+
+        // Another store of the same content: neither is the one scanned any more.
+        let other = parent.path().join("other.cpx");
+        write_cite_as(layout, &other);
+        if layout == StoreLayout::Folder {
+            std::fs::remove_dir_all(&target).unwrap();
+        }
+        std::fs::rename(&other, &target).unwrap();
+        for error in [
+            store.modality("rna").unwrap_err(),
+            store.schema().unwrap_err(),
+            rna.schema().unwrap_err(),
+            rna.ids(TableAxis::Cells, 5).unwrap_err(),
+        ] {
+            assert_eq!(error.code(), "CP-E127", "{error}");
+        }
+    }
+}
+
+#[test]
+fn the_whole_store_of_a_modality() {
+    for layout in [StoreLayout::Folder, StoreLayout::File] {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("cite.cpx");
+        write_cite_as(layout, &target);
+        let whole = target.canonicalize().unwrap();
+        for part in [target.clone(), target.join("modalities/rna")] {
+            assert!(protected_paths(&part).contains(&whole), "{part:?}");
+        }
+        // A folder that is only named so, outside a store.
+        let other = parent.path().join("modalities").join("x");
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!(protected_paths(&other), [other.canonicalize().unwrap()]);
+    }
+}
+
 fn damaged(change: impl FnOnce(&Path)) -> CytoplexError {
     let (_parent, target) = cite();
     change(&target);

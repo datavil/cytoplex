@@ -1,5 +1,5 @@
 //! The read-only handles on one part of a plan (task 3.6): [`Table`], [`Matrix`],
-//! [`Embedding`], [`Graph`] and [`Modality`], and the [`Estimate`] they give.
+//! [`Embedding`] and [`Graph`], and the [`Estimate`] they give.
 //!
 //! Does: hold the plan a handle was taken from (shared, never changed: R2) and the
 //! member it names, checked against the plan's schema when the handle is built
@@ -15,8 +15,7 @@
 use std::sync::Arc;
 
 use cytoplex_core::{
-    Axis, EmbeddingSchema, FloatDtype, GraphSchema, LayerDtype, LayerSchema, ModalitySchema,
-    TableSchema,
+    Axis, EmbeddingSchema, FloatDtype, GraphSchema, LayerDtype, LayerSchema, TableSchema,
 };
 use cytoplex_error::CytoplexError;
 
@@ -143,15 +142,10 @@ impl Matrix {
     /// The layer `name` of `plan`.
     ///
     /// # Errors
-    /// `CP-E109` if the plan's schema has no layer named `name` (case-sensitive).
+    /// `CP-E109` if the plan's schema has no layer named `name` (case-sensitive); `CP-E131`
+    /// for the joint level of a store with modalities, which has no layers.
     pub fn new(plan: &Arc<Plan>, name: &str) -> Result<Self, CytoplexError> {
-        let layer = plan
-            .schema()
-            .layers
-            .iter()
-            .find(|layer| layer.name == name)
-            .ok_or_else(|| missing(plan, "layer", name))?
-            .clone();
+        let layer = plan.layer_named(name)?.clone();
         Ok(Self {
             plan: Arc::clone(plan),
             layer,
@@ -300,56 +294,6 @@ impl Graph {
                 .output_schema()
                 .nnz(&SparseMember::Graph(self.graph.name.clone())),
             dense_bytes: known_dense_bytes(n, n, float_bytes(self.graph.dtype)),
-        }
-    }
-}
-
-/// A modality of a plan: a second feature space on the same cells.
-///
-/// Provisional: a plan reads one store without modalities, or one modality of a store with
-/// several (its folder is a store), so no plan has one and [`Modality::new`] always fails.
-/// Issue #54 replaces it.
-#[derive(Clone)]
-pub struct Modality {
-    plan: Arc<Plan>,
-    modality: ModalitySchema,
-}
-
-impl Modality {
-    /// The modality `name` of `plan`.
-    ///
-    /// # Errors
-    /// `CP-E109`, always: no plan has a modality.
-    pub fn new(plan: &Arc<Plan>, name: &str) -> Result<Self, CytoplexError> {
-        Err(missing(plan, "modality", name))
-    }
-
-    /// The plan the handle was taken from.
-    pub fn plan(&self) -> &Arc<Plan> {
-        &self.plan
-    }
-
-    /// The modality's schema.
-    pub fn schema(&self) -> &ModalitySchema {
-        &self.modality
-    }
-
-    /// The names of its layers.
-    pub fn names(&self) -> Vec<String> {
-        self.modality
-            .layers
-            .iter()
-            .map(|layer| layer.name.clone())
-            .collect()
-    }
-
-    /// One row per cell, one column per feature.
-    pub fn estimate(&self) -> Estimate {
-        Estimate {
-            n_rows: self.plan.output_schema().n_cells(),
-            n_columns: Some(self.modality.n_features),
-            nnz: None,
-            dense_bytes: None,
         }
     }
 }

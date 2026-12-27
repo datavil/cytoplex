@@ -928,4 +928,5 @@ Polars frame write `pl.col`; on an atlas write `cp.col`.
 - [Getting started](getting-started.md): a first pipeline, from counts to markers.
 - [Moving from scanpy](../migration.md): every common scanpy call and its counterpart.
 - [Names in expressions](../col_names.md): the full rules for what `cp.col("name")` can mean.
+- [Several modalities](modalities.md): stores with RNA and proteins, or open chromatin.
 - [Clustering tutorial](../tutorials/clustering.md): a whole analysis on real data.

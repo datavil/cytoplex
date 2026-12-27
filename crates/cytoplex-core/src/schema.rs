@@ -8,8 +8,12 @@
 //! Does not: read files, or check that the schema agrees with the members it describes
 //! (each cytoplex-store reader checks what it opens).
 
+use std::path::Path;
+
+use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::member_name::member_name_problem;
 use crate::schema_column::ColumnSchema;
 
 /// Default `cell_block_size` (`C`), chosen by task 10.4's benchmark (format.md §4.1).
@@ -128,24 +132,6 @@ pub struct ModalityEntry {
     pub same_cells: bool,
 }
 
-/// What the `Modality` handle of a plan describes: a second feature space with its own
-/// feature table and layers.
-///
-/// Provisional and not part of `schema.json`, which lists a [`ModalityEntry`] per modality:
-/// a plan reads one modality, so no plan has such a handle yet (issue #54).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModalitySchema {
-    /// Modality name (format.md §2.1).
-    pub name: String,
-    /// Number of features.
-    pub n_features: u64,
-    /// The feature table.
-    pub features: TableSchema,
-    /// Its layers, `n_cells x n_features`.
-    pub layers: Vec<LayerSchema>,
-}
-
 /// Everything a store holds, read without the matrix: the contents of `schema.json`
 /// (format.md §8).
 ///
@@ -228,5 +214,73 @@ impl AtlasSchema {
         columns
             .find(|(_, column)| column.from_cells)
             .map(|(position, column)| (position, column.name.as_str()))
+    }
+
+    /// The names of the modalities, in the store's order.
+    pub fn modality_names(&self) -> Vec<String> {
+        (self.modalities.iter())
+            .map(|entry| entry.name.clone())
+            .collect()
+    }
+
+    /// What makes the modality list one no store has (format.md §2.2), as a clause that
+    /// starts with "it"; `None` for a good or empty list. The names become paths.
+    pub fn modalities_problem(&self) -> Option<String> {
+        if self.modalities.is_empty() {
+            return None;
+        }
+        if self.n_features != 0 || !self.layers.is_empty() {
+            return Some(
+                "it lists modalities, so it cannot have features or layers itself".to_owned(),
+            );
+        }
+        for (position, entry) in self.modalities.iter().enumerate() {
+            let name = &entry.name;
+            if let Some(rule) = member_name_problem(name) {
+                return Some(format!("it lists a modality named '{name}': {rule}"));
+            }
+            if self.modalities[..position]
+                .iter()
+                .any(|earlier| earlier.name.eq_ignore_ascii_case(name))
+            {
+                return Some(format!("it lists the modality '{name}' twice"));
+            }
+        }
+        None
+    }
+
+    /// The error for a modality `name` that the store at `store` does not have: `CP-E132`
+    /// listing those it has, or `CP-E109` if it has none.
+    pub fn unknown_modality(&self, name: &str, store: &str) -> CytoplexError {
+        if self.modalities.is_empty() {
+            return CytoplexError::MissingMember {
+                kind: "modality".to_owned(),
+                name: name.to_owned(),
+                store: store.to_owned(),
+                suggestions: Box::default(),
+            };
+        }
+        CytoplexError::UnknownModality {
+            name: name.to_owned(),
+            store: store.to_owned(),
+            modalities: self.modality_names(),
+        }
+    }
+
+    /// Check that the store at `store`, which has this schema, has a matrix of its own.
+    ///
+    /// # Errors
+    /// `CP-E131` listing its modalities if it has any: each has its own matrix.
+    pub fn check_one_matrix(&self, store: &str) -> Result<(), CytoplexError> {
+        let Some(first) = self.modalities.first() else {
+            return Ok(());
+        };
+        let folder = Path::new(store).join("modalities").join(&first.name);
+        Err(CytoplexError::MultimodalStore {
+            store: store.to_owned(),
+            modalities: self.modality_names(),
+            modality: first.name.clone(),
+            folder: folder.display().to_string(),
+        })
     }
 }

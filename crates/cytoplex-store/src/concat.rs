@@ -38,7 +38,9 @@ use crate::import_symbols::add_symbols;
 use crate::layer_open::ValueDtype;
 use crate::selection::AxisSelection;
 use crate::store_schema::read_schema;
-use crate::store_storage::{StorePlace, StoreStorage, canonical_store_path, is_store_file};
+use crate::store_storage::{
+    StorePlace, StoreStorage, canonical_store_path, is_store_file, protected_paths,
+};
 use crate::store_writer::{LayerSpec, StoreWriter};
 use crate::table_axis::TableAxis;
 use crate::table_check::{PlainStrings, check_table};
@@ -276,7 +278,8 @@ fn source_name(source: &Path) -> String {
     name
 }
 
-/// `CP-E118` if `target` is one of the sources, lies inside one or holds one.
+/// `CP-E118` if `target` is one of the sources, lies inside one or holds one. Of a modality, the
+/// store that lists it counts as the source.
 pub(crate) fn check_target(sources: &[PathBuf], target: &Path) -> Result<(), CytoplexError> {
     let parent = match target.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
@@ -289,8 +292,9 @@ pub(crate) fn check_target(sources: &[PathBuf], target: &Path) -> Result<(), Cyt
     // The target itself, if it exists (a symlink resolves to what it replaces).
     let target = canonical_store_path(&target).unwrap_or(target);
     for source in sources {
-        if let Ok(source) = canonical_store_path(source)
-            && (target.starts_with(&source) || source.starts_with(&target))
+        let held = protected_paths(source);
+        if let Some(source) =
+            (held.iter()).find(|held| target.starts_with(held) || held.starts_with(&target))
         {
             return Err(CytoplexError::StoreExists {
                 path: target.display().to_string(),

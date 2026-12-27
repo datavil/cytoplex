@@ -33,7 +33,8 @@ The examples run as doctests (`tests/test_llms_txt.py`) in a namespace holding e
 name of `cytoplex` and `cytoplex.qc`, and `store`: the path of a small `.cpx` store of 2
 cells (`AAAC-1`, `AAAG-1`) by 3 features (`CD3E`, `CD4`, `MS4A1`) with one integer
 layer `counts`; `store_with_members` is a copy whose schema also lists an embedding
-`X_pca` and a graph `connectivities`; `reference` is the path of an annotated store with a
+`X_pca` and a graph `connectivities`; `multimodal_store` has `store` as each of its
+modalities `rna` and `protein`; `reference` is the path of an annotated store with a
 PCA; `model` is the path of a CellTypist model of two cell types.
 
 Every public item with its whole NumPy docstring.
@@ -806,7 +807,10 @@ symbol : str, optional
 Returns
 -------
 Atlas
-    A new plan with one ``SCAN`` step. Nothing of the matrix is read or copied.
+    A new plan with one ``SCAN`` step. Nothing of the matrix is read or copied. Of a store
+    with several modalities it is the joint level, which has their shared cells and no
+    matrix: take one with ``modality(name)``, or scan it by its path,
+    ``"<store>/modalities/<name>"``.
 
 Raises
 ------
@@ -1113,6 +1117,31 @@ list of str
 Examples
 --------
 >>> scan(store).graphs
+[]
+
+### Atlas.modalities
+
+```python
+Atlas.modalities: list[str]
+```
+
+The names of the modalities of a store with several, in the store's order.
+
+Such an atlas is the joint level of the store: the cells of all modalities with the
+columns, embeddings and graphs they share. It has no features and no layers;
+``modality(name)`` gives the atlas of one modality, which has.
+
+Returns
+-------
+list of str
+    A new list; reads no data. Empty for any other store, whose one matrix has no name,
+    and for the atlas of one modality.
+
+Examples
+--------
+>>> scan(multimodal_store).modalities
+['rna', 'protein']
+>>> scan(store).modalities
 []
 
 ### Atlas.shape
@@ -4153,6 +4182,8 @@ StoreInputError
     store, or it is (or lies inside) the store or file the plan reads, the one
     before a ``collect()`` or ``aggregate()`` included. ``CP-E104``: a bad ``layout``.
 PlanError
+    ``CP-E133``: the plan starts at a store with modalities, which it would leave
+    out; write one of them (``modality``).
     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     accepted. ``CP-E216``: the plan already ends in a sink.
 MemoryLimitError
@@ -4233,6 +4264,8 @@ StoreInputError
     ``collect()`` or ``aggregate()`` included.
     ``CP-E124``: a name ``.h5ad`` cannot hold.
 PlanError
+    ``CP-E133``: the plan starts at a store with modalities, which it would leave
+    out; write one of them (``modality``).
     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     accepted. ``CP-E216``: the plan already ends in a sink.
 MemoryLimitError
@@ -4315,6 +4348,8 @@ anndata.AnnData
 Raises
 ------
 PlanError
+    ``CP-E133``: the plan starts at a store with modalities, which it would leave
+    out; export one of them (``modality``).
     ``CP-E215``: ``var_names`` is not a text feature column of the plan, or a
     ``memory_limit``, ``threads`` or ``progress`` that is not accepted.
     ``CP-E216``: the plan already ends in a sink.
@@ -4409,6 +4444,9 @@ Raises
 ------
 MissingMemberError
     ``CP-E109``: the store has no layer named ``name``.
+StoreInputError
+    ``CP-E131``: the store has several modalities, so its layers are in those
+    (``modality``).
 
 Examples
 --------
@@ -4478,35 +4516,50 @@ cytoplex.errors.MissingMemberError: CP-E109: no graph named 'connectivities' in 
 ### Atlas.modality
 
 ```python
-Atlas.modality(name: str, /) -> Modality
+Atlas.modality(name: str, /) -> Atlas
 ```
 
-A modality, as a read-only, lazy handle (nothing is read).
+One modality of a store with several, as an ordinary atlas.
 
-An atlas reads one modality, so for now this always raises. In a store with several,
-each is a store of its own: ``scan("<store>/modalities/<name>")``.
+Each modality has its own cells, features, layers, embeddings and graphs, and every
+method of ``Atlas`` works on it. The new plan starts at the modality, so its cell table
+holds the modality's own columns. Bring in the shared ones of the store with
+``join_cells``. It is what ``scan("<store>/modalities/<name>")`` gives, also for a store
+that is one file.
 
 Parameters
 ----------
 name : str
-    Name of a modality of the store, as stored (case-sensitive).
+    Name of a modality, one of ``modalities`` (case-sensitive).
 
 Returns
 -------
-Modality
-    A new handle on the modality.
+Atlas
+    A new plan with one ``SCAN`` step. Only the modality's metadata is read (its
+    ``schema.json``, feature IDs and symbols), nothing is copied.
 
 Raises
 ------
 MissingMemberError
-    ``CP-E109``: the store has no modality named ``name``.
+    ``CP-E132``: the store has no modality named ``name``; the message lists those it
+    has. ``CP-E109``: it has none at all.
+PlanError
+    ``CP-E215``: this atlas already has steps, which the modality would not have.
+CorruptStoreError
+    ``CP-E127``: the store was replaced since it was scanned.
 
 Examples
 --------
->>> scan(store).modality("adt")
+>>> cite = scan(multimodal_store)
+>>> rna = cite.modality("rna")
+>>> rna.shape
+(2, 3)
+>>> rna.log1p(layer="counts").layers
+['counts', 'log1p']
+>>> cite.modality("adt")
 Traceback (most recent call last):
 ...
-cytoplex.errors.MissingMemberError: CP-E109: no modality named 'adt' in the store at '...'...
+cytoplex.errors.MissingMemberError: CP-E132: no modality named 'adt' in the store at '...'; it has 'rna', 'protein'...
 
 ### Atlas.pull
 
@@ -4754,13 +4807,16 @@ AtlasSchema
     running the plan can tell, after a filter on that axis), ``tiling``
     (``cell_block_size``, ``feature_block_size``), ``default_layer`` (as the
     property), ``cells`` and ``features`` (as
-    ``Table.schema()``), and the lists ``layers``, ``embeddings``, ``graphs``
-    and ``modalities`` (as the handles' ``schema()``), stored members first,
-    then those the plan adds in plan order (a written store sorts them by
-    name). As for the handles, an ``nnz`` is an upper bound once a step changes
-    the cells or features or builds the member (``estimate()`` of the handle then
-    says ``None``), a stored column that a step made stale is still listed (a
-    run drops it), and a column the plan computes has no ``lineage`` yet.
+    ``Table.schema()``), the lists ``layers``, ``embeddings`` and ``graphs``
+    (as the handles' ``schema()``), stored members first, then those the plan adds
+    in plan order (a written store sorts them by name), and the list
+    ``modalities``, in the store's order: the ``name`` of each and ``same_cells``,
+    whether it has exactly this atlas's stored cells in the same order.
+    ``modality(name).schema()`` describes one. As for the handles, an ``nnz`` is an
+    upper bound once a step changes the cells or features or builds the member
+    (``estimate()`` of the handle then says ``None``), a stored column that a step
+    made stale is still listed (a run drops it), and a column the plan computes has
+    no ``lineage`` yet.
     Nothing is read from the store.
 
 Examples
@@ -6042,66 +6098,6 @@ Examples
 --------
 >>> scan(store).layer("counts").to_torch(device="cpu", max_bytes=1024).shape  # doctest: +SKIP
 torch.Size([2, 3])
-
-### Modality
-
-```python
-class Modality
-```
-
-A modality of a plan, a second feature space on the same cells: read-only and lazy.
-
-Taken from ``Atlas.modality(name)``. Provisional: ``scan`` reads one modality at a
-time (the folder ``modalities/<name>`` of a store with several is a store), so no
-atlas has one yet. It has no method that changes it or the plan (R2).
-
-Examples
---------
->>> scan(store).modality("adt")
-Traceback (most recent call last):
-...
-cytoplex.errors.MissingMemberError: CP-E109: no modality named 'adt' in the store at '...'...
-
-### Modality.names
-
-```python
-Modality.names() -> list[str]
-```
-
-The names of its layers.
-
-Returns
--------
-list of str
-    A new list; reads no data.
-
-### Modality.schema
-
-```python
-Modality.schema() -> ModalitySchema
-```
-
-The modality's schema (provisional, as no atlas has one yet).
-
-Returns
--------
-dict
-    A new dict with ``name``, ``n_features``, ``features`` (a table entry) and
-    ``layers`` (layer entries). Changing it changes nothing else.
-
-### Modality.estimate
-
-```python
-Modality.estimate() -> Estimate
-```
-
-What the modality looks like, from metadata alone (no data is read).
-
-Returns
--------
-dict
-    A new dict: ``n_rows`` (cells), ``n_columns`` (features), ``nnz`` and
-    ``dense_bytes`` (``None``).
 
 ### Table
 
@@ -7982,6 +7978,7 @@ A layer, embedding, graph or modality is not in the store.
 Subclasses `CytoplexError` and `LookupError`. Raised with these codes:
 
 - ``CP-E109``: A layer, embedding, graph or modality is not in the store.
+- ``CP-E132``: A store with modalities has none of the name asked for.
 
 See `CytoplexError` for the parameters and attributes.
 
@@ -8048,6 +8045,7 @@ A plan method is given an argument outside what it accepts, or cannot extend thi
 Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 
 - ``CP-E129``: The samples of a pseudobulk test cannot be fitted (found when the plan runs).
+- ``CP-E133``: Writing the joint level of a store with modalities would leave the modalities out.
 - ``CP-E215``: A plan method is given an argument value outside what it accepts.
 - ``CP-E216``: A plan that ends in a sink is extended with another step.
 - ``CP-E217``: Text given to from_json is not a plan JSON, or breaks its format.

@@ -354,6 +354,10 @@ step can land alone.
 closes #16. Steps 6 to 11 close #42. A release makes sense after step 9: CITE-seq then works from
 file to saved result.
 
+**Step 7** is done (#54). `sink_zarr`, `sink_h5ad` and `to_anndata` on a joint atlas are refused
+with `CP-E133` until step 9, `collect` runs, and `schema()` lists only the name and `same_cells`
+of each modality: the rest is in `modality(name).schema()`.
+
 **Overwrite check for step 7.** Done with step 6. A sink refused a target inside its input, but
 not a target that contains its input (`sink.rs`). With modalities, a plan on
 `cite.cpx/modalities/rna` could overwrite `cite.cpx` and delete the protein data. Both that and

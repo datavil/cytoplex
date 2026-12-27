@@ -400,6 +400,7 @@ impl Plan {
             state.default_layer.as_deref(),
             &state.source,
         )
+        .with_multimodal_store(self.multimodal_store())
         .with_removed_features(&state.removed_features)
         .with_rewritten_layers(&state.rewritten_layers)
         .with_chain_layer(self.unchosen_layer());
@@ -457,11 +458,6 @@ impl Plan {
                 .filter(|member| on_axis(member.axis))
                 .map(|member| member.name.as_str())
                 .collect(),
-            "modality" => schema
-                .modalities
-                .iter()
-                .map(|member| member.name.as_str())
-                .collect(),
             "cell column" => schema
                 .cells
                 .columns
@@ -484,8 +480,10 @@ impl Plan {
         }
     }
 
-    /// The layer `name` of the plan, or `CP-E109`.
+    /// The layer `name` of the plan, or `CP-E109`; `CP-E131` for the joint level of a store
+    /// with modalities.
     pub(crate) fn layer_named(&self, name: &str) -> Result<&LayerSchema, CytoplexError> {
+        self.check_one_matrix()?;
         self.output_schema()
             .layer(name)
             .ok_or_else(|| self.missing_member("layer", name))
@@ -497,8 +495,10 @@ impl Plan {
     ///
     /// # Errors
     /// `CP-E109` for a `layer` not in the plan; `CP-E211` for `None` when no step
-    /// wrote a layer and the plan has no default layer.
+    /// wrote a layer and the plan has no default layer; `CP-E131` for the joint level of a
+    /// store with modalities.
     pub fn input_layer(&self, method: &str, layer: Option<&str>) -> Result<String, CytoplexError> {
+        self.check_one_matrix()?;
         match layer {
             Some(layer) => Ok(self.layer_named(layer)?.name.clone()),
             None => {

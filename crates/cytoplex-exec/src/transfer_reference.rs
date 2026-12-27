@@ -69,9 +69,10 @@ pub(crate) fn unusable(path: &str, problem: String, fix: &str) -> CytoplexError 
 /// else the one named as the new cells' `query_layer`, else the only one.
 ///
 /// # Errors
-/// Those of opening the store; `CP-E109` for a label, embedding or layer it does not have;
-/// `CP-E215` for a label column that holds no categories, or a `layer` its PCA did not
-/// read; `CP-E225` if new cells cannot be projected into it.
+/// Those of opening the store; `CP-E131` for one with modalities; `CP-E109` for a label,
+/// embedding or layer it does not have; `CP-E215` for a label column that holds no
+/// categories, or a `layer` its PCA did not read; `CP-E225` if new cells cannot be projected
+/// into it.
 pub fn label_reference(
     path: &Path,
     label: &str,
@@ -205,6 +206,7 @@ fn describe(
         ));
     }
     let schema = source.schema()?;
+    schema.check_one_matrix(&path)?;
     let categories = categories(source, &schema, &path, label)?;
     let missing = |kind: &str, name: &str, names: Vec<&str>| CytoplexError::MissingMember {
         kind: kind.to_owned(),

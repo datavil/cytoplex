@@ -120,12 +120,13 @@ impl Plan {
     /// # Errors
     /// `CP-E210` for an ID that is no feature of the store; `CP-E203` for a feature removed
     /// upstream; `CP-E215` for an ID listed twice; `CP-E216` if this plan ends in a
-    /// sink.
+    /// sink; `CP-E131` for the joint level of a store with modalities.
     pub fn select_features(
         self: &Arc<Self>,
         feature_ids: impl IntoIterator<Item = String>,
     ) -> Result<Arc<Self>, CytoplexError> {
         self.check_open("select_features")?;
+        self.check_one_matrix()?;
         let feature_ids: Arc<[String]> = feature_ids.into_iter().collect();
         check_unique("select_features", "feature_ids", &feature_ids)?;
         let state = self.state();
@@ -161,6 +162,7 @@ impl Plan {
         symbols: impl IntoIterator<Item = String>,
     ) -> Result<Arc<Self>, CytoplexError> {
         self.check_open("select_features")?;
+        self.check_one_matrix()?;
         let symbols: Vec<String> = symbols.into_iter().collect();
         check_unique("select_features", "feature_ids", &symbols)?;
         let resolver = self.resolver();

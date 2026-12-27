@@ -950,7 +950,7 @@ fn reading_needs_no_store_and_names_stay_resolved() {
 
 // --- Refusals ------------------------------------------------------------------
 
-fn edited(plan: &Plan, edit: impl FnOnce(&mut Value)) -> String {
+fn edited(plan: &Arc<Plan>, edit: impl FnOnce(&mut Value)) -> String {
     let mut json: Value = serde_json::from_str(&plan.to_json()).unwrap();
     edit(&mut json);
     json.to_string()
@@ -1188,7 +1188,7 @@ fn a_scan_schema_no_store_has_is_refused() {
                 json["nodes"][0]["step"]["schema"]["modalities"] =
                     serde_json::json!([{"name": "adt", "same_cells": true}]);
             }),
-            "its schema lists modalities, but a plan scans one modality",
+            "it lists modalities, so it cannot have features or layers itself",
         ),
         (
             edited(&plan, |json| {

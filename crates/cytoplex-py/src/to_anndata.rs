@@ -39,6 +39,8 @@ pub fn to_anndata<'py>(
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
+    plan.check_keeps_modalities("to_anndata")
+        .map_err(|error| to_py_err(py, &error))?;
     if let Some(column) = var_names {
         check_var_names(plan, column).map_err(|error| to_py_err(py, &error))?;
     }

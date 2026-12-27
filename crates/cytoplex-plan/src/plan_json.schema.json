@@ -926,7 +926,19 @@
           }
         },
         "default_layer": {"type": "string", "description": "One of the layers: what feature names without a layer are read from after the scan. Left out if the store records none."},
-        "modalities": {"type": "array", "maxItems": 0, "description": "Always empty: a plan scans one modality's store (docs/format.md section 2.2)."}
+        "modalities": {
+          "type": "array",
+          "description": "The modalities of a store with several (docs/format.md section 2.2), whose joint level the plan scans: it has no features and no layers. Left out for any other store.",
+          "items": {
+            "type": "object",
+            "required": ["name", "same_cells"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string"},
+              "same_cells": {"type": "boolean", "description": "Whether its cells are the store's, in the same order."}
+            }
+          }
+        }
       }
     },
     "table": {

@@ -507,11 +507,39 @@ variant = "MultimodalStore"
 class = "StoreInputError"
 summary = "A store with modalities is given where a store with one matrix is needed (format.md section 2.2)."
 message = "the store at '{store}' keeps its data in modalities ({modalities}), so there is no single matrix to read"
-hint = "give one modality's folder, which is a complete store: cytoplex.scan('{folder}')"
+hint = "work on one modality, for example cytoplex.scan('{store}').modality('{modality}'); a call that takes the path of a store takes the modality's own, '{folder}'"
 fields = [
     { name = "store", type = "str", doc = "The store path.", example = "cite.cpx" },
     { name = "modalities", type = "list[str]", doc = "Its modalities, in the store's order.", example = ["rna", "protein"] },
-    { name = "folder", type = "str", doc = "The folder of the first one.", example = "cite.cpx/modalities/rna" },
+    { name = "modality", type = "str", doc = "The first one.", example = "rna" },
+    { name = "folder", type = "str", doc = "The path of the first one, a complete store.", example = "cite.cpx/modalities/rna" },
+]
+
+[[errors]]
+code = "CP-E132"
+variant = "UnknownModality"
+class = "MissingMemberError"
+summary = "A store with modalities has none of the name asked for."
+message = "no modality named '{name}' in the store at '{store}'; it has {modalities}"
+hint = "pass one of these names: {modalities}; they are case-sensitive"
+fields = [
+    { name = "name", type = "str", doc = "The name asked for.", example = "adt" },
+    { name = "store", type = "str", doc = "The store path.", example = "cite.cpx" },
+    { name = "modalities", type = "list[str]", doc = "Its modalities, in the store's order.", example = ["rna", "protein"] },
+]
+
+[[errors]]
+code = "CP-E133"
+variant = "ModalitiesLeftOut"
+class = "PlanError"
+summary = "Writing the joint level of a store with modalities would leave the modalities out."
+message = "{method} cannot write a plan on the store at '{store}': its modalities ({modalities}) would be left out"
+hint = "write one modality on its own, starting from modality('{modality}'), or take the joint results out: cells.to_polars(), embedding(...).to_numpy()"
+fields = [
+    { name = "method", type = "str", doc = "The method that writes.", example = "sink_zarr" },
+    { name = "store", type = "str", doc = "The store path.", example = "cite.cpx" },
+    { name = "modalities", type = "list[str]", doc = "Its modalities, in the store's order.", example = ["rna", "protein"] },
+    { name = "modality", type = "str", doc = "The first one.", example = "rna" },
 ]
 
 [[errors]]

@@ -15,7 +15,7 @@
 //! changes and whether it is per-cell or cross-cell ([`LogicalNode`]) and computes its
 //! output [`PlanSchema`] from its input's ([`Transform`]). `Plan::resolve` resolves an
 //! expression's names against the plan (task 3.5, R6). The read-only handles [`Table`],
-//! [`Matrix`], [`Embedding`], [`Graph`] and [`Modality`] (task 3.6). The plan JSON
+//! [`Matrix`], [`Embedding`], and [`Graph`] (task 3.6). The plan JSON
 //! (task 4.3): [`Plan::to_json`] and [`Plan::from_json`]; its JSON Schema
 //! ([`PLAN_JSON_SCHEMA`]) and [`validate_plan_json`], which lists problems without
 //! raising (task 8.4). The optimizer (task 4.4):
@@ -64,6 +64,7 @@ mod map_elementwise;
 mod members;
 mod memory_limit;
 mod metacells;
+mod modalities;
 mod names;
 mod neighbors;
 mod node;
@@ -124,7 +125,7 @@ pub use filter::{Filter, Predicate};
 pub use gene_scores::{
     CELL_CYCLE_PHASES, CellCycle, GeneSet, GeneSetMethod, NetworkRow, ScoreGeneSets, ScoreGenes,
 };
-pub use handles::{EDGE_COLUMNS, Embedding, Estimate, Graph, Matrix, Modality, Table};
+pub use handles::{EDGE_COLUMNS, Embedding, Estimate, Graph, Matrix, Table};
 pub use harmony::{HARMONY_MAX_ITERATIONS, HarmonyIntegrate};
 pub use join_table::{JoinTable, JoinedColumn, JoinedValues};
 pub use lsi::Lsi;

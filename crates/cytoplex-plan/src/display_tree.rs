@@ -1,6 +1,6 @@
 //! What a plan holds as an indented tree, for `repr()` and Jupyter.
 //!
-//! Does: list the output schema (tables, layers, embeddings, graphs) and the steps of a
+//! Does: list the output schema (modalities, tables, layers, embeddings, graphs) and the steps of a
 //! plan, and mark what only a run gives as `planned`; as plain text
 //! ([`Plan::display_text`]) or as HTML with colors for
 //! the groups and the ID columns ([`Plan::display_html`]).
@@ -104,20 +104,20 @@ impl Plan {
 
     fn display_lines(&self) -> Vec<Line> {
         let schema = self.output_schema();
+        let cells = size(schema.n_cells(), schema.axis_len_bound(Axis::Cells), "cell");
+        // The joint level of a store with modalities has no features of its own.
+        let across = match schema.atlas().modalities.len() {
+            0 => size(
+                schema.n_features(),
+                schema.axis_len_bound(Axis::Features),
+                "feature",
+            ),
+            1 => "1 modality".to_owned(),
+            several => format!("{several} modalities"),
+        };
         let mut lines = vec![vec![
             (Role::Title, "Atlas".to_owned()),
-            (
-                Role::Plain,
-                format!(
-                    "  {} × {}",
-                    size(schema.n_cells(), schema.axis_len_bound(Axis::Cells), "cell"),
-                    size(
-                        schema.n_features(),
-                        schema.axis_len_bound(Axis::Features),
-                        "feature"
-                    ),
-                ),
-            ),
+            (Role::Plain, format!("  {cells} × {across}")),
         ]];
         let groups = self.display_groups();
         let entries = || groups.iter().flat_map(|group| &group.entries);
@@ -207,7 +207,23 @@ impl Plan {
             let member = Member::Graph(graph.name.clone());
             entry(member, &graph.name, String::new())
         });
+        let modalities = schema.modalities.iter().map(|modality| Entry {
+            name: modality.name.escape_debug().to_string(),
+            kind: if modality.same_cells {
+                "the same cells"
+            } else {
+                "cells of its own"
+            }
+            .to_owned(),
+            key: false,
+            default: false,
+            planned: false,
+        });
         let mut groups = vec![
+            Group {
+                title: "modalities",
+                entries: modalities.collect(),
+            },
             Group {
                 title: "cells",
                 entries: table(Axis::Cells, "cell_id"),
@@ -229,6 +245,10 @@ impl Plan {
                 entries: graphs.collect(),
             },
         ];
+        if !schema.modalities.is_empty() {
+            // Its feature table has no rows, and only the ID column.
+            groups.retain(|group| group.title != "features");
+        }
         groups.retain(|group| !group.entries.is_empty());
         groups
     }

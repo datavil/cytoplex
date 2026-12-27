@@ -60,7 +60,7 @@ use cytoplex_plan::{Columns, Member, Members, Plan, Sink, Transform, all_members
 use cytoplex_store::{
     CellBlock, CommitCheck, Embedding, Graph, H5adWriter, LayerReader, LayerSpec,
     LayerWriteOptions, SinkH5adOptions, StoreLayout, StoreWriter, TableAxis, Tiling, ValueDtype,
-    canonical_store_path, sink_h5ad_checked,
+    protected_paths, sink_h5ad_checked,
 };
 use polars::prelude::{Column, DataFrame, DataType, IdxCa, IdxSize, NamedFrom, Series};
 use zarrs::storage::ReadableStorageTraits;
@@ -977,12 +977,14 @@ fn check_target<'a>(
             None => break None,
         }
     };
-    let holds = |resolved: &Path, input: &str| {
-        canonical_store_path(Path::new(input)).is_ok_and(|input| resolved.starts_with(input))
-    };
-    if resolved.is_some_and(|resolved| inputs.iter().any(|input| holds(&resolved, input))) {
+    // Of a modality, the store it is part of too.
+    let held: Vec<PathBuf> = (inputs.iter())
+        .flat_map(|input| protected_paths(Path::new(input)))
+        .collect();
+    if resolved.is_some_and(|resolved| held.iter().any(|held| resolved.starts_with(held))) {
         return Err(exists(
-            "it is the store or file the plan reads, or lies inside it; write elsewhere",
+            "it is the store or file the plan reads, or a modality of it, or lies inside it; \
+             write elsewhere",
         ));
     }
     if target.symlink_metadata().is_ok() {
@@ -990,12 +992,9 @@ fn check_target<'a>(
             return Err(exists("it exists; pass overwrite to replace it"));
         }
         // Replacing a store deletes what it holds, a modality the plan reads included.
-        let held = target.canonicalize().is_ok_and(|target| {
-            inputs.iter().any(|input| {
-                canonical_store_path(Path::new(input)).is_ok_and(|input| input.starts_with(&target))
-            })
-        });
-        if held {
+        let holds = (target.canonicalize())
+            .is_ok_and(|target| held.iter().any(|held| held.starts_with(&target)));
+        if holds {
             return Err(exists(
                 "it holds the store or file the plan reads; write elsewhere",
             ));
