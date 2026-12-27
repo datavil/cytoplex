@@ -29,6 +29,7 @@ import cytoplex.qc
 import pytest
 from cytoplex import _cytoplex
 from fixtures.celltypist_models import model_bytes
+from fixtures.label_references import write_reference
 
 _LLMS = Path(__file__).resolve().parents[1] / "llms.txt"
 
@@ -145,6 +146,7 @@ def stores(tmp_path_factory: pytest.TempPathFactory) -> Path:
     (folder / "model.pkl").write_bytes(
         model_bytes(["B", "T"], features, [[1.0, -1.0, 0.5]], [0.0])
     )
+    write_reference(folder / "reference.cpx")
     return folder
 
 
@@ -166,6 +168,7 @@ def test_example_runs(
         "store": tmp_path / "pbmc.cpx",
         "store_with_members": tmp_path / "members.cpx",
         "model": tmp_path / "model.pkl",
+        "reference": tmp_path / "reference.cpx",
     }
     test = doctest.DocTestParser().get_doctest(source, namespace, name, None, 0)
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)

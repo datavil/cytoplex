@@ -33,8 +33,8 @@ The examples run as doctests (`tests/test_llms_txt.py`) in a namespace holding e
 name of `cytoplex` and `cytoplex.qc`, and `store`: the path of a small `.cpx` store of 2
 cells (`AAAC-1`, `AAAG-1`) by 3 features (`CD3E`, `CD4`, `MS4A1`) with one integer
 layer `counts`; `store_with_members` is a copy whose schema also lists an embedding
-`X_pca` and a graph `connectivities`; `model` is the path of a CellTypist model of two
-cell types.
+`X_pca` and a graph `connectivities`; `reference` is the path of an annotated store with a
+PCA; `model` is the path of a CellTypist model of two cell types.
 
 Every public item with its whole NumPy docstring.
 
@@ -3478,6 +3478,99 @@ Examples
 ANNOTATE_CELL_TYPES "log1p" -> "predicted_labels" model="model.pkl" cell_types=2 features=2/3
 >>> labelled.select("predicted_labels", "conf_score").columns
 ['cell_id', 'predicted_labels', 'conf_score']
+
+### Atlas.transfer_labels
+
+```python
+Atlas.transfer_labels(reference: str | os.PathLike[str], label: str, /, *, layer: str | None = None, embedding: str = 'X_pca', reference_layer: str | None = None, n_neighbors: int | None = None, n_components: int | None = None, metric: Literal['euclidean', 'cosine'] = 'euclidean', min_overlap: float | None = None, into: str | None = None, embedding_into: str | None = None) -> Atlas
+```
+
+Take over a label from the nearest cells of an annotated reference store (scanpy's
+``tl.ingest``).
+
+Projects each cell into the reference's PCA with its stored loadings, finds the
+``n_neighbors`` reference cells nearest to it, and gives it their most frequent label;
+of equally frequent ones, the first category. Adds two cell columns and a cell embedding:
+
+- ``<label>`` (or ``into``): the label, categorical with all the reference's categories;
+- ``<label>_confidence``: the share of the neighbours that have it, from 0 to 1. A
+  reference cell without a label counts as a neighbour but gives no vote; a cell whose
+  neighbours all have none gets no label and a confidence of 0;
+- ``embedding`` (or ``embedding_into``): the cell's coordinates in the reference's PCA.
+
+The new cells must be normalized as the reference was, over all their genes. If the
+reference's PCA was computed on a ``scale``, pass the layer before scaling: the
+reference's own means and deviations are applied. Features are matched by ID. Those only
+the new cells have are not used, as the reference's PCA does not know them. Those only
+the reference has count as their mean in the reference, with a warning when the plan
+runs, and fewer than ``min_overlap`` of them is an error.
+
+The reference is named by its path. The plan records it with what it was built on, and
+refuses to run if the store has changed. Its embedding is held in memory; its layer is
+read one cell block, to check that it reproduces the embedding, or once through if it
+was scaled or features are missing. The new cells are streamed.
+
+Parameters
+----------
+reference : str or os.PathLike
+    The path of a cytoplex store with the label, a PCA with its loadings, and the layer
+    the PCA (or its ``scale``) was computed on.
+label : str
+    The reference's cell column to take over: text or categorical.
+layer : str or None, default=None
+    The layer of this atlas to project, normalized as the reference's. ``None`` for the
+    layer the latest ``normalize_total``, ``log1p`` or ``scale`` of the plan wrote,
+    else the default layer.
+embedding : str, default="X_pca"
+    The reference's PCA.
+reference_layer : str or None, default=None
+    The reference's layer its PCA was computed on. Only a store that does not record it
+    (an imported ``.h5ad``) needs it; ``None`` then takes the layer named as ``layer``,
+    or the only one.
+n_neighbors : int, default=15
+    How many reference cells vote.
+n_components : int or None, default=None
+    How many leading components the search uses; ``None`` for all. The embedding always
+    has all.
+metric : {"euclidean", "cosine"}, default="euclidean"
+    The distance. The search is exact.
+min_overlap : float, default=0.8
+    The least share of the features the reference's PCA uses that this atlas must have.
+into : str or None, default=None
+    The name of the label's column; its confidence is ``<into>_confidence``. ``None``
+    for the reference's name.
+embedding_into : str or None, default=None
+    The name of the embedding; ``None`` for the reference's name.
+
+Returns
+-------
+Atlas
+    A new plan; this one is unchanged. Of the reference, only its tables and loadings
+    are read now.
+
+Raises
+------
+PlanError
+    ``CP-E224``: too few of the reference's features. ``CP-E225``: new cells cannot be
+    projected into the reference (it lacks the loadings or the layer, or the embedding
+    is not a PCA of it), or, when the plan runs, they are normalized differently.
+    ``CP-E215``: an argument is out of range, ``layer`` was scaled or fitted to this
+    atlas's cells, or it already has the embedding. ``CP-E220``: it already has the
+    label or confidence column.
+MissingMemberError
+    ``CP-E109``: no such ``layer``, or no such label, embedding or layer in the
+    reference.
+CorruptStoreError
+    ``CP-E127``: when the plan runs, the reference is not the store it was built on.
+
+Examples
+--------
+>>> atlas = scan(store).normalize_total(1e4, layer="counts").log1p()
+>>> labelled = atlas.transfer_labels(reference, "cell_type", n_neighbors=2)
+>>> labelled.select("cell_type", "cell_type_confidence").columns
+['cell_id', 'cell_type', 'cell_type_confidence']
+>>> "X_pca" in labelled.embeddings
+True
 
 ### Atlas.ambient_profile
 
@@ -7961,6 +8054,8 @@ Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 - ``CP-E219``: peek() is called on a plan whose cell table cannot be read from metadata alone.
 - ``CP-E220``: A step called without into= would write its default name, which the plan already has.
 - ``CP-E221``: Atlas.shape is read after a filter, when only an upper bound of a size is known.
+- ``CP-E224``: An atlas has too few of the features the reference's PCA uses (transfer_labels).
+- ``CP-E225``: New cells cannot be projected into a reference store's PCA (transfer_labels).
 
 See `CytoplexError` for the parameters and attributes.
 

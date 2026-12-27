@@ -34,6 +34,8 @@
 //! scores of each block's cells (see `gene_scores.rs`; the pipeline gives it the features).
 //! `annotate_cell_types` (issue #38): with clusters, one pass of votes, then the labels of
 //! each block's cells (see `annotate.rs`; the pipeline makes and finishes its accumulator).
+//! `transfer_labels` (issue #88): one pass that projects the cells into a reference's PCA
+//! (see `transfer_labels.rs`; the pipeline makes and finishes its accumulator).
 //! Does not: run passes (see `reduction.rs`).
 
 use std::collections::BTreeSet;
@@ -43,7 +45,7 @@ use cytoplex_core::FeatureExpr;
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
     AMBIENT_PASSES, AmbientRna, AnnotateCellTypes, CountTarget, ElementwiseOp, HvgFlavor, Lsi,
-    MapElementwise, PearsonResiduals, Regressors, Scrublet, Tfidf,
+    MapElementwise, PearsonResiduals, Regressors, Scrublet, Tfidf, TransferLabels,
 };
 use cytoplex_store::{CellBlock, CellValues};
 use polars::prelude::DataFrame;
@@ -64,6 +66,7 @@ use crate::scale::{ScaleMap, ScaleStatistics, fold_moments};
 use crate::scrublet_pass::{GatheredRows, ScrubletAccumulator};
 use crate::statistics::{FeatureMoments, NodeStatistics};
 use crate::tfidf::{FeatureTotals, TfidfMap, TfidfStatistics};
+use crate::transfer_labels::{ProjectedRows, TransferAccumulator};
 
 /// A cross-cell node of the stream, with the statistics passes the physical plan
 /// gives it.
@@ -150,6 +153,11 @@ pub(crate) enum CrossCellKind {
         layer: String,
         params: AnnotateCellTypes,
     },
+    /// `transfer_labels` of `layer`.
+    Transfer {
+        layer: String,
+        params: TransferLabels,
+    },
     /// `remove_ambient` of `layer` into layer `into`.
     Ambient {
         layer: String,
@@ -172,6 +180,7 @@ impl CrossCellStage {
             | CrossCellKind::RegressOut { .. }
             | CrossCellKind::Tfidf { .. }
             | CrossCellKind::GeneScores { .. }
+            | CrossCellKind::Transfer { .. }
             | CrossCellKind::Scrublet { .. } => 1,
             CrossCellKind::CellTypes { params, .. } => u32::from(params.clusters.is_some()),
             CrossCellKind::HighlyVariableGenes { flavor, .. } => match flavor {
@@ -207,6 +216,7 @@ impl CrossCellStage {
             | CrossCellKind::Pca { layer, .. }
             | CrossCellKind::GeneScores { layer, .. }
             | CrossCellKind::CellTypes { layer, .. }
+            | CrossCellKind::Transfer { layer, .. }
             | CrossCellKind::Ambient { layer, .. }
             | CrossCellKind::Scrublet { layer, .. } => layer,
         }
@@ -234,6 +244,7 @@ impl CrossCellStage {
             | CrossCellKind::Tfidf { .. }
             | CrossCellKind::GeneScores { .. }
             | CrossCellKind::Downsample { .. }
+            | CrossCellKind::Transfer { .. }
             | CrossCellKind::Pca { .. } => Vec::new(),
         }
     }
@@ -277,6 +288,9 @@ impl CrossCellStage {
             }
             CrossCellKind::CellTypes { .. } => {
                 unreachable!("the pipeline makes the votes itself (Votes::new)")
+            }
+            CrossCellKind::Transfer { .. } => {
+                unreachable!("the pipeline makes it itself (TransferAccumulator::new)")
             }
             CrossCellKind::GeneScores { .. } => {
                 Accumulator::Sums(Box::new(FeatureSums::new(n_features)))
@@ -467,6 +481,9 @@ impl CrossCellStage {
             (Accumulator::Votes(_), _) => {
                 unreachable!("the pipeline finishes the votes itself (Votes::finish)")
             }
+            (Accumulator::Transfer(_), _) => {
+                unreachable!("the pipeline finishes it itself (TransferAccumulator::finish)")
+            }
             (Accumulator::Ambient(_), _) => {
                 unreachable!("the pipeline finishes it itself (AmbientAccumulator::finish)")
             }
@@ -500,6 +517,8 @@ pub(crate) enum Accumulator {
     Sums(Box<FeatureSums>),
     /// The model of `annotate_cell_types` and its clusters' votes.
     Votes(Box<Votes>),
+    /// `transfer_labels`' reference and projected rows.
+    Transfer(Box<TransferAccumulator>),
     /// `scrublet`'s gathered rows.
     Rows(Box<ScrubletAccumulator>),
     /// `remove_ambient`'s sums, estimate and shares.
@@ -530,6 +549,8 @@ pub(crate) enum Partial {
     Sums(Box<FeatureSums>),
     /// Votes (`annotate_cell_types`).
     Votes(VoteTable),
+    /// Projected rows (`transfer_labels`).
+    Transfer(Box<ProjectedRows>),
     /// Gathered rows (`scrublet`).
     Rows(Box<GatheredRows>),
     /// A leaf of a `remove_ambient` pass.
@@ -579,6 +600,9 @@ impl Partial {
                 Self::Ambient(left)
             }
             (Self::Pca(left), Self::Pca(right)) => Self::Pca(Box::new(left.combine(*right))),
+            (Self::Transfer(left), Self::Transfer(right)) => {
+                Self::Transfer(Box::new(left.combine(*right)))
+            }
             (Self::Rows(left), Self::Rows(right)) => Self::Rows(Box::new(left.combine(*right))),
             _ => unreachable!("one pass's partials come from Accumulator::leaf"),
         }
@@ -605,6 +629,7 @@ impl Accumulator {
             Self::CellCounts(..) => Partial::CellCounts(Box::default()),
             Self::Votes(_) => Partial::Votes(VoteTable::new()),
             Self::Pca(pca) => Partial::Pca(Box::new(pca.leaf(pass))),
+            Self::Transfer(_) => Partial::Transfer(Box::default()),
             Self::Rows(rows) => Partial::Rows(Box::new(rows.leaf())),
             Self::Ambient(ambient) => Partial::Ambient(Box::new(ambient.leaf(pass))),
         }
@@ -622,6 +647,7 @@ impl Accumulator {
             | Self::Sums(_)
             | Self::CellCounts(..)
             | Self::Votes(_)
+            | Self::Transfer(_)
             | Self::Pca(_)
             | Self::Ambient(_)
             | Self::Rows(_) => false,
@@ -643,6 +669,7 @@ impl Accumulator {
             | Self::Sums(_)
             | Self::CellCounts(..)
             | Self::Votes(_)
+            | Self::Transfer(_)
             | Self::Features(_)
             | Self::Rows(_) => false,
         }
@@ -699,6 +726,9 @@ impl Accumulator {
             }
             (Self::Votes(votes), Partial::Votes(partial)) => votes.fold(partial, layer, block),
             (Self::Pca(pca), Partial::Pca(partial)) => pca.fold(partial, &[(layer, block)]),
+            (Self::Transfer(transfer), Partial::Transfer(partial)) => {
+                transfer.fold(partial, layer, block)
+            }
             (Self::Rows(rows), Partial::Rows(partial)) => rows.fold(partial, layer, block),
             (Self::Ambient(ambient), Partial::Ambient(partial)) => {
                 ambient.fold(pass, partial, layer, block)
@@ -799,6 +829,10 @@ impl Accumulator {
             (Self::Votes(votes), None) => votes.table = VoteTable::new(),
             (Self::Pca(pca), Some(Partial::Pca(reduced))) => pca.end_pass(pass, Some(*reduced))?,
             (Self::Pca(pca), None) => pca.end_pass(pass, None)?,
+            (Self::Transfer(transfer), Some(Partial::Transfer(reduced))) => {
+                transfer.end_pass(Some(*reduced));
+            }
+            (Self::Transfer(transfer), None) => transfer.end_pass(None),
             (Self::Rows(rows), Some(Partial::Rows(reduced))) => rows.end_pass(Some(*reduced)),
             (Self::Rows(rows), None) => rows.end_pass(None),
             (Self::Ambient(ambient), Some(Partial::Ambient(reduced))) => {

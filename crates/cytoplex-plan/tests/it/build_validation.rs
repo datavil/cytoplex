@@ -173,8 +173,8 @@ fn plan_build_errors() -> Vec<CytoplexError> {
     ]
 }
 
-/// Codes only the Python layer raises: the Rust types rule the mistake out.
-const PYTHON_ONLY: [(&str, &str); 8] = [
+/// Codes only another layer raises, most as the Rust types rule the mistake out.
+const PYTHON_ONLY: [(&str, &str); 10] = [
     (
         "CP-E202",
         "CellExpr and FeatureExpr are distinct Rust types; Python: cell_column(...) & feature_column(...)",
@@ -206,6 +206,14 @@ const PYTHON_ONLY: [(&str, &str); 8] = [
     (
         "CP-E223",
         "Rust has one method per axis; Python: scan(store).filter(cell_column(...), axis='features')",
+    ),
+    (
+        "CP-E224",
+        "needs a reference store; covered in transfer_labels.rs",
+    ),
+    (
+        "CP-E225",
+        "raised by cytoplex-exec, which reads the reference; Python: transfer_labels(...)",
     ),
 ];
 

@@ -90,6 +90,7 @@ mod select_features;
 mod sink;
 mod take_cells;
 mod tfidf;
+mod transfer_labels;
 mod tsne;
 mod umap;
 mod with_columns;
@@ -155,6 +156,9 @@ pub use select_features::SelectFeatures;
 pub use sink::Sink;
 pub use take_cells::TakeCells;
 pub use tfidf::Tfidf;
+pub use transfer_labels::{
+    EmbeddingInput, EmbeddingOrigin, LabelReference, ReferenceScaling, TransferLabels,
+};
 pub use tsne::{TSNE_EXAGGERATED_EPOCHS, Tsne, TsneInit};
 pub use umap::{UMAP_MAX_COMPONENTS, Umap, UmapInit};
 pub use with_columns::{Columns, WithColumns, column_dtype};

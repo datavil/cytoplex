@@ -25,7 +25,7 @@ use cytoplex_plan::{
     AggregateHow, AmbientRna, AnnotateCellTypes, CellCycle, CellTypeModel, ChainStep, Cluster,
     ClusterMethod, CountTarget, DeviceRequest, Diffmap, Dpt, Explain, HarmonyIntegrate, Lsi,
     Metacells, Neighbors, PearsonResiduals, PhysicalOptions, Plan, RestrictTo, SampleSize,
-    ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, Tsne, Umap, one_of,
+    ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, TransferLabels, Tsne, Umap, one_of,
 };
 use cytoplex_store::{AtlasSource, CellTypistModel, StoreLayout};
 use pyo3::prelude::*;
@@ -3524,6 +3524,160 @@ impl Atlas {
                 ..AnnotateCellTypes::new(Arc::new(self.plan.cell_type_model(named, by_symbol)?))
             };
             self.plan.annotate_cell_types(layer, params)
+        });
+        self.derive(py, plan)
+    }
+
+    /// Take over a label from the nearest cells of an annotated reference store (scanpy's
+    /// ``tl.ingest``).
+    ///
+    /// Projects each cell into the reference's PCA with its stored loadings, finds the
+    /// ``n_neighbors`` reference cells nearest to it, and gives it their most frequent label;
+    /// of equally frequent ones, the first category. Adds two cell columns and a cell embedding:
+    ///
+    /// - ``<label>`` (or ``into``): the label, categorical with all the reference's categories;
+    /// - ``<label>_confidence``: the share of the neighbours that have it, from 0 to 1. A
+    ///   reference cell without a label counts as a neighbour but gives no vote; a cell whose
+    ///   neighbours all have none gets no label and a confidence of 0;
+    /// - ``embedding`` (or ``embedding_into``): the cell's coordinates in the reference's PCA.
+    ///
+    /// The new cells must be normalized as the reference was, over all their genes. If the
+    /// reference's PCA was computed on a ``scale``, pass the layer before scaling: the
+    /// reference's own means and deviations are applied. Features are matched by ID. Those only
+    /// the new cells have are not used, as the reference's PCA does not know them. Those only
+    /// the reference has count as their mean in the reference, with a warning when the plan
+    /// runs, and fewer than ``min_overlap`` of them is an error.
+    ///
+    /// The reference is named by its path. The plan records it with what it was built on, and
+    /// refuses to run if the store has changed. Its embedding is held in memory; its layer is
+    /// read one cell block, to check that it reproduces the embedding, or once through if it
+    /// was scaled or features are missing. The new cells are streamed.
+    ///
+    /// Parameters
+    /// ----------
+    /// reference : str or os.PathLike
+    ///     The path of a cytoplex store with the label, a PCA with its loadings, and the layer
+    ///     the PCA (or its ``scale``) was computed on.
+    /// label : str
+    ///     The reference's cell column to take over: text or categorical.
+    /// layer : str or None, default=None
+    ///     The layer of this atlas to project, normalized as the reference's. ``None`` for the
+    ///     layer the latest ``normalize_total``, ``log1p`` or ``scale`` of the plan wrote,
+    ///     else the default layer.
+    /// embedding : str, default="X_pca"
+    ///     The reference's PCA.
+    /// reference_layer : str or None, default=None
+    ///     The reference's layer its PCA was computed on. Only a store that does not record it
+    ///     (an imported ``.h5ad``) needs it; ``None`` then takes the layer named as ``layer``,
+    ///     or the only one.
+    /// n_neighbors : int, default=15
+    ///     How many reference cells vote.
+    /// n_components : int or None, default=None
+    ///     How many leading components the search uses; ``None`` for all. The embedding always
+    ///     has all.
+    /// metric : {"euclidean", "cosine"}, default="euclidean"
+    ///     The distance. The search is exact.
+    /// min_overlap : float, default=0.8
+    ///     The least share of the features the reference's PCA uses that this atlas must have.
+    /// into : str or None, default=None
+    ///     The name of the label's column; its confidence is ``<into>_confidence``. ``None``
+    ///     for the reference's name.
+    /// embedding_into : str or None, default=None
+    ///     The name of the embedding; ``None`` for the reference's name.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Of the reference, only its tables and loadings
+    ///     are read now.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E224``: too few of the reference's features. ``CP-E225``: new cells cannot be
+    ///     projected into the reference (it lacks the loadings or the layer, or the embedding
+    ///     is not a PCA of it), or, when the plan runs, they are normalized differently.
+    ///     ``CP-E215``: an argument is out of range, ``layer`` was scaled or fitted to this
+    ///     atlas's cells, or it already has the embedding. ``CP-E220``: it already has the
+    ///     label or confidence column.
+    /// MissingMemberError
+    ///     ``CP-E109``: no such ``layer``, or no such label, embedding or layer in the
+    ///     reference.
+    /// CorruptStoreError
+    ///     ``CP-E127``: when the plan runs, the reference is not the store it was built on.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(store).normalize_total(1e4, layer="counts").log1p()
+    /// >>> labelled = atlas.transfer_labels(reference, "cell_type", n_neighbors=2)
+    /// >>> labelled.select("cell_type", "cell_type_confidence").columns
+    /// ['cell_id', 'cell_type', 'cell_type_confidence']
+    /// >>> "X_pca" in labelled.embeddings
+    /// True
+    #[pyo3(signature = (
+        reference,
+        label,
+        /,
+        *,
+        layer = None,
+        embedding = "X_pca",
+        reference_layer = None,
+        n_neighbors = None,
+        n_components = None,
+        metric = "euclidean",
+        min_overlap = None,
+        into = None,
+        embedding_into = None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn transfer_labels(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "builtins.str | os.PathLike[builtins.str]", imports = ("os",)))]
+        reference: PathBuf,
+        label: &str,
+        layer: Option<&str>,
+        embedding: &str,
+        reference_layer: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_neighbors: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_components: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "typing.Literal[\"euclidean\", \"cosine\"]", imports = ("typing",)))]
+        metric: &str,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        min_overlap: Option<&Bound<'_, PyAny>>,
+        into: Option<&str>,
+        embedding_into: Option<&str>,
+    ) -> PyResult<Self> {
+        const METHOD: &str = "transfer_labels";
+        let n_neighbors =
+            chain::optional_integer(py, METHOD, "n_neighbors", n_neighbors, 1)?.unwrap_or(15);
+        let n_components = chain::optional_integer(py, METHOD, "n_components", n_components, 1)?;
+        let min_overlap =
+            chain::optional_float(py, METHOD, "min_overlap", min_overlap)?.unwrap_or(0.8);
+        let metric = chain::metric(METHOD, metric).map_err(|error| to_py_err(py, &error))?;
+        let plan = py.detach(|| {
+            let layer = self.plan.input_layer(METHOD, layer)?;
+            let found = cytoplex_exec::label_reference(
+                &reference,
+                label,
+                embedding,
+                reference_layer,
+                Some(&layer),
+            )?;
+            let (into, embedding_into) =
+                self.plan.transferred_names(&found, into, embedding_into)?;
+            let params = TransferLabels {
+                n_neighbors,
+                n_components,
+                metric,
+                min_overlap,
+                into,
+                embedding_into,
+                ..TransferLabels::new(Arc::new(found))
+            };
+            self.plan.transfer_labels(Some(&layer), params)
         });
         self.derive(py, plan)
     }

@@ -50,6 +50,8 @@ pub(crate) enum EmbeddingSource {
     Harmony { node: usize },
     /// The layout of the `tsne` node at this index (issue #43).
     Tsne { node: usize },
+    /// The projected cells of the `transfer_labels` node at this index (issue #88).
+    Transferred { node: usize },
 }
 
 impl EmbeddingSource {
@@ -64,7 +66,8 @@ impl EmbeddingSource {
             | Self::Given { .. }
             | Self::Metacells { .. }
             | Self::Harmony { .. }
-            | Self::Tsne { .. } => Axis::Cells,
+            | Self::Tsne { .. }
+            | Self::Transferred { .. } => Axis::Cells,
         }
     }
 }
@@ -308,6 +311,13 @@ impl StoredMembers {
                 found.n_components(),
                 FloatValues::F32(found.layout().to_vec()),
             ),
+            (EmbeddingSource::Transferred { .. }, Some(NodeStatistics::TransferLabels(found))) => {
+                Rows::new(
+                    Arc::clone(&found.cells),
+                    found.width,
+                    FloatValues::F32(found.embedding().to_vec()),
+                )
+            }
             _ => unreachable!("an embedding's producer runs before the steps that read it"),
         };
         Ok(Arc::new(rows))
@@ -353,7 +363,8 @@ fn source_node(source: &EmbeddingSource) -> Option<usize> {
         | EmbeddingSource::Given { node }
         | EmbeddingSource::Metacells { node }
         | EmbeddingSource::Harmony { node }
-        | EmbeddingSource::Tsne { node } => Some(*node),
+        | EmbeddingSource::Tsne { node }
+        | EmbeddingSource::Transferred { node } => Some(*node),
     }
 }
 

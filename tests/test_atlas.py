@@ -143,6 +143,7 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "score_genes_cell_cycle",
         "score_gene_sets",
         "annotate_cell_types",
+        "transfer_labels",
         "paga",
         "ambient_profile",
         "remove_ambient",

@@ -94,6 +94,7 @@ use crate::sample_cells::{self, CellGroups};
 use crate::sink::SinkSpec;
 use crate::statistics::{GivenEmbedding, NodeStatistics, Statistics};
 use crate::subclusters::OldLabels;
+use crate::transfer_labels::TransferAccumulator;
 use crate::transition_matrix::TransitionMatrix;
 use crate::tsne::{self, TsneStatistics};
 use crate::umap::{self, UmapStatistics};
@@ -1247,6 +1248,13 @@ impl Pipeline {
                     let ids = tables.features()?.ids(&self.store)?;
                     Accumulator::Votes(Box::new(Votes::new(layer, params, &ids, clusters)?))
                 }
+                // Its reference is projected onto by the features that reach it (issue #88).
+                CrossCellKind::Transfer { layer, params } => {
+                    let ids = tables.features()?.ids(&self.store)?;
+                    let transfer = thread_pool
+                        .install(|| TransferAccumulator::new(layer, params, &ids, &control))?;
+                    Accumulator::Transfer(Box::new(transfer))
+                }
                 _ => cross_cell.accumulator(
                     n_features,
                     cells,
@@ -1341,6 +1349,19 @@ impl Pipeline {
                     .nodes
                     .insert(cross_cell.node, NodeStatistics::CellTypes(Box::new(found)));
                 operators.push(Operator::CellTypes(columns));
+                continue;
+            }
+            if let Accumulator::Transfer(transfer) = accumulator {
+                let (found, columns, warning) =
+                    thread_pool.install(|| transfer.finish(&control))?;
+                if let Some(warning) = warning {
+                    control.warn(warning);
+                }
+                statistics.nodes.insert(
+                    cross_cell.node,
+                    NodeStatistics::TransferLabels(Box::new(found)),
+                );
+                operators.extend(columns);
                 continue;
             }
             if let Accumulator::Ambient(ambient) = accumulator {
@@ -1763,6 +1784,15 @@ fn lower_node(
             }
             CrossCellOp::AnnotateCellTypes { layer, params } => {
                 let kind = CrossCellKind::CellTypes {
+                    layer: layer.clone(),
+                    params: params.clone(),
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::TransferLabels { layer, params } => {
+                let kind = CrossCellKind::Transfer {
                     layer: layer.clone(),
                     params: params.clone(),
                 };
@@ -2499,13 +2529,18 @@ fn resolve_members(
             Stage::CrossCell(cross_cell) => {
                 if let Operation::Node(logical) = nodes[cross_cell.node].operation()
                     && let Plan::CrossCell(node) = &**logical
-                    && let CrossCellOp::Pca { into, .. } | CrossCellOp::Lsi { into, .. } =
-                        node.params().op()
                 {
+                    let op = node.params().op();
                     let node = cross_cell.node;
-                    embeddings.insert(into.clone(), (EmbeddingSource::Pca { node }, false));
-                    let loadings = EmbeddingSource::Loadings { node };
-                    embeddings.insert(loadings_name(into), (loadings, false));
+                    if let CrossCellOp::Pca { into, .. } | CrossCellOp::Lsi { into, .. } = op {
+                        embeddings.insert(into.clone(), (EmbeddingSource::Pca { node }, false));
+                        let loadings = EmbeddingSource::Loadings { node };
+                        embeddings.insert(loadings_name(into), (loadings, false));
+                    }
+                    if let CrossCellOp::TransferLabels { params, .. } = op {
+                        let projected = EmbeddingSource::Transferred { node };
+                        embeddings.insert(params.embedding_into.clone(), (projected, false));
+                    }
                 }
             }
             Stage::Cells(CellStage::Filter(_) | CellStage::Take(_) | CellStage::Sample(_), _) => {

@@ -95,6 +95,20 @@ pub(crate) struct Prepared {
     pub(crate) offsets: Vec<f32>,
     /// Each row's slack `E_q`.
     pub(crate) slack: Vec<f64>,
+    /// The mean the rows are centred on (Euclidean; empty for cosine).
+    pub(crate) mean: Vec<f64>,
+    /// The largest `|a~|` (Euclidean; 0 for cosine).
+    pub(crate) largest: f64,
+}
+
+/// The factor of `(|a_q| + max |a|)^2` in a slack, and its underflow term, for rows of
+/// `width` values (see [`Prepared`]).
+fn slack_terms(width: usize) -> (f64, f64) {
+    let terms = width as f64 + 8.0;
+    (
+        2.0 * terms * UNIT_ROUNDOFF,
+        4.0 * terms * f64::from(f32::MIN_POSITIVE),
+    )
 }
 
 impl Prepared {
@@ -103,8 +117,7 @@ impl Prepared {
         let width = space.width();
         let n = space.n_rows();
         let points = space.rows();
-        let factor = 2.0 * (width as f64 + 8.0) * UNIT_ROUNDOFF;
-        let underflow = 4.0 * (width as f64 + 8.0) * f64::from(f32::MIN_POSITIVE);
+        let (factor, underflow) = slack_terms(width);
         match space.metric() {
             Metric::Euclidean => {
                 let mut mean = vec![0.0_f64; width];
@@ -146,6 +159,8 @@ impl Prepared {
                     rows,
                     offsets,
                     slack,
+                    mean,
+                    largest,
                 })
             }
             Metric::Cosine => {
@@ -169,12 +184,52 @@ impl Prepared {
                     rows,
                     offsets: Vec::new(),
                     slack: vec![factor + underflow; n],
+                    mean: Vec::new(),
+                    largest: 0.0,
                 })
             }
         }
     }
 
-    fn rows(&self, range: std::ops::Range<usize>) -> &[f32] {
+    /// A row that need not be one of the filter's, `query` of Euclidean norm `norm`, as the
+    /// filter's own rows are stored: its values go to `row`, and its offset and slack are
+    /// returned. The bound above holds for it as for a row of the filter: it is centred on
+    /// the same mean and rounded the same way. `None` if its norm is too large.
+    pub(crate) fn query(&self, query: &[f32], norm: f64, row: &mut Vec<f32>) -> Option<(f32, f64)> {
+        let (factor, underflow) = slack_terms(self.width);
+        match self.metric {
+            Metric::Euclidean => {
+                let start = row.len();
+                row.extend(
+                    query
+                        .iter()
+                        .zip(&self.mean)
+                        .map(|(&value, &centre)| (f64::from(value) - centre) as f32),
+                );
+                let square: f64 = row[start..]
+                    .iter()
+                    .map(|&value| f64::from(value).powi(2))
+                    .sum();
+                let length = square.sqrt();
+                (length.is_finite() && length <= LARGEST_NORM).then(|| {
+                    let slack = factor * (length + self.largest).powi(2) + underflow;
+                    (square as f32, slack)
+                })
+            }
+            Metric::Cosine => {
+                row.extend(query.iter().map(|&value| {
+                    if norm == 0.0 {
+                        0.0
+                    } else {
+                        (f64::from(value) / norm) as f32
+                    }
+                }));
+                Some((0.0, factor + underflow))
+            }
+        }
+    }
+
+    pub(crate) fn rows(&self, range: std::ops::Range<usize>) -> &[f32] {
         &self.rows[range.start * self.width..range.end * self.width]
     }
 }
@@ -359,6 +414,15 @@ pub(crate) fn scan(
 /// The `k` nearest of a query's candidates by their exact keys, or `None` if the query
 /// overflowed or a candidate breaks the slack (module doc).
 pub(crate) fn rank(space: &Space<'_>, k: usize, query: usize, state: &Query) -> Option<Nearest> {
+    rank_by(k, state, |row, exact| space.keys(query, row, exact))
+}
+
+/// As [`rank`], with the exact key of a row given by `exact_key`.
+pub(crate) fn rank_by(
+    k: usize,
+    state: &Query,
+    exact_key: impl Fn(usize, &mut [f64]),
+) -> Option<Nearest> {
     if state.overflowed {
         return None;
     }
@@ -368,7 +432,7 @@ pub(crate) fn rank(space: &Space<'_>, k: usize, query: usize, state: &Query) -> 
         if approximate > state.threshold {
             continue;
         }
-        space.keys(query, row as usize, &mut exact);
+        exact_key(row as usize, &mut exact);
         if (exact[0] - f64::from(approximate)).abs() > state.slack {
             return None;
         }

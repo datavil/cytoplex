@@ -24,6 +24,7 @@ other cases (``CYTOPLEX_PROPERTY_SCALE=20 uv run pytest tests/test_properties.py
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
 # pyright: reportUnknownArgumentType=false
 
+import functools
 import gzip
 import itertools
 import tempfile
@@ -595,6 +596,43 @@ def _cell_types(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"cell_types({layer}, {clusters}, {scores})")
 
 
+_reference_folder = tempfile.TemporaryDirectory()
+
+
+@functools.cache
+def _reference() -> Path:
+    """An annotated store of 12 cells of counts, with features the chains lack."""
+    folder = Path(_reference_folder.name)
+    counts = np.random.default_rng(0).integers(0, 5, (12, _N_FEATURES + 1))
+    raw = _write_store(folder, counts.astype(np.uint32))
+    atlas = cytoplex.scan(raw).with_default_layer("counts")
+    kinds = pl.DataFrame(
+        {"cell_id": [f"C{cell}" for cell in range(12)], "kind": ["b", "a", None] * 4}
+    )
+    atlas = atlas.join_cells(kinds, on="cell_id").pca(n_components=3, seed=0)
+    atlas.sink_zarr(folder / "reference.cpx")
+    return folder / "reference.cpx"
+
+
+def _transfer_labels(data: st.DataObject, chain: _Chain) -> _Chain | None:
+    layer = _layer(data, chain)
+    n_neighbors = data.draw(st.integers(1, 13), label="n_neighbors")
+    overlap = data.draw(st.sampled_from((0.0, 0.8)), label="min_overlap")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        atlas = attempt(
+            lambda: chain.atlas.transfer_labels(
+                _reference(),
+                "kind",
+                layer=layer,
+                n_neighbors=n_neighbors,
+                min_overlap=overlap,
+                embedding_into="X_reference",
+            )
+        )
+    return atlas and chain.add(atlas, f"transfer_labels({layer}, {n_neighbors})")
+
+
 def _remove_ambient(data: st.DataObject, chain: _Chain) -> _Chain | None:
     layer = _layer(data, chain)
     clusters = data.draw(st.sampled_from((*chain.labels, "cell_id")), label="clusters")
@@ -642,6 +680,7 @@ _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _scrublet,
     _gene_scores,
     _cell_types,
+    _transfer_labels,
     _remove_ambient,
 )
 
@@ -683,6 +722,7 @@ _STAGES: tuple[tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...], ...
         _filter_features,
         _gene_scores,
         _cell_types,
+        _transfer_labels,
     ),
     (_pca, _lsi),
     (_neighbors,),

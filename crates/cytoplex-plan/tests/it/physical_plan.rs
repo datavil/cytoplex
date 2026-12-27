@@ -14,9 +14,9 @@ use std::sync::Arc;
 use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, FeatureQcMetric, Literal};
 use cytoplex_plan::{
     AMBIENT_PASSES, AmbientRna, AnnotateCellTypes, Blocks, CellTypeModel, Cluster, ClusterMethod,
-    Device, GeneSet, GeneSetMethod, HvgFlavor, Member, Metric, NeighborSearch, Neighbors,
-    OptimizeOptions, Output, PCA_MAX_POWER_ITERATIONS, PhysicalOptions, PhysicalPlan, Plan,
-    ScoreGeneSets, ScoreGenes, Sink, physical_plan,
+    Device, GeneSet, GeneSetMethod, HvgFlavor, LabelReference, Member, Metric, NeighborSearch,
+    Neighbors, OptimizeOptions, Output, PCA_MAX_POWER_ITERATIONS, PhysicalOptions, PhysicalPlan,
+    Plan, ScoreGeneSets, ScoreGenes, Sink, TransferLabels, physical_plan,
 };
 
 use support::scan;
@@ -238,6 +238,26 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
             "score_genes",
             base.score_genes(Some("counts"), ScoreGenes::new(vec!["G1".to_owned()]))
                 .unwrap(),
+            2,
+            1,
+            C,
+        ),
+        (
+            "transfer_labels",
+            base.transfer_labels(
+                Some("counts"),
+                TransferLabels::new(Arc::new(LabelReference::new(
+                    "ref.cpx".to_owned(),
+                    40,
+                    5,
+                    ("kind".to_owned(), vec!["b".to_owned(), "a".to_owned()]),
+                    ("X_ref".to_owned(), "X_ref_loadings".to_owned(), 2),
+                    ("log1p".to_owned(), None),
+                    vec!["G1".to_owned(), "G3".to_owned()],
+                    9,
+                ))),
+            )
+            .unwrap(),
             2,
             1,
             C,

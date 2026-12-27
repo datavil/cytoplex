@@ -681,6 +681,20 @@ task = "6.27"
 tests = ["tests/test_cell_types.py"]
 reason = "A score near 0 is a small difference of sums over thousands of genes."
 
+[transfer_labels.coordinates]
+value = 1e-6
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_label_transfer.py"]
+reason = "Issue #88: relative to the largest coordinate. ingest multiplies in float32 (float64 for a scaled matrix), cytoplex in float64 rounded once (measured 9e-8 plain, 4e-8 scaled). Labels are equal to an exact search on ingest's own coordinates."
+
+[transfer_labels.ingest_agreement]
+value = 0.96
+kind = "floor"
+task = "10.2"
+tests = ["tests/test_label_transfer.py"]
+reason = "Issue #88: the share of labels equal to ingest's, whose pynndescent query is approximate and differs by seed and version (measured 0.977 to 0.983 on pbmc3k)."
+
 [regress_out.values]
 value = 1e-7
 kind = "absolute"

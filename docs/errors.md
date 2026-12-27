@@ -47,7 +47,7 @@ Ranges:
 | `LayerDtypeError` | `TypeError` | A layer is read with a value dtype other than the one it stores. | [CP-E108](#cp-e108) |
 | `ExpressionError` | `TypeError` | An expression is given an operand, or used in a context, that it does not support. | [CP-E205](#cp-e205), [CP-E206](#cp-e206), [CP-E207](#cp-e207), [CP-E209](#cp-e209), [CP-E212](#cp-e212), [CP-E213](#cp-e213) |
 | `InputFileError` | `ValueError` | An input file given to convert has a format, encoding or value cytoplex cannot import. | [CP-E120](#cp-e120), [CP-E121](#cp-e121) |
-| `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [CP-E129](#cp-e129), [CP-E215](#cp-e215), [CP-E216](#cp-e216), [CP-E217](#cp-e217), [CP-E218](#cp-e218), [CP-E219](#cp-e219), [CP-E220](#cp-e220), [CP-E221](#cp-e221) |
+| `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [CP-E129](#cp-e129), [CP-E215](#cp-e215), [CP-E216](#cp-e216), [CP-E217](#cp-e217), [CP-E218](#cp-e218), [CP-E219](#cp-e219), [CP-E220](#cp-e220), [CP-E221](#cp-e221), [CP-E224](#cp-e224), [CP-E225](#cp-e225) |
 | `RunCancelledError` | `RuntimeError` | A run was cancelled before it finished (Ctrl-C, or its progress callback raised). | [CP-E503](#cp-e503) |
 | `PlotNotFoundError` | `AttributeError` | `Atlas.pl` has no plot of that name for an atlas. | [CP-E701](#cp-e701) |
 | `PackageVersionError` | `ImportError` | An optional package is installed in a version this cytoplex cannot use. | [CP-E702](#cp-e702) |
@@ -695,6 +695,32 @@ The axis= argument does not fit the axis of the expression.
     - `axis` (str): The axis given: cells or features. Example: `features`.
     - `expression` (str): The expression, as code. Example: `cell_column('n_features') > 200`.
     - `expected` (str): The expression's axis: cells or features. Example: `cells`.
+
+## CP-E224
+
+An atlas has too few of the features the reference's PCA uses (transfer_labels).
+
+- Class: `PlanError`
+- Message: `the atlas has {found} of the {features} features the PCA of the reference '{reference}' uses, fewer than min_overlap={min_overlap} asks for; missing: {missing}`
+- Hint: `check that both have the same feature IDs (Ensembl IDs or symbols) and genome, and that no earlier step dropped the reference's features; a lower min_overlap accepts it, and each missing feature then counts as its mean in the reference`
+- Fields:
+    - `reference` (str): The path of the reference store. Example: `reference.cpx`.
+    - `found` (int): The reference's PCA features that the atlas has. Example: `312`.
+    - `features` (int): The features the reference's PCA uses: those with a loading other than 0. Example: `2000`.
+    - `min_overlap` (str): The least share accepted. Example: `0.8`.
+    - `missing` (str): The first missing features, quoted. Example: `'ENSG00000187634', 'ENSG00000188976', ...`.
+
+## CP-E225
+
+New cells cannot be projected into a reference store's PCA (transfer_labels).
+
+- Class: `PlanError`
+- Message: `transfer_labels cannot project cells into the reference '{reference}': {problem}`
+- Hint: `to use it, {fix}`
+- Fields:
+    - `reference` (str): The path of the reference store. Example: `reference.cpx`.
+    - `problem` (str): What is missing in the reference, or does not fit the new cells. Example: `it has no layer 'log1p', which its pca read`.
+    - `fix` (str): How to change the reference or the plan. Example: `write the reference with that layer in it`.
 
 ## CP-E301
 

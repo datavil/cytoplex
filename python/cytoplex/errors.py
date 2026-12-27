@@ -541,6 +541,8 @@ class PlanError(CytoplexError, ValueError):
     - ``CP-E219``: peek() is called on a plan whose cell table cannot be read from metadata alone.
     - ``CP-E220``: A step called without into= would write its default name, which the plan already has.
     - ``CP-E221``: Atlas.shape is read after a filter, when only an upper bound of a size is known.
+    - ``CP-E224``: An atlas has too few of the features the reference's PCA uses (transfer_labels).
+    - ``CP-E225``: New cells cannot be projected into a reference store's PCA (transfer_labels).
 
     See `CytoplexError` for the parameters and attributes.
 
@@ -1216,6 +1218,30 @@ _REGISTRY: Final[dict[str, _Entry]] = {
             _Field("axis", "str"),
             _Field("expression", "str"),
             _Field("expected", "str"),
+        ),
+    ),
+    "CP-E224": _Entry(
+        class_name="PlanError",
+        message="the atlas has {found} of the {features} features the PCA of the reference '{reference}' uses, fewer than min_overlap={min_overlap} asks for; missing: {missing}",
+        hint="check that both have the same feature IDs (Ensembl IDs or symbols) and genome, and that no earlier step dropped the reference's features; a lower min_overlap accepts it, and each missing feature then counts as its mean in the reference",
+        docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e224",
+        fields=(
+            _Field("reference", "str"),
+            _Field("found", "int"),
+            _Field("features", "int"),
+            _Field("min_overlap", "str"),
+            _Field("missing", "str"),
+        ),
+    ),
+    "CP-E225": _Entry(
+        class_name="PlanError",
+        message="transfer_labels cannot project cells into the reference '{reference}': {problem}",
+        hint="to use it, {fix}",
+        docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e225",
+        fields=(
+            _Field("reference", "str"),
+            _Field("problem", "str"),
+            _Field("fix", "str"),
         ),
     ),
     "CP-E301": _Entry(

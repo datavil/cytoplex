@@ -24,6 +24,7 @@ from cytoplex import _cytoplex, cell_column, feature_column
 from cytoplex.errors import CytoplexError, PlanError, StaleColumnError
 from cytoplex.qc import total_counts
 from fixtures.celltypist_models import model_bytes
+from fixtures.label_references import write_reference
 
 N_CELLS = 30
 N_FEATURES = 8
@@ -211,6 +212,7 @@ def test_peek_after_collect(store: Path) -> None:
         ("scrublet", "layer:counts"),
         ("score_genes", "layer:counts"),
         ("annotate_cell_types", "layer:counts"),
+        ("transfer_labels", "layer:log1p"),
         ("with_cells", "layer:fresh"),
     ],
 )
@@ -237,6 +239,13 @@ def test_peek_refuses_a_cell_table_that_needs_the_matrix(
         ),
         ("annotate_cell_types", "layer:counts"): atlas.annotate_cell_types(
             model, layer="counts"
+        ),
+        ("transfer_labels", "layer:log1p"): atlas.transfer_labels(
+            write_reference(store.parent / f"{step}.cpx"),
+            "cell_type",
+            layer="log1p",
+            n_neighbors=2,
+            embedding_into="X_new",
         ),
         ("with_cells", "layer:fresh"): atlas.log1p(
             layer="counts", into="fresh"

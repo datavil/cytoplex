@@ -387,12 +387,18 @@ impl<'a> Space<'a> {
     /// The ranking key of `query` against rows `start..start + out.len()`, into `out`:
     /// the squared Euclidean distance, or the cosine distance.
     pub(crate) fn keys(&self, query: usize, start: usize, out: &mut [f64]) {
+        let norm = self.norms.get(query).copied().unwrap_or(0.0);
+        self.keys_of(self.row(query), norm, start, out);
+    }
+
+    /// As [`Space::keys`], of a row `query` that need not be one of the space's, whose
+    /// Euclidean norm is `query_norm` (cosine only).
+    pub(crate) fn keys_of(&self, query: &[f32], query_norm: f64, start: usize, out: &mut [f64]) {
         let points = &self.points[start * self.width..(start + out.len()) * self.width];
         match self.metric {
-            Metric::Euclidean => self.kernels.squared_distances(self.row(query), points, out),
+            Metric::Euclidean => self.kernels.squared_distances(query, points, out),
             Metric::Cosine => {
-                self.kernels.dot_products(self.row(query), points, out);
-                let query_norm = self.norms[query];
+                self.kernels.dot_products(query, points, out);
                 for (key, &norm) in out.iter_mut().zip(&self.norms[start..]) {
                     *key = cosine_distance(*key, query_norm, norm);
                 }

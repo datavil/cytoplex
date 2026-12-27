@@ -196,6 +196,9 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
                     reads.insert(Member::CellColumn(batch_key.clone()));
                 }
             }
+            CrossCellOp::TransferLabels { layer, .. } => {
+                reads.insert(Member::Layer(layer.clone()));
+            }
             CrossCellOp::RemoveAmbient { layer, params, .. } => {
                 reads.insert(Member::Layer(layer.clone()));
                 reads.insert(Member::CellColumn(params.clusters.clone()));
@@ -297,6 +300,12 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
                 for column in params.columns() {
                     writes.insert(Member::CellColumn(column.name));
                 }
+            }
+            CrossCellOp::TransferLabels { params, .. } => {
+                for column in params.columns() {
+                    writes.insert(Member::CellColumn(column.name));
+                }
+                writes.insert(Member::Embedding(params.embedding_into.clone()));
             }
             CrossCellOp::RemoveAmbient { into, params, .. } => {
                 writes.insert(Member::Layer(into.clone()));

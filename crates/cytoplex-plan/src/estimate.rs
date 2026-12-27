@@ -178,6 +178,7 @@ use crate::physical_plan::{Blocks, PhysicalPlan};
 use crate::plan::Plan;
 use crate::plan_schema::{PlanSchema, SparseMember};
 use crate::sink::Sink;
+use crate::transfer_labels::TransferLabels;
 use crate::with_columns::Columns;
 
 /// Inner chunk size `K` of `indices` and `data` the estimate assumes: the store
@@ -1011,6 +1012,7 @@ fn is_cell_step(node: &OptimizedNode) -> bool {
                 CrossCellOp::ScoreGenes { .. }
                     | CrossCellOp::ScoreGeneSets { .. }
                     | CrossCellOp::AnnotateCellTypes { .. }
+                    | CrossCellOp::TransferLabels { .. }
                     | CrossCellOp::RemoveAmbient { .. }
             ),
             _ => false,
@@ -1125,7 +1127,8 @@ fn held_input_bytes(node: &OptimizedNode, input: &PlanSchema, sizes: &BlockSizes
         | CrossCellOp::ScoreGenes { layer, .. }
         | CrossCellOp::RemoveAmbient { layer, .. }
         | CrossCellOp::ScoreGeneSets { layer, .. }
-        | CrossCellOp::AnnotateCellTypes { layer, .. } => layer,
+        | CrossCellOp::AnnotateCellTypes { layer, .. }
+        | CrossCellOp::TransferLabels { layer, .. } => layer,
     };
     let Some(layer) = input.layer(layer) else {
         return 0;
@@ -1596,6 +1599,8 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
                 CrossCellOp::Pca { .. } | CrossCellOp::Lsi { .. } => 0,
                 // Its leaves hold the gathered rows, counted in `statistics_bytes`.
                 CrossCellOp::Scrublet { .. } => 0,
+                // Its leaves hold the projected rows, counted in `statistics_bytes`.
+                CrossCellOp::TransferLabels { .. } => 0,
                 // A few votes per cluster, whose number only the run knows (issue #38).
                 CrossCellOp::AnnotateCellTypes { .. } => 0,
                 // Two sums and a number of cells per feature and cluster (issue #39).
@@ -1682,6 +1687,28 @@ fn ambient_bytes(params: &AmbientRna, input: &PlanSchema) -> u128 {
         + ranks
 }
 
+/// What `transfer_labels` keeps (issue #88): of the reference, its embedding (as stored and
+/// two `float32` copies), its labels, its loadings (as stored and as `float64`), its IDs and
+/// up to 4 cell blocks of its layer; per cell, its projected row (three times while the
+/// rows are gathered and copied) and its votes; and the copies a sink makes to record the
+/// plan (as `join_bytes`).
+fn transfer_bytes(params: &TransferLabels, input: &PlanSchema) -> u128 {
+    const RECORDED_ID: u128 = 260;
+    const BLOCKS: u128 = 4;
+    let reference = &params.reference;
+    let (n_cells, n_features) = (
+        u128::from(input.atlas().n_cells),
+        u128::from(input.atlas().n_features),
+    );
+    let width = u128::from(reference.width);
+    let string = u128::from(ASSUMED_STRING_BYTES);
+    let of_reference = u128::from(reference.n_cells) * (16 * width + 32)
+        + u128::from(reference.n_features) * (24 * width + 96 + 2 * string)
+        + BLOCKS * u128::from(reference.largest_block) * 8;
+    let recorded = reference.features.len() as u128 * (RECORDED_ID + 4 * string);
+    of_reference + recorded + n_features * (8 * width + 16 + string) + n_cells * (12 * width + 96)
+}
+
 /// The state a cross-cell node keeps from its statistics passes, over its input.
 fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
     let n_cells = u128::from(input.atlas().n_cells);
@@ -1740,6 +1767,7 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                         + numbers as u128 * (16 + RECORDED_VALUE)
                 }
                 CrossCellOp::RemoveAmbient { params, .. } => ambient_bytes(params, input),
+                CrossCellOp::TransferLabels { params, .. } => transfer_bytes(params, input),
                 // The feature sums and IDs, then what a cell's features count for: the
                 // targets as a sparse matrix, and AUCell's order of the features.
                 CrossCellOp::ScoreGenes { params, .. } => {

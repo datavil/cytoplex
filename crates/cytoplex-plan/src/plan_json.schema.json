@@ -43,7 +43,7 @@
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells", "sample",
             "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "downsample_counts", "lsi", "highly_variable_genes", "pca", "with_cells",
-            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "annotate_cell_types", "regress_out", "remove_ambient", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
+            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "annotate_cell_types", "transfer_labels", "regress_out", "remove_ambient", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
       ]
@@ -97,6 +97,7 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "score_genes"}}}, "then": {"$ref": "#/$defs/score_genes"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "score_gene_sets"}}}, "then": {"$ref": "#/$defs/score_gene_sets"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "annotate_cell_types"}}}, "then": {"$ref": "#/$defs/annotate_cell_types"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "transfer_labels"}}}, "then": {"$ref": "#/$defs/transfer_labels"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "remove_ambient"}}}, "then": {"$ref": "#/$defs/remove_ambient"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_embedding"}}}, "then": {"$ref": "#/$defs/with_embedding"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "metacells"}}}, "then": {"$ref": "#/$defs/metacells"}},
@@ -619,6 +620,49 @@
         "min_probability": {"type": ["number", "null"], "description": "null: the best cell type."},
         "scores": {"enum": ["probability", "decision", null]},
         "prefix": {"type": "string"}
+      }
+    },
+    "transfer_labels": {
+      "required": ["layer", "reference", "n_neighbors", "metric", "min_overlap", "into", "embedding_into"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "layer": {"type": "string"},
+        "reference": {
+          "type": "object",
+          "description": "The annotated store, and what the plan was built on: a run refuses a store that differs.",
+          "required": ["path", "n_cells", "n_features", "label", "categories", "embedding", "loadings", "width", "layer", "features", "largest_block"],
+          "additionalProperties": false,
+          "properties": {
+            "path": {"type": "string"},
+            "n_cells": {"$ref": "#/$defs/uint"},
+            "n_features": {"$ref": "#/$defs/uint"},
+            "label": {"type": "string", "description": "Its cell column of labels."},
+            "categories": {"type": "array", "items": {"type": "string"}, "description": "Of the label, in order."},
+            "embedding": {"type": "string", "description": "The cell embedding of its PCA."},
+            "loadings": {"type": "string", "description": "The feature embedding of the loadings."},
+            "width": {"$ref": "#/$defs/uint", "description": "Components."},
+            "layer": {"type": "string", "description": "What the PCA was computed on, before any scaling."},
+            "scaling": {
+              "description": "null: the PCA read the layer itself.",
+              "type": ["object", "null"],
+              "required": ["zero_center"],
+              "additionalProperties": false,
+              "properties": {
+                "zero_center": {"type": "boolean"},
+                "max_value": {"type": ["number", "null"]}
+              }
+            },
+            "features": {"type": "array", "items": {"type": "string"}, "description": "The IDs of the features with a loading other than 0."},
+            "largest_block": {"$ref": "#/$defs/uint", "description": "Stored values of the layer's largest cell block, for the estimate."}
+          }
+        },
+        "n_neighbors": {"$ref": "#/$defs/uint"},
+        "n_components": {"$ref": "#/$defs/uint_or_null"},
+        "metric": {"enum": ["euclidean", "cosine"]},
+        "min_overlap": {"type": "number"},
+        "into": {"type": "string", "description": "The cell column of labels; its confidence is <into>_confidence."},
+        "embedding_into": {"type": "string"}
       }
     },
     "remove_ambient": {

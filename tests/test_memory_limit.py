@@ -73,6 +73,7 @@ TERMINALS = [
     "residual_pca",
     "tfidf_lsi",
     "gene_scores",
+    "transferred_labels",
     "sample_downsample",
     "cell_types",
     "ambient",
@@ -248,6 +249,15 @@ def _call(
         numbers = scores.drop("cell_id", "majority_voting").to_numpy()
         return lambda: _digest(np.array(labels), numbers)
 
+    def transferred_labels() -> Callable[[], str]:
+        # Scaled, so the reference's layer is read once through.
+        atlas = plan.transfer_labels(
+            store.parent / "reference.cpx", "group", into="type"
+        )
+        frame = atlas.select("type", "type_confidence", **run)
+        labels = frame["type"].cast(pl.String).to_list()
+        return lambda: _digest(np.array(labels), frame["type_confidence"].to_numpy())
+
     def ambient() -> Callable[[], str]:
         ids = plan.features.to_polars()["feature_id"]
         profile = pl.DataFrame({"feature_id": ids, "counts": range(1, len(ids) + 1)})
@@ -325,6 +335,7 @@ def _call(
         gene_scores,
         sample_downsample,
         cell_types,
+        transferred_labels,
         ambient,
         graph,
         to_polars,
@@ -399,6 +410,10 @@ def _write(
 def store(tmp_path_factory: pytest.TempPathFactory) -> Path:
     target = tmp_path_factory.mktemp("memory_limit") / "skewed.cpx"
     _write(target, N_CELLS, N_FULL)
+    some = cytoplex.scan(str(target)).sample(5_000, seed=0)
+    some = some.normalize_total(1e4, layer="counts").log1p()
+    some = some.scale(zero_center=False).pca(n_components=20, seed=0)
+    some.sink_zarr(target.parent / "reference.cpx")
     return target
 
 
@@ -607,6 +622,7 @@ def test_a_limit_that_cannot_hold_is_refused_before_reading(
     store: Path, tmp_path: Path, terminal: str
 ) -> None:
     emptied = _without_entries(store, tmp_path / "emptied.cpx")
+    shutil.copy(store.parent / "reference.cpx", tmp_path)
     target = tmp_path / "never"
     needed = _needed(emptied, terminal, target, threads=4)
     with pytest.raises(cytoplex.MemoryLimitError) as raised:

@@ -72,6 +72,7 @@ use crate::sample::SampleSize;
 use crate::scrublet::Scrublet;
 use crate::sink::Sink;
 use crate::tfidf::Tfidf;
+use crate::transfer_labels::{LabelReference, TransferLabels};
 use crate::tsne::{Tsne, TsneInit};
 use crate::umap::{Umap, UmapInit};
 use crate::with_columns::Columns;
@@ -269,6 +270,19 @@ enum Step {
         min_probability: Option<f64>,
         scores: Option<CellTypeScores>,
         prefix: String,
+    },
+    /// `transfer_labels` (issue #88): the reference by its path, with what the plan was
+    /// built on.
+    TransferLabels {
+        layer: String,
+        reference: LabelReference,
+        n_neighbors: u64,
+        /// `null` for all.
+        n_components: Option<u64>,
+        metric: Metric,
+        min_overlap: f64,
+        into: String,
+        embedding_into: String,
     },
     /// `remove_ambient` (issue #39): the profile by value, `ambient_counts[i]` of
     /// `feature_ids[i]`.
@@ -690,6 +704,16 @@ impl Step {
                     scores: params.scores,
                     prefix: params.prefix,
                 },
+                CrossCellOp::TransferLabels { layer, params } => Self::TransferLabels {
+                    layer,
+                    reference: params.reference.as_ref().clone(),
+                    n_neighbors: params.n_neighbors,
+                    n_components: params.n_components,
+                    metric: params.metric,
+                    min_overlap: params.min_overlap,
+                    into: params.into,
+                    embedding_into: params.embedding_into,
+                },
             },
             Plan::WithColumns(node) => match node.params().columns() {
                 Columns::Cells(columns) => Self::WithCells {
@@ -937,6 +961,7 @@ impl Step {
             Self::ScoreGenes { .. } => "score_genes",
             Self::ScoreGeneSets { .. } => "score_gene_sets",
             Self::AnnotateCellTypes { .. } => "annotate_cell_types",
+            Self::TransferLabels { .. } => "transfer_labels",
             Self::RemoveAmbient { .. } => "remove_ambient",
             Self::WithCells { .. } => "with_cells",
             Self::WithFeatures { .. } => "with_features",
@@ -1182,6 +1207,27 @@ impl Step {
                     min_probability,
                     scores,
                     prefix,
+                },
+            ),
+            Self::TransferLabels {
+                layer,
+                reference,
+                n_neighbors,
+                n_components,
+                metric,
+                min_overlap,
+                into,
+                embedding_into,
+            } => input.transfer_labels(
+                Some(&layer),
+                TransferLabels {
+                    n_neighbors,
+                    n_components,
+                    metric,
+                    min_overlap,
+                    into,
+                    embedding_into,
+                    ..TransferLabels::new(Arc::new(reference))
                 },
             ),
             Self::RemoveAmbient {

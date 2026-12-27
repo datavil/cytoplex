@@ -57,6 +57,7 @@ use crate::plan_schema::{PlanSchema, SparseMember};
 use crate::regress_out::Regressors;
 use crate::scrublet::Scrublet;
 use crate::tfidf::Tfidf;
+use crate::transfer_labels::TransferLabels;
 
 /// The flavour of `highly_variable_genes` (scanpy's `flavor`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -214,6 +215,14 @@ pub enum CrossCellOp {
         /// The model, CellTypist's arguments and the columns written.
         params: AnnotateCellTypes,
     },
+    /// Each cell's label by its nearest cells in an annotated reference store, from `layer`
+    /// projected into the reference's PCA (issue #88).
+    TransferLabels {
+        /// The input layer.
+        layer: String,
+        /// The reference, the search and the names written.
+        params: TransferLabels,
+    },
     /// The counts of `layer` less the ambient ones, as layer `into` (issue #39).
     RemoveAmbient {
         /// The input layer (counts).
@@ -359,6 +368,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::ScoreGenes { .. } => "SCORE_GENES",
             CrossCellOp::ScoreGeneSets { .. } => "SCORE_GENE_SETS",
             CrossCellOp::AnnotateCellTypes { .. } => "ANNOTATE_CELL_TYPES",
+            CrossCellOp::TransferLabels { .. } => "TRANSFER_LABELS",
             CrossCellOp::RemoveAmbient { .. } => "REMOVE_AMBIENT",
             CrossCellOp::NormalizePearsonResiduals { .. } => "NORMALIZE_PEARSON_RESIDUALS",
             CrossCellOp::RegressOut { .. } => "REGRESS_OUT",
@@ -377,6 +387,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::ScoreGenes { .. } => "score_genes",
             CrossCellOp::ScoreGeneSets { .. } => "score_gene_sets",
             CrossCellOp::AnnotateCellTypes { .. } => "annotate_cell_types",
+            CrossCellOp::TransferLabels { .. } => "transfer_labels",
             CrossCellOp::RemoveAmbient { .. } => "remove_ambient",
             CrossCellOp::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
             CrossCellOp::RegressOut { .. } => "regress_out",
@@ -491,6 +502,9 @@ impl LogicalNode for CrossCell {
             CrossCellOp::ScoreGenes { layer, params } => write!(formatter, "{layer:?} {params}"),
             CrossCellOp::ScoreGeneSets { layer, params } => write!(formatter, "{layer:?} {params}"),
             CrossCellOp::AnnotateCellTypes { layer, params } => {
+                write!(formatter, "{layer:?} {params}")
+            }
+            CrossCellOp::TransferLabels { layer, params } => {
                 write!(formatter, "{layer:?} {params}")
             }
             CrossCellOp::RemoveAmbient {
@@ -620,6 +634,9 @@ impl Transform for CrossCell {
             CrossCellOp::AnnotateCellTypes { params, .. } => {
                 with_cell_columns(input, params.columns())
             }
+            CrossCellOp::TransferLabels { params, .. } => {
+                with_cell_columns(input, params.columns()).with_embedding(params.embedding())
+            }
             CrossCellOp::RemoveAmbient {
                 layer,
                 into,
@@ -650,7 +667,8 @@ impl Transform for CrossCell {
             | CrossCellOp::Scrublet { .. }
             | CrossCellOp::ScoreGenes { .. }
             | CrossCellOp::ScoreGeneSets { .. }
-            | CrossCellOp::AnnotateCellTypes { .. } => None,
+            | CrossCellOp::AnnotateCellTypes { .. }
+            | CrossCellOp::TransferLabels { .. } => None,
         }
     }
 
@@ -667,7 +685,8 @@ impl Transform for CrossCell {
             | CrossCellOp::ScoreGenes { .. }
             | CrossCellOp::RemoveAmbient { .. }
             | CrossCellOp::ScoreGeneSets { .. }
-            | CrossCellOp::AnnotateCellTypes { .. } => None,
+            | CrossCellOp::AnnotateCellTypes { .. }
+            | CrossCellOp::TransferLabels { .. } => None,
         }
     }
 }

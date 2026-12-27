@@ -79,6 +79,7 @@ mod loess;
 mod lsi;
 mod metacells;
 mod neighbors;
+mod neighbors_between;
 mod neighbors_clusters;
 mod neighbors_exact;
 mod neighbors_gpu;
@@ -111,6 +112,8 @@ mod sink;
 mod statistics;
 mod subclusters;
 mod tfidf;
+mod transfer_labels;
+mod transfer_reference;
 mod transition_matrix;
 mod tsne;
 mod tsne_forces;
@@ -157,6 +160,8 @@ pub use statistics::{
     HvgValues, NodeStatistics, ScaleStatistics, Statistics,
 };
 pub use tfidf::TfidfStatistics;
+pub use transfer_labels::TransferStatistics;
+pub use transfer_reference::label_reference;
 pub use tsne::TsneStatistics;
 pub use umap::{UMAP_SMALL_GRAPH_CELLS, UmapLayout, UmapStatistics, find_ab_params, umap_layout};
 // The block type lives in cytoplex-store (the tile reader builds it, the writer consumes

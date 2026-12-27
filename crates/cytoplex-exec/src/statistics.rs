@@ -30,6 +30,7 @@ use crate::pearson::PearsonStatistics;
 use crate::regress_out::RegressionStatistics;
 use crate::scrublet_pass::ScrubletStatistics;
 use crate::tfidf::TfidfStatistics;
+use crate::transfer_labels::TransferStatistics;
 use crate::tsne::TsneStatistics;
 use crate::umap::UmapStatistics;
 
@@ -350,6 +351,8 @@ pub enum NodeStatistics {
     CellTypes(Box<CellTypeStatistics>),
     /// `remove_ambient`: the contamination (issue #39).
     Ambient(Box<AmbientStatistics>),
+    /// `transfer_labels`: the projected cells and their labels (issue #88).
+    TransferLabels(Box<TransferStatistics>),
     /// `with_embedding`: the given rows, keyed to the cells that reached the node
     /// (task 6.11; no statistics passes, one pass to find the cells after a cell filter).
     WithEmbedding(Box<GivenEmbedding>),

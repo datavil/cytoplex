@@ -21,6 +21,7 @@ import polars as pl
 import pytest
 from cytoplex import _cytoplex, cell_column, feature_column
 from fixtures.celltypist_models import model_bytes
+from fixtures.label_references import write_reference
 
 
 def _store(folder: Path) -> Path:
@@ -387,6 +388,7 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "score_genes_cell_cycle",
         "score_gene_sets",
         "annotate_cell_types",
+        "transfer_labels",
         "ambient_profile",
         "remove_ambient",
         "harmony_integrate",
@@ -418,6 +420,7 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
 def test_docstring_examples_run(tmp_path: Path, source: str) -> None:
     parser = doctest.DocTestParser()
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
+    reference = write_reference(tmp_path / f"{source}.cpx")
     for name, (runtime, stub) in _docstrings().items():
         docstring = runtime if source == "runtime" else stub
         assert docstring is not None, name
@@ -432,6 +435,7 @@ def test_docstring_examples_run(tmp_path: Path, source: str) -> None:
         )
         globs: dict[str, object] = {
             "model": model,
+            "reference": reference,
             "scan": _cytoplex.scan,
             "store": _store(folder),
             "cell_column": cell_column,

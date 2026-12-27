@@ -1221,6 +1221,28 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                 data.cells.with_column(values).unwrap();
             }
         }
+        CrossCellOp::TransferLabels {
+            layer: name,
+            params,
+        } => {
+            // A stand-in: the first label, each cell's total as every coordinate.
+            let totals: Vec<f64> = layer(data, name)?
+                .iter()
+                .map(|row| row.iter().sum::<f64>())
+                .collect();
+            let width = params.reference.width as usize;
+            let rows = totals.iter().map(|&total| vec![total; width]).collect();
+            data.embeddings
+                .insert(params.embedding_into.clone(), (Axis::Cells, rows));
+            let labels = vec![params.reference.categories[0].as_str(); totals.len()];
+            let confidence: Vec<f32> = totals.iter().map(|&total| total as f32).collect();
+            for column in [
+                Column::new(params.into.as_str().into(), labels),
+                Column::new(params.confidence_into().as_str().into(), confidence),
+            ] {
+                data.cells.with_column(column).unwrap();
+            }
+        }
         CrossCellOp::RemoveAmbient {
             layer: name,
             into,

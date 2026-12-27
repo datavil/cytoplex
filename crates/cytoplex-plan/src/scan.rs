@@ -57,7 +57,20 @@ enum Origin {
 /// (issue 77). It is not part of the plan: equal plans may differ in it, and the plan's JSON
 /// leaves it out, so a saved plan runs on a copy of its store.
 #[derive(Debug, Clone, Default)]
-struct StoreVersion(Arc<OnceLock<FileStamp>>);
+pub(crate) struct StoreVersion(Arc<OnceLock<FileStamp>>);
+
+impl StoreVersion {
+    /// The version set, or else what `now` gives the first time it is asked.
+    pub(crate) fn get_or(&self, now: impl FnOnce() -> Option<FileStamp>) -> Option<FileStamp> {
+        if self.0.get().is_none()
+            && let Some(stamp) = now()
+        {
+            // Another thread may have been first: its stamp is then this one's.
+            let _ = self.0.set(stamp);
+        }
+        self.0.get().copied()
+    }
+}
 
 impl PartialEq for StoreVersion {
     fn eq(&self, _: &Self) -> bool {
@@ -193,13 +206,7 @@ impl Scan {
     /// The version of the store this scan reads: the one it was built with, or for a plan
     /// that says none (from its JSON) what `now` gives the first time it is asked.
     pub fn version(&self, now: impl FnOnce() -> Option<FileStamp>) -> Option<FileStamp> {
-        if self.version.0.get().is_none()
-            && let Some(stamp) = now()
-        {
-            // Another thread may have been first: its stamp is then this scan's.
-            let _ = self.version.0.set(stamp);
-        }
-        self.version.0.get().copied()
+        self.version.get_or(now)
     }
 
     /// The store's schema, as read when the plan was built.

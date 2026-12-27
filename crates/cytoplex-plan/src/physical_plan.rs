@@ -480,6 +480,8 @@ fn execution(
                 },
                 // One pass gathers the layer's rows; the columns join the stream after.
                 CrossCellOp::Scrublet { .. } => streamed(1, true),
+                // One pass projects the cells; their labels join the stream after.
+                CrossCellOp::TransferLabels { .. } => streamed(1, true),
                 // One pass counts the clusters' votes, if there are clusters.
                 CrossCellOp::AnnotateCellTypes { params, .. } => {
                     streamed(u32::from(params.clusters.is_some()), true)

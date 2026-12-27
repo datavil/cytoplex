@@ -266,7 +266,7 @@ impl ScaleMap {
 /// scanpy's clip: above `max_value` becomes `max_value`, below `-max_value` becomes
 /// `-max_value` when `zero_center` (scanpy's `clip_array`; its sparse path without
 /// centring clips above only). NaN is kept.
-fn clip(value: f64, max_value: Option<f64>, zero_center: bool) -> f64 {
+pub(crate) fn clip(value: f64, max_value: Option<f64>, zero_center: bool) -> f64 {
     match max_value {
         Some(max) if value > max => max,
         Some(max) if zero_center && value < -max => -max,

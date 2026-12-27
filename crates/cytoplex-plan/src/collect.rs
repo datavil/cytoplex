@@ -23,6 +23,7 @@ use std::sync::Arc;
 use cytoplex_core::{AtlasSchema, Axis, ColumnSchema, FeatureIds};
 use cytoplex_error::CytoplexError;
 
+use crate::cross_cell::CrossCellOp;
 use crate::node::{Input, Node, NodeId, NodeState};
 use crate::plan::Plan;
 use crate::plan_json::replay_node;
@@ -127,10 +128,25 @@ impl Plan {
     /// The stores and `.h5ad` files this plan's data come from, which a sink may not write
     /// over (issue #31): the one the whole chain started from, across every `collect()` and
     /// `aggregate()`, and the temporary store of a live collected atlas.
+    /// The references of every `transfer_labels` are inputs too (issue #88).
     pub fn inputs(&self) -> impl Iterator<Item = &str> {
-        std::iter::successors(self.staged_nodes().last(), |lowest| {
-            lowest.root().writer()?.staged_nodes().last()
+        let stages = std::iter::successors(Some(self), |stage| {
+            let lowest = stage.staged_nodes().last()?;
+            lowest.root().writer().map(|writer| &**writer)
+        });
+        stages.flat_map(|stage| {
+            let sources = stage.staged_nodes().last();
+            let sources = sources.map(|lowest| lowest.root().source());
+            let references = stage.staged_nodes().filter_map(|node| match node {
+                Self::CrossCell(step) => match step.params().op() {
+                    CrossCellOp::TransferLabels { params, .. } => {
+                        Some(params.reference.path.as_str())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            });
+            sources.into_iter().chain(references)
         })
-        .map(|lowest| lowest.root().source())
     }
 }

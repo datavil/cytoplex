@@ -23,9 +23,9 @@ use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
     AmbientRna, AnnotateCellTypes, CellCycle, CellTypeModel, CellTypeScores, Cluster,
     ClusterMethod, CountTarget, Diffmap, Dpt, GeneSet, GeneSetMethod, GivenValues, HvgFlavor,
-    Metric, NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan, RestrictTo,
-    SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Sink, Tsne, TsneInit, Umap, UmapInit,
-    WithEmbedding,
+    LabelReference, Metric, NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan,
+    ReferenceScaling, RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Sink,
+    TransferLabels, Tsne, TsneInit, Umap, UmapInit, WithEmbedding,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -727,6 +727,37 @@ fn corpus() -> Vec<Arc<Plan>> {
         ..types
     };
     plans.push(base.annotate_cell_types(Some("counts"), types).unwrap());
+    // Labels of a reference, plain and scaled.
+    for scaling in [
+        None,
+        Some(ReferenceScaling {
+            zero_center: true,
+            max_value: Some(0.1 + 0.2),
+        }),
+    ] {
+        let reference = LabelReference::new(
+            "Ünï/ref.cpx".to_owned(),
+            40,
+            5,
+            ("kind".to_owned(), vec!["b".to_owned(), "a".to_owned()]),
+            ("X_ref".to_owned(), "X_ref_loadings".to_owned(), 2),
+            ("log1p".to_owned(), scaling),
+            vec!["G1".to_owned(), "G3".to_owned()],
+            9,
+        );
+        let params = TransferLabels::new(Arc::new(reference));
+        plans.push(base.transfer_labels(None, params.clone()).unwrap());
+        let params = TransferLabels {
+            n_neighbors: 40,
+            n_components: Some(1),
+            metric: Metric::Cosine,
+            min_overlap: 0.1 + 0.2,
+            into: "Ünï".to_owned(),
+            embedding_into: "X_new".to_owned(),
+            ..params
+        };
+        plans.push(base.transfer_labels(Some("counts"), params).unwrap());
+    }
     // Ambient RNA removal, estimated and given.
     for contamination in [None, Some(0.1 + 0.2)] {
         plans.push(

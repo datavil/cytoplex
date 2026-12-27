@@ -33,8 +33,8 @@ The examples run as doctests (`tests/test_llms_txt.py`) in a namespace holding e
 name of `cytoplex` and `cytoplex.qc`, and `store`: the path of a small `.cpx` store of 2
 cells (`AAAC-1`, `AAAG-1`) by 3 features (`CD3E`, `CD4`, `MS4A1`) with one integer
 layer `counts`; `store_with_members` is a copy whose schema also lists an embedding
-`X_pca` and a graph `connectivities`; `model` is the path of a CellTypist model of two
-cell types.
+`X_pca` and a graph `connectivities`; `reference` is the path of an annotated store with a
+PCA; `model` is the path of a CellTypist model of two cell types.
 
 Every public item with its signature, summary and example; `llms-full.txt` has the whole docstrings (parameters, returns, raises, copies).
 
@@ -1158,6 +1158,23 @@ Label each cell with a pretrained CellTypist model (celltypist's ``annotate``).
 ANNOTATE_CELL_TYPES "log1p" -> "predicted_labels" model="model.pkl" cell_types=2 features=2/3
 >>> labelled.select("predicted_labels", "conf_score").columns
 ['cell_id', 'predicted_labels', 'conf_score']
+```
+
+### Atlas.transfer_labels
+
+```python
+Atlas.transfer_labels(reference: str | os.PathLike[str], label: str, /, *, layer: str | None = None, embedding: str = 'X_pca', reference_layer: str | None = None, n_neighbors: int | None = None, n_components: int | None = None, metric: Literal['euclidean', 'cosine'] = 'euclidean', min_overlap: float | None = None, into: str | None = None, embedding_into: str | None = None) -> Atlas
+```
+
+Take over a label from the nearest cells of an annotated reference store (scanpy's ``tl.ingest``).
+
+```python
+>>> atlas = scan(store).normalize_total(1e4, layer="counts").log1p()
+>>> labelled = atlas.transfer_labels(reference, "cell_type", n_neighbors=2)
+>>> labelled.select("cell_type", "cell_type_confidence").columns
+['cell_id', 'cell_type', 'cell_type_confidence']
+>>> "X_pca" in labelled.embeddings
+True
 ```
 
 ### Atlas.ambient_profile

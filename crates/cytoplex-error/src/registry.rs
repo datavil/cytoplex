@@ -537,6 +537,30 @@ pub enum CytoplexError {
         /// The expression's axis: cells or features.
         expected: String,
     },
+    /// CP-E224: An atlas has too few of the features the reference's PCA uses (transfer_labels).
+    #[error("CP-E224: the atlas has {found} of the {features} features the PCA of the reference '{reference}' uses, fewer than min_overlap={min_overlap} asks for; missing: {missing}")]
+    ReferenceOverlap {
+        /// The path of the reference store.
+        reference: String,
+        /// The reference's PCA features that the atlas has.
+        found: u64,
+        /// The features the reference's PCA uses: those with a loading other than 0.
+        features: u64,
+        /// The least share accepted.
+        min_overlap: String,
+        /// The first missing features, quoted.
+        missing: String,
+    },
+    /// CP-E225: New cells cannot be projected into a reference store's PCA (transfer_labels).
+    #[error("CP-E225: transfer_labels cannot project cells into the reference '{reference}': {problem}")]
+    ReferenceUnusable {
+        /// The path of the reference store.
+        reference: String,
+        /// What is missing in the reference, or does not fit the new cells.
+        problem: String,
+        /// How to change the reference or the plan.
+        fix: String,
+    },
     /// CP-E301: A derived column is read after an upstream step changed its inputs.
     #[error("CP-E301: column '{column}' was computed before '{changed_by}' changed its inputs")]
     StaleColumn {
@@ -677,7 +701,7 @@ pub enum CytoplexError {
 
 impl CytoplexError {
     /// Every registered code, in `errors.toml` order.
-    pub const CODES: [&'static str; 68] = [
+    pub const CODES: [&'static str; 70] = [
         "CP-E101",
         "CP-E102",
         "CP-E103",
@@ -732,6 +756,8 @@ impl CytoplexError {
         "CP-E221",
         "CP-E222",
         "CP-E223",
+        "CP-E224",
+        "CP-E225",
         "CP-E301",
         "CP-E302",
         "CP-E303",
@@ -805,6 +831,8 @@ impl CytoplexError {
             Self::SizeNeedsRun { .. } => "CP-E221",
             Self::NameOnBothAxes { .. } => "CP-E222",
             Self::AxisMismatch { .. } => "CP-E223",
+            Self::ReferenceOverlap { .. } => "CP-E224",
+            Self::ReferenceUnusable { .. } => "CP-E225",
             Self::StaleColumn { .. } => "CP-E301",
             Self::NoLineage { .. } => "CP-E302",
             Self::NoRecipe { .. } => "CP-E303",
@@ -879,6 +907,8 @@ impl CytoplexError {
             Self::SizeNeedsRun { .. } => "PlanError",
             Self::NameOnBothAxes { .. } => "ResolutionError",
             Self::AxisMismatch { .. } => "AxisError",
+            Self::ReferenceOverlap { .. } => "PlanError",
+            Self::ReferenceUnusable { .. } => "PlanError",
             Self::StaleColumn { .. } => "StaleColumnError",
             Self::NoLineage { .. } => "LineageError",
             Self::NoRecipe { .. } => "LineageError",
@@ -1060,6 +1090,12 @@ impl CytoplexError {
             }
             Self::AxisMismatch { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e223"
+            }
+            Self::ReferenceOverlap { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e224"
+            }
+            Self::ReferenceUnusable { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e225"
             }
             Self::StaleColumn { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e301"
@@ -1270,6 +1306,12 @@ impl CytoplexError {
             }
             Self::AxisMismatch { axis, expected, .. } => {
                 format!("leave axis out, or pass axis='{expected}'; to work on the {axis}, write an expression of the {axis}")
+            }
+            Self::ReferenceOverlap { .. } => {
+                String::from("check that both have the same feature IDs (Ensembl IDs or symbols) and genome, and that no earlier step dropped the reference's features; a lower min_overlap accepts it, and each missing feature then counts as its mean in the reference")
+            }
+            Self::ReferenceUnusable { fix, .. } => {
+                format!("to use it, {fix}")
             }
             Self::StaleColumn { column, changed_by } => {
                 format!("call .recompute() on '{column}' after '{changed_by}', or read it before that step")
@@ -1583,6 +1625,18 @@ impl CytoplexError {
                 ("axis", FieldValue::Str(axis.clone())),
                 ("expression", FieldValue::Str(expression.clone())),
                 ("expected", FieldValue::Str(expected.clone())),
+            ],
+            Self::ReferenceOverlap { reference, found, features, min_overlap, missing } => vec![
+                ("reference", FieldValue::Str(reference.clone())),
+                ("found", FieldValue::Int(*found)),
+                ("features", FieldValue::Int(*features)),
+                ("min_overlap", FieldValue::Str(min_overlap.clone())),
+                ("missing", FieldValue::Str(missing.clone())),
+            ],
+            Self::ReferenceUnusable { reference, problem, fix } => vec![
+                ("reference", FieldValue::Str(reference.clone())),
+                ("problem", FieldValue::Str(problem.clone())),
+                ("fix", FieldValue::Str(fix.clone())),
             ],
             Self::StaleColumn { column, changed_by } => vec![
                 ("column", FieldValue::Str(column.clone())),
@@ -1923,6 +1977,18 @@ impl CytoplexError {
                 axis: "features".to_owned(),
                 expression: "cell_column('n_features') > 200".to_owned(),
                 expected: "cells".to_owned(),
+            },
+            Self::ReferenceOverlap {
+                reference: "reference.cpx".to_owned(),
+                found: 312,
+                features: 2000,
+                min_overlap: "0.8".to_owned(),
+                missing: "'ENSG00000187634', 'ENSG00000188976', ...".to_owned(),
+            },
+            Self::ReferenceUnusable {
+                reference: "reference.cpx".to_owned(),
+                problem: "it has no layer 'log1p', which its pca read".to_owned(),
+                fix: "write the reference with that layer in it".to_owned(),
             },
             Self::StaleColumn {
                 column: "n_features".to_owned(),
