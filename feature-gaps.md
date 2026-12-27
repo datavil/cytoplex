@@ -40,7 +40,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 12 | Integration metrics (scIB / scib-metrics) | missing | 6 | |
 | 13 | Diffusion map and diffusion pseudotime | present (`diffmap`, `dpt`, #41); no branchings | 6 | |
 | 14 | Compositional analysis (scCODA, tascCODA, Milo) | partial (cell counts per group through `select` + Polars) | 6 | |
-| 15 | Reference mapping (scArches / scVI query, label transfer) | partial (interop, 6.11) | 6 | |
+| 15 | Reference mapping (scArches / scVI query, label transfer) | label transfer in the reference's PCA: `transfer_labels` (issue #88); scArches and scVI queries through interop (6.11) | 6 | |
 | 16 | Multiple modalities in one store (CITE-seq ADT, Multiome) | partial (10x import keeps antibody features as genes; `modality()` handle exists, but format v0 reserves `modalities` and writes none) | 6 | |
 | 17 | t-SNE | present (`tsne`, #43) | 5 | |
 | 18 | PAGA | present (`paga`, #44); no RNA velocity, no start for `umap` | 5 | |
@@ -148,7 +148,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | [Dendrogram of groups](https://www.sc-best-practices.org/cellular-structure/annotation) | scanpy (`tl.dendrogram`) | Py | order clusters by similarity, check labels | missing | 3 |
 | [Marker dotplot and UMAP colouring](https://www.sc-best-practices.org/cellular-structure/annotation) | scanpy plotting | Py | manual annotation by markers | present (through cellestial, `docs/plotting.md`, 7.8) | 8 |
 | [CellTypist](https://www.sc-best-practices.org/cellular-structure/annotation) | celltypist | Py | pretrained logistic-regression labels with majority voting | present (`annotate_cell_types`) | 7 |
-| [Reference mapping (scArches / scVI query, CellMapper)](https://www.sc-best-practices.org/cellular-structure/annotation) | scvi-tools, cellmapper | Py | map a query onto a labelled reference | partial (interop, 6.11) | 6 |
+| [Reference mapping (scArches / scVI query, CellMapper)](https://www.sc-best-practices.org/cellular-structure/annotation) | scvi-tools, cellmapper | Py | map a query onto a labelled reference | partial (`transfer_labels` in the reference's PCA, as scanpy's `ingest`, issue #88; the models through interop, 6.11) | 6 |
 | [scVI](https://www.sc-best-practices.org/cellular-structure/integration) | scvi-tools | Py | VAE latent space corrected for batch | partial (interop: `to_anndata`, result back with `with_embedding`; tested in 6.11) | 8 |
 | [scANVI](https://www.sc-best-practices.org/cellular-structure/integration) | scvi-tools | Py | scVI using known labels | partial (interop, as scVI) | 6 |
 | [Harmony](https://www.sc-best-practices.org/cellular-structure/integration) | harmonypy / harmony | Py, R | linear correction of the PCA embedding; good on simple tasks | partial (interop, tested in 6.11) | 9 |

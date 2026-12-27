@@ -684,6 +684,36 @@ Polars.
     Like `adata.obs["leiden"].map(names)`, but a label you leave out keeps its name. Give two
     clusters the same name to merge them.
 
+-   ### Take labels from an annotated atlas
+
+    ```python
+    reference = atlas.pca(n_components=3, seed=0)
+    reference.sink_zarr("reference.cpx", overwrite=True)
+
+    new = atlas.transfer_labels(
+        "reference.cpx", "leiden", n_neighbors=3, into="cluster"
+    )
+    new.select("cluster", "cluster_confidence").tail(3)
+    ```
+
+    ```text
+    shape: (3, 3)
+    ┌─────────┬─────────┬────────────────────┐
+    │ cell_id ┆ cluster ┆ cluster_confidence │
+    │ ---     ┆ ---     ┆ ---                │
+    │ str     ┆ enum    ┆ f32                │
+    ╞═════════╪═════════╪════════════════════╡
+    │ cell7   ┆ 1       ┆ 1.0                │
+    │ cell8   ┆ 2       ┆ 0.666667           │
+    │ cell9   ┆ 2       ┆ 0.666667           │
+    └─────────┴─────────┴────────────────────┘
+    ```
+
+    Like `sc.tl.ingest`: each cell gets the most common label of its nearest reference
+    cells, and the share of them that have it. Save the reference with its labels and
+    `pca()`, and normalize the new cells the same way. Here the new cells are the
+    reference's own, to keep the example small.
+
 </div>
 
 ## Count and summarize

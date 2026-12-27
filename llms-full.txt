@@ -3525,8 +3525,9 @@ embedding : str, default="X_pca"
     The reference's PCA.
 reference_layer : str or None, default=None
     The reference's layer its PCA was computed on. Only a store that does not record it
-    (an imported ``.h5ad``) needs it; ``None`` then takes the layer named as ``layer``,
-    or the only one.
+    needs it: for an imported ``.h5ad``, ``None`` takes the layer named as ``layer``, or
+    the only one. If the layer came from an earlier store that is gone, name it only if
+    it was not scaled.
 n_neighbors : int, default=15
     How many reference cells vote.
 n_components : int or None, default=None

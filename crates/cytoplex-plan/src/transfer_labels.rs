@@ -4,7 +4,7 @@
 //! Does: name the reference by its path and hold what the plan was built on (its label's
 //! categories, the shape of its embedding, the layer and scaling its PCA was computed on,
 //! the features that PCA uses: [`LabelReference`]); find that layer in the plan that wrote
-//! the reference ([`Plan::embedding_origin`]); check the arguments, the share of the
+//! the reference ([`OriginSearch`]); check the arguments, the share of the
 //! reference's features this plan has ([`LabelReference::check_overlap`]) and the names of
 //! the cell columns and the cell embedding written. A cross-cell step (`CrossCellOp`): one
 //! pass over the layer projects the cells, then their neighbours among the reference's
@@ -271,7 +271,7 @@ impl fmt::Display for TransferLabels {
     }
 }
 
-/// The layer an embedding was computed from ([`Plan::embedding_origin`]).
+/// The layer an embedding was computed from ([`OriginSearch`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmbeddingInput {
     /// The layer the PCA read, or the one its `scale` read.
@@ -280,15 +280,39 @@ pub struct EmbeddingInput {
     pub scaling: Option<ReferenceScaling>,
 }
 
-/// What a plan says of the PCA behind one of its embeddings ([`Plan::embedding_origin`]).
+/// What the PCA behind a cell embedding was computed from ([`OriginSearch`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum EmbeddingOrigin {
-    /// No step of it wrote the embedding, or the user gave its values.
+    /// No step wrote the embedding, or the user gave its values.
     NotRecorded,
     /// Its PCA was computed from this.
     Pca(EmbeddingInput),
     /// New cells cannot be projected into it: why, as text.
     NotProjectable(String),
+}
+
+/// The search for what the PCA behind a cell embedding was computed from: through one
+/// plan, then the plan that wrote the store it scans, and so on. A PCA and its `scale` may
+/// be steps of different plans.
+#[derive(Debug, Clone)]
+pub struct OriginSearch {
+    /// The embedding, until its PCA is found.
+    embedding: String,
+    /// The layer that PCA read, whose writer is searched next.
+    layer: Option<String>,
+    /// What the steps after the current one wrote.
+    later: BTreeSet<Member>,
+}
+
+/// Who wrote a layer of a plan ([`Plan::layer_origin`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LayerOrigin {
+    /// A step that fits values to the cells it sees: its method.
+    Fitted(String),
+    /// A step that does not, or an aggregation.
+    CellByCell,
+    /// It is in the store the plan scans.
+    InStore,
 }
 
 /// Whether the step `node` fits values to the cells it sees, so that the same step on
@@ -306,60 +330,122 @@ fn fitted_to_its_cells(node: &Plan) -> bool {
     )
 }
 
-impl Plan {
-    /// What the PCA behind the cell embedding `embedding` of this plan's output was computed
-    /// from, if a step of the plan says. New cells cannot be projected into it if a step other
-    /// than a PCA wrote it, or the values that PCA read are gone or were fitted to this plan's
-    /// cells.
-    pub fn embedding_origin(&self, embedding: &str) -> EmbeddingOrigin {
-        let mut later: BTreeSet<Member> = BTreeSet::new();
-        let mut wanted: Option<String> = None;
-        for node in self.staged_nodes() {
+impl OriginSearch {
+    /// A search for the origin of the cell embedding `embedding`.
+    pub fn new(embedding: &str) -> Self {
+        Self {
+            embedding: embedding.to_owned(),
+            layer: None,
+            later: BTreeSet::new(),
+        }
+    }
+
+    /// The member searched for: the embedding, or the layer its PCA read.
+    pub fn wanted(&self) -> Member {
+        match &self.layer {
+            Some(layer) => Member::Layer(layer.clone()),
+            None => Member::Embedding(self.embedding.clone()),
+        }
+    }
+
+    /// The layer the embedding's PCA read, once that PCA is found.
+    pub fn layer(&self) -> Option<&str> {
+        self.layer.as_deref()
+    }
+
+    /// Search `plan`. `None` if the store it scans already had what is searched for: go on
+    /// with the plan that wrote that store.
+    pub fn through(&mut self, plan: &Plan) -> Option<EmbeddingOrigin> {
+        for node in plan.staged_nodes() {
+            if let Plan::Scan(scan) = node {
+                if scan.params().aggregated().is_some() {
+                    // The aggregation wrote what is above it: its input has other cells.
+                    return Some(match self.layer.take() {
+                        Some(layer) => EmbeddingOrigin::Pca(EmbeddingInput {
+                            layer,
+                            scaling: None,
+                        }),
+                        None => EmbeddingOrigin::NotRecorded,
+                    });
+                }
+                // A store, or a `collect()`, which writes nothing of its own.
+                continue;
+            }
             let writes = node_writes(node);
-            if let Some(layer) = &wanted {
-                if writes.contains(&Member::Layer(layer.clone())) {
-                    return scaled_input(node, layer, &later);
+            if writes.contains(&self.wanted()) {
+                if let Some(layer) = &self.layer {
+                    return Some(scaled_input(node, layer, &self.later));
                 }
-            } else if writes.contains(&Member::Embedding(embedding.to_owned())) {
-                let pca = match node {
-                    Self::CrossCell(step) => match step.params().op() {
-                        CrossCellOp::Pca { layer, .. } => Some(layer),
-                        _ => None,
-                    },
-                    // The store's own, or given by the user: what computed it is not in
-                    // the plan.
-                    Self::Scan(_) | Self::WithEmbedding(_) => return EmbeddingOrigin::NotRecorded,
-                    _ => None,
-                };
-                let Some(layer) = pca else {
-                    return EmbeddingOrigin::NotProjectable(format!(
-                        "its embedding '{embedding}' was written by {}, and only a pca has loadings \
-                         that project new cells",
-                        node.node().method()
-                    ));
-                };
-                if later.contains(&Member::Layer(layer.clone())) {
-                    return EmbeddingOrigin::NotProjectable(format!(
-                        "its pca read the layer '{layer}', which a later step replaced"
-                    ));
+                match self.pca_layer(node) {
+                    Ok(layer) => self.layer = Some(layer),
+                    Err(settled) => return Some(settled),
                 }
-                wanted = Some(layer.clone());
             }
-            later.extend(writes);
-            if let Self::Scan(scan) = node
-                && scan.params().aggregated().is_some()
-            {
-                // The aggregation wrote what is above it: its input has other cells.
-                break;
+            self.later.extend(writes);
+        }
+        None
+    }
+
+    /// The layer read by `node`, which wrote the embedding, if it is a PCA.
+    fn pca_layer(&self, node: &Plan) -> Result<String, EmbeddingOrigin> {
+        let layer = match node {
+            Plan::CrossCell(step) => match step.params().op() {
+                CrossCellOp::Pca { layer, .. } => Some(layer),
+                _ => None,
+            },
+            // Given by the user: what computed it is not in the plan.
+            Plan::WithEmbedding(_) => return Err(EmbeddingOrigin::NotRecorded),
+            _ => None,
+        };
+        let problem = match layer {
+            Some(layer) if self.later.contains(&Member::Layer(layer.clone())) => {
+                format!("its pca read the layer '{layer}', which a later step replaced")
+            }
+            Some(layer) => return Ok(layer.clone()),
+            None => format!(
+                "its embedding '{}' was written by {}, and only a pca has loadings that project \
+                 new cells",
+                self.embedding,
+                node.node().method()
+            ),
+        };
+        Err(EmbeddingOrigin::NotProjectable(problem))
+    }
+}
+
+impl Plan {
+    /// Who wrote the layer `layer` of this plan's output.
+    ///
+    /// # Errors
+    /// Those of [`Plan::recorded`].
+    pub fn layer_origin(self: &Arc<Self>, layer: &str) -> Result<LayerOrigin, CytoplexError> {
+        let member = Member::Layer(layer.to_owned());
+        for node in self.recorded()?.staged_nodes() {
+            if let Self::Scan(scan) = node {
+                if scan.params().aggregated().is_some() {
+                    return Ok(LayerOrigin::CellByCell);
+                }
+            } else if node_writes(node).contains(&member) {
+                return Ok(if fitted_to_its_cells(node) {
+                    LayerOrigin::Fitted(node.node().method().to_owned())
+                } else {
+                    LayerOrigin::CellByCell
+                });
             }
         }
-        match wanted {
-            Some(layer) => EmbeddingOrigin::Pca(EmbeddingInput {
-                layer,
-                scaling: None,
-            }),
-            None => EmbeddingOrigin::NotRecorded,
-        }
+        Ok(LayerOrigin::InStore)
+    }
+
+    /// The `CP-E215` of `transfer_labels` for a `layer` of the new cells that the step `by`
+    /// fitted to them.
+    pub fn layer_fitted_to_new_cells(layer: &str, by: &str) -> CytoplexError {
+        Self::invalid_argument(
+            METHOD,
+            "layer",
+            &quoted(layer),
+            &format!("{by} fitted its values to the new cells, not to the reference's"),
+            "the layer before it; a scaled reference's own scaling is applied to the new cells",
+        )
     }
 
     /// This plan with labels taken over from `params.reference`: each cell is projected from
@@ -390,22 +476,8 @@ impl Plan {
                 "a store read by cytoplex",
             ));
         }
-        let member = Member::Layer(layer.clone());
-        if let Some(writer) = self
-            .staged_nodes()
-            .find(|node| node_writes(node).contains(&member))
-            && fitted_to_its_cells(writer)
-        {
-            let by = writer.node().method();
-            return Err(Self::invalid_argument(
-                METHOD,
-                "layer",
-                &quoted(&layer),
-                &format!(
-                    "{by} fitted its values to the cells of this plan, not to the reference's"
-                ),
-                "the layer before it; a scaled reference's own scaling is applied to the new cells",
-            ));
+        if let LayerOrigin::Fitted(by) = self.layer_origin(&layer)? {
+            return Err(Self::layer_fitted_to_new_cells(&layer, &by));
         }
         for (parameter, value, most, what) in [
             (

@@ -1690,11 +1690,14 @@ fn ambient_bytes(params: &AmbientRna, input: &PlanSchema) -> u128 {
 /// What `transfer_labels` keeps (issue #88): of the reference, its embedding (as stored and
 /// two `float32` copies), its labels, its loadings (as stored and as `float64`), its IDs and
 /// up to 4 cell blocks of its layer; per cell, its projected row (three times while the
-/// rows are gathered and copied) and its votes; and the copies a sink makes to record the
-/// plan (as `join_bytes`).
+/// rows are gathered and copied), its `n_neighbors` neighbours and its votes; what the search
+/// keeps of the cells it compares at once; and the copies a sink makes to record the plan (as
+/// `join_bytes`).
 fn transfer_bytes(params: &TransferLabels, input: &PlanSchema) -> u128 {
     const RECORDED_ID: u128 = 260;
     const BLOCKS: u128 = 4;
+    // 128 cells a task, on 32 threads.
+    const SEARCHED_AT_ONCE: u128 = 128 * 32;
     let reference = &params.reference;
     let (n_cells, n_features) = (
         u128::from(input.atlas().n_cells),
@@ -1706,7 +1709,14 @@ fn transfer_bytes(params: &TransferLabels, input: &PlanSchema) -> u128 {
         + u128::from(reference.n_features) * (24 * width + 96 + 2 * string)
         + BLOCKS * u128::from(reference.largest_block) * 8;
     let recorded = reference.features.len() as u128 * (RECORDED_ID + 4 * string);
-    of_reference + recorded + n_features * (8 * width + 16 + string) + n_cells * (12 * width + 96)
+    let k = u128::from(params.n_neighbors);
+    // Its smallest keys, and up to twice 4,096 candidates before it gives up the filter.
+    let searched = n_cells.min(SEARCHED_AT_ONCE) * (4 * k + 32 * k.min(4096));
+    of_reference
+        + recorded
+        + n_features * (8 * width + 16 + string)
+        + n_cells * (12 * width + 96 + 4 * k)
+        + searched
 }
 
 /// The state a cross-cell node keeps from its statistics passes, over its input.

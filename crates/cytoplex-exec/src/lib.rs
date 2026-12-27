@@ -161,7 +161,7 @@ pub use statistics::{
 };
 pub use tfidf::TfidfStatistics;
 pub use transfer_labels::TransferStatistics;
-pub use transfer_reference::label_reference;
+pub use transfer_reference::{check_layer_of_new_cells, label_reference};
 pub use tsne::TsneStatistics;
 pub use umap::{UMAP_SMALL_GRAPH_CELLS, UmapLayout, UmapStatistics, find_ab_params, umap_layout};
 // The block type lives in cytoplex-store (the tile reader builds it, the writer consumes

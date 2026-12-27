@@ -157,7 +157,8 @@ pub use sink::Sink;
 pub use take_cells::TakeCells;
 pub use tfidf::Tfidf;
 pub use transfer_labels::{
-    EmbeddingInput, EmbeddingOrigin, LabelReference, ReferenceScaling, TransferLabels,
+    EmbeddingInput, EmbeddingOrigin, LabelReference, LayerOrigin, OriginSearch, ReferenceScaling,
+    TransferLabels,
 };
 pub use tsne::{TSNE_EXAGGERATED_EPOCHS, Tsne, TsneInit};
 pub use umap::{UMAP_MAX_COMPONENTS, Umap, UmapInit};

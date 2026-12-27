@@ -3610,6 +3610,28 @@ the fastest call of two processes of 3 calls each. Peak: what the first call add
 - **The peak is the layer**, held for the second pass. With `memory_limit="400MB"` it is 282 MB and
   the call takes 3.0 s.
 
+## Label transfer against scanpy's ingest (issue #88)
+
+Dec 27, 2026, Apple M4 Pro (12 cores), lightly loaded, scanpy 1.12.5. Two bone marrow samples (`s1d1`
+as the reference, `s1d3` as the new cells; 36,601 genes, a PCA of 50 components on 2,000 of them,
+Leiden clusters as labels), and the same resampled to 30,000 cells each. Seconds: the fastest of 4
+calls, and the first, in which pynndescent compiles. cytoplex reads both stores each time; `ingest`
+has both in memory, with the reference's neighbours and UMAP computed before. Peak: what the first
+call adds to the process.
+
+| Reference x new cells | cytoplex (s) | first call | `ingest` (s) | first call | cytoplex peak (MB) | `ingest` peak (MB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 8,713 x 8,328 | 0.23 | 0.43 | 1.0 | 10.7 | 580 | 443 |
+| 29,608 x 29,822 | 0.51 | 0.70 | 2.3 | 12.2 | 749 | 659 |
+
+- **cytoplex adds more memory**, though `ingest`'s inputs are in memory before and not counted.
+- **The search is exact**, so its time grows with the reference's cells times the new ones;
+  `ingest`'s approximate search will win for some larger reference. That was not measured.
+- **The least memory limit is slow:** the larger input accepts 391 MB, then adds 176 MB and takes
+  61 s, as its blocks shrink to a cell.
+- The coordinates agree within 8e-7 of the largest; 98% and 96% of the labels are equal, the rest
+  being ties or neighbours the approximate search missed.
+
 ## PAGA against scanpy (issue #44)
 
 Dec 26, 2026, Apple M4 Pro (12 cores), scanpy 1.12.5; `paga` on one graph (15 neighbours) and the

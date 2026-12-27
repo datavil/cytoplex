@@ -3568,8 +3568,9 @@ impl Atlas {
     ///     The reference's PCA.
     /// reference_layer : str or None, default=None
     ///     The reference's layer its PCA was computed on. Only a store that does not record it
-    ///     (an imported ``.h5ad``) needs it; ``None`` then takes the layer named as ``layer``,
-    ///     or the only one.
+    ///     needs it: for an imported ``.h5ad``, ``None`` takes the layer named as ``layer``, or
+    ///     the only one. If the layer came from an earlier store that is gone, name it only if
+    ///     it was not scaled.
     /// n_neighbors : int, default=15
     ///     How many reference cells vote.
     /// n_components : int or None, default=None
@@ -3659,6 +3660,7 @@ impl Atlas {
         let metric = chain::metric(METHOD, metric).map_err(|error| to_py_err(py, &error))?;
         let plan = py.detach(|| {
             let layer = self.plan.input_layer(METHOD, layer)?;
+            cytoplex_exec::check_layer_of_new_cells(&self.plan, &layer)?;
             let found = cytoplex_exec::label_reference(
                 &reference,
                 label,

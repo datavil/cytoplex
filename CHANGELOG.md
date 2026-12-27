@@ -16,6 +16,11 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0
 
 ### Added
 
+- `transfer_labels("reference.cpx", "cell_type")` takes over a label from an annotated store, as
+  scanpy's `tl.ingest`: projects the new cells into the reference's PCA, gives each the most frequent
+  label of its 15 nearest reference cells, and writes the share that agrees as
+  `cell_type_confidence`. A scaled reference and features only one side has are handled; a reference
+  or a layer that does not fit is refused (`CP-E224`, `CP-E225`). (#88)
 - [From Seurat to cytoplex](docs/seurat_migration.md): the calls closest to Seurat's defaults, and what
   cannot be matched. (#82)
 - `rank_genes_groups(mean_in_log_space=False)`, as scanpy 1.13's: the log fold change compares the

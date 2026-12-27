@@ -520,6 +520,63 @@ def test_which_layer_the_pca_read(tmp_path: Path) -> None:
     assert raised.value.code == "CP-E215"
 
 
+@pytest.mark.parametrize("centred", [False, True])
+def test_a_scale_and_its_pca_apart(tmp_path: Path, *, centred: bool) -> None:
+    """The scaling is found when ``scale`` ran in an earlier ``collect()`` or an earlier
+    store than ``pca``; it was taken for an unscaled reference."""
+    new = _small(tmp_path / "new.cpx", [[1.5, 1.6, 0], [2, 9, 1]])
+    first = _small(tmp_path / "first.cpx", _ROWS, kinds=list("aaabbb"))
+    args: dict[str, Any] = {"layer": "scaled", "n_components": 2, "seed": 0}
+    plan = _scan(first).scale(zero_center=centred)
+    plan.sink_zarr(tmp_path / "scaled.cpx")
+    apart = {
+        "one": plan.pca(**args),
+        "collected": plan.collect().pca(**args),
+        "collected twice": plan.collect().pca(**args).collect(),
+        "collected last": plan.pca(**args).collect(),
+        "stores": cytoplex.scan(tmp_path / "scaled.cpx").pca(**args),
+    }
+    found: list[Any] = []
+    for name, reference in apart.items():
+        reference.sink_zarr(tmp_path / f"{name}.cpx")
+        atlas = _scan(new).transfer_labels(
+            tmp_path / f"{name}.cpx", "kind", n_neighbors=2
+        )
+        assert "scaled=true" in str(atlas), name
+        found.append(atlas.embedding("X_pca").to_numpy())
+        assert_close(found[-1], found[0], absolute=1e-5)
+    # Without the store that says so, nobody knows that the layer was scaled.
+    (tmp_path / "scaled.cpx").unlink()
+    with pytest.raises(cytoplex.PlanError, match="reference_layer='scaled'") as raised:
+        _scan(new).transfer_labels(tmp_path / "stores.cpx", "kind", n_neighbors=2)
+    assert raised.value.code == "CP-E225"
+
+
+def test_new_cells_scaled_in_an_earlier_run(tmp_path: Path) -> None:
+    new = _small(tmp_path / "new.cpx", _ROWS)
+    reference = _small(tmp_path / "ref.cpx", _ROWS, kinds=list("aaabbb"), pca=True)
+    scaled = _scan(new).scale(zero_center=False)
+    scaled.sink_zarr(tmp_path / "scaled.cpx")
+    stored = cytoplex.scan(tmp_path / "scaled.cpx")
+    for atlas in (scaled, scaled.collect(), stored, stored.collect()):
+        with pytest.raises(cytoplex.PlanError, match="scale fitted") as raised:
+            atlas.transfer_labels(reference, "kind", layer="scaled", n_neighbors=2)
+        assert raised.value.code == "CP-E215"
+        atlas.transfer_labels(reference, "kind", layer="log1p", n_neighbors=2)
+
+
+def test_the_estimate_counts_the_neighbours(split: tuple[Any, Any, Path]) -> None:
+    folder = split[2]
+
+    def estimate(n_neighbors: int) -> int:
+        atlas = _scan(folder / "new.cpx").transfer_labels(
+            folder / "reference.cpx", "kind", n_neighbors=n_neighbors
+        )
+        return atlas.estimate()["peak_memory"]
+
+    assert estimate(2000) - estimate(15) >= 700 * 4 * 1985
+
+
 def test_an_earlier_store_that_is_gone(tmp_path: Path) -> None:
     """The scaling is recorded in the store its PCA was written to. A plan built while it was
     there runs without it; a new one is refused rather than projected without scaling."""

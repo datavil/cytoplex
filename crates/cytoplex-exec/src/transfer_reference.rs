@@ -20,7 +20,10 @@ use std::sync::Arc;
 
 use cytoplex_core::{AtlasSchema, Axis, ColumnDtype, suggest};
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::{EmbeddingOrigin, LabelReference, ReferenceScaling, loadings_name};
+use cytoplex_plan::{
+    EmbeddingInput, EmbeddingOrigin, LabelReference, LayerOrigin, Member, OriginSearch, Plan,
+    ReferenceScaling, loadings_name,
+};
 use cytoplex_store::{
     AtlasSource, AxisSelection, CellBlock, CellValues, FloatValues, LayerReader, StoreStorage,
     TableAxis, TileGrid,
@@ -84,39 +87,105 @@ pub fn label_reference(
     })
 }
 
-/// What the store's provenance says the PCA `embedding` was computed from. If the plan that
-/// wrote the store found the embedding in the store it scanned (a PCA in one run, labels in
-/// the next), that store's provenance says it, and so on. Not recorded if none of them does,
-/// or an earlier store is gone. An earlier store may have been replaced since: that is safe,
-/// as [`Reference::projection`] checks the answer.
-fn recorded_origin(
-    source: &AtlasSource,
-    embedding: &str,
-) -> Result<EmbeddingOrigin, CytoplexError> {
+/// What the provenance of a store says of the PCA behind an embedding.
+enum Recorded {
+    Nothing,
+    Input(EmbeddingInput),
+    /// The PCA read `layer`, which was in the store `gone`, and that cannot be read any more:
+    /// it may have been scaled.
+    Layer {
+        layer: String,
+        gone: PathBuf,
+    },
+    /// New cells cannot be projected into it: why.
+    Problem(String),
+}
+
+/// The plan that wrote the store a plan scans.
+enum Earlier {
+    Found(Arc<Plan>),
+    /// The store was imported: no plan wrote it.
+    Imported,
+    /// It is gone, or another store without `wanted` is there now.
+    Gone(PathBuf),
+}
+
+/// The plan that wrote the store `plan` scans, whose member `wanted` is asked about.
+fn earlier_plan(plan: &Plan, wanted: &Member, seen: &mut BTreeSet<PathBuf>) -> Earlier {
+    let source = plan.staged_nodes().last().map(|root| root.root().source());
+    let path = PathBuf::from(source.unwrap_or_default());
+    if !seen.insert(path.clone()) {
+        return Earlier::Gone(path);
+    }
+    let found = AtlasSource::scan_store(&path).and_then(|store| {
+        let schema = store.schema()?;
+        let has_it = match wanted {
+            Member::Layer(name) => schema.layers.iter().any(|layer| layer.name == *name),
+            Member::Embedding(name) => schema.embeddings.iter().any(|e| e.name == *name),
+            _ => false,
+        };
+        Ok((has_it, provenance_plan(&store)))
+    });
+    match found {
+        Ok((true, Ok(plan))) => Earlier::Found(plan),
+        Ok((true, Err(CytoplexError::NoProvenancePlan { .. }))) => Earlier::Imported,
+        _ => Earlier::Gone(path),
+    }
+}
+
+/// What the store's provenance says the PCA `embedding` was computed from. What the plan that
+/// wrote the store found in the store it scanned (a `scale` or a PCA in one run, labels in
+/// the next) is searched for in that store's provenance, and so on.
+fn recorded_origin(source: &AtlasSource, embedding: &str) -> Result<Recorded, CytoplexError> {
     let mut plan = match provenance_plan(source) {
         Ok(plan) => plan,
-        Err(CytoplexError::NoProvenancePlan { .. }) => return Ok(EmbeddingOrigin::NotRecorded),
+        Err(CytoplexError::NoProvenancePlan { .. }) => return Ok(Recorded::Nothing),
         Err(error) => return Err(error),
     };
-    let own = plan.embedding_origin(embedding);
-    if own != EmbeddingOrigin::NotRecorded {
-        return Ok(own);
-    }
+    let mut search = OriginSearch::new(embedding);
     let mut seen = BTreeSet::from([source.path().to_path_buf()]);
-    while let Some(root) = plan.staged_nodes().last() {
-        let path = PathBuf::from(root.root().source());
-        if !seen.insert(path.clone()) {
-            break;
+    loop {
+        match search.through(&plan) {
+            Some(EmbeddingOrigin::NotRecorded) => return Ok(Recorded::Nothing),
+            Some(EmbeddingOrigin::Pca(input)) => return Ok(Recorded::Input(input)),
+            Some(EmbeddingOrigin::NotProjectable(why)) => return Ok(Recorded::Problem(why)),
+            None => {}
         }
-        let earlier = AtlasSource::scan_store(&path).and_then(|store| provenance_plan(&store));
-        let Ok(earlier) = earlier else { break };
-        match earlier.embedding_origin(embedding) {
-            EmbeddingOrigin::NotRecorded => plan = earlier,
-            EmbeddingOrigin::Pca(input) => return Ok(EmbeddingOrigin::Pca(input)),
-            EmbeddingOrigin::NotProjectable(_) => break,
+        let layer = search.layer().map(str::to_owned);
+        plan = match (earlier_plan(&plan, &search.wanted(), &mut seen), layer) {
+            (Earlier::Found(plan), _) => plan,
+            (Earlier::Imported | Earlier::Gone(_), None) => return Ok(Recorded::Nothing),
+            (Earlier::Imported, Some(layer)) => {
+                return Ok(Recorded::Input(EmbeddingInput {
+                    layer,
+                    scaling: None,
+                }));
+            }
+            (Earlier::Gone(gone), Some(layer)) => return Ok(Recorded::Layer { layer, gone }),
+        };
+    }
+}
+
+/// Refuse a `layer` of the new cells in `plan` that a step fitted to them, in this plan or in
+/// one that wrote a store before it.
+///
+/// # Errors
+/// `CP-E215`.
+pub fn check_layer_of_new_cells(plan: &Arc<Plan>, layer: &str) -> Result<(), CytoplexError> {
+    let wanted = Member::Layer(layer.to_owned());
+    let mut seen = BTreeSet::new();
+    let mut plan = plan.recorded()?;
+    loop {
+        match plan.layer_origin(layer)? {
+            LayerOrigin::Fitted(by) => return Err(Plan::layer_fitted_to_new_cells(layer, &by)),
+            LayerOrigin::CellByCell => return Ok(()),
+            LayerOrigin::InStore => {}
+        }
+        match earlier_plan(&plan, &wanted, &mut seen) {
+            Earlier::Found(earlier) => plan = earlier,
+            Earlier::Imported | Earlier::Gone(_) => return Ok(()),
         }
     }
-    Ok(EmbeddingOrigin::NotRecorded)
 }
 
 fn describe(
@@ -172,9 +241,28 @@ fn describe(
         })?;
 
     let recorded = match recorded_origin(source, embedding)? {
-        EmbeddingOrigin::NotRecorded => None,
-        EmbeddingOrigin::Pca(input) => Some(input),
-        EmbeddingOrigin::NotProjectable(problem) => {
+        Recorded::Nothing => None,
+        Recorded::Input(input) => Some(input),
+        // Named by the user, or by a plan built while the earlier store was there.
+        Recorded::Layer { layer: read, .. } if layer.is_some() => Some(EmbeddingInput {
+            layer: read,
+            scaling: None,
+        }),
+        Recorded::Layer { layer: read, gone } => {
+            return Err(unusable(
+                &path,
+                format!(
+                    "its pca read the layer '{read}', and whether that was scaled is recorded in \
+                     '{}', which is no longer there",
+                    gone.display()
+                ),
+                &format!(
+                    "pass reference_layer='{read}' if that layer was normalized cell by cell and \
+                     not scaled; else run scale and pca on the reference again"
+                ),
+            ));
+        }
+        Recorded::Problem(problem) => {
             return Err(unusable(
                 &path,
                 problem,

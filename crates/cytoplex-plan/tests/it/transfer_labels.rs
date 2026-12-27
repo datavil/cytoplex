@@ -1,6 +1,6 @@
 //! Issue #88: the plan node of `transfer_labels`: what it writes, what it refuses, the
 //! names it chooses, which stores a sink may not write over, and what
-//! `Plan::embedding_origin` says about the PCA of a reference.
+//! `OriginSearch` says about the PCA of a reference.
 #![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
@@ -8,8 +8,8 @@ use std::sync::Arc;
 use cytoplex_core::{Axis, ColumnDtype};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    CrossCellOp, EmbeddingInput, EmbeddingOrigin, LabelReference, Plan, ReferenceScaling,
-    TransferLabels,
+    CrossCellOp, EmbeddingInput, EmbeddingOrigin, LabelReference, OriginSearch, Plan,
+    ReferenceScaling, TransferLabels,
 };
 
 use crate::support::scan;
@@ -155,16 +155,24 @@ fn the_reference_is_an_input_of_the_plan() {
 #[test]
 fn embedding_origin_names_the_layer_a_pca_was_computed_on() {
     let base = scan();
-    let input = |plan: &Arc<Plan>, name: &str| plan.embedding_origin(name);
+    let input = |plan: &Arc<Plan>, name: &str| OriginSearch::new(name).through(plan);
     // The store's own embedding: no step says.
-    assert_eq!(input(&base, "X_pca"), EmbeddingOrigin::NotRecorded);
+    assert_eq!(input(&base, "X_pca"), None);
     let pca = |plan: &Arc<Plan>, layer: &str| plan.pca(Some(layer), "X", 2, 0, None).unwrap();
     let plain = pca(&base, "log1p");
+    // The PCA is found; its layer was in the store, whose own plan is next.
+    let mut search = OriginSearch::new("X");
+    assert_eq!(search.through(&plain), None);
+    assert_eq!(search.layer(), Some("log1p"));
+    let logged = base.log1p(Some("counts"), "fresh").unwrap();
     let expected = EmbeddingInput {
-        layer: "log1p".to_owned(),
+        layer: "fresh".to_owned(),
         scaling: None,
     };
-    assert_eq!(input(&plain, "X"), EmbeddingOrigin::Pca(expected));
+    assert_eq!(
+        input(&pca(&logged, "fresh"), "X"),
+        Some(EmbeddingOrigin::Pca(expected))
+    );
 
     let scaled = base
         .scale(Some("log1p"), "scaled", false, Some(3.0))
@@ -178,7 +186,7 @@ fn embedding_origin_names_the_layer_a_pca_was_computed_on() {
     };
     assert_eq!(
         input(&pca(&scaled, "scaled"), "X"),
-        EmbeddingOrigin::Pca(expected)
+        Some(EmbeddingOrigin::Pca(expected))
     );
 
     // The layer scaled in place, replaced after the PCA, or fitted to the cells.
@@ -192,7 +200,7 @@ fn embedding_origin_names_the_layer_a_pca_was_computed_on() {
         (replaced, "a later step replaced"),
         (pca(&fitted, "residuals"), "fitted to the reference's own"),
     ] {
-        let EmbeddingOrigin::NotProjectable(problem) = input(&plan, "X") else {
+        let Some(EmbeddingOrigin::NotProjectable(problem)) = input(&plan, "X") else {
             panic!("{text}")
         };
         assert!(problem.contains(text), "{problem}");
