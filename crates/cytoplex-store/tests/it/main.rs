@@ -16,6 +16,7 @@ mod densest_block;
 mod export_h5ad;
 mod gene_symbols;
 mod h5ad_writer;
+mod import_modalities;
 mod layer_format;
 mod members;
 mod missing_values;

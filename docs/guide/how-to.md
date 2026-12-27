@@ -891,6 +891,9 @@ Polars frame write `pl.col`; on an atlas write `cp.col`.
     Give `convert` the Cell Ranger folder or the `.h5` file. It writes one `.cpx` file; from
     then on, start with `scan`. `layout="folder"` writes a folder instead.
 
+    With proteins in the file (CITE-seq), give each feature type its own modality, or split
+    them before normalizing: [Several modalities](modalities.md#make-one-from-a-10x-file).
+
 -   ### Go on in scanpy
 
     ```python

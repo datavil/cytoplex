@@ -19,7 +19,7 @@ use crate::errors::to_py_err;
 /// Import `source` into a new cytoplex store at `target`.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (source, target, /, *, layer, raw_layer, on_duplicate_ids, symbol, layout, overwrite))]
+#[pyo3(signature = (source, target, /, *, layer, raw_layer, on_duplicate_ids, symbol, modalities, layout, overwrite))]
 #[allow(clippy::too_many_arguments)]
 pub fn convert(
     py: Python<'_>,
@@ -29,18 +29,22 @@ pub fn convert(
     raw_layer: Option<String>,
     on_duplicate_ids: &str,
     symbol: Option<String>,
+    modalities: Option<Vec<(String, String)>>,
     layout: &str,
     overwrite: bool,
 ) -> PyResult<()> {
-    let options = options(
-        py,
-        layer,
-        raw_layer,
-        on_duplicate_ids,
-        symbol,
-        layout,
-        overwrite,
-    )?;
+    let options = ConvertOptions {
+        modalities,
+        ..options(
+            py,
+            layer,
+            raw_layer,
+            on_duplicate_ids,
+            symbol,
+            layout,
+            overwrite,
+        )?
+    };
     let left_out = py
         .detach(|| cytoplex_store::convert(&source, &target, &options))
         .map_err(|error| to_py_err(py, &error))?;

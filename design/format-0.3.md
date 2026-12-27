@@ -1,7 +1,7 @@
 # Store format 0.3: a proposal
 
 Status: decisions 1 to 4 were accepted by the user on Dec 19, 2026, and 8 on Dec 21, 2026; 5
-to 7 are still recommendations. Steps 5 and 6 of §9 are built. It covers
+to 7 are still recommendations. Steps 5 to 8 of §9 are built. It covers
 [#16](https://github.com/datavil/cytoplex/issues/16) and
 [#42](https://github.com/datavil/cytoplex/issues/42) in one format change, and splits the work
 for [#51](https://github.com/datavil/cytoplex/issues/51). The rules move to
@@ -233,6 +233,15 @@ cp.convert("cite.h5mu", "cite.cpx")  # modalities come from the file
 A feature type that is in the file but not in `modalities` is an error that lists it, so nothing
 is dropped unseen.
 
+Built in #55 with the option recommended in decision 5: without `modalities=` a 10x file stays one
+matrix, so existing scripts keep their result. The user confirms this when #55 is merged. Also:
+
+- Every modality has all cells of the file and its whole cell table (a probe matrix has a column
+  there), which the joint level has too.
+- A file with a single feature type is refused with `modalities=`, as §5 makes it an ordinary store,
+  where the name asked for would be lost. Allowing it later breaks nobody.
+- The matrix is read once: each cell block is divided among the modalities' writers.
+
 ### 7.3 Writing
 
 ```python
@@ -353,6 +362,8 @@ step can land alone.
 **Suggested order:** 1, 5, 6, 7, 8, 9, then 4, 10, 11, with 2, 3 and 12 as wanted. Step 5 alone
 closes #16. Steps 6 to 11 close #42. A release makes sense after step 9: CITE-seq then works from
 file to saved result.
+
+**Step 8** is done (#55): see §7.2.
 
 **Step 7** is done (#54). `sink_zarr`, `sink_h5ad` and `to_anndata` on a joint atlas are refused
 with `CP-E133` until step 9, `collect` runs, and `schema()` lists only the name and `same_cells`

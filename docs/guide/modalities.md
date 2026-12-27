@@ -7,9 +7,30 @@ and graphs made from all modalities together.
 
 !!! note "Not yet"
 
-    This page is about reading such a store. The Python functions that write one are still
-    being made: from 10x files ([issue 55](https://github.com/datavil/cytoplex/issues/55)) and
-    from several atlases ([issue 56](https://github.com/datavil/cytoplex/issues/56)).
+    `convert` writes such a store from a 10x file, with the cells and nothing else at the joint
+    level. Saving several atlases as one store, for example after quality control of each, and
+    storing joint embeddings such as `X_totalVI` below are still being made
+    ([issue 56](https://github.com/datavil/cytoplex/issues/56)).
+
+## Make one from a 10x file
+
+Cell Ranger writes RNA and proteins into one matrix and gives every feature a type. Name a
+modality for each type:
+
+```python
+import cytoplex as cp
+
+cp.convert(
+    "cite.h5",
+    "cite.cpx",
+    modalities={"rna": "Gene Expression", "protein": "Antibody Capture"},
+)
+```
+
+This works for the `.h5` file and for the folder with `matrix.mtx`. Every feature type in the
+file needs a name: one you leave out is an error that lists it
+([`CP-E120`](../errors.md#cp-e120)), so no data goes missing unseen. Both modalities have all
+cells of the file.
 
 ## Open the store and take one modality
 

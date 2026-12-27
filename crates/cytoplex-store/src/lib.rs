@@ -49,6 +49,7 @@ mod import_h5_matrix;
 mod import_h5ad;
 mod import_ids;
 mod import_members;
+mod import_modalities;
 mod import_mtx;
 mod import_rows;
 mod import_symbols;

@@ -1,7 +1,9 @@
-"""Stores with several modalities (docs/format.md section 2.2), put together from stores.
+"""Stores with several modalities (docs/format.md section 2.2).
 
-Only the Rust writer writes them so far, so the tests build the folder by hand: the joint
-level is a store without its matrix, and every modality a copy of a store.
+``convert`` writes one from a 10x file (`two_modalities`), always with the same cells in
+every modality and nothing at the joint level but the cells. A store with joint embeddings, or
+with other cells in each modality, is put together by hand (`assemble`): the joint level is a
+store without its matrix, and every modality a copy of a store.
 """
 
 import json
@@ -51,11 +53,22 @@ def assemble(joint: Path, modalities: dict[str, Path], target: Path) -> Path:
     return target
 
 
-def two_modalities(store: Path, target: Path) -> Path:
-    """The one-file store ``target`` with ``store``, a folder, as its modalities ``rna`` and
-    ``protein``: what the examples call ``multimodal_store``."""
-    folder = target.with_suffix(".folder")
-    assemble(store, {"rna": store, "protein": store}, folder)
-    cytoplex.pack(folder, target)
-    shutil.rmtree(folder)
+def two_modalities(target: Path) -> Path:
+    """The one-file store ``target``, two cells with the modalities ``rna`` and ``protein`` of
+    three features each: what the examples call ``multimodal_store``."""
+    source = target.with_suffix(".source")
+    source.mkdir()
+    (source / "matrix.mtx").write_text(
+        "%%MatrixMarket matrix coordinate integer general\n6 2 6\n"
+        "1 1 5\n3 1 1\n2 2 7\n4 1 50\n5 2 70\n6 1 10\n"
+    )
+    (source / "barcodes.tsv").write_text("AAAC-1\nAAAG-1\n")
+    (source / "features.tsv").write_text(
+        "ENSG01\tCD3E\tGene Expression\nENSG02\tCD4\tGene Expression\n"
+        "ENSG03\tMS4A1\tGene Expression\nCD3\tCD3_protein\tAntibody Capture\n"
+        "CD4\tCD4_protein\tAntibody Capture\nCD20\tCD20_protein\tAntibody Capture\n"
+    )
+    kinds = {"rna": "Gene Expression", "protein": "Antibody Capture"}
+    cytoplex.convert(source, target, modalities=kinds)
+    shutil.rmtree(source)
     return target

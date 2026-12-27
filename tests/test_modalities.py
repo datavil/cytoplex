@@ -6,8 +6,9 @@ a matrix at the joint level is refused with ``CP-E131``, and what would write th
 without its modalities with ``CP-E133``. No sink replaces a modality or the store it is part
 of. Everything is tested for both layouts, one file and a folder.
 
-Python cannot write such a store yet, so ``fixtures/multimodal.py`` puts it together; the Rust
-writer is tested in ``crates/cytoplex-store/tests/it/modalities.rs``, and the plans in
+Python cannot write a joint embedding or modalities with different cells yet, so
+``fixtures/multimodal.py`` puts the store together; ``convert(modalities=)`` is tested in
+``test_convert_modalities.py``, the Rust writer is tested in ``crates/cytoplex-store/tests/it/modalities.rs``, and the plans in
 ``crates/cytoplex-plan/tests/it/modalities.rs``.
 """
 
@@ -579,12 +580,12 @@ def test_two_modalities_concatenate_like_stores(cite: Cite, tmp_path: Path) -> N
 
 
 def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The two sections on 10x files are tested in test_convert_modalities.py.
     page = Path(__file__).resolve().parents[1] / "docs" / "guide" / "modalities.md"
-    snippets = re.findall(
-        r"^```python\n(.*?)^```",
-        page.read_text(encoding="utf-8"),
-        re.DOTALL | re.MULTILINE,
-    )
+    sections = page.read_text(encoding="utf-8").split("\n## ")
+    others = ("Make one from a 10x file", "Split an atlas loaded as one matrix")
+    text = "".join(each for each in sections if not each.startswith(others))
+    snippets = re.findall(r"^```python\n(.*?)^```", text, re.DOTALL | re.MULTILINE)
     assert len(snippets) == 5
     monkeypatch.chdir(cite.path.parent)
     names: dict[str, object] = {}

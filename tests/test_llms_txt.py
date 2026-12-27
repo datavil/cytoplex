@@ -137,7 +137,7 @@ def stores(tmp_path_factory: pytest.TempPathFactory) -> Path:
     folder = tmp_path_factory.mktemp("stores")
     store = _store(folder)
     _with_members(store, folder)
-    two_modalities(store, folder / "cite.cpx")
+    two_modalities(folder / "cite.cpx")
     features = ["ENSG01", "ENSG02", "OTHER"]
     (folder / "model.pkl").write_bytes(
         model_bytes(["B", "T"], features, [[1.0, -1.0, 0.5]], [0.0])

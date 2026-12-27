@@ -3,7 +3,9 @@
 //!
 //! Does: detect the input kind, read its tables, apply the duplicate-ID policy before
 //! any matrix is read, then stream every matrix through [`StoreWriter`] one cell block
-//! at a time (all layers in step) and record the input in `provenance.json` (§9).
+//! at a time (all layers in step) and record the input in `provenance.json` (§9). With
+//! [`ConvertOptions::modalities`], a 10x input is split by feature type instead
+//! (`import_modalities`).
 //! Does not: keep a matrix in memory. Memory: the two tables, one cell block per layer
 //! and, for inputs not stored by cell (CSC `.h5ad`, `.mtx`), up to
 //! `memory_budget_bytes` of buffered entries per such layer (see `import_transpose`); then the
@@ -23,6 +25,7 @@ use crate::import_file::InputFile;
 use crate::import_h5ad::read_h5ad;
 use crate::import_ids::{OnDuplicateIds, suffix_ids};
 use crate::import_members::ImportMember;
+use crate::import_modalities::{check_modalities, write_modalities};
 use crate::import_mtx::{MtxFiles, read_mtx};
 use crate::import_rows::RowSource;
 use crate::import_symbols::add_symbols;
@@ -55,6 +58,12 @@ pub struct ConvertOptions {
     /// The feature column to store as `symbol` too (issue 32); `None` for the input's own
     /// `symbol` column, if any.
     pub symbol: Option<String>,
+    /// Split a 10x input by feature type into a store with these modalities (issue 55,
+    /// format.md §2.2), each a name and its feature type, in this order; `None` for one
+    /// matrix of all features. Every feature type of the input must be named once. The
+    /// other options then hold for each modality: `layer` is the layer's name in all of
+    /// them, `symbol` is looked up in each, and feature IDs are unique within one.
+    pub modalities: Option<Vec<(String, String)>>,
     /// Replace an existing cytoplex store at the target (never anything else).
     pub overwrite: bool,
     /// Tile sizes of the store.
@@ -85,6 +94,7 @@ impl Default for ConvertOptions {
             on_duplicate_ids: OnDuplicateIds::Error,
             raw_layer: None,
             symbol: None,
+            modalities: None,
             overwrite: false,
             tiling: Tiling::default(),
             layer_options: LayerWriteOptions::default(),
@@ -204,6 +214,10 @@ pub(crate) fn input_kind(source: &Path) -> Result<InputKind, CytoplexError> {
 ///   matrix is read; `CP-E111`, `CP-E112` for null IDs or bad columns.
 /// - `CP-E102`, `CP-E103` for bad layer names; `CP-E104`, `CP-E105` for bad options or
 ///   inputs above the format limits; `CP-E118` if `target` exists.
+/// - With [`ConvertOptions::modalities`]: `CP-E120` for an input that is not 10x output, has
+///   no feature types or only one, or holds one that no modality takes; `CP-E104` for a
+///   feature type the input lacks, one given twice, or no modalities; `CP-E102` and
+///   `CP-E103` for bad modality names.
 pub fn convert(
     source: &Path,
     target: &Path,
@@ -223,6 +237,19 @@ pub fn convert(
                 .to_owned(),
             accepted: "leave raw_layer out; layer names the matrix of a 10x input".to_owned(),
         });
+    }
+    if let Some(modalities) = &options.modalities {
+        if matches!(kind, InputKind::H5ad | InputKind::AnndataZarr) {
+            return Err(CytoplexError::UnsupportedInput {
+                path: shown_path(),
+                problem:
+                    "modalities splits 10x output by its feature types, and this is an AnnData"
+                        .to_owned(),
+                accepted: "leave modalities out, or pass the 10x .h5 file or matrix directory"
+                    .to_owned(),
+            });
+        }
+        check_modalities(modalities)?;
     }
     match kind {
         InputKind::H5ad | InputKind::AnndataZarr => {
@@ -261,6 +288,22 @@ fn write_import(
     target: &Path,
     options: &ConvertOptions,
 ) -> Result<Vec<String>, CytoplexError> {
+    let kind = import.kind;
+    let path = options.recorded_path.clone();
+    let path = path.unwrap_or_else(|| source.display().to_string());
+    let provenance = || {
+        Ok(ImportSource {
+            kind: kind.to_owned(),
+            path: path.clone(),
+            sha256: sha256_input(hashed)?,
+            member: None,
+        })
+    };
+    if let Some(modalities) = &options.modalities {
+        // 10x inputs have no embeddings, graphs or default layer to carry over.
+        write_modalities(import, modalities, &path, &provenance, target, options)?;
+        return Ok(Vec::new());
+    }
     if options.on_duplicate_ids == OnDuplicateIds::Suffix {
         suffix_ids(&mut import.cells, TableAxis::Cells)?;
         suffix_ids(&mut import.features, TableAxis::Features)?;
@@ -268,15 +311,7 @@ fn write_import(
     add_symbols(&mut import.features, options.symbol.as_deref())?;
     // Fail early (before reading any matrix): the feature table is checked by `create`.
     check_table(TableAxis::Cells, &import.cells, PlainStrings::Allowed)?;
-    let specs: Vec<LayerSpec> = import
-        .layers
-        .iter()
-        .map(|layer| LayerSpec {
-            name: layer.name.clone(),
-            dtype: layer.source.dtype(),
-            options: options.layer_options,
-        })
-        .collect();
+    let specs = layer_specs(&import.layers, options);
     let mut writer = StoreWriter::create_as(
         options.layout,
         target,
@@ -306,20 +341,24 @@ fn write_import(
             start = end;
         }
     }
-    let provenance = ImportSource {
-        kind: import.kind.to_owned(),
-        path: options
-            .recorded_path
-            .clone()
-            .unwrap_or_else(|| source.display().to_string()),
-        sha256: sha256_input(hashed)?,
-        member: None,
-    };
+    let provenance = provenance()?;
     // The matrices' buffers go before the members come.
     drop(import.layers);
     let mut members = import.members.iter().map(ImportMember::read);
     writer.finish_with(&import.cells, Some(&provenance), &mut members)?;
     Ok(import.left_out)
+}
+
+/// The layers to write for the matrices of an input.
+pub(crate) fn layer_specs(layers: &[ImportLayer<'_>], options: &ConvertOptions) -> Vec<LayerSpec> {
+    layers
+        .iter()
+        .map(|layer| LayerSpec {
+            name: layer.name.clone(),
+            dtype: layer.source.dtype(),
+            options: options.layer_options,
+        })
+        .collect()
 }
 
 /// Lowercase hex SHA-256 of an input. Of a folder: of its files in the order of their

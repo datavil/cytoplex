@@ -6002,6 +6002,7 @@ def convert(
     raw_layer: builtins.str | None,
     on_duplicate_ids: builtins.str,
     symbol: builtins.str | None,
+    modalities: typing.Sequence[tuple[builtins.str, builtins.str]] | None,
     layout: builtins.str,
     overwrite: builtins.bool,
 ) -> None:

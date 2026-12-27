@@ -948,7 +948,8 @@ cytoplex writes this form unless told otherwise (`layout="folder"`). `cytoplex.p
   the others, each in byte order. The entries themselves lie in the order they were written
   (§10.2). While several layers are written at once they take turns, each with all shards of
   a cell block, so the order depends neither on the number of threads nor on how the rows
-  were batched. `cytoplex.pack` puts the entries in the order of the list.
+  were batched. An import that splits its input into modalities reads it once, so the shards
+  of the modalities alternate in the same way. `cytoplex.pack` puts the entries in the order of the list.
 - **Determinism** (§10.3). Entries are dated 1980-01-01 00:00 and have the permissions
   `0644`, so a file has the same bytes whenever and wherever it is written, apart from `run`
   in `provenance.json` and what follows from its length.

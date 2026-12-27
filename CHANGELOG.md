@@ -16,6 +16,10 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0
 
 ### Added
 
+- `convert(modalities={"rna": "Gene Expression", "protein": "Antibody Capture"})` splits a 10x
+  `.h5` file or Matrix Market folder by feature type into a store with modalities. A feature type
+  that is not named is an error (`CP-E120`), so nothing is dropped unseen, and so is one the file
+  lacks (`CP-E104`). Without `modalities` the result is one matrix, as before. (#55)
 - Work on one modality of a store with several, such as RNA and proteins: `scan` opens the store,
   `modalities` lists them and `modality("rna")` gives an ordinary atlas of one. The atlas of the
   store itself has the shared cell columns, embeddings and graphs, for example to cluster on a joint

@@ -32,7 +32,7 @@ plan at the end of this page.
 | --- | --- | --- |
 | `sc.read_h5ad("data.h5ad")` | `cp.scan("data.h5ad")` | Reads the file in place and lazily: `obs` and `var` at once, matrices when a terminal runs. |
 | `sc.read_h5ad("data.h5ad")`, for repeated work | `cp.convert("data.h5ad", "data.cpx")`, then `cp.scan("data.cpx")` | Import once into a cytoplex store, then scan that; same results ([which one](#scanning-an-h5ad-file-or-converting-it)). |
-| `sc.read_10x_h5("sample.h5")`, `sc.read_10x_mtx("folder")` | `cp.convert("sample.h5", "sample.cpx")` | `convert` reads `.h5ad`, 10x `.h5` and Matrix Market folders. |
+| `sc.read_10x_h5("sample.h5")`, `sc.read_10x_mtx("folder")` | `cp.convert("sample.h5", "sample.cpx")` | `convert` reads `.h5ad`, 10x `.h5` and Matrix Market folders. It keeps every feature, also proteins, which `read_10x_h5` drops by default: [split them](guide/modalities.md#make-one-from-a-10x-file) before normalizing. |
 | `ad.concat(adatas, label="sample")` | `cp.concat(["a.h5ad", "b.h5ad"], "all.cpx", label="sample")` | Writes one store with a `sample` cell column; `on_duplicate_ids="suffix"` makes repeated barcodes unique. |
 | `adata.write_h5ad("out.h5ad")` | `atlas.sink_h5ad("out.h5ad")` | Runs the plan and writes its output. |
 | `adata.write_zarr("out.zarr")` | `atlas.sink_zarr("out.cpx")` | Writes a cytoplex store ([store format](format.md)), not AnnData's Zarr layout. |

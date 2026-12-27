@@ -7,6 +7,7 @@ What it does not: read the store back (that is ``cytoplex.scan``, task 7.x).
 """
 
 import os
+from collections.abc import Mapping
 from typing import Literal
 
 from cytoplex import _cytoplex
@@ -20,6 +21,7 @@ def convert(
     raw_layer: str | None = None,
     on_duplicate_ids: Literal["error", "suffix"] = "error",
     symbol: str | None = None,
+    modalities: Mapping[str, str] | None = None,
     layout: Literal["file", "folder"] = "file",
     overwrite: bool = False,
 ) -> None:
@@ -81,6 +83,19 @@ def convert(
         ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
         column, which ``by="symbol"`` reads. ``None``: the input's own ``symbol`` column, if
         any (10x inputs have one).
+    modalities : Mapping[str, str] or None, default=None
+        For a 10x ``.h5`` file or matrix directory only: split it by feature type into a store
+        with modalities, such as ``{"rna": "Gene Expression", "protein": "Antibody Capture"}``.
+        Each key names a modality, which ``scan(target).modality("rna")`` opens, and each value
+        is its feature type as the file writes it (the ``feature_type`` column). Every feature
+        type of the file must be given, once, so nothing is dropped unseen. ``None``: one
+        matrix of all features.
+
+        All modalities have all cells of the file, in its order, and the whole cell table. The
+        other options hold for each of them: ``layer`` names the matrix in every modality,
+        ``symbol`` is looked up in each feature table, and repeated feature IDs
+        (``on_duplicate_ids``) count within one modality, so two modalities may share an ID.
+        ``layout`` and ``overwrite`` are about the whole store.
     layout : {"file", "folder"}, default="file"
         ``"file"`` writes one ``.cpx`` file, which can be copied, sent and uploaded like any
         file; ``"folder"`` a ``.cpx`` folder with the same content. ``scan`` reads both;
@@ -102,13 +117,17 @@ def convert(
     InputFileError
         ``CP-E120``: an unknown kind of file or folder, encoding,
         dtype or Zarr codec, or a ``raw_layer`` for an
-        input without ``raw`` or whose ``raw`` has other features than ``X``; ``CP-E121``: invalid
+        input without ``raw`` or whose ``raw`` has other features than ``X``, or ``modalities``
+        for an input that is not 10x output, has no feature types or only one, or holds a type
+        that ``modalities`` does not name; ``CP-E121``: invalid
         input values or structure, such as a negative count in an integer matrix.
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` that already has a
         layer with the name of ``X``, such as ``counts``, needs another ``layer``, such as
         ``layer="X"``), ``CP-E104`` for a bad
-        ``on_duplicate_ids`` or ``layout``, ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
+        ``on_duplicate_ids`` or ``layout``, or for ``modalities`` that are empty, give one
+        feature type twice or name one the file lacks (``CP-E102``/``CP-E103`` for the names
+        of modalities, too, which may not differ only in case), ``CP-E111``/``CP-E112`` for null IDs or bad columns (a
         ``symbol`` that is missing, not text, or beside a ``symbol`` column too),
         ``CP-E118`` if ``target`` exists and may not be replaced, or lies in the ``.zarr``
         folder read.
@@ -122,7 +141,8 @@ def convert(
     such inputs are read ``1 + entries / 256 MiB`` times instead of being loaded whole.
     Dense ``X`` is read in slabs of at most 256 MiB. Embeddings and graphs are held whole,
     one at a time. The chunks of a ``.zarr`` folder are
-    decoded whole, some at a time.
+    decoded whole, some at a time. ``modalities`` reads the input as often as without, and holds
+    a second copy of part of one cell block, and unwritten entries for each modality.
 
     Examples
     --------
@@ -143,6 +163,18 @@ def convert(
     >>> atlas = cp.scan(folder / "pbmc.cpx")
     >>> atlas.shape, atlas.layers
     ((2, 3), ['counts'])
+
+    With proteins in the file, one modality for each feature type:
+
+    >>> _ = (folder / "features.tsv").write_text(
+    ...     "ENSG01\\tCD3E\\tGene Expression\\nENSG02\\tCD4\\tGene Expression\\n"
+    ...     "CD3\\tCD3_TotalSeqB\\tAntibody Capture\\n"
+    ... )
+    >>> kinds = {"rna": "Gene Expression", "protein": "Antibody Capture"}
+    >>> cp.convert(folder, folder / "cite.cpx", modalities=kinds)
+    >>> cite = cp.scan(folder / "cite.cpx")
+    >>> cite.modalities, cite.modality("rna").shape, cite.modality("protein").shape
+    (['rna', 'protein'], (2, 2), (2, 1))
     """
     _cytoplex.convert(
         os.fspath(source),
@@ -151,6 +183,7 @@ def convert(
         raw_layer=raw_layer,
         on_duplicate_ids=on_duplicate_ids,
         symbol=symbol,
+        modalities=None if modalities is None else list(modalities.items()),
         layout=layout,
         overwrite=overwrite,
     )

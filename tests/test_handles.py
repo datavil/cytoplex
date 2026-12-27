@@ -382,7 +382,7 @@ def _run_examples(
     without_examples: list[str] = []
     multimodal_store = store.with_name("cite.cpx")
     if not multimodal_store.exists():
-        two_modalities(store, multimodal_store)
+        two_modalities(multimodal_store)
     for name, docstring in docstrings:
         globs = {
             "scan": _cytoplex.scan,
