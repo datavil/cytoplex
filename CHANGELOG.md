@@ -12,6 +12,8 @@ workflow refuses a tag without that section, `scripts/release_version.py`).
 
 ## [Unreleased]
 
+Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0 does.
+
 ## [0.4.0] - 2026-12-27
 
 Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3". cytoplex 0.3.x and older
