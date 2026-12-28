@@ -76,6 +76,8 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0
   time, and on macOS 15 went over the limit. A limit now splits the data into blocks of 64 cells at
   the least, so the least limit of some plans rises: by 0 to 21 MB on 40,000 cells that get denser, 48 for
   `pearson_residuals` with a PCA, and by at most 2 on even ones. Results are the same bits.
+- When several programs wrote the same new `.cpx` at the same moment, one could fail with `CP-E110` (its
+  temporary file was gone) instead of `CP-E118` (the store exists now). No finished store was lost.
 
 ## [0.4.0] - 2026-12-27
 

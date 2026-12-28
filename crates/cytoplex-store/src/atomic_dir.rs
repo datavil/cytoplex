@@ -372,8 +372,8 @@ fn remove_stale(parent: &Path, name: &str) {
             continue; // Its writer is alive.
         }
         remove_store(&parent.join(temporary));
-        drop(lock);
         let _ = std::fs::remove_file(&lock_path);
+        drop(lock);
     }
     for lock_name in &locks {
         let directory = lock_name.trim_end_matches(LOCK_EXTENSION);
@@ -385,8 +385,11 @@ fn remove_stale(parent: &Path, name: &str) {
             continue;
         };
         if lock.try_lock().is_ok() {
-            drop(lock);
+            // Deleted while it is held: a writer that waits for its fresh lock then finds the
+            // file gone and starts over. Let go of first, the writer could go on without a lock
+            // file, and the next cleanup would delete its temporary.
             let _ = std::fs::remove_file(&lock_path);
+            drop(lock);
         }
     }
 }
@@ -479,6 +482,30 @@ mod tests {
             drop((storage, dir));
             assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
         }
+    }
+
+    /// A cleanup that let go of a fresh lock before deleting it left its writer without one,
+    /// and the next writer took that one's temporary for an orphan.
+    #[test]
+    fn writers_of_one_target_keep_their_temporaries() {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("a.cpx");
+        let lost = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..1_000 {
+                        let (dir, _file) =
+                            AtomicDir::create(&target, false, StoreLayout::File).unwrap();
+                        // Time for another writer's cleanup.
+                        std::thread::sleep(std::time::Duration::from_micros(100));
+                        let gone = !dir.path().exists();
+                        lost.fetch_add(usize::from(gone), std::sync::atomic::Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+        assert_eq!(lost.into_inner(), 0);
     }
 
     #[test]
