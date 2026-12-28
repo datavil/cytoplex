@@ -736,7 +736,7 @@ fn a_held_pca_reads_the_store_once_and_a_tight_limit_streams() {
 
     // A limit below the smallest plan holding the input, at the smallest streaming one:
     // only streaming fits. The smallest of each over the shapes the fit tries (1 or 2
-    // blocks in flight, every halving of the blocks): a held input costs some bytes per
+    // blocks in flight, every halving of the blocks down to 64 cells): a held input costs some bytes per
     // block, so its smallest plan need not be at one cell (task 5.18).
     let smallest = |hold_inputs: bool| {
         let mut cells = Some(4_096_u64);
@@ -756,7 +756,7 @@ fn a_held_pca_reads_the_store_once_and_a_tight_limit_streams() {
                 .process_memory();
                 smallest = smallest.min(peak);
             }
-            cells = (block_cells > 1).then_some(block_cells / 2);
+            cells = (block_cells > 64).then_some(block_cells / 2);
         }
         smallest
     };

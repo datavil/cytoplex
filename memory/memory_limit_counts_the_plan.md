@@ -84,3 +84,9 @@ refused for memory the first had freed).
 on an `.h5ad` sink): `crates/cytoplex-exec/tests/memory_limit.rs` runs the plan on a tiny store
 first. `tests/test_memory_limit.py` measures the released code from a cold start. On Linux
 read `VmHWM`, not `ru_maxrss`, which a child starts with its parent's.
+
+**Blocks of one cell (Dec 28, 2026):** at the least limit every block was one cell, and each
+decoded its whole 1 Mi-entry chunk of a `.cpx` again: 40,000 times, 90 s instead of 1. On macOS 15 (GitHub's
+arm64 machine, not on 26 or 27) that also left 421 to 1,119 MB behind for a limit of 748.
+`FEWEST_CELLS` (64) in `memory_limit.rs` is the floor. A tight limit is slow only for a `.cpx`,
+so time both a store and an `.h5ad` file.

@@ -14,7 +14,7 @@
 //! [`PhysicalOptions::max_block_cells`]) and fewer blocks in flight, keeping the most
 //! cells in flight. Nodes with several statistics passes hold their input in memory
 //! (task 5.12) if some blocks fit with it held; only otherwise do they stream every
-//! pass from the store. When even one block of one cell does not fit, `CP-E401` with the
+//! pass from the store. When even one block of [`FEWEST_CELLS`] does not fit, `CP-E401` with the
 //! smallest limit the plan can run in, before anything is read (R7: the limit is an
 //! argument, never a global setting).
 //! Does not: measure memory or watch the process (the estimate is the model, 4.6), or
@@ -161,7 +161,7 @@ impl PhysicalPlan {
     /// [`PhysicalOptions::store_blocks_in_flight`]'s smaller blocks on many threads,
     /// task 5.14). Otherwise the blocks shrink, from the store's: every
     /// combination of blocks in flight (the given number, then each power of two below
-    /// it down to 1) and cells per block (the given cells, halved down to 1) is
+    /// it down to 1) and cells per block (the given cells, halved down to [`FEWEST_CELLS`]) is
     /// estimated, and the fitting one
     /// with the most cells in flight wins (then the larger blocks, then more blocks in
     /// flight). The estimate is the model (task 4.6); what the process held before the
@@ -177,7 +177,7 @@ impl PhysicalPlan {
     ///
     /// # Errors
     /// `CP-E401` if no combination fits, with the smallest limit that would (one
-    /// block of one cell when the blocks dominate; what does not stream otherwise).
+    /// block of [`FEWEST_CELLS`] when the blocks dominate; what does not stream otherwise).
     /// Nothing has been read.
     pub fn within_memory_limit(
         optimized: OptimizedPlan,
@@ -312,10 +312,15 @@ fn in_flight_candidates(value: u64) -> impl Iterator<Item = u64> {
     }))
 }
 
-/// `value`, `value / 2`, ... down to 1 (`value` at least 1).
+/// The fewest cells a limit splits blocks into. Each block of a compressed store decodes
+/// the chunks its rows lie in again: `aggregate` of 40,000 cells took 90 s in blocks of one
+/// cell and 1 s in whole ones, and the least limit a refusal names led there.
+const FEWEST_CELLS: u64 = 64;
+
+/// `value`, `value / 2`, ... while at least [`FEWEST_CELLS`] (`value` alone if it is less).
 fn halvings(value: u64) -> impl Iterator<Item = u64> {
     std::iter::successors(Some(value.max(1)), |&value| {
-        (value > 1).then_some(value / 2)
+        (value / 2 >= FEWEST_CELLS).then_some(value / 2)
     })
 }
 
@@ -413,8 +418,11 @@ mod tests {
     }
 
     #[test]
-    fn halvings_end_at_one() {
-        assert_eq!(halvings(5).collect::<Vec<_>>(), vec![5, 2, 1]);
+    fn halvings_end_at_the_fewest_cells() {
+        assert_eq!(halvings(300).collect::<Vec<_>>(), vec![300, 150, 75]);
+        assert_eq!(halvings(256).collect::<Vec<_>>(), vec![256, 128, 64]);
+        // A store with smaller blocks keeps them whole.
+        assert_eq!(halvings(5).collect::<Vec<_>>(), vec![5]);
         assert_eq!(halvings(1).collect::<Vec<_>>(), vec![1]);
         assert_eq!(halvings(0).collect::<Vec<_>>(), vec![1]);
     }

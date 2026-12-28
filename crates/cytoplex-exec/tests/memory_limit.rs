@@ -23,7 +23,7 @@
 //!
 //! `CP-E401`: on a store whose matrix arrays are deleted (any read fails), a limit below
 //! the plan's smallest peak gives `CP-E401` with that peak, and that peak is exactly
-//! the smallest limit that fits (one cell a block, one block in flight).
+//! the smallest limit that fits (64 cells a block, one block in flight).
 
 // A test crate: helpers outside `#[test]` fns may unwrap too (clippy.toml allows it in tests).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -383,7 +383,7 @@ fn impossible_limits_raise_cp_e401_before_reading() {
     // does not.
     let smallest = fitted(&store, required_bytes).unwrap();
     assert_eq!(smallest.estimate().process_memory(), required_bytes);
-    assert_eq!(blocks_of(&smallest), (1, 1));
+    assert_eq!(blocks_of(&smallest), (64, 1));
     let error = fitted(&store, required_bytes - 1).unwrap_err();
     assert_eq!(error.code(), "CP-E401");
     assert!(

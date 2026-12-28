@@ -51,7 +51,7 @@ N_FEATURES = 2_000
 # The first cell block (4096 cells) is three times as full as the others.
 N_FULL = 4_096
 # Room on top of the least a terminal needs: for blocks of some hundred cells, so that a
-# case takes seconds (at the least, every block is one cell).
+# case takes seconds (at the least, every block is 64 cells).
 ROOM = 60_000_000
 
 TERMINALS = [

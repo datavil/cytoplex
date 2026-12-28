@@ -69,6 +69,14 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0
   modalities so far, so the method always raised. The type `ModalitySchema` now has the keys `name`
   and `same_cells`. (#54)
 
+### Fixed
+
+- A run with the least `memory_limit` that `CP-E401` names could take up to 90 times as long as with a
+  little more: `aggregate()` of 40,000 cells in a `.cpx` file took 90 s, now 2.5 s. It was read one cell at a
+  time, and on macOS 15 went over the limit. A limit now splits the data into blocks of 64 cells at
+  the least, so the least limit of some plans rises: by 0 to 21 MB on 40,000 cells that get denser, 48 for
+  `pearson_residuals` with a PCA, and by at most 2 on even ones. Results are the same bits.
+
 ## [0.4.0] - 2026-12-27
 
 Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3". cytoplex 0.3.x and older
