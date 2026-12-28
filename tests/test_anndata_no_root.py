@@ -131,8 +131,17 @@ def test_what_is_no_anndata_is_refused(tmp_path: Path) -> None:
     # A root that says it is something else.
     _adata().write_h5ad(source)
     with h5py.File(source, "r+") as file:
+        file.attrs["encoding-type"] = "raw"
+    assert "'raw' is not supported" in _refused(source, target)
+    # One that says it is a MuData, which `convert` alone reads.
+    with h5py.File(source, "r+") as file:
         file.attrs["encoding-type"] = "MuData"
-    assert "'MuData' is not supported" in _refused(source, target)
+    with pytest.raises(CytoplexError, match="does not hold a MuData") as raised:
+        cytoplex.convert(source, target)
+    assert raised.value.code == "CP-E120"
+    with pytest.raises(CytoplexError, match="not scanned in place") as raised:
+        cytoplex.scan(source)
+    assert raised.value.code == "CP-E120"
 
 
 def test_a_filter_that_is_not_read_is_named(tmp_path: Path) -> None:
