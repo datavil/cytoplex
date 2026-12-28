@@ -307,6 +307,14 @@ The import was built in #58, which settled what this section left open:
 - The warning also names a global `uns`, and `var`, `varm` and `varp` where they hold more than copies.
 - A file with one modality keeps it as a modality.
 
+The export was built in #59 and settled the rest (format.md §12.2):
+
+- The global `var` holds the feature names alone. `mudata` tells repeated names apart by `varmap`, so
+  it needs nothing else; it warns about them whatever the file holds.
+- Cells that no modality has are written, though `mudata` drops them when it reads.
+- An atlas without modalities is refused (`CP-E135`), and so is a joint embedding named like a
+  modality (`CP-E124`), since `mudata` replaces what `obsm` has under that name.
+
 Sources: MuData's
 [format specification](https://github.com/scverse/mudata/blob/main/docs/io/spec.md),
 [data model](https://github.com/scverse/mudata/blob/main/docs/io/mudata.md),

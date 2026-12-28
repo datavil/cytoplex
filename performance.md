@@ -3891,6 +3891,24 @@ the peak resident memory of a fresh process:
 - An unfiltered RNA store whose cells are in a random order is put in the order of the proteins:
   5.2 s and 789 MB, against 1.1 s and 538 MB for writing it as it is.
 
+## Writing a MuData file (#59)
+
+Dec 28, 2026, Apple M4 Pro (12 cores). The CITE-seq samples s1d1 (8,785 cells) and s1d3 (8,340 cells) of
+the clustering tutorial, 36,601 genes and 140 proteins, raw counts. Each arm in a process of its
+own, three runs, medians; the peak is what the call added.
+
+| Sample | Call | Time (s) | Peak added (MB) | File (MB) |
+| --- | --- | ---: | ---: | ---: |
+| s1d1 | `sink_h5ad` of the RNA | 0.17 | 358 | 117.5 |
+| s1d1 | `sink_h5ad` of the proteins | 0.02 | 34 | 11.1 |
+| s1d1 | `sink_h5mu` of both | 0.20 | 372 | 131.3 |
+| s1d3 | `sink_h5ad` of the RNA | 0.32 | 296 | 104.9 |
+| s1d3 | `sink_h5ad` of the proteins | 0.06 | 37 | 8.9 |
+| s1d3 | `sink_h5mu` of both | 0.39 | 303 | 116.5 |
+
+The peak is 2 to 4% above that of the RNA alone. The least `memory_limit` accepted grows with the number of
+modalities, as for `sink_modalities` above.
+
 ## Centred log-ratio of protein counts against muon (#60)
 
 Dec 28, 2026, Apple M4 Pro (12 cores), load 2 to 7, muon 0.2.2. The 140 proteins of the CITE-seq sample

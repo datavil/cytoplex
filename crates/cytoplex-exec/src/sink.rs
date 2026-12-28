@@ -46,7 +46,8 @@
 //! the sink unchanged (the stored values then are what the recipe gives on the new store).
 //! A plan on the joint level of a store with modalities is written with a copy of them
 //! ([`SinkMode::joint_only`] says when not), and [`Pipeline::sink_modality`] and
-//! [`Pipeline::sink_joint_level`] write the parts of one new store from several plans (issue 56).
+//! [`Pipeline::sink_joint_level`] write the parts of one new store from several plans (issue 56);
+//! [`Pipeline::sink_h5mu_modality`] and [`Pipeline::sink_h5mu`] those of a MuData file (issue 59).
 //! A feature column computed from the cells that gets no `lineage` gets `from_cells`
 //! instead (issue #16). Does not: remote targets (the path is a local path), or count the
 //! tables, embeddings and graphs it holds in the estimate (5.10). Cluster labels (6.8)
@@ -59,9 +60,11 @@ use std::time::{Instant, SystemTime};
 
 use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, FeatureExpr, Lineage, Source};
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::{Columns, Member, Members, Plan, Scan, Sink, Transform, all_members};
+use cytoplex_plan::{
+    Columns, LogicalNode, Member, Members, Plan, Scan, Sink, Transform, all_members,
+};
 use cytoplex_store::{
-    CellBlock, CommitCheck, Embedding, Graph, H5adWriter, LayerReader, LayerSpec,
+    CellBlock, CommitCheck, Embedding, Graph, H5adWriter, H5muWriter, LayerReader, LayerSpec,
     LayerWriteOptions, SinkH5adOptions, StoreLayout, StoreWriter, TableAxis, Tiling, ValueDtype,
     modality_path, protected_paths, sink_h5ad_checked,
 };
@@ -566,21 +569,56 @@ impl Pipeline {
         self.sink_part(options, Destination::Joint(Box::new(root)))
     }
 
-    /// Write the plan's output into a part of a store that is being written.
+    /// Run a plan ending in `sink_h5ad` and write its output as the modality `name` of `root`, a
+    /// MuData file being written, instead of as a file of its own (issue 59): the same members.
+    /// The number of cells written. Nothing appears at a path before `root` is finished; the
+    /// caller checked that path ([`check_sink_target`]).
+    ///
+    /// # Errors
+    /// `CP-E215` if the plan does not end in `sink_h5ad`; those of [`Pipeline::sink`] but for
+    /// the target's, and of [`H5muWriter::modality`].
+    pub fn sink_h5mu_modality(
+        &self,
+        options: ExecuteOptions,
+        root: &mut H5muWriter,
+        name: &str,
+    ) -> Result<u64, CytoplexError> {
+        self.sink_part(options, Destination::H5muModality(root, name))
+    }
+
+    /// [`Pipeline::sink_h5mu_modality`] for the joint level: the output becomes the global tables
+    /// of `root`, which is then finished. What there is to say about its feature names is left
+    /// as a warning of the run ([`crate::RunControl::take_warnings`]).
+    ///
+    /// # Errors
+    /// As [`Pipeline::sink_h5mu_modality`], and those of [`H5muWriter::finish_checked`].
+    pub fn sink_h5mu(
+        &self,
+        options: ExecuteOptions,
+        root: H5muWriter,
+    ) -> Result<u64, CytoplexError> {
+        self.sink_part(options, Destination::H5muJoint(Box::new(root)))
+    }
+
+    /// Write the plan's output into a part of a store or file that is being written.
     fn sink_part(
         &self,
         options: ExecuteOptions,
         destination: Destination<'_>,
     ) -> Result<u64, CytoplexError> {
-        let Some(spec) =
-            (self.sink.as_ref()).filter(|spec| matches!(spec.target, Sink::Zarr { .. }))
-        else {
+        let (function, method) = match &destination {
+            Destination::H5muModality(..) | Destination::H5muJoint(_) => {
+                ("Pipeline::sink_h5mu", "sink_h5ad")
+            }
+            _ => ("Pipeline::sink_modality", "sink_zarr"),
+        };
+        let Some(spec) = (self.sink.as_ref()).filter(|spec| spec.target.method() == method) else {
             return Err(CytoplexError::InvalidArgument {
-                function: "Pipeline::sink_modality".to_owned(),
+                function: function.to_owned(),
                 parameter: "plan".to_owned(),
-                value: "an output without a store sink".to_owned(),
-                problem: "the output does not end in sink_zarr".to_owned(),
-                accepted: "a plan ending in sink_zarr".to_owned(),
+                value: format!("an output without {method}"),
+                problem: format!("the output does not end in {method}"),
+                accepted: format!("a plan ending in {method}"),
             });
         };
         let target = PathBuf::from(spec.target.path());
@@ -779,7 +817,11 @@ impl Pipeline {
                 copy_modalities(scan, store, &|| control.check())?;
             }
             // The last cancel point: after it, the target is renamed into place.
-            writer.finish_checked(&cells, spec, target, mode.overwrite, &|| control.check())?;
+            let warning =
+                writer.finish_checked(&cells, spec, target, mode.overwrite, &|| control.check())?;
+            if let Some(warning) = warning {
+                control.warn(warning);
+            }
             Ok(n_cells)
         })?;
         Ok(n_cells)
@@ -815,22 +857,34 @@ enum Destination<'a> {
     Modality(&'a mut StoreWriter, &'a str),
     /// The joint level of a store whose modalities are written.
     Joint(Box<StoreWriter>),
+    /// The modality of this name of a MuData file being written (`sink_h5mu`).
+    H5muModality(&'a mut H5muWriter, &'a str),
+    /// The joint level of a MuData file whose modalities are written.
+    H5muJoint(Box<H5muWriter>),
 }
 
 /// The writer a sink drains its stream into.
-enum OutputWriter {
+enum OutputWriter<'a> {
     /// A cytoplex store at the target.
     Store(StoreWriter),
-    /// An `.h5ad` file written straight from the stream (task 12.8).
+    /// An `.h5ad` file, or a modality of a MuData file, written straight from the stream (task
+    /// 12.8).
     H5ad(H5adWriter),
+    /// The joint level of a MuData file.
+    H5mu(Box<H5muWriter>),
     /// An `.h5ad` too large for int32 positions in advance
     /// ([`H5adWriter::fits`]): a store in a hidden directory next to the target
     /// (deleted when dropped, on success, error or panic), exported by 2.7's
-    /// [`cytoplex_store::sink_h5ad`] at the end, as before 12.8.
-    H5adThroughStore(StoreWriter, tempfile::TempDir),
+    /// [`cytoplex_store::sink_h5ad`] at the end, as before 12.8; into the modality of a MuData
+    /// file, if one is given.
+    H5adThroughStore(
+        StoreWriter,
+        tempfile::TempDir,
+        Option<(&'a mut H5muWriter, &'a str)>,
+    ),
 }
 
-impl OutputWriter {
+impl<'a> OutputWriter<'a> {
     /// Start writing `destination` at `target` with the feature table `features`; an output
     /// of at most `max_cells` cells.
     fn create(
@@ -838,7 +892,7 @@ impl OutputWriter {
         features: &DataFrame,
         target: &Path,
         mode: SinkMode,
-        destination: Destination<'_>,
+        destination: Destination<'a>,
         max_cells: u64,
     ) -> Result<Self, CytoplexError> {
         let n_features = features.height() as u64;
@@ -868,7 +922,21 @@ impl OutputWriter {
                     mode.overwrite,
                 )?))
             }
-            Destination::H5ad => {
+            Destination::H5muModality(root, name) if H5adWriter::fits(max_cells, n_features) => {
+                Ok(Self::H5ad(root.modality(
+                    name,
+                    features,
+                    &spec.layers,
+                    spec.default_layer.as_deref(),
+                    max_cells,
+                )?))
+            }
+            Destination::H5muJoint(root) => Ok(Self::H5mu(root)),
+            Destination::H5ad | Destination::H5muModality(..) => {
+                let part = match destination {
+                    Destination::H5muModality(root, name) => Some((root, name)),
+                    _ => None,
+                };
                 let parent = match target.parent() {
                     Some(parent) if !parent.as_os_str().is_empty() => parent,
                     _ => Path::new("."),
@@ -889,83 +957,94 @@ impl OutputWriter {
                     spec.tiling,
                     false,
                 )?;
-                Ok(Self::H5adThroughStore(store, scratch))
+                Ok(Self::H5adThroughStore(store, scratch, part))
             }
         }
     }
 
     fn mark_ordered(&mut self, axis: TableAxis, column: &str) {
         match self {
-            Self::Store(writer) | Self::H5adThroughStore(writer, _) => {
+            Self::Store(writer) | Self::H5adThroughStore(writer, ..) => {
                 writer.mark_ordered(axis, column);
             }
             Self::H5ad(writer) => writer.mark_ordered(axis, column),
+            // The joint level has no features.
+            Self::H5mu(writer) => {
+                if axis == TableAxis::Cells {
+                    writer.mark_ordered(column);
+                }
+            }
         }
     }
 
     /// Lineage is part of a store's `schema.json`; an `.h5ad` has no place for it.
     fn set_lineage(&mut self, axis: TableAxis, column: &str, lineage: Lineage) {
         match self {
-            Self::Store(writer) | Self::H5adThroughStore(writer, _) => {
+            Self::Store(writer) | Self::H5adThroughStore(writer, ..) => {
                 writer.set_lineage(axis, column, lineage);
             }
-            Self::H5ad(_) => {}
+            Self::H5ad(_) | Self::H5mu(_) => {}
         }
     }
 
     /// An `.h5ad` writer was given its `X` when it was created.
     fn set_default_layer(&mut self, layer: &str) -> Result<(), CytoplexError> {
         match self {
-            Self::Store(writer) | Self::H5adThroughStore(writer, _) => {
+            Self::Store(writer) | Self::H5adThroughStore(writer, ..) => {
                 writer.set_default_layer(layer)
             }
-            Self::H5ad(_) => Ok(()),
+            Self::H5ad(_) | Self::H5mu(_) => Ok(()),
         }
     }
 
     /// As [`OutputWriter::set_lineage`]: an `.h5ad` has no place for the mark.
     fn mark_from_cells(&mut self, column: &str) {
         match self {
-            Self::Store(writer) | Self::H5adThroughStore(writer, _) => {
+            Self::Store(writer) | Self::H5adThroughStore(writer, ..) => {
                 writer.mark_from_cells(column);
             }
-            Self::H5ad(_) => {}
+            Self::H5ad(_) | Self::H5mu(_) => {}
         }
     }
 
     fn push(&mut self, blocks: &[CellBlock]) -> Result<(), CytoplexError> {
         match self {
-            Self::Store(writer) | Self::H5adThroughStore(writer, _) => writer.push(blocks),
+            Self::Store(writer) | Self::H5adThroughStore(writer, ..) => writer.push(blocks),
             Self::H5ad(writer) => writer.push(blocks),
+            // The joint level has no layers, so its blocks hold no values.
+            Self::H5mu(_) => Ok(()),
         }
     }
 
     fn add_embedding(&mut self, embedding: Embedding) {
         match self {
-            Self::Store(writer) | Self::H5adThroughStore(writer, _) => {
+            Self::Store(writer) | Self::H5adThroughStore(writer, ..) => {
                 writer.add_embedding(embedding);
             }
             Self::H5ad(writer) => writer.add_embedding(embedding),
+            Self::H5mu(writer) => writer.add_embedding(embedding),
         }
     }
 
     fn add_graph(&mut self, graph: Graph) {
         match self {
-            Self::Store(writer) | Self::H5adThroughStore(writer, _) => writer.add_graph(graph),
+            Self::Store(writer) | Self::H5adThroughStore(writer, ..) => writer.add_graph(graph),
             Self::H5ad(writer) => writer.add_graph(graph),
+            Self::H5mu(writer) => writer.add_graph(graph),
         }
     }
 
     /// The store writer, for what only `provenance.json` records (an `.h5ad` has none).
     fn store(&mut self) -> Option<&mut StoreWriter> {
         match self {
-            Self::Store(writer) | Self::H5adThroughStore(writer, _) => Some(writer),
-            Self::H5ad(_) => None,
+            Self::Store(writer) | Self::H5adThroughStore(writer, ..) => Some(writer),
+            Self::H5ad(_) | Self::H5mu(_) => None,
         }
     }
 
     /// Finish the target with the cell table `cells`; `before_commit` is the last
-    /// cancel check before the target is renamed into place.
+    /// cancel check before the target is renamed into place. Returns a warning for the user, if
+    /// there is one.
     fn finish_checked(
         self,
         cells: &DataFrame,
@@ -973,11 +1052,12 @@ impl OutputWriter {
         target: &Path,
         overwrite: bool,
         before_commit: CommitCheck<'_>,
-    ) -> Result<(), CytoplexError> {
+    ) -> Result<Option<String>, CytoplexError> {
         match self {
-            Self::Store(writer) => writer.finish_checked(cells, None, before_commit),
-            Self::H5ad(writer) => writer.finish_checked(cells, before_commit),
-            Self::H5adThroughStore(writer, scratch) => {
+            Self::Store(writer) => writer.finish_checked(cells, None, before_commit)?,
+            Self::H5ad(writer) => writer.finish_checked(cells, before_commit)?,
+            Self::H5mu(writer) => return writer.finish_checked(cells, before_commit),
+            Self::H5adThroughStore(writer, scratch, part) => {
                 let store = scratch.path().join("store");
                 writer.finish_checked(cells, None, before_commit)?;
                 let export = SinkH5adOptions {
@@ -988,9 +1068,16 @@ impl OutputWriter {
                 // The export is not cancellable midway (5.7 Open (2)); a cancel during
                 // it is seen here, before the file appears. Its reads of the temporary
                 // store decode on the current rayon pool (the run's, R7, task 5.20).
-                sink_h5ad_checked(&store, target, &export, before_commit)
+                match part {
+                    None => sink_h5ad_checked(&store, target, &export, before_commit)?,
+                    Some((root, name)) => {
+                        root.export_modality(name, &store, &export)?;
+                        before_commit()?;
+                    }
+                }
             }
         }
+        Ok(None)
     }
 }
 

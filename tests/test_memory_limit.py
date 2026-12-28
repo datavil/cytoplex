@@ -87,7 +87,7 @@ TERMINALS = [
 # copied out of the importer's builder, 2.0 to 2.2.
 LAYER_PEAK = {"store": 2.0, "h5ad": 1.5, "unsorted": 1.8, "zarr": 2.2}
 # A sink of a store as it is, its embedding and graph included: nothing but the writer.
-COPIES = ["copy_zarr", "copy_h5ad"]
+COPIES = ["copy_zarr", "copy_h5ad", "copy_h5mu"]
 
 
 def _plan(store: Path) -> Atlas:
@@ -138,7 +138,9 @@ def _call(
     store: Path, terminal: str, target: Path, **run: Any
 ) -> Callable[[], Callable[[], str]]:
     """The call of `terminal`, which returns how to digest what it gave."""
-    plan = _plan(store)
+    # A store with modalities has no layer to plan on.
+    joint = terminal == "copy_h5mu"
+    plan = cytoplex.scan(str(store)) if joint else _plan(store)
 
     def sink_zarr() -> Callable[[], str]:
         plan.sink_zarr(target, **run, layout="folder")
@@ -321,6 +323,10 @@ def _call(
         cytoplex.scan(str(store)).sink_h5ad(target, **run)
         return lambda: _anndata_digest(anndata.read_h5ad(target))
 
+    def copy_h5mu() -> Callable[[], str]:
+        plan.sink_h5mu(target, **run)
+        return lambda: _digest(np.fromfile(target, np.uint8))
+
     def stored_layer() -> Callable[[], str]:
         matrix = cytoplex.scan(str(store)).layer("counts").to_scipy(**run)
         return lambda: _digest(matrix.indptr, matrix.indices, matrix.data)
@@ -356,6 +362,7 @@ def _call(
         aggregate,
         copy_zarr,
         copy_h5ad,
+        copy_h5mu,
     ]
     return next(call for call in calls if call.__name__ == terminal)
 
@@ -437,6 +444,17 @@ def full_store(store: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     atlas.neighbors("X_pca", n_neighbors=15).sink_zarr(target, layout="folder")
     schema = json.loads((target / "schema.json").read_text())
     assert (len(schema["embeddings"]), len(schema["graphs"])) == (2, 2)
+    return target
+
+
+@pytest.fixture(scope="module")
+def joint_store(full_store: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """`full_store` twice, and two of its cells, as modalities with the same features."""
+    target = tmp_path_factory.mktemp("memory_limit") / "joint.cpx"
+    atlas = cytoplex.scan(str(full_store))
+    again = atlas.with_cells(late=cytoplex.cell_column("group") == "g1")
+    parts = {"rna": atlas, "again": again, "few": atlas.take_cells(["c7", "c3"])}
+    cytoplex.sink_modalities(parts, target, cells="all")
     return target
 
 
@@ -599,9 +617,12 @@ def test_staged_runs_refuse_with_what_the_whole_call_needs(tmp_path: Path) -> No
 @needs_peak
 @pytest.mark.parametrize("terminal", COPIES)
 def test_a_copy_of_a_full_store_adds_at_most_its_limit(
-    full_store: Path, tmp_path: Path, terminal: str
+    request: pytest.FixtureRequest, tmp_path: Path, terminal: str
 ) -> None:
-    """Stored embeddings and graphs count, with hardly any room for blocks to spare."""
+    """Stored embeddings and graphs count, with hardly any room for blocks to spare; of
+    several modalities, those of one at a time."""
+    name = "joint_store" if terminal == "copy_h5mu" else "full_store"
+    full_store: Path = request.getfixturevalue(name)
     limit = _needed(full_store, terminal, tmp_path / "never", threads=4) + 5_000_000
     report = _in_fresh_process(full_store, terminal, tmp_path / "limited", limit, 1)
     (run,) = report["runs"]

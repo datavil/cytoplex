@@ -36,6 +36,7 @@ plan at the end of this page.
 | `mudata.read_h5mu("cite.h5mu")` | `cp.convert("cite.h5mu", "cite.cpx")`, then `cp.scan("cite.cpx")` | A store with the file's [modalities](guide/modalities.md#make-one-from-a-mudata-file). `mdata["rna"]` is `store.modality("rna")`; `mdata.obs`, `obsm` and `obsp` are the store's own cells, embeddings and graphs. |
 | `ad.concat(adatas, label="sample")` | `cp.concat(["a.h5ad", "b.h5ad"], "all.cpx", label="sample")` | Writes one store with a `sample` cell column; `on_duplicate_ids="suffix"` makes repeated barcodes unique. |
 | `adata.write_h5ad("out.h5ad")` | `atlas.sink_h5ad("out.h5ad")` | Runs the plan and writes its output. |
+| `mdata.write_h5mu("out.h5mu")` | `atlas.sink_h5mu("out.h5mu", layer="counts")` | A store with [modalities](guide/modalities.md#write-a-mudata-file) as one MuData file. `layer` is what becomes `X` of each modality. |
 | `adata.write_zarr("out.zarr")` | `atlas.sink_zarr("out.cpx")` | Writes a cytoplex store ([store format](format.md)), not AnnData's Zarr layout. |
 | `adata` (for plotting or other tools) | `atlas.to_anndata(var_names="symbol")` | Runs the plan and returns a new `AnnData` ([plotting](plotting.md)). |
 | `adata`, already in memory | `cp.from_anndata(adata, "data.cpx")` | Writes a store as `convert` does and returns `scan` of it; `X`, `layers`, `obs` and `var` are imported. |

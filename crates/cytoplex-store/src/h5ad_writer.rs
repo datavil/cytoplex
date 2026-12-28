@@ -14,6 +14,8 @@
 //! nnz is known only at the end; anndata itself writes chunked datasets), written in
 //! whole chunks from a buffer of less than one chunk, so the file's bytes do not depend
 //! on how the rows were split into blocks or on the thread count (R11).
+//! The AnnData of one modality in a MuData file is written the same way, into the group
+//! `mod/<name>` of a file that [`crate::H5muWriter`] holds ([`H5adWriter::in_file`], issue 59).
 //! The file is written next to the target and renamed into place only when complete
 //! (`atomic_file`), after the caller's last check.
 //! Does not: widen positions to int64. [`H5adWriter::fits`] says whether every
@@ -71,7 +73,7 @@ impl<T: H5Type + Copy> Growing<T> {
             // Whole chunks only: HDF5's chunk cache would only copy them once more.
             .chunk_cache(1, 0, 1.0)
             .shape(0..)
-            .create(member.as_str())
+            .create(out.place(&member).as_ref())
             .map_err(|error| out.write_error(&member, error))?;
         Ok(Self {
             member,
@@ -217,7 +219,7 @@ impl CsrLayer {
         self.indptr.write_pending(out)?;
         let group = out
             .file
-            .group(&self.member)
+            .group(&out.place(&self.member))
             .map_err(|error| out.write_error(&self.member, error))?;
         out.attr_array(
             &self.member,
@@ -282,8 +284,8 @@ pub struct H5adWriter {
     graphs: Vec<Graph>,
     failed: bool,
     // Last, so dropped last: `out` and the datasets in `layers` keep the temporary file
-    // open, and Windows removes no open file.
-    file: AtomicFile,
+    // open, and Windows removes no open file. `None` for a part of a file (`in_file`).
+    file: Option<AtomicFile>,
 }
 
 impl H5adWriter {
@@ -347,7 +349,52 @@ impl H5adWriter {
         overwrite: bool,
         chunk_entries: u64,
     ) -> Result<Self, CytoplexError> {
-        let chunk_entries = chunk_entries.max(1);
+        Self::check_new(target, features, layers, x_layer, max_cells)?;
+        let file = AtomicFile::create(target, overwrite)?;
+        let out = H5Out::create(file.path(), target)?;
+        Self::start(
+            out,
+            Some(file),
+            features,
+            layers,
+            x_layer,
+            max_cells,
+            chunk_entries,
+        )
+    }
+
+    /// [`H5adWriter::create`] for `out`, a part of a file: [`H5adWriter::finish_checked`] then
+    /// completes that part, and the file's owner the file.
+    ///
+    /// # Errors
+    /// Those of [`H5adWriter::create`] but for the target's.
+    pub(crate) fn in_file(
+        out: H5Out,
+        features: &DataFrame,
+        layers: &[LayerSpec],
+        x_layer: Option<&str>,
+        max_cells: u64,
+    ) -> Result<Self, CytoplexError> {
+        Self::check_new(Path::new(&out.target), features, layers, x_layer, max_cells)?;
+        Self::start(
+            out,
+            None,
+            features,
+            layers,
+            x_layer,
+            max_cells,
+            H5AD_CHUNK_ENTRIES,
+        )
+    }
+
+    /// Check the inputs of [`H5adWriter::create`].
+    fn check_new(
+        target: &Path,
+        features: &DataFrame,
+        layers: &[LayerSpec],
+        x_layer: Option<&str>,
+        max_cells: u64,
+    ) -> Result<(), CytoplexError> {
         check_table(TableAxis::Features, features, PlainStrings::Allowed)?;
         let n_features = features.height() as u64;
         for (position, layer) in layers.iter().enumerate() {
@@ -385,9 +432,22 @@ impl H5adWriter {
                 advice: "write it through a store and cytoplex_store::sink_h5ad".to_owned(),
             });
         }
-        let file = AtomicFile::create(target, overwrite)?;
-        let out = H5Out::create(file.path(), target)?;
-        out.encode("", &out.file, ("anndata", "0.1.0"))?;
+        Ok(())
+    }
+
+    /// Start writing into `out` what [`H5adWriter::check_new`] checked.
+    fn start(
+        out: H5Out,
+        file: Option<AtomicFile>,
+        features: &DataFrame,
+        layers: &[LayerSpec],
+        x_layer: Option<&str>,
+        max_cells: u64,
+        chunk_entries: u64,
+    ) -> Result<Self, CytoplexError> {
+        let chunk_entries = chunk_entries.max(1);
+        let n_features = features.height() as u64;
+        out.root(("anndata", "0.1.0"))?;
         // Chunks no larger than the whole array can be, so small files stay small.
         let entry_chunk = (max_cells * n_features).clamp(1, chunk_entries) as usize;
         let row_chunk = (max_cells + 1).clamp(1, chunk_entries) as usize;
@@ -570,13 +630,11 @@ impl H5adWriter {
         write_embeddings_and_graphs(out, &self.embeddings, &self.graphs)?;
         write_varp_and_uns(out, self.x_layer.as_deref())?;
         let Self { out, file, .. } = self;
-        let H5Out { file: h5, target } = out;
-        h5.close().map_err(|error| CytoplexError::StoreIo {
-            operation: "close".to_owned(),
-            path: target,
-            detail: error.to_string(),
-        })?;
-        file.commit(before_commit)
+        out.close()?;
+        match file {
+            Some(file) => file.commit(before_commit),
+            None => before_commit(),
+        }
     }
 
     /// `CP-E110` if an earlier write failed.

@@ -923,6 +923,31 @@ before the HDF5 part, into a store with modalities (§2.2), also when there is o
   by the index alone. In `var` of a modality, `feature_id` gives the IDs as in an `.h5ad` file (§5.2).
 - A cell of a modality that the global `obs` lacks is refused (`CP-E121`).
 
+### 12.2 Writing MuData files
+
+`sink_h5mu` (issue 59) writes a store with modalities as an `.h5mu` file with the encoding `mudata` 0.4
+uses (`encoding-type` "mudata", version "0.1.0"). Its specification leaves parts of that out; these are
+from `mudata`'s code.
+
+| `.h5mu` | From | Note |
+| --- | --- | --- |
+| first 512 bytes | - | `MuData (format-version=0.1.0;creator=cytoplex;creator-version=...)`, then zeros. The HDF5 part starts after them. |
+| `mod/<name>`, `mod-order` | `modalities/<name>/`, their order | Each the members `sink_h5ad` writes for the modality alone. |
+| `obs` | root `cells.parquet` | Every cell, in its order, with those no modality has. |
+| `obsm`, `obsp` | root `embeddings/`, `graphs/` | Beside them, `obsm/<name>` is an `n x 1` true/false array of the cells a modality has. A joint embedding named like a modality is refused (`CP-E124`). |
+| `obsmap/<name>` | the cell IDs | `uint32`: the cell's row in the modality, from 1, or 0 if it lacks the cell. |
+| `var` | the feature IDs of the modalities | The names only, one modality after another. A name that several have is there as often, and `varmap` tells them apart. |
+| `varmap/<name>`, `varm/<name>` | the same | As `obsmap` and `obsm/<name>`, for features. |
+| `varp`, `uns` | - | Empty. |
+| `axis` | - | 0: the modalities share cells. |
+
+- Columns of a modality are not copied into the global `obs` and `var`. `mudata` 0.4 does not do so either
+  unless `pull_obs()` or `pull_var()` is called.
+- `convert` of the file gives the same tables, layers, embeddings, graphs, modalities and order back. What
+  an `.h5ad` file has no place for is lost as there: a column's lineage, the provenance, and a
+  default layer that was not written as `X`.
+- The bytes depend neither on the number of threads nor on the memory limit.
+
 ## 13. Decisions and open questions
 
 ### 13.1 Decisions (user, Nov 7, 2026, task 2.1)

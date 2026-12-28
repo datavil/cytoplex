@@ -6,7 +6,8 @@
 //!
 //! Does: refuse what needs a matrix ([`Plan::check_one_matrix`]) and what would write the
 //! plan without its modalities ([`Plan::check_no_modalities`]), and find the store they are in:
-//! for `sink_zarr`, which copies them ([`Plan::kept_modalities`], issue 56), and for taking one
+//! for `sink_zarr`, which copies them ([`Plan::kept_modalities`], issue 56), for `sink_h5mu`,
+//! which exports them ([`Plan::check_h5mu`], issue 59), and for taking one
 //! ([`Plan::modality_scan`]).
 //! Does not: open or copy a modality. It is a store of its own, so the caller scans it as one.
 
@@ -62,8 +63,8 @@ impl Plan {
         }
     }
 
-    /// The store whose modalities `sink_zarr` copies into the one it writes for this plan:
-    /// its scan, or `None` for a plan without modalities.
+    /// The store whose modalities `sink_zarr` (which copies them) or `sink_h5mu` writes along
+    /// with this plan: its scan, or `None` for a plan without modalities.
     ///
     /// # Errors
     /// `CP-E134` if a step changed the cells, which the modalities would not follow.
@@ -81,6 +82,22 @@ impl Plan {
             modality: modalities.first().cloned().unwrap_or_default(),
             modalities,
         })
+    }
+
+    /// The store whose modalities `sink_h5mu` writes to `path` with this plan's joint level.
+    ///
+    /// # Errors
+    /// `CP-E135` for a plan without modalities, `CP-E134` if a step changed the cells;
+    /// `CP-E215` for an empty path, `CP-E216` if this plan ends in a sink.
+    pub fn check_h5mu(&self, path: &str) -> Result<&Scan, CytoplexError> {
+        const METHOD: &str = "sink_h5mu";
+        self.check_open(METHOD)?;
+        Self::check_name(METHOD, "path", path)?;
+        self.kept_modalities()?
+            .ok_or_else(|| CytoplexError::NoModalities {
+                method: METHOD.to_owned(),
+                store: self.multimodal_store().to_owned(),
+            })
     }
 
     /// Check that this plan has a matrix, for a step or read that needs features or a layer.
@@ -108,6 +125,12 @@ impl Plan {
         })
     }
 
+    /// The error for `name`, which is no modality of this plan: `CP-E132` listing them, or
+    /// `CP-E109` if there are none.
+    pub fn unknown_modality(&self, name: &str) -> CytoplexError {
+        (self.schema()).unknown_modality(name, self.multimodal_store())
+    }
+
     /// The scan of the store that modality `name` is taken from: the one this plan starts
     /// at, across every `collect()`. A collected atlas gives it as the store that `sink_zarr`
     /// would write does: the joint steps before stay in the joint level.
@@ -119,7 +142,7 @@ impl Plan {
     pub fn modality_scan(&self, name: &str) -> Result<&Scan, CytoplexError> {
         let schema = self.schema();
         if !schema.modalities.iter().any(|entry| entry.name == name) {
-            return Err(schema.unknown_modality(name, self.multimodal_store()));
+            return Err(self.unknown_modality(name));
         }
         let refused = |problem: &str| {
             Self::invalid_argument(
@@ -147,7 +170,7 @@ impl Plan {
             Some((_, Some(step))) => Err(refused(&format!(
                 "{step} changed the cells of this atlas, and the modality still has all of its own"
             ))),
-            None => Err(schema.unknown_modality(name, self.multimodal_store())),
+            None => Err(self.unknown_modality(name)),
         }
     }
 }

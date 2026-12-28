@@ -534,7 +534,7 @@ variant = "ModalitiesLeftOut"
 class = "PlanError"
 summary = "The joint level of a store with modalities is written in a form that has no place for them."
 message = "{method} cannot write a plan on the store at '{store}': its modalities ({modalities}) would be left out"
-hint = "write one modality on its own, starting from modality('{modality}'), save the store with its modalities with sink_zarr, or take the joint results out: cells.to_polars(), embedding(...).to_numpy()"
+hint = "write one modality on its own, starting from modality('{modality}'), save them all together with sink_h5mu (a MuData file) or sink_zarr, or take the joint results out: cells.to_polars(), embedding(...).to_numpy()"
 fields = [
     { name = "method", type = "str", doc = "The method that writes.", example = "sink_h5ad" },
     { name = "store", type = "str", doc = "The store path.", example = "cite.cpx" },
@@ -547,13 +547,25 @@ code = "CP-E134"
 variant = "ModalitiesKeepCells"
 class = "PlanError"
 summary = "A plan that changed the cells of the joint level is written, whose modalities still have all of theirs."
-message = "sink_zarr cannot write this plan on the store at '{store}': {step} changed its cells, which its modalities ({modalities}) would not follow"
+message = "sink_zarr and sink_h5mu cannot write this plan on the store at '{store}': {step} changed its cells, which its modalities ({modalities}) would not follow"
 hint = "filter each modality instead, starting from modality('{modality}'), and save them together with cytoplex.sink_modalities; steps that keep the cells, such as neighbors and leiden, can then follow on the new store"
 fields = [
     { name = "store", type = "str", doc = "The store path.", example = "cite.cpx" },
     { name = "step", type = "str", doc = "The first step that changed the cells.", example = "filter" },
     { name = "modalities", type = "list[str]", doc = "The store's modalities, in its order.", example = ["rna", "protein"] },
     { name = "modality", type = "str", doc = "The first one.", example = "rna" },
+]
+
+[[errors]]
+code = "CP-E135"
+variant = "NoModalities"
+class = "PlanError"
+summary = "A plan with one matrix is written in a form for several modalities."
+message = "{method} writes a store with modalities, and the plan on '{store}' has one matrix"
+hint = "write it with sink_h5ad; to put several atlases in one file, save them as one store with cytoplex.sink_modalities first"
+fields = [
+    { name = "method", type = "str", doc = "The method that writes.", example = "sink_h5mu" },
+    { name = "store", type = "str", doc = "The path of the store or file scanned.", example = "pbmc.cpx" },
 ]
 
 [[errors]]

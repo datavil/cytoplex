@@ -537,6 +537,7 @@ class PlanError(CytoplexError, ValueError):
     - ``CP-E129``: The samples of a pseudobulk test cannot be fitted (found when the plan runs).
     - ``CP-E133``: The joint level of a store with modalities is written in a form that has no place for them.
     - ``CP-E134``: A plan that changed the cells of the joint level is written, whose modalities still have all of theirs.
+    - ``CP-E135``: A plan with one matrix is written in a form for several modalities.
     - ``CP-E215``: A plan method is given an argument value outside what it accepts.
     - ``CP-E216``: A plan that ends in a sink is extended with another step.
     - ``CP-E217``: Text given to from_json is not a plan JSON, or breaks its format.
@@ -989,7 +990,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E133": _Entry(
         class_name="PlanError",
         message="{method} cannot write a plan on the store at '{store}': its modalities ({modalities}) would be left out",
-        hint="write one modality on its own, starting from modality('{modality}'), save the store with its modalities with sink_zarr, or take the joint results out: cells.to_polars(), embedding(...).to_numpy()",
+        hint="write one modality on its own, starting from modality('{modality}'), save them all together with sink_h5mu (a MuData file) or sink_zarr, or take the joint results out: cells.to_polars(), embedding(...).to_numpy()",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e133",
         fields=(
             _Field("method", "str"),
@@ -1000,7 +1001,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     ),
     "CP-E134": _Entry(
         class_name="PlanError",
-        message="sink_zarr cannot write this plan on the store at '{store}': {step} changed its cells, which its modalities ({modalities}) would not follow",
+        message="sink_zarr and sink_h5mu cannot write this plan on the store at '{store}': {step} changed its cells, which its modalities ({modalities}) would not follow",
         hint="filter each modality instead, starting from modality('{modality}'), and save them together with cytoplex.sink_modalities; steps that keep the cells, such as neighbors and leiden, can then follow on the new store",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e134",
         fields=(
@@ -1008,6 +1009,16 @@ _REGISTRY: Final[dict[str, _Entry]] = {
             _Field("step", "str"),
             _Field("modalities", "list[str]"),
             _Field("modality", "str"),
+        ),
+    ),
+    "CP-E135": _Entry(
+        class_name="PlanError",
+        message="{method} writes a store with modalities, and the plan on '{store}' has one matrix",
+        hint="write it with sink_h5ad; to put several atlases in one file, save them as one store with cytoplex.sink_modalities first",
+        docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e135",
+        fields=(
+            _Field("method", "str"),
+            _Field("store", "str"),
         ),
     ),
     "CP-E201": _Entry(

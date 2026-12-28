@@ -4,9 +4,11 @@
 //! Does: wrap an `hdf5-metno` file being written with the target path for messages, and
 //! write the element kinds anndata's h5py writer produces: variable-length UTF-8
 //! strings, numeric and boolean (h5py's `int8` enum) arrays, scalar and array
-//! attributes.
+//! attributes. [`H5Out::part`] writes one group of the file as if it were a file of its own,
+//! for the AnnData in a MuData (issue 59).
 //! Does not: know the anndata layout (see `export_h5ad`, `export_h5ad_table`).
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -14,9 +16,14 @@ use cytoplex_error::CytoplexError;
 use hdf5_metno::types::VarLenUnicode;
 use hdf5_metno::{Dataset, File, Group, H5Type, Location};
 
+/// The bytes before the HDF5 part of a MuData file, which name its format.
+pub(crate) const MUDATA_HEADER_BYTES: u64 = 512;
+
 /// An HDF5 file being written, and the target path its messages name.
 pub(crate) struct H5Out {
     pub file: File,
+    /// The modality whose group `mod/<name>` the members are written in, if not the whole file.
+    modality: Option<String>,
     /// The final target path (not the temporary file), for messages.
     pub target: String,
 }
@@ -39,23 +46,89 @@ impl H5Out {
     /// # Errors
     /// `CP-E110` if it cannot be created.
     pub(crate) fn create(path: &Path, target: &Path) -> Result<Self, CytoplexError> {
+        Self::create_after(0, path, target)
+    }
+
+    /// [`H5Out::create`] with `header` bytes left free before the HDF5 part: 0, or a power of
+    /// two from 512.
+    ///
+    /// # Errors
+    /// Those of [`H5Out::create`].
+    pub(crate) fn create_after(
+        header: u64,
+        path: &Path,
+        target: &Path,
+    ) -> Result<Self, CytoplexError> {
         let target = target.display().to_string();
         let file = File::with_options()
             .with_fapl(|fapl| fapl.file_locking(false))
-            .with_fcpl(|fcpl| fcpl.obj_track_times(false))
+            .with_fcpl(|fcpl| fcpl.obj_track_times(false).userblock(header))
             .create(path)
             .map_err(|error| CytoplexError::StoreIo {
                 operation: "create".to_owned(),
                 path: target.clone(),
                 detail: error.to_string(),
             })?;
-        Ok(Self { file, target })
+        Ok(Self {
+            file,
+            modality: None,
+            target,
+        })
+    }
+
+    /// The group `mod/<modality>` of this file, written as a file of its own is: the caller's
+    /// members are inside it. Creates nothing; [`H5Out::root`] creates the group.
+    pub(crate) fn part(&self, modality: &str) -> Self {
+        Self {
+            file: self.file.clone(),
+            modality: Some(modality.to_owned()),
+            target: self.target.clone(),
+        }
+    }
+
+    /// Whether this is a part of a file ([`H5Out::part`]).
+    pub(crate) fn is_part(&self) -> bool {
+        self.modality.is_some()
+    }
+
+    /// Where `member` is in the whole file.
+    pub(crate) fn place<'a>(&self, member: &'a str) -> Cow<'a, str> {
+        match &self.modality {
+            None => Cow::Borrowed(member),
+            Some(name) if member.is_empty() => Cow::Owned(format!("mod/{name}")),
+            Some(name) => Cow::Owned(format!("mod/{name}/{member}")),
+        }
+    }
+
+    /// Give what is written its encoding: the file, or the new group of a part.
+    pub(crate) fn root(&self, encoding: (&str, &str)) -> Result<(), CytoplexError> {
+        if self.is_part() {
+            self.group("", encoding).map(|_| ())
+        } else {
+            self.encode("", &self.file, encoding)
+        }
+    }
+
+    /// Close the file, or this handle on it if it is a part.
+    ///
+    /// # Errors
+    /// `CP-E110` if what was written cannot be completed.
+    pub(crate) fn close(self) -> Result<(), CytoplexError> {
+        if self.is_part() {
+            return Ok(());
+        }
+        let Self { file, target, .. } = self;
+        file.close().map_err(|error| CytoplexError::StoreIo {
+            operation: "close".to_owned(),
+            path: target,
+            detail: error.to_string(),
+        })
     }
 
     /// `CP-E110` for a failed write of `member`.
     pub(crate) fn write_error(&self, member: &str, error: impl std::fmt::Display) -> CytoplexError {
         CytoplexError::StoreIo {
-            operation: format!("write member '/{member}' of"),
+            operation: format!("write member '/{}' of", self.place(member)),
             path: self.target.clone(),
             detail: error.to_string(),
         }
@@ -63,28 +136,36 @@ impl H5Out {
 
     /// `CP-E124` for a value or name the format cannot hold.
     pub(crate) fn unsupported(&self, location: &str, problem: &str, advice: &str) -> CytoplexError {
+        let location = match &self.modality {
+            Some(name) => format!("{location} of modality '{name}'"),
+            None => location.to_owned(),
+        };
         CytoplexError::UnsupportedExport {
-            location: location.to_owned(),
+            location,
             path: self.target.clone(),
             problem: problem.to_owned(),
             advice: advice.to_owned(),
         }
     }
 
-    /// Create group `member` (a full path from the root) with an anndata encoding.
+    /// Create group `member` (a full path from the root, or that of the part) with an anndata encoding.
     pub(crate) fn group(
         &self,
         member: &str,
         encoding: (&str, &str),
     ) -> Result<Group, CytoplexError> {
-        let group = self
-            .file
-            .create_group_builder()
-            .obj_track_times(false)
-            .create(member)
-            .map_err(|error| self.write_error(member, error))?;
+        let group = self.plain_group(member)?;
         self.encode(member, &group, encoding)?;
         Ok(group)
+    }
+
+    /// Create group `member` without an encoding.
+    pub(crate) fn plain_group(&self, member: &str) -> Result<Group, CytoplexError> {
+        self.file
+            .create_group_builder()
+            .obj_track_times(false)
+            .create(self.place(member).as_ref())
+            .map_err(|error| self.write_error(member, error))
     }
 
     /// Write the `encoding-type` and `encoding-version` attributes of `member`.
@@ -194,7 +275,7 @@ impl H5Out {
             .file
             .new_dataset_builder()
             .with_data(values)
-            .create(member)
+            .create(self.place(member).as_ref())
             .map_err(|error| self.write_error(member, error))?;
         if let Some(encoding) = encoding {
             self.encode(member, &dataset, encoding)?;
@@ -214,7 +295,7 @@ impl H5Out {
             .file
             .new_dataset::<T>()
             .shape(shape)
-            .create(member)
+            .create(self.place(member).as_ref())
             .map_err(|error| self.write_error(member, error))?;
         if !values.is_empty() {
             dataset
@@ -235,7 +316,7 @@ impl H5Out {
         self.file
             .new_dataset::<T>()
             .shape(length)
-            .create(member)
+            .create(self.place(member).as_ref())
             .map_err(|error| self.write_error(member, error))
     }
 
@@ -264,7 +345,7 @@ impl H5Out {
             .file
             .new_dataset::<VarLenUnicode>()
             .shape(())
-            .create(member)
+            .create(self.place(member).as_ref())
             .and_then(|dataset| {
                 dataset.as_writer().write_scalar(&text)?;
                 Ok(dataset)

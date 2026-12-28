@@ -37,7 +37,11 @@ A store with [several modalities](guide/modalities.md) is like a `MuData` object
 | `mdata.obsm["X_umap"]` | `store.embedding("X_umap")` | An embedding made from all modalities |
 | `mdata.obsp["connectivities"]` | `store.graph("connectivities")` | A graph made from all modalities |
 | `mdata.var`, `mdata.varm`, `mdata.varp` | none | Features belong to their modality |
+| `mdata.obsmap`, `mdata.varmap` | none | Cells are matched by their ID. `sink_h5mu` works the maps out again |
 | `mdata.uns` | none | As for AnnData |
+
+`cp.convert("cite.h5mu", "cite.cpx")` reads such a file, and `store.sink_h5mu("out.h5mu")`
+[writes one](guide/modalities.md#write-a-mudata-file).
 
 ## The main difference
 

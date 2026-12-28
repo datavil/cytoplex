@@ -4689,7 +4689,7 @@ impl Atlas {
     ///     ``CP-E124``: a name ``.h5ad`` cannot hold.
     /// PlanError
     ///     ``CP-E133``: the plan starts at a store with modalities, which it would leave
-    ///     out; write one of them (``modality``).
+    ///     out; write them all with ``sink_h5mu``, or one of them (``modality``).
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     ///     accepted. ``CP-E216``: the plan already ends in a sink.
     /// MemoryLimitError
@@ -4733,6 +4733,115 @@ impl Atlas {
             &self.plan,
             target,
             overwrite.into(),
+            memory_limit,
+            threads,
+            progress,
+        )
+    }
+
+    /// Write a store with modalities as a MuData file (``.h5mu``) at ``path``, for muon and mudata.
+    ///
+    /// Call it on the atlas that ``scan`` returns for such a store. Each modality is written as
+    /// ``sink_h5ad`` writes it alone, one after another, so the peak memory is about that of the
+    /// largest one. The joint cell columns, embeddings and graphs become the global ``obs``,
+    /// ``obsm`` and ``obsp``, with the results of the steps on the joint level, such as a
+    /// clustering on a joint embedding. ``mudata.read_h5mu`` opens the file, and ``convert``
+    /// makes a store of it again. The file is written next to ``path`` and renamed into place when
+    /// complete, so a failed or cancelled run leaves nothing. The GIL is released while the
+    /// plans compute; Ctrl-C cancels the run cleanly.
+    ///
+    /// The steps must keep the cells. To filter, take each modality with ``modality`` and save
+    /// them together with ``cytoplex.sink_modalities`` first.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike[str]
+    ///     The new file, such as ``"clean.h5mu"``.
+    /// layer : str or Mapping of str to str or None, default=None
+    ///     The layer written as ``X``: one name for all modalities, or a name for each, such as
+    ///     ``{"rna": "log1p", "protein": "clr"}``. A modality left out, and every one with
+    ///     ``None``, gets its default layer, or no ``X`` if its store records none. All other
+    ///     layers go under ``layers``.
+    /// overwrite : bool, default=False
+    ///     Replace a file already at ``path``, once the new one is complete. A
+    ///     directory or a cytoplex store is never replaced, nor what the plan reads.
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory this call may add to the process, such as ``"4GB"``, as for
+    ///     ``sink_h5ad``. It holds for the whole call: the runs' needs are added up, as the system
+    ///     may keep what an earlier one freed.
+    /// threads : int or None, default=None
+    ///     Threads that read and compute blocks; ``None`` for one per CPU core. The result does
+    ///     not depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread, from the start again for
+    ///     each modality and the joint level.
+    ///
+    /// Returns
+    /// -------
+    /// None
+    ///     The data are written to ``path``; this plan is unchanged.
+    ///
+    /// Raises
+    /// ------
+    /// StoreInputError
+    ///     ``CP-E123``: ``path`` exists and ``overwrite`` is false, it may not be replaced, or
+    ///     it is (or lies inside) the store the plan reads.
+    ///     ``CP-E124``: a name ``.h5mu`` cannot hold, or a joint embedding named like a modality.
+    /// MissingMemberError
+    ///     ``CP-E109``: a modality has no layer of the name given. ``CP-E132``: ``layer`` names a
+    ///     modality the store does not have.
+    /// PlanError
+    ///     ``CP-E135``: the atlas has one matrix and no modalities; use ``sink_h5ad``.
+    ///     ``CP-E134``: a step changed the cells, which the modalities would not follow.
+    ///     ``CP-E215``: a ``layer``, ``memory_limit``, ``threads`` or ``progress`` that is not
+    ///     accepted. ``CP-E216``: the plan already ends in a sink.
+    /// CorruptStoreError
+    ///     ``CP-E127``: the store was replaced since it was scanned.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the runs do not fit within ``memory_limit``.
+    /// DeviceError
+    ///     ``CP-E502``: the system cannot start ``threads`` threads.
+    /// KeyboardInterrupt
+    ///     Ctrl-C while a plan computes; the run has stopped and nothing is left.
+    ///
+    /// Warns
+    /// -----
+    /// UserWarning
+    ///     Two modalities have a feature of the same name. The file is right and keeps them
+    ///     apart, but ``mudata`` cannot tell them apart by name. The file is in place by then,
+    ///     also where warnings are turned into errors.
+    ///
+    /// Examples
+    /// --------
+    /// >>> target = multimodal_store.parent / "cite.h5mu"
+    /// >>> scan(multimodal_store).sink_h5mu(target, layer="counts")
+    /// >>> target.exists()
+    /// True
+    /// >>> scan(store).sink_h5mu(target, overwrite=True)
+    /// Traceback (most recent call last):
+    /// ...
+    /// cytoplex.errors.PlanError: CP-E135: sink_h5mu writes a store with modalities, and the plan on '...' has one matrix...
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (
+        path, /, *, layer = None, overwrite = false, memory_limit = None, threads = None, progress = None
+    ))]
+    fn sink_h5mu(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        #[gen_stub(override_type(type_repr = "builtins.str | collections.abc.Mapping[builtins.str, builtins.str] | None", imports = ("builtins", "collections.abc")))]
+        layer: Option<&Bound<'_, PyAny>>,
+        overwrite: bool,
+        memory_limit: Option<&Bound<'_, PyAny>>,
+        threads: Option<&Bound<'_, PyAny>>,
+        progress: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        crate::sink_h5mu::sink_h5mu(
+            py,
+            &self.plan,
+            &path,
+            layer,
+            overwrite,
             memory_limit,
             threads,
             progress,

@@ -50,7 +50,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 22 | Cell-cell communication (LIANA, CellPhoneDB) | partial (`aggregate(how="mean")` gives cluster means; no fractions or LR scoring) | 5 | |
 | 23 | CLR / dsb protein normalization | CLR: `normalize_clr` (issue #60); dsb missing (#61) | 5 | |
 | 24 | Weighted nearest neighbours (WNN) | missing | 5 | |
-| 25 | MuData import and export | partial (import, issue 58) | 5 | |
+| 25 | MuData import and export | have: `convert` reads `.h5mu` (issue #58), `sink_h5mu` writes it (issue #59) | 5 | |
 | 26 | Spatial graph and statistics (squidpy neighbours, nhood enrichment, Moran's I) | partial (coordinates in with `with_embedding`, kNN graph via `neighbors("spatial")`; no statistics) | 4 | |
 | 27 | Perturbation analysis (guide assignment, Mixscape, E-distance) | missing | 4 | |
 | 28 | Empty droplet detection (emptyDrops) | missing | 4 | |
@@ -104,7 +104,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | [Backed / out-of-core reads](https://www.sc-best-practices.org/introduction/rapids-singlecell) | anndata, dask | Py | work on data bigger than memory | present (the design: lazy plans over a tiled Zarr store, `memory_limit`) | 9 |
 | [h5ad route to R (zellkonverter, SeuratDisk, sceasy)](https://www.sc-best-practices.org/introduction/interoperability) | zellkonverter, SeuratDisk, sceasy | R | move AnnData into SingleCellExperiment or Seurat | present (through `sink_h5ad`, then those tools) | 6 |
 | [In-memory R bridge (rpy2, anndata2ri)](https://www.sc-best-practices.org/introduction/interoperability) | rpy2, anndata2ri | Py | call R methods on an AnnData without a file | partial (`to_anndata`, then anndata2ri) | 4 |
-| [MuData (`.h5mu`)](https://www.sc-best-practices.org/introduction/interoperability) | mudata, muon | Py | one container for several modalities | missing | 5 |
+| [MuData (`.h5mu`)](https://www.sc-best-practices.org/introduction/interoperability) | mudata, muon | Py | one container for several modalities | have (`convert`, `sink_h5mu`; issues #58, #59) | 5 |
 | [GPU port of scanpy (rapids-singlecell)](https://www.sc-best-practices.org/introduction/rapids-singlecell) | rapids-singlecell | Py | QC, HVG, PCA, neighbours, UMAP, Leiden on a GPU | present (`on(device=...)`: Metal and wgpu, CUDA kernels; 9.x) | 6 |
 
 ### 3.2 Raw data and quality control

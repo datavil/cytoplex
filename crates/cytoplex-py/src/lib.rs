@@ -33,6 +33,7 @@ pub mod rank_genes;
 pub mod run;
 pub mod shuffled_batches;
 pub mod sink_h5ad;
+pub mod sink_h5mu;
 pub mod sink_modalities;
 pub mod stage;
 pub mod stage_collect;

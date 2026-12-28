@@ -105,6 +105,35 @@ pub fn sink_h5ad_checked(
     options: &SinkH5adOptions,
     before_commit: CommitCheck<'_>,
 ) -> Result<(), CytoplexError> {
+    let (storage, schema) = open_input(store, options)?;
+    // Fail early: the target before anything is read or written.
+    check_outside_store(store, target)?;
+    let file = AtomicFile::create(target, options.overwrite)?;
+    let out = H5Out::create(file.path(), target)?;
+    write_file(&out, &storage, store, &schema, options)?;
+    out.close()?;
+    file.commit(before_commit)
+}
+
+/// Write the store at `store` into `out`, a part of a file, as [`sink_h5ad`] writes it into one
+/// of its own (issue 59).
+///
+/// # Errors
+/// Those of [`sink_h5ad`] but for the target's.
+pub(crate) fn export_part(
+    out: &H5Out,
+    store: &Path,
+    options: &SinkH5adOptions,
+) -> Result<(), CytoplexError> {
+    let (storage, schema) = open_input(store, options)?;
+    write_file(out, &storage, store, &schema, options)
+}
+
+/// Open the store to export and check that it has the layer for `X`.
+fn open_input(
+    store: &Path,
+    options: &SinkH5adOptions,
+) -> Result<(Arc<StoreStorage>, StoreSchema), CytoplexError> {
     let store_text = store.display().to_string();
     let storage = Arc::new(StoreStorage::open(store)?);
     check_format_version(&*storage, &store_text)?;
@@ -123,28 +152,7 @@ pub fn sink_h5ad_checked(
             .into(),
         });
     }
-    // Fail early: the target before anything is read or written.
-    check_outside_store(store, target)?;
-    let file = AtomicFile::create(target, options.overwrite)?;
-    let cells = read_table(store, TableAxis::Cells)?;
-    let features = read_table(store, TableAxis::Features)?;
-    let out = H5Out::create(file.path(), target)?;
-    write_file(
-        &out,
-        &storage,
-        &store_text,
-        &schema,
-        &cells,
-        &features,
-        options,
-    )?;
-    let H5Out { file: h5, target } = out;
-    h5.close().map_err(|error| CytoplexError::StoreIo {
-        operation: "close".to_owned(),
-        path: target,
-        detail: error.to_string(),
-    })?;
-    file.commit(before_commit)
+    Ok((storage, schema))
 }
 
 /// `CP-E123` if `target` lies inside the store, or the one that lists it as a modality: a
@@ -170,13 +178,14 @@ fn check_outside_store(store: &Path, target: &Path) -> Result<(), CytoplexError>
 fn write_file(
     out: &H5Out,
     storage: &Arc<StoreStorage>,
-    store: &str,
+    path: &Path,
     schema: &StoreSchema,
-    cells: &polars::prelude::DataFrame,
-    features: &polars::prelude::DataFrame,
     options: &SinkH5adOptions,
 ) -> Result<(), CytoplexError> {
-    out.encode("", &out.file, ("anndata", "0.1.0"))?;
+    let store = &path.display().to_string();
+    let cells = &read_table(path, TableAxis::Cells)?;
+    let features = &read_table(path, TableAxis::Features)?;
+    out.root(("anndata", "0.1.0"))?;
     let ordered = |axis: TableAxis| -> Vec<&str> {
         schema
             .ordered
@@ -216,7 +225,7 @@ fn write_file(
         let member = format!("layers/{}", layer.name);
         write_layer(out, &member, storage, store, schema, layer, options)?;
     }
-    write_members(out, Path::new(store))?;
+    write_members(out, path)?;
     write_varp_and_uns(out, x_layer)
 }
 

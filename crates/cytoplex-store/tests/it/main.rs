@@ -15,6 +15,7 @@ mod concat;
 mod copy_modality;
 mod densest_block;
 mod export_h5ad;
+mod export_h5mu;
 mod gene_symbols;
 mod h5ad_writer;
 mod import_h5mu;

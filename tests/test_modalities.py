@@ -636,7 +636,7 @@ def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) 
     others = ("Make one from a", "Split an atlas loaded as one matrix")
     text = "".join(each for each in sections if not each.startswith(others))
     snippets = re.findall(r"^```python\n(.*?)^```", text, re.DOTALL | re.MULTILINE)
-    assert len(snippets) == 8
+    assert len(snippets) == 9
     monkeypatch.chdir(cite.path.parent)
     names: dict[str, object] = {}
     for snippet in snippets:
@@ -644,6 +644,7 @@ def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) 
     assert cytoplex.scan("rna.cpx").shape == (N_CELLS, 12)
     assert cytoplex.scan("protein.cpx").layers == ["clr", "counts"]
     assert cytoplex.scan("joint.cpx").modalities == ["rna", "protein"]
+    assert Path("clean.h5mu").read_bytes().startswith(b"MuData")
     clean = cytoplex.scan("clean.cpx")
     assert 0 < clean.shape[0] < N_CELLS
     assert clean.embeddings == ["X_totalVI"]

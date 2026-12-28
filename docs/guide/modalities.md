@@ -54,7 +54,8 @@ Good to know:
   (`axis=1` or `-1`), a MuData inside another one, and MuData `.zarr` folders. The message says what to
   do.
 
-`scan` does not open an `.h5mu` file directly; convert it first.
+`scan` does not open an `.h5mu` file directly; convert it first. The way back is
+[`sink_h5mu`](#write-a-mudata-file).
 
 ## Open the store and take one modality
 
@@ -155,7 +156,40 @@ This works as long as the steps keep all cells. After a `filter`, `take_cells` o
 `sink_zarr` is refused ([`CP-E134`](../errors.md#cp-e134)), since the modalities would still have the
 cells you removed: filter the modalities and use `sink_modalities` instead. `sink_h5ad` and
 `to_anndata` hold one matrix, so they take one modality at a time
-([`CP-E133`](../errors.md#cp-e133)).
+([`CP-E133`](../errors.md#cp-e133)). For one file with all of them, write a MuData file.
+
+## Write a MuData file
+
+`sink_h5mu` writes the store as an `.h5mu` file, for `muon` and other tools that read MuData:
+
+```python
+cp.scan("clean.cpx").sink_h5mu("clean.h5mu", layer="counts")
+```
+
+Each modality is written as `sink_h5ad` would write it alone, with its layers, columns, embeddings and
+graphs. What the store has for all modalities together becomes the global `obs`, `obsm` and `obsp`.
+Steps on the joint level are computed and written too, so `store.neighbors("X_totalVI").leiden()`
+can end in `sink_h5mu` as well as in `sink_zarr`. Steps that change the cells are refused
+([`CP-E134`](../errors.md#cp-e134)), as there.
+
+`layer` names the matrix that becomes `X`: one name for every modality, or one for each, such as
+`{"rna": "log1p", "protein": "clr"}`. Without it, a modality's default layer is `X`. A modality that
+has no default layer gets no `X`, and all its matrices are under `layers`.
+
+Good to know:
+
+- **The same feature name in two modalities**, such as a gene and a protein both called `CD4`, is
+  reported in one warning. The data are right, but `mudata` warns too, and `mdata[:, "CD4"]` does not
+  say which one is meant. `mdata.var_names_make_unique()` in Python tells them apart.
+- **A cell that no modality has** is in the file, but `mudata` leaves it out when it reads one.
+- **Memory** is about what the largest modality needs, as they are written one after another. A
+  `memory_limit` has to be larger: the needs of all modalities are added up, as the system may keep
+  what an earlier one freed.
+- **An atlas without modalities** is refused ([`CP-E135`](../errors.md#cp-e135)): use `sink_h5ad`.
+- **A joint embedding named like a modality** is refused ([`CP-E124`](../errors.md#cp-e124)), since
+  MuData keeps something else under that name.
+
+`cp.convert("clean.h5mu", "again.cpx")` gives the store back.
 
 ## Move columns between the two
 

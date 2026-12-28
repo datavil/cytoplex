@@ -336,7 +336,7 @@ pub enum CytoplexError {
         modality: String,
     },
     /// CP-E134: A plan that changed the cells of the joint level is written, whose modalities still have all of theirs.
-    #[error("CP-E134: sink_zarr cannot write this plan on the store at '{store}': {step} changed its cells, which its modalities ({}) would not follow", quoted_list(.modalities))]
+    #[error("CP-E134: sink_zarr and sink_h5mu cannot write this plan on the store at '{store}': {step} changed its cells, which its modalities ({}) would not follow", quoted_list(.modalities))]
     ModalitiesKeepCells {
         /// The store path.
         store: String,
@@ -346,6 +346,14 @@ pub enum CytoplexError {
         modalities: Vec<String>,
         /// The first one.
         modality: String,
+    },
+    /// CP-E135: A plan with one matrix is written in a form for several modalities.
+    #[error("CP-E135: {method} writes a store with modalities, and the plan on '{store}' has one matrix")]
+    NoModalities {
+        /// The method that writes.
+        method: String,
+        /// The path of the store or file scanned.
+        store: String,
     },
     /// CP-E201: A name matches more than one thing on its axis.
     #[error("CP-E201: ambiguous name '{name}': it matches {}", quoted_list(.candidates))]
@@ -737,7 +745,7 @@ pub enum CytoplexError {
 
 impl CytoplexError {
     /// Every registered code, in `errors.toml` order.
-    pub const CODES: [&'static str; 73] = [
+    pub const CODES: [&'static str; 74] = [
         "CP-E101",
         "CP-E102",
         "CP-E103",
@@ -772,6 +780,7 @@ impl CytoplexError {
         "CP-E132",
         "CP-E133",
         "CP-E134",
+        "CP-E135",
         "CP-E201",
         "CP-E202",
         "CP-E203",
@@ -850,6 +859,7 @@ impl CytoplexError {
             Self::UnknownModality { .. } => "CP-E132",
             Self::ModalitiesLeftOut { .. } => "CP-E133",
             Self::ModalitiesKeepCells { .. } => "CP-E134",
+            Self::NoModalities { .. } => "CP-E135",
             Self::AmbiguousName { .. } => "CP-E201",
             Self::MixedAxes { .. } => "CP-E202",
             Self::RemovedFeature { .. } => "CP-E203",
@@ -929,6 +939,7 @@ impl CytoplexError {
             Self::UnknownModality { .. } => "MissingMemberError",
             Self::ModalitiesLeftOut { .. } => "PlanError",
             Self::ModalitiesKeepCells { .. } => "PlanError",
+            Self::NoModalities { .. } => "PlanError",
             Self::AmbiguousName { .. } => "ResolutionError",
             Self::MixedAxes { .. } => "AxisError",
             Self::RemovedFeature { .. } => "RemovedFeatureError",
@@ -1075,6 +1086,9 @@ impl CytoplexError {
             }
             Self::ModalitiesKeepCells { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e134"
+            }
+            Self::NoModalities { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e135"
             }
             Self::AmbiguousName { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e201"
@@ -1296,10 +1310,13 @@ impl CytoplexError {
                 format!("pass one of these names: {}; they are case-sensitive", quoted_list(modalities))
             }
             Self::ModalitiesLeftOut { modality, .. } => {
-                format!("write one modality on its own, starting from modality('{modality}'), save the store with its modalities with sink_zarr, or take the joint results out: cells.to_polars(), embedding(...).to_numpy()")
+                format!("write one modality on its own, starting from modality('{modality}'), save them all together with sink_h5mu (a MuData file) or sink_zarr, or take the joint results out: cells.to_polars(), embedding(...).to_numpy()")
             }
             Self::ModalitiesKeepCells { modality, .. } => {
                 format!("filter each modality instead, starting from modality('{modality}'), and save them together with cytoplex.sink_modalities; steps that keep the cells, such as neighbors and leiden, can then follow on the new store")
+            }
+            Self::NoModalities { .. } => {
+                String::from("write it with sink_h5ad; to put several atlases in one file, save them as one store with cytoplex.sink_modalities first")
             }
             Self::AmbiguousName { candidates, .. } => {
                 format!("pass one full name instead, one of {}; where two share a full name, use cell_column(...) or feature_column(...), col(..., layer=...), or cell_embedding(...) or feature_embedding(...)", quoted_list(candidates))
@@ -1593,6 +1610,10 @@ impl CytoplexError {
                 ("step", FieldValue::Str(step.clone())),
                 ("modalities", FieldValue::StrList(modalities.clone())),
                 ("modality", FieldValue::Str(modality.clone())),
+            ],
+            Self::NoModalities { method, store } => vec![
+                ("method", FieldValue::Str(method.clone())),
+                ("store", FieldValue::Str(store.clone())),
             ],
             Self::AmbiguousName { name, candidates } => vec![
                 ("name", FieldValue::Str(name.clone())),
@@ -1963,6 +1984,10 @@ impl CytoplexError {
                 step: "filter".to_owned(),
                 modalities: vec!["rna".to_owned(), "protein".to_owned()],
                 modality: "rna".to_owned(),
+            },
+            Self::NoModalities {
+                method: "sink_h5mu".to_owned(),
+                store: "pbmc.cpx".to_owned(),
             },
             Self::AmbiguousName {
                 name: "CD3E".to_owned(),

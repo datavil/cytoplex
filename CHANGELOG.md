@@ -28,6 +28,12 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
   `clr`. `per="cell"`, the default, takes the mean over each cell's proteins and evens out the depth
   of the cells; `per="feature"` takes it over each protein's cells, which is the default of muon and
   Seurat. How to: [Several modalities](docs/guide/modalities.md#normalize-the-proteins). (#60)
+- `sink_h5mu("clean.h5mu")` writes a store with modalities as a MuData file for `mudata` and `muon`:
+  each modality as `sink_h5ad` writes it, and the joint cells, embeddings and graphs, those computed in the plan
+  included. `layer=` names the matrix that becomes `X`, for all modalities or for each. Memory is about
+  that of the largest modality. Feature names that two modalities share are named in a warning.
+  An atlas without modalities is refused (`CP-E135`), and `sink_h5ad` on a store with some now
+  points here. How to: [Several modalities](docs/guide/modalities.md#write-a-mudata-file). (#59)
 
 ## [0.5.0] - 2026-12-28
 

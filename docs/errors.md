@@ -47,7 +47,7 @@ Ranges:
 | `LayerDtypeError` | `TypeError` | A layer is read with a value dtype other than the one it stores. | [CP-E108](#cp-e108) |
 | `ExpressionError` | `TypeError` | An expression is given an operand, or used in a context, that it does not support. | [CP-E205](#cp-e205), [CP-E206](#cp-e206), [CP-E207](#cp-e207), [CP-E209](#cp-e209), [CP-E212](#cp-e212), [CP-E213](#cp-e213) |
 | `InputFileError` | `ValueError` | An input file given to convert has a format, encoding or value cytoplex cannot import. | [CP-E120](#cp-e120), [CP-E121](#cp-e121) |
-| `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [CP-E129](#cp-e129), [CP-E133](#cp-e133), [CP-E134](#cp-e134), [CP-E215](#cp-e215), [CP-E216](#cp-e216), [CP-E217](#cp-e217), [CP-E218](#cp-e218), [CP-E219](#cp-e219), [CP-E220](#cp-e220), [CP-E221](#cp-e221), [CP-E224](#cp-e224), [CP-E225](#cp-e225) |
+| `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [CP-E129](#cp-e129), [CP-E133](#cp-e133), [CP-E134](#cp-e134), [CP-E135](#cp-e135), [CP-E215](#cp-e215), [CP-E216](#cp-e216), [CP-E217](#cp-e217), [CP-E218](#cp-e218), [CP-E219](#cp-e219), [CP-E220](#cp-e220), [CP-E221](#cp-e221), [CP-E224](#cp-e224), [CP-E225](#cp-e225) |
 | `RunCancelledError` | `RuntimeError` | A run was cancelled before it finished (Ctrl-C, or its progress callback raised). | [CP-E503](#cp-e503) |
 | `PlotNotFoundError` | `AttributeError` | `Atlas.pl` has no plot of that name for an atlas. | [CP-E701](#cp-e701) |
 | `PackageVersionError` | `ImportError` | An optional package is installed in a version this cytoplex cannot use. | [CP-E702](#cp-e702) |
@@ -441,7 +441,7 @@ The joint level of a store with modalities is written in a form that has no plac
 
 - Class: `PlanError`
 - Message: `{method} cannot write a plan on the store at '{store}': its modalities ({modalities}) would be left out`
-- Hint: `write one modality on its own, starting from modality('{modality}'), save the store with its modalities with sink_zarr, or take the joint results out: cells.to_polars(), embedding(...).to_numpy()`
+- Hint: `write one modality on its own, starting from modality('{modality}'), save them all together with sink_h5mu (a MuData file) or sink_zarr, or take the joint results out: cells.to_polars(), embedding(...).to_numpy()`
 - Fields:
     - `method` (str): The method that writes. Example: `sink_h5ad`.
     - `store` (str): The store path. Example: `cite.cpx`.
@@ -453,13 +453,24 @@ The joint level of a store with modalities is written in a form that has no plac
 A plan that changed the cells of the joint level is written, whose modalities still have all of theirs.
 
 - Class: `PlanError`
-- Message: `sink_zarr cannot write this plan on the store at '{store}': {step} changed its cells, which its modalities ({modalities}) would not follow`
+- Message: `sink_zarr and sink_h5mu cannot write this plan on the store at '{store}': {step} changed its cells, which its modalities ({modalities}) would not follow`
 - Hint: `filter each modality instead, starting from modality('{modality}'), and save them together with cytoplex.sink_modalities; steps that keep the cells, such as neighbors and leiden, can then follow on the new store`
 - Fields:
     - `store` (str): The store path. Example: `cite.cpx`.
     - `step` (str): The first step that changed the cells. Example: `filter`.
     - `modalities` (list[str]): The store's modalities, in its order. Example: `'rna', 'protein'`.
     - `modality` (str): The first one. Example: `rna`.
+
+## CP-E135
+
+A plan with one matrix is written in a form for several modalities.
+
+- Class: `PlanError`
+- Message: `{method} writes a store with modalities, and the plan on '{store}' has one matrix`
+- Hint: `write it with sink_h5ad; to put several atlases in one file, save them as one store with cytoplex.sink_modalities first`
+- Fields:
+    - `method` (str): The method that writes. Example: `sink_h5mu`.
+    - `store` (str): The path of the store or file scanned. Example: `pbmc.cpx`.
 
 ## CP-E201
 

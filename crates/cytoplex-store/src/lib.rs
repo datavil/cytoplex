@@ -11,7 +11,8 @@
 //! layer, streamed as [`CellBlock`]s by [`LayerReader`] (task 2.4, §4.7, §4.8), and a
 //! whole store written atomically from a stream of CellBlocks by [`StoreWriter`] (task
 //! 2.5, §10), and inputs imported into a new store by [`convert`] (`.h5ad`, 10x `.h5`,
-//! Matrix Market; task 2.6), and a store exported as `.h5ad` by [`sink_h5ad`] (task 2.7; both writers take a last
+//! Matrix Market; task 2.6), and a store exported as `.h5ad` by [`sink_h5ad`] (task 2.7), one with
+//! modalities as `.h5mu` by [`H5muWriter`] (issue 59; all these writers take a last
 //! [`CommitCheck`] before their target appears), and stores on S3, GCS
 //! or HTTP read through [`RemoteStorage`] by the same [`LayerReader`] (task 2.8), and `schema.json` read as a
 //! [`cytoplex_core::AtlasSchema`] by [`read_atlas_schema`] (task 3.1), the one typed model the
@@ -37,6 +38,7 @@ mod empty_chunks;
 mod export_h5;
 mod export_h5ad;
 mod export_h5ad_table;
+mod export_h5mu;
 mod graph_io;
 mod h5_chunks;
 mod h5_filters;
@@ -106,6 +108,7 @@ pub use embedding_io::{Embedding, FloatValues, PcaVariance, read_embedding};
 pub use export_h5ad::{
     DEFAULT_EXPORT_BLOCKS_IN_FLIGHT, SinkH5adOptions, X_LAYER_KEY, sink_h5ad, sink_h5ad_checked,
 };
+pub use export_h5mu::H5muWriter;
 pub use graph_io::{Graph, read_graph};
 pub use h5ad_source::is_anndata;
 pub use h5ad_writer::{H5AD_CHUNK_ENTRIES, H5adWriter};

@@ -1,4 +1,4 @@
-# MuData files (issue 58)
+# MuData files (issues 58, 59)
 
 Checked on files `mudata` 0.3.10 and 0.4.2 wrote; its specification leaves most of this out.
 
@@ -17,3 +17,15 @@ Checked on files `mudata` 0.3.10 and 0.4.2 wrote; its specification leaves most 
   container of AnnData.
 - A modality whose `X` is `None` has an `X` array of encoding `null`, where `anndata` writes none: ask
   `has_x`, not `exists("X")`.
+
+Writing (issue 59):
+
+- With repeated feature names `read_h5mu` matches by `varmap` and still warns that `var_names` are not
+  unique. Nothing written to the file stops that, so the global `var` needs only the names.
+- `mudata` replaces `obsm/<name>` with its own true/false array when it reads, without a word.
+- To compare with `mudata`'s own output, build a `MuData` of the `to_anndata()` parts and pass `obs=` with
+  the order wanted: by itself it orders the cells differently.
+- `H5Out::part` writes into `mod/<name>` as if that were a file. Give any new member of an `.h5ad` a path
+  through `H5Out`, never through its `file`, or it lands in the root of an `.h5mu`.
+- The IDs that link the parts are read back from the file, so they count towards the limit
+  (`LINK_ID_BYTES`), not the matrices.

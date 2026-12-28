@@ -74,7 +74,11 @@ pub(crate) fn write_table(
 }
 
 /// `CP-E124` for a name that is not a valid HDF5 member or that anndata reserves.
-fn check_column_name(out: &H5Out, axis: TableAxis, name: &str) -> Result<(), CytoplexError> {
+pub(crate) fn check_column_name(
+    out: &H5Out,
+    axis: TableAxis,
+    name: &str,
+) -> Result<(), CytoplexError> {
     let location = format!("{} column '{name}'", axis.as_str());
     let advice =
         "rename the column (h5ad column names cannot be empty, contain '/', be '.' or be '_index')";

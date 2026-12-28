@@ -118,6 +118,10 @@ fn a_modality_is_taken_only_from_a_plan_with_the_same_cells() {
     plain.check_one_matrix().unwrap();
     plain.check_no_modalities("sink_h5ad").unwrap();
     assert!(plain.kept_modalities().unwrap().is_none());
+    let error = plain.check_h5mu("out.h5mu").unwrap_err();
+    assert_eq!(error.code(), "CP-E135");
+    assert!(error.to_string().contains("'pbmc.cpx'"), "{error}");
+    assert!(error.hint().contains("sink_h5ad"), "{}", error.hint());
 }
 
 /// `plan`, read back from JSON, as a run sees it: rebased onto the store its `collect` wrote.
@@ -153,8 +157,12 @@ fn the_modalities_are_never_left_out_unnoticed() {
                 let store = plan.kept_modalities().unwrap().unwrap();
                 assert_eq!(store.source(), "cite.cpx");
                 assert_eq!(store.schema().modalities, schema().modalities);
+                assert_eq!(plan.check_h5mu("out.h5mu").unwrap(), store);
+                assert_eq!(code(plan.check_h5mu("")), "CP-E215");
                 continue;
             }
+            let error = plan.check_h5mu("out.h5mu").unwrap_err();
+            assert_eq!(error.code(), "CP-E134");
             let error = plan.kept_modalities().unwrap_err();
             assert_eq!(error.code(), "CP-E134");
             assert!(error.to_string().contains("'cite.cpx'"), "{error}");

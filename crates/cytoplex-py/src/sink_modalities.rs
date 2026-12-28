@@ -31,7 +31,7 @@ use std::sync::Arc;
 use cytoplex_core::{AtlasSchema, Axis, FloatDtype};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::{SinkMode, check_store_target, scan_source};
-use cytoplex_plan::{CostEstimate, MemoryLimit, Output, Plan, RUN_OVERHEAD_BYTES, Returned};
+use cytoplex_plan::{CostEstimate, MemoryLimit, Output, Plan, RUN_OVERHEAD_BYTES, Returned, Sink};
 use cytoplex_store::{
     AtlasSource, REORDER_BATCH_ENTRIES, StoreLayout, StoreWriter, TableAxis, Tiling,
     check_modality_names, modality_path, store_of_modality, write_reordered,
@@ -106,18 +106,12 @@ pub fn sink_modalities(
         .map_err(raise)?;
     let (parent, left_out) = py.detach(|| Parent::of(&plans));
 
-    let mut call = Call {
-        py,
-        args: RunArgs {
-            memory_limit: None,
-            threads,
-            progress,
-        },
-        threads: thread_count,
-        limit,
-        taken: 0,
-        later: VecDeque::new(),
+    let args = RunArgs {
+        memory_limit: None,
+        threads,
+        progress,
     };
+    let mut call = Call::new(py, FUNCTION, args, thread_count, limit);
     call.expect(&plans, parent.as_ref(), shared.then_some(None))?;
     let order = if shared {
         Some(call.shared_cells(&names, &mut plans, parent.as_ref())?)
@@ -298,9 +292,17 @@ struct SharedCells {
     reordered: Vec<bool>,
 }
 
-/// What the runs of one call share.
-struct Call<'a, 'py> {
+/// The bytes that runs of `needs` take together after those that took `taken`.
+fn total(taken: u64, needs: &VecDeque<u64>) -> u64 {
+    let all = (needs.iter()).fold(taken, |sum, need| sum.saturating_add(*need));
+    all.saturating_add(RUN_OVERHEAD_BYTES)
+}
+
+/// What the runs of one call share (`sink_modalities`, `sink_h5mu`).
+pub(crate) struct Call<'a, 'py> {
     py: Python<'py>,
+    /// The function called, for errors.
+    function: &'static str,
     /// The threads and the progress callback of every run; the limit is `limit`.
     args: RunArgs<'a, 'py>,
     threads: NonZeroUsize,
@@ -311,7 +313,48 @@ struct Call<'a, 'py> {
     later: VecDeque<u64>,
 }
 
-impl Call<'_, '_> {
+impl<'a, 'py> Call<'a, 'py> {
+    pub(crate) fn new(
+        py: Python<'py>,
+        function: &'static str,
+        args: RunArgs<'a, 'py>,
+        threads: NonZeroUsize,
+        limit: Option<MemoryLimit>,
+    ) -> Self {
+        Self {
+            py,
+            function,
+            args,
+            threads,
+            limit,
+            taken: 0,
+            later: VecDeque::new(),
+        }
+    }
+
+    /// Note the least that each of the runs `sinks` takes, in their order, each beside the bytes
+    /// given with it, and check that the limit holds them.
+    ///
+    /// # Errors
+    /// `CP-E401` if it does not.
+    pub(crate) fn expect_sinks(&mut self, sinks: &[(Arc<Plan>, u64)]) -> PyResult<()> {
+        let Some(limit) = self.limit else {
+            return Ok(());
+        };
+        let (threads, taken) = (self.threads, self.taken);
+        let least = || {
+            let needs = (sinks.iter())
+                .map(|(sink, result)| {
+                    least_limit(&Output::all(sink), *result, threads)
+                        .map(CostEstimate::stage_memory)
+                })
+                .collect::<Result<VecDeque<u64>, CytoplexError>>()?;
+            limit.check(total(taken, &needs)).map(|()| needs)
+        };
+        self.later = (self.py.detach(least)).map_err(|error| to_py_err(self.py, &error))?;
+        Ok(())
+    }
+
     /// The limit of the run that is next: less what those before and after it take.
     fn next_limit(&mut self) -> Option<MemoryLimit> {
         self.later.pop_front();
@@ -348,7 +391,7 @@ impl Call<'_, '_> {
             }
             None => None,
         };
-        let threads = self.threads;
+        let (threads, taken) = (self.threads, self.taken);
         let least = |plan: &Arc<Plan>| {
             let sink = plan.sink(zarr(Path::new("atlas.cpx")))?;
             least_limit(&Output::all(&sink), 0, threads).map(CostEstimate::stage_memory)
@@ -371,18 +414,14 @@ impl Call<'_, '_> {
             if let Some(joint) = &joint {
                 needs.push_back(least(joint)?);
             }
-            let total = |needs: &VecDeque<u64>| {
-                let all = (needs.iter()).fold(self.taken, |sum, need| sum.saturating_add(*need));
-                all.saturating_add(RUN_OVERHEAD_BYTES)
-            };
-            limit.check(total(&needs))?;
+            limit.check(total(taken, &needs))?;
             if shared == Some(None) {
                 // The fewer cells are kept, the denser their rows are priced at, by the same
                 // bound on the entries: leave the runs that write them some room for it.
                 let roomy: VecDeque<u64> = (needs.iter().enumerate())
                     .map(|(at, need)| need + if at < plans.len() { 0 } else { need / 4 })
                     .collect();
-                if limit.check(total(&roomy)).is_ok() {
+                if limit.check(total(taken, &roomy)).is_ok() {
                     return Ok(roomy);
                 }
             }
@@ -448,7 +487,7 @@ impl Call<'_, '_> {
         name: &str,
         path: &Path,
     ) -> PyResult<StoreWriter> {
-        let run = self.prepare(plan, &modality_path(path, name))?;
+        let run = self.prepare(plan, zarr(&modality_path(path, name)), 0)?;
         let name = name.to_owned();
         run_with(
             self.py,
@@ -537,7 +576,7 @@ impl Call<'_, '_> {
         if cells.len() != parent.cells.len() {
             plan = plan.take_cells(cells).map_err(raise)?;
         }
-        let run = self.prepare(&plan, path)?;
+        let run = self.prepare(&plan, zarr(path), 0)?;
         run_with(
             self.py,
             &run.physical,
@@ -548,14 +587,27 @@ impl Call<'_, '_> {
         .map(|_| ())
     }
 
-    /// The run of `plan` into a store, within what is left of the limit.
-    fn prepare(&mut self, plan: &Arc<Plan>, target: &Path) -> PyResult<terminal::RunArguments> {
-        let sink = (plan.sink(zarr(target))).map_err(|error| to_py_err(self.py, &error))?;
+    /// The run of `plan` into `target` beside `result` bytes, within what is left of the limit.
+    pub(crate) fn prepare(
+        &mut self,
+        plan: &Arc<Plan>,
+        target: Sink,
+        result: u64,
+    ) -> PyResult<terminal::RunArguments> {
+        let sink = (plan.sink(target)).map_err(|error| to_py_err(self.py, &error))?;
         let RunArgs {
             threads, progress, ..
         } = self.args;
         let limit = self.next_limit();
-        let run = terminal::run_arguments(self.py, FUNCTION, &sink, limit, threads, progress, 0)?;
+        let run = terminal::run_arguments(
+            self.py,
+            self.function,
+            &sink,
+            limit,
+            threads,
+            progress,
+            result,
+        )?;
         self.taken = self.taken.saturating_add(run.stage_memory());
         Ok(run)
     }

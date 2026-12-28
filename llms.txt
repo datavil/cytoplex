@@ -1383,6 +1383,25 @@ Traceback (most recent call last):
 cytoplex.errors.StoreInputError: CP-E123: cannot write '...pbmc.h5ad': ...
 ```
 
+### Atlas.sink_h5mu
+
+```python
+Atlas.sink_h5mu(path: str | os.PathLike[str], /, *, layer: str | Mapping[str, str] | None = None, overwrite: bool = False, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> None
+```
+
+Write a store with modalities as a MuData file (``.h5mu``) at ``path``, for muon and mudata.
+
+```python
+>>> target = multimodal_store.parent / "cite.h5mu"
+>>> scan(multimodal_store).sink_h5mu(target, layer="counts")
+>>> target.exists()
+True
+>>> scan(store).sink_h5mu(target, overwrite=True)
+Traceback (most recent call last):
+...
+cytoplex.errors.PlanError: CP-E135: sink_h5mu writes a store with modalities, and the plan on '...' has one matrix...
+```
+
 ### Atlas.to_anndata
 
 ```python
