@@ -70,6 +70,9 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
 
 ### Fixed
 
+- `remove_ambient` after a filter by a feature column, such as `feature_type == "Gene Expression"` on a CITE-seq
+  file, asked for a profile of the features already filtered out (`CP-E215`). It now checks the features that
+  reach the step, when the plan runs. (#95)
 - `scrublet` scored cells although a negative value had no `log1p` after its normalization. It now refuses the
   layer (`CP-E215`), as scanpy raises. (#95)
 - `ambient_profile` left out a droplet with a `NaN` or infinite value without a word, and `dsb_background` one with

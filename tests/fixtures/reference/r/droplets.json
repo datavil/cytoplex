@@ -1,0 +1,65 @@
+{
+ "arrays": {
+  "dsb_controls": {
+   "digest": "1ac7e099aeadf0da884712cd62ed57848115e87898af3d86b22fb971f8dd12cc",
+   "dtype": "<f8",
+   "shape": [
+    553,
+    32
+   ]
+  },
+  "dsb_denoise": {
+   "digest": "e2e1a091c840408c81f31050318c21de2fd4a1c80b474c9e55462037e57b304c",
+   "dtype": "<f8",
+   "shape": [
+    553,
+    32
+   ]
+  },
+  "groups": {
+   "digest": "7c51a7eca8be60b5ac8ee44d7dee6f32ca51f2df0577d42496a0a1f09d6f7f9c",
+   "dtype": "<U2",
+   "shape": [
+    5527
+   ]
+  },
+  "n_empty": {
+   "digest": "de1d3b40955dc55f31ec206df8dc9865ed9996707a0d77e908dad3390642c418",
+   "dtype": "<i8",
+   "shape": []
+  },
+  "soupx_cells": {
+   "digest": "2eec8195b91f8bdfd4c3e68494a9dbe8a67b9ebe2edb84da7f37bfe57a6b2a19",
+   "dtype": "<f8",
+   "shape": [
+    5527
+   ]
+  },
+  "soupx_contamination": {
+   "digest": "5d7b5b2fc1c8da74e881745fcabf01b739220c086193a84615c601fd2dbc841b",
+   "dtype": "<f8",
+   "shape": []
+  },
+  "soupx_features": {
+   "digest": "9ce356cd9cefd1d0bbbec88d7335193b52bac2f50976744c7f8345cedee6ed71",
+   "dtype": "<f8",
+   "shape": [
+    33538
+   ]
+  }
+ },
+ "data": "10x Genomics, 5k PBMCs with cell surface proteins (Next GEM), CC BY 4.0",
+ "generator": "uv run --directory tests python -m fixtures.make_droplet_references",
+ "sample_digests": {
+  "cite_cells": "71ae2a092b62924a42baba03abfb2731807c2b40828a004f2d76dd771d2fe8d2",
+  "cite_raw": "8f51b3f331110026d54b1ff40ade535698de6d5552d48186c3bb2ca547b15896"
+ },
+ "script": "fixtures/droplet_references.R",
+ "versions": {
+  "R": "4.5.2",
+  "SoupX": "1.6.2",
+  "dsb": "2.0.1",
+  "limma": "3.66.0",
+  "mclust": "6.1.4"
+ }
+}

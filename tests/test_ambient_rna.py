@@ -481,7 +481,24 @@ def test_refusals(tmp_path: Path) -> None:
     some = profile.with_columns(counts=pl.Series([0, 0, 1]))
     filtered = atlas.filter(cytoplex.qc.feature_total_counts() < 8)
     step = filtered.remove_ambient(some, clusters="cluster", contamination=0.1)
-    _refused("CP-E215", lambda: _corrected(step), saying="no feature that reaches")
+    _refused("CP-E215", lambda: _corrected(step), saying="no feature of the plan has")
+
+
+def test_profile_of_the_features_that_are_left(tmp_path: Path) -> None:
+    """A filter by a feature column, as for the genes of a CITE-seq file: the profile needs
+    the features that reach the step, not those of the store."""
+    counts = [[4, 0, 2], [1, 3, 0], [2, 2, 9]]
+    atlas = _small(tmp_path, counts, ["a", "a", "b"])
+    kept = atlas.filter(cytoplex.qc.feature_total_counts() < 11)
+    given: dict[str, Any] = {"clusters": "cluster", "contamination": 0.1}
+    corrected = _corrected(kept.remove_ambient(_flat(atlas).head(2), **given))
+    by_id = atlas.select_features(["g0", "g1"])
+    expected = _corrected(by_id.remove_ambient(_flat(atlas).head(2), **given))
+    assert corrected.shape == (3, 2)
+    np.testing.assert_array_equal(corrected.toarray(), expected.toarray())
+
+    lacking = kept.remove_ambient(_flat(atlas).tail(2), **given)
+    _refused("CP-E215", lambda: _corrected(lacking), saying="such as 'g0'")
 
 
 def test_no_features(tmp_path: Path) -> None:

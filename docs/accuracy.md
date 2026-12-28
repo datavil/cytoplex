@@ -7,7 +7,8 @@ results are.
 ## The comparisons
 
 - **Data**: the data the comparison runs on. *pbmc3k* is 2,700 human blood cells. *synthetic* is a small
-  made data set with cell types and batches. *Made matrices* have awkward shapes: very sparse, nearly
+  made data set with cell types and batches. *Mouse brain* is 1,301 cells of one sample, and *pancreas* 16,382
+  human cells measured with nine techniques, every fourth gene of them. *Made matrices* have awkward shapes: very sparse, nearly
   dense, strong batch effects, values that are not whole numbers.
 - **Limit**: the test fails above this difference (or below it, for "at least").
 - **Measured**: the largest difference seen. "Within the limit" means that only the test's answer is
@@ -51,16 +52,18 @@ row in [deviations.md](../deviations.md), with the reason.
 
 ## What is not covered
 
-- **R**: dsb, Seurat's CLR, DESeq2, SoupX and fgsea ran in R once, on small data, as did scater's outlier flags
+- **R**: dsb, Seurat's CLR and joint neighbours, DESeq2, SoupX and fgsea ran in R once, as did scater's outlier flags
   and the variable genes of Seurat and Cell Ranger. The tests compare with the stored results. Every other
   method is compared with Python tools only, edgeR's `filterByExpr` with its Python version.
 - **DESeq2**: R stops its search for a gene's dispersion a little before the best value, so the numbers differ
   slightly from cytoplex's. The same genes are significant in all five comparisons.
 - **Kinds of data**: most real data here is one sample of human blood, pbmc3k. There are also two
-  bone marrow samples (Harmony, the clustering tutorial and the dsb proteins) and a small blood data
-  set of scanpy's. Other tissues, species and protocols are not tested.
+  bone marrow samples (Harmony, the clustering tutorial and the dsb proteins), a blood sample with proteins
+  and all its droplets (dsb, ambient RNA), a small blood data set of scanpy's, mouse brain and human
+  pancreas. The last two cover the usual steps, from quality control to marker genes. The tests on
+  the larger samples run only where these have been downloaded, not on GitHub.
 - **Made data only**: DESeq2 is compared on simulated samples, `tfidf` and `lsi` on simulated peaks and on
-  gene counts, not on a real ATAC sample. The empty droplets for dsb and for ambient RNA are simulated.
+  gene counts, not on a real ATAC sample.
 - **Large data**: the comparisons run on thousands of cells, not millions. Only the approximate search for
   neighbours was measured on more, once.
 - **Biology**: the tests show that cytoplex gives the reference's answer, not that the answer is right for

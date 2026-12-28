@@ -113,7 +113,7 @@ The gaps rated 7 or more against the single-cell best practices book (feature-ga
 - [x] **6.25 Ambient RNA removal.** Import the raw (unfiltered) 10x matrix as a second source, estimate the soup profile from empty droplets, and correct counts per cluster (the SoupX method). Origin: SoupX (R). Significance 7/10: ambient contamination skews markers and DE in droplet data.
   - Depends: 2.6, 6.8
   - Done when: the estimated contamination fraction and corrected counts match SoupX on a fixture exported from R, within stated tolerances; the soup sum and the correction both stream.
-  - Parity: [test_ambient_rna.py](tests/test_ambient_rna.py), against pysoupx (a Python port of SoupX) and SoupX's formulas, and [test_r_references.py](tests/test_r_references.py), against stored results of SoupX in R; [tolerances](tests/parity/tolerances.toml).
+  - Parity: [test_ambient_rna.py](tests/test_ambient_rna.py), against pysoupx (a Python port of SoupX) and SoupX's formulas, and [test_r_references.py](tests/test_r_references.py), against stored results of SoupX in R, as [test_real_samples.py](tests/test_real_samples.py) with real empty droplets; [tolerances](tests/parity/tolerances.toml).
 - [x] **6.26 Gene set and TF activity scores.** A per-cell scoring step for a weighted gene-set network (ULM first, then AUCell), taking the network as a Polars frame (CollecTRI, PROGENy or MSigDB supplied by the user, e.g. from decoupler), plus scanpy's `score_genes`. Origin: decoupler (Python and R), scanpy. Significance 7/10: pathway and transcription-factor activity per cell.
   - Depends: 6.2
   - Done when: ULM, AUCell and `score_genes` results match decoupler and scanpy on pbmc3k within stated tolerances; scoring streams with one block in memory.

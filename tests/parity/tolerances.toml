@@ -35,7 +35,7 @@ tests = [
     "tests/test_qc.py",
 ]
 reason = "6.1's Done-when; scanpy sums float32 values in float32, cytoplex in float64 (deviations.md 'QC metric dtypes')."
-page = { steps = "with_cells, with_features", what = "QC metrics of cells and features", reference = "scanpy", data = "pbmc3k, synthetic", measured = "9.5e-8" }
+page = { steps = "with_cells, with_features", what = "QC metrics of cells and features", reference = "scanpy", data = "pbmc3k, synthetic, mouse brain", measured = "1.0e-7" }
 
 [qc.top_features]
 value = 5e-5
@@ -62,7 +62,7 @@ tests = [
     "crates/cytoplex-exec/tests/it/filter_qc_parity.rs",
 ]
 reason = "6.2's Done-when; normalize_total is bit for bit, numpy's float32 log1p is up to 1 ulp off cytoplex's correctly rounded one."
-page = { steps = "log1p", what = "values after `normalize_total` and `log1p`", reference = "scanpy", data = "pbmc3k, synthetic", measured = "7.2e-8" }
+page = { steps = "log1p", what = "values after `normalize_total` and `log1p`", reference = "scanpy", data = "pbmc3k, synthetic, mouse brain, pancreas", measured = "1.2e-7" }
 
 [hvg.statistics]
 value = 1e-6
@@ -70,7 +70,7 @@ kind = "relative"
 task = "6.3"
 tests = ["crates/cytoplex-exec/tests/it/hvg_parity.rs"]
 reason = "Means, dispersions and variances (absolute for the 0-centred normalised columns); the selected sets and ranks are compared exactly."
-page = { steps = "highly_variable_genes", what = "means, dispersions, variances", reference = "scanpy", data = "pbmc3k, synthetic", measured = "3.7e-7" }
+page = { steps = "highly_variable_genes", what = "means, dispersions, variances", reference = "scanpy", data = "pbmc3k, synthetic, mouse brain, pancreas", measured = "3.7e-7" }
 
 [hvg.loess]
 value = 1e-12
@@ -122,7 +122,7 @@ kind = "absolute"
 task = "6.4"
 tests = ["crates/cytoplex-exec/tests/it/scale_parity.rs"]
 reason = "Scaled values against the stored reference; its 1-ulp log1p inputs move 292 of 5.4M values by up to 5.9e-7 (measured)."
-page = { steps = "scale", what = "values", reference = "scanpy", data = "pbmc3k, synthetic", measured = "5.9e-7" }
+page = { steps = "scale", what = "values", reference = "scanpy", data = "pbmc3k, synthetic, mouse brain, pancreas", measured = "5.9e-7" }
 
 [pearson_residuals.statistics]
 value = 1e-12
@@ -182,9 +182,9 @@ page = { steps = "dsb_background", what = "mean and standard deviation of each p
 value = 1e-7
 kind = "relative"
 task = "10.2"
-tests = ["tests/test_dsb.py", "tests/test_r_references.py"]
+tests = ["tests/test_dsb.py", "tests/test_r_references.py", "tests/test_real_samples.py"]
 reason = "Issue 61: the R package's steps in float64, rounded once to float32 (half an ulp, 6e-8); the same absolute, for values the subtraction leaves near 0."
-page = { steps = "normalize_dsb", what = "values", reference = "the R package dsb", data = "simulated proteins, 140 real proteins with simulated droplets", measured = "6e-8" }
+page = { steps = "normalize_dsb", what = "values", reference = "the R package dsb", data = "simulated proteins, 140 real proteins with simulated droplets, 5,527 cells with their 71,922 empty droplets", measured = "6e-8" }
 
 [dsb.muon]
 value = 5e-3
@@ -223,7 +223,7 @@ kind = "relative"
 task = "6.5"
 tests = ["crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs", "crates/cytoplex-exec/tests/it/pca.rs", "tests/test_pca_convergence.py"]
 reason = "6.5's Done-when, for variance and variance ratio; scanpy's float32 arpack moves by up to 1e-3 between platforms (measured 1.5e-6)."
-page = { steps = "pca", what = "variance of each component", reference = "scanpy", data = "pbmc3k, synthetic", measured = "1.5e-6" }
+page = { steps = "pca", what = "variance of each component", reference = "scanpy", data = "pbmc3k, synthetic, mouse brain, pancreas", measured = "1.5e-6" }
 
 [pca.leading_angle]
 value = 1e-3
@@ -344,7 +344,7 @@ kind = "absolute"
 task = "6.7"
 tests = ["crates/cytoplex-exec/tests/it/connectivities_parity.rs"]
 reason = "Weights from cytoplex's own exact search, whose distances differ in the last bits (measured 1.1e-5 on pbmc3k)."
-page = { steps = "neighbors", what = "weights, from cytoplex's distances", reference = "scanpy", data = "pbmc3k, synthetic", measured = "1.1e-5" }
+page = { steps = "neighbors", what = "weights, from cytoplex's distances", reference = "scanpy", data = "pbmc3k, synthetic, mouse brain", measured = "1.1e-5" }
 
 [connectivities.small_weights]
 value = 1e-7
@@ -374,7 +374,7 @@ kind = "floor"
 task = "6.8"
 tests = ["crates/cytoplex-exec/tests/it/cluster_parity.rs"]
 reason = "Different random streams give different labels of equal quality, so labels agree by ARI only; quality is the strict check."
-page = { steps = "leiden", what = "agreement of the labels (ARI)", reference = "leidenalg, as scanpy runs it", data = "pbmc3k, synthetic", measured = "0.80 to 1" }
+page = { steps = "leiden", what = "agreement of the labels (ARI)", reference = "leidenalg, as scanpy runs it", data = "pbmc3k, synthetic, mouse brain", measured = "0.77 to 1" }
 
 [cluster.louvain_ari]
 value = 0.5
@@ -412,7 +412,7 @@ kind = "relative"
 task = "6.10"
 tests = ["crates/cytoplex-algo/tests/it/rank_genes_parity.rs"]
 reason = "6.10's Done-when; statistic and log fold change relative to max(|ref|, 1) in float32, p-values relative."
-page = { steps = "rank_genes_groups", what = "statistics, fold changes, p-values", reference = "scanpy", data = "pbmc3k, synthetic", measured = "statistics and fold changes equal, p-values 3.2e-11" }
+page = { steps = "rank_genes_groups", what = "statistics, fold changes, p-values", reference = "scanpy", data = "pbmc3k, synthetic, mouse brain, pancreas", measured = "statistics and fold changes 5.9e-8, p-values 6.4e-11" }
 
 [rank_genes.stored_scores]
 value = 1e-5
@@ -571,22 +571,22 @@ page = { steps = "aggregate", what = "means", reference = "scanpy", data = "pbmc
 value = 1e-5
 kind = "absolute"
 task = "6.21"
-tests = ["tests/test_harmony.py"]
-reason = "Largest |cytoplex - harmonypy| of the corrected embedding where harmonypy draws as cytoplex (macOS, libc++): float32 rounding; measured 9.5e-7 on the tutorial's two samples (5 rounds), 1.9e-6 on pbmc3k."
-page = { steps = "harmony_integrate", what = "corrected embedding, on macOS", reference = "harmonypy", data = "two bone marrow samples, pbmc3k", measured = "1.9e-6" }
+tests = ["tests/test_harmony.py", "tests/test_real_samples.py"]
+reason = "Largest |cytoplex - harmonypy| of the corrected embedding where harmonypy draws as cytoplex (macOS, libc++): float32 rounding; measured 9.5e-7 on the tutorial's two samples (5 rounds), 1.9e-6 on pbmc3k, 3.6e-6 on the pancreas of nine techniques."
+page = { steps = "harmony_integrate", what = "corrected embedding, on macOS", reference = "harmonypy", data = "two bone marrow samples, pbmc3k, pancreas by nine techniques", measured = "3.6e-6" }
 
 [harmony.rows]
 value = 1e-6
 kind = "relative"
 task = "6.21"
-tests = ["tests/test_harmony.py"]
+tests = ["tests/test_harmony.py", "tests/test_real_samples.py"]
 reason = "Median over cells of |cytoplex - harmonypy| / |harmonypy| per row where harmonypy draws as cytoplex (macOS); measured 2.5e-8 on the two samples."
 
 [harmony.rows_other_draws]
 value = 5e-2
 kind = "relative"
 task = "6.21"
-tests = ["tests/test_harmony.py"]
+tests = ["tests/test_harmony.py", "tests/test_real_samples.py"]
 reason = "The median row error where harmonypy's standard library shuffles otherwise (Linux, Windows): another update order, as another seed; harmonypy against itself with seeds 1-3 on macOS: 5.5e-3 to 2.0e-2."
 
 [harmony.knn_other_draws]
@@ -879,15 +879,15 @@ reason = "As pca.all_angle: the largest principal angle (rad) between the two em
 value = 1e-6
 kind = "relative"
 task = "6.25"
-tests = ["tests/test_ambient_rna.py", "tests/test_r_references.py"]
+tests = ["tests/test_ambient_rna.py", "tests/test_r_references.py", "tests/test_real_samples.py"]
 reason = "The corrected counts are written as float32; the reference computes in float64."
-page = { steps = "remove_ambient", what = "corrected counts", reference = "SoupX in R; pysoupx, its Python port", data = "pbmc3k, as it is and with a simulated soup", measured = "6.0e-8" }
+page = { steps = "remove_ambient", what = "corrected counts", reference = "SoupX in R; pysoupx, its Python port", data = "pbmc3k, as it is and with a simulated soup, 5,527 cells with their empty droplets", measured = "6.0e-8" }
 
 [remove_ambient.counts_near_zero]
 value = 1e-9
 kind = "absolute"
 task = "6.25"
-tests = ["tests/test_ambient_rna.py", "tests/test_r_references.py"]
+tests = ["tests/test_ambient_rna.py", "tests/test_r_references.py", "tests/test_real_samples.py"]
 reason = "What is left of a count is a difference: at most 3e-12 apart in float64 on pbmc3k."
 
 # The comparisons bit for bit that docs/accuracy.md lists; they have no tolerance.

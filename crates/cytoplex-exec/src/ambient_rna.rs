@@ -228,8 +228,9 @@ impl AmbientAccumulator {
     /// Take the profile's fractions of `ids`, the features that reach the step.
     ///
     /// # Errors
-    /// `CP-E215` if none of them has a count in the profile.
+    /// `CP-E215` if the profile lacks one of them, or has no count for any.
     pub(crate) fn set_features(&mut self, ids: &[String]) -> Result<(), CytoplexError> {
+        self.params.check_features(ids)?;
         let profile: std::collections::HashMap<&str, f64> = (self.params.feature_ids.iter())
             .map(String::as_str)
             .zip(self.params.ambient_counts.iter().copied())
@@ -239,14 +240,6 @@ impl AmbientAccumulator {
             .map(|id| profile.get(id.as_str()).copied().unwrap_or(0.0))
             .collect();
         let total: f64 = counts.iter().sum();
-        if total <= 0.0 && !ids.is_empty() {
-            return Err(refuse(
-                "profile",
-                &format!("({} features)", profile.len()),
-                "no feature that reaches the step has a count in it".to_owned(),
-                "the profile of the raw matrix, with the step before the features are filtered",
-            ));
-        }
         self.ambient = counts.iter().map(|count| count / total).collect();
         self.feature_ids = ids.to_vec();
         Ok(())

@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from fixtures.pbmc import CACHE_DIR
 
@@ -86,25 +86,40 @@ def fetch_tutorial_samples(cache_dir: Path = CACHE_DIR) -> dict[str, Path]:
     urllib.error.URLError
         If all download attempts of a file fail (no network, server error).
     """
-    paths: dict[str, Path] = {}
-    for sample in TUTORIAL_SAMPLES:
-        path = cache_dir / sample.file_name
-        if path.exists() and _file_sha256(path) != sample.sha256:
-            path.unlink()
-        if not path.exists():
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            _download(sample, path)
-        actual = _file_sha256(path)
-        if actual != sample.sha256:
-            raise ValueError(
-                f"fetch_tutorial_samples: {path} has SHA-256 {actual}, "
-                f"expected {sample.sha256}."
-            )
-        paths[sample.name] = path
-    return paths
+    return {
+        sample.name: fetch_sample(sample, cache_dir / sample.file_name)
+        for sample in TUTORIAL_SAMPLES
+    }
 
 
-def _download(sample: TutorialSample, path: Path) -> None:
+class Sample(Protocol):
+    """What a download needs to know."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def url(self) -> str: ...
+    @property
+    def sha256(self) -> str: ...
+
+
+def fetch_sample(sample: Sample, path: Path) -> Path:
+    """``path`` with the verified ``sample``, downloaded if it is missing or damaged; the
+    errors are those of :func:`fetch_tutorial_samples`."""
+    if path.exists() and _file_sha256(path) != sample.sha256:
+        path.unlink()
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _download(sample, path)
+    actual = _file_sha256(path)
+    if actual != sample.sha256:
+        raise ValueError(
+            f"fetch_sample: {path} has SHA-256 {actual}, expected {sample.sha256}."
+        )
+    return path
+
+
+def _download(sample: Sample, path: Path) -> None:
     """Download one sample to ``path``, retrying transient network failures."""
     for attempt in range(1, _DOWNLOAD_ATTEMPTS + 1):
         try:
@@ -121,7 +136,7 @@ def _download(sample: TutorialSample, path: Path) -> None:
             time.sleep(2 * attempt)
 
 
-def _download_once(sample: TutorialSample, path: Path) -> None:
+def _download_once(sample: Sample, path: Path) -> None:
     handle, temporary_name = tempfile.mkstemp(dir=path.parent, suffix=".part")
     temporary = Path(temporary_name)
     request = urllib.request.Request(
@@ -139,7 +154,7 @@ def _download_once(sample: TutorialSample, path: Path) -> None:
         actual = _file_sha256(temporary)
         if actual != sample.sha256:
             raise ValueError(
-                f"fetch_tutorial_samples: download of {sample.name} from {sample.url} "
+                f"fetch_sample: download of {sample.name} from {sample.url} "
                 f"has SHA-256 {actual}, expected {sample.sha256}. The source changed "
                 "or the transfer was corrupted; retry, and if it persists, check the "
                 "URL."

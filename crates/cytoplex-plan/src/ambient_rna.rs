@@ -8,7 +8,7 @@
 //! Does not: read empty droplets (`Atlas.ambient_profile` runs a plan on the raw matrix),
 //! estimate or subtract anything (cytoplex-exec's `ambient_rna.rs`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use crate::cross_cell::CrossCellOp;
 use crate::names::MemberGroup;
 use crate::plan::Plan;
+
+const METHOD: &str = "remove_ambient";
 
 /// The most passes over the counts that find how the soup of a cluster is shared among its
 /// cells. Each pass is a Newton step on an increasing, concave, piecewise linear function,
@@ -54,6 +56,56 @@ impl AmbientRna {
             ColumnDtype::Float64,
         )]
     }
+
+    /// Check that the profile has the features `ids`, and a count for one of them.
+    ///
+    /// # Errors
+    /// `CP-E215` naming what is missing.
+    pub fn check_features(&self, ids: &[String]) -> Result<(), CytoplexError> {
+        let found: HashMap<&str, f64> = (self.feature_ids.iter().map(String::as_str))
+            .zip(self.ambient_counts.iter().copied())
+            .collect();
+        let mut total = 0.0;
+        let (mut n_missing, mut missing) = (0_u64, None);
+        for id in ids {
+            match found.get(id.as_str()) {
+                Some(count) => total += count,
+                None => {
+                    n_missing += 1;
+                    missing = missing.or(Some(id));
+                }
+            }
+        }
+        let refuse = |problem: &str| {
+            Err(refuse_profile(
+                &format!("({} features)", self.feature_ids.len()),
+                problem,
+            ))
+        };
+        if let Some(id) = missing {
+            return refuse(&format!(
+                "{n_missing} features of the plan are not in it, such as '{id}'"
+            ));
+        }
+        if !total.is_finite() {
+            return refuse("its counts add up to more than a float holds");
+        }
+        // Without features there is no soup to share.
+        if total <= 0.0 && !ids.is_empty() {
+            return refuse("no feature of the plan has a count in it");
+        }
+        Ok(())
+    }
+}
+
+fn refuse_profile(value: &str, problem: &str) -> CytoplexError {
+    Plan::invalid_argument(
+        METHOD,
+        "profile",
+        value,
+        problem,
+        "the frame ambient_profile() gives for the raw matrix of the same sample",
+    )
 }
 
 impl fmt::Display for AmbientRna {
@@ -91,7 +143,6 @@ impl Plan {
         into: &str,
         mut params: AmbientRna,
     ) -> Result<Arc<Self>, CytoplexError> {
-        const METHOD: &str = "remove_ambient";
         self.check_open(METHOD)?;
         let layer = self.input_layer(METHOD, layer)?;
         self.check_member_name(METHOD, "into", into, MemberGroup::Layers, into)?;
@@ -116,7 +167,7 @@ impl Plan {
                 "a float from 0 to 1, or None to estimate it",
             ));
         }
-        self.check_ambient_profile(METHOD, &params)?;
+        self.check_ambient_profile(&params)?;
         self.cross_cell(CrossCellOp::RemoveAmbient {
             layer,
             into: into.to_owned(),
@@ -124,20 +175,8 @@ impl Plan {
         })
     }
 
-    fn check_ambient_profile(
-        &self,
-        method: &str,
-        params: &AmbientRna,
-    ) -> Result<(), CytoplexError> {
-        let refuse = |value: &str, problem: &str| {
-            Err(Self::invalid_argument(
-                method,
-                "profile",
-                value,
-                problem,
-                "the frame ambient_profile() gives for the raw matrix of the same sample",
-            ))
-        };
+    fn check_ambient_profile(&self, params: &AmbientRna) -> Result<(), CytoplexError> {
+        let refuse = |value: &str, problem: &str| Err(refuse_profile(value, problem));
         let (ids, counts) = (&params.feature_ids, &params.ambient_counts);
         if ids.len() != counts.len() {
             return refuse(
@@ -145,7 +184,7 @@ impl Plan {
                 &format!("it has {} counts", counts.len()),
             );
         }
-        let mut found: HashMap<&str, f64> = HashMap::with_capacity(ids.len());
+        let mut found: HashSet<&str> = HashSet::with_capacity(ids.len());
         for (id, &count) in ids.iter().zip(counts.iter()) {
             if !(count.is_finite() && count >= 0.0) {
                 return refuse(
@@ -153,40 +192,14 @@ impl Plan {
                     &format!("its count is {count}, not a finite number of at least 0"),
                 );
             }
-            if found.insert(id, count).is_some() {
+            if !found.insert(id) {
                 return refuse(&format!("'{id}'"), "the feature is there twice");
             }
         }
-        let mut total = 0.0;
-        let (mut n_missing, mut missing) = (0_u64, None);
-        for id in self.features() {
-            match found.get(id.as_str()) {
-                Some(count) => total += count,
-                None => {
-                    n_missing += 1;
-                    missing = missing.or(Some(id));
-                }
-            }
+        // After a filter on data, which features are left is known only when the plan runs.
+        if self.output_schema().axis_len(Axis::Features).is_none() {
+            return Ok(());
         }
-        if let Some(id) = missing {
-            return refuse(
-                &format!("({} features)", ids.len()),
-                &format!("{n_missing} features of the plan are not in it, such as '{id}'"),
-            );
-        }
-        if !total.is_finite() {
-            return refuse(
-                &format!("({} features)", ids.len()),
-                "its counts add up to more than a float holds",
-            );
-        }
-        // Without features there is no soup to share.
-        if total <= 0.0 && !self.features().is_empty() {
-            return refuse(
-                &format!("({} features)", ids.len()),
-                "no feature of the plan has a count in it",
-            );
-        }
-        Ok(())
+        params.check_features(self.features())
     }
 }
