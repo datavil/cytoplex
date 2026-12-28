@@ -40,6 +40,14 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
   that of the largest modality. Feature names that two modalities share are named in a warning.
   An atlas without modalities is refused (`CP-E135`), and `sink_h5ad` on a store with some now
   points here. How to: [Several modalities](docs/guide/modalities.md#write-a-mudata-file). (#59)
+- Gene set enrichment of the collected tables of `rank_genes_groups` and `differential_expression`, one
+  result per group in one call, for a network of gene sets as `score_gene_sets` takes it. You bring the
+  sets; cytoplex ships none and downloads nothing. How to: [Find gene
+  sets](docs/guide/how-to.md#find-gene-sets). (#92)
+  - `over_representation(markers, network, selected=pl.col("adjusted_p_value") < 0.05)` is the one-sided
+    Fisher's exact test. The background is the genes in the table, or those of `background=`.
+  - `gsea(markers, network)` ranks the genes by `statistic` and gives enrichment scores, normalized
+    scores, p-values from seeded permutations and the leading-edge genes.
 
 ## [0.5.0] - 2026-12-28
 

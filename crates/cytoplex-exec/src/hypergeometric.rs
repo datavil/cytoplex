@@ -1,4 +1,5 @@
-//! How many marked items a draw without replacement holds (issue #86).
+//! How many marked items a draw without replacement holds (issue #86), and how likely it is
+//! to hold that many (issue #92).
 //!
 //! Does: draw from the hypergeometric distribution. Few items are drawn one by one in
 //! integers; many by the ratio-of-uniforms rejection NumPy uses (Stadlober's HRUA, 1989),
@@ -7,6 +8,7 @@
 
 use std::sync::LazyLock;
 
+use crate::ambient_rna::hypergeometric_at_least;
 use crate::umap_spectral::Draws;
 
 /// The most items drawn one by one.
@@ -34,6 +36,29 @@ fn log_factorial(n: u64) -> f64 {
     let n = n as f64;
     let half_log_tau = 0.5 * std::f64::consts::TAU.ln();
     (n + 0.5) * n.ln() - n + half_log_tau + (1.0 / 12.0 - 1.0 / (360.0 * n * n)) / n
+}
+
+/// `P(X >= found)` when `drawn` items are taken without replacement from `all`, of which
+/// `marked` are marked: the p-value of the one-sided Fisher's exact test. `marked` and
+/// `drawn` must be at most `all`.
+pub fn hypergeometric_tail(found: u64, marked: u64, all: u64, drawn: u64) -> f64 {
+    if found > marked.min(drawn) {
+        return 0.0;
+    }
+    if found <= (marked + drawn).saturating_sub(all) {
+        return 1.0;
+    }
+    if u128::from(found) * u128::from(all) > u128::from(marked) * u128::from(drawn) {
+        return hypergeometric_at_least(found as f64, marked as f64, all as f64, drawn as f64);
+    }
+    // No more than expected: the unmarked items drawn are more than expected in the rest.
+    let fewer = hypergeometric_at_least(
+        (drawn - found + 1) as f64,
+        (all - marked) as f64,
+        all as f64,
+        drawn as f64,
+    );
+    (1.0 - fewer).max(0.0)
 }
 
 /// How many of `drawn` items taken without replacement from `marked + others` are marked.
@@ -118,6 +143,31 @@ mod tests {
     fn log_probability(marked: u64, others: u64, drawn: u64, hits: u64) -> f64 {
         let choose = |n, k| log_factorial(n) - log_factorial(k) - log_factorial(n - k);
         choose(marked, hits) + choose(others, drawn - hits) - choose(marked + others, drawn)
+    }
+
+    #[test]
+    fn tails_add_up_to_the_exact_probabilities() {
+        for (marked, all, drawn) in [
+            (5, 65, 20),
+            (40, 60, 35),
+            (7, 7, 3),
+            (4, 9, 0),
+            (30, 900, 90),
+        ] {
+            let low = u64::saturating_sub(marked + drawn, all);
+            let high = marked.min(drawn);
+            for found in 0..=high + 1 {
+                let expected: f64 = (found.max(low)..=high)
+                    .map(|hits| log_probability(marked, all - marked, drawn, hits).exp())
+                    .sum();
+                let tail = hypergeometric_tail(found, marked, all, drawn);
+                let slack = 1e-11 * expected;
+                assert!(
+                    (tail - expected).abs() <= slack,
+                    "{found}: {tail} {expected}"
+                );
+            }
+        }
     }
 
     #[test]

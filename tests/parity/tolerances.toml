@@ -660,6 +660,41 @@ task = "6.26"
 tests = ["tests/test_gene_scores.py"]
 reason = "A t-value near 0 is a small difference of large sums: at most 2e-13 apart on pbmc3k."
 
+[over_representation.p_value]
+value = 1e-9
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_enrichment.py"]
+reason = "Issue #92: SciPy's fisher_exact(alternative='greater') on the same counts; the rounding of ln(n!) (measured 1.1e-11)."
+
+[over_representation.log_odds_ratio]
+value = 1e-12
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_enrichment.py"]
+reason = "Issue #92: decoupler's ora with n_bg=None, the same formula on the same counts."
+
+[gsea.enrichment_score]
+value = 1e-12
+kind = "absolute"
+task = "10.2"
+tests = ["tests/test_enrichment.py"]
+reason = "Issue #92: decoupler's gsea without ties in the ranking; it adds up the steps one by one (measured 3e-14)."
+
+[gsea.normalized_score]
+value = 0.1
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_enrichment.py"]
+reason = "Issue #92: the score over the mean of other random scores, 2,000 of decoupler's and 20,000 of cytoplex's."
+
+[gsea.p_value_deviations]
+value = 5.0
+kind = "margin"
+task = "10.2"
+tests = ["tests/test_enrichment.py"]
+reason = "Issue #92: p-values of other permutations, so in standard deviations of the difference of the two shares."
+
 [subclusters.leiden_ari]
 value = 0.4
 kind = "floor"

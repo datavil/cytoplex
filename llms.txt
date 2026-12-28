@@ -263,6 +263,56 @@ Traceback (most recent call last):
 cytoplex.errors.PlanError: CP-E218: the plan JSON has version 1, but this cytoplex reads only version 2...
 ```
 
+### gsea
+
+```python
+gsea(table: polars.DataFrame, network: polars.DataFrame, /, *, statistic: str = 'statistic', n_permutations: int | None = None, seed: int | None = None, groupby: str | None = None, feature: str = 'feature_id', min_targets: int | None = None, max_targets: int | None = None, threads: int | None = None) -> polars.DataFrame
+```
+
+Test which gene sets gather at an end of a ranking of genes: gene set enrichment analysis (GSEA).
+
+```python
+>>> import polars as pl
+>>> ranked = pl.DataFrame({
+...     "feature_id": ["CD3D", "CD3E", "IL7R", "ACTB", "CD79A", "MS4A1"],
+...     "statistic": [9.0, 7.0, 4.0, 0.5, -6.0, -8.0],
+... })
+>>> network = pl.DataFrame({
+...     "source": ["T cell", "T cell", "T cell", "B cell", "B cell"],
+...     "target": ["CD3D", "CD3E", "ACTB", "MS4A1", "CD79A"],
+... })
+>>> result = gsea(ranked, network, min_targets=2).sort("source")
+>>> result.select("source", pl.col("enrichment_score").round(2), "leading_edge").rows()
+[('B cell', -1.0, ['MS4A1', 'CD79A']), ('T cell', 0.97, ['CD3D', 'CD3E'])]
+```
+
+### over_representation
+
+```python
+over_representation(table: polars.DataFrame, network: polars.DataFrame, /, *, selected: polars.Expr | None = None, background: Iterable[str] | None = None, groupby: str | None = None, feature: str = 'feature_id', min_targets: int | None = None, max_targets: int | None = None) -> polars.DataFrame
+```
+
+Test which gene sets a list of genes has more of than chance gives: over-representation, by the one-sided Fisher's exact test.
+
+```python
+>>> import polars as pl
+>>> markers = pl.DataFrame({
+...     "group": ["T"] * 6 + ["B"] * 6,
+...     "feature_id": ["CD3D", "CD3E", "IL7R", "MS4A1", "CD79A", "ACTB"] * 2,
+...     "adjusted_p_value": [0.01, 0.01, 0.02, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.01, 0.01, 1.0],
+... })
+>>> network = pl.DataFrame({
+...     "source": ["T cell", "T cell", "B cell", "B cell"],
+...     "target": ["CD3D", "CD3E", "MS4A1", "CD79A"],
+... })
+>>> selected = pl.col("adjusted_p_value") < 0.05
+>>> result = over_representation(markers, network, selected=selected, min_targets=2)
+>>> result.select("group", "source", "n_overlap", pl.col("p_value").round(3)).rows()
+[('T', 'T cell', 2, 0.2), ('T', 'B cell', 0, 1.0), ('B', 'B cell', 2, 0.067), ('B', 'T cell', 0, 1.0)]
+>>> result["overlap"][0].to_list()
+['CD3D', 'CD3E']
+```
+
 ### pack
 
 ```python

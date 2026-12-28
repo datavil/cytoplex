@@ -6,8 +6,9 @@ JSON checks of task 8.4 (``validate_plan``, ``plan_json_schema``), the short ali
 ``cell_col`` and ``feature_col`` of ``cell_column`` and ``feature_column`` (7.11),
 ``from_anndata``, ``convert`` for an ``AnnData`` in memory (issue 24), ``pack`` and
 ``unpack``, which turn a store folder into one file and back (issue 75),
-``sink_modalities``, which saves several atlases as one store (issue 56), and
-``Atlas``, the type ``scan`` returns, for annotations and ``isinstance``: it cannot be
+``sink_modalities``, which saves several atlases as one store (issue 56),
+``over_representation`` and ``gsea``, which test the gene sets of a table of markers (issue
+92), and ``Atlas``, the type ``scan`` returns, for annotations and ``isinstance``: it cannot be
 constructed directly (issue 20). Everything else lives in a namespace:
 ``cytoplex.qc`` (QC metric expressions), ``cytoplex.errors`` (the exception classes again),
 ``cytoplex.dtypes`` (expression dtype markers). ``__version__`` and these namespaces are
@@ -30,6 +31,8 @@ from cytoplex._cytoplex import (
     feature_embedding,
     from_anndata,
     from_json,
+    gsea,
+    over_representation,
     plan_json_schema,
     scan,
     validate_plan,
@@ -99,6 +102,8 @@ __all__ = [
     "feature_embedding",
     "from_anndata",
     "from_json",
+    "gsea",
+    "over_representation",
     "pack",
     "plan_json_schema",
     "scan",

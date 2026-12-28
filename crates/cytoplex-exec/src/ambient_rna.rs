@@ -918,7 +918,7 @@ fn poisson_at_least(count: f64, mean: f64) -> f64 {
 
 /// `P(X >= found)` when `drawn` of `all` cells are drawn, `marked` of them with the feature;
 /// 1 for no more than expected, where it is far above any threshold.
-fn hypergeometric_at_least(found: f64, marked: f64, all: f64, drawn: f64) -> f64 {
+pub(crate) fn hypergeometric_at_least(found: f64, marked: f64, all: f64, drawn: f64) -> f64 {
     if found <= 0.0 || found * all <= marked * drawn {
         return 1.0;
     }

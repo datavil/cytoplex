@@ -59,8 +59,10 @@ __all__ = [
     "features_detected",
     "from_anndata",
     "from_json",
+    "gsea",
     "handoff_example",
     "is_outlier",
+    "over_representation",
     "pack",
     "percent_counts_in",
     "percent_counts_in_top_features",
@@ -6674,6 +6676,106 @@ def from_json(text: builtins.str, /) -> Atlas:
     cytoplex.errors.PlanError: CP-E218: the plan JSON has version 1, but this cytoplex reads only version 2...
     """
 
+def gsea(
+    table: polars.DataFrame,
+    network: polars.DataFrame,
+    /,
+    *,
+    statistic: builtins.str = "statistic",
+    n_permutations: builtins.int | None = None,
+    seed: builtins.int | None = None,
+    groupby: builtins.str | None = None,
+    feature: builtins.str = "feature_id",
+    min_targets: builtins.int | None = None,
+    max_targets: builtins.int | None = None,
+    threads: builtins.int | None = None,
+) -> polars.DataFrame:
+    r"""
+    Test which gene sets gather at an end of a ranking of genes: gene set enrichment analysis
+    (GSEA).
+
+    Takes the table of ``Atlas.rank_genes_groups`` or ``Atlas.differential_expression``, once
+    collected, and tests every set of a network in every group of the table. It needs no
+    threshold, as ``over_representation`` does, and reads no matrix.
+
+    The genes are ranked by a statistic, highest first. A sum walks down the ranking: it rises
+    at a gene of the set, by the gene's share of the set's absolute statistics, and falls at any
+    other. The enrichment score is its furthest point from 0. Random sets of as many genes say
+    how far chance gets.
+
+    Parameters
+    ----------
+    table : polars.DataFrame
+        One row per gene, or per group and gene. Pass every gene tested: the first few of each
+        group (``n_features``) are no ranking.
+    network : polars.DataFrame
+        One row per set and gene: the text columns ``source`` (the set) and ``target`` (the
+        gene), as ``Atlas.score_gene_sets`` takes it. Other columns are ignored, ``weight``
+        too: split a network of signed weights into two sets, up and down.
+    statistic : str, default="statistic"
+        The column that ranks the genes, high for those up in the group. A gene with a null or
+        ``NaN`` was not tested and is left out. Genes of equal value have no order, and the walk
+        is read only before and after them.
+    n_permutations : int, default=1000
+        The random sets each set is compared with. No p-value is below about
+        ``2 / n_permutations``: take more to tell the best of many sets apart (at most
+        10,000,000).
+    seed : int, default=0
+        Seed of the random sets (R7, R11).
+    groupby : str or None, default=None
+        The column of the groups, each tested on its own. ``None`` for the column ``group`` if
+        the table has it, else the table is one group.
+    feature : str, default="feature_id"
+        The column that names the genes as ``target`` does. For symbols, join them to the table.
+    min_targets : int, default=5
+        The fewest genes of a set (decoupler's ``tmin``), counted among those tested. A set with
+        fewer is not tested and has no row.
+    max_targets : int or None, default=None
+        The most genes of a set, counted likewise; ``None`` for any number. A set of every gene
+        is never tested.
+    threads : int or None, default=None
+        Threads that score the random sets; ``None`` for one per CPU core. The result does not
+        depend on it (R11).
+
+    Returns
+    -------
+    polars.DataFrame
+        A new frame the caller owns, one row per group and set tested: the column of the groups,
+        if there is one, then ``source``; ``enrichment_score``, from -1 to 1, above 0 for a set
+        at the top of the ranking; ``normalized_score``, the score divided by the mean size of
+        the random scores of its sign, to compare sets of different sizes (null if there is no
+        such random score); ``p_value``, the share of the random scores of its sign at least as
+        far from 0, the set's own counted as one; ``adjusted_p_value``, corrected by
+        Benjamini-Hochberg over the sets of the group; ``n_targets``, the tested genes in the
+        set; and ``leading_edge``, the names of those that make the score, from the end of the
+        ranking inwards, with their number ``n_leading_edge``. Groups come in the table's
+        order, each group's sets by ``p_value``, then by the size of ``normalized_score``.
+
+    Raises
+    ------
+    ExpressionError
+        ``CP-E205``: ``table`` or ``network`` is not a ``polars.DataFrame``.
+    PlanError
+        ``CP-E215``: a column is missing, holds a null or has the wrong dtype; a statistic is
+        infinite; ``network`` has a pair twice; a gene of ``network`` is in several rows of a
+        group; no set has enough genes; or a number is out of range.
+
+    Examples
+    --------
+    >>> import polars as pl
+    >>> ranked = pl.DataFrame({
+    ...     "feature_id": ["CD3D", "CD3E", "IL7R", "ACTB", "CD79A", "MS4A1"],
+    ...     "statistic": [9.0, 7.0, 4.0, 0.5, -6.0, -8.0],
+    ... })
+    >>> network = pl.DataFrame({
+    ...     "source": ["T cell", "T cell", "T cell", "B cell", "B cell"],
+    ...     "target": ["CD3D", "CD3E", "ACTB", "MS4A1", "CD79A"],
+    ... })
+    >>> result = gsea(ranked, network, min_targets=2).sort("source")
+    >>> result.select("source", pl.col("enrichment_score").round(2), "leading_edge").rows()
+    [('B cell', -1.0, ['MS4A1', 'CD79A']), ('T cell', 0.97, ['CD3D', 'CD3E'])]
+    """
+
 def handoff_example() -> tuple[polars.DataFrame, builtins.int, builtins.int]:
     r"""
     Test hook: a frame built in Rust (`x` `Float64`, `n` `UInt32`, `s` `String`, 1000
@@ -6747,6 +6849,104 @@ def is_outlier(
     >>> mitochondrial = feature_column("symbol").str.starts_with("MT-")
     >>> is_outlier(percent_counts_in(mitochondrial), 3, side="higher", constant=1.4826)
     is_outlier(percent_counts_in(feature_column('symbol').str.starts_with('MT-')), 3.0, side='higher', constant=1.4826)
+    """
+
+def over_representation(
+    table: polars.DataFrame,
+    network: polars.DataFrame,
+    /,
+    *,
+    selected: polars.Expr | None = None,
+    background: collections.abc.Iterable[builtins.str] | None = None,
+    groupby: builtins.str | None = None,
+    feature: builtins.str = "feature_id",
+    min_targets: builtins.int | None = None,
+    max_targets: builtins.int | None = None,
+) -> polars.DataFrame:
+    r"""
+    Test which gene sets a list of genes has more of than chance gives: over-representation,
+    by the one-sided Fisher's exact test.
+
+    Takes the table of ``Atlas.rank_genes_groups`` or ``Atlas.differential_expression``, once
+    collected, and tests every set of a network in every group of the table. It reads no matrix.
+
+    The result depends on the background: the genes that could have been selected, as they were
+    tested. Taking the whole genome instead makes every set of genes that the tissue expresses
+    look enriched. So the background is the genes of the table, and a table that holds only the
+    selected genes needs ``background``.
+
+    Parameters
+    ----------
+    table : polars.DataFrame
+        One row per gene, or per group and gene. Pass every gene tested, not only the first few
+        of each group (``n_features``).
+    network : polars.DataFrame
+        One row per set and gene: the text columns ``source`` (the set) and ``target`` (the
+        gene), as ``Atlas.score_gene_sets`` takes it. Other columns are ignored, ``weight``
+        too: a network of signed weights is tested without the signs.
+    selected : polars.Expr or None, default=None
+        Which genes of the table are the list, such as
+        ``(pl.col("adjusted_p_value") < 0.05) & (pl.col("log_fold_change") > 1)``. Name its
+        columns with ``pl.col``, not by a selector or a pattern: a gene with a null or ``NaN``
+        in one of them was not tested and is left out of the background. Fill the nulls of the
+        table first to keep it. ``None`` selects every row, and then
+        ``background`` is needed.
+    background : list of str or None, default=None
+        The genes that were tested, in every group, named as in the table; a repeated one counts
+        once. ``None`` for those of each group's own rows.
+    groupby : str or None, default=None
+        The column of the groups, each tested on its own. ``None`` for the column ``group`` if
+        the table has it, else the table is one group.
+    feature : str, default="feature_id"
+        The column that names the genes as ``target`` does. For symbols, join them to the table.
+    min_targets : int, default=5
+        The fewest genes of a set (decoupler's ``tmin``), counted among the background. A set
+        with fewer is not tested and has no row.
+    max_targets : int or None, default=None
+        The most genes of a set, counted likewise; ``None`` for any number.
+
+    Returns
+    -------
+    polars.DataFrame
+        A new frame the caller owns, one row per group and set tested (sets without a selected
+        gene too): the column of the groups, if there is one, then ``source``;
+        ``log_odds_ratio``, the natural logarithm of the odds ratio with 0.5 added to each count,
+        above 0 for an enriched set; ``p_value``; ``adjusted_p_value``, corrected by
+        Benjamini-Hochberg over the sets of the group; the counts ``n_overlap`` (selected genes
+        in the set), ``n_targets`` (background genes in the set), ``n_selected`` and
+        ``n_background`` (``UInt64``); and ``overlap``, the names of the selected genes in the
+        set, in the table's order. Groups come in the table's order, each group's sets by
+        ``p_value``.
+
+    Raises
+    ------
+    ExpressionError
+        ``CP-E205``: ``table`` or ``network`` is not a ``polars.DataFrame``, or ``selected`` no
+        expression.
+    PlanError
+        ``CP-E215``: a column is missing, holds a null or has the wrong dtype; ``network`` has a
+        pair twice; a gene of ``network`` is in several rows of a group; every gene of a group
+        is selected without a ``background``, or one is not in it; no set has enough genes; or
+        a number is out of range.
+
+    Examples
+    --------
+    >>> import polars as pl
+    >>> markers = pl.DataFrame({
+    ...     "group": ["T"] * 6 + ["B"] * 6,
+    ...     "feature_id": ["CD3D", "CD3E", "IL7R", "MS4A1", "CD79A", "ACTB"] * 2,
+    ...     "adjusted_p_value": [0.01, 0.01, 0.02, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.01, 0.01, 1.0],
+    ... })
+    >>> network = pl.DataFrame({
+    ...     "source": ["T cell", "T cell", "B cell", "B cell"],
+    ...     "target": ["CD3D", "CD3E", "MS4A1", "CD79A"],
+    ... })
+    >>> selected = pl.col("adjusted_p_value") < 0.05
+    >>> result = over_representation(markers, network, selected=selected, min_targets=2)
+    >>> result.select("group", "source", "n_overlap", pl.col("p_value").round(3)).rows()
+    [('T', 'T cell', 2, 0.2), ('T', 'B cell', 0, 1.0), ('B', 'B cell', 2, 0.067), ('B', 'T cell', 0, 1.0)]
+    >>> result["overlap"][0].to_list()
+    ['CD3D', 'CD3E']
     """
 
 def pack(

@@ -72,6 +72,8 @@ EXPECTED_ALL = [
     "feature_embedding",
     "from_anndata",  # issue 24
     "from_json",
+    "gsea",  # issue 92
+    "over_representation",  # issue 92
     "pack",  # issue 75
     "plan_json_schema",
     "scan",

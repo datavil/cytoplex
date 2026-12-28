@@ -144,6 +144,7 @@ pub use dsb_background::DsbBackground;
 pub use feature_steps::Features;
 pub use gene_scores::GeneScoreStatistics;
 pub use harmony::{HarmonyResult, HarmonyStatistics, harmony};
+pub use hypergeometric::hypergeometric_tail;
 pub use kernels::{KernelValue, Kernels, SUM_LANES, combine_lanes, log1p};
 pub use leiden::{ClusterStatistics, Clustering, cluster, partition_quality};
 pub use loess::{loess_at, loess_fitted};
@@ -171,6 +172,7 @@ pub use transfer_labels::TransferStatistics;
 pub use transfer_reference::{check_layer_of_new_cells, label_reference};
 pub use tsne::TsneStatistics;
 pub use umap::{UMAP_SMALL_GRAPH_CELLS, UmapLayout, UmapStatistics, find_ab_params, umap_layout};
+pub use umap_spectral::Draws;
 // The block type lives in cytoplex-store (the tile reader builds it, the writer consumes
 // it); the executor names it from here.
 pub use cytoplex_store::{

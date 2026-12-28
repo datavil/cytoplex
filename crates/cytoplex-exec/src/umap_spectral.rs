@@ -46,19 +46,20 @@ const DOT_CHUNK: usize = 4096;
 
 /// A seeded stream of SplitMix64 values (integer arithmetic only).
 #[derive(Debug, Clone)]
-pub(crate) struct Draws {
+pub struct Draws {
     state: u64,
 }
 
 impl Draws {
     /// The stream `purpose` of `seed` (different purposes give unrelated streams).
-    pub(crate) fn new(seed: u64, purpose: u64) -> Self {
+    pub fn new(seed: u64, purpose: u64) -> Self {
         Self {
             state: mix(seed ^ mix(purpose.wrapping_add(0x9E37_79B9_7F4A_7C15))),
         }
     }
 
-    pub(crate) fn next_u64(&mut self) -> u64 {
+    /// The next 64 random bits.
+    pub fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         mix(self.state)
     }

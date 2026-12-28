@@ -3950,3 +3950,18 @@ Peak: what the run adds to the process.
 - The values after the noise is removed are not muon's: the two find another background for many cells
   ([deviations.md](deviations.md), "`normalize_dsb` background of a cell"). They are those of the R
   package's formula, to 1e-7.
+
+## Gene set enrichment against decoupler (#92)
+
+Dec 28, 2026, Apple M4 Pro (12 cores), decoupler 2.3.1, both on 12 threads unless stated. The markers of
+pbmc3k's 8 clusters (13,714 genes each) and 200 random sets of 15 to 300 genes. Medians of 3 interleaved
+rounds in one process, decoupler's code compiled before. cytoplex's time includes reading the Polars
+table and finding the leading edges.
+
+| Call | cytoplex (s) | cytoplex, 1 thread (s) | decoupler (s) |
+| --- | ---: | ---: | ---: |
+| `gsea`, 1,000 permutations | 0.17 | 1.30 | 4.22 |
+| `over_representation`, 600 genes selected in each group | 0.024 | | 0.042 |
+
+A random set costs cytoplex its own size, where decoupler walks through every gene. Peak memory was not
+measured: both hold little more than the table.

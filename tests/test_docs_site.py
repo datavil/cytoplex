@@ -53,6 +53,8 @@ NAMES: dict[str, object] = {
     "atlas": _cytoplex.Atlas,
     "adata": None,
     "network": None,
+    "markers": None,
+    "chosen": None,
     "s": ["PCNA"],
     "g2m": ["CDK1"],
     "raw": _cytoplex.Atlas,

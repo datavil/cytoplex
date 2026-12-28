@@ -12,6 +12,8 @@
 //! Pseudobulk differential expression (task 6.20, [`deseq2`]): edgeR's `filterByExpr`
 //! and DESeq2's negative-binomial Wald test (as PyDESeq2) on aggregated samples. The
 //! connections between groups of cells in a cell graph (issue #44, [`paga()`]), as scanpy's.
+//! Gene set enrichment of the tables above (issue #92): [`over_representation()`] of the
+//! genes selected and [`gsea()`] of the ranked ones.
 #![forbid(unsafe_code)]
 
 mod deseq2;
@@ -22,8 +24,11 @@ mod deseq2_prior;
 mod deseq2_wald;
 mod distributions;
 mod filter_by_expression;
+mod gene_sets;
 mod group_labels;
+mod gsea;
 mod lbfgsb_1d;
+mod over_representation;
 mod paga;
 mod rank_genes;
 mod rank_genes_moments;
@@ -32,6 +37,9 @@ mod rank_genes_wilcoxon;
 pub use cytoplex_exec::{CellQc, FeatureSet, QcValues};
 pub use deseq2::{DESEQ2_COLUMNS, Deseq2, deseq2};
 pub use filter_by_expression::FilterByExpression;
+pub use gene_sets::{Enriched, GeneSetRows, GeneSetSizes, TestedGenes};
+pub use gsea::{GSEA_COLUMNS, Gsea, gsea};
+pub use over_representation::{OVER_REPRESENTATION_COLUMNS, over_representation};
 pub use paga::{PAGA_COLUMNS, paga};
 pub use rank_genes::{
     DEFAULT_MAX_RANK_VALUES, DifferentialTest, PValueCorrection, RANK_GENES_COLUMNS,

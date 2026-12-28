@@ -13,6 +13,7 @@ the last line.
 [Filter](#filter) ·
 [Add and change](#add-and-change) ·
 [Count and summarize](#count-and-summarize) ·
+[Find gene sets](#find-gene-sets) ·
 [Save, open and convert](#save-open-and-convert)
 
 ## Start here
@@ -813,6 +814,101 @@ Polars frame write `pl.col`; on an atlas write `cp.col`.
     ```
 
     1.0 means every cell of the cluster has at least one count.
+
+</div>
+
+## Find gene sets
+
+cytoplex ships no gene sets. Bring your own as a frame with a row per set and gene: `source` is
+the set, `target` the gene. A `.gmt` file or decoupler's `op.hallmark()` gives such a table.
+Both cards start from the test of every gene in every cluster.
+
+<div class="grid cards how-to" markdown>
+
+-   ### Which gene sets are among the markers
+
+    ```python
+    sets = pl.DataFrame(
+        {
+            "source": ["Myeloid", "Myeloid", "Mitochondria", "Mitochondria"],
+            "target": ["CST3", "LYZ", "MT-CO1", "MT-ND1"],
+        }
+    )
+    symbols = atlas.features.to_polars().select("feature_id", "symbol")
+    markers = atlas.rank_genes_groups("leiden").collect()
+    markers = markers.join(symbols, on="feature_id", maintain_order="left")
+    result = cp.over_representation(
+        markers,
+        sets,
+        selected=pl.col("log_fold_change") > 1,
+        feature="symbol",
+        min_targets=2,  # 5 by default: these sets are tiny
+    )
+    result.select("group", "source", "p_value", "overlap")
+    ```
+
+    ```text
+    shape: (6, 4)
+    ┌───────┬──────────────┬──────────┬──────────────────────┐
+    │ group ┆ source       ┆ p_value  ┆ overlap              │
+    │ ---   ┆ ---          ┆ ---      ┆ ---                  │
+    │ str   ┆ str          ┆ f64      ┆ list[str]            │
+    ╞═══════╪══════════════╪══════════╪══════════════════════╡
+    │ 0     ┆ Mitochondria ┆ 0.2      ┆ ["MT-CO1", "MT-ND1"] │
+    │ 0     ┆ Myeloid      ┆ 1.0      ┆ []                   │
+    │ 1     ┆ Myeloid      ┆ 0.066667 ┆ ["CST3", "LYZ"]      │
+    │ 1     ┆ Mitochondria ┆ 1.0      ┆ []                   │
+    │ 2     ┆ Mitochondria ┆ 1.0      ┆ []                   │
+    │ 2     ┆ Myeloid      ┆ 1.0      ┆ []                   │
+    └───────┴──────────────┴──────────┴──────────────────────┘
+    ```
+
+    One result per cluster. On real data, select with
+    `(pl.col("adjusted_p_value") < 0.05) & (pl.col("log_fold_change") > 1)`.
+
+    **Pass every gene that was tested, not only the markers.** The test asks whether the
+    markers hold more of a set than the tested genes do. Against the whole genome, any set
+    of genes that the tissue expresses would look enriched. If all you have is a list of
+    markers, give the tested genes with `background=`.
+
+-   ### Rank gene sets without a threshold
+
+    ```python
+    sets = pl.DataFrame(
+        {
+            "source": ["Myeloid", "Myeloid", "Mitochondria", "Mitochondria"],
+            "target": ["CST3", "LYZ", "MT-CO1", "MT-ND1"],
+        }
+    )
+    symbols = atlas.features.to_polars().select("feature_id", "symbol")
+    markers = atlas.rank_genes_groups("leiden").collect()
+    markers = markers.join(symbols, on="feature_id", maintain_order="left")
+    result = cp.gsea(markers, sets, feature="symbol", min_targets=2)
+    result.select("group", "source", "enrichment_score", "leading_edge")
+    ```
+
+    ```text
+    shape: (6, 4)
+    ┌───────┬──────────────┬──────────────────┬──────────────────────┐
+    │ group ┆ source       ┆ enrichment_score ┆ leading_edge         │
+    │ ---   ┆ ---          ┆ ---              ┆ ---                  │
+    │ str   ┆ str          ┆ f64              ┆ list[str]            │
+    ╞═══════╪══════════════╪══════════════════╪══════════════════════╡
+    │ 0     ┆ Myeloid      ┆ -0.75            ┆ ["CST3", "LYZ"]      │
+    │ 0     ┆ Mitochondria ┆ 0.75             ┆ ["MT-CO1", "MT-ND1"] │
+    │ 1     ┆ Myeloid      ┆ 1.0              ┆ ["CST3", "LYZ"]      │
+    │ 1     ┆ Mitochondria ┆ -0.5             ┆ ["MT-CO1", "MT-ND1"] │
+    │ 2     ┆ Myeloid      ┆ -0.75            ┆ ["LYZ", "CST3"]      │
+    │ 2     ┆ Mitochondria ┆ 0.0              ┆ []                   │
+    └───────┴──────────────┴──────────────────┴──────────────────────┘
+    ```
+
+    Gene set enrichment analysis (GSEA) ranks all genes by `statistic`. A score near 1 is a set
+    at the top of the ranking, near -1 at the bottom. `leading_edge` lists the genes that make the
+    score. For the table of `differential_expression`, the call is the same.
+
+    Compare sets of different sizes by `normalized_score`. With many sets, raise
+    `n_permutations`: no p-value is below about 2 / `n_permutations`.
 
 </div>
 

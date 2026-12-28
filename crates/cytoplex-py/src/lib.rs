@@ -15,6 +15,7 @@ pub mod convert;
 pub mod data_access;
 pub mod deseq2;
 pub mod dsb;
+pub mod enrichment;
 pub mod errors;
 pub mod expr;
 pub mod from_anndata;
@@ -97,6 +98,8 @@ fn _cytoplex(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(pack::unpack, module)?)?;
     module.add_function(wrap_pyfunction!(from_anndata::from_anndata, module)?)?;
     module.add_function(wrap_pyfunction!(concat::concat, module)?)?;
+    module.add_function(wrap_pyfunction!(enrichment::over_representation, module)?)?;
+    module.add_function(wrap_pyfunction!(enrichment::gsea, module)?)?;
     module.add_function(wrap_pyfunction!(sink_h5ad::sink_h5ad, module)?)?;
     module.add_function(wrap_pyfunction!(sink_modalities::sink_modalities, module)?)?;
     module.add_function(wrap_pyfunction!(errors::raise_error_example, module)?)?;

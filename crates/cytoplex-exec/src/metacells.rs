@@ -209,8 +209,8 @@ impl Draws {
         pick
     }
 
-    /// As [`Draws::below`], for a `u64`.
-    pub(crate) fn below_u64(&mut self, n: u64) -> u64 {
+    /// Uniform in `0..n`.
+    pub fn below_u64(&mut self, n: u64) -> u64 {
         // The product's high half is below `n`.
         #[allow(clippy::cast_possible_truncation)]
         let pick = ((u128::from(self.next_u64()) * u128::from(n)) >> 64) as u64;
