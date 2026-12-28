@@ -104,6 +104,8 @@ flowchart LR
 - **Bounded.** With a `memory_limit`, a call adds at most that much to your process's
   memory, its result included, or refuses before it reads the matrix.
 - **Reproducible.** The same seed gives the same result on any number of threads.
+- **Multimodal.** One store can hold RNA and proteins, each an ordinary atlas, next to their
+  joint results ([how to](https://cytoplex.datavil.org/guide/modalities/)).
 - **Helpful when it fails.** Every error has a code, a cause and a suggested fix.
 
 ## Coming from scanpy
