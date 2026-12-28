@@ -41,6 +41,7 @@ mod aggregate;
 mod ambient_rna;
 mod annotate;
 mod chain_defaults;
+mod clr;
 mod cluster;
 mod collect;
 mod cross_cell;
@@ -102,6 +103,7 @@ pub use aggregate::{Aggregate, AggregateHow, GROUP_SIZE_COLUMN};
 pub use ambient_rna::{AMBIENT_MAX_SHARE_PASSES, AMBIENT_PASSES, AmbientRna};
 pub use annotate::{AnnotateCellTypes, CellTypeModel, CellTypeScores, HETEROGENEOUS, UNASSIGNED};
 pub use chain_defaults::ChainStep;
+pub use clr::ClrPer;
 pub use cluster::{Cluster, ClusterMethod, RestrictTo};
 pub use cross_cell::{
     CrossCell, CrossCellOp, HvgFlavor, hvg_columns, loadings_name, pca_components,

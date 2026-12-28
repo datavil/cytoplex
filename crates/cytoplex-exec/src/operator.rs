@@ -20,6 +20,7 @@ use crate::annotate::CellTypeMap;
 use crate::cell_block_pool::CellBlockPool;
 use crate::cell_steps::CellStep;
 use crate::cell_values::CellValueColumn;
+use crate::clr::ClrMap;
 use crate::cluster_labels::ClusterLabels;
 use crate::downsample::DownsampleMap;
 use crate::elementwise::ElementwiseMaps;
@@ -49,6 +50,8 @@ pub(crate) enum Operator {
     RegressOut(RegressOutMap),
     /// `tfidf`'s apply pass (issue #46).
     Tfidf(TfidfMap),
+    /// `normalize_clr`'s apply pass (issue #60).
+    Clr(ClrMap),
     /// The apply pass of a `downsample_counts` (issue #86).
     Downsample(DownsampleMap),
     /// A clustering's labels as a computed cell column (task 6.8).
@@ -87,6 +90,7 @@ impl Operator {
             Self::Pearson(residuals) => residuals.apply(block, pool, store),
             Self::RegressOut(residuals) => residuals.apply(block, pool, store),
             Self::Tfidf(tfidf) => tfidf.apply(block, pool, store),
+            Self::Clr(clr) => clr.apply(block, pool, store),
             Self::Downsample(counts) => counts.apply(block, pool, store),
             Self::Labels(labels) => labels.apply(block),
             Self::Doublets(columns) => columns.apply(block),
@@ -105,6 +109,7 @@ impl Operator {
             | Self::Pearson(_)
             | Self::RegressOut(_)
             | Self::Tfidf(_)
+            | Self::Clr(_)
             | Self::GeneScores(_)
             | Self::Ambient(_)
             | Self::Downsample(_)
@@ -126,6 +131,7 @@ impl Operator {
             | Self::Pearson(_)
             | Self::RegressOut(_)
             | Self::Tfidf(_)
+            | Self::Clr(_)
             | Self::Downsample(_)
             | Self::Labels(_)
             | Self::Doublets(_)
@@ -143,6 +149,7 @@ impl Operator {
             Self::Pearson(residuals) => vec![residuals.input_layer()],
             Self::RegressOut(residuals) => vec![residuals.input_layer()],
             Self::Tfidf(tfidf) => vec![tfidf.input_layer()],
+            Self::Clr(clr) => vec![clr.input_layer()],
             Self::GeneScores(scores) => vec![scores.input_layer()],
             Self::Downsample(counts) => vec![counts.input_layer()],
             Self::CellTypes(types) => vec![types.input_layer()],
@@ -205,6 +212,7 @@ pub(crate) fn read_features(
             | Operator::Pearson(_)
             | Operator::RegressOut(_)
             | Operator::Tfidf(_)
+            | Operator::Clr(_)
             | Operator::GeneScores(_)
             | Operator::Ambient(_)
             | Operator::Downsample(_)

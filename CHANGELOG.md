@@ -23,6 +23,11 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
   `scan` on such a file says to convert it. How to:
   [Several modalities](docs/guide/modalities.md#make-one-from-a-mudata-file). An `X` stored as
   "none" (encoding `null`) now counts as absent, in `.h5ad` files too. (#58)
+- `normalize_clr()` normalizes protein counts (CITE-seq) by their centred log-ratio, as muon's
+  `prot.pp.clr` and Seurat's `NormalizeData(normalization.method = "CLR")`, into the sparse layer
+  `clr`. `per="cell"`, the default, takes the mean over each cell's proteins and evens out the depth
+  of the cells; `per="feature"` takes it over each protein's cells, which is the default of muon and
+  Seurat. How to: [Several modalities](docs/guide/modalities.md#normalize-the-proteins). (#60)
 
 ## [0.5.0] - 2026-12-28
 

@@ -167,6 +167,37 @@ protein = protein.join_cells(labels, on="cell_id")
 protein.rank_genes_groups("leiden", layer="counts").collect()
 ```
 
+## Normalize the proteins
+
+Protein counts are not like RNA counts: a panel has few features, each is seen in most cells, and a
+few abundant proteins would decide a cell's total. `normalize_clr` takes the place of
+`normalize_total` and `log1p` for them:
+
+```python
+protein = store.modality("protein").normalize_clr(layer="counts")
+protein = protein.pca(n_components=2, seed=0).neighbors(n_neighbors=5).leiden(seed=0)
+protein.sink_zarr("protein.cpx")
+```
+
+A count `x` becomes `log1p(x / g)`, where `g` is a geometric mean, `exp(mean(log1p(x)))` with the
+zeros counted in. Zeros stay zeros. What the mean is over is your choice:
+
+| | `g` is over | Evens out | Same as |
+| --- | --- | --- | --- |
+| `per="cell"` (default) | the proteins of one cell | how many counts the cells have | Seurat `margin = 2`, muon `axis=1` |
+| `per="feature"` | the cells of one protein | how strongly the antibodies stain | Seurat `margin = 1`, muon `axis=0` |
+
+The default differs from the one in Seurat and muon, which is per protein. Per cell is what Seurat's
+own guide to weighted nearest neighbours uses, and what the
+[single-cell best practices](https://www.sc-best-practices.org/surface-protein/normalization)
+recommend: without it, cells with more counts look different for that reason alone. With
+`per="feature"` a value depends on which other cells are in the data, so filter first.
+
+The means are over the cells and features that reach the step. Give it the proteins alone, never a
+matrix with the genes in it, and remove proteins that did not work before it. Seurat's and muon's
+formula, which this is, never gives a negative value; it is not the centred log-ratio of the
+textbook, whose values sum to 0 in every cell.
+
 ## Split an atlas loaded as one matrix
 
 A 10x file converted without `modalities=` gives one atlas with genes and proteins side by side.
@@ -188,7 +219,7 @@ the proteins, and they are few features with many counts: in the two bone marrow
 [clustering tutorial](../tutorials/clustering.md), 140 proteins hold about half of a cell's
 counts, and in one cell in ten less than about 20% or more than about 80%. A cell with much protein would then get
 lower values for all its genes, though its RNA is the same. Proteins also need a normalization
-of their own.
+of their own: see [Normalize the proteins](#normalize-the-proteins).
 
 `convert(..., modalities=)` is the easier way: the split is done once, in the file, and cannot be
 forgotten.

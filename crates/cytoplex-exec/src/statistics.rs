@@ -18,6 +18,7 @@ use cytoplex_plan::{GivenValues, HvgFlavor};
 
 use crate::ambient_rna::AmbientStatistics;
 use crate::annotate::CellTypeStatistics;
+use crate::clr::ClrStatistics;
 use crate::diffmap::{DiffmapStatistics, DptStatistics};
 use crate::downsample::DownsampleStatistics;
 use crate::gene_scores::GeneScoreStatistics;
@@ -323,6 +324,8 @@ pub enum NodeStatistics {
     RegressOut(Box<RegressionStatistics>),
     /// `tfidf`: each feature's weight (issue #46).
     Tfidf(Box<TfidfStatistics>),
+    /// `normalize_clr`: each feature's geometric mean (issue #60).
+    Clr(Box<ClrStatistics>),
     /// `downsample_counts`: the counts of the matrix before it (issue #86).
     Downsample(Box<DownsampleStatistics>),
     /// `pca`: the embedding, loadings and variances (task 6.5); `lsi`'s too (issue #46).

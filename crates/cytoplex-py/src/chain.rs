@@ -1,6 +1,6 @@
 //! Python arguments of the chain methods (task 7.2) turned into the plan's types.
 //!
-//! Does: map the string options (`flavor`, `metric`, `search`, `method`, `correction`,
+//! Does: map the string options (`per`, `flavor`, `metric`, `search`, `method`, `correction`,
 //! `device`) to their enums and check int, float and list arguments (before PyO3's
 //! own conversion, which raises uncoded `TypeError`/`OverflowError`), each refusal a `CP-E215`
 //! naming the method, the argument and what is accepted (R10).
@@ -9,7 +9,7 @@
 use cytoplex_algo::{DifferentialTest, PValueCorrection};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    CellTypeScores, GeneSetMethod, HvgFlavor, Metric, NeighborSearch, TsneInit, UmapInit,
+    CellTypeScores, ClrPer, GeneSetMethod, HvgFlavor, Metric, NeighborSearch, TsneInit, UmapInit,
 };
 
 use pyo3::prelude::*;
@@ -43,6 +43,16 @@ fn choose<T: Copy>(
                 &format!("one of {accepted}"),
             )
         })
+}
+
+/// `per` of `normalize_clr`.
+pub fn clr_per(value: &str) -> Result<ClrPer, CytoplexError> {
+    choose(
+        "normalize_clr",
+        "per",
+        value,
+        &[("cell", ClrPer::Cell), ("feature", ClrPer::Feature)],
+    )
 }
 
 /// `flavor` of `highly_variable_genes`.

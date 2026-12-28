@@ -48,7 +48,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 20 | BBKNN (batch-balanced kNN graph) | missing | 5 | |
 | 21 | RNA velocity (scVelo) | partial (spliced and unspliced layers import from `.h5ad`; no model) | 5 | |
 | 22 | Cell-cell communication (LIANA, CellPhoneDB) | partial (`aggregate(how="mean")` gives cluster means; no fractions or LR scoring) | 5 | |
-| 23 | CLR / dsb protein normalization | missing | 5 | |
+| 23 | CLR / dsb protein normalization | CLR: `normalize_clr` (issue #60); dsb missing (#61) | 5 | |
 | 24 | Weighted nearest neighbours (WNN) | missing | 5 | |
 | 25 | MuData import and export | partial (import, issue 58) | 5 | |
 | 26 | Spatial graph and statistics (squidpy neighbours, nhood enrichment, Moran's I) | partial (coordinates in with `with_embedding`, kNN graph via `neighbors("spatial")`; no statistics) | 4 | |
@@ -212,7 +212,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | [ADT and RNA in one object](https://www.sc-best-practices.org/surface-protein/quality-control) | muon, mudata | Py | keep protein and RNA side by side | partial (10x import keeps antibody features as genes; no modalities in format v0) | 6 |
 | [Protein QC (proteins detected, MAD per donor)](https://www.sc-best-practices.org/surface-protein/quality-control) | scanpy, muon | Py | drop cells with few proteins | partial (`qc.features_detected` on a gene subset; MAD by hand) | 4 |
 | [dsb](https://www.sc-best-practices.org/surface-protein/normalization) | muon (`prot.pp.dsb`) | Py | denoise ADT with empty droplets and isotypes | missing | 4 |
-| [CLR](https://www.sc-best-practices.org/surface-protein/normalization) | muon (`prot.pp.clr`) | Py | per-cell centred log-ratio of ADT | missing | 5 |
+| [CLR](https://www.sc-best-practices.org/surface-protein/normalization) | muon (`prot.pp.clr`) | Py | per-cell centred log-ratio of ADT | present (`normalize_clr`; issue #60) | 5 |
 | [PCA, neighbours, UMAP on ADT](https://www.sc-best-practices.org/surface-protein/dimensionality-reduction) | scanpy | Py | embed protein data | present (same steps on a gene subset) | 5 |
 | [Harmony on ADT](https://www.sc-best-practices.org/surface-protein/batch-correction) | harmonypy (scanpy external) | Py | correct donor effects in protein | partial (interop, as 3.4) | 4 |
 | [Clustering and markers on ADT](https://www.sc-best-practices.org/surface-protein/annotation) | scanpy | Py | label immune types by protein | present (`leiden`, `rank_genes_groups`) | 5 |

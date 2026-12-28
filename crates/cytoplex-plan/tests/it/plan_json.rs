@@ -21,7 +21,7 @@ use cytoplex_core::{
 };
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    AmbientRna, AnnotateCellTypes, CellCycle, CellTypeModel, CellTypeScores, Cluster,
+    AmbientRna, AnnotateCellTypes, CellCycle, CellTypeModel, CellTypeScores, ClrPer, Cluster,
     ClusterMethod, CountTarget, Diffmap, Dpt, GeneSet, GeneSetMethod, GivenValues, HvgFlavor,
     LabelReference, Metric, NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan,
     ReferenceScaling, RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Sink,
@@ -1351,6 +1351,7 @@ enum Step {
     TakeCells(Vec<String>),
     Sample(SampleSize, bool),
     Downsample(CountTarget, &'static str, &'static str),
+    Clr(ClrPer, &'static str, &'static str),
     NormalizeTotal(Option<f64>, String),
     Log1p(String),
     Scale(bool, Option<f64>, String),
@@ -1406,6 +1407,12 @@ fn step() -> impl Strategy<Value = Step> {
             prop::sample::select(vec!["a", "b", "counts"])
         )
             .prop_map(|(target, layer, into)| Step::Downsample(target, layer, into)),
+        1 => (
+            prop::sample::select(vec![ClrPer::Cell, ClrPer::Feature]),
+            prop::sample::select(vec!["a", "b", "counts"]),
+            prop::sample::select(vec!["a", "b", "counts"])
+        )
+            .prop_map(|(per, layer, into)| Step::Clr(per, layer, into)),
         2 => (proptest::option::of(positive()), name()).prop_map(|(sum, into)| Step::NormalizeTotal(sum, into)),
         2 => name().prop_map(Step::Log1p),
         2 => (any::<bool>(), proptest::option::of(positive()), name())
@@ -1446,6 +1453,7 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Result<Arc<Plan>, CytoplexError> {
         Step::Downsample(target, layer, into) => {
             plan.downsample_counts(Some(layer), into, target, 5)
         }
+        Step::Clr(per, layer, into) => plan.normalize_clr(Some(layer), into, per),
         Step::NormalizeTotal(sum, into) => plan.normalize_total(sum, None, &into),
         Step::Log1p(into) => plan.log1p(None, &into),
         Step::Pearson(theta, clip, into) => {

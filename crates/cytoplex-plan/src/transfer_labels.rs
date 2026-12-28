@@ -20,6 +20,7 @@ use cytoplex_core::{Axis, ColumnDtype, ColumnSchema, EmbeddingSchema, FileStamp,
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
+use crate::clr::ClrPer;
 use crate::cross_cell::CrossCellOp;
 use crate::members::{Member, node_writes};
 use crate::names::MemberGroup;
@@ -326,6 +327,10 @@ fn fitted_to_its_cells(node: &Plan) -> bool {
                 | CrossCellOp::RegressOut { .. }
                 | CrossCellOp::NormalizePearsonResiduals { .. }
                 | CrossCellOp::Tfidf { .. }
+                | CrossCellOp::NormalizeClr {
+                    per: ClrPer::Feature,
+                    ..
+                }
         )
     )
 }

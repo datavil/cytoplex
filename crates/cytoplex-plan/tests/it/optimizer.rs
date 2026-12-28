@@ -14,8 +14,9 @@ use std::sync::Arc;
 
 use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, Literal};
 use cytoplex_plan::{
-    Cluster, ClusterMethod, CountTarget, HvgFlavor, Member, Metric, NeighborSearch, Neighbors,
-    OptimizeOptions, OptimizedPlan, Output, Plan, SampleSize, Sink, all_members, optimize,
+    ClrPer, Cluster, ClusterMethod, CountTarget, HvgFlavor, Member, Metric, NeighborSearch,
+    Neighbors, OptimizeOptions, OptimizedPlan, Output, Plan, SampleSize, Sink, all_members,
+    optimize,
 };
 use proptest::prelude::*;
 
@@ -825,6 +826,7 @@ enum Step {
     TakeCells(Vec<String>),
     Sample(SampleSize, bool),
     Downsample(CountTarget, &'static str, &'static str),
+    Clr(ClrPer, &'static str, &'static str),
     NormalizeTotal(Option<f64>, &'static str, &'static str),
     Log1p(&'static str, &'static str),
     Scale(bool, Option<f64>, &'static str, &'static str),
@@ -860,6 +862,12 @@ fn step() -> impl Strategy<Value = Step> {
             prop::sample::select(vec!["a", "b", "counts"])
         )
             .prop_map(|(target, layer, into)| Step::Downsample(target, layer, into)),
+        1 => (
+            prop::sample::select(vec![ClrPer::Cell, ClrPer::Feature]),
+            prop::sample::select(vec!["a", "b", "counts"]),
+            prop::sample::select(vec!["a", "b", "counts"])
+        )
+            .prop_map(|(per, layer, into)| Step::Clr(per, layer, into)),
         3 => (proptest::option::of(1.0..1e4_f64), layers(), layers())
             .prop_map(|(sum, layer, into)| Step::NormalizeTotal(sum, layer, into)),
         3 => (layers(), layers()).prop_map(|(layer, into)| Step::Log1p(layer, into)),
@@ -897,6 +905,7 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Option<Arc<Plan>> {
         Step::Downsample(target, layer, into) => {
             plan.downsample_counts(Some(layer), into, target, 5)
         }
+        Step::Clr(per, layer, into) => plan.normalize_clr(Some(layer), into, per),
         Step::NormalizeTotal(sum, layer, into) => plan.normalize_total(sum, Some(layer), into),
         Step::Log1p(layer, into) => plan.log1p(Some(layer), into),
         Step::Pearson(clip, layer, into) => {

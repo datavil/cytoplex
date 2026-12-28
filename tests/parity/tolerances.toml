@@ -146,6 +146,13 @@ task = "10.2"
 tests = ["tests/test_atac.py"]
 reason = "Issue 46: muon's steps in float64, rounded once to float32 (half an ulp, 6e-8)."
 
+[clr.values]
+value = 1e-7
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_clr.py"]
+reason = "Issue 60: muon's and Seurat's formula in float64, rounded once to float32 (half an ulp, 6e-8)."
+
 [lsi.values]
 value = 1e-3
 kind = "relative"

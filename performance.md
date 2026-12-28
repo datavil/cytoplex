@@ -3890,3 +3890,24 @@ the peak resident memory of a fresh process:
   RNA alone. With a limit of 1 GB, `"shared"` added 518 MB in 4.5 s.
 - An unfiltered RNA store whose cells are in a random order is put in the order of the proteins:
   5.2 s and 789 MB, against 1.1 s and 538 MB for writing it as it is.
+
+## Centred log-ratio of protein counts against muon (#60)
+
+Dec 28, 2026, Apple M4 Pro (12 cores), load 2 to 7, muon 0.2.2. The 140 proteins of the CITE-seq sample
+`s1d1` (1.1 million counts), and the same sample 12 times over (13.1 million). Medians of 5
+interleaved rounds, one process per run. cytoplex reads the store each time and returns a SciPy matrix; muon has
+the matrix in memory, as CSR. First: the first run of a process. Again: the fastest of 5 more. Peak: what the first run
+adds to the process (muon's matrix is there before).
+
+| Cells | `per` | cytoplex first (s) | again (s) | CPU (s) | peak (MB) | muon first (s) | again (s) | CPU (s) | peak (MB) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 8,785 | `cell` | 0.21 | 0.027 | 0.27 | 94 | 0.007 | 0.006 | 0.007 | 18 |
+| 8,785 | `feature` | 0.21 | 0.029 | 0.27 | 97 | 0.009 | 0.007 | 0.009 | 26 |
+| 105,420 | `cell` | 0.33 | 0.15 | 1.09 | 230 | 0.080 | 0.070 | 0.080 | 206 |
+| 105,420 | `feature` | 0.36 | 0.17 | 1.16 | 338 | 0.10 | 0.086 | 0.10 | 311 |
+
+- **muon is faster and uses far less CPU time.** A protein matrix is small and in memory already;
+  cytoplex opens a store, and takes its logarithms one by one where NumPy has vector code. On one thread
+  the large matrix takes 0.52 s (`normalize_total` and `log1p`: 0.43 s; reading the counts: 0.01 s).
+- The values are the same: the largest relative difference to muon on `float64` counts is 6e-8 in
+  both directions, on this sample and on `s1d3` (8,340 cells). 1 and 12 threads give the same bits.

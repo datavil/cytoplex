@@ -12,6 +12,7 @@ is Seurat 6.0.1, read in its source, not run; the reasons and measurements are i
 | --- | --- | --- |
 | `CreateSeuratObject(counts, min.cells = 3, min.features = 200)` | `atlas.filter(qc.features_detected() >= 200).filter(qc.cells_detected() >= 3)` | The same cells and genes: cells first, then genes. |
 | `NormalizeData(object)` | `atlas.normalize_total(1e4).log1p()` | Without a number, `normalize_total` uses the median total, as scanpy does. |
+| `NormalizeData(object, assay = "ADT", normalization.method = "CLR", margin = 2)` | `atlas.normalize_clr(layer="counts")` | For protein counts, on an atlas of the proteins alone: see [Normalize the proteins](guide/modalities.md#normalize-the-proteins). Without `margin`, Seurat uses 1, which is `per="feature"`. |
 | `FindVariableFeatures(object)` | `atlas.highly_variable_genes(flavor="seurat_v3", n_top_genes=2000, layer="counts")` | On raw counts. With `batch_key`, genes are ordered by median rank first, where Seurat counts batches first. |
 | `ScaleData(object)` | `atlas.scale(max_value=10)` | Values are clipped at -10 too, where Seurat clips only at 10. Optional in cytoplex: `pca` reads the layer the step before it wrote. |
 | `RunPCA(object)` | `atlas.pca(n_components=50, seed=0)` | On the variable genes, as Seurat. The sign of a component has no meaning: compare absolute values. |

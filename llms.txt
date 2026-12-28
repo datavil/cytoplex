@@ -899,6 +899,20 @@ TFIDF "counts" -> "tfidf" scale_factor=10000 log_tf=true log_idf=true log_tfidf=
 SCAN "..." (2 cells x 3 features)
 ```
 
+### Atlas.normalize_clr
+
+```python
+Atlas.normalize_clr(*, layer: str | None = None, into: str | None = None, per: Literal['cell', 'feature'] = 'cell') -> Atlas
+```
+
+Normalize protein counts by their centred log-ratio (Seurat's ``CLR`` and muon's ``prot.pp.clr``).
+
+```python
+>>> print(scan(store).normalize_clr(layer="counts"))
+NORMALIZE_CLR "counts" -> "clr" per=cell
+SCAN "..." (2 cells x 3 features)
+```
+
 ### Atlas.lsi
 
 ```python

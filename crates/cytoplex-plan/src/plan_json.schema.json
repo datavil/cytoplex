@@ -42,7 +42,7 @@
           "description": "Only the first node of a plan is a scan.",
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells", "sample",
-            "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "downsample_counts", "lsi", "highly_variable_genes", "pca", "with_cells",
+            "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "normalize_clr", "downsample_counts", "lsi", "highly_variable_genes", "pca", "with_cells",
             "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "annotate_cell_types", "transfer_labels", "regress_out", "remove_ambient", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
@@ -80,6 +80,7 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "regress_out"}}}, "then": {"$ref": "#/$defs/regress_out"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "highly_variable_genes"}}}, "then": {"$ref": "#/$defs/highly_variable_genes"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "tfidf"}}}, "then": {"$ref": "#/$defs/tfidf"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "normalize_clr"}}}, "then": {"$ref": "#/$defs/normalize_clr"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "lsi"}}}, "then": {"$ref": "#/$defs/lsi"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "pca"}}}, "then": {"$ref": "#/$defs/pca"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_cells"}}}, "then": {"$ref": "#/$defs/with_columns"}},
@@ -275,6 +276,16 @@
         "log_tf": {"type": "boolean"},
         "log_idf": {"type": "boolean"},
         "log_tfidf": {"type": "boolean"}
+      }
+    },
+    "normalize_clr": {
+      "required": ["layer", "into", "per"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "layer": {"type": "string"},
+        "into": {"type": "string"},
+        "per": {"enum": ["cell", "feature"], "description": "What each geometric mean is of: a cell over its features, or a feature over its cells."}
       }
     },
     "lsi": {

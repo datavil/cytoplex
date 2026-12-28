@@ -291,6 +291,7 @@ def test_what_needs_a_matrix_lists_the_modalities(
         lambda: atlas.log1p(layer="counts"),
         lambda: atlas.scale(),
         lambda: atlas.tfidf(layer="counts"),
+        lambda: atlas.normalize_clr(layer="counts"),
         lambda: atlas.highly_variable_genes(n_top_genes=2),
         lambda: atlas.pca(n_components=2, seed=0),
         lambda: atlas.lsi(n_components=2, seed=0),
@@ -635,12 +636,13 @@ def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) 
     others = ("Make one from a", "Split an atlas loaded as one matrix")
     text = "".join(each for each in sections if not each.startswith(others))
     snippets = re.findall(r"^```python\n(.*?)^```", text, re.DOTALL | re.MULTILINE)
-    assert len(snippets) == 7
+    assert len(snippets) == 8
     monkeypatch.chdir(cite.path.parent)
     names: dict[str, object] = {}
     for snippet in snippets:
         exec(compile(snippet, str(page), "exec"), names)  # noqa: S102
     assert cytoplex.scan("rna.cpx").shape == (N_CELLS, 12)
+    assert cytoplex.scan("protein.cpx").layers == ["clr", "counts"]
     assert cytoplex.scan("joint.cpx").modalities == ["rna", "protein"]
     clean = cytoplex.scan("clean.cpx")
     assert 0 < clean.shape[0] < N_CELLS

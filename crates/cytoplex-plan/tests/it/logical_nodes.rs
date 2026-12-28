@@ -14,9 +14,9 @@ use cytoplex_core::{
     LayerDtype, Literal, NullTest,
 };
 use cytoplex_plan::{
-    AmbientRna, AnnotateCellTypes, CellCycle, CellScope, CellTypeModel, CellTypeScores, Cluster,
-    ClusterMethod, CountTarget, CrossCellOp, Diffmap, Dpt, ElementwiseOp, GeneSetMethod, HvgFlavor,
-    Lsi, Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema,
+    AmbientRna, AnnotateCellTypes, CellCycle, CellScope, CellTypeModel, CellTypeScores, ClrPer,
+    Cluster, ClusterMethod, CountTarget, CrossCellOp, Diffmap, Dpt, ElementwiseOp, GeneSetMethod,
+    HvgFlavor, Lsi, Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema,
     SampleCells, SampleSize, ScoreGeneSets, ScoreGenes, Sink, SparseMember, Tfidf, Transform, Tsne,
     Umap, UmapInit, column_dtype, hvg_columns,
 };
@@ -635,6 +635,29 @@ fn tfidf_is_as_sparse_as_its_input() {
         };
         let error = layered().tfidf(None, "tfidf", weights).unwrap_err();
         assert_eq!(error.code(), "CP-E215");
+    }
+}
+
+#[test]
+fn normalize_clr_is_as_sparse_as_its_input_and_per_cell_without_a_pass() {
+    for (per, scope, name) in [
+        (ClrPer::Cell, CellScope::PerCell, "cell"),
+        (ClrPer::Feature, CellScope::CrossCell, "feature"),
+    ] {
+        let plan = layered().normalize_clr(Some("counts"), "clr", per).unwrap();
+        let schema = plan.output_schema();
+        let layer = schema.layer("clr").unwrap();
+        assert_eq!(layer.dtype, LayerDtype::Float32);
+        assert_eq!(layer.nnz, schema.layer("counts").unwrap().nnz);
+        assert_eq!(plan.cell_scope(), scope);
+        assert_eq!(
+            first_line(&plan),
+            format!("NORMALIZE_CLR \"counts\" -> \"clr\" per={name}")
+        );
+        // The steps after it read it.
+        assert_eq!(plan.chain_layer(), Some("clr"));
+        let missing = layered().normalize_clr(Some("missing"), "clr", per);
+        assert_eq!(missing.unwrap_err().code(), "CP-E109");
     }
 }
 

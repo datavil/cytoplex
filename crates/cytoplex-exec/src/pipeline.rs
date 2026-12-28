@@ -1696,6 +1696,16 @@ fn lower_node(
                     index, passes, kind,
                 ))))
             }
+            CrossCellOp::NormalizeClr { layer, into, per } => {
+                let kind = CrossCellKind::Clr {
+                    layer: layer.clone(),
+                    into: into.clone(),
+                    per: *per,
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
             CrossCellOp::DownsampleCounts {
                 layer,
                 into,

@@ -22,9 +22,9 @@ use cytoplex_core::{
     AtlasSchema, Axis, ColumnDtype, Expr, ExprAxis, ExprNode, FeatureIds, FeatureQcMetric, Source,
 };
 use cytoplex_plan::{
-    Columns, CountTarget, CrossCellOp, ElementwiseOp, GivenValues, JoinedValues, MapElementwise,
-    Member, Members, Operation, OptimizeOptions, OptimizedPlan, Output, Plan, Predicate,
-    hvg_columns, loadings_name, optimize, pca_components,
+    ClrPer, Columns, CountTarget, CrossCellOp, ElementwiseOp, GivenValues, JoinedValues,
+    MapElementwise, Member, Members, Operation, OptimizeOptions, OptimizedPlan, Output, Plan,
+    Predicate, hvg_columns, loadings_name, optimize, pca_components,
 };
 use polars::prelude::*;
 
@@ -995,6 +995,37 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                             of_cell -= kept;
                             left -= kept;
                             kept
+                        })
+                        .collect()
+                })
+                .collect();
+            data.layers.insert(into.clone(), rows);
+        }
+        CrossCellOp::NormalizeClr {
+            layer: name,
+            into,
+            per,
+        } => {
+            // A random chain may give a negative value, which the executor refuses: 0 here.
+            let input = layer(data, name)?;
+            let mean = |values: &mut dyn Iterator<Item = f64>, n: usize| {
+                (values.map(|value| value.max(0.0).ln_1p()).sum::<f64>() / n as f64).exp()
+            };
+            let n_features = data.features.height();
+            let of_feature: Vec<f64> = (0..n_features)
+                .map(|feature| mean(&mut input.iter().map(|row| row[feature]), input.len()))
+                .collect();
+            let rows = input
+                .iter()
+                .map(|row| {
+                    let of_cell = mean(&mut row.iter().copied(), n_features);
+                    (row.iter().zip(&of_feature))
+                        .map(|(value, of_feature)| {
+                            let mean = match per {
+                                ClrPer::Cell => of_cell,
+                                ClrPer::Feature => *of_feature,
+                            };
+                            (value.max(0.0) / mean).ln_1p()
                         })
                         .collect()
                 })

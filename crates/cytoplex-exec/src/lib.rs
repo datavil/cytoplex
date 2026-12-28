@@ -52,6 +52,7 @@ mod block_stream;
 mod cell_block_pool;
 mod cell_steps;
 mod cell_values;
+mod clr;
 mod cluster_graph;
 mod cluster_labels;
 mod compare_categories;
@@ -128,6 +129,7 @@ pub use ambient_rna::AmbientStatistics;
 pub use annotate::{CellTypeStatistics, ClusterVote};
 pub use block_stream::BlockStream;
 pub use cell_block_pool::CellBlockPool;
+pub use clr::ClrStatistics;
 pub use cluster_graph::CellGraph;
 pub use connectivities::{
     ConnectivityGraph, MIN_K_DIST_SCALE, SMOOTH_K_ITERATIONS, SMOOTH_K_TOLERANCE, connectivities,

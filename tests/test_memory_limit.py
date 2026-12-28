@@ -72,6 +72,7 @@ TERMINALS = [
     "residual_genes",
     "residual_pca",
     "tfidf_lsi",
+    "clr",
     "gene_scores",
     "transferred_labels",
     "sample_downsample",
@@ -220,6 +221,15 @@ def _call(
         array = atlas.lsi(n_components=10, seed=0).embedding("X_lsi").to_numpy(**run)
         return lambda: _digest(array)
 
+    def clr() -> Callable[[], str]:
+        atlas = cytoplex.scan(str(store)).normalize_clr(layer="counts")
+        atlas = atlas.normalize_clr(layer="counts", into="other", per="feature")
+        frame = atlas.with_cells(
+            cell=cytoplex.qc.total_counts(layer="clr"),
+            feature=cytoplex.qc.total_counts(layer="other"),
+        ).select("cell", "feature", **run)
+        return lambda: _digest(frame.drop("cell_id").to_numpy())
+
     def gene_scores() -> Callable[[], str]:
         ids = plan.features.to_polars()["feature_id"].to_list()
         network = pl.DataFrame({"source": ["a"] * 40, "target": ids[:40]})
@@ -332,6 +342,7 @@ def _call(
         residual_genes,
         residual_pca,
         tfidf_lsi,
+        clr,
         gene_scores,
         sample_downsample,
         cell_types,

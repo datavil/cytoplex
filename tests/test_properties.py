@@ -32,7 +32,7 @@ import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import cytoplex
 import cytoplex.qc
@@ -401,6 +401,16 @@ def _tfidf(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"tfidf({layer}->{into})", layers=layers)
 
 
+def _normalize_clr(data: st.DataObject, chain: _Chain) -> _Chain | None:
+    layer = _layer(data, chain)
+    into, layers = _into(data, chain)
+    per: Literal["cell", "feature"] = data.draw(
+        st.sampled_from(("cell", "feature")), label="per"
+    )
+    atlas = attempt(lambda: chain.atlas.normalize_clr(layer=layer, into=into, per=per))
+    return atlas and chain.add(atlas, f"normalize_clr({layer}->{into})", layers=layers)
+
+
 def _highly_variable_features(data: st.DataObject, chain: _Chain) -> _Chain | None:
     layer = _layer(data, chain)
     flavor = data.draw(
@@ -671,6 +681,7 @@ _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _pearson_residuals,
     _regress_out,
     _tfidf,
+    _normalize_clr,
     _highly_variable_features,
     _pca,
     _lsi,
@@ -713,7 +724,7 @@ _STAGES: tuple[tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...], ...
         _take_cells,
     ),
     (_normalize_total, _remove_ambient),
-    (_log1p, _tfidf),
+    (_log1p, _tfidf, _normalize_clr),
     (
         _scale,
         _pearson_residuals,

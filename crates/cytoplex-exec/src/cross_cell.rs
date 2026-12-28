@@ -23,6 +23,8 @@
 //! `pca` (task 6.5): a sketch pass, the Krylov product passes and a projection pass
 //! (see `pca.rs`); a product pass after its basis stopped growing is skipped.
 //! `tfidf` (issue #46): one pass of feature totals, then its apply pass (see `tfidf.rs`).
+//! `normalize_clr` (issue #60): one pass of the features' log sums with a mean per feature,
+//! none with one per cell, then its apply pass (see `clr.rs`).
 //! `downsample_counts` (issue #86): one pass of cell totals with a target for the matrix,
 //! none with one per cell, then its apply pass (see `downsample.rs`).
 //! `lsi` (issue #46): `pca`'s passes without the centring.
@@ -44,14 +46,15 @@ use std::sync::Arc;
 use cytoplex_core::FeatureExpr;
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    AMBIENT_PASSES, AmbientRna, AnnotateCellTypes, CountTarget, ElementwiseOp, HvgFlavor, Lsi,
-    MapElementwise, PearsonResiduals, Regressors, Scrublet, Tfidf, TransferLabels,
+    AMBIENT_PASSES, AmbientRna, AnnotateCellTypes, ClrPer, CountTarget, ElementwiseOp, HvgFlavor,
+    Lsi, MapElementwise, PearsonResiduals, Regressors, Scrublet, Tfidf, TransferLabels,
 };
 use cytoplex_store::{CellBlock, CellValues};
 use polars::prelude::DataFrame;
 
 use crate::ambient_rna::{AmbientAccumulator, AmbientPartial};
 use crate::annotate::{VoteTable, Votes, combine_votes};
+use crate::clr::{ClrMap, LogSums};
 use crate::downsample::{CellCounts, DownsampleMap};
 use crate::elementwise::{ElementwiseMaps, cell_totals};
 use crate::gene_scores::{FeatureSums, GeneScores};
@@ -125,6 +128,12 @@ pub(crate) enum CrossCellKind {
         into: String,
         weights: Tfidf,
     },
+    /// `normalize_clr` of `layer` into layer `into`.
+    Clr {
+        layer: String,
+        into: String,
+        per: ClrPer,
+    },
     /// `downsample_counts` of `layer` into layer `into`.
     Downsample {
         layer: String,
@@ -187,6 +196,10 @@ impl CrossCellStage {
                 HvgFlavor::Seurat | HvgFlavor::CellRanger => 1,
                 HvgFlavor::SeuratV3 | HvgFlavor::PearsonResiduals => 2,
             },
+            CrossCellKind::Clr { per, .. } => match per {
+                ClrPer::Cell => 0,
+                ClrPer::Feature => 1,
+            },
             CrossCellKind::Downsample { target, .. } => match target {
                 CountTarget::PerCell(_) => 0,
                 CountTarget::Total(_) => 1,
@@ -212,6 +225,7 @@ impl CrossCellStage {
             | CrossCellKind::Pearson { layer, .. }
             | CrossCellKind::RegressOut { layer, .. }
             | CrossCellKind::Tfidf { layer, .. }
+            | CrossCellKind::Clr { layer, .. }
             | CrossCellKind::Downsample { layer, .. }
             | CrossCellKind::Pca { layer, .. }
             | CrossCellKind::GeneScores { layer, .. }
@@ -242,6 +256,7 @@ impl CrossCellStage {
             | CrossCellKind::Scale { .. }
             | CrossCellKind::Pearson { .. }
             | CrossCellKind::Tfidf { .. }
+            | CrossCellKind::Clr { .. }
             | CrossCellKind::GeneScores { .. }
             | CrossCellKind::Downsample { .. }
             | CrossCellKind::Transfer { .. }
@@ -285,6 +300,9 @@ impl CrossCellStage {
             }
             CrossCellKind::Tfidf { layer, .. } => {
                 Accumulator::Tfidf(layer.clone(), Box::new(FeatureTotals::new(n_features)))
+            }
+            CrossCellKind::Clr { layer, .. } => {
+                Accumulator::LogSums(layer.clone(), Box::new(LogSums::new(n_features)))
             }
             CrossCellKind::CellTypes { .. } => {
                 unreachable!("the pipeline makes the votes itself (Votes::new)")
@@ -437,6 +455,17 @@ impl CrossCellStage {
                     Some(Operator::Tfidf(apply)),
                 )
             }
+            (Accumulator::LogSums(_, sums), CrossCellKind::Clr { layer, into, per }) => {
+                let sums = match per {
+                    ClrPer::Cell => None,
+                    ClrPer::Feature => Some(&*sums),
+                };
+                let (apply, statistics) = ClrMap::new(layer.clone(), into.clone(), sums);
+                (
+                    NodeStatistics::Clr(Box::new(statistics)),
+                    Some(Operator::Clr(apply)),
+                )
+            }
             (
                 Accumulator::CellCounts(_, totals),
                 CrossCellKind::Downsample {
@@ -470,6 +499,7 @@ impl CrossCellStage {
                 | Accumulator::Counts(..)
                 | Accumulator::Regression(_)
                 | Accumulator::Tfidf(..)
+                | Accumulator::LogSums(..)
                 | Accumulator::CellCounts(..),
                 _,
             ) => {
@@ -509,6 +539,8 @@ pub(crate) enum Accumulator {
     Regression(Box<RegressionAccumulator>),
     /// The layer `tfidf` reads and its features' totals.
     Tfidf(String, Box<FeatureTotals>),
+    /// The layer `normalize_clr` reads and its features' log sums.
+    LogSums(String, Box<LogSums>),
     /// The layer `downsample_counts` reads and its cells' totals.
     CellCounts(String, Box<CellCounts>),
     /// `pca`'s sketch, basis and rows.
@@ -541,6 +573,8 @@ pub(crate) enum Partial {
     Regression(Box<RegressionSums>),
     /// Each feature's total (`tfidf`).
     Tfidf(Box<FeatureTotals>),
+    /// Each feature's log sum (`normalize_clr`).
+    LogSums(Box<LogSums>),
     /// Each cell's total count (`downsample_counts`).
     CellCounts(Box<CellCounts>),
     /// A leaf of a `pca` pass.
@@ -583,6 +617,10 @@ impl Partial {
                 left.combine(&right);
                 Self::Tfidf(left)
             }
+            (Self::LogSums(mut left), Self::LogSums(right)) => {
+                left.combine(&right);
+                Self::LogSums(left)
+            }
             (Self::Sums(mut left), Self::Sums(right)) => {
                 left.combine(&right);
                 Self::Sums(left)
@@ -624,6 +662,7 @@ impl Accumulator {
             Self::Tfidf(_, totals) => {
                 Partial::Tfidf(Box::new(FeatureTotals::new(totals.n_features())))
             }
+            Self::LogSums(_, sums) => Partial::LogSums(Box::new(LogSums::new(sums.n_features()))),
             Self::Regression(regression) => Partial::Regression(Box::new(regression.leaf())),
             Self::Sums(sums) => Partial::Sums(Box::new(FeatureSums::new(sums.n_features()))),
             Self::CellCounts(..) => Partial::CellCounts(Box::default()),
@@ -644,6 +683,7 @@ impl Accumulator {
             | Self::Counts(..)
             | Self::Regression(_)
             | Self::Tfidf(..)
+            | Self::LogSums(..)
             | Self::Sums(_)
             | Self::CellCounts(..)
             | Self::Votes(_)
@@ -666,6 +706,7 @@ impl Accumulator {
             | Self::Counts(..)
             | Self::Regression(_)
             | Self::Tfidf(..)
+            | Self::LogSums(..)
             | Self::Sums(_)
             | Self::CellCounts(..)
             | Self::Votes(_)
@@ -719,6 +760,7 @@ impl Accumulator {
                 regression.fold(sums, layer, block)
             }
             (Self::Tfidf(..), Partial::Tfidf(totals)) => totals.fold(layer),
+            (Self::LogSums(..), Partial::LogSums(sums)) => sums.fold(layer),
             (Self::Sums(_), Partial::Sums(sums)) => sums.fold(layer),
             (Self::CellCounts(..), Partial::CellCounts(totals)) => {
                 totals.fold(layer, block);
@@ -818,6 +860,11 @@ impl Accumulator {
                 *totals = reduced;
             }
             (Self::Tfidf(_, totals), None) => **totals = FeatureTotals::new(totals.n_features()),
+            (Self::LogSums(layer, sums), Some(Partial::LogSums(reduced))) => {
+                reduced.check_values(layer)?;
+                *sums = reduced;
+            }
+            (Self::LogSums(_, sums), None) => **sums = LogSums::new(sums.n_features()),
             (Self::Sums(sums), Some(Partial::Sums(reduced))) => *sums = reduced,
             (Self::Sums(sums), None) => **sums = FeatureSums::new(sums.n_features()),
             (Self::CellCounts(layer, totals), Some(Partial::CellCounts(reduced))) => {

@@ -49,6 +49,7 @@ use serde::{Deserialize, Serialize};
 use crate::aggregate::AggregateHow;
 use crate::ambient_rna::AmbientRna;
 use crate::annotate::{AnnotateCellTypes, CellTypeModel, CellTypeScores};
+use crate::clr::ClrPer;
 use crate::cluster::{Cluster, ClusterMethod, RestrictTo};
 use crate::cross_cell::{CrossCellOp, HvgFlavor};
 use crate::device_placement::DeviceRequest;
@@ -197,6 +198,11 @@ enum Step {
         log_tf: bool,
         log_idf: bool,
         log_tfidf: bool,
+    },
+    NormalizeClr {
+        layer: String,
+        into: String,
+        per: ClrPer,
     },
     DownsampleCounts {
         layer: String,
@@ -592,6 +598,9 @@ impl Step {
                     log_idf: weights.log_idf,
                     log_tfidf: weights.log_tfidf,
                 },
+                CrossCellOp::NormalizeClr { layer, into, per } => {
+                    Self::NormalizeClr { layer, into, per }
+                }
                 CrossCellOp::DownsampleCounts {
                     layer,
                     into,
@@ -954,6 +963,7 @@ impl Step {
             Self::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
             Self::RegressOut { .. } => "regress_out",
             Self::Tfidf { .. } => "tfidf",
+            Self::NormalizeClr { .. } => "normalize_clr",
             Self::DownsampleCounts { .. } => "downsample_counts",
             Self::Lsi { .. } => "lsi",
             Self::Pca { .. } => "pca",
@@ -1075,6 +1085,9 @@ impl Step {
                     log_tfidf,
                 };
                 input.tfidf(Some(&layer), &into, weights)
+            }
+            Self::NormalizeClr { layer, into, per } => {
+                input.normalize_clr(Some(&layer), &into, per)
             }
             Self::DownsampleCounts {
                 layer,

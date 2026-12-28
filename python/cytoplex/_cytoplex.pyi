@@ -1375,6 +1375,69 @@ class Atlas:
         TFIDF "counts" -> "tfidf" scale_factor=10000 log_tf=true log_idf=true log_tfidf=false
         SCAN "..." (2 cells x 3 features)
         """
+    def normalize_clr(
+        self,
+        *,
+        layer: builtins.str | None = None,
+        into: builtins.str | None = None,
+        per: typing.Literal["cell", "feature"] = "cell",
+    ) -> Atlas:
+        r"""
+        Normalize protein counts by their centred log-ratio (Seurat's ``CLR`` and muon's
+        ``prot.pp.clr``).
+
+        A count ``x`` becomes ``log1p(x / g)``, with ``g = exp(mean(log1p(x)))`` a geometric
+        mean that zeros count in. It takes the place of ``normalize_total`` and ``log1p`` for
+        the proteins of CITE-seq: a protein panel is small, so a few abundant proteins would
+        decide a cell's total, and they weigh less in a geometric mean.
+
+        With ``per="cell"``, ``g`` is that of a cell over its proteins, which evens out how
+        many counts the cells have; it is computed block by block. With ``per="feature"``, ``g``
+        is that of a protein over the cells, which evens out how strongly the antibodies stain
+        but leaves the depth of the cells in, and takes one more pass. Seurat's and muon's own
+        default is ``per="feature"`` (``margin = 1``, ``axis=0``).
+
+        The means are over the cells and features that reach the step, so give it the proteins
+        alone: a modality, or a filter on ``feature_type``. Zeros stay zeros, so the layer is as
+        sparse as the one read, and no value is negative. Computed in ``float64``, written as
+        ``float32``.
+
+        Parameters
+        ----------
+        layer : str or None, default=None
+            The layer read, raw counts; ``None`` for the layer the latest step of the plan
+            wrote, else the default layer.
+        into : str or None, default=None
+            The layer written (a new name, or an existing layer to replace);
+            ``None`` for ``"clr"``.
+        per : {"cell", "feature"}, default="cell"
+            What each geometric mean is of: a cell over its features, or a feature over the
+            cells.
+
+        Returns
+        -------
+        Atlas
+            A new plan; this one is unchanged. Nothing is read or copied.
+
+        Raises
+        ------
+        PlanError
+            ``CP-E215``: ``per`` is neither of the two; when the plan runs, the layer holds a
+            negative value, NaN or infinity.
+            ``CP-E220``: ``into`` is ``None`` and the plan already has the layer
+            ``"clr"``; pass ``into=`` to name the output.
+        ResolutionError
+            ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan
+            has no default layer.
+        MissingMemberError
+            ``CP-E109``: the layer is not in the plan.
+
+        Examples
+        --------
+        >>> print(scan(store).normalize_clr(layer="counts"))
+        NORMALIZE_CLR "counts" -> "clr" per=cell
+        SCAN "..." (2 cells x 3 features)
+        """
     def lsi(
         self,
         *,

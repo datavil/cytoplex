@@ -162,6 +162,7 @@ use cytoplex_core::{
 };
 
 use crate::ambient_rna::AmbientRna;
+use crate::clr::ClrPer;
 use crate::cross_cell::{CrossCellOp, HvgFlavor, pca_components};
 use crate::device_placement::DeviceRequest;
 use crate::diffmap::diffmap_basis_columns;
@@ -1122,6 +1123,7 @@ fn held_input_bytes(node: &OptimizedNode, input: &PlanSchema, sizes: &BlockSizes
         | CrossCellOp::Pca { layer, .. }
         | CrossCellOp::Lsi { layer, .. }
         | CrossCellOp::Tfidf { layer, .. }
+        | CrossCellOp::NormalizeClr { layer, .. }
         | CrossCellOp::DownsampleCounts { layer, .. }
         | CrossCellOp::Scrublet { layer, .. }
         | CrossCellOp::ScoreGenes { layer, .. }
@@ -1591,6 +1593,10 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
                 | CrossCellOp::NormalizePearsonResiduals { .. }
                 | CrossCellOp::Tfidf { .. }
                 | CrossCellOp::HighlyVariableGenes { .. } => n_features * 16,
+                CrossCellOp::NormalizeClr { per, .. } => match per {
+                    ClrPer::Cell => 0,
+                    ClrPer::Feature => n_features * 16,
+                },
                 // A feature's sums, in the pass and in its result (issue #87).
                 CrossCellOp::RegressOut { regressors, .. } => {
                     n_features * 8 * u128::from(regressors.sums_per_feature(input))
@@ -1762,6 +1768,10 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                 | CrossCellOp::NormalizePearsonResiduals { .. }
                 | CrossCellOp::Tfidf { .. }
                 | CrossCellOp::HighlyVariableGenes { .. } => n_features * 16,
+                CrossCellOp::NormalizeClr { per, .. } => match per {
+                    ClrPer::Cell => 0,
+                    ClrPer::Feature => n_features * 16,
+                },
                 // A feature's sums, in the pass and in its result (issue #87).
                 CrossCellOp::RegressOut { regressors, .. } => {
                     n_features * 8 * u128::from(regressors.sums_per_feature(input))
