@@ -39,7 +39,8 @@ def sink_modalities(
     The joint level of the new store has one row per cell. If the atlases are modalities of one
     store, it keeps that store's joint cell columns, embeddings and graphs, cut to the kept
     cells as ``Atlas.filter`` cuts them, and its cell order. Otherwise it holds the cell IDs
-    alone, and a warning names what a store's joint level had.
+    alone, and a warning names what a store's joint level had. After ``Atlas.aggregate`` the
+    cells are groups, which joint data says nothing about, so there is no warning for them.
 
     Parameters
     ----------
@@ -105,6 +106,10 @@ def sink_modalities(
     With ``cells="shared"`` an atlas whose filters depend on the data runs twice: once to find its
     cells, once to write them. One whose cells are in another order than the new store's is
     written to a temporary store first, then to the new one in that order.
+
+    Each modality records its own plan, which ``Atlas.provenance`` rebuilds. The store as a whole
+    records none, nor does a modality whose cells were put in another order, since no single plan
+    gives them (``CP-E304``).
 
     Examples
     --------

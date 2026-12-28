@@ -202,9 +202,10 @@ fn a_store_in_another_order_is_the_store_written_in_that_order() {
             for (file, bytes) in &expected {
                 assert!(found[file] == *bytes, "{name} {batch} {}", file.display());
             }
-            // The record is the source's own.
-            let record = |store: &Path| std::fs::read(store.join("provenance.json")).unwrap();
-            assert_eq!(record(&modality_path(&target, "m")), record(&source));
+            let record = modality_path(&target, "m").join("provenance.json");
+            let record: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(record).unwrap()).unwrap();
+            assert!(record["plan"].is_null());
         }
     }
 }

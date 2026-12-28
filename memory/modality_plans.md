@@ -17,6 +17,9 @@
   (`CP-E133`).
 - `take_cells` keeps the order of the store, not of the list. Modalities with other orders are put in
   one by `write_reordered`, after the plan ran.
+- `provenance()` must give the store it was read from, or fail. A store put together from several
+  plans records none at its root, and a reordered modality none either: the parent's joint plan
+  there rebuilt a store with the parent's old modalities, with no error.
 - Several runs in one call share the memory limit: each must leave the later ones their least
   (`Call::expect` in `sink_modalities.rs`, `above` in `stage.rs`). A run given the whole rest takes it,
   whatever the limit.

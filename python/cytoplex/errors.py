@@ -1319,7 +1319,7 @@ _REGISTRY: Final[dict[str, _Entry]] = {
     "CP-E304": _Entry(
         class_name="LineageError",
         message="provenance() cannot rebuild the plan that wrote store '{store}': {problem}",
-        hint="only stores written by sink_zarr hold the plan that made them; a store from convert records its input file instead (metadata()['source'])",
+        hint="only stores written by sink_zarr hold the plan that made them; a store from convert records its input file instead (metadata()['source']), and in one from sink_modalities each modality holds its own plan",
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e304",
         fields=(
             _Field("store", "str"),

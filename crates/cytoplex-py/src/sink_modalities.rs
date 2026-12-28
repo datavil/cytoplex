@@ -16,7 +16,9 @@
 //! **The limit** (issue 2) holds for the whole call: the runs' needs add up, as memory freed by
 //! one may stay with the process (issue 69). Each run gets the limit less what those before it
 //! were priced at and the least that those after it need ([`Call::expect`]), so a limit that is
-//! too small is refused before the first one.
+//! too small is refused before a modality is written (with `cells="shared"` it may take the runs
+//! that find the cells to know).
+//!
 //! Does not: change the plans, or copy a modality that is not given. The docstring and the
 //! public signature live in `python/cytoplex/_sink_modalities.py`.
 
@@ -26,7 +28,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, Axis};
+use cytoplex_core::{AtlasSchema, Axis, FloatDtype};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::{SinkMode, check_store_target, scan_source};
 use cytoplex_plan::{CostEstimate, MemoryLimit, Output, Plan, RUN_OVERHEAD_BYTES, Returned};
@@ -334,7 +336,16 @@ impl Call<'_, '_> {
         };
         let raise = |error: CytoplexError| to_py_err(self.py, &error);
         let joint = match parent {
-            Some(parent) => Some(open_source(self.py, &parent.source)?),
+            Some(parent) => {
+                // Cut to all cells but one: priced as the largest cut there can be.
+                let plan = open_source(self.py, &parent.source)?;
+                Some(match parent.cells.get(1..) {
+                    Some(cells) if !cells.is_empty() => {
+                        plan.take_cells(cells.iter().cloned()).map_err(raise)?
+                    }
+                    _ => plan,
+                })
+            }
             None => None,
         };
         let threads = self.threads;
@@ -354,7 +365,7 @@ impl Call<'_, '_> {
                 if let Some(Some(order)) = shared
                     && order.reordered[at]
                 {
-                    needs.push_back(reorder_needs(plan.schema(), &order.cells).least());
+                    needs.push_back(reorder_needs(plan, &order.cells).least());
                 }
             }
             if let Some(joint) = &joint {
@@ -484,7 +495,7 @@ impl Call<'_, '_> {
             0,
         )?;
         self.taken = self.taken.saturating_add(memory);
-        let (batch, memory) = reorder_needs(plan.schema(), cells)
+        let (batch, memory) = reorder_needs(plan, cells)
             .within(self.next_limit())
             .map_err(|error| to_py_err(self.py, &error))?;
         self.taken = self.taken.saturating_add(memory);
@@ -562,7 +573,8 @@ fn least_for_cell_ids(plan: &Arc<Plan>, threads: NonZeroUsize) -> Result<u64, Cy
 
 /// What [`write_reordered`] takes for one modality.
 struct ReorderNeeds {
-    /// The bytes held whatever the batch: the order as text and positions, and the tables.
+    /// The bytes held whatever the batch: the order as text and positions, the cell table, the
+    /// embeddings and the graphs.
     fixed: u64,
     /// The entries of the modality.
     entries: u64,
@@ -570,13 +582,36 @@ struct ReorderNeeds {
     block: u64,
 }
 
-/// What putting the cells `ids` of a store like `schema` in order takes.
-fn reorder_needs(schema: &AtlasSchema, ids: &[String]) -> ReorderNeeds {
+/// What putting the cells `ids` of a store with the output of `plan` in order takes.
+fn reorder_needs(plan: &Plan, ids: &[String]) -> ReorderNeeds {
+    let schema = plan.schema();
+    let width = |dtype: FloatDtype| match dtype {
+        FloatDtype::Float32 => 4,
+        FloatDtype::Float64 => 8,
+    };
+    let rows = ids.len() as u64;
+    // As read and as reordered; a graph also has the place of each edge.
+    let embeddings = (schema.embeddings.iter()).map(|entry| {
+        let rows = match entry.axis {
+            Axis::Cells => rows,
+            Axis::Features => schema.n_features,
+        };
+        rows.saturating_mul(entry.width)
+            .saturating_mul(2 * width(entry.dtype))
+    });
+    let graphs = (schema.graphs.iter()).map(|entry| {
+        let edges = (entry.nnz).saturating_mul(2 * (4 + width(entry.dtype)) + 8);
+        edges.saturating_add(rows.saturating_mul(20))
+    });
+    let members = embeddings.chain(graphs).fold(0, u64::saturating_add);
+    let table = Returned::Table(Axis::Cells).memory(plan);
     let entries: u64 = schema.layers.iter().map(|layer| layer.nnz).sum();
     let block = u128::from(entries) * u128::from(schema.tiling.cell_block_size)
         / u128::from(schema.n_cells.max(1));
     ReorderNeeds {
-        fixed: ids.iter().map(|id| id.len() as u64 + 24).sum::<u64>() * 4,
+        fixed: (ids.iter().map(|id| id.len() as u64 + 24).sum::<u64>() * 4)
+            .saturating_add(members)
+            .saturating_add(table),
         entries,
         block: u64::try_from(block).unwrap_or(u64::MAX).min(entries),
     }

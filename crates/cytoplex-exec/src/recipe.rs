@@ -287,8 +287,7 @@ fn recorded_plan(text: &[u8], path: &Path) -> StoredPlan {
     };
     match provenance.get("plan") {
         Some(serde_json::Value::Null) | None => StoredPlan::Missing(
-            "provenance.json records no plan (the store was not written by a cytoplex sink)"
-                .to_owned(),
+            "provenance.json records no plan (it was not written by one plan)".to_owned(),
         ),
         Some(plan) => match Plan::from_json(&plan.to_string()) {
             Ok(plan) => StoredPlan::Found(plan),

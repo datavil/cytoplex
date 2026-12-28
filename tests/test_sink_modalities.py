@@ -8,6 +8,7 @@ in the new store is named in a warning. The Rust tests
 ``crates/cytoplex-store/tests/it/{copy_modality,reorder_cells}.rs`` vary the block sizes.
 """
 
+import doctest
 import json
 import re
 import shutil
@@ -21,6 +22,7 @@ import numpy as np
 import polars as pl
 import pytest
 from cytoplex import cell_column, col, qc
+from fixtures.multimodal import two_modalities
 from polars.testing import assert_frame_equal
 
 N_CELLS = 50
@@ -183,6 +185,11 @@ def test_each_modality_is_what_sink_zarr_writes(
         each.graph("connectivities").to_scipy().toarray() for each in (clean, cut)
     )
     np.testing.assert_array_equal(graph, whole)
+    # No plan gives the whole store, so none is recorded; each modality has its own.
+    _refused(clean.provenance, "CP-E304")
+    again = tmp_path / "again.cpx"
+    clean.modality("rna").provenance().sink_zarr(again)
+    assert _files(again, tmp_path) == _modality(_files(target, tmp_path), "rna")
     # The modality keeps the columns, embeddings and graphs its own steps made.
     assert "leiden" in clean.modality("rna").cells.to_polars().columns
     assert "X_pca" in clean.modality("rna").embeddings
@@ -244,6 +251,7 @@ def test_ordinary_atlases_give_a_joint_level_of_cell_ids(
     both = cytoplex.scan(target)
     assert_frame_equal(both.cells.to_polars(), pl.DataFrame({"cell_id": CELLS[3:]}))
     assert _same_cells(both) == [True, True]
+    _refused(cytoplex.scan(target).provenance, "CP-E304")
     provenance = _files(target, tmp_path)["provenance.json"]
     assert provenance["plan"] is None
     assert provenance["source"] is None
@@ -293,6 +301,8 @@ def test_shared_cells_get_one_order(
     )
     np.testing.assert_array_equal(graph, whole[rows][:, rows])
     assert found.default_layer == "logged"
+    # Its plan gives the cells in the order of its own store, so it is not recorded.
+    _refused(found.provenance, "CP-E304")
     # With "all" each keeps its own order, and the first modality's comes first.
     cytoplex.sink_modalities(
         {"protein": cytoplex.scan(other), "rna": rna}, tmp_path / "all.cpx", cells="all"
@@ -557,3 +567,14 @@ def test_joint_steps_after_saving_give_the_joint_results(
     kept = saved.filter(col("donor") == "a")
     text = _refused(lambda: kept.sink_zarr(tmp_path / "a.cpx"), "CP-E134")
     assert "filter_cells" in text
+
+
+def test_the_docstring_example_runs(tmp_path: Path) -> None:
+    parser = doctest.DocTestParser()
+    runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
+    globs = {"multimodal_store": two_modalities(tmp_path / "cite.cpx")}
+    docstring = cytoplex.sink_modalities.__doc__
+    assert docstring is not None
+    runner.run(parser.get_doctest(docstring, globs, "sink_modalities", None, 0))
+    assert runner.failures == 0
+    assert runner.tries == 9

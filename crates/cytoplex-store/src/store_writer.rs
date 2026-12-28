@@ -128,9 +128,6 @@ pub struct StoreWriter {
     /// The device asked for, the devices found and each plan node's placement, for
     /// `provenance.json`'s `devices` (§9, task 9.9); `None` for an import.
     devices: Option<serde_json::Value>,
-    /// The whole `provenance.json` instead of what the fields above give: that of the store
-    /// this one is a copy of in another cell order (issue 56).
-    provenance: Option<serde_json::Value>,
     /// Set when a write failed: the arrays are then incomplete, so later calls fail.
     failed: bool,
 }
@@ -250,7 +247,6 @@ impl StoreWriter {
             timings: BTreeMap::new(),
             device: "cpu".to_owned(),
             devices: None,
-            provenance: None,
             failed: false,
         })
     }
@@ -528,11 +524,6 @@ impl StoreWriter {
         self.devices = Some(devices);
     }
 
-    /// Record `provenance`, that of the store whose content is written, as this one's.
-    pub(crate) fn set_provenance(&mut self, provenance: serde_json::Value) {
-        self.provenance = Some(provenance);
-    }
-
     /// Matrix rows pushed so far.
     pub fn n_cells(&self) -> u64 {
         self.n_cells
@@ -774,17 +765,15 @@ impl StoreWriter {
             )?
             .from_cells = true;
         }
-        let provenance = self.provenance.take().unwrap_or_else(|| {
-            provenance_json(
-                source,
-                self.plan.take(),
-                &self.seeds,
-                &self.timings,
-                &self.device,
-                self.devices.take(),
-                (self.started_at, SystemTime::now()),
-            )
-        });
+        let provenance = provenance_json(
+            source,
+            self.plan.take(),
+            &self.seeds,
+            &self.timings,
+            &self.device,
+            self.devices.take(),
+            (self.started_at, SystemTime::now()),
+        );
         write_json(storage, &store, "provenance.json", &provenance)?;
         let schema = atlas_schema(
             n_cells,

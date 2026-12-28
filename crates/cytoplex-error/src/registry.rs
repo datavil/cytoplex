@@ -1386,7 +1386,7 @@ impl CytoplexError {
                 format!("only stores written by a cytoplex sink hold the plan that computed a column (provenance.json); read '{column}' as stored, or compute it again from the matrix")
             }
             Self::NoProvenancePlan { .. } => {
-                String::from("only stores written by sink_zarr hold the plan that made them; a store from convert records its input file instead (metadata()['source'])")
+                String::from("only stores written by sink_zarr hold the plan that made them; a store from convert records its input file instead (metadata()['source']), and in one from sink_modalities each modality holds its own plan")
             }
             Self::MemoryLimit { required_bytes, .. } => {
                 format!("raise memory_limit to at least {required_bytes} bytes, or select fewer cells or features before this step")
@@ -2106,7 +2106,7 @@ impl CytoplexError {
             },
             Self::NoProvenancePlan {
                 store: "pbmc.cpx".to_owned(),
-                problem: "provenance.json records no plan (the store was not written by a cytoplex sink)".to_owned(),
+                problem: "provenance.json records no plan (it was not written by one plan)".to_owned(),
             },
             Self::MemoryLimit {
                 required_bytes: 6000000000,

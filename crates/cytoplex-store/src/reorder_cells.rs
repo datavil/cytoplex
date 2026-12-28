@@ -2,8 +2,9 @@
 //!
 //! Does: copy everything a finished store holds into a modality of the store being written
 //! ([`write_reordered`]), row `i` the cell of a given list's `i`-th ID: layers, cell table,
-//! cell embeddings and graphs reordered alike; features, lineage and `provenance.json` as they
-//! are. Reads the layers in batches of cells of about a given number of entries, each batch
+//! cell embeddings and graphs reordered alike; features and lineage as they are. Its
+//! `provenance.json` records no plan: that of the source gives the cells in another order.
+//! Reads the layers in batches of cells of about a given number of entries, each batch
 //! once over the cell blocks that hold its cells, so memory does not grow with the cells and a
 //! smaller batch reads more often. The modalities of one store share one order this way,
 //! which a plan cannot give: every step keeps the order of the store it reads.
@@ -80,9 +81,6 @@ pub fn write_reordered(
     if let Some(layer) = &schema.default_layer {
         writer.set_default_layer(layer)?;
     }
-    let provenance = serde_json::from_slice(&source.provenance()?)
-        .map_err(|error| store_io("read provenance.json", &path, error))?;
-    writer.set_provenance(provenance);
 
     let grid = TileGrid::new(schema.n_cells, schema.n_features, schema.tiling)?;
     let readers = (schema.layers.iter())

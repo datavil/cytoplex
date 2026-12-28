@@ -803,10 +803,10 @@ A store's provenance is asked for the plan that wrote it, but the store holds no
 
 - Class: `LineageError`
 - Message: `provenance() cannot rebuild the plan that wrote store '{store}': {problem}`
-- Hint: `only stores written by sink_zarr hold the plan that made them; a store from convert records its input file instead (metadata()['source'])`
+- Hint: `only stores written by sink_zarr hold the plan that made them; a store from convert records its input file instead (metadata()['source']), and in one from sink_modalities each modality holds its own plan`
 - Fields:
     - `store` (str): The store's path. Example: `pbmc.cpx`.
-    - `problem` (str): Why there is no plan. Example: `provenance.json records no plan (the store was not written by a cytoplex sink)`.
+    - `problem` (str): Why there is no plan. Example: `provenance.json records no plan (it was not written by one plan)`.
 
 ## CP-E401
 

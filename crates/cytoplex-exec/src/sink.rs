@@ -553,7 +553,8 @@ impl Pipeline {
     }
 
     /// [`Pipeline::sink_modality`] for the joint level itself: the output, which has no
-    /// features and no layers, becomes that of `root`, which is then finished.
+    /// features and no layers, becomes that of `root`, which is then finished. No plan is
+    /// recorded for it (format.md §9: the store is put together from modalities).
     ///
     /// # Errors
     /// As [`Pipeline::sink_modality`], and those of [`StoreWriter::finish`].
@@ -606,6 +607,8 @@ impl Pipeline {
     {
         let control = options.control.clone();
         let started_at = SystemTime::now();
+        // This plan made the joint level alone, not the store: its record would give another one.
+        let whole = !matches!(destination, Destination::Joint(_));
         let mut stream = self.run_readers(readers, options)?;
         let streamed = Instant::now();
         let thread_pool = Arc::clone(stream.thread_pool());
@@ -750,7 +753,9 @@ impl Pipeline {
                     weights: graph.weights,
                 });
             }
-            if let Some(store) = writer.store() {
+            if let Some(store) = writer.store()
+                && whole
+            {
                 if let Some(plan) = &spec.plan {
                     store.set_seeds(plan_seeds(plan));
                     store.set_plan(plan.clone());
