@@ -3919,7 +3919,7 @@ impl Atlas {
     /// ------
     /// PlanError
     ///     ``CP-E215``: no droplet is empty (a filtered matrix, or a ``max_counts`` that is
-    ///     too low), or an argument that is not accepted.
+    ///     too low), the layer holds NaN or infinity, or an argument that is not accepted.
     /// ResolutionError
     ///     ``CP-E211``: ``layer`` is ``None`` and the plan has no default layer.
     /// MissingMemberError

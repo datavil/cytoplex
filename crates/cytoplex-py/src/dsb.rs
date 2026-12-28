@@ -210,9 +210,22 @@ fn check_features(raw: &Plan, cells: &[String]) -> Result<(), CytoplexError> {
     ))
 }
 
-/// `plan` with only the droplets whose counts of `layer` are in `range`. One with a total that
-/// is infinite or NaN (which Polars orders above every number) stays too, so that
-/// [`DsbBackground::fold`] refuses its value instead of the droplet missing unseen.
+/// `chosen`, or a `total` that is infinite or NaN (which Polars orders above every number): such
+/// a droplet stays, so that its value is refused instead of the droplet missing unseen.
+pub(crate) fn or_not_finite(
+    chosen: &CellExpr,
+    total: &CellExpr,
+) -> Result<CellExpr, CytoplexError> {
+    let infinite = Literal::Float(f64::INFINITY);
+    let above = CellExpr::binary(total.clone(), BinaryOp::GtEq, infinite)?;
+    let below = Literal::Float(f64::NEG_INFINITY);
+    let below = CellExpr::binary(total.clone(), BinaryOp::LtEq, below)?;
+    let not_finite = CellExpr::binary(above, BinaryOp::Or, below)?;
+    CellExpr::binary(chosen.clone(), BinaryOp::Or, not_finite)
+}
+
+/// `plan` with only the droplets whose counts of `layer` are in `range`, and those
+/// [`or_not_finite`] keeps for [`DsbBackground::fold`] to refuse.
 fn in_range(plan: &Arc<Plan>, layer: &str, range: EmptyRange) -> Result<Arc<Plan>, CytoplexError> {
     let total = CellExpr::qc(Some(layer.to_owned()), QcMetric::TotalCounts)?;
     let some = CellExpr::binary(
@@ -225,9 +238,8 @@ fn in_range(plan: &Arc<Plan>, layer: &str, range: EmptyRange) -> Result<Arc<Plan
         BinaryOp::Lt,
         Literal::Float(range.max_counts),
     )?;
-    let not_finite = CellExpr::binary(total, BinaryOp::GtEq, Literal::Float(f64::INFINITY))?;
-    let few = CellExpr::binary(few, BinaryOp::Or, not_finite)?;
-    plan.filter_cells(&CellExpr::binary(some, BinaryOp::And, few)?)
+    let empty = CellExpr::binary(some, BinaryOp::And, few)?;
+    plan.filter_cells(&or_not_finite(&empty, &total)?)
 }
 
 /// The feature IDs, means and standard deviations of the frame [`background`] gives.

@@ -31,6 +31,7 @@ use polars::prelude::{
 use pyo3::exceptions::{PyRecursionError, PyValueError};
 use pyo3::prelude::*;
 
+use crate::dsb::or_not_finite;
 use crate::errors::to_py_err;
 use crate::handoff;
 use crate::run::run_with;
@@ -339,9 +340,10 @@ pub fn ambient_profile<'py>(
     let computed = (|| {
         let total = CellExpr::qc(layer.clone(), QcMetric::TotalCounts)?;
         let some = CellExpr::binary(total.clone(), BinaryOp::Gt, Literal::Float(0.0))?;
-        let few = CellExpr::binary(total, BinaryOp::Lt, Literal::Float(max_counts))?;
-        let empty = plan.filter_cells(&CellExpr::binary(some, BinaryOp::And, few)?)?;
-        let counts = FeatureExpr::qc(layer, FeatureQcMetric::TotalCounts);
+        let few = CellExpr::binary(total.clone(), BinaryOp::Lt, Literal::Float(max_counts))?;
+        let empty = CellExpr::binary(some, BinaryOp::And, few)?;
+        let empty = plan.filter_cells(&or_not_finite(&empty, &total)?)?;
+        let counts = FeatureExpr::qc(layer.clone(), FeatureQcMetric::TotalCounts);
         let counts = empty.resolve(&counts)?;
         empty.with_features([(column.clone(), counts)])
     })()
@@ -364,6 +366,23 @@ pub fn ambient_profile<'py>(
         // Never for a plan with `with_features`.
         None => Series::new_empty(column.as_str().into(), &DataType::Float64).into_column(),
     };
+    let values = (counts.f64()).map_err(|error| polars_error(py, plan, &error))?;
+    if let Some(at) = values
+        .iter()
+        .position(|sum| !sum.is_some_and(f64::is_finite))
+    {
+        let layer = layer
+            .as_deref()
+            .or(plan.default_layer())
+            .unwrap_or_default();
+        let problem = format!(
+            "feature '{}' holds a value that is NaN or infinite",
+            ids[at]
+        );
+        let accepted = "a layer of finite values, such as the raw counts";
+        let value = format!("'{layer}'");
+        return Err(refuse(py, function, "layer", &value, &problem, accepted));
+    }
     let total = (counts.as_materialized_series())
         .sum::<f64>()
         .map_err(|error| polars_error(py, plan, &error))?;

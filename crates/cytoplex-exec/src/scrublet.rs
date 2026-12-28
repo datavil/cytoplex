@@ -354,6 +354,16 @@ fn score_batch(
     let normalized = raw.normalize_total(kernels, None);
     let mut logged = vec![0.0; normalized.values.len()];
     kernels.log1p(&normalized.values, &mut logged);
+    if let Some(at) = logged.iter().position(|value| !value.is_finite()) {
+        return Err(unscorable(
+            batch_label,
+            &format!(
+                "normalized to the cells' median total it holds the value {}, which has no log1p",
+                normalized.values[at]
+            ),
+            "a layer of counts",
+        ));
+    }
     let highly_variable = seurat_features(&normalized.with_values(logged), n_obs)?;
     let mut hvg_remap = vec![None; kept_features.len()];
     let mut features = Vec::new();

@@ -56,6 +56,15 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
   and the gene set scores did already, and `log1p` refuses values of -1 or less. Before, they went on
   and gave a result computed with it. Filter such cells out before the step. (#95)
 
+### Fixed
+
+- `scrublet` scored cells although a negative value had no `log1p` after its normalization. It now refuses the
+  layer (`CP-E215`), as scanpy raises. (#95)
+- `ambient_profile` left out a droplet with a `NaN` or infinite value without a word, and `dsb_background` one with
+  minus infinity. Both now refuse the layer (`CP-E215`). (#95)
+- `pca` and `lsi` gave infinite or `NaN` coordinates for finite values that add up to more than the largest
+  `float32`. They now name the cell (`CP-E215`). (#95)
+
 ## [0.5.0] - 2026-12-28
 
 Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0 does.

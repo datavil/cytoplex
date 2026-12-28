@@ -984,6 +984,15 @@ impl PcaAccumulator {
                 squares,
                 stored,
             }) => {
+                if let Some(at) = rows.iter().position(|value| !value.is_finite()) {
+                    return Err(self.invalid(
+                        format!(
+                            "the coordinates of cell {} are above the largest float32",
+                            cells[at / self.n_components]
+                        ),
+                        "a layer of smaller values",
+                    ));
+                }
                 let n = self.n_cells as f64;
                 let sum: f64 = squares
                     .iter()
