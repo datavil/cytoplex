@@ -137,8 +137,9 @@ from 0.3) is a folder of such stores and a joint level at the root for what belo
 7. The whole tree is written and renamed as one store (§10.1). A modality is never added,
    changed or replaced in place: a writer MUST refuse a target inside `modalities/`.
 
-Reading what needs one matrix (a scan, `concat`, the `.h5ad` export) from the root of such a
-store is an error (`CP-E131`), never the joint level alone.
+Reading what needs one matrix (such as the `.h5ad` export) from the root of such a store is an
+error (`CP-E131`), never the joint level alone. `concat` joins such stores modality by modality;
+one beside a source with a single matrix is the same error.
 
 ## 3. Root group and `format_version`
 

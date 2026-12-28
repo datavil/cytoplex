@@ -45,6 +45,11 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
   that of the largest modality. Feature names that two modalities share are named in a warning.
   An atlas without modalities is refused (`CP-E135`), and `sink_h5ad` on a store with some now
   points here. How to: [Several modalities](docs/guide/modalities.md#write-a-mudata-file). (#59)
+- `concat()` joins samples with several modalities: each modality as it would be joined alone, and the shared cell
+  columns. A cell keeps one ID in all its modalities, with `on_duplicate_ids="suffix"` too. Samples with
+  different modalities are refused (`CP-E104`), and so is one with modalities beside one with a single matrix
+  (`CP-E131`). Joint embeddings and graphs are left out, as those of one matrix are. How to:
+  [Several modalities](docs/guide/modalities.md#combine-samples). (#63)
 - Gene set enrichment of the collected tables of `rank_genes_groups` and `differential_expression`, one
   result per group in one call, for a network of gene sets as `score_gene_sets` takes it. You bring the
   sets; cytoplex ships none and downloads nothing. How to: [Find gene
@@ -73,6 +78,8 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
 - `remove_ambient` after a filter by a feature column, such as `feature_type == "Gene Expression"` on a CITE-seq
   file, asked for a profile of the features already filtered out (`CP-E215`). It now checks the features that
   reach the step, when the plan runs. (#95)
+- `concat` of many samples no longer fails with "Too many open files": the layers of a store are open only while
+  that sample is written. (#63)
 - `scrublet` scored cells although a negative value had no `log1p` after its normalization. It now refuses the
   layer (`CP-E215`), as scanpy raises. (#95)
 - `ambient_profile` left out a droplet with a `NaN` or infinite value without a word, and `dsb_background` one with

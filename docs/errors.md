@@ -85,7 +85,7 @@ A member with the same name, compared case-insensitively, is already in the stor
 - Message: `{kind} '{name}' already exists in the store as '{existing}'`
 - Hint: `choose another name (for X of an AnnData or .h5ad file, with layer=); names are compared case-insensitively because macOS and Windows file systems are`
 - Fields:
-    - `kind` (str): The member kind: `layer`, `embedding`, `graph` or `modality`. Example: `layer`.
+    - `kind` (str): The member kind: `layer`, `embedding`, `graph` or `modality`; `concat` puts the modality it is in before it. Example: `layer`.
     - `name` (str): The name as given. Example: `Counts`.
     - `existing` (str): The name already in the store. Example: `counts`.
 

@@ -9,6 +9,8 @@
 //! any (`"outer"`, a source without one gives absent values, R9); `uint32` mixed with
 //! `float32` gives
 //! `float32`.
+//! Sources that are all stores with modalities are joined modality by modality
+//! (`concat_modalities`), each as here.
 //! Does not: keep a matrix in memory or read sources in parallel. Memory: every
 //! source's tables, the combined tables, and one cell block per layer of the source
 //! being read (plus an input's own buffers, see `import_convert`).
@@ -18,12 +20,13 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use cytoplex_error::CytoplexError;
-use polars::prelude::DataFrame;
+use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 
 use crate::aligned_buffer::AlignedBuffer;
 use crate::atlas_source::AtlasSource;
 use crate::atomic_dir::is_cytoplex_store;
 use crate::cell_block::{CellBlock, CellBlockParts, CellData, CellValues};
+use crate::concat_modalities::{JointSource, concat_modalities};
 use crate::concat_tables::{
     Join, SourceTable, concat_cell_tables, join_ids, merge_feature_table, source_rows,
 };
@@ -46,6 +49,7 @@ use crate::store_writer::{LayerSpec, StoreWriter};
 use crate::table_axis::TableAxis;
 use crate::table_check::{PlainStrings, check_table};
 use crate::tile_reader::LayerReader;
+use crate::tiling::TileGrid;
 
 /// Options of [`concat`]; the importer settings (layer name of an input's main matrix,
 /// tiling, chunking, memory budget) are those of [`ConvertOptions`].
@@ -82,23 +86,24 @@ impl Default for ConcatOptions {
 
 /// A source opened up to its matrices.
 enum Opened {
-    Store(PathBuf),
+    /// As it is when it is opened: one replaced later is `CP-E127`.
+    Store(AtlasSource),
     H5(InputFile, InputKind),
     Mtx(MtxFiles),
 }
 
 /// A source read up to its matrices: tables and one row source per layer.
-struct Source<'a> {
-    cells: DataFrame,
-    features: DataFrame,
-    ordered: Vec<(TableAxis, String)>,
+pub(crate) struct Source<'a> {
+    pub cells: DataFrame,
+    pub features: DataFrame,
+    pub ordered: Vec<(TableAxis, String)>,
     /// Feature columns computed from the source's cells (format.md §8); none for an import.
-    from_cells: Vec<String>,
+    pub from_cells: Vec<String>,
     /// The default layer a store records (format.md §8), or the name of `X` in an export.
-    default_layer: Option<String>,
-    layers: Vec<ImportLayer<'a>>,
+    pub default_layer: Option<String>,
+    pub layers: Vec<ImportLayer<'a>>,
     /// Rows read per step: a store's cell block size, else the output's.
-    step: u64,
+    pub step: u64,
 }
 
 /// Combine `sources` into a new store at `target` (format.md §10.1: nothing exists at
@@ -110,7 +115,12 @@ struct Source<'a> {
 /// sources' columns (see `concat_tables`) and `label`, an `Enum` of `keys`. Features are
 /// matched by `feature_id`.
 ///
+/// Stores with modalities (format.md §2.2) are joined modality by modality, and so are their
+/// joint cell tables; all sources must then have the same modalities.
+///
 /// # Errors
+/// - `CP-E131` for stores with modalities beside sources with one matrix, `CP-E104` for stores
+///   with other modalities.
 /// - `CP-E104` for no sources, sources with layers but none in common under
 ///   `"inner"`, a `keys` of another length, repeated or default keys
 ///   that repeat (pass `keys`), or a `label` that is the `cell_id` column.
@@ -137,89 +147,188 @@ pub fn concat(
         .iter()
         .map(|source| open(source))
         .collect::<Result<Vec<_>, CytoplexError>>()?;
-    let mut read = opened
+    if let Some(stores) = stores_with_modalities(&opened)? {
+        return concat_modalities(&stores, target, &keys, options);
+    }
+    let read = opened
         .iter()
         .map(|opened| read_source(opened, options))
         .collect::<Result<Vec<_>, CytoplexError>>()?;
-
-    let tables = |axis: TableAxis| -> Vec<SourceTable<'_>> {
-        read.iter()
-            .map(|source| SourceTable {
-                frame: match axis {
-                    TableAxis::Cells => &source.cells,
-                    TableAxis::Features => &source.features,
-                },
-                ordered: source
-                    .ordered
-                    .iter()
-                    .filter(|(column_axis, _)| *column_axis == axis)
-                    .map(|(_, name)| name.clone())
-                    .collect(),
-            })
-            .collect()
-    };
-    let feature_ids = read
-        .iter()
-        .map(|source| string_ids(&source.features, TableAxis::Features))
-        .collect::<Result<Vec<_>, CytoplexError>>()?;
-    let merged = join_ids(&feature_ids, options.join);
-    let rows: Vec<Vec<Option<u64>>> = feature_ids
-        .iter()
-        .map(|ids| source_rows(&merged, ids))
-        .collect();
-    let (features, feature_ordered) =
-        merge_feature_table(&tables(TableAxis::Features), &merged, &rows)?;
-    let (mut cells, cell_ordered) = concat_cell_tables(
-        &tables(TableAxis::Cells),
-        options.join,
-        &options.label,
-        &keys,
-    )?;
-    if options.on_duplicate_ids == OnDuplicateIds::Suffix {
-        suffix_ids(&mut cells, TableAxis::Cells)?;
-    }
-    // Fail early (before reading any matrix): the feature table is checked by `create`.
-    check_table(TableAxis::Cells, &cells, PlainStrings::Allowed)?;
-
-    let specs = layer_specs(&read, options)?;
-    let maps: Vec<FeatureMap> = feature_ids
-        .iter()
-        .zip(&merged_positions(&merged, &feature_ids))
-        .map(|(ids, positions)| FeatureMap::new(positions.clone(), ids.len(), merged.len()))
-        .collect();
-    let mut writer = StoreWriter::create_as(
+    let joined = Joined::new(read, &keys, None, options)?;
+    let writer = StoreWriter::create_as(
         options.convert.layout,
         target,
-        &features,
-        &specs,
+        &joined.features,
+        &joined.specs,
         options.convert.tiling,
         options.overwrite,
     )?;
-    for column in feature_ordered {
-        writer.mark_ordered(TableAxis::Features, &column);
-    }
-    // Equal in every source, yet over the cells of one: `aggregate()` leaves them out.
-    for column in features.columns() {
-        let name = column.name().as_str();
-        if read
+    joined.write(writer)
+}
+
+/// The sources joined up to their matrices: the combined tables, checked, and where each
+/// source's features go.
+pub(crate) struct Joined<'a> {
+    sources: Vec<Source<'a>>,
+    maps: Vec<FeatureMap>,
+    pub features: DataFrame,
+    pub specs: Vec<LayerSpec>,
+    cells: DataFrame,
+    ordered: Vec<(TableAxis, String)>,
+}
+
+impl<'a> Joined<'a> {
+    /// Join `sources`, labelled by `keys`. `cell_ids` are the IDs of all their cells in order;
+    /// `None` takes the sources' own, made unique as [`ConcatOptions::on_duplicate_ids`] says.
+    ///
+    /// # Errors
+    /// Those of [`concat`] for the tables and the layers.
+    pub fn new(
+        sources: Vec<Source<'a>>,
+        keys: &[String],
+        cell_ids: Option<Vec<String>>,
+        options: &ConcatOptions,
+    ) -> Result<Self, CytoplexError> {
+        let feature_ids = sources
             .iter()
-            .any(|source| source.from_cells.iter().any(|marked| marked == name))
-        {
-            writer.mark_from_cells(name);
+            .map(|source| string_ids(&source.features, TableAxis::Features))
+            .collect::<Result<Vec<_>, CytoplexError>>()?;
+        let merged = join_ids(&feature_ids, options.join);
+        let rows: Vec<Vec<Option<u64>>> = feature_ids
+            .iter()
+            .map(|ids| source_rows(&merged, ids))
+            .collect();
+        let tables = source_tables(&sources, TableAxis::Features);
+        let (features, feature_ordered) = merge_feature_table(&tables, &merged, &rows)?;
+        let (cells, cell_ordered) = join_cells(&sources, keys, cell_ids, options)?;
+        let specs = layer_specs(&sources, options)?;
+        let maps = feature_ids
+            .iter()
+            .zip(merged_positions(&merged, &feature_ids))
+            .map(|(ids, positions)| FeatureMap::new(positions, ids.len(), merged.len()))
+            .collect();
+        let on = |axis, names: Vec<String>| names.into_iter().map(move |name| (axis, name));
+        Ok(Self {
+            maps,
+            features,
+            specs,
+            cells,
+            ordered: on(TableAxis::Features, feature_ordered)
+                .chain(on(TableAxis::Cells, cell_ordered))
+                .collect(),
+            sources,
+        })
+    }
+
+    /// Stream every source's cells into `writer`, made for [`Joined::features`] and
+    /// [`Joined::specs`], and finish it.
+    ///
+    /// # Errors
+    /// Those of the sources' readers and of the writer.
+    pub fn write(mut self, mut writer: StoreWriter) -> Result<(), CytoplexError> {
+        for (axis, column) in &self.ordered {
+            writer.mark_ordered(*axis, column);
         }
+        // Equal in every source, yet over the cells of one: `aggregate()` leaves them out.
+        for column in self.features.columns() {
+            let name = column.name().as_str();
+            if (self.sources.iter())
+                .any(|source| source.from_cells.iter().any(|marked| marked == name))
+            {
+                writer.mark_from_cells(name);
+            }
+        }
+        if let Some(layer) = shared_default_layer(&self.sources)
+            && self.specs.iter().any(|spec| spec.name == layer)
+        {
+            writer.set_default_layer(layer)?;
+        }
+        for (source, map) in self.sources.iter_mut().zip(&self.maps) {
+            write_source(&mut writer, source, map, &self.specs)?;
+            source.layers.clear(); // Closes its files.
+        }
+        writer.finish(&self.cells, None)
     }
-    if let Some(layer) = shared_default_layer(&read)
-        && specs.iter().any(|spec| spec.name == layer)
-    {
-        writer.set_default_layer(layer)?;
+}
+
+/// The `axis` table of every source, with its ordered columns.
+fn source_tables<'s>(sources: &'s [Source<'_>], axis: TableAxis) -> Vec<SourceTable<'s>> {
+    sources
+        .iter()
+        .map(|source| SourceTable {
+            frame: match axis {
+                TableAxis::Cells => &source.cells,
+                TableAxis::Features => &source.features,
+            },
+            ordered: source
+                .ordered
+                .iter()
+                .filter(|(column_axis, _)| *column_axis == axis)
+                .map(|(_, name)| name.clone())
+                .collect(),
+        })
+        .collect()
+}
+
+/// The combined cell table, checked, and its ordered columns; `cell_ids` as in [`Joined::new`].
+///
+/// # Errors
+/// `CP-E101` for repeated IDs, `CP-E112` for a column without a common dtype.
+pub(crate) fn join_cells(
+    sources: &[Source<'_>],
+    keys: &[String],
+    cell_ids: Option<Vec<String>>,
+    options: &ConcatOptions,
+) -> Result<(DataFrame, Vec<String>), CytoplexError> {
+    let tables = source_tables(sources, TableAxis::Cells);
+    let (mut cells, ordered) = concat_cell_tables(&tables, options.join, &options.label, keys)?;
+    if let Some(ids) = cell_ids {
+        let ids = Series::new(TableAxis::Cells.id_column().into(), ids);
+        cells
+            .replace_column(0, ids.into_column())
+            .map_err(|error| CytoplexError::StoreIo {
+                operation: "combine tables".to_owned(),
+                path: "concat".to_owned(),
+                detail: error.to_string(),
+            })?;
+    } else if options.on_duplicate_ids == OnDuplicateIds::Suffix {
+        suffix_ids(&mut cells, TableAxis::Cells)?;
     }
-    for column in cell_ordered {
-        writer.mark_ordered(TableAxis::Cells, &column);
+    // Fail early (before reading any matrix): the feature table is checked by the writer.
+    check_table(TableAxis::Cells, &cells, PlainStrings::Allowed)?;
+    Ok((cells, ordered))
+}
+
+/// The sources as stores with modalities, each with the names of those, or `None` if none of
+/// them has any.
+///
+/// # Errors
+/// `CP-E131` for one with modalities among sources with one matrix; those of
+/// [`AtlasSource::schema`].
+fn stores_with_modalities(opened: &[Opened]) -> Result<Option<Vec<JointSource>>, CytoplexError> {
+    let mut stores = Vec::new();
+    let mut refused = None;
+    for source in opened {
+        let Opened::Store(source) = source else {
+            continue;
+        };
+        let schema = source.schema()?;
+        if schema.modalities.is_empty() {
+            continue;
+        }
+        if refused.is_none() {
+            refused = Some(schema.check_one_matrix(&source.path().display().to_string()));
+        }
+        stores.push(JointSource {
+            source: source.clone(),
+            modalities: schema.modality_names(),
+        });
     }
-    for (source, map) in read.iter_mut().zip(&maps) {
-        write_source(&mut writer, source, map, &specs)?;
+    match refused {
+        Some(refused) if stores.len() < opened.len() => refused.map(|()| None),
+        Some(_) => Ok(Some(stores)),
+        None => Ok(None),
     }
-    writer.finish(&cells, None)
 }
 
 /// The default layer every source records, or `None` if one records none or another.
@@ -320,7 +429,7 @@ fn open(source: &Path) -> Result<Opened, CytoplexError> {
         StorePlace::File(file, _) => is_store_file(&file),
     };
     if is_store {
-        return Ok(Opened::Store(source.to_path_buf()));
+        return AtlasSource::scan_store(source).map(Opened::Store);
     }
     Ok(match input_kind(source)? {
         InputKind::H5mu => return Err(not_one_matrix(&source.display().to_string())),
@@ -376,27 +485,25 @@ fn read_source<'a>(
     })
 }
 
-/// A cytoplex store as a source: its tables and a tile reader per layer.
-fn read_store<'a>(store: &Path) -> Result<Source<'a>, CytoplexError> {
-    // Every read is of the store as it is now: one replaced meanwhile is `CP-E127`.
-    let source = AtlasSource::scan_store(store)?;
-    let schema = read_schema(store)?;
+/// A cytoplex store as a source: its tables, and its layers, which are opened when they are read.
+pub(crate) fn read_store<'a>(source: &AtlasSource) -> Result<Source<'a>, CytoplexError> {
+    let schema = read_schema(source.path())?;
     let cells = source.table(TableAxis::Cells)?;
     let features = source.table(TableAxis::Features)?;
     let layers = schema
         .layers
         .iter()
-        .map(|layer| {
-            let reader = source.layer_reader(&layer.name, schema.grid)?;
-            Ok(ImportLayer {
+        .map(|layer| ImportLayer {
+            name: layer.name.clone(),
+            source: Box::new(StoreRows {
+                source: source.clone(),
                 name: layer.name.clone(),
-                source: Box::new(StoreRows {
-                    reader,
-                    dtype: layer.dtype,
-                }) as Box<dyn RowSource>,
-            })
+                grid: schema.grid,
+                dtype: layer.dtype,
+                reader: None,
+            }),
         })
-        .collect::<Result<Vec<_>, CytoplexError>>()?;
+        .collect();
     Ok(Source {
         cells,
         features,
@@ -409,7 +516,7 @@ fn read_store<'a>(store: &Path) -> Result<Source<'a>, CytoplexError> {
 }
 
 /// The `String` IDs of a table (its first column, checked by its reader).
-fn string_ids(frame: &DataFrame, axis: TableAxis) -> Result<Vec<String>, CytoplexError> {
+pub(crate) fn string_ids(frame: &DataFrame, axis: TableAxis) -> Result<Vec<String>, CytoplexError> {
     check_table(axis, frame, PlainStrings::Allowed)?;
     let column = frame
         .columns()
@@ -633,10 +740,14 @@ fn empty_block(n_rows: u64, n_features: u64, dtype: ValueDtype) -> CellBlock {
     )
 }
 
-/// One layer of a cytoplex store, read by rows.
+/// One layer of a cytoplex store, read by rows. It is opened at the first read, so that many
+/// sources do not hold more files open than the system allows.
 struct StoreRows {
-    reader: LayerReader<StoreStorage>,
+    source: AtlasSource,
+    name: String,
+    grid: TileGrid,
     dtype: ValueDtype,
+    reader: Option<LayerReader<StoreStorage>>,
 }
 
 impl RowSource for StoreRows {
@@ -646,8 +757,11 @@ impl RowSource for StoreRows {
 
     fn read_rows(&mut self, start: u64, end: u64) -> Result<CellBlock, CytoplexError> {
         let cells = AxisSelection::Range(start..end);
-        let mut blocks = self
-            .reader
+        let reader = match &mut self.reader {
+            Some(reader) => reader,
+            closed => closed.insert(self.source.layer_reader(&self.name, self.grid)?),
+        };
+        let mut blocks = reader
             .cell_blocks(&cells, &AxisSelection::All, NonZeroUsize::MIN)?
             .map(|selected| selected.map(|selected| selected.block))
             .collect::<Result<Vec<_>, CytoplexError>>()?;
@@ -657,7 +771,7 @@ impl RowSource for StoreRows {
         {
             return Ok(block);
         }
-        let n_features = self.reader.grid().n_features();
+        let n_features = self.grid.n_features();
         let mut indptr = AlignedBuffer::from(&[0_u64][..]);
         let mut indices = AlignedBuffer::new();
         let mut data = CellData::new(self.dtype);

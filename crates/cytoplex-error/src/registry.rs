@@ -30,7 +30,7 @@ pub enum CytoplexError {
     /// CP-E103: A member with the same name, compared case-insensitively, is already in the store.
     #[error("CP-E103: {kind} '{name}' already exists in the store as '{existing}'")]
     MemberExists {
-        /// The member kind: `layer`, `embedding`, `graph` or `modality`.
+        /// The member kind: `layer`, `embedding`, `graph` or `modality`; `concat` puts the modality it is in before it.
         kind: String,
         /// The name as given.
         name: String,

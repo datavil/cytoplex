@@ -12,6 +12,7 @@ mod zip_files;
 
 mod atlas_schema;
 mod concat;
+mod concat_modalities;
 mod copy_modality;
 mod densest_block;
 mod export_h5ad;

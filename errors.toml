@@ -148,7 +148,7 @@ summary = "A member with the same name, compared case-insensitively, is already 
 message = "{kind} '{name}' already exists in the store as '{existing}'"
 hint = "choose another name (for X of an AnnData or .h5ad file, with layer=); names are compared case-insensitively because macOS and Windows file systems are"
 fields = [
-    { name = "kind", type = "str", doc = "The member kind: `layer`, `embedding`, `graph` or `modality`.", example = "layer" },
+    { name = "kind", type = "str", doc = "The member kind: `layer`, `embedding`, `graph` or `modality`; `concat` puts the modality it is in before it.", example = "layer" },
     { name = "name", type = "str", doc = "The name as given.", example = "Counts" },
     { name = "existing", type = "str", doc = "The name already in the store.", example = "counts" },
 ]

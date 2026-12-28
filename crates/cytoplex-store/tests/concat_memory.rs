@@ -53,7 +53,33 @@ fn write_store(path: &Path, prefix: &str, n_blocks: u64) {
         dtype: ValueDtype::U32,
         options: LAYER_OPTIONS,
     };
-    let mut writer = StoreWriter::create(path, &feature_table, &[spec], TILING, false).unwrap();
+    let writer = StoreWriter::create(path, &feature_table, &[spec], TILING, false).unwrap();
+    fill(writer, prefix, n_blocks);
+}
+
+/// Write a store with the modalities `one` and `two`, each as [`write_store`] writes a store.
+fn write_modalities(path: &Path, prefix: &str, n_blocks: u64) {
+    let features = |n: u64| {
+        let ids: Vec<String> = (0..n).map(|feature| format!("G{feature:05}")).collect();
+        let ids = Series::new("feature_id".into(), ids).into_column();
+        DataFrame::new(ids.len(), vec![ids]).unwrap()
+    };
+    let mut root = StoreWriter::create(path, &features(0), &[], TILING, false).unwrap();
+    for name in ["one", "two"] {
+        let spec = LayerSpec {
+            name: "counts".to_owned(),
+            dtype: ValueDtype::U32,
+            options: LAYER_OPTIONS,
+        };
+        let table = features(N_FEATURES);
+        let writer = root.modality(name, &table, &[spec], 1024).unwrap();
+        fill(writer, prefix, n_blocks);
+    }
+    root.finish(&cell_table(prefix, n_blocks), None).unwrap();
+}
+
+/// Write `n_blocks` cell blocks of counts to `writer` and finish it.
+fn fill(mut writer: StoreWriter, prefix: &str, n_blocks: u64) {
     for block in 0..n_blocks {
         let mut indptr = vec![0_u64];
         let (mut indices, mut data) = (Vec::new(), Vec::new());
@@ -67,24 +93,27 @@ fn write_store(path: &Path, prefix: &str, n_blocks: u64) {
         let block = CellBlock::from_u32(indptr, indices, data, N_FEATURES).unwrap();
         writer.push(&[block]).unwrap();
     }
+    writer.finish(&cell_table(prefix, n_blocks), None).unwrap();
+}
+
+fn cell_table(prefix: &str, n_blocks: u64) -> DataFrame {
     let n_cells = (n_blocks * CELLS_PER_BLOCK) as usize;
     let cells: Vec<String> = (0..n_cells).map(|cell| format!("{prefix}{cell}")).collect();
-    let cell_table = DataFrame::new(
+    DataFrame::new(
         n_cells,
         vec![Series::new("cell_id".into(), cells).into_column()],
     )
-    .unwrap();
-    writer.finish(&cell_table, None).unwrap();
+    .unwrap()
 }
 
-/// Peak heap bytes of combining two stores of `n_blocks` cell blocks each.
-fn concat_peak(folder: &Path, n_blocks: u64) -> usize {
+/// Peak heap bytes of combining two stores of `n_blocks` cell blocks each, which `write` writes.
+fn concat_peak(folder: &Path, n_blocks: u64, write: fn(&Path, &str, u64)) -> usize {
     let (x, y) = (
         folder.join(format!("x{n_blocks}.cpx")),
         folder.join(format!("y{n_blocks}.cpx")),
     );
-    write_store(&x, "x", n_blocks);
-    write_store(&y, "y", n_blocks);
+    write(&x, "x", n_blocks);
+    write(&y, "y", n_blocks);
     let options = ConcatOptions {
         join: Join::Outer,
         convert: ConvertOptions {
@@ -110,9 +139,9 @@ fn concat_peak(folder: &Path, n_blocks: u64) -> usize {
 fn concat_streams_one_block_at_a_time() {
     let folder = tempfile::tempdir().unwrap();
     // Warm up: the first run pays one-time costs (Polars, zarrs and rayon statics).
-    concat_peak(folder.path(), 1);
-    let small = concat_peak(folder.path(), 4);
-    let large = concat_peak(folder.path(), 16);
+    concat_peak(folder.path(), 1, write_store);
+    let small = concat_peak(folder.path(), 4, write_store);
+    let large = concat_peak(folder.path(), 16, write_store);
     // One cell block of entries: indices and values, 8 bytes an entry.
     let block_bytes = (CELLS_PER_BLOCK * N_FEATURES / 10 * 8) as usize;
     eprintln!(
@@ -129,5 +158,24 @@ fn concat_streams_one_block_at_a_time() {
     assert!(
         small < 12 * block_bytes,
         "peak {small} bytes is above 12 blocks of {block_bytes} bytes"
+    );
+
+    // Two modalities, one after the other: no second set of blocks, only more tables.
+    let folder = tempfile::tempdir().unwrap();
+    concat_peak(folder.path(), 1, write_modalities);
+    let small_modalities = concat_peak(folder.path(), 4, write_modalities);
+    let large_modalities = concat_peak(folder.path(), 16, write_modalities);
+    eprintln!(
+        "with two modalities: {:.2} MB and {:.2} MB",
+        small_modalities as f64 / 1e6,
+        large_modalities as f64 / 1e6
+    );
+    assert!(
+        large_modalities < small_modalities + 3 * block_bytes,
+        "peak grew from {small_modalities} to {large_modalities} bytes with the matrices"
+    );
+    assert!(
+        small_modalities < small + 3 * block_bytes,
+        "peak {small_modalities} bytes, {small} for one matrix"
     );
 }

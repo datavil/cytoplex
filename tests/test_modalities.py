@@ -660,6 +660,21 @@ def _raw_proteins(cite: Cite, target: Path) -> None:
     cytoplex.sink_modalities(atlases, target, cells="all")
 
 
+def _two_samples(cite: Cite) -> None:
+    """The stores ``s1.cpx``, which is ``cite``, and ``s2.cpx`` with other cells."""
+    folder = cite.path.parent / "second"
+    folder.mkdir()
+    atlases = {"rna": cytoplex.scan(cite.rna), "protein": cytoplex.scan(cite.protein)}
+    cytoplex.sink_modalities(atlases, "s1.cpx", cells="all")
+    cells = [f"other{number}" for number in range(20)]
+    for name, features in (("rna", 12), ("protein", 4)):
+        letter = {"rna": "G", "protein": "P"}[name]
+        ids = [f"{letter}{number}" for number in range(features)]
+        store = _convert(folder, name, cells, ids, "any")
+        atlases[name] = cytoplex.scan(store)
+    cytoplex.sink_modalities(atlases, "s2.cpx", cells="shared")
+
+
 def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) -> None:
     # The two sections on 10x files are tested in test_convert_modalities.py, the one on MuData
     # files in test_convert_h5mu.py.
@@ -668,8 +683,9 @@ def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) 
     others = ("Make one from a", "Split an atlas loaded as one matrix")
     text = "".join(each for each in sections if not each.startswith(others))
     snippets = re.findall(r"^```python\n(.*?)^```", text, re.DOTALL | re.MULTILINE)
-    assert len(snippets) == 11
+    assert len(snippets) == 12
     monkeypatch.chdir(cite.path.parent)
+    _two_samples(cite)
     _raw_proteins(cite, Path("raw.cpx"))
     names: dict[str, object] = {}
     for snippet in snippets:
@@ -681,6 +697,9 @@ def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) 
         (N_CELLS - 5, 4),
         ["counts", "dsb"],
     )
+    samples = cytoplex.scan("samples.cpx")
+    assert samples.modality("rna").shape == (N_CELLS + 20, 12)
+    assert samples.modality("protein").shape == (N_CELLS - 5 + 20, 4)
     assert cytoplex.scan("joint.cpx").modalities == ["rna", "protein"]
     weighted = cytoplex.scan("weighted.cpx")
     assert weighted.modalities == ["rna", "protein"]

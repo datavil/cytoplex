@@ -125,7 +125,8 @@ pub(crate) fn not_one_matrix(path: &str) -> CytoplexError {
     CytoplexError::UnsupportedInput {
         path: path.to_owned(),
         problem: "a MuData file holds a matrix for each modality, not one".to_owned(),
-        accepted: "convert it first, then pass one modality of the store by its path, such as \
+        accepted: "convert it first, then pass the store, whose modalities are joined one by one \
+                   with those of other stores, or one modality by its path, such as \
                    'data.cpx/modalities/rna'"
             .to_owned(),
     }

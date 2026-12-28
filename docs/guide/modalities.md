@@ -122,6 +122,47 @@ left behind.
 The modalities are written one after another, so memory is about what the largest one needs, not the
 sum.
 
+## Combine samples
+
+`concat` joins stores that have the same modalities, as it joins stores with one matrix:
+
+```python
+cp.concat(["s1.cpx", "s2.cpx"], "samples.cpx")
+
+samples = cp.scan("samples.cpx")
+samples.modalities  # ["rna", "protein"]
+samples.modality("rna").cells.to_polars()["sample"]  # "s1" or "s2"
+```
+
+Each modality becomes what `concat` makes of that modality alone, with the same options: `join="inner"`
+keeps the features every sample has, `join="outer"` those of any. The shared cell columns are joined
+too, and the column `sample` is in both places.
+
+Good to know:
+
+- **Different cells are fine.** A cell that a sample has in the RNA only is in the RNA only
+  afterwards.
+- **The same `cell_id` in two samples** is an error
+  ([`CP-E101`](../errors.md#cp-e101)), also if one has it in the RNA and the other in the proteins, as they
+  are different cells. `on_duplicate_ids="suffix"` gives the later one a new ID, the same in all its modalities.
+- **Samples with other modalities** are refused ([`CP-E104`](../errors.md#cp-e104)), so that none goes
+  missing unseen. Modalities are matched by name, in any order. If one sample calls its proteins `adt`,
+  save it under the other name first:
+
+    ```text
+    s2 = cp.scan("s2.cpx")
+    modalities = {"rna": s2.modality("rna"), "protein": s2.modality("adt")}
+    cp.sink_modalities(modalities, "s2_renamed.cpx", cells="all")
+    ```
+
+- **To join what they share**, pass one modality of each by its path, such as
+  `"s1.cpx/modalities/rna"`. This is also the way to combine it with a store that has only RNA.
+- **Embeddings and graphs are left out**, the joint ones too, as they were made from one sample. Compute
+  them on the combined store.
+- **MuData files** need `convert` first.
+
+Run `normalize_dsb` on each sample before this step: it needs the empty droplets of that sample.
+
 ## Work on all modalities together
 
 `store` itself holds what the modalities share. It has no features and no layers, and what needs

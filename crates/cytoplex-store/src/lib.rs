@@ -30,6 +30,7 @@ mod cell_block;
 mod celltypist;
 mod commit_check;
 mod concat;
+mod concat_modalities;
 mod concat_tables;
 mod copy_files;
 mod csr;

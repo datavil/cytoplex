@@ -39,6 +39,11 @@ def concat(
     (see ``cytoplex.convert``). The new store records a default layer only if every source
     records that same layer (a store, or an ``.h5ad`` cytoplex wrote).
 
+    Stores with modalities are joined modality by modality, each as it would be alone, and so
+    are their shared cell columns. All sources must then have the same modalities, matched by
+    name; the new store has them in the first source's order. ``label`` is added to the shared
+    cells and to every modality.
+
     Parameters
     ----------
     sources : Sequence of str or os.PathLike[str]
@@ -68,7 +73,8 @@ def concat(
         A cell ID in more than one source: ``"error"`` refuses before any matrix is
         read; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
         ``AnnData.obs_names_make_unique`` after ``anndata.concat``. Inputs apply it to
-        their own repeated IDs too, as ``cytoplex.convert`` does.
+        their own repeated IDs too, as ``cytoplex.convert`` does. With modalities the shared
+        cells decide: a cell gets one new ID, the same in every modality.
     symbol : str or None, default=None
         The feature column (``var``) that holds the gene symbols, such as
         ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
@@ -97,12 +103,14 @@ def concat(
         ``CP-E104`` for no sources, sources with layers but no layer name in common
         (``join="inner"``), a ``keys`` of another length, repeated keys (or
         sources with the same name and no ``keys``), a ``label`` of ``"cell_id"``, or
-        a bad ``join``/``on_duplicate_ids``/``layout``; ``CP-E112`` for a cell column whose
+        a bad ``join``/``on_duplicate_ids``/``layout``, or stores with different modalities;
+        ``CP-E131`` for a store with modalities beside a source with one matrix; ``CP-E112`` for a cell column whose
         dtypes cannot be combined (text or booleans in one source, numbers in
         another), or an input's ``symbol`` column that ``cytoplex.convert`` refuses;
         ``CP-E118`` if ``target`` exists and may not be replaced, or is a source.
     InputFileError
-        ``CP-E120``/``CP-E121`` for an input ``cytoplex.convert`` refuses.
+        ``CP-E120``/``CP-E121`` for an input ``cytoplex.convert`` refuses, and ``CP-E120`` for
+        a MuData ``.h5mu`` file: convert it first.
     StoreIOError
         ``CP-E110``: a source is missing or unreadable, or the store cannot be
         written.
@@ -111,8 +119,10 @@ def concat(
     -----
     Memory: the cell and feature tables of every source and of the result, and one
     cell block per layer of the source being read (plus an input's own buffers, as
-    in ``cytoplex.convert``). ``uint32`` and ``float32`` layers of the same name give a
-    ``float32`` layer. Embeddings and graphs of the sources are not carried over.
+    in ``cytoplex.convert``). Modalities are written one after another, so their matrices do
+    not add up, but their tables do. ``uint32`` and ``float32`` layers of the same name give a
+    ``float32`` layer. Embeddings and graphs of the sources, joint ones too, are not carried
+    over.
 
     Examples
     --------
