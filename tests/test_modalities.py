@@ -208,7 +208,9 @@ def test_a_modality_is_an_ordinary_atlas(cite: Cite, name: str) -> None:
     # The path a plan names the modality by opens it as well.
     path = cite.path / "modalities" / name
     assert atlas.to_json() == cytoplex.scan(path).to_json()
-    assert f"modalities{os.sep}{name}" in atlas.explain()
+    # explain() quotes the path, which doubles the backslashes of Windows.
+    separator = os.sep.replace("\\", "\\\\")
+    assert f"modalities{separator}{name}" in atlas.explain()
 
 
 def test_each_modality_keeps_its_default_layer(parts: Cite, tmp_path: Path) -> None:
