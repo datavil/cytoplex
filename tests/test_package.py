@@ -75,6 +75,7 @@ EXPECTED_ALL = [
     "pack",  # issue 75
     "plan_json_schema",
     "scan",
+    "sink_modalities",  # issue 56
     "unpack",  # issue 75
     "validate_plan",
 ]

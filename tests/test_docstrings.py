@@ -18,6 +18,7 @@ import cytoplex
 import cytoplex.qc
 import pytest
 from cytoplex import _cytoplex
+from fixtures.multimodal import two_modalities
 
 _EXPORTS: dict[str, object] = {
     name: getattr(module, name)
@@ -36,10 +37,12 @@ def _namespace() -> dict[str, object]:
     return dict(_EXPORTS)
 
 
-def _run(docstring: str, name: str) -> doctest.TestResults:
+def _run(
+    docstring: str, name: str, stores: dict[str, Path] | None = None
+) -> doctest.TestResults:
     parser = doctest.DocTestParser()
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS)
-    test = parser.get_doctest(docstring, _namespace(), name, None, 0)
+    test = parser.get_doctest(docstring, _namespace() | (stores or {}), name, None, 0)
     runner.run(test)
     return runner.summarize(verbose=False)
 
@@ -70,12 +73,15 @@ def test_every_exported_function_is_covered() -> None:
 
 
 @pytest.mark.parametrize("name", _FUNCTIONS)
-def test_runtime_docstring_examples_run(name: str) -> None:
+def test_runtime_docstring_examples_run(name: str, tmp_path: Path) -> None:
     if "anndata" in name:
         pytest.importorskip("anndata")
     docstring = inspect.getdoc(_EXPORTS[name])
     assert docstring is not None, f"{name} has no docstring"
-    result = _run(docstring, name)
+    stores: dict[str, Path] = {}
+    if "multimodal_store" in docstring:
+        stores["multimodal_store"] = two_modalities(tmp_path / "cite.cpx")
+    result = _run(docstring, name, stores)
     assert result.attempted > 0, f"{name} has no example"
     assert result.failed == 0
 
