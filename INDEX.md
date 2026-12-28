@@ -76,11 +76,11 @@ such as memory limits and thread counts). Snapshot files are in
 |---|---|
 | `python/cytoplex/` | The package: `__init__.py`, `qc.py`, `dtypes.py`, `errors.py`, the AnnData and concat helpers, and the generated `_cytoplex.pyi` stubs. `_cytoplex.abi3.so` is the built extension (`uv sync` builds it) |
 | `tests/test_*.py` | pytest suites for the API, the docs and README, plan JSON, reproducibility and properties |
-| `tests/parity/` | `tolerances.toml`, the scanpy parity tolerance for each step. Every 6.x task must link its parity test here. `side_by_side.py` runs a step on scanpy and cytoplex at once, for `tests/test_scanpy_steps.py` and `tests/test_scanpy_workflows.py` |
+| `tests/parity/` | `tolerances.toml`, the scanpy parity tolerance for each step. Every 6.x task must link its parity test here. `side_by_side.py` runs a step on scanpy and cytoplex at once, for `tests/test_scanpy_steps.py` and `tests/test_scanpy_workflows.py`; `edge_references.py` does so on the small awkward data of `tests/test_edge_cases.py` |
 | `tests/fixtures/` | Fixture datasets (pbmc3k, synthetic data), the scanpy reference outputs and their hashes |
 | `tests/upstream/` | Reference files of scanpy's and anndata's own tests, with their licences (`NOTICE.md`); `tests/test_upstream_*.py` holds the ported tests |
 | `tests/typing/` | A pyright check of the typed expression API |
-| `docs/` | The docs site: `format.md` (the store format spec), `errors.md` (generated), migration guides, `plotting.md`, `release.md` (the release checklist), and `tutorials/` (clustering and interop, each with runnable scripts) |
+| `docs/` | The docs site: `format.md` (the store format spec), `errors.md` (generated), `accuracy.md` (its table is made from `tests/parity/tolerances.toml`), migration guides, `plotting.md`, `release.md` (the release checklist), and `tutorials/` (clustering and interop, each with runnable scripts) |
 | `design/` | Design notes that are not on the docs site: `format-0.3.md`, the plan for store format 0.3 and several modalities (#51) |
 | `scripts/agents_commands.py` | Runs the full check, the commands listed in AGENTS.md under "Commands". `--only TEXT` runs some of them; `--check-clean` also fails if the working tree changed |
 | `scripts/` (others) | `llms_txt.py`, `stubs.py`, `docs_hooks.py` (mkdocs hooks that read the plan files), `error_registry.py`, `rust_tests.py`, `wheel_smoke.py`, `floor_tests.py` (the lowest numpy, polars and scipy), `release_version.py`, `remote_store_tests.py` |

@@ -13,11 +13,16 @@
 #   task   : the plan task whose Done-when the tolerance checks.
 #   tests  : the test files that apply it (each names the tolerance).
 #   reason : one line: why this value, and what was measured.
+#   page   : optional, the row of docs/accuracy.md (`scripts/docs_hooks.py` makes its table):
+#            the public methods (`steps`), what is compared, with which `reference`, on which
+#            `data`, and the largest difference `measured` ("" if only the test's limit is
+#            known). Entries without it are internal: helpers, floors, repeats of another one.
 #
 # Tightening a value is always fine. Loosening one needs a reason here and a row in
 # deviations.md if cytoplex now differs from the reference; never loosen to pass.
 # Comparisons the tests make bit for bit (HVG sets, neighbour rows, normalize_total,
-# connectivities on scanpy's graph, the anndata import) need no entry.
+# connectivities on scanpy's graph, the anndata import) need no entry; those the docs page
+# names are in `[[exact]]` at the end.
 
 [qc.values]
 value = 1e-6
@@ -30,6 +35,7 @@ tests = [
     "tests/test_qc.py",
 ]
 reason = "6.1's Done-when; scanpy sums float32 values in float32, cytoplex in float64 (deviations.md 'QC metric dtypes')."
+page = { steps = "with_cells, with_features", what = "QC metrics of cells and features", reference = "scanpy", data = "pbmc3k, synthetic", measured = "9.5e-8" }
 
 [qc.top_features]
 value = 5e-5
@@ -37,6 +43,7 @@ kind = "relative"
 task = "6.22"
 tests = ["tests/test_outlier_qc.py"]
 reason = "pct_counts_in_top_<n>_genes of a float32 layer: scanpy sums the top values in float32, cytoplex in float64 (counts compare bit for bit); measured 1.9e-5 on pbmc3k, 1.1e-6 on synthetic (log1p layer)."
+page = { steps = "with_cells, with_features", what = "share of counts in the top features", reference = "scanpy", data = "pbmc3k, synthetic", measured = "1.9e-5" }
 
 [qc.outlier_limits]
 value = 1e-12
@@ -44,6 +51,7 @@ kind = "relative"
 task = "6.22"
 tests = ["tests/test_outlier_qc.py"]
 reason = "scater's isOutlier limits against median -/+ n_mads * 1.4826 * MAD of cytoplex's metrics (R's median averages in long double, 80-bit on x86); measured equal on arm64; flags compare exactly."
+page = { steps = "qc.is_outlier", what = "limits", reference = "scater (stored output of R)", data = "pbmc3k, synthetic", measured = "equal" }
 
 [normalize_log1p.values]
 value = 1e-6
@@ -54,6 +62,7 @@ tests = [
     "crates/cytoplex-exec/tests/it/filter_qc_parity.rs",
 ]
 reason = "6.2's Done-when; normalize_total is bit for bit, numpy's float32 log1p is up to 1 ulp off cytoplex's correctly rounded one."
+page = { steps = "log1p", what = "values after `normalize_total` and `log1p`", reference = "scanpy", data = "pbmc3k, synthetic", measured = "7.2e-8" }
 
 [hvg.statistics]
 value = 1e-6
@@ -61,6 +70,7 @@ kind = "relative"
 task = "6.3"
 tests = ["crates/cytoplex-exec/tests/it/hvg_parity.rs"]
 reason = "Means, dispersions and variances (absolute for the 0-centred normalised columns); the selected sets and ranks are compared exactly."
+page = { steps = "highly_variable_genes", what = "means, dispersions, variances", reference = "scanpy", data = "pbmc3k, synthetic", measured = "3.7e-7" }
 
 [hvg.loess]
 value = 1e-12
@@ -75,6 +85,7 @@ kind = "relative"
 task = "6.3"
 tests = ["tests/test_upstream_scanpy.py"]
 reason = "The limit of scanpy's own test, relative plus the same absolute, against the stored output of R's Seurat and Cell Ranger's R kit on pbmc68k_reduced; measured at most 3.5% of it (normalised dispersions 5.1e-6 absolute, the rest 1.7e-7 relative)."
+page = { steps = "highly_variable_genes", what = "statistics of `seurat` and `cell_ranger`", reference = "Seurat and Cell Ranger's R kit (stored output of R)", data = "pbmc68k_reduced", measured = "5.1e-6 absolute, 1.7e-7 relative" }
 
 [hvg.seurat_v3_r]
 value = 1e-10
@@ -82,6 +93,7 @@ kind = "relative"
 task = "6.3"
 tests = ["tests/test_upstream_scanpy.py"]
 reason = "Variances and standardised variances against the stored output of R's Seurat v3 on pbmc3k (both float64); measured 4.5e-13, scanpy's own test allows 2e-5."
+page = { steps = "highly_variable_genes", what = "variances of `seurat_v3`", reference = "Seurat v3 (stored output of R)", data = "pbmc3k", measured = "4.5e-13" }
 
 [scale.statistics_same_input]
 value = 1e-12
@@ -110,6 +122,7 @@ kind = "absolute"
 task = "6.4"
 tests = ["crates/cytoplex-exec/tests/it/scale_parity.rs"]
 reason = "Scaled values against the stored reference; its 1-ulp log1p inputs move 292 of 5.4M values by up to 5.9e-7 (measured)."
+page = { steps = "scale", what = "values", reference = "scanpy", data = "pbmc3k, synthetic", measured = "5.9e-7" }
 
 [pearson_residuals.statistics]
 value = 1e-12
@@ -117,6 +130,7 @@ kind = "relative"
 task = "6.23"
 tests = ["tests/test_pearson_residuals.py"]
 reason = "Means, variances and residual variances of float64 counts (measured 3e-14); flags and ranks are compared exactly where no two variances are equal but for rounding."
+page = { steps = "highly_variable_genes", what = "variances of `pearson_residuals`", reference = "scanpy", data = "pbmc3k, made matrices", measured = "3e-14" }
 
 [pearson_residuals.values]
 value = 1e-7
@@ -124,6 +138,7 @@ kind = "relative"
 task = "6.23"
 tests = ["tests/test_pearson_residuals.py"]
 reason = "Residuals of float64 counts: scanpy's steps in float64, rounded once to float32 (half an ulp, 6e-8)."
+page = { steps = "normalize_pearson_residuals", what = "values", reference = "scanpy", data = "pbmc3k, made matrices", measured = "5.9e-8" }
 
 [pearson_residuals.pca_variance]
 value = 1e-3
@@ -145,6 +160,7 @@ kind = "relative"
 task = "10.2"
 tests = ["tests/test_atac.py"]
 reason = "Issue 46: muon's steps in float64, rounded once to float32 (half an ulp, 6e-8)."
+page = { steps = "tfidf", what = "values", reference = "muon", data = "pbmc3k, made matrices, simulated peaks", measured = "6e-8" }
 
 [clr.values]
 value = 1e-7
@@ -152,6 +168,7 @@ kind = "relative"
 task = "10.2"
 tests = ["tests/test_clr.py", "tests/test_r_references.py"]
 reason = "Issue 60: muon's and Seurat's formula in float64, rounded once to float32 (half an ulp, 6e-8)."
+page = { steps = "normalize_clr", what = "values", reference = "muon, and Seurat's formula", data = "made matrices, simulated proteins", measured = "6e-8" }
 
 [dsb.background]
 value = 1e-12
@@ -159,6 +176,7 @@ kind = "relative"
 task = "10.2"
 tests = ["tests/test_dsb.py"]
 reason = "Issue 61: means and standard deviations in float64; only the order of the sums differs."
+page = { steps = "dsb_background", what = "mean and standard deviation of each protein", reference = "the R package dsb's formula", data = "simulated droplets", measured = "1e-13" }
 
 [dsb.values]
 value = 1e-7
@@ -166,6 +184,7 @@ kind = "relative"
 task = "10.2"
 tests = ["tests/test_dsb.py", "tests/test_r_references.py"]
 reason = "Issue 61: the R package's steps in float64, rounded once to float32 (half an ulp, 6e-8); the same absolute, for values the subtraction leaves near 0."
+page = { steps = "normalize_dsb", what = "values", reference = "the R package dsb's formula", data = "simulated proteins, 140 real proteins with simulated droplets", measured = "6e-8" }
 
 [dsb.muon]
 value = 5e-3
@@ -173,6 +192,7 @@ kind = "absolute"
 task = "10.2"
 tests = ["tests/test_dsb.py"]
 reason = "Issue 61: muon with mixtures started from the two groups; its EM stops at another change than mclust's (measured 5.8e-4 on values with a standard deviation of 13)."
+page = { steps = "normalize_dsb", what = "values", reference = "muon", data = "simulated proteins", measured = "5.8e-4" }
 
 [lsi.values]
 value = 1e-3
@@ -187,6 +207,7 @@ kind = "relative"
 task = "10.2"
 tests = ["tests/test_atac.py"]
 reason = "Issue 46: singular values and their shares against the exact SVD."
+page = { steps = "lsi", what = "singular values", reference = "muon, and the exact SVD", data = "pbmc3k, made matrices, simulated peaks", measured = "6.9e-9" }
 
 [lsi.angle]
 value = 1e-2
@@ -194,6 +215,7 @@ kind = "absolute"
 task = "10.2"
 tests = ["tests/test_atac.py"]
 reason = "Issue 46, as pca.all_angle: the largest principal angle (rad) between the two embeddings."
+page = { steps = "lsi", what = "angle between the two embeddings, in radians", reference = "muon, and the exact SVD", data = "pbmc3k, made matrices, simulated peaks", measured = "" }
 
 [pca.variance]
 value = 1e-3
@@ -201,6 +223,7 @@ kind = "relative"
 task = "6.5"
 tests = ["crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs", "crates/cytoplex-exec/tests/it/pca.rs", "tests/test_pca_convergence.py"]
 reason = "6.5's Done-when, for variance and variance ratio; scanpy's float32 arpack moves by up to 1e-3 between platforms (measured 1.5e-6)."
+page = { steps = "pca", what = "variance of each component", reference = "scanpy", data = "pbmc3k, synthetic", measured = "1.5e-6" }
 
 [pca.leading_angle]
 value = 1e-3
@@ -215,6 +238,7 @@ kind = "absolute"
 task = "6.5"
 tests = ["crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs", "crates/cytoplex-exec/tests/it/pca.rs", "tests/test_pca_convergence.py"]
 reason = "Largest principal angle (rad) over all components; the trailing ones sit on a nearly flat spectrum (measured 1.7e-4 on pbmc3k)."
+page = { steps = "pca", what = "angle between the two embeddings, in radians", reference = "scanpy", data = "pbmc3k, synthetic", measured = "1.7e-4" }
 
 [pca.shared_neighbors]
 value = 0.995
@@ -236,6 +260,7 @@ kind = "relative"
 task = "6.5"
 tests = ["crates/cytoplex-exec/tests/it/pca.rs", "crates/cytoplex-exec/tests/it/pca_parity.rs", "crates/cytoplex-exec/tests/it/gpu_matrix.rs"]
 reason = "Each leading embedding column, relative to its largest value; follows the loadings' error (measured 2.2e-5 on pbmc3k)."
+page = { steps = "pca", what = "the leading components", reference = "scanpy", data = "pbmc3k, synthetic", measured = "2.2e-5" }
 
 [pca.small_embedding]
 value = 2e-5
@@ -257,6 +282,7 @@ kind = "relative"
 task = "6.6"
 tests = ["crates/cytoplex-exec/tests/it/neighbors_parity.rs"]
 reason = "scanpy's float64 distances are float32-precise (2^-23 = 1.2e-7); measured 1.2e-7 on pbmc3k."
+page = { steps = "neighbors", what = "distances, exact search", reference = "scanpy", data = "pbmc3k, synthetic", measured = "1.2e-7" }
 
 [neighbors.distance_floor]
 value = 1e-12
@@ -281,6 +307,7 @@ tests = [
     "crates/cytoplex-exec/tests/it/neighbors_recall.rs",
 ]
 reason = "Approximate search against the exact graph (mean recall). Cluster blocks (12.11, 40 probes), prototype: 1.0 on 10.8's 50k data, 0.9997 to 1.0 on 200k and 1M cells of the 1M embedding, 0.9999 on 17k bone-marrow cells; 6.17's HNSW gave 0.99950 at 50k."
+page = { steps = "neighbors", what = "neighbours the approximate search finds", reference = "cytoplex's exact search", data = "pbmc3k, synthetic, simulated clusters; once, up to 1 million cells", measured = "0.9997 or more" }
 
 [neighbors.approximate_lost_cells]
 value = 1e-3
@@ -309,6 +336,7 @@ kind = "absolute"
 task = "6.7"
 tests = ["crates/cytoplex-exec/tests/it/connectivities_parity.rs"]
 reason = "6.7's Done-when, given scanpy's own distances; measured every weight equal bit for bit."
+page = { steps = "neighbors", what = "weights, from scanpy's distances", reference = "scanpy", data = "pbmc3k, synthetic", measured = "equal" }
 
 [connectivities.search_weights]
 value = 5e-5
@@ -316,6 +344,7 @@ kind = "absolute"
 task = "6.7"
 tests = ["crates/cytoplex-exec/tests/it/connectivities_parity.rs"]
 reason = "Weights from cytoplex's own exact search, whose distances differ in the last bits (measured 1.1e-5 on pbmc3k)."
+page = { steps = "neighbors", what = "weights, from cytoplex's distances", reference = "scanpy", data = "pbmc3k, synthetic", measured = "1.1e-5" }
 
 [connectivities.small_weights]
 value = 1e-7
@@ -337,6 +366,7 @@ kind = "margin"
 task = "6.8"
 tests = ["crates/cytoplex-exec/tests/it/cluster_parity.rs"]
 reason = "cytoplex's partition may score at most this below leidenalg's; measured within 0.0023 and above it in 9 of 16 cases."
+page = { steps = "leiden, louvain", what = "quality of the clusters", reference = "leidenalg", data = "pbmc3k, synthetic", measured = "within 0.0023" }
 
 [cluster.leiden_ari]
 value = 0.7
@@ -344,6 +374,7 @@ kind = "floor"
 task = "6.8"
 tests = ["crates/cytoplex-exec/tests/it/cluster_parity.rs"]
 reason = "Different random streams give different labels of equal quality, so labels agree by ARI only; quality is the strict check."
+page = { steps = "leiden", what = "agreement of the labels (ARI)", reference = "leidenalg, as scanpy runs it", data = "pbmc3k, synthetic", measured = "0.80 to 1" }
 
 [cluster.louvain_ari]
 value = 0.5
@@ -351,6 +382,7 @@ kind = "floor"
 task = "6.8"
 tests = ["crates/cytoplex-exec/tests/it/cluster_parity.rs"]
 reason = "Louvain varies more with the random order (two cytoplex seeds agree at 0.75 on pbmc3k); its quality bound is the stronger check."
+page = { steps = "louvain", what = "agreement of the labels (ARI)", reference = "leidenalg's Louvain", data = "pbmc3k, synthetic", measured = "0.59 to 1" }
 
 [umap.trustworthiness_margin]
 value = 0.005
@@ -358,6 +390,7 @@ kind = "margin"
 task = "6.9"
 tests = ["crates/cytoplex-exec/tests/it/umap_parity.rs"]
 reason = "cytoplex's trustworthiness may fall this far below umap-learn's range over seeds 0-4 (measured 0.002 below the lowest)."
+page = { steps = "umap", what = "trustworthiness", reference = "umap-learn, 5 seeds", data = "pbmc3k, synthetic", measured = "0.002 lower" }
 
 [umap.ab]
 value = 1e-6
@@ -379,6 +412,7 @@ kind = "relative"
 task = "6.10"
 tests = ["crates/cytoplex-algo/tests/it/rank_genes_parity.rs"]
 reason = "6.10's Done-when; statistic and log fold change relative to max(|ref|, 1) in float32, p-values relative."
+page = { steps = "rank_genes_groups", what = "statistics, fold changes, p-values", reference = "scanpy", data = "pbmc3k, synthetic", measured = "statistics and fold changes equal, p-values 3.2e-11" }
 
 [rank_genes.stored_scores]
 value = 1e-5
@@ -386,6 +420,7 @@ kind = "relative"
 task = "6.10"
 tests = ["tests/test_upstream_scanpy.py"]
 reason = "The limit of scanpy's own test against its stored float32 scores; measured 2.7e-6 (t-test) and 4.2e-8 (Wilcoxon), next to rank_genes.stored_scores_floor."
+page = { steps = "rank_genes_groups", what = "scores", reference = "scanpy's stored test values", data = "made counts of scanpy's test", measured = "2.7e-6" }
 
 [rank_genes.stored_scores_floor]
 value = 1e-10
@@ -400,6 +435,7 @@ kind = "relative"
 task = "6.10"
 tests = ["tests/test_upstream_scanpy.py"]
 reason = "Tie-corrected Wilcoxon p-values against scipy's mannwhitneyu on float64 values; scanpy's own test allows 1e-5 absolute because it passes float32, where scipy answers in float32."
+page = { steps = "rank_genes_groups", what = "p-values with tie correction", reference = "SciPy", data = "pbmc68k_reduced", measured = "" }
 
 [scrublet.scores]
 value = 1e-5
@@ -407,6 +443,7 @@ kind = "absolute"
 task = "6.12"
 tests = ["crates/cytoplex-exec/tests/it/scrublet_parity.rs"]
 reason = "6.12's Done-when, given scanpy's simulated doublets; the scores follow the PCA's float32 noise."
+page = { steps = "scrublet", what = "scores, from scanpy's simulated doublets", reference = "scanpy", data = "pbmc3k, synthetic", measured = "equal" }
 
 [scrublet.threshold]
 value = 1e-12
@@ -421,6 +458,7 @@ kind = "floor"
 task = "6.12"
 tests = ["crates/cytoplex-exec/tests/it/scrublet_parity.rs"]
 reason = "6.12's Done-when, with cytoplex's own seeded doublets: share of cells called as scanpy calls them."
+page = { steps = "scrublet", what = "cells called the same, own doublets", reference = "scanpy", data = "pbmc3k, synthetic", measured = "0.986 and 0.994" }
 
 [scrublet.small_batch_agreement]
 value = 0.85
@@ -519,6 +557,7 @@ kind = "relative"
 task = "6.16"
 tests = ["tests/test_metacells.py"]
 reason = "One-sided: e-means' mean training MSE over 50 seeds at 3 epochs may not exceed Lloyd's at 25 iterations (scikit-learn, random init, 50 seeds); over 100 seeds on pbmc3k -1.07% +- 0.29% (k=13) and -0.32% +- 0.04% (k=52). The NumPy reference is compared bit for bit."
+page = { steps = "metacells", what = "training error, mean of 50 seeds", reference = "scikit-learn's k-means", data = "pbmc3k", measured = "0.3% to 1.1% lower" }
 
 [aggregate.mean]
 value = 6e-8
@@ -526,6 +565,7 @@ kind = "relative"
 task = "6.19"
 tests = ["tests/test_aggregate.py"]
 reason = "cytoplex stores a group's mean as float32 rounded once from the float64 mean scanpy returns: at most half a float32 ulp, 2^-24 = 5.96e-8 relative (sums are bit for bit, integer counts)."
+page = { steps = "aggregate", what = "means", reference = "scanpy", data = "pbmc3k", measured = "5.9e-8" }
 
 [harmony.max_abs]
 value = 1e-5
@@ -533,6 +573,7 @@ kind = "absolute"
 task = "6.21"
 tests = ["tests/test_harmony.py"]
 reason = "Largest |cytoplex - harmonypy| of the corrected embedding where harmonypy draws as cytoplex (macOS, libc++): float32 rounding; measured 9.5e-7 on the tutorial's two samples (5 rounds), 1.9e-6 on pbmc3k."
+page = { steps = "harmony_integrate", what = "corrected embedding, on macOS", reference = "harmonypy", data = "two bone marrow samples, pbmc3k", measured = "1.9e-6" }
 
 [harmony.rows]
 value = 1e-6
@@ -554,6 +595,7 @@ kind = "floor"
 task = "6.21"
 tests = ["tests/test_harmony.py"]
 reason = "Mean share of each cell's 15 nearest neighbours both sides find, where harmonypy shuffles otherwise; harmonypy against itself with seeds 1-3: 0.919 to 0.969."
+page = { steps = "harmony_integrate", what = "neighbours shared, on Linux and Windows", reference = "harmonypy", data = "two bone marrow samples", measured = "" }
 
 [harmony.ilisi]
 value = 0.03
@@ -561,6 +603,7 @@ kind = "relative"
 task = "6.21"
 tests = ["tests/test_harmony.py"]
 reason = "One-sided: cytoplex's mean iLISI (batch mixing) may fall at most this far below harmonypy's; equal on macOS (1.6727 both), harmonypy's own seeds 0-5 span 1.6656 to 1.6964."
+page = { steps = "harmony_integrate", what = "mixing of the batches (mean iLISI), not lower by more", reference = "harmonypy", data = "two bone marrow samples", measured = "equal on macOS" }
 
 [harmony.clisi]
 value = 0.01
@@ -568,6 +611,7 @@ kind = "relative"
 task = "6.21"
 tests = ["tests/test_harmony.py"]
 reason = "One-sided: cytoplex's mean cLISI (label mixing, lower conserves the Leiden clusters better) may rise at most this far above harmonypy's; equal on macOS (1.0945 both), seeds 0-5 span 1.0934 to 1.0948."
+page = { steps = "harmony_integrate", what = "mixing of the clusters (mean cLISI), not higher by more", reference = "harmonypy", data = "two bone marrow samples", measured = "equal on macOS" }
 
 [deseq2.base_mean]
 value = 1e-12
@@ -582,6 +626,7 @@ kind = "absolute"
 task = "6.20"
 tests = ["tests/test_deseq2.py"]
 reason = "PyDESeq2's scipy L-BFGS-B fit of the gamma trend stops early (factr 1e7); cytoplex solves it to convergence, so MAP dispersions differ by up to ~1e-4 relative; measured at most 3.5e-7 log2 on the five fixtures (deviations.md 'DESeq2 dispersion trend')."
+page = { steps = "differential_expression", what = "log2 fold changes", reference = "PyDESeq2", data = "simulated samples", measured = "3.5e-7" }
 
 [deseq2.tests]
 value = 1e-3
@@ -589,6 +634,7 @@ kind = "relative"
 task = "6.20"
 tests = ["tests/test_deseq2.py"]
 reason = "Standard errors, Wald statistics, p-values and adjusted p-values move with the dispersions (as deseq2.log2_fold_change); measured at most 9e-5 relative on the five fixtures."
+page = { steps = "differential_expression", what = "standard errors, statistics, p-values", reference = "PyDESeq2", data = "simulated samples", measured = "9e-5" }
 
 [deseq2.r_log2_fold_change]
 value = 1e-3
@@ -645,6 +691,7 @@ kind = "absolute"
 task = "10.2"
 tests = ["tests/test_diffusion.py"]
 reason = "Issue #41: eigenvalues of the transition matrix on the same graph (measured 2.8e-8): scanpy works in float32, cytoplex in float64."
+page = { steps = "diffmap", what = "eigenvalues", reference = "scanpy", data = "pbmc3k", measured = "2.8e-8" }
 
 [diffmap.vectors]
 value = 1e-6
@@ -652,6 +699,7 @@ kind = "absolute"
 task = "10.2"
 tests = ["tests/test_diffusion.py"]
 reason = "Issue #41: 1 - |cosine| of each component with scanpy's on the same graph, where its eigenvalue stands apart from its neighbours (measured 4.2e-9)."
+page = { steps = "diffmap", what = "direction of each component, 1 - cosine", reference = "scanpy", data = "pbmc3k", measured = "4.2e-9" }
 
 [dpt.pseudotime]
 value = 1e-4
@@ -659,6 +707,7 @@ kind = "absolute"
 task = "10.2"
 tests = ["tests/test_diffusion.py"]
 reason = "Issue #41: largest difference of the pseudotime (0 to 1) from scanpy's on the same graph and root (measured 7e-6): l / (1 - l) multiplies the float32 rounding of scanpy's eigenvalues near 1."
+page = { steps = "dpt", what = "pseudotime", reference = "scanpy", data = "pbmc3k", measured = "7e-6" }
 
 [score_genes_cell_cycle.scores]
 value = 1e-12
@@ -666,6 +715,7 @@ kind = "absolute"
 task = "6.26"
 tests = ["tests/test_cell_cycle.py"]
 reason = "Issue #83: as score_genes.values, whose code gives both scores; the phases are equal."
+page = { steps = "score_genes_cell_cycle", what = "scores", reference = "scanpy", data = "pbmc3k, made matrices", measured = "equal" }
 
 [score_genes.values]
 value = 1e-12
@@ -673,6 +723,7 @@ kind = "absolute"
 task = "6.26"
 tests = ["tests/test_gene_scores.py"]
 reason = "A difference of two means near 0, so absolute; the genes drawn are scanpy's own, the rest is the order of float64 sums."
+page = { steps = "score_genes", what = "scores", reference = "scanpy", data = "pbmc3k, made matrices", measured = "equal" }
 
 [score_gene_sets.ulm]
 value = 1e-9
@@ -680,6 +731,7 @@ kind = "relative"
 task = "6.26"
 tests = ["tests/test_gene_scores.py"]
 reason = "decoupler's correlation in float64 from centred values, cytoplex's from sums over the stored ones; aucell compares bit for bit."
+page = { steps = "score_gene_sets", what = "scores of `ulm`", reference = "decoupler", data = "pbmc3k, made matrices", measured = "2.6e-12 absolute" }
 
 [score_gene_sets.ulm_near_zero]
 value = 1e-10
@@ -694,6 +746,7 @@ kind = "relative"
 task = "10.2"
 tests = ["tests/test_enrichment.py"]
 reason = "Issue #92: SciPy's fisher_exact(alternative='greater') on the same counts; the rounding of ln(n!) (measured 1.1e-11)."
+page = { steps = "over_representation", what = "p-values", reference = "SciPy", data = "random sets", measured = "1.1e-11" }
 
 [over_representation.log_odds_ratio]
 value = 1e-12
@@ -701,6 +754,7 @@ kind = "relative"
 task = "10.2"
 tests = ["tests/test_enrichment.py"]
 reason = "Issue #92: decoupler's ora with n_bg=None, the same formula on the same counts."
+page = { steps = "over_representation", what = "log odds ratios", reference = "decoupler", data = "random sets", measured = "equal" }
 
 [gsea.enrichment_score]
 value = 1e-12
@@ -708,6 +762,7 @@ kind = "absolute"
 task = "10.2"
 tests = ["tests/test_enrichment.py", "tests/test_r_references.py"]
 reason = "Issue #92: decoupler's gsea without ties in the ranking; it adds up the steps one by one (measured 3e-14)."
+page = { steps = "gsea", what = "enrichment scores", reference = "decoupler", data = "random rankings and sets", measured = "4e-14" }
 
 [gsea.normalized_score]
 value = 0.1
@@ -715,6 +770,7 @@ kind = "relative"
 task = "10.2"
 tests = ["tests/test_enrichment.py", "tests/test_r_references.py"]
 reason = "Issue #92: the score over the mean of other random scores, 2,000 of decoupler's and 20,000 of cytoplex's."
+page = { steps = "gsea", what = "normalized scores, other permutations", reference = "decoupler", data = "random rankings and sets", measured = "" }
 
 [gsea.p_value_deviations]
 value = 5.0
@@ -729,6 +785,7 @@ kind = "floor"
 task = "10.2"
 tests = ["tests/test_subclusters.py"]
 reason = "Issue #84: inside one or two clusters of pbmc3k the split is not clear cut. Over 10 seeds scanpy agrees with itself at 0.50 to 0.90 (median 0.61) in one cluster, and cytoplex with scanpy at 0.39 to 0.86 (median 0.59); seed 0 gives 0.54. Quality is the strict check."
+page = { steps = "leiden with `restrict_to`", what = "agreement of the labels (ARI)", reference = "scanpy", data = "pbmc3k", measured = "0.54 to 0.77" }
 
 [subclusters.quality_slack]
 value = 0.01
@@ -736,6 +793,7 @@ kind = "margin"
 task = "10.2"
 tests = ["tests/test_subclusters.py"]
 reason = "Issue #84: as cluster.quality_slack, on the graph between the chosen cells (seed 0 is above scanpy; over 10 seeds both span about 0.01)."
+page = { steps = "leiden with `restrict_to`", what = "quality of the clusters", reference = "scanpy", data = "pbmc3k", measured = "none lower with seed 0" }
 
 [tsne.divergence_margin]
 value = 0.03
@@ -743,6 +801,7 @@ kind = "margin"
 task = "10.2"
 tests = ["tests/test_tsne.py"]
 reason = "Issue #43: the Kullback-Leibler divergence of the layout may be this much above that of scanpy's on the same embedding (measured 0.011 and 0.015 below it on pbmc3k)."
+page = { steps = "tsne", what = "Kullback-Leibler divergence", reference = "scanpy", data = "pbmc3k", measured = "none higher" }
 
 [tsne.trustworthiness_margin]
 value = 0.005
@@ -750,6 +809,7 @@ kind = "margin"
 task = "10.2"
 tests = ["tests/test_tsne.py"]
 reason = "Issue #43: the trustworthiness at 5 and 15 neighbours may fall this far below scanpy's, as umap.trustworthiness_margin (measured 0.0006 below at 5, 0.0002 above at 15)."
+page = { steps = "tsne", what = "trustworthiness", reference = "scanpy", data = "pbmc3k", measured = "0.0006 lower" }
 
 [cell_types.probabilities]
 value = 1e-12
@@ -757,6 +817,7 @@ kind = "absolute"
 task = "6.27"
 tests = ["tests/test_cell_types.py"]
 reason = "celltypist multiplies a dense standardized matrix, cytoplex adds each stored value's difference from 0: the same float64 sums in another order. Labels are equal."
+page = { steps = "annotate_cell_types", what = "probabilities", reference = "celltypist", data = "pbmc3k, 2 published models", measured = "3e-14" }
 
 [cell_types.decisions]
 value = 1e-9
@@ -778,6 +839,7 @@ kind = "relative"
 task = "10.2"
 tests = ["tests/test_label_transfer.py"]
 reason = "Issue #88: relative to the largest coordinate. ingest multiplies in float32 (float64 for a scaled matrix), cytoplex in float64 rounded once (measured 9e-8 plain, 4e-8 scaled). Labels are equal to an exact search on ingest's own coordinates."
+page = { steps = "transfer_labels", what = "projected coordinates", reference = "scanpy's ingest", data = "pbmc3k, split", measured = "9e-8" }
 
 [transfer_labels.ingest_agreement]
 value = 0.96
@@ -785,6 +847,7 @@ kind = "floor"
 task = "10.2"
 tests = ["tests/test_label_transfer.py"]
 reason = "Issue #88: the share of labels equal to ingest's, whose pynndescent query is approximate and differs by seed and version (measured 0.977 to 0.983 on pbmc3k)."
+page = { steps = "transfer_labels", what = "cells given the same label", reference = "scanpy's ingest", data = "pbmc3k, split", measured = "0.977 to 0.983" }
 
 [regress_out.values]
 value = 1e-7
@@ -792,6 +855,7 @@ kind = "absolute"
 task = "10.2"
 tests = ["tests/test_regress_out.py"]
 reason = "Relative to the largest value of the feature: float64 on both sides, cytoplex's rounded once to float32 (measured 6.5e-8)."
+page = { steps = "regress_out", what = "residuals, relative to the largest value of the feature", reference = "scanpy", data = "pbmc3k, made matrices", measured = "7.0e-8" }
 
 [regress_out.pca_variance]
 value = 1e-3
@@ -813,6 +877,7 @@ kind = "relative"
 task = "6.25"
 tests = ["tests/test_ambient_rna.py", "tests/test_r_references.py"]
 reason = "The corrected counts are written as float32; the reference computes in float64."
+page = { steps = "remove_ambient", what = "corrected counts", reference = "pysoupx, a Python port of SoupX", data = "pbmc3k with a simulated soup", measured = "6.0e-8" }
 
 [remove_ambient.counts_near_zero]
 value = 1e-9
@@ -820,3 +885,95 @@ kind = "absolute"
 task = "6.25"
 tests = ["tests/test_ambient_rna.py", "tests/test_r_references.py"]
 reason = "What is left of a count is a difference: at most 3e-12 apart in float64 on pbmc3k."
+
+# The comparisons bit for bit that docs/accuracy.md lists; they have no tolerance.
+
+[[exact]]
+steps = "normalize_total"
+what = "values"
+reference = "scanpy"
+data = "pbmc3k, synthetic"
+
+[[exact]]
+steps = "highly_variable_genes"
+what = "the chosen features and their ranks"
+reference = "scanpy"
+data = "pbmc3k, synthetic"
+
+[[exact]]
+steps = "neighbors"
+what = "each cell's neighbours, exact search"
+reference = "scanpy"
+data = "pbmc3k, synthetic"
+
+[[exact]]
+steps = "paga"
+what = "connectivities"
+reference = "scanpy"
+data = "pbmc3k"
+
+[[exact]]
+steps = "aggregate"
+what = "sums"
+reference = "scanpy"
+data = "pbmc3k"
+
+[[exact]]
+steps = "qc.is_outlier"
+what = "flags"
+reference = "scater (stored output of R)"
+data = "pbmc3k, synthetic"
+
+[[exact]]
+steps = "downsample_counts"
+what = "counts kept per cell and in all"
+reference = "scanpy"
+data = "pbmc3k, made matrices"
+
+[[exact]]
+steps = "sample"
+what = "cells kept"
+reference = "scanpy"
+data = "pbmc3k, made matrices"
+
+[[exact]]
+steps = "score_genes_cell_cycle"
+what = "phases"
+reference = "scanpy"
+data = "pbmc3k, made matrices"
+
+[[exact]]
+steps = "score_gene_sets"
+what = "scores of `aucell`"
+reference = "decoupler"
+data = "pbmc3k, made matrices"
+
+[[exact]]
+steps = "annotate_cell_types"
+what = "labels"
+reference = "celltypist"
+data = "pbmc3k, 2 published models"
+
+[[exact]]
+steps = "transfer_labels"
+what = "labels, from ingest's coordinates"
+reference = "an exact search with scikit-learn"
+data = "pbmc3k, split"
+
+[[exact]]
+steps = "differential_expression"
+what = "the features and samples kept"
+reference = "decoupler's port of edgeR's filterByExpr"
+data = "simulated samples"
+
+[[exact]]
+steps = "metacells"
+what = "labels and centroids"
+reference = "the paper's algorithm in NumPy"
+data = "pbmc3k"
+
+[[exact]]
+steps = "ambient_profile"
+what = "counts"
+reference = "the sum over the empty droplets"
+data = "pbmc3k with simulated empty droplets"

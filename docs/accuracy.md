@@ -1,0 +1,65 @@
+# How accurate it is
+
+cytoplex computes the same analyses as scanpy and other tools, with code of its own. Automatic
+tests compare the two. This page says what is compared, on which data, and how far apart the
+results are.
+
+## The comparisons
+
+- **Data**: the data the comparison runs on. *pbmc3k* is 2,700 human blood cells. *synthetic* is a small
+  made data set with cell types and batches. *Made matrices* have awkward shapes: very sparse, nearly
+  dense, strong batch effects, values that are not whole numbers.
+- **Limit**: the test fails above this difference (or below it, for "at least").
+- **Measured**: the largest difference seen. "Within the limit" means that only the test's answer is
+  recorded, not the number.
+- *Relative* is a share of the reference value: `1e-6, relative` is one part in a million. Results are
+  stored as `float32`, which rounds at `6e-8`.
+
+<!-- accuracy-table -->
+
+The table is on [the docs site](https://cytoplex.datavil.org/accuracy/). It is made from
+[tolerances.toml](../tests/parity/tolerances.toml), the file the tests read their limits from.
+
+<!-- /accuracy-table -->
+
+## Methods that use random numbers
+
+Clustering, UMAP, t-SNE, doublet scores and sampling start from random numbers. cytoplex draws other
+numbers than scanpy, so single results differ, as they do between two seeds of scanpy. The tests
+compare what should stay the same:
+
+- **Clusters**: the quality score that Leiden and Louvain optimise may be at most slightly lower than the
+  reference's. The adjusted Rand index (ARI, 1 for equal clusters) says how well the labels agree.
+- **UMAP and t-SNE**: *trustworthiness*, the degree to which cells that are close in the plot are close in the data.
+  UMAP is compared with the range that umap-learn gives over five seeds.
+- **Doublets**: the scores with the same simulated doublets, then the calls with cytoplex's own.
+- **Sampling**: how many cells and counts are kept, and the mean and spread over thousands of draws.
+
+The same seed gives the same result on any number of threads.
+
+## Awkward data
+
+Every analysis also runs on small awkward data: no cells, one cell, no counts, constant or repeated
+cells, negative and very large values, missing labels. Each gives a finite result, an empty value (null or
+`NaN`) where there is no answer, or an error that names the problem. The results are
+compared with scanpy where it gives one.
+
+## Known differences
+
+Some results differ from scanpy on purpose, or because scanpy's steps cannot be repeated exactly. Each is a
+row in [deviations.md](../deviations.md), with the reason.
+
+## What is not covered
+
+- **R**: few results are compared with R itself: the outlier flags of scater, and the variable genes of
+  Seurat and Cell Ranger, all from stored output. dsb and the Seurat form of CLR are compared with their formulas,
+  written again from the R code. SoupX, DESeq2 and edgeR are compared with their Python versions.
+- **Kinds of data**: most real data here is one sample of human blood, pbmc3k. There are also two
+  bone marrow samples (Harmony, the clustering tutorial and the dsb proteins) and a small blood data
+  set of scanpy's. Other tissues, species and protocols are not tested.
+- **Made data only**: DESeq2 is compared on simulated samples, `tfidf` and `lsi` on simulated peaks and on
+  gene counts, not on a real ATAC sample. The empty droplets for dsb and for ambient RNA are simulated.
+- **Large data**: the comparisons run on thousands of cells, not millions. Only the approximate search for
+  neighbours was measured on more, once.
+- **Biology**: the tests show that cytoplex gives the reference's answer, not that the answer is right for
+  your data.

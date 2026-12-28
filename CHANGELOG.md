@@ -49,6 +49,9 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
   - `gsea(markers, network)` ranks the genes by `statistic` and gives enrichment scores, normalized
     scores, p-values from seeded permutations and the leading-edge genes.
 
+- The docs site has a page [How accurate it is](docs/accuracy.md): each analysis with the tool it is compared
+  with, the data, the limit of the test and the measured difference, made from the table the tests read. (#95)
+
 ### Changed
 
 - `normalize_total`, `log1p`, `scale`, `highly_variable_genes`, `regress_out`, `scrublet`, `remove_ambient`,

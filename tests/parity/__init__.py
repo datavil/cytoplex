@@ -17,12 +17,14 @@ TABLE = Path(__file__).with_name("tolerances.toml")
 
 @cache
 def entries() -> dict[str, dict[str, object]]:
-    """Every entry of the table by its name (``<algorithm>.<what>``), in table order."""
+    """Every entry of the table by its name (``<algorithm>.<what>``), in table order,
+    without the ``[[exact]]`` list of comparisons that have no tolerance."""
     with TABLE.open("rb") as file:
         table = tomllib.load(file)
     return {
         f"{algorithm}.{name}": cast("dict[str, object]", entry)
         for algorithm, group in table.items()
+        if algorithm != "exact"
         for name, entry in cast("dict[str, object]", group).items()
     }
 

@@ -4,7 +4,8 @@ The migration tables (``docs/migration.md``, and ``docs/seurat_migration.md`` fo
 name cytoplex calls: every name must exist and every call must bind to its signature, and
 the scanpy page's workflow must build a plan. The
 design rules page must hold R1 to R12 as the plan and AGENTS.md list them, and the API
-reference must show every public item of ``llms.txt``. ``zensical build --strict`` itself
+reference must show every public item of ``llms.txt``. The accuracy page must name every
+analysis, with the limits of the parity tests. ``zensical build --strict`` itself
 runs in the full check (AGENTS.md, Commands).
 """
 
@@ -358,3 +359,62 @@ def test_link_forms_are_rewritten_outside_code() -> None:
         f"[r]: {blob}/deviations.md\n"
         "```\n[f](AGENTS.md)\n```\n"
     )
+
+
+# The accuracy page.
+
+#: The members of ``Atlas`` that read, choose, name or write data and compute no analysis.
+NOT_ANALYSES = set(
+    """
+    agg cell_ids cells collect count_cells count_features default_layer embedding embeddings
+    estimate explain feature_ids features filter graph graphs hvg join_cells join_features
+    layer layers metadata modalities modality names on peek pipe pl provenance pull
+    pull_features resolve schema select select_features shape sink_h5ad sink_h5mu sink_zarr
+    take_cells to_anndata to_json with_default_layer with_embedding
+    """.split()  # noqa: SIM905
+)
+
+
+def _accuracy_rows() -> list[list[str]]:
+    hooks = _script("docs_hooks")
+    table: str = hooks.accuracy_table(hooks.TOLERANCES.read_text(encoding="utf-8"))
+    return [line.strip("| ").split(" | ") for line in table.splitlines()[2:]]
+
+
+def test_accuracy_page_has_every_analysis() -> None:
+    """A new analysis needs a comparison on the page, or its name in ``NOT_ANALYSES``."""
+    shown = {
+        name for row in _accuracy_rows() for name in re.findall(r"`([^`]+)`", row[0])
+    }
+    methods = {name for name in dir(_cytoplex.Atlas) if not name.startswith("_")}
+    assert NOT_ANALYSES <= methods
+    analyses = methods - NOT_ANALYSES | {"over_representation", "gsea"}
+    assert analyses <= shown, sorted(analyses - shown)
+    for name in shown - analyses:
+        owner, _, method = name.rpartition(".")
+        assert name == "restrict_to" or (owner == "qc" and hasattr(cytoplex.qc, method))
+
+
+def test_accuracy_page_shows_the_limits_of_the_tests() -> None:
+    from parity import entries
+
+    rows = _accuracy_rows()
+    hooks = _script("docs_hooks")
+    assert all(len(row) == 6 and all(row) for row in rows)
+    limits = [
+        hooks._limit(entry["kind"], entry["value"])
+        for entry in entries().values()
+        if "page" in entry
+    ]
+    assert sorted(limits) == sorted(row[4] for row in rows if row[4] != "equal")
+    assert hooks._limit("relative", 1e-6) == "1e-6, relative"
+    assert hooks._limit("floor", 0.7) == "at least 0.7"
+
+
+def test_accuracy_page_is_staged_with_its_table(tmp_path: Path) -> None:
+    hooks = _script("docs_hooks")
+    assert "accuracy.md" in hooks.stage(tmp_path / "site")
+    page = (tmp_path / "site" / "accuracy.md").read_text(encoding="utf-8")
+    assert "| `pca` | " in page
+    assert "accuracy-table" not in page
+    assert "/blob/main/deviations.md" in page

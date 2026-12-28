@@ -4,6 +4,8 @@ Does: write the site's sources into `target/docs-src` (`zensical.toml`'s `docs_d
 run by `uv run python scripts/docs_hooks.py` before `zensical build`:
 
 - every page of `docs/` (images, styles and scripts copied as they are);
+- the table of `accuracy.md`, from the limits the parity tests read
+  (`tests/parity/tolerances.toml`);
 - `design-rules.md`, R1-R12 from the canonical list in `Implementation Plan.md`;
 - one `api/*.md` page per section of `llms.txt` (`scripts/llms_txt.py`'s `sections`,
   read from the generated stubs), each item a mkdocstrings `:::` block, so the API
@@ -31,10 +33,12 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 import griffe
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 PLAN = ROOT / "Implementation Plan.md"
+TOLERANCES = ROOT / "tests" / "parity" / "tolerances.toml"
 STAGE = ROOT / "target" / "docs-src"
 REPO_URL = "https://github.com/datavil/cytoplex"
 
@@ -67,6 +71,8 @@ _LINK = re.compile(
     r"|(?P<open>\]\(\s*)(?P<inline>[^)\s]+)"
     r"|(?P<definition>^ {0,3}\[[^\]]+\]:\s*<?)(?P<reference>\S+?)(?=>|\s|$)"
 )
+# The place in `docs/accuracy.md` the table goes to; GitHub shows the text between.
+_ACCURACY = re.compile(r"<!-- accuracy-table -->.*?<!-- /accuracy-table -->", re.DOTALL)
 _FENCE = re.compile(r"^(```|~~~)")
 
 
@@ -176,6 +182,59 @@ def api_pages() -> dict[str, str]:
     return pages
 
 
+def _limit(kind: str, value: float) -> str:
+    """How far apart a test lets the results be, in words."""
+    if value == 0:
+        return "no worse than the reference"
+    number = f"{value:g}".replace("e-0", "e-")
+    return {
+        "relative": f"{number}, relative",
+        "absolute": f"{number}, absolute",
+        "floor": f"at least {number}",
+        "margin": f"at most {number} worse than the reference",
+        "ulp": f"{number} rounding steps of `float32`",
+    }[kind]
+
+
+def accuracy_table(tolerances: str) -> str:
+    """The table of `docs/accuracy.md`: a row per comparison, those of one method together.
+
+    `tolerances` is the text of `tests/parity/tolerances.toml`, whose header explains the
+    keys. A comparison without a tolerance (`[[exact]]`) is one of equal bits.
+    """
+    table = tomllib.loads(tolerances)
+    rows: dict[str, list[tuple[str, ...]]] = {}
+
+    def add(page: dict[str, str], limit: str, measured: str) -> None:
+        methods = [step.strip() for step in page["steps"].split(",")]
+        # `leiden with restrict_to`: only the name is code.
+        names = ", ".join(
+            "`{}`{}".format(*re.fullmatch(r"([\w.]+)(.*)", method).groups())  # pyright: ignore[reportOptionalMemberAccess]
+            for method in methods
+        )
+        cells = (page["what"], page["reference"], page["data"], limit, measured)
+        rows.setdefault(names, []).append(cells)
+
+    exact = table.pop("exact")
+    pages = [
+        (entry["page"], _limit(entry["kind"], entry["value"]))
+        for group in table.values()
+        for entry in group.values()
+        if "page" in entry
+    ]
+    for page in exact:
+        add(page, "equal", "equal")
+    for page, limit in pages:
+        add(page, limit, page["measured"] or "within the limit")
+    lines = [
+        "| Analysis | Compared | Reference | Data | Limit | Measured |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for names in sorted(rows):
+        lines += [f"| {' | '.join((names, *cells))} |" for cells in rows[names]]
+    return "\n".join(lines)
+
+
 def _source_folder(page: Any) -> Path:
     """The folder a page's relative links were written against."""
     return (DOCS / page.file.src_uri).parent
@@ -239,6 +298,11 @@ def stage(target: Path = STAGE) -> list[str]:
     """Write the site's sources into `target`; return the pages written, sorted.
 
     Hand-written pages come from `docs/`, links rewritten; other files are copied.
+
+    Raises
+    ------
+    ValueError
+        If `accuracy.md` does not mark one place for its table.
     """
     if target.exists():
         shutil.rmtree(target)
@@ -255,6 +319,12 @@ def stage(target: Path = STAGE) -> list[str]:
             continue
         page = SimpleNamespace(file=SimpleNamespace(src_uri=relative.as_posix()))
         markdown = source.read_text(encoding="utf-8")
+        if source.name == "accuracy.md":
+            table = accuracy_table(TOLERANCES.read_text(encoding="utf-8"))
+            before, *after = _ACCURACY.split(markdown)
+            if len(after) != 1:
+                raise ValueError("docs/accuracy.md: no single place for the table")
+            markdown = before + table + after[0]
         out.write_text(on_page_markdown(markdown, page, config, None), encoding="utf-8")
         pages.append(relative.as_posix())
     generated = {

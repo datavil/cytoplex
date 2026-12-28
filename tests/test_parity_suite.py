@@ -28,6 +28,7 @@ from parity import TABLE, entries, tolerance
 ROOT = Path(__file__).resolve().parent.parent
 KINDS = {"relative", "absolute", "floor", "margin", "ulp"}
 KEYS = {"value", "kind", "task", "tests", "reason"}
+PAGE = {"steps", "what", "reference", "data", "measured"}
 PLANS = [ROOT / "Implementation Plan.md", ROOT / "Implementation Plan - Done.md"]
 CALL = re.compile(r'tolerance\("([^"]+)"\)')
 LINK = re.compile(r"\]\(([^)]+)\)")
@@ -77,7 +78,9 @@ def test_entries_are_complete() -> None:
     """Every entry has exactly the documented keys, with sensible values."""
     assert entries(), TABLE
     for name, entry in entries().items():
-        assert set(entry) == KEYS, (name, sorted(entry))
+        assert set(entry) - {"page"} == KEYS, (name, sorted(entry))
+        page = cast("dict[str, str]", entry.get("page", dict.fromkeys(PAGE, "")))
+        assert set(page) == PAGE, (name, sorted(page))
         value = entry["value"]
         assert isinstance(value, float), (name, value)
         assert value >= 0.0, (name, value)

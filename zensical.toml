@@ -45,6 +45,7 @@ nav = [
     { "Exceptions" = "api/errors.md" },
   ] },
   { "Reference" = [
+    { "Accuracy" = "accuracy.md" },
     { "Error codes" = "errors.md" },
     { "Store format" = "format.md" },
     { "Releases and compatibility" = "release.md" },
