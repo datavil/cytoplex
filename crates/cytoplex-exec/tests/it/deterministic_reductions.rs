@@ -29,7 +29,7 @@ use std::time::Duration;
 use cytoplex_core::{BinaryOp, CellExpr, FeatureIds, Literal, QcMetric, Tiling};
 use cytoplex_exec::{CellValues, ExecuteOptions, FeatureMoments, NodeStatistics, Pipeline};
 use cytoplex_plan::{
-    AmbientRna, GeneSet, GeneSetMethod, HvgFlavor, Member, OptimizeOptions, Output,
+    AmbientRna, Dsb, GeneSet, GeneSetMethod, HvgFlavor, Member, OptimizeOptions, Output,
     PhysicalOptions, PhysicalPlan, Plan, ScoreGeneSets, ScoreGenes, physical_plan,
 };
 use cytoplex_store::{
@@ -182,6 +182,23 @@ fn cases(base: &Arc<Plan>, layer: &str, ids: &[String]) -> Vec<(&'static str, Ou
             "remove_ambient",
             Output::members(&corrected, members).unwrap(),
         ));
+        // Issue #61: the cells' backgrounds and their products with the proteins.
+        let proteins: Vec<String> = ids.iter().take(40).cloned().collect();
+        let n = proteins.len();
+        let params = Dsb {
+            means: vec![2.4; n].into(),
+            stds: (0..n).map(|id| 0.2 + id as f64 / 90.0).collect(),
+            denoise: true,
+            isotype_controls: Arc::default(),
+            feature_ids: proteins.clone().into(),
+        };
+        let normalized = (base.select_features(proteins).unwrap())
+            .normalize_dsb(Some(layer), "dsb", params)
+            .unwrap();
+        cases.push((
+            "normalize_dsb",
+            Output::members(&normalized, [Member::Layer("dsb".to_owned())]).unwrap(),
+        ));
     }
     // Issue #37: sums over the cells, then the cells' scores.
     let genes: Vec<String> = ids.iter().step_by(ids.len() / 9 + 1).cloned().collect();
@@ -293,6 +310,13 @@ fn fingerprint(store: &Path, output: &Output, options: RunOptions) -> (u64, usiz
             NodeStatistics::Ambient(ambient) => {
                 ambient.contamination().to_bits().hash(&mut hasher);
                 n_statistics += 1;
+            }
+            NodeStatistics::Dsb(dsb) => {
+                let found = [dsb.backgrounds(), dsb.slopes()].into_iter().flatten();
+                for value in found.flatten() {
+                    value.to_bits().hash(&mut hasher);
+                    n_statistics += 1;
+                }
             }
             NodeStatistics::GeneScores(scores) => {
                 scores.n_targets().hash(&mut hasher);

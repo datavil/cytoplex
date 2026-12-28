@@ -56,6 +56,7 @@ use crate::device_placement::DeviceRequest;
 use crate::diffmap::Diffmap;
 use crate::downsample::CountTarget;
 use crate::dpt::Dpt;
+use crate::dsb::Dsb;
 use crate::filter::Predicate;
 use crate::gene_scores::{CellCycle, GeneSet, GeneSetMethod, ScoreGeneSets, ScoreGenes};
 use crate::harmony::HarmonyIntegrate;
@@ -203,6 +204,17 @@ enum Step {
         layer: String,
         into: String,
         per: ClrPer,
+    },
+    /// `normalize_dsb` (issue #61): the background by value, `means[i]` and `stds[i]` of
+    /// `feature_ids[i]`.
+    NormalizeDsb {
+        layer: String,
+        into: String,
+        feature_ids: Vec<String>,
+        means: Vec<f64>,
+        stds: Vec<f64>,
+        denoise: bool,
+        isotype_controls: Vec<String>,
     },
     DownsampleCounts {
         layer: String,
@@ -601,6 +613,19 @@ impl Step {
                 CrossCellOp::NormalizeClr { layer, into, per } => {
                     Self::NormalizeClr { layer, into, per }
                 }
+                CrossCellOp::NormalizeDsb {
+                    layer,
+                    into,
+                    params,
+                } => Self::NormalizeDsb {
+                    layer,
+                    into,
+                    feature_ids: params.feature_ids.to_vec(),
+                    means: params.means.to_vec(),
+                    stds: params.stds.to_vec(),
+                    denoise: params.denoise,
+                    isotype_controls: params.isotype_controls.to_vec(),
+                },
                 CrossCellOp::DownsampleCounts {
                     layer,
                     into,
@@ -964,6 +989,7 @@ impl Step {
             Self::RegressOut { .. } => "regress_out",
             Self::Tfidf { .. } => "tfidf",
             Self::NormalizeClr { .. } => "normalize_clr",
+            Self::NormalizeDsb { .. } => "normalize_dsb",
             Self::DownsampleCounts { .. } => "downsample_counts",
             Self::Lsi { .. } => "lsi",
             Self::Pca { .. } => "pca",
@@ -1089,6 +1115,25 @@ impl Step {
             Self::NormalizeClr { layer, into, per } => {
                 input.normalize_clr(Some(&layer), &into, per)
             }
+            Self::NormalizeDsb {
+                layer,
+                into,
+                feature_ids,
+                means,
+                stds,
+                denoise,
+                isotype_controls,
+            } => input.normalize_dsb(
+                Some(&layer),
+                &into,
+                Dsb {
+                    feature_ids: feature_ids.into(),
+                    means: means.into(),
+                    stds: stds.into(),
+                    denoise,
+                    isotype_controls: isotype_controls.into(),
+                },
+            ),
             Self::DownsampleCounts {
                 layer,
                 into,

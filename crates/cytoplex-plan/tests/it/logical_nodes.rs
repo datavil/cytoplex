@@ -15,10 +15,10 @@ use cytoplex_core::{
 };
 use cytoplex_plan::{
     AmbientRna, AnnotateCellTypes, CellCycle, CellScope, CellTypeModel, CellTypeScores, ClrPer,
-    Cluster, ClusterMethod, CountTarget, CrossCellOp, Diffmap, Dpt, ElementwiseOp, GeneSetMethod,
-    HvgFlavor, Lsi, Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals, Plan, PlanSchema,
-    SampleCells, SampleSize, ScoreGeneSets, ScoreGenes, Sink, SparseMember, Tfidf, Transform, Tsne,
-    Umap, UmapInit, column_dtype, hvg_columns,
+    Cluster, ClusterMethod, CountTarget, CrossCellOp, Diffmap, Dpt, Dsb, ElementwiseOp,
+    GeneSetMethod, HvgFlavor, Lsi, Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals,
+    Plan, PlanSchema, SampleCells, SampleSize, ScoreGeneSets, ScoreGenes, Sink, SparseMember,
+    Tfidf, Transform, Tsne, Umap, UmapInit, column_dtype, hvg_columns,
 };
 
 const SCHEMA: &str = r#"{
@@ -659,6 +659,64 @@ fn normalize_clr_is_as_sparse_as_its_input_and_per_cell_without_a_pass() {
         let missing = layered().normalize_clr(Some("missing"), "clr", per);
         assert_eq!(missing.unwrap_err().code(), "CP-E109");
     }
+}
+
+#[test]
+fn normalize_dsb_is_dense_and_per_cell_without_denoising() {
+    let feature_ids: Arc<[String]> = layered().features().into();
+    let n = feature_ids.len();
+    let dsb = |denoise, controls: usize| Dsb {
+        feature_ids: Arc::clone(&feature_ids),
+        means: vec![2.5; n].into(),
+        stds: vec![0.5; n].into(),
+        denoise,
+        isotype_controls: feature_ids[..controls].into(),
+    };
+    for (denoise, scope) in [(false, CellScope::PerCell), (true, CellScope::CrossCell)] {
+        let plan = layered()
+            .normalize_dsb(Some("counts"), "dsb", dsb(denoise, 0))
+            .unwrap();
+        let schema = plan.output_schema();
+        let layer = schema.layer("dsb").unwrap();
+        assert_eq!(layer.dtype, LayerDtype::Float32);
+        assert!(layer.nnz > schema.layer("counts").unwrap().nnz);
+        assert_eq!(plan.cell_scope(), scope);
+        assert_eq!(
+            first_line(&plan),
+            format!(
+                "NORMALIZE_DSB \"counts\" -> \"dsb\" background={n} features denoise={denoise}"
+            )
+        );
+        assert_eq!(plan.chain_layer(), Some("dsb"));
+    }
+    let refused = |params: Dsb| {
+        let refused = layered().normalize_dsb(Some("counts"), "dsb", params);
+        refused.unwrap_err()
+    };
+    let missing = layered().normalize_dsb(Some("missing"), "dsb", dsb(true, 0));
+    assert_eq!(missing.unwrap_err().code(), "CP-E109");
+    assert!(
+        layered()
+            .normalize_dsb(Some("counts"), "dsb", dsb(true, 2))
+            .is_ok()
+    );
+    assert_eq!(refused(dsb(false, 1)).code(), "CP-E215");
+    let short = Dsb {
+        means: vec![2.5; n - 1].into(),
+        ..dsb(true, 0)
+    };
+    assert_eq!(refused(short).code(), "CP-E215");
+    let constant = Dsb {
+        stds: vec![0.0; n].into(),
+        ..dsb(true, 0)
+    };
+    let text = refused(constant).to_string();
+    assert!(text.contains("no background variation"), "{text}");
+    let unknown = Dsb {
+        isotype_controls: vec!["nothing".to_owned()].into(),
+        ..dsb(true, 0)
+    };
+    assert_eq!(refused(unknown).code(), "CP-E210");
 }
 
 #[test]

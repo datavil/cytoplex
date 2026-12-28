@@ -212,7 +212,7 @@ fn hidden(index: usize) -> String {
 }
 
 /// `CP-E215` for `function`'s argument `parameter`.
-fn refuse(
+pub(crate) fn refuse(
     py: Python<'_>,
     function: &str,
     parameter: &str,
@@ -611,7 +611,11 @@ fn stored_column<'p>(mut plan: &'p Plan, mut name: &'p str) -> StoredLabels<'p> 
 
 /// A Polars error while assembling a result: a cytoplex bug or a corrupt table
 /// (`CP-E113`).
-fn polars_error(py: Python<'_>, plan: &Plan, error: &polars::prelude::PolarsError) -> PyErr {
+pub(crate) fn polars_error(
+    py: Python<'_>,
+    plan: &Plan,
+    error: &polars::prelude::PolarsError,
+) -> PyErr {
     let error = CytoplexError::CorruptTable {
         path: plan.root().source().to_owned(),
         problem: format!("assembling a feature-access result failed: {error}"),
@@ -718,7 +722,7 @@ pub fn feature_ids(
 }
 
 /// The IDs of the features a run left present (`None`: every feature of the store).
-fn present_features(plan: &Plan, features: Option<&Features>) -> Vec<String> {
+pub(crate) fn present_features(plan: &Plan, features: Option<&Features>) -> Vec<String> {
     let ordered = plan.root().feature_ids().ordered();
     match features {
         None => ordered.to_vec(),
@@ -739,13 +743,25 @@ pub fn count(
     axis: Axis,
     args: RunArgs<'_, '_>,
 ) -> PyResult<u64> {
+    count_within(py, function, plan, axis, args, args.memory_limit.into())
+}
+
+/// [`count`] with `limit` for the memory limit.
+pub(crate) fn count_within<'a, 'py: 'a>(
+    py: Python<'_>,
+    function: &str,
+    plan: &Arc<Plan>,
+    axis: Axis,
+    args: RunArgs<'_, '_>,
+    limit: Limit<'a, 'py>,
+) -> PyResult<u64> {
     if let Some(known) = plan.output_schema().axis_len(axis) {
         args.check(py, function, 0)?;
         return Ok(known);
     }
     // The run keeps the position of each cell it streams.
     let returned = Returned::Columns(Axis::Cells, 0);
-    let streamed = stream(py, function, plan, Vec::new(), args, &returned)?;
+    let streamed = stream_within(py, function, plan, Vec::new(), args, &returned, limit)?;
     Ok(match axis {
         Axis::Cells => streamed.cells.len() as u64,
         Axis::Features => streamed.features.as_ref().map_or(

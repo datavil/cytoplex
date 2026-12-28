@@ -411,6 +411,25 @@ def _normalize_clr(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"normalize_clr({layer}->{into})", layers=layers)
 
 
+def _normalize_dsb(data: st.DataObject, chain: _Chain) -> _Chain | None:
+    layer = _layer(data, chain)
+    into, layers = _into(data, chain)
+    controls = data.draw(st.integers(0, 2), label="controls")
+    denoise = data.draw(st.booleans(), label="denoise")
+    ids = [f"G{feature}" for feature in range(_N_FEATURES)]
+    background = pl.DataFrame({"feature_id": ids}).with_columns(mean=2.4, std=0.3)
+    atlas = attempt(
+        lambda: chain.atlas.normalize_dsb(
+            background,
+            isotype_controls=ids[:controls] or None,
+            denoise=denoise,
+            layer=layer,
+            into=into,
+        )
+    )
+    return atlas and chain.add(atlas, f"normalize_dsb({layer}->{into})", layers=layers)
+
+
 def _highly_variable_features(data: st.DataObject, chain: _Chain) -> _Chain | None:
     layer = _layer(data, chain)
     flavor = data.draw(
@@ -682,6 +701,7 @@ _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _regress_out,
     _tfidf,
     _normalize_clr,
+    _normalize_dsb,
     _highly_variable_features,
     _pca,
     _lsi,
@@ -724,7 +744,7 @@ _STAGES: tuple[tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...], ...
         _take_cells,
     ),
     (_normalize_total, _remove_ambient),
-    (_log1p, _tfidf, _normalize_clr),
+    (_log1p, _tfidf, _normalize_clr, _normalize_dsb),
     (
         _scale,
         _pearson_residuals,

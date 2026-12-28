@@ -153,6 +153,27 @@ task = "10.2"
 tests = ["tests/test_clr.py"]
 reason = "Issue 60: muon's and Seurat's formula in float64, rounded once to float32 (half an ulp, 6e-8)."
 
+[dsb.background]
+value = 1e-12
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_dsb.py"]
+reason = "Issue 61: means and standard deviations in float64; only the order of the sums differs."
+
+[dsb.values]
+value = 1e-7
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_dsb.py"]
+reason = "Issue 61: the R package's steps in float64, rounded once to float32 (half an ulp, 6e-8); the same absolute, for values the subtraction leaves near 0."
+
+[dsb.muon]
+value = 5e-3
+kind = "absolute"
+task = "10.2"
+tests = ["tests/test_dsb.py"]
+reason = "Issue 61: muon with mixtures started from the two groups; its EM stops at another change than mclust's (measured 5.8e-4 on values with a standard deviation of 13)."
+
 [lsi.values]
 value = 1e-3
 kind = "relative"

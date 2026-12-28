@@ -22,9 +22,9 @@ use cytoplex_core::{
     AtlasSchema, Axis, ColumnDtype, Expr, ExprAxis, ExprNode, FeatureIds, FeatureQcMetric, Source,
 };
 use cytoplex_plan::{
-    ClrPer, Columns, CountTarget, CrossCellOp, ElementwiseOp, GivenValues, JoinedValues,
-    MapElementwise, Member, Members, Operation, OptimizeOptions, OptimizedPlan, Output, Plan,
-    Predicate, hvg_columns, loadings_name, optimize, pca_components,
+    ClrPer, Columns, CountTarget, CrossCellOp, DSB_PSEUDOCOUNT, ElementwiseOp, GivenValues,
+    JoinedValues, MapElementwise, Member, Members, Operation, OptimizeOptions, OptimizedPlan,
+    Output, Plan, Predicate, hvg_columns, loadings_name, optimize, pca_components,
 };
 use polars::prelude::*;
 
@@ -1030,6 +1030,47 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                         .collect()
                 })
                 .collect();
+            data.layers.insert(into.clone(), rows);
+        }
+        CrossCellOp::NormalizeDsb {
+            layer: name,
+            into,
+            params,
+        } => {
+            // The scaled values, less a stand-in for the noise that is of the same values:
+            // the mean of the cell and of the controls, times that of the feature.
+            let input = layer(data, name)?;
+            let ids = ids(&data.features, "feature_id");
+            let place = |id: &String| params.feature_ids.iter().position(|found| found == id);
+            let mut rows: Vec<Vec<f64>> = (input.iter())
+                .map(|row| {
+                    (row.iter().zip(&ids))
+                        .map(|(value, id)| {
+                            let place = place(id).ok_or("a feature without background")?;
+                            let log = (value.max(0.0) + DSB_PSEUDOCOUNT).ln();
+                            Ok((log - params.means[place]) / params.stds[place])
+                        })
+                        .collect::<Result<_, String>>()
+                })
+                .collect::<Result<_, String>>()?;
+            if params.denoise {
+                let controls: Vec<usize> = (params.isotype_controls.iter())
+                    .map(|control| ids.iter().position(|id| id == control))
+                    .collect::<Option<_>>()
+                    .ok_or("a filter removed an isotype control")?;
+                let means: Vec<f64> = (0..ids.len())
+                    .map(|feature| {
+                        rows.iter().map(|row| row[feature]).sum::<f64>() / rows.len() as f64
+                    })
+                    .collect();
+                for row in &mut rows {
+                    let noise = row.iter().sum::<f64>() / row.len() as f64
+                        + controls.iter().map(|&control| row[control]).sum::<f64>();
+                    for (value, mean) in row.iter_mut().zip(&means) {
+                        *value -= noise * mean;
+                    }
+                }
+            }
             data.layers.insert(into.clone(), rows);
         }
         CrossCellOp::Tfidf {

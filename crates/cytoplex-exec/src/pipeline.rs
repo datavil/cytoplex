@@ -1266,6 +1266,10 @@ impl Pipeline {
                 // The profile of the features that reach it (issue #39).
                 ambient.set_features(&tables.features()?.ids(&self.store)?)?;
             }
+            if let Accumulator::Dsb(dsb) = &mut accumulator {
+                // The background of the features that reach it (issue #61).
+                dsb.set_features(&tables.features()?.ids(&self.store)?)?;
+            }
             let input = BTreeSet::from([cross_cell.input_layer().to_owned()]);
             // The input read once and held for every pass (task 5.12), if the physical
             // plan holds it; dropped when the passes end.
@@ -1373,6 +1377,17 @@ impl Pipeline {
                     .nodes
                     .insert(cross_cell.node, NodeStatistics::Ambient(Box::new(found)));
                 operators.push(Operator::Ambient(corrected));
+                continue;
+            }
+            if let Accumulator::Dsb(dsb) = accumulator {
+                let (found, warning, normalized) = dsb.finish()?;
+                if let Some(warning) = warning {
+                    control.warn(warning);
+                }
+                statistics
+                    .nodes
+                    .insert(cross_cell.node, NodeStatistics::Dsb(Box::new(found)));
+                operators.push(Operator::Dsb(normalized));
                 continue;
             }
             if let (Accumulator::Sums(sums), CrossCellKind::GeneScores { layer, scores }) =
@@ -1701,6 +1716,20 @@ fn lower_node(
                     layer: layer.clone(),
                     into: into.clone(),
                     per: *per,
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::NormalizeDsb {
+                layer,
+                into,
+                params,
+            } => {
+                let kind = CrossCellKind::Dsb {
+                    layer: layer.clone(),
+                    into: into.clone(),
+                    params: params.clone(),
                 };
                 Ok(Some(Stage::CrossCell(CrossCellStage::new(
                     index, passes, kind,

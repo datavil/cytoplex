@@ -472,6 +472,8 @@ fn execution(
                 CrossCellOp::DownsampleCounts { .. } => mapped(plan.cell_scope()),
                 // A mean per feature takes a pass over its cells (issue #60).
                 CrossCellOp::NormalizeClr { .. } => mapped(plan.cell_scope()),
+                // The noise of the cells is found in a pass over them (issue #61).
+                CrossCellOp::NormalizeDsb { .. } => mapped(plan.cell_scope()),
                 CrossCellOp::HighlyVariableGenes { flavor, .. } => match flavor {
                     HvgFlavor::Seurat | HvgFlavor::CellRanger => streamed(1, false),
                     HvgFlavor::SeuratV3 | HvgFlavor::PearsonResiduals => streamed(2, false),

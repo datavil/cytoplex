@@ -38,6 +38,8 @@ pub enum ChainStep {
     Tfidf,
     /// `normalize_clr`, into the layer `clr`.
     NormalizeClr,
+    /// `normalize_dsb`, into the layer `dsb`.
+    NormalizeDsb,
     /// `downsample_counts`, into the layer `downsampled`.
     DownsampleCounts,
     /// `lsi`, into the cell embedding `X_lsi` (and the feature embedding `X_lsi_loadings`).
@@ -88,6 +90,7 @@ impl ChainStep {
             Self::RemoveAmbient => "remove_ambient",
             Self::Tfidf => "tfidf",
             Self::NormalizeClr => "normalize_clr",
+            Self::NormalizeDsb => "normalize_dsb",
             Self::DownsampleCounts => "downsample_counts",
             Self::Lsi => "lsi",
             Self::Pca => "pca",
@@ -113,6 +116,7 @@ impl ChainStep {
             Self::RemoveAmbient => "corrected",
             Self::Tfidf => "tfidf",
             Self::NormalizeClr => "clr",
+            Self::NormalizeDsb => "dsb",
             Self::DownsampleCounts => "downsampled",
             Self::Lsi => "X_lsi",
             Self::Pca => "X_pca",
@@ -136,6 +140,7 @@ impl ChainStep {
             | Self::Scale
             | Self::NormalizePearsonResiduals
             | Self::NormalizeClr
+            | Self::NormalizeDsb
             | Self::DownsampleCounts
             | Self::RegressOut
             | Self::RemoveAmbient

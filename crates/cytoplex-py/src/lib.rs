@@ -14,6 +14,7 @@ pub mod concat;
 pub mod convert;
 pub mod data_access;
 pub mod deseq2;
+pub mod dsb;
 pub mod errors;
 pub mod expr;
 pub mod from_anndata;

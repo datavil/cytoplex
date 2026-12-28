@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use cytoplex_core::{BinaryOp, CellExpr, Expr, FeatureExpr, Literal};
 use cytoplex_plan::{
-    ClrPer, Cluster, ClusterMethod, CountTarget, HvgFlavor, Member, Metric, NeighborSearch,
+    ClrPer, Cluster, ClusterMethod, CountTarget, Dsb, HvgFlavor, Member, Metric, NeighborSearch,
     Neighbors, OptimizeOptions, OptimizedPlan, Output, Plan, SampleSize, Sink, all_members,
     optimize,
 };
@@ -827,6 +827,7 @@ enum Step {
     Sample(SampleSize, bool),
     Downsample(CountTarget, &'static str, &'static str),
     Clr(ClrPer, &'static str, &'static str),
+    Dsb(bool, bool, &'static str, &'static str),
     NormalizeTotal(Option<f64>, &'static str, &'static str),
     Log1p(&'static str, &'static str),
     Scale(bool, Option<f64>, &'static str, &'static str),
@@ -868,6 +869,13 @@ fn step() -> impl Strategy<Value = Step> {
             prop::sample::select(vec!["a", "b", "counts"])
         )
             .prop_map(|(per, layer, into)| Step::Clr(per, layer, into)),
+        1 => (
+            any::<bool>(),
+            any::<bool>(),
+            prop::sample::select(vec!["a", "b", "counts"]),
+            prop::sample::select(vec!["a", "b", "counts"])
+        )
+            .prop_map(|(denoise, control, layer, into)| Step::Dsb(denoise, control, layer, into)),
         3 => (proptest::option::of(1.0..1e4_f64), layers(), layers())
             .prop_map(|(sum, layer, into)| Step::NormalizeTotal(sum, layer, into)),
         3 => (layers(), layers()).prop_map(|(layer, into)| Step::Log1p(layer, into)),
@@ -894,6 +902,23 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
+/// A background of every feature the plan may have, with an isotype control if asked.
+fn dsb(plan: &Plan, denoise: bool, control: bool) -> Dsb {
+    let feature_ids: Arc<[String]> = plan.features().into();
+    let n = feature_ids.len();
+    Dsb {
+        means: (0..n).map(|feature| 2.5 + feature as f64 / 8.0).collect(),
+        stds: (0..n).map(|feature| 0.25 + feature as f64 / 16.0).collect(),
+        denoise,
+        isotype_controls: feature_ids
+            .iter()
+            .take(usize::from(control))
+            .cloned()
+            .collect(),
+        feature_ids,
+    }
+}
+
 fn apply(plan: &Arc<Plan>, step: Step) -> Option<Arc<Plan>> {
     match step {
         Step::DefaultLayer(layer) => plan.with_default_layer(layer),
@@ -906,6 +931,9 @@ fn apply(plan: &Arc<Plan>, step: Step) -> Option<Arc<Plan>> {
             plan.downsample_counts(Some(layer), into, target, 5)
         }
         Step::Clr(per, layer, into) => plan.normalize_clr(Some(layer), into, per),
+        Step::Dsb(denoise, control, layer, into) => {
+            plan.normalize_dsb(Some(layer), into, dsb(plan, denoise, control))
+        }
         Step::NormalizeTotal(sum, layer, into) => plan.normalize_total(sum, Some(layer), into),
         Step::Log1p(layer, into) => plan.log1p(Some(layer), into),
         Step::Pearson(clip, layer, into) => {

@@ -124,6 +124,8 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "regress_out",
         "tfidf",
         "normalize_clr",
+        "normalize_dsb",
+        "dsb_background",
         "lsi",
         "harmony_integrate",
         "highly_variable_genes",

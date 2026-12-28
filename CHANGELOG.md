@@ -28,6 +28,12 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
   `clr`. `per="cell"`, the default, takes the mean over each cell's proteins and evens out the depth
   of the cells; `per="feature"` takes it over each protein's cells, which is the default of muon and
   Seurat. How to: [Several modalities](docs/guide/modalities.md#normalize-the-proteins). (#60)
+- `normalize_dsb()` normalizes protein counts by the background of the empty droplets and removes the
+  noise of each cell, as the R package `dsb` and muon's `prot.pp.dsb`, into the dense layer `dsb`.
+  `dsb_background()` on the raw matrix gives that background: the mean and standard deviation of each
+  protein over the droplets that hold no cell. Isotype controls are optional. Values are standard deviations
+  above the empty droplets and may be negative. How to:
+  [Several modalities](docs/guide/modalities.md#with-the-empty-droplets-dsb). (#61)
 - `sink_h5mu("clean.h5mu")` writes a store with modalities as a MuData file for `mudata` and `muon`:
   each modality as `sink_h5ad` writes it, and the joint cells, embeddings and graphs, those computed in the plan
   included. `layer=` names the matrix that becomes `X`, for all modalities or for each. Memory is about

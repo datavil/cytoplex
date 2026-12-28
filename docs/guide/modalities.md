@@ -232,6 +232,55 @@ matrix with the genes in it, and remove proteins that did not work before it. Se
 formula, which this is, never gives a negative value; it is not the centred log-ratio of the
 textbook, whose values sum to 0 in every cell.
 
+### With the empty droplets: dsb
+
+Antibodies that float free in the sample give every droplet some counts, also those without a cell.
+If you have the raw matrix of the same sample, the one with every barcode (`raw_feature_bc_matrix`
+of Cell Ranger), `normalize_dsb` uses its empty droplets to tell a bound protein from this background,
+as the R package `dsb` does. Convert the raw matrix like the filtered one, then:
+
+```python
+raw = cp.scan("raw.cpx").modality("protein")
+protein = store.modality("protein")
+
+background = raw.dsb_background(protein, layer="counts")
+protein = protein.normalize_dsb(background, layer="counts")
+protein.sink_zarr("protein_dsb.cpx")
+```
+
+1. **`dsb_background` reads the raw matrix now** and gives a small table: the mean and the standard
+   deviation of `log(count + 10)` of each protein, over the empty droplets. A droplet is empty if it is
+   none of the cells you pass and has 32 to 999 protein counts (`min_counts`, `max_counts`). The best range
+   depends on how deep the proteins were sequenced, so look at the totals of the raw matrix. The column
+   `n_droplets` says how many were found: there should be thousands.
+2. **`normalize_dsb` subtracts that mean and divides by that standard deviation.** It then removes
+   the noise of each cell, estimated from the proteins the cell does not bind. If your panel has isotype
+   controls, name them, as they make this estimate better:
+   `isotype_controls=["Mouse-IgG1", "Rat-IgG2b"]`. `denoise=False` leaves this second step out.
+
+**What the values mean.** 0 is the level of an empty droplet, and 5 is five standard deviations above
+it. That makes a threshold such as 3 or 4 meaningful for each protein. Values can be negative, and
+the layer is dense: every protein has a value in every cell. So:
+
+- Use the layer as it is for `pca`, `neighbors`, plots and thresholds. Do not run `normalize_total`,
+  `log1p` or `normalize_clr` on it; they are for counts.
+- `scale` is not needed. The values share a unit already.
+- `rank_genes_groups` ranks proteins by it well, but the fold changes it reports assume logarithms of
+  counts and mean nothing here.
+- Give it the proteins alone. On a matrix with all the genes the layer would be huge.
+
+**What can go wrong:**
+
+- *Fewer than 2 droplets are empty*: the store is the filtered matrix, or the range does not fit.
+- *No cell_id of it is in the raw store*: the cells were renamed, for example by `concat`. Run dsb on each
+  sample before you combine them. Each sample has its own background anyway.
+- *No background variation*: a protein has the same count in every empty droplet, often 0. Take it out
+  before the step, or let more droplets in.
+- *Hardly varies* (a warning): the standard deviation of a protein is below 0.05, so its values become very
+  large. Check that protein.
+
+No raw matrix? Use `normalize_clr`.
+
 ## Split an atlas loaded as one matrix
 
 A 10x file converted without `modalities=` gives one atlas with genes and proteins side by side.

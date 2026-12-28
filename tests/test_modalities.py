@@ -24,6 +24,7 @@ import numpy as np
 import polars as pl
 import pytest
 from cytoplex import cell_column, col, feature_column
+from numpy.typing import NDArray
 from polars.testing import assert_frame_equal
 
 N_CELLS = 60
@@ -49,11 +50,22 @@ def _convert(
     folder: Path, name: str, cells: list[str], features: list[str], kind: str
 ) -> Path:
     """The folder store ``name`` of random counts of ``cells`` by ``features``."""
-    source = folder / f"{name}_mtx"
-    source.mkdir()
     counts = np.random.default_rng(len(features)).poisson(
         2.0, (len(features), len(cells))
     )
+    return _write_mtx(folder, name, cells, features, kind, counts)
+
+
+def _write_mtx(
+    folder: Path,
+    name: str,
+    cells: list[str],
+    features: list[str],
+    kind: str,
+    counts: NDArray[np.int64],
+) -> Path:
+    source = folder / f"{name}_mtx"
+    source.mkdir()
     rows, columns = counts.nonzero()
     lines = [
         "%%MatrixMarket matrix coordinate integer general",
@@ -292,6 +304,11 @@ def test_what_needs_a_matrix_lists_the_modalities(
         lambda: atlas.scale(),
         lambda: atlas.tfidf(layer="counts"),
         lambda: atlas.normalize_clr(layer="counts"),
+        lambda: atlas.normalize_dsb(
+            pl.DataFrame({"feature_id": ["a"], "mean": [1.0], "std": [1.0]}),
+            layer="counts",
+        ),
+        lambda: atlas.dsb_background(None, layer="counts"),
         lambda: atlas.highly_variable_genes(n_top_genes=2),
         lambda: atlas.pca(n_components=2, seed=0),
         lambda: atlas.lsi(n_components=2, seed=0),
@@ -628,6 +645,21 @@ def test_two_modalities_concatenate_like_stores(cite: Cite, tmp_path: Path) -> N
     assert cytoplex.scan(target).shape == (2 * N_CELLS, 12)
 
 
+def _raw_proteins(cite: Cite, target: Path) -> None:
+    """A store whose modality ``protein`` is a raw matrix: the droplets of ``cite`` and 200 empty
+    ones of about 40 counts."""
+    folder = target.absolute().parent / "raw"
+    folder.mkdir()
+    proteins = cytoplex.scan(cite.protein).features.to_polars()["feature_id"].to_list()
+    droplets = [f"empty{index}" for index in range(200)]
+    counts = np.random.default_rng(1).poisson(10.0, (4, 200))
+    empty = _write_mtx(folder, "empty", droplets, proteins, "Antibody Capture", counts)
+    cytoplex.concat([cite.protein, empty], folder / "all.cpx")
+    raw = cytoplex.scan(folder / "all.cpx")
+    atlases = {"rna": cytoplex.scan(cite.rna), "protein": raw}
+    cytoplex.sink_modalities(atlases, target, cells="all")
+
+
 def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) -> None:
     # The two sections on 10x files are tested in test_convert_modalities.py, the one on MuData
     # files in test_convert_h5mu.py.
@@ -636,13 +668,19 @@ def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) 
     others = ("Make one from a", "Split an atlas loaded as one matrix")
     text = "".join(each for each in sections if not each.startswith(others))
     snippets = re.findall(r"^```python\n(.*?)^```", text, re.DOTALL | re.MULTILINE)
-    assert len(snippets) == 9
+    assert len(snippets) == 10
     monkeypatch.chdir(cite.path.parent)
+    _raw_proteins(cite, Path("raw.cpx"))
     names: dict[str, object] = {}
     for snippet in snippets:
         exec(compile(snippet, str(page), "exec"), names)  # noqa: S102
     assert cytoplex.scan("rna.cpx").shape == (N_CELLS, 12)
     assert cytoplex.scan("protein.cpx").layers == ["clr", "counts"]
+    normalized = cytoplex.scan("protein_dsb.cpx")
+    assert (normalized.shape, normalized.layers) == (
+        (N_CELLS - 5, 4),
+        ["counts", "dsb"],
+    )
     assert cytoplex.scan("joint.cpx").modalities == ["rna", "protein"]
     assert Path("clean.h5mu").read_bytes().startswith(b"MuData")
     clean = cytoplex.scan("clean.cpx")

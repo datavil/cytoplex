@@ -293,6 +293,7 @@ fn note(node: &Plan) -> Option<String> {
                  implicitly"
             )),
             CrossCellOp::NormalizePearsonResiduals { into, .. }
+            | CrossCellOp::NormalizeDsb { into, .. }
             | CrossCellOp::RegressOut { into, .. } => Some(format!(
                 "densifies: stores every feature of every cell in {into:?} (see estimate()); \
                  keep the features you need first, such as filter(feature_column(\

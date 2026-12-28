@@ -23,7 +23,7 @@ use cytoplex_error::CytoplexError;
 use cytoplex_exec::SinkMode;
 use cytoplex_plan::{
     AggregateHow, AmbientRna, AnnotateCellTypes, CellCycle, CellTypeModel, ChainStep, Cluster,
-    ClusterMethod, CountTarget, DeviceRequest, Diffmap, Dpt, Explain, HarmonyIntegrate, Lsi,
+    ClusterMethod, CountTarget, DeviceRequest, Diffmap, Dpt, Dsb, Explain, HarmonyIntegrate, Lsi,
     Metacells, Neighbors, PearsonResiduals, PhysicalOptions, Plan, RestrictTo, SampleSize,
     ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, TransferLabels, Tsne, Umap, one_of,
 };
@@ -40,7 +40,8 @@ use crate::handles::{PyEmbedding, PyGraph, PyMatrix, PyTable};
 use crate::pca_features::PcaFeatures;
 use crate::run::run_plan;
 use crate::{
-    ambient_profile, chain, deseq2, gene_network, handoff, join_frame, paga, rank_genes, terminal,
+    ambient_profile, chain, deseq2, dsb, gene_network, handoff, join_frame, paga, rank_genes,
+    terminal,
 };
 
 /// A lazy, immutable plan over a cytoplex store.
@@ -1642,6 +1643,108 @@ impl Atlas {
             let into = (self.plan).into_or_default(ChainStep::NormalizeClr, into)?;
             self.plan.normalize_clr(layer, &into, per)
         });
+        self.derive(py, plan)
+    }
+
+    /// Normalize protein counts by the background of the empty droplets (the R package
+    /// ``dsb``'s ``DSBNormalizeProtein`` and muon's ``prot.pp.dsb``).
+    ///
+    /// Antibodies that float free in the sample give every droplet some counts. First, a
+    /// count ``x`` becomes ``(log(x + 10) - mean) / std``, with the mean and standard deviation
+    /// of its protein in ``background``: how far above the ambient level it is, 0 being that
+    /// level. Then, with ``denoise``, what the technical noise of each cell explains is taken
+    /// off. A cell's own background is the lower mean of two normal distributions fitted to its
+    /// values. With ``isotype_controls``, the noise is the first principal component of that
+    /// background and the controls; without them it is the background alone. A line is fitted
+    /// for each protein on the noise, and its slope times the noise is subtracted.
+    ///
+    /// Give it the proteins alone, isotype controls included: a modality, or a filter on
+    /// ``feature_type``. The layer is dense, and its values may be negative. Use it as it is
+    /// for ``pca``, plots and thresholds: ``normalize_total``, ``log1p`` and ``normalize_clr`` are
+    /// for counts. Computed in ``float64``, written as ``float32``.
+    ///
+    /// Parameters
+    /// ----------
+    /// background : polars.DataFrame
+    ///     What ``dsb_background`` gives for the raw matrix of the same sample:
+    ///     ``feature_id``, ``mean`` and ``std``, with every feature of this plan. Other columns
+    ///     and features are ignored.
+    /// isotype_controls : list of str or None, default=None
+    ///     The feature IDs of the isotype controls, antibodies that bind nothing in the
+    ///     sample. They improve the estimate of the noise; ``None`` does without.
+    /// denoise : bool, default=True
+    ///     Whether to take the noise of each cell off. ``False`` stops after the first step,
+    ///     which needs no pass over the cells.
+    /// layer : str or None, default=None
+    ///     The layer read, raw counts; ``None`` for the layer the latest step of the plan
+    ///     wrote, else the default layer.
+    /// into : str or None, default=None
+    ///     The layer written (a new name, or an existing layer to replace);
+    ///     ``None`` for ``"dsb"``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read, only ``background`` is copied.
+    ///
+    /// Warns
+    /// -----
+    /// UserWarning
+    ///     When the plan runs: a protein has a ``std`` below 0.05, which makes its values very
+    ///     large.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: ``background`` lacks a feature of the plan, has one twice, or has no
+    ///     variation for one (``std`` 0); an isotype control is listed twice, or given with
+    ///     ``denoise=False``; fewer than 3 features to denoise with. When the plan runs: the
+    ///     layer holds a negative value, NaN or infinity, or an isotype control has the same
+    ///     count in every cell.
+    ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the layer ``"dsb"``;
+    ///     pass ``into=`` to name the output.
+    /// ResolutionError
+    ///     ``CP-E210``: an isotype control is no feature of the plan. ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the
+    ///     plan has no default layer.
+    /// RemovedFeatureError
+    ///     ``CP-E203``: an earlier step removed an isotype control.
+    /// ExpressionError
+    ///     ``CP-E205``: ``background`` is not a ``polars.DataFrame``.
+    /// MissingMemberError
+    ///     ``CP-E109``: the layer is not in the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> import polars as pl
+    /// >>> proteins = ["ENSG01", "ENSG02", "ENSG03"]
+    /// >>> background = pl.DataFrame({"feature_id": proteins}).with_columns(mean=2.5, std=0.2)
+    /// >>> print(scan(store).normalize_dsb(background, denoise=False, layer="counts"))
+    /// NORMALIZE_DSB "counts" -> "dsb" background=3 features denoise=false
+    /// SCAN "..." (2 cells x 3 features)
+    #[pyo3(signature = (background, /, *, isotype_controls = None, denoise = true, layer = None, into = None))]
+    fn normalize_dsb(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "polars.DataFrame", imports = ("polars",)))]
+        background: &Bound<'_, PyAny>,
+        isotype_controls: Option<Vec<String>>,
+        denoise: bool,
+        layer: Option<&str>,
+        into: Option<&str>,
+    ) -> PyResult<Self> {
+        let (feature_ids, means, stds) = dsb::columns(py, background)?;
+        let plan = (self.plan)
+            .into_or_default(ChainStep::NormalizeDsb, into)
+            .and_then(|into| {
+                let params = Dsb {
+                    feature_ids: feature_ids.into(),
+                    means: means.into(),
+                    stds: stds.into(),
+                    denoise,
+                    isotype_controls: isotype_controls.unwrap_or_default().into(),
+                };
+                self.plan.normalize_dsb(layer, &into, params)
+            });
         self.derive(py, plan)
     }
 
@@ -3848,6 +3951,98 @@ impl Atlas {
             progress,
         };
         data_access::ambient_profile(py, function, &self.plan, layer, max_counts, args)
+    }
+
+    /// The background of each protein for ``normalize_dsb``: its level in the empty droplets
+    /// of a raw (unfiltered) matrix.
+    ///
+    /// Run it on a scan of the raw matrix, the one with every barcode, and give it the cells
+    /// of the same sample. A droplet counts as empty if it is none of ``cells`` and has
+    /// ``min_counts`` counts or more and fewer than ``max_counts``, over the proteins of
+    /// ``cells``. The defaults are the range of the ``dsb`` package's guide; look at the
+    /// totals of the raw matrix, as the best range depends on how deep the proteins were
+    /// sequenced. The guide also leaves out droplets with more than about 300 RNA counts:
+    /// filter the raw plan first to do that. Runs the plan now, reading only ``layer`` (R1),
+    /// a block at a time; nothing is written.
+    ///
+    /// Parameters
+    /// ----------
+    /// cells : Atlas or None
+    ///     The proteins of the cells, the atlas ``normalize_dsb`` will run on. Its cells are
+    ///     left out by ``cell_id``, and only its features are read. ``None`` if no droplet of
+    ///     this plan holds a cell and it has the proteins alone.
+    /// layer : str or None, default=None
+    ///     The layer of raw counts; ``None`` for the layer the latest step of the plan wrote,
+    ///     else the default layer.
+    /// min_counts : float, default=32
+    ///     A droplet with fewer counts is left out.
+    /// max_counts : float, default=1000
+    ///     A droplet with this many counts or more is not empty.
+    /// memory_limit : str or int or None, default=None
+    ///     The most memory this call may add to the process, as ``Atlas.collect`` takes it.
+    /// threads : int or None, default=None
+    ///     Threads that run the plan; ``None`` for one per CPU core. The result does not
+    ///     depend on it (R11).
+    /// progress : callable or None, default=None
+    ///     Called as ``progress(done, total)`` on the calling thread while the plan runs.
+    ///
+    /// Returns
+    /// -------
+    /// polars.DataFrame
+    ///     A new frame the caller owns (R2), one row per protein: ``feature_id``
+    ///     (``String``), ``mean`` and ``std`` (``Float64``, of ``log(counts + 10)`` over the
+    ///     empty droplets, the ``std`` over ``n - 1``) and ``n_droplets`` (``UInt64``, how many
+    ///     droplets these are, the same in every row).
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: fewer than 2 droplets are empty (a filtered matrix, or a range that
+    ///     does not fit), a feature of ``cells`` is not in this plan, none of its cells is in
+    ///     this store, the layer holds a negative value, NaN or infinity, or an argument
+    ///     that is not accepted.
+    /// ResolutionError
+    ///     ``CP-E211``: ``layer`` is ``None`` and the plan has no default layer.
+    /// MissingMemberError
+    ///     ``CP-E109``: ``layer`` is not a layer of the plan.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the plan cannot run within ``memory_limit``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(store).dsb_background(None, layer="counts", min_counts=0).columns
+    /// ['feature_id', 'mean', 'std', 'n_droplets']
+    #[gen_stub(override_return_type(type_repr = "polars.DataFrame", imports = ("polars",)))]
+    #[pyo3(signature = (cells, /, *, layer = None, min_counts = None, max_counts = None, memory_limit = None, threads = None, progress = None))]
+    #[allow(clippy::too_many_arguments)] // the documented keyword arguments
+    fn dsb_background<'py>(
+        &self,
+        py: Python<'py>,
+        cells: Option<PyRef<'py, Self>>,
+        layer: Option<&str>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        min_counts: Option<&Bound<'py, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
+        max_counts: Option<&Bound<'py, PyAny>>,
+        memory_limit: Option<&Bound<'py, PyAny>>,
+        threads: Option<&Bound<'py, PyAny>>,
+        progress: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let function = "Atlas.dsb_background";
+        let number = |name: &str, value, default| {
+            chain::optional_float(py, function, name, value).map(|value| value.unwrap_or(default))
+        };
+        let range = dsb::EmptyRange {
+            min_counts: number("min_counts", min_counts, 32.0)?,
+            max_counts: number("max_counts", max_counts, 1000.0)?,
+        };
+        let args = RunArgs {
+            memory_limit,
+            threads,
+            progress,
+        };
+        let cells = cells.map(|cells| Arc::clone(&cells.plan));
+        dsb::background(py, &self.plan, cells.as_ref(), layer, range, args)
     }
 
     /// Remove ambient RNA from the counts of each cell (SoupX's ``autoEstCont`` and

@@ -60,6 +60,9 @@ mod connectivities;
 mod cross_cell;
 mod diffmap;
 mod downsample;
+mod dsb;
+mod dsb_background;
+mod dsb_mixture;
 mod eigen_symmetric;
 mod elementwise;
 mod expression;
@@ -136,6 +139,8 @@ pub use connectivities::{
 };
 pub use diffmap::{DiffmapStatistics, DptStatistics};
 pub use downsample::DownsampleStatistics;
+pub use dsb::DsbStatistics;
+pub use dsb_background::DsbBackground;
 pub use feature_steps::Features;
 pub use gene_scores::GeneScoreStatistics;
 pub use harmony::{HarmonyResult, HarmonyStatistics, harmony};

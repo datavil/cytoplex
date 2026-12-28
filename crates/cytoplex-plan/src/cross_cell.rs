@@ -27,6 +27,8 @@
 //!   two embeddings as `pca` (see `lsi.rs`; issue #46).
 //! - `normalize_clr` writes layer `into` with the input's `nnz`, and is per-cell with a mean
 //!   per cell (issue #60, see `clr.rs`).
+//! - `normalize_dsb` writes layer `into`, dense, and is per-cell without `denoise` (issue #61,
+//!   see `dsb.rs`).
 //! - `scrublet` adds the cell columns of its doublet scores (`Float64`) and calls
 //!   (`Boolean`), replacing columns of the same names (task 6.12, see `scrublet.rs`).
 //! - `downsample_counts` writes layer `into` (`uint32`) with at most the input's `nnz`, and is
@@ -50,6 +52,7 @@ use crate::ambient_rna::AmbientRna;
 use crate::annotate::AnnotateCellTypes;
 use crate::clr::ClrPer;
 use crate::downsample::CountTarget;
+use crate::dsb::Dsb;
 use crate::gene_scores::{ScoreGeneSets, ScoreGenes};
 use crate::lsi::Lsi;
 use crate::names::MemberGroup;
@@ -173,6 +176,15 @@ pub enum CrossCellOp {
         into: String,
         /// What each geometric mean is of.
         per: ClrPer,
+    },
+    /// The dsb values of `layer`, as layer `into`.
+    NormalizeDsb {
+        /// The input layer (counts).
+        layer: String,
+        /// The output layer.
+        into: String,
+        /// The background and what is removed.
+        params: Dsb,
     },
     /// Counts of `layer` drawn at random until `target` are left, as layer `into`.
     DownsampleCounts {
@@ -372,6 +384,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::Pca { .. } => "PCA",
             CrossCellOp::Tfidf { .. } => "TFIDF",
             CrossCellOp::NormalizeClr { .. } => "NORMALIZE_CLR",
+            CrossCellOp::NormalizeDsb { .. } => "NORMALIZE_DSB",
             CrossCellOp::DownsampleCounts { .. } => "DOWNSAMPLE_COUNTS",
             CrossCellOp::Lsi { .. } => "LSI",
             CrossCellOp::Scrublet { .. } => "SCRUBLET",
@@ -395,6 +408,7 @@ impl LogicalNode for CrossCell {
             CrossCellOp::Pca { .. } => "pca",
             CrossCellOp::Tfidf { .. } => "tfidf",
             CrossCellOp::NormalizeClr { .. } => "normalize_clr",
+            CrossCellOp::NormalizeDsb { .. } => "normalize_dsb",
             CrossCellOp::DownsampleCounts { .. } => "downsample_counts",
             CrossCellOp::Lsi { .. } => "lsi",
             CrossCellOp::Scrublet { .. } => "scrublet",
@@ -420,6 +434,10 @@ impl LogicalNode for CrossCell {
             }
             | CrossCellOp::NormalizeClr {
                 per: ClrPer::Cell, ..
+            }
+            | CrossCellOp::NormalizeDsb {
+                params: Dsb { denoise: false, .. },
+                ..
             } => CellScope::PerCell,
             _ => CellScope::CrossCell,
         }
@@ -494,6 +512,11 @@ impl LogicalNode for CrossCell {
             CrossCellOp::NormalizeClr { layer, into, per } => {
                 write!(formatter, "{layer:?} -> {into:?} {per}")
             }
+            CrossCellOp::NormalizeDsb {
+                layer,
+                into,
+                params,
+            } => write!(formatter, "{layer:?} -> {into:?} {params}"),
             CrossCellOp::DownsampleCounts {
                 layer,
                 into,
@@ -614,6 +637,7 @@ impl Transform for CrossCell {
                 input.clone().with_layer(layer, false)
             }
             CrossCellOp::NormalizePearsonResiduals { into, .. }
+            | CrossCellOp::NormalizeDsb { into, .. }
             | CrossCellOp::RegressOut { into, .. } => {
                 let layer = LayerSchema {
                     name: into.clone(),
@@ -682,7 +706,8 @@ impl Transform for CrossCell {
             | CrossCellOp::RegressOut { into, .. }
             | CrossCellOp::RemoveAmbient { into, .. }
             | CrossCellOp::Tfidf { into, .. }
-            | CrossCellOp::NormalizeClr { into, .. } => Some(into),
+            | CrossCellOp::NormalizeClr { into, .. }
+            | CrossCellOp::NormalizeDsb { into, .. } => Some(into),
             CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Pca { .. }
             | CrossCellOp::Lsi { .. }
@@ -700,6 +725,7 @@ impl Transform for CrossCell {
             CrossCellOp::Scale { .. }
             | CrossCellOp::Tfidf { .. }
             | CrossCellOp::NormalizeClr { .. }
+            | CrossCellOp::NormalizeDsb { .. }
             | CrossCellOp::DownsampleCounts { .. }
             | CrossCellOp::NormalizePearsonResiduals { .. }
             | CrossCellOp::RegressOut { .. }

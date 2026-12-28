@@ -166,6 +166,7 @@ use crate::clr::ClrPer;
 use crate::cross_cell::{CrossCellOp, HvgFlavor, pca_components};
 use crate::device_placement::DeviceRequest;
 use crate::diffmap::diffmap_basis_columns;
+use crate::dsb::Dsb;
 use crate::estimate_tables::{
     ASSUMED_CATEGORY_BYTES, ASSUMED_STRING_BYTES, TableReads, table_bytes,
 };
@@ -1124,6 +1125,7 @@ fn held_input_bytes(node: &OptimizedNode, input: &PlanSchema, sizes: &BlockSizes
         | CrossCellOp::Lsi { layer, .. }
         | CrossCellOp::Tfidf { layer, .. }
         | CrossCellOp::NormalizeClr { layer, .. }
+        | CrossCellOp::NormalizeDsb { layer, .. }
         | CrossCellOp::DownsampleCounts { layer, .. }
         | CrossCellOp::Scrublet { layer, .. }
         | CrossCellOp::ScoreGenes { layer, .. }
@@ -1597,6 +1599,7 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
                     ClrPer::Cell => 0,
                     ClrPer::Feature => n_features * 16,
                 },
+                CrossCellOp::NormalizeDsb { params, .. } => dsb_sums_bytes(params, input),
                 // A feature's sums, in the pass and in its result (issue #87).
                 CrossCellOp::RegressOut { regressors, .. } => {
                     n_features * 8 * u128::from(regressors.sums_per_feature(input))
@@ -1660,6 +1663,33 @@ fn join_bytes(join: &JoinTable, n_cells: u128, n_features: u128) -> u128 {
         })
         .sum();
     axis * 4 + rows * (LOOKUP + RECORDED_ID) + 4 * text(join.ids()) + columns
+}
+
+/// What `normalize_dsb` holds per cell: its position and its background (8 bytes each, in
+/// vectors that grow by doubling and are joined pairwise).
+const DSB_CELL_BYTES: u128 = 72;
+
+/// The sums of a `normalize_dsb` pass (issue #61): per feature its sum and its product with
+/// each isotype control and the cells' background; none without `denoise`.
+fn dsb_sums_bytes(params: &Dsb, input: &PlanSchema) -> u128 {
+    if !params.denoise {
+        return 0;
+    }
+    let products = params.isotype_controls.len() as u128 + 2;
+    u128::from(input.atlas().n_features) * 8 * products
+}
+
+/// What `normalize_dsb` keeps (issue #61): the background and its IDs, with the copies a
+/// sink makes to record the plan (as `join_bytes`), the sums, and each cell's background.
+fn dsb_bytes(params: &Dsb, input: &PlanSchema) -> u128 {
+    let background = params.feature_ids.len() as u128
+        * (2 * (16 + RECORDED_VALUE) + 2 * u128::from(ASSUMED_STRING_BYTES));
+    let cells = if params.denoise {
+        u128::from(input.atlas().n_cells) * DSB_CELL_BYTES
+    } else {
+        0
+    };
+    background + dsb_sums_bytes(params, input) + cells
 }
 
 /// Clusters assumed for a column whose number of values the plan does not know (issue #39).
@@ -1787,6 +1817,7 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                         + numbers as u128 * (16 + RECORDED_VALUE)
                 }
                 CrossCellOp::RemoveAmbient { params, .. } => ambient_bytes(params, input),
+                CrossCellOp::NormalizeDsb { params, .. } => dsb_bytes(params, input),
                 CrossCellOp::TransferLabels { params, .. } => transfer_bytes(params, input),
                 // The feature sums and IDs, then what a cell's features count for: the
                 // targets as a sparse matrix, and AUCell's order of the features.

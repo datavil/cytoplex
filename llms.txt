@@ -913,6 +913,23 @@ NORMALIZE_CLR "counts" -> "clr" per=cell
 SCAN "..." (2 cells x 3 features)
 ```
 
+### Atlas.normalize_dsb
+
+```python
+Atlas.normalize_dsb(background: polars.DataFrame, /, *, isotype_controls: Sequence[str] | None = None, denoise: bool = True, layer: str | None = None, into: str | None = None) -> Atlas
+```
+
+Normalize protein counts by the background of the empty droplets (the R package ``dsb``'s ``DSBNormalizeProtein`` and muon's ``prot.pp.dsb``).
+
+```python
+>>> import polars as pl
+>>> proteins = ["ENSG01", "ENSG02", "ENSG03"]
+>>> background = pl.DataFrame({"feature_id": proteins}).with_columns(mean=2.5, std=0.2)
+>>> print(scan(store).normalize_dsb(background, denoise=False, layer="counts"))
+NORMALIZE_DSB "counts" -> "dsb" background=3 features denoise=false
+SCAN "..." (2 cells x 3 features)
+```
+
 ### Atlas.lsi
 
 ```python
@@ -1254,6 +1271,19 @@ The ambient RNA profile of a raw (unfiltered) matrix: what its empty droplets ho
 ```python
 >>> scan(store).ambient_profile(layer="counts").columns
 ['feature_id', 'counts', 'fraction']
+```
+
+### Atlas.dsb_background
+
+```python
+Atlas.dsb_background(cells: Atlas | None, /, *, layer: str | None = None, min_counts: float | None = None, max_counts: float | None = None, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> polars.DataFrame
+```
+
+The background of each protein for ``normalize_dsb``: its level in the empty droplets of a raw (unfiltered) matrix.
+
+```python
+>>> scan(store).dsb_background(None, layer="counts", min_counts=0).columns
+['feature_id', 'mean', 'std', 'n_droplets']
 ```
 
 ### Atlas.remove_ambient

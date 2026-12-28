@@ -160,6 +160,7 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
             CrossCellOp::Scale { layer, .. }
             | CrossCellOp::Tfidf { layer, .. }
             | CrossCellOp::NormalizeClr { layer, .. }
+            | CrossCellOp::NormalizeDsb { layer, .. }
             | CrossCellOp::DownsampleCounts { layer, .. }
             | CrossCellOp::Lsi { layer, .. }
             | CrossCellOp::NormalizePearsonResiduals { layer, .. }
@@ -277,6 +278,7 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
             CrossCellOp::Scale { into, .. }
             | CrossCellOp::Tfidf { into, .. }
             | CrossCellOp::NormalizeClr { into, .. }
+            | CrossCellOp::NormalizeDsb { into, .. }
             | CrossCellOp::DownsampleCounts { into, .. }
             | CrossCellOp::NormalizePearsonResiduals { into, .. }
             | CrossCellOp::RegressOut { into, .. } => {

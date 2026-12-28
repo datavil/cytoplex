@@ -50,6 +50,7 @@ mod diffmap;
 mod display_tree;
 mod downsample;
 mod dpt;
+mod dsb;
 mod estimate;
 mod estimate_aggregate;
 mod estimate_tables;
@@ -113,6 +114,7 @@ pub use device_placement::{BlockMoves, DEVICE_NAMES, DeviceRequest, Placement, p
 pub use diffmap::{DIFFMAP_MAX_COMPONENTS, DIFFMAP_MIN_COMPONENTS, Diffmap, diffmap_basis_columns};
 pub use downsample::CountTarget;
 pub use dpt::Dpt;
+pub use dsb::{DSB_MIN_FEATURES, DSB_PSEUDOCOUNT, Dsb, too_few_features};
 pub use estimate::{
     ASSUMED_NNZ_CHUNK_SIZE, ASSUMED_NNZ_SHARD_SIZE, BLOCK_OVERHEAD_PERCENT, CostEstimate,
     H5AD_CHUNK_BYTES, HDF5_LIBRARY_BYTES, HELD_BLOCK_BYTES, PCA_FIRST_CHECK, PCA_KEPT_DIRECTIONS,

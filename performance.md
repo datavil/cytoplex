@@ -3929,3 +3929,24 @@ adds to the process (muon's matrix is there before).
   the large matrix takes 0.52 s (`normalize_total` and `log1p`: 0.43 s; reading the counts: 0.01 s).
 - The values are the same: the largest relative difference to muon on `float64` counts is 6e-8 in
   both directions, on this sample and on `s1d3` (8,340 cells). 1 and 12 threads give the same bits.
+
+## dsb normalization of protein counts against muon (#61)
+
+Dec 28, 2026, Apple M4 Pro (12 cores), load 7 to 14, muon 0.2.2. The 140 proteins of the CITE-seq sample
+`s1d1`, and the same sample 12 times over, with 60,000 simulated empty droplets of 24 to 674 counts, as the sample
+is published without its own. One process per run; cytoplex: medians of 3 runs, muon: 1 run. The time is for
+`dsb_background`, `normalize_dsb` and a SciPy matrix of the result, reading two stores; muon has both matrices in memory.
+Peak: what the run adds to the process.
+
+| Cells | Isotype controls | cytoplex (s) | of it `dsb_background` (s) | CPU (s) | peak (MB) | muon (s) | CPU (s) | peak (MB) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 8,785 | none | 0.35 | 0.23 | 1.4 | 136 | 14.0 | 14.0 | 198 |
+| 8,785 | 6 | 0.35 | 0.22 | 1.4 | 138 | 14.1 | 14.0 | 198 |
+| 105,420 | 6 | 2.1 | 0.86 | 15.4 | 420 | not run | | |
+
+- **cytoplex is 40 times faster**, 10 times by CPU time. Both fit two mixtures to every cell; muon fits
+  each with a scikit-learn object. muon's time grows with the cells, so the larger matrix would take it
+  about 3 minutes.
+- The values after the noise is removed are not muon's: the two find another background for many cells
+  ([deviations.md](deviations.md), "`normalize_dsb` background of a cell"). They are those of the R
+  package's formula, to 1e-7.

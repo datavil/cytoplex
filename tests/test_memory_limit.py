@@ -73,6 +73,7 @@ TERMINALS = [
     "residual_pca",
     "tfidf_lsi",
     "clr",
+    "dsb",
     "gene_scores",
     "transferred_labels",
     "sample_downsample",
@@ -232,6 +233,19 @@ def _call(
         ).select("cell", "feature", **run)
         return lambda: _digest(frame.drop("cell_id").to_numpy())
 
+    def dsb() -> Callable[[], str]:
+        # Few features, as proteins are: the layer is dense.
+        ids = plan.features.to_polars()["feature_id"].to_list()[:150]
+        atlas = cytoplex.scan(str(store)).select_features(ids)
+        background = pl.DataFrame({"feature_id": ids}).with_columns(mean=2.4, std=0.3)
+        atlas = atlas.normalize_dsb(
+            background, isotype_controls=ids[:2], layer="counts"
+        )
+        frame = atlas.with_cells(
+            total=cytoplex.qc.total_counts(layer="dsb"),
+        ).select("total", **run)
+        return lambda: _digest(frame.drop("cell_id").to_numpy())
+
     def gene_scores() -> Callable[[], str]:
         ids = plan.features.to_polars()["feature_id"].to_list()
         network = pl.DataFrame({"source": ["a"] * 40, "target": ids[:40]})
@@ -349,6 +363,7 @@ def _call(
         residual_pca,
         tfidf_lsi,
         clr,
+        dsb,
         gene_scores,
         sample_downsample,
         cell_types,

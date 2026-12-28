@@ -25,6 +25,8 @@
 //! `tfidf` (issue #46): one pass of feature totals, then its apply pass (see `tfidf.rs`).
 //! `normalize_clr` (issue #60): one pass of the features' log sums with a mean per feature,
 //! none with one per cell, then its apply pass (see `clr.rs`).
+//! `normalize_dsb` (issue #61): one pass of the cells' backgrounds and their products with
+//! the features, none without `denoise`, then its apply pass (see `dsb.rs`).
 //! `downsample_counts` (issue #86): one pass of cell totals with a target for the matrix,
 //! none with one per cell, then its apply pass (see `downsample.rs`).
 //! `lsi` (issue #46): `pca`'s passes without the centring.
@@ -46,8 +48,8 @@ use std::sync::Arc;
 use cytoplex_core::FeatureExpr;
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
-    AMBIENT_PASSES, AmbientRna, AnnotateCellTypes, ClrPer, CountTarget, ElementwiseOp, HvgFlavor,
-    Lsi, MapElementwise, PearsonResiduals, Regressors, Scrublet, Tfidf, TransferLabels,
+    AMBIENT_PASSES, AmbientRna, AnnotateCellTypes, ClrPer, CountTarget, Dsb, ElementwiseOp,
+    HvgFlavor, Lsi, MapElementwise, PearsonResiduals, Regressors, Scrublet, Tfidf, TransferLabels,
 };
 use cytoplex_store::{CellBlock, CellValues};
 use polars::prelude::DataFrame;
@@ -56,6 +58,7 @@ use crate::ambient_rna::{AmbientAccumulator, AmbientPartial};
 use crate::annotate::{VoteTable, Votes, combine_votes};
 use crate::clr::{ClrMap, LogSums};
 use crate::downsample::{CellCounts, DownsampleMap};
+use crate::dsb::{DsbAccumulator, DsbSums};
 use crate::elementwise::{ElementwiseMaps, cell_totals};
 use crate::gene_scores::{FeatureSums, GeneScores};
 use crate::hvg_pass::{BatchColumn, GroupPartial, HvgAccumulator};
@@ -134,6 +137,12 @@ pub(crate) enum CrossCellKind {
         into: String,
         per: ClrPer,
     },
+    /// `normalize_dsb` of `layer` into layer `into`.
+    Dsb {
+        layer: String,
+        into: String,
+        params: Dsb,
+    },
     /// `downsample_counts` of `layer` into layer `into`.
     Downsample {
         layer: String,
@@ -200,6 +209,7 @@ impl CrossCellStage {
                 ClrPer::Cell => 0,
                 ClrPer::Feature => 1,
             },
+            CrossCellKind::Dsb { params, .. } => u32::from(params.denoise),
             CrossCellKind::Downsample { target, .. } => match target {
                 CountTarget::PerCell(_) => 0,
                 CountTarget::Total(_) => 1,
@@ -226,6 +236,7 @@ impl CrossCellStage {
             | CrossCellKind::RegressOut { layer, .. }
             | CrossCellKind::Tfidf { layer, .. }
             | CrossCellKind::Clr { layer, .. }
+            | CrossCellKind::Dsb { layer, .. }
             | CrossCellKind::Downsample { layer, .. }
             | CrossCellKind::Pca { layer, .. }
             | CrossCellKind::GeneScores { layer, .. }
@@ -257,6 +268,7 @@ impl CrossCellStage {
             | CrossCellKind::Pearson { .. }
             | CrossCellKind::Tfidf { .. }
             | CrossCellKind::Clr { .. }
+            | CrossCellKind::Dsb { .. }
             | CrossCellKind::GeneScores { .. }
             | CrossCellKind::Downsample { .. }
             | CrossCellKind::Transfer { .. }
@@ -304,6 +316,13 @@ impl CrossCellStage {
             CrossCellKind::Clr { layer, .. } => {
                 Accumulator::LogSums(layer.clone(), Box::new(LogSums::new(n_features)))
             }
+            CrossCellKind::Dsb {
+                layer,
+                into,
+                params,
+            } => Accumulator::Dsb(Box::new(DsbAccumulator::new(
+                layer, into, params, n_features,
+            ))),
             CrossCellKind::CellTypes { .. } => {
                 unreachable!("the pipeline makes the votes itself (Votes::new)")
             }
@@ -517,6 +536,9 @@ impl CrossCellStage {
             (Accumulator::Ambient(_), _) => {
                 unreachable!("the pipeline finishes it itself (AmbientAccumulator::finish)")
             }
+            (Accumulator::Dsb(_), _) => {
+                unreachable!("the pipeline finishes it itself (DsbAccumulator::finish)")
+            }
             (Accumulator::Rows(_), _) => {
                 unreachable!("the pipeline runs scrublet itself (ScrubletAccumulator::finish)")
             }
@@ -553,6 +575,8 @@ pub(crate) enum Accumulator {
     Transfer(Box<TransferAccumulator>),
     /// `scrublet`'s gathered rows.
     Rows(Box<ScrubletAccumulator>),
+    /// `normalize_dsb`'s background and sums.
+    Dsb(Box<DsbAccumulator>),
     /// `remove_ambient`'s sums, estimate and shares.
     Ambient(Box<AmbientAccumulator>),
 }
@@ -587,6 +611,8 @@ pub(crate) enum Partial {
     Transfer(Box<ProjectedRows>),
     /// Gathered rows (`scrublet`).
     Rows(Box<GatheredRows>),
+    /// The sums of `normalize_dsb`.
+    Dsb(Box<DsbSums>),
     /// A leaf of a `remove_ambient` pass.
     Ambient(Box<AmbientPartial>),
 }
@@ -633,6 +659,10 @@ impl Partial {
                 combine_votes(&mut left, right);
                 Self::Votes(left)
             }
+            (Self::Dsb(mut left), Self::Dsb(right)) => {
+                left.combine(*right);
+                Self::Dsb(left)
+            }
             (Self::Ambient(mut left), Self::Ambient(right)) => {
                 left.combine(*right);
                 Self::Ambient(left)
@@ -670,6 +700,7 @@ impl Accumulator {
             Self::Pca(pca) => Partial::Pca(Box::new(pca.leaf(pass))),
             Self::Transfer(_) => Partial::Transfer(Box::default()),
             Self::Rows(rows) => Partial::Rows(Box::new(rows.leaf())),
+            Self::Dsb(dsb) => Partial::Dsb(Box::new(dsb.leaf())),
             Self::Ambient(ambient) => Partial::Ambient(Box::new(ambient.leaf(pass))),
         }
     }
@@ -684,6 +715,7 @@ impl Accumulator {
             | Self::Regression(_)
             | Self::Tfidf(..)
             | Self::LogSums(..)
+            | Self::Dsb(_)
             | Self::Sums(_)
             | Self::CellCounts(..)
             | Self::Votes(_)
@@ -707,6 +739,7 @@ impl Accumulator {
             | Self::Regression(_)
             | Self::Tfidf(..)
             | Self::LogSums(..)
+            | Self::Dsb(_)
             | Self::Sums(_)
             | Self::CellCounts(..)
             | Self::Votes(_)
@@ -772,6 +805,7 @@ impl Accumulator {
                 transfer.fold(partial, layer, block)
             }
             (Self::Rows(rows), Partial::Rows(partial)) => rows.fold(partial, layer, block),
+            (Self::Dsb(dsb), Partial::Dsb(sums)) => dsb.fold(sums, layer, block),
             (Self::Ambient(ambient), Partial::Ambient(partial)) => {
                 ambient.fold(pass, partial, layer, block)
             }
@@ -882,6 +916,8 @@ impl Accumulator {
             (Self::Transfer(transfer), None) => transfer.end_pass(None),
             (Self::Rows(rows), Some(Partial::Rows(reduced))) => rows.end_pass(Some(*reduced)),
             (Self::Rows(rows), None) => rows.end_pass(None),
+            (Self::Dsb(dsb), Some(Partial::Dsb(reduced))) => dsb.end_pass(Some(*reduced))?,
+            (Self::Dsb(dsb), None) => dsb.end_pass(None)?,
             (Self::Ambient(ambient), Some(Partial::Ambient(reduced))) => {
                 ambient.end_pass(pass, Some(*reduced))?;
             }

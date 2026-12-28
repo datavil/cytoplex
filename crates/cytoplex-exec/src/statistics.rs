@@ -21,6 +21,7 @@ use crate::annotate::CellTypeStatistics;
 use crate::clr::ClrStatistics;
 use crate::diffmap::{DiffmapStatistics, DptStatistics};
 use crate::downsample::DownsampleStatistics;
+use crate::dsb::DsbStatistics;
 use crate::gene_scores::GeneScoreStatistics;
 use crate::harmony::HarmonyStatistics;
 use crate::leiden::ClusterStatistics;
@@ -326,6 +327,8 @@ pub enum NodeStatistics {
     Tfidf(Box<TfidfStatistics>),
     /// `normalize_clr`: each feature's geometric mean (issue #60).
     Clr(Box<ClrStatistics>),
+    /// `normalize_dsb`: the background of each cell and the features' slopes (issue #61).
+    Dsb(Box<DsbStatistics>),
     /// `downsample_counts`: the counts of the matrix before it (issue #86).
     Downsample(Box<DownsampleStatistics>),
     /// `pca`: the embedding, loadings and variances (task 6.5); `lsi`'s too (issue #46).

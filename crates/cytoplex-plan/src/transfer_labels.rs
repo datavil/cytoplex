@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clr::ClrPer;
 use crate::cross_cell::CrossCellOp;
+use crate::dsb::Dsb;
 use crate::members::{Member, node_writes};
 use crate::names::MemberGroup;
 use crate::neighbors::Metric;
@@ -329,6 +330,10 @@ fn fitted_to_its_cells(node: &Plan) -> bool {
                 | CrossCellOp::Tfidf { .. }
                 | CrossCellOp::NormalizeClr {
                     per: ClrPer::Feature,
+                    ..
+                }
+                | CrossCellOp::NormalizeDsb {
+                    params: Dsb { denoise: true, .. },
                     ..
                 }
         )
