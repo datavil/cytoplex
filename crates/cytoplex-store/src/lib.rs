@@ -49,6 +49,7 @@ mod import_file;
 mod import_h5;
 mod import_h5_matrix;
 mod import_h5ad;
+mod import_h5mu;
 mod import_ids;
 mod import_members;
 mod import_modalities;
@@ -111,6 +112,7 @@ pub use h5ad_writer::{H5AD_CHUNK_ENTRIES, H5adWriter};
 pub use import_convert::{
     ConvertOptions, DEFAULT_IMPORT_BUDGET_BYTES, DEFAULT_MAIN_LAYER, convert,
 };
+pub use import_h5mu::refuse_mudata;
 pub use import_ids::OnDuplicateIds;
 pub use layer_io::{read_layer, write_layer};
 pub use layer_open::ValueDtype;

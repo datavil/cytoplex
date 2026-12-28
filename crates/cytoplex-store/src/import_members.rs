@@ -83,11 +83,26 @@ pub(crate) fn plan_members(
     n_cells: u64,
     n_features: u64,
 ) -> Result<MemberPlan<'_>, CytoplexError> {
+    let groups = ["obsm", "varm", "obsp", "varp"];
+    plan_members_of(file, n_cells, n_features, &groups, &[])
+}
+
+/// [`plan_members`] of `groups` only, without the members whose paths are in `skipped`.
+///
+/// # Errors
+/// As [`plan_members`].
+pub(crate) fn plan_members_of<'a>(
+    file: &'a InputFile,
+    n_cells: u64,
+    n_features: u64,
+    groups: &[&str],
+    skipped: &[String],
+) -> Result<MemberPlan<'a>, CytoplexError> {
     let mut plan = MemberPlan {
         members: Vec::new(),
         left_out: Vec::new(),
     };
-    for group in ["obsm", "varm", "obsp", "varp"] {
+    for &group in groups {
         if !file.exists(group) {
             continue;
         }
@@ -97,6 +112,9 @@ pub(crate) fn plan_members(
         }
         for name in file.member_names(group)? {
             let member = format!("{group}/{name}");
+            if skipped.contains(&member) {
+                continue;
+            }
             let is_graph = group == "obsp";
             let problem = if group == "varp" {
                 Some("graphs of features are not stored".to_owned())

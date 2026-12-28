@@ -29,8 +29,10 @@ pub(crate) fn open(path: &Path, text: &str) -> Result<File, CytoplexError> {
     File::open(path).map_err(|error| CytoplexError::UnsupportedInput {
         path: text.to_owned(),
         problem: format!("it is not a readable HDF5 file ({error})"),
-        accepted: "pass an .h5ad file written by anndata or a 10x .h5 file written by Cell Ranger"
-            .to_owned(),
+        accepted:
+            "pass an .h5ad file written by anndata, an .h5mu file written by mudata or a 10x \
+                   .h5 file written by Cell Ranger"
+                .to_owned(),
     })
 }
 
@@ -102,6 +104,21 @@ fn utf8(bytes: &[u8]) -> Option<String> {
 /// A boolean attribute (`numpy.bool_` is an HDF5 enum), or `None`.
 pub(crate) fn attr_bool(location: &Location, name: &str) -> Option<bool> {
     location.attr(name).ok()?.read_scalar::<bool>().ok()
+}
+
+/// An integer attribute, `absent` if there is none, or `None` if it is something else.
+pub(crate) fn attr_i64(location: &Location, name: &str, absent: i64) -> Option<i64> {
+    let names = location.attr_names().ok()?;
+    if !names.iter().any(|found| found == name) {
+        return Some(absent);
+    }
+    let attribute = location.attr(name).ok()?;
+    match attribute.dtype().ok()?.to_descriptor().ok()? {
+        TypeDescriptor::Integer(_) | TypeDescriptor::Unsigned(_) => {
+            attribute.read_scalar::<i64>().ok()
+        }
+        _ => None,
+    }
 }
 
 /// A 1-d integer attribute such as `shape`, or `None`.

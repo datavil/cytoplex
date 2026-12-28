@@ -298,6 +298,15 @@ Points to handle:
 - A `.h5mu` file starts with a 512-byte header that names its format. `mudata` reads a file
   without it, but warns, so the export writes it.
 
+The import was built in #58, which settled what this section left open:
+
+- The global copy of a column can differ from the modality's. The modality's is kept, as `mudata`
+  does when it reads the file, and a warning names the other one.
+- Only the index gives the cell IDs. With `on_duplicate_ids="suffix"` repeated cells are told
+  apart by `obsmap`.
+- The warning also names a global `uns`, and `var`, `varm` and `varp` where they hold more than copies.
+- A file with one modality keeps it as a modality.
+
 Sources: MuData's
 [format specification](https://github.com/scverse/mudata/blob/main/docs/io/spec.md),
 [data model](https://github.com/scverse/mudata/blob/main/docs/io/mudata.md),

@@ -28,6 +28,34 @@ cells of the file.
 Without `modalities=`, all features end up in one matrix. That needs care before normalizing:
 see [below](#split-an-atlas-loaded-as-one-matrix).
 
+## Make one from a MuData file
+
+```python
+cp.convert("cite.h5mu", "cite.cpx")
+```
+
+An `.h5mu` file, as `mudata` and `muon` write it, has its modalities already, so there is nothing to
+name. They keep their names and their order, and each has the layers, columns, embeddings and graphs that
+`convert` reads from an `.h5ad` file. What the file holds for all of them together, `obs`, `obsm` and
+`obsp`, becomes what the store's modalities share.
+
+Good to know:
+
+- **Different cells are fine.** Cells are matched by their name. The store as a whole lists the cells
+  of the file's `obs`, in that order.
+- **Columns such as `rna:n_genes`** in the shared `obs` are MuData's copies of a modality's column. A
+  copy is dropped, and a column that only the shared table has is moved to its modality.
+  If the copy and the original differ, you keep the original and a warning tells you.
+- **What a store has no place for** is named in a warning: `uns`, and `var`, `varm` and `varp` of all
+  modalities together.
+- **The options** of `convert` count for each modality. `layer="counts"` names the matrix `X` of
+  each, `raw_layer=` is for those that have a `raw`, and `symbol=` for those that have the column.
+- **Refused** ([`CP-E120`](../errors.md#cp-e120)): files whose modalities share genes instead of cells
+  (`axis=1` or `-1`), a MuData inside another one, and MuData `.zarr` folders. The message says what to
+  do.
+
+`scan` does not open an `.h5mu` file directly; convert it first.
+
 ## Open the store and take one modality
 
 ```python

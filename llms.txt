@@ -170,6 +170,8 @@ With proteins in the file, one modality for each feature type:
 >>> cite = cp.scan(folder / "cite.cpx")
 >>> cite.modalities, cite.modality("rna").shape, cite.modality("protein").shape
 (['rna', 'protein'], (2, 2), (2, 1))
+
+A MuData file has its modalities already: ``cp.convert("cite.h5mu", "cite.cpx")``.
 ```
 
 ### feature_column

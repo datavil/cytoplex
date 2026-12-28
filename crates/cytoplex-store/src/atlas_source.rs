@@ -28,6 +28,7 @@ use crate::h5ad_source::{
     h5ad_embedding, h5ad_graph, h5ad_left_out, h5ad_schema, h5ad_table, h5ad_x_layer, is_anndata,
 };
 use crate::import_file::input_stamp;
+use crate::import_h5mu::refuse_mudata;
 use crate::layer_io::read_layer;
 use crate::layer_open::ValueDtype;
 use crate::modalities::modality_path;
@@ -81,9 +82,10 @@ impl AtlasSource {
     /// there (issue 77).
     ///
     /// # Errors
-    /// Those of [`open_atlas_schema`] if there is no store.
+    /// Those of [`open_atlas_schema`] if there is no store; `CP-E120` for a MuData file.
     pub fn scan_store(path: impl Into<PathBuf>) -> Result<Self, CytoplexError> {
         let source = Self::new(path, None);
+        refuse_mudata(&source.path)?;
         match source.stamp() {
             Ok(stamp) => Ok(source.with_scanned(Some(stamp))),
             Err(error) => Err(source.schema().err().unwrap_or(error)),
@@ -102,10 +104,11 @@ impl AtlasSource {
     /// is refused once the file is another version (task 2.11).
     ///
     /// # Errors
-    /// `CP-E110` if there is no file.
+    /// `CP-E110` if there is no file, `CP-E120` if it is a MuData file.
     pub fn scan_h5ad(path: impl Into<PathBuf>, options: H5adScan) -> Result<Self, CytoplexError> {
         let path = path.into();
         let file = Some(input_stamp(&path)?);
+        refuse_mudata(&path)?;
         Ok(Self {
             path,
             h5ad: Some(H5adScan { file, ..options }),

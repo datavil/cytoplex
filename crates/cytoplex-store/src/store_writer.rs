@@ -832,7 +832,7 @@ impl StoreWriter {
 }
 
 /// Check what [`StoreWriter::create`] and [`StoreWriter::modality`] are given.
-fn check_inputs(
+pub(crate) fn check_inputs(
     features: &DataFrame,
     layers: &[LayerSpec],
     tiling: Tiling,

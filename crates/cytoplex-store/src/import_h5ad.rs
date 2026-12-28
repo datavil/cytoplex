@@ -127,12 +127,23 @@ fn has_encoded_tables(file: &InputFile) -> Result<bool, CytoplexError> {
     Ok(true)
 }
 
+/// Where the IDs of a dataframe come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IdSource {
+    /// The column with the ID column's name, else the index (format.md §5.2).
+    ColumnOrIndex,
+    /// The index, which links the tables of a MuData file. A column with the ID column's
+    /// name is left out.
+    Index,
+}
+
 /// Read an AnnData input: tables now, matrices as row sources; `raw/X` as the last layer
 /// if `raw_layer` names it.
 pub(crate) fn read_h5ad<'a>(
     file: &'a InputFile,
     x_layer: Option<&str>,
     raw_layer: Option<&str>,
+    cell_ids: IdSource,
     budget_bytes: u64,
     block_rows: u64,
 ) -> Result<Import<'a>, CytoplexError> {
@@ -142,8 +153,15 @@ pub(crate) fn read_h5ad<'a>(
         checked_encoding(file, "/", &root, OLD_ANNDATA)?;
     }
     let mut ordered = Vec::new();
-    let cells = read_dataframe(file, "obs", TableAxis::Cells, None, &mut ordered)?;
-    let features = read_dataframe(file, "var", TableAxis::Features, None, &mut ordered)?;
+    let cells = read_dataframe(file, "obs", TableAxis::Cells, cell_ids, None, &mut ordered)?;
+    let features = read_dataframe(
+        file,
+        "var",
+        TableAxis::Features,
+        IdSource::ColumnOrIndex,
+        None,
+        &mut ordered,
+    )?;
     let shape = (cells.height() as u64, features.height() as u64);
     let mut layers = Vec::new();
     let mut default_layer = None;
@@ -242,7 +260,10 @@ fn check_raw_features(file: &InputFile) -> Result<(), CytoplexError> {
 }
 
 /// The index of the dataframe group `member`.
-fn index_values(file: &InputFile, member: &str) -> Result<Vec<Option<String>>, CytoplexError> {
+pub(crate) fn index_values(
+    file: &InputFile,
+    member: &str,
+) -> Result<Vec<Option<String>>, CytoplexError> {
     let group = file.group(member, "store obs and var as anndata dataframes")?;
     string_element(
         file,
@@ -350,11 +371,12 @@ pub(crate) fn expect_kind(
 ///
 /// The IDs are the index, unless a column has the ID column's name (`to_anndata` with
 /// `var_names` keeps them there): then that column is, and the index, if it has a name of
-/// its own, becomes a column (format.md §12).
+/// its own, becomes a column (format.md §12). [`IdSource::Index`] leaves that column out.
 pub(crate) fn read_dataframe(
     file: &InputFile,
     member: &str,
     axis: TableAxis,
+    ids: IdSource,
     only: Option<&[&str]>,
     ordered: &mut Vec<(TableAxis, String)>,
 ) -> Result<DataFrame, CytoplexError> {
@@ -396,7 +418,7 @@ pub(crate) fn read_dataframe(
     };
     let id_name = axis.id_column();
     let mut columns: Vec<Column> = Vec::with_capacity(column_order.len() + 2);
-    if column_order.iter().any(|name| name == id_name) {
+    if ids == IdSource::ColumnOrIndex && column_order.iter().any(|name| name == id_name) {
         let (ids, _) = read_column(id_name)?;
         columns.push(text_ids(file, member, ids)?.into_column());
         let named = index != UNNAMED_INDEX && index != id_name && !column_order.contains(&index);
@@ -518,7 +540,11 @@ fn nan_to_null(series: Series) -> Series {
 
 /// One dataframe column as a series named `name`, and whether it is an ordered
 /// categorical.
-fn column(file: &InputFile, member: &str, name: &str) -> Result<(Series, bool), CytoplexError> {
+pub(crate) fn column(
+    file: &InputFile,
+    member: &str,
+    name: &str,
+) -> Result<(Series, bool), CytoplexError> {
     let accepted = "store columns as numeric or boolean arrays, strings, categoricals or nullable integers, booleans or strings";
     if let Some(dataset) = file.find_array(member)? {
         let kind = checked_encoding(file, member, &dataset, accepted)?;

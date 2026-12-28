@@ -337,13 +337,25 @@ matrix in ``obsm``, a name with other characters than letters, digits, ``_``, ``
 ``-``, all of ``varp``) is left out, and one ``UserWarning`` names it, once the
 store is written. ``uns`` is not imported.
 
+A MuData file (``.h5mu``) becomes a store with modalities, which
+``scan(target).modality("rna")`` opens. Each is what ``convert`` gives for that AnnData
+alone, and they stay in the file's order. They may have different cells: cells are matched
+by their index, and a ``cell_id`` column does not replace it. The global ``obs``,
+``obsm`` and ``obsp`` become the store's shared cell columns, embeddings and graphs, in
+the file's cell order. A global column such as ``rna:n_genes`` belongs to a
+modality: it is moved there, or left out if the modality has it. Where the two differ, the
+modality's stays and the ``UserWarning`` names the other one, as it does anything else of the
+file's global level that a store cannot hold (``uns``, ``varp``, and ``var`` and ``varm``
+unless they repeat what the modalities have).
+
 Parameters
 ----------
 source : str or os.PathLike[str]
     One of: an ``.h5ad`` file written by anndata >= 0.8 (``X`` dense, CSR or CSC;
     ``layers``, ``obs``/``var`` columns, embeddings and graphs are imported too); the Zarr folder (v2 or v3)
     ``AnnData.write_zarr`` of anndata >= 0.8 writes, read as an ``.h5ad`` file is and
-    told by its content, whatever its name; a 10x ``.h5`` file from
+    told by its content, whatever its name; an ``.h5mu`` file written by mudata, told
+    by its content too, whose modalities share their cells (``axis=0``); a 10x ``.h5`` file from
     Cell Ranger (v2 or v3); a 10x matrix directory holding ``matrix.mtx``,
     ``barcodes.tsv`` and ``features.tsv`` or ``genes.tsv`` (each optionally
     gzipped), or the ``.mtx`` file in it.
@@ -353,9 +365,11 @@ layer : str or None, default=None
     Layer name of the main matrix (``X``, or the 10x counts). ``None``: the name
     ``sink_h5ad`` or ``to_anndata`` recorded for ``X`` in an AnnData, else
     ``"counts"``. The record is of the export: after changing ``X``, name what it holds
-    now. ``.h5ad`` layers keep their own names.
+    now. ``.h5ad`` layers keep their own names. In an ``.h5mu`` file it names the ``X`` of
+    every modality.
 raw_layer : str or None, default=None
-    For an ``.h5ad`` file or AnnData ``.zarr`` folder only: layer name of ``raw.X``.
+    For an ``.h5ad`` or ``.h5mu`` file or AnnData ``.zarr`` folder only: layer name of ``raw.X``,
+    in an ``.h5mu`` file of each modality that has a ``raw``.
     Files with a normalized ``X``,
     such as CELLxGENE's, keep the counts there: ``layer="lognorm",
     raw_layer="counts"``. ``raw`` must have the features of ``X`` in the same order.
@@ -363,19 +377,22 @@ raw_layer : str or None, default=None
 on_duplicate_ids : {"error", "suffix"}, default="error"
     Repeated cell or feature IDs: ``"error"`` refuses the input before any matrix is
     read; ``"suffix"`` appends ``-1``, ``-2``, ... to later occurrences, as
-    ``AnnData.obs_names_make_unique`` does.
+    ``AnnData.obs_names_make_unique`` does. In an ``.h5mu`` file the cell IDs are those of
+    the global ``obs``, so a cell has one ID in all modalities; feature IDs count within one
+    modality.
 symbol : str or None, default=None
     The feature column (``var``) that holds the gene symbols, such as
     ``"feature_name"`` in CELLxGENE files. A copy of it is stored as the ``symbol``
     column, which ``by="symbol"`` reads. ``None``: the input's own ``symbol`` column, if
-    any (10x inputs have one).
+    any (10x inputs have one). In an ``.h5mu`` file it is used in each modality that has the
+    column, and at least one must.
 modalities : Mapping[str, str] or None, default=None
     For a 10x ``.h5`` file or matrix directory only: split it by feature type into a store
     with modalities, such as ``{"rna": "Gene Expression", "protein": "Antibody Capture"}``.
     Each key names a modality, which ``scan(target).modality("rna")`` opens, and each value
     is its feature type as the file writes it (the ``feature_type`` column). Every feature
     type of the file must be given, once, so nothing is dropped unseen. ``None``: one
-    matrix of all features.
+    matrix of all features. An ``.h5mu`` file names its modalities itself.
 
     All modalities have all cells of the file, in its order, and the whole cell table. The
     other options hold for each of them: ``layer`` names the matrix in every modality,
@@ -403,10 +420,12 @@ DuplicateIdError
 InputFileError
     ``CP-E120``: an unknown kind of file or folder, encoding,
     dtype or Zarr codec, or a ``raw_layer`` for an
-    input without ``raw`` or whose ``raw`` has other features than ``X``, or ``modalities``
+    input without ``raw`` or whose ``raw`` has other features than ``X``, a MuData in a
+    ``.zarr`` folder, with ``axis`` 1 or -1 or within another one, or ``modalities``
     for an input that is not 10x output, has no feature types or only one, or holds a type
     that ``modalities`` does not name; ``CP-E121``: invalid
-    input values or structure, such as a negative count in an integer matrix.
+    input values or structure, such as a negative count in an integer matrix, or a cell of
+    a modality that the global ``obs`` of an ``.h5mu`` file lacks.
 StoreInputError
     ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` that already has a
     layer with the name of ``X``, such as ``counts``, needs another ``layer``, such as
@@ -428,7 +447,9 @@ such inputs are read ``1 + entries / 256 MiB`` times instead of being loaded who
 Dense ``X`` is read in slabs of at most 256 MiB. Embeddings and graphs are held whole,
 one at a time. The chunks of a ``.zarr`` folder are
 decoded whole, some at a time. ``modalities`` reads the input as often as without, and holds
-a second copy of part of one cell block, and unwritten entries for each modality.
+a second copy of part of one cell block, and unwritten entries for each modality. The modalities
+of an ``.h5mu`` file are imported one after another, so it takes about what the largest one does as an
+``.h5ad`` file, and the cell and feature tables of them all.
 
 Examples
 --------
@@ -461,6 +482,8 @@ With proteins in the file, one modality for each feature type:
 >>> cite = cp.scan(folder / "cite.cpx")
 >>> cite.modalities, cite.modality("rna").shape, cite.modality("protein").shape
 (['rna', 'protein'], (2, 2), (2, 1))
+
+A MuData file has its modalities already: ``cp.convert("cite.h5mu", "cite.cpx")``.
 
 ### feature_column
 
@@ -859,7 +882,8 @@ DuplicateIdError
     ``CP-E101``: repeated IDs in an AnnData, with ``on_duplicate_ids="error"``.
 InputFileError
     ``CP-E120``: an AnnData with an encoding, dtype or Zarr codec that cannot be read, or
-    a matrix stored by feature (``csc_matrix``), or a ``raw_layer`` for a file whose
+    a matrix stored by feature (``csc_matrix``), a MuData (``.h5mu``), which only
+    ``convert`` reads, or a ``raw_layer`` for a file whose
     ``raw`` is missing or has other features than ``X``. ``CP-E121``: invalid content.
 StoreInputError
     ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` file that already has a

@@ -628,10 +628,11 @@ def test_two_modalities_concatenate_like_stores(cite: Cite, tmp_path: Path) -> N
 
 
 def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) -> None:
-    # The two sections on 10x files are tested in test_convert_modalities.py.
+    # The two sections on 10x files are tested in test_convert_modalities.py, the one on MuData
+    # files in test_convert_h5mu.py.
     page = Path(__file__).resolve().parents[1] / "docs" / "guide" / "modalities.md"
     sections = page.read_text(encoding="utf-8").split("\n## ")
-    others = ("Make one from a 10x file", "Split an atlas loaded as one matrix")
+    others = ("Make one from a", "Split an atlas loaded as one matrix")
     text = "".join(each for each in sections if not each.startswith(others))
     snippets = re.findall(r"^```python\n(.*?)^```", text, re.DOTALL | re.MULTILINE)
     assert len(snippets) == 7

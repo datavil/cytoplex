@@ -24,7 +24,9 @@ use polars::prelude::DataFrame;
 use crate::embedding_io::Embedding;
 use crate::graph_io::Graph;
 use crate::import_file::{InputFile, attr_string};
-use crate::import_h5ad::{RAW_MATRIX, read_dataframe, read_h5ad, table_rows, x_layer_name};
+use crate::import_h5ad::{
+    IdSource, RAW_MATRIX, read_dataframe, read_h5ad, table_rows, x_layer_name,
+};
 use crate::import_ids::suffix_ids;
 use crate::import_members::{ImportMember, MemberPlan, StoredMember, plan_members};
 use crate::import_symbols::add_symbols;
@@ -64,6 +66,7 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
         &file,
         Some(&options.layer),
         options.raw_layer.as_deref(),
+        IdSource::ColumnOrIndex,
         1,
         1,
     )?;
@@ -165,7 +168,14 @@ pub(crate) fn h5ad_table(
         }
     }
     let only = names.as_deref();
-    let frame = read_dataframe(&InputFile::open(path)?, member, axis, only, &mut Vec::new())?;
+    let frame = read_dataframe(
+        &InputFile::open(path)?,
+        member,
+        axis,
+        IdSource::ColumnOrIndex,
+        only,
+        &mut Vec::new(),
+    )?;
     prepared(axis, frame, &prepare)
 }
 

@@ -631,7 +631,7 @@ How the store was made (task 8.5; 4.3 defines the plan JSON). v0 keys:
 | `cytoplex_version` | yes | cytoplex package version that wrote the store |
 | `dependencies` | yes | versions of libraries that affect the bytes or the numbers, name to version string |
 | `plan` | yes | the plan JSON (4.3) whose output the store holds, without its sink step (a cytoplex sink writes it, 5.11; the target path is not recorded, so it does not vary with where the store is written, 8.5), or `null` for a plain import. Stores written before 8.5 recorded the sink step too; readers drop a trailing sink step. A plan with an `aggregate` is recorded whole, from its scan, under the node IDs it was built with; stores written before issue 3 was fixed (cytoplex 0.1.0) recorded only the steps after the aggregate, over a scan of a temporary store deleted since. A plan with a `collect()` is recorded whole too, with a `collect` step (below) |
-| `source` | yes | for an import: input kind, path as given (`"<AnnData>"` for `from_anndata`, whose `.h5ad` file is temporary), and the SHA-256 of the input file; otherwise `null`. The kind is `h5ad`, `anndata_zarr`, `10x_h5` or `mtx`. For `anndata_zarr`, a folder, the hash is over its files in the byte order of their paths, each as its path in the folder (with `/`), a zero byte, its length (8 bytes, little endian) and its bytes; links are followed, except back to a folder they lie in. Optional last key `member` (from 0.3): the part of the input the store came from, such as `mod/rna` or `Antibody Capture`, left out when it is the whole input |
+| `source` | yes | for an import: input kind, path as given (`"<AnnData>"` for `from_anndata`, whose `.h5ad` file is temporary), and the SHA-256 of the input file; otherwise `null`. The kind is `h5ad`, `h5mu`, `anndata_zarr`, `10x_h5` or `mtx`. For `anndata_zarr`, a folder, the hash is over its files in the byte order of their paths, each as its path in the folder (with `/`), a zero byte, its length (8 bytes, little endian) and its bytes; links are followed, except back to a folder they lie in. Optional last key `member` (from 0.3): the part of the input the store came from, such as `mod/rna` or `Antibody Capture`, left out when it is the whole input |
 | `seeds` | yes | plan node ID to seed, for every seeded node of `plan` (a step with an integer `seed` argument), keyed `n<ID>` in ID order (`{}` if none). The seeds are also in `plan`; this is the summary |
 | `device` | yes | the device the run computed on, as `explain()` names it: `"cpu"`, or the GPU (`"cuda"`, `"metal"`, `"vulkan"`, `"dx12"`) a step was placed on (9.1); the device asked for is the plan's `on` step |
 | `devices` | yes | where the plan ran (9.9), as `explain(format="json")` gives it: `requested` (the device asked for with `on`, `"cpu"` without one) and `found` (the devices found, `"cpu, metal"`), as its `optimized.device`, and `nodes`: plan node ID (keyed `n<ID>`, in ID order) to `{"device", "device_note"}`, as the optimized node it ran in gives them (every node a fused pass came from gets the pass's), for each node of the run, the sink included; a node with no work at run time (an `on` step) has no optimized node and is not listed. `found` depends on the machine and the build, not on the thread count. `null` when `plan` is (an import, a `concat`). After an `aggregate` or a `collect`, `device` and `nodes` cover the last run only: the last of those steps in `plan` and the steps after it. The steps before it ran on their own, and where they ran is not recorded |
@@ -900,6 +900,28 @@ gives no `layer`, and names are read from it again (`default_layer`, §8).
   delete the entry.
 
 Semantic differences are rows in [deviations.md](../deviations.md).
+
+### 12.1 MuData files
+
+`convert` reads the `.h5mu` files of `mudata` (issue 58), with or without the 512 bytes it puts
+before the HDF5 part, into a store with modalities (§2.2), also when there is only one.
+
+| `.h5mu` | cytoplex | Note |
+| --- | --- | --- |
+| `mod/<name>`, `mod-order` | `modalities/<name>/` and their order | Each by the rules above. Names follow §2.1. Without `mod-order`, the order in which HDF5 lists them. |
+| `obs` | root `cells.parquet` | In the file's order, with cells no modality has. The index gives the IDs, always. |
+| `obsm`, `obsp` | root `embeddings/`, `graphs/` | By the rules above. The true/false array of each modality in `obsm` is not stored: it says which cells the modality has. |
+| `obsmap`, `varmap` | not stored | Cells are matched by ID. `obsmap` tells cells apart that share one (`on_duplicate_ids="suffix"`). |
+| `var`, `varm`, `varp`, `uns` | not stored | Named in the warning, unless they repeat the modalities. |
+| `axis` 1 and -1, a MuData as a modality, `.zarr` folders | refused | `CP-E120` |
+
+- A column `<modality>:<column>` of the global `obs` belongs to the modality. If it has the column with the
+  same values, the global one is a copy and is dropped; if it lacks the column, the column is moved
+  there. If the values differ, the modality's stays and the warning names the other, with the number of cells that
+  differ. Values for cells the modality does not have are named too.
+- A column `cell_id` in `obs` is left out and named, unless it repeats the index: MuData links its parts
+  by the index alone. In `var` of a modality, `feature_id` gives the IDs as in an `.h5ad` file (§5.2).
+- A cell of a modality that the global `obs` lacks is refused (`CP-E121`).
 
 ## 13. Decisions and open questions
 

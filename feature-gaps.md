@@ -50,7 +50,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 22 | Cell-cell communication (LIANA, CellPhoneDB) | partial (`aggregate(how="mean")` gives cluster means; no fractions or LR scoring) | 5 | |
 | 23 | CLR / dsb protein normalization | missing | 5 | |
 | 24 | Weighted nearest neighbours (WNN) | missing | 5 | |
-| 25 | MuData import and export | missing | 5 | |
+| 25 | MuData import and export | partial (import, issue 58) | 5 | |
 | 26 | Spatial graph and statistics (squidpy neighbours, nhood enrichment, Moran's I) | partial (coordinates in with `with_embedding`, kNN graph via `neighbors("spatial")`; no statistics) | 4 | |
 | 27 | Perturbation analysis (guide assignment, Mixscape, E-distance) | missing | 4 | |
 | 28 | Empty droplet detection (emptyDrops) | missing | 4 | |

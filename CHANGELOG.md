@@ -16,6 +16,12 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0
 
 ### Added
 
+- `convert("cite.h5mu", "cite.cpx")` reads a MuData file into a store with the same modalities, which
+  may have different cells. The shared `obs`, `obsm` and `obsp` become the store's joint level. What it has no
+  place for is named in a warning, and so is a copied column (`rna:n_genes`) that differs from the
+  modality's own. Files with `axis` 1 or -1, nested MuData and `.zarr` folders are refused (`CP-E120`).
+  `scan` on such a file says to convert it. How to:
+  [Several modalities](docs/guide/modalities.md#make-one-from-a-mudata-file). (#58)
 - `sink_modalities({"rna": rna, "protein": protein}, "clean.cpx", cells="shared")` runs several
   atlases and saves them as one store, for example after quality control of each modality.
   `cells="shared"` keeps the cells they all have, in one order; `cells="all"` keeps each one's own.

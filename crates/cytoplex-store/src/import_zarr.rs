@@ -72,6 +72,18 @@ pub(crate) fn is_anndata_zarr(path: &Path) -> bool {
     })
 }
 
+/// Whether `path` is a folder whose Zarr root (v2 or v3) is that of a MuData, or says
+/// nothing and holds a group `mod`.
+pub(crate) fn is_mudata_zarr(path: &Path) -> bool {
+    let Ok(Some(root)) = read_node(path, "") else {
+        return false;
+    };
+    match root.attributes.get("encoding-type").and_then(Value::as_str) {
+        Some(kind) => kind.eq_ignore_ascii_case("mudata"),
+        None => read_node(&path.join("mod"), "").is_ok_and(|node| node.is_some()),
+    }
+}
+
 /// The [`FileStamp`] of the Zarr folder now at `path`: the length of its root's metadata
 /// files together and the last time one was written.
 ///

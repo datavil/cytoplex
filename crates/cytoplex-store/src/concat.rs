@@ -30,7 +30,8 @@ use crate::concat_tables::{
 use crate::import_10x::read_10x;
 use crate::import_convert::{ConvertOptions, Import, ImportLayer, InputKind, input_kind};
 use crate::import_file::InputFile;
-use crate::import_h5ad::read_h5ad;
+use crate::import_h5ad::{IdSource, read_h5ad};
+use crate::import_h5mu::not_one_matrix;
 use crate::import_ids::{OnDuplicateIds, suffix_ids};
 use crate::import_mtx::{MtxFiles, read_mtx};
 use crate::import_rows::RowSource;
@@ -322,6 +323,7 @@ fn open(source: &Path) -> Result<Opened, CytoplexError> {
         return Ok(Opened::Store(source.to_path_buf()));
     }
     Ok(match input_kind(source)? {
+        InputKind::H5mu => return Err(not_one_matrix(&source.display().to_string())),
         kind @ (InputKind::H5ad | InputKind::AnndataZarr | InputKind::TenxH5) => {
             Opened::H5(InputFile::open(source)?, kind)
         }
@@ -343,6 +345,7 @@ fn read_source<'a>(
             file,
             convert.layer.as_deref(),
             convert.raw_layer.as_deref(),
+            IdSource::ColumnOrIndex,
             budget,
             block_rows,
         )?,

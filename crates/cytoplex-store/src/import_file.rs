@@ -8,9 +8,11 @@
 //! Does not: know the anndata or 10x layouts, or how either kind is stored (`import_h5`,
 //! `import_zarr`).
 
+use std::borrow::Cow;
 use std::fmt::Display;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 
 use cytoplex_core::FileStamp;
 use cytoplex_error::CytoplexError;
@@ -29,7 +31,9 @@ pub(crate) const READ_CHUNK: usize = 1 << 20;
 
 /// An open input and the path messages give for it.
 pub(crate) struct InputFile {
-    tree: Tree,
+    tree: Arc<Tree>,
+    /// The group that members are looked up in, such as `mod/rna`; empty for the root.
+    base: String,
     pub path: String,
 }
 
@@ -99,12 +103,37 @@ impl InputFile {
         } else {
             Tree::Hdf5(import_h5::open(path, &text)?)
         };
-        Ok(Self { tree, path: text })
+        Ok(Self {
+            tree: Arc::new(tree),
+            base: String::new(),
+            path: text,
+        })
+    }
+
+    /// The same input seen from its group `member`: that is the root of what is read
+    /// through it. Messages still give whole paths.
+    pub(crate) fn at_group(&self, member: &str) -> Self {
+        Self {
+            tree: Arc::clone(&self.tree),
+            base: self.place(member).into_owned(),
+            path: self.path.clone(),
+        }
+    }
+
+    /// Where `member` is in the whole input.
+    fn place<'a>(&self, member: &'a str) -> Cow<'a, str> {
+        if self.base.is_empty() {
+            return Cow::Borrowed(member);
+        }
+        Cow::Owned(match member.trim_start_matches('/') {
+            "" => self.base.clone(),
+            inside => format!("{}/{inside}", self.base),
+        })
     }
 
     /// The HDF5 file, if the input is one.
     pub(crate) fn hdf5(&self) -> Option<&File> {
-        match &self.tree {
+        match &*self.tree {
             Tree::Hdf5(file) => Some(file),
             Tree::Zarr(_) => None,
         }
@@ -112,12 +141,17 @@ impl InputFile {
 
     /// `path:/member`, the label of a member in messages.
     pub(crate) fn label(&self, member: &str) -> String {
-        format!("{}:/{}", self.path, member.trim_start_matches('/'))
+        format!(
+            "{}:/{}",
+            self.path,
+            self.place(member).trim_start_matches('/')
+        )
     }
 
     /// Whether `member` exists (any kind).
     pub(crate) fn exists(&self, member: &str) -> bool {
-        match &self.tree {
+        let member = &*self.place(member);
+        match &*self.tree {
             Tree::Hdf5(file) => file.link_exists(member),
             // One whose metadata cannot be read is there: opening it says what is wrong.
             Tree::Zarr(folder) => !matches!(folder.node(member), Ok(None)),
@@ -138,7 +172,8 @@ impl InputFile {
     /// # Errors
     /// `CP-E110` if it cannot be read.
     pub(crate) fn find_group(&self, member: &str) -> Result<Option<InputGroup>, CytoplexError> {
-        Ok(match &self.tree {
+        let member = &*self.place(member);
+        Ok(match &*self.tree {
             Tree::Hdf5(file) => file.group(member).ok().map(InputGroup::Hdf5),
             Tree::Zarr(folder) => folder
                 .node(member)?
@@ -162,7 +197,8 @@ impl InputFile {
     /// `CP-E110` if it cannot be read, `CP-E120` for a Zarr codec or dtype that is not
     /// supported.
     pub(crate) fn find_array(&self, member: &str) -> Result<Option<InputArray>, CytoplexError> {
-        match &self.tree {
+        let member = &*self.place(member);
+        match &*self.tree {
             Tree::Hdf5(file) => Ok(file.dataset(member).ok().map(InputArray::Hdf5)),
             Tree::Zarr(folder) => folder
                 .node(member)?
@@ -181,12 +217,13 @@ impl InputFile {
     /// # Errors
     /// `CP-E110` if they cannot be read.
     pub(crate) fn member_names(&self, member: &str) -> Result<Vec<String>, CytoplexError> {
-        match &self.tree {
+        let place = &*self.place(member);
+        match &*self.tree {
             Tree::Hdf5(file) => file
-                .group(member)
+                .group(place)
                 .and_then(|group| group.member_names())
                 .map_err(|error| self.read_error(member, error)),
-            Tree::Zarr(folder) => folder.member_names(member),
+            Tree::Zarr(folder) => folder.member_names(place),
         }
     }
 
@@ -267,6 +304,17 @@ pub(crate) fn attr_bool(node: &impl Attributed, name: &str) -> Option<bool> {
     match node.attributes() {
         Attributes::Hdf5(location) => import_h5::attr_bool(location, name),
         Attributes::Zarr(attributes) => attributes.get(name)?.as_bool(),
+    }
+}
+
+/// An integer attribute, `absent` if there is none, or `None` if it is something else.
+pub(crate) fn attr_i64(node: &impl Attributed, name: &str, absent: i64) -> Option<i64> {
+    match node.attributes() {
+        Attributes::Hdf5(location) => import_h5::attr_i64(location, name, absent),
+        Attributes::Zarr(attributes) => match attributes.get(name) {
+            Some(value) => value.as_i64(),
+            None => Some(absent),
+        },
     }
 }
 

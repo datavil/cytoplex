@@ -6643,7 +6643,8 @@ def scan(
         ``CP-E101``: repeated IDs in an AnnData, with ``on_duplicate_ids="error"``.
     InputFileError
         ``CP-E120``: an AnnData with an encoding, dtype or Zarr codec that cannot be read, or
-        a matrix stored by feature (``csc_matrix``), or a ``raw_layer`` for a file whose
+        a matrix stored by feature (``csc_matrix``), a MuData (``.h5mu``), which only
+        ``convert`` reads, or a ``raw_layer`` for a file whose
         ``raw`` is missing or has other features than ``X``. ``CP-E121``: invalid content.
     StoreInputError
         ``CP-E102``/``CP-E103`` for a bad layer name (an ``.h5ad`` file that already has a
