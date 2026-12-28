@@ -27,6 +27,7 @@ nav = [
     { "Several modalities" = "guide/modalities.md" },
     { "Moving from scanpy" = "migration.md" },
     { "Coming from Seurat" = "seurat_migration.md" },
+    { "AnnData and MuData parts" = "anndata_parts.md" },
     { "Reading features" = "anndata_migration.md" },
     { "Names in expressions" = "col_names.md" },
     { "Plotting" = "plotting.md" },

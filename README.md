@@ -128,6 +128,9 @@ flowchart LR
 > `atlas = atlas.log1p()`. Need AnnData for plotting or another tool?
 > `atlas.to_anndata()` hands it over.
 
+Where `obs`, `obsm`, `mod` and the other parts of AnnData and MuData are:
+[a table](https://cytoplex.datavil.org/anndata_parts/).
+
 The [migration guide](https://cytoplex.datavil.org/migration/) covers the rest,
 [another one](https://cytoplex.datavil.org/seurat_migration/) is for Seurat, and
 [deviations.md](https://github.com/datavil/cytoplex/blob/main/deviations.md) lists every
