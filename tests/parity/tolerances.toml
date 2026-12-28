@@ -150,7 +150,7 @@ reason = "Issue 46: muon's steps in float64, rounded once to float32 (half an ul
 value = 1e-7
 kind = "relative"
 task = "10.2"
-tests = ["tests/test_clr.py"]
+tests = ["tests/test_clr.py", "tests/test_r_references.py"]
 reason = "Issue 60: muon's and Seurat's formula in float64, rounded once to float32 (half an ulp, 6e-8)."
 
 [dsb.background]
@@ -164,7 +164,7 @@ reason = "Issue 61: means and standard deviations in float64; only the order of 
 value = 1e-7
 kind = "relative"
 task = "10.2"
-tests = ["tests/test_dsb.py"]
+tests = ["tests/test_dsb.py", "tests/test_r_references.py"]
 reason = "Issue 61: the R package's steps in float64, rounded once to float32 (half an ulp, 6e-8); the same absolute, for values the subtraction leaves near 0."
 
 [dsb.muon]
@@ -573,7 +573,7 @@ reason = "One-sided: cytoplex's mean cLISI (label mixing, lower conserves the Le
 value = 1e-12
 kind = "relative"
 task = "6.20"
-tests = ["tests/test_deseq2.py"]
+tests = ["tests/test_deseq2.py", "tests/test_r_references.py"]
 reason = "The mean of the counts over median-of-ratios size factors, the same float64 sums in another order (measured 6e-16)."
 
 [deseq2.log2_fold_change]
@@ -589,6 +589,34 @@ kind = "relative"
 task = "6.20"
 tests = ["tests/test_deseq2.py"]
 reason = "Standard errors, Wald statistics, p-values and adjusted p-values move with the dispersions (as deseq2.log2_fold_change); measured at most 9e-5 relative on the five fixtures."
+
+[deseq2.r_log2_fold_change]
+value = 1e-3
+kind = "absolute"
+task = "6.20"
+tests = ["tests/test_r_references.py"]
+reason = "Issue #95: R's DESeq2 stops its search for a gene's dispersion before the best value (deviations.md 'DESeq2: gene-wise dispersions against R'); measured at most 6.4e-4 log2 on five data sets."
+
+[deseq2.r_standard_error]
+value = 5e-3
+kind = "relative"
+task = "6.20"
+tests = ["tests/test_r_references.py"]
+reason = "Issue #95: as deseq2.r_log2_fold_change; measured at most 2.3e-3."
+
+[deseq2.r_statistic]
+value = 5e-2
+kind = "absolute"
+task = "6.20"
+tests = ["tests/test_r_references.py"]
+reason = "Issue #95: as deseq2.r_log2_fold_change; measured at most 2.2e-2."
+
+[deseq2.r_p_value]
+value = 5e-3
+kind = "absolute"
+task = "6.20"
+tests = ["tests/test_r_references.py"]
+reason = "Issue #95: as deseq2.r_log2_fold_change, for p-values and adjusted p-values; measured at most 3.6e-3, and the same features are below 0.05."
 
 [equivalence.statistics]
 value = 1e-12
@@ -678,21 +706,21 @@ reason = "Issue #92: decoupler's ora with n_bg=None, the same formula on the sam
 value = 1e-12
 kind = "absolute"
 task = "10.2"
-tests = ["tests/test_enrichment.py"]
+tests = ["tests/test_enrichment.py", "tests/test_r_references.py"]
 reason = "Issue #92: decoupler's gsea without ties in the ranking; it adds up the steps one by one (measured 3e-14)."
 
 [gsea.normalized_score]
 value = 0.1
 kind = "relative"
 task = "10.2"
-tests = ["tests/test_enrichment.py"]
+tests = ["tests/test_enrichment.py", "tests/test_r_references.py"]
 reason = "Issue #92: the score over the mean of other random scores, 2,000 of decoupler's and 20,000 of cytoplex's."
 
 [gsea.p_value_deviations]
 value = 5.0
 kind = "margin"
 task = "10.2"
-tests = ["tests/test_enrichment.py"]
+tests = ["tests/test_enrichment.py", "tests/test_r_references.py"]
 reason = "Issue #92: p-values of other permutations, so in standard deviations of the difference of the two shares."
 
 [subclusters.leiden_ari]
@@ -783,12 +811,12 @@ reason = "As pca.all_angle: the largest principal angle (rad) between the two em
 value = 1e-6
 kind = "relative"
 task = "6.25"
-tests = ["tests/test_ambient_rna.py"]
+tests = ["tests/test_ambient_rna.py", "tests/test_r_references.py"]
 reason = "The corrected counts are written as float32; the reference computes in float64."
 
 [remove_ambient.counts_near_zero]
 value = 1e-9
 kind = "absolute"
 task = "6.25"
-tests = ["tests/test_ambient_rna.py"]
+tests = ["tests/test_ambient_rna.py", "tests/test_r_references.py"]
 reason = "What is left of a count is a difference: at most 3e-12 apart in float64 on pbmc3k."

@@ -7,7 +7,7 @@ CITE-seq sample; compare with muon's ``prot.pp.dsb`` where the two packages agre
 choice of the empty droplets, filters around the step, one modality of a store with several,
 several thread counts and a memory limit, and what is refused.
 
-What it does not: run R (neither ``dsb`` nor ``mclust`` is installed here), or use real empty
+What it does not: compare with what R computes (``test_r_references.py``), or use real empty
 droplets: the sample is published filtered, so its empty droplets are simulated.
 """
 
@@ -296,16 +296,21 @@ def test_muon_agrees_where_it_follows_the_r_package(
     assert np.abs(difference).max() < tolerance("dsb.muon")
 
 
-def test_the_proteins_of_a_real_sample(tmp_path: Path) -> None:
-    """The first 1,500 cells of s1d1, 140 proteins; empty droplets simulated from them."""
+def _real_proteins(n_cells: int) -> tuple[Values, list[str]]:
+    """The proteins of the first cells of s1d1, and their names."""
     import scanpy as sc
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         adata = sc.read_10x_h5(fetch_tutorial_samples()["s1d1"], gex_only=False)
     names = adata.var["feature_types"] == "Antibody Capture"
-    proteins = adata[:1500, names.to_numpy()]
-    counts = to_dense(proteins.X)
+    proteins = adata[:n_cells, names.to_numpy()]
+    return to_dense(proteins.X), [str(name) for name in proteins.var_names]
+
+
+def test_the_proteins_of_a_real_sample(tmp_path: Path) -> None:
+    """The first 1,500 cells of s1d1, 140 proteins; empty droplets simulated from them."""
+    counts, names = _real_proteins(1500)
     assert counts.shape == (1500, 140)
     rng = np.random.default_rng(0)
     # The level of a protein in the cells that do not bind it, a tenth of it per droplet.
@@ -313,7 +318,7 @@ def test_the_proteins_of_a_real_sample(tmp_path: Path) -> None:
     sample = Sample(np.vstack([_ambient(rng, level, 3000), counts]), 3000)
     raw, cells = sample.atlases(tmp_path)
     background = raw.dsb_background(cells, **ALL)
-    controls = np.flatnonzero(proteins.var_names.str.contains("IgG")).tolist()
+    controls = [index for index, name in enumerate(names) if "IgG" in name]
     assert len(controls) == 6
     for given in (None, controls):
         ids = None if given is None else [f"protein{index}" for index in given]

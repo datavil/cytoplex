@@ -6,8 +6,8 @@ from its source; check filters before and after the step, cells and features wit
 one modality of a store with several, several thread counts and a memory limit, and what is
 refused.
 
-What it does not: run Seurat, or compare with muon's flavours ``stoeckius`` and ``standard``,
-which are other formulas (deviations.md).
+What it does not: compare with what Seurat computes (``test_r_references.py``), or with
+muon's flavours ``stoeckius`` and ``standard``, which are other formulas (deviations.md).
 """
 
 # scanpy, pandas and scipy ship without complete type information; strict pyright

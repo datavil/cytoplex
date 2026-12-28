@@ -6,7 +6,7 @@ package SoupX 1.6.2, and with SoupX's published formulas computed here on dense 
 check that thread counts, a memory limit and where the clusters come from change nothing,
 and the refusals.
 
-The R package itself is not run: it is not a dependency of the tests. pysoupx was read
+What the R package itself computes is compared in ``test_r_references.py``. pysoupx was read
 against its source.
 """
 

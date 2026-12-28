@@ -48,8 +48,7 @@ def _network(sets: dict[str, Any]) -> pl.DataFrame:
     )
 
 
-@pytest.fixture(scope="module")
-def ranked() -> pl.DataFrame:
+def _ranked() -> pl.DataFrame:
     """Two groups of the same genes with statistics of their own, all different."""
     rng = np.random.default_rng(0)
     return pl.concat(
@@ -64,8 +63,7 @@ def ranked() -> pl.DataFrame:
     )
 
 
-@pytest.fixture(scope="module")
-def network(ranked: pl.DataFrame) -> pl.DataFrame:
+def _sets(ranked: pl.DataFrame) -> pl.DataFrame:
     """Random sets, one at each end of group b's ranking, and genes that were not tested."""
     rng = np.random.default_rng(1)
     sets: dict[str, Any] = {
@@ -77,6 +75,16 @@ def network(ranked: pl.DataFrame) -> pl.DataFrame:
     sets["up"] = order[-100:].gather_every(4)
     sets["too small"] = [*GENES[:4], "absent 1", "absent 2"]
     return pl.concat([_network(sets), _network({"set 00": ["absent 3"]})])
+
+
+@pytest.fixture(scope="module")
+def ranked() -> pl.DataFrame:
+    return _ranked()
+
+
+@pytest.fixture(scope="module")
+def network(ranked: pl.DataFrame) -> pl.DataFrame:
+    return _sets(ranked)
 
 
 def _row(ranked: pl.DataFrame, group: str) -> Any:
