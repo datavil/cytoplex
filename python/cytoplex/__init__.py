@@ -5,7 +5,8 @@ expression constructors and the exception classes), ``concat`` (2.9) and the pla
 JSON checks of task 8.4 (``validate_plan``, ``plan_json_schema``), the short aliases
 ``cell_col`` and ``feature_col`` of ``cell_column`` and ``feature_column`` (7.11),
 ``from_anndata``, ``convert`` for an ``AnnData`` in memory (issue 24), ``pack`` and
-``unpack``, which turn a store folder into one file and back (issue 75), and
+``unpack``, which turn a store folder into one file and back (issue 75),
+``sink_modalities``, which saves several atlases as one store (issue 56), and
 ``Atlas``, the type ``scan`` returns, for annotations and ``isinstance``: it cannot be
 constructed directly (issue 20). Everything else lives in a namespace:
 ``cytoplex.qc`` (QC metric expressions), ``cytoplex.errors`` (the exception classes again),
@@ -37,6 +38,7 @@ from cytoplex._cytoplex import (
     __version__ as __version__,
 )
 from cytoplex._pack import pack, unpack
+from cytoplex._sink_modalities import sink_modalities
 from cytoplex.errors import (
     AxisError,
     CorruptStoreError,
@@ -100,6 +102,7 @@ __all__ = [
     "pack",
     "plan_json_schema",
     "scan",
+    "sink_modalities",
     "unpack",
     "validate_plan",
 ]

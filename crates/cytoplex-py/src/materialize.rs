@@ -169,7 +169,7 @@ fn sink_members_returning(
         &run.physical,
         run.threads,
         progress,
-        SinkMode::default(),
+        SinkMode::joint_only(),
     )?;
     Ok(run.stage_memory())
 }

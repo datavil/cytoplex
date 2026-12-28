@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use cytoplex_core::AtlasSchema;
 use cytoplex_error::CytoplexError;
 
+use crate::names::validate_member_name;
 use crate::store_schema::read_atlas_schema;
 use crate::store_storage::{StorePlace, StoreStorage};
 use crate::store_version::{FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, check_format_version};
@@ -29,9 +30,31 @@ pub(crate) const MODALITIES: &str = "modalities";
 /// The member kind of a modality in errors.
 pub(crate) const MODALITY_KIND: &str = "modality";
 
-/// The folder of modality `name` in the store at `store`.
-pub(crate) fn modality_path(store: &Path, name: &str) -> PathBuf {
+/// The path of modality `name` in the store at `store`, a store of its own.
+pub fn modality_path(store: &Path, name: &str) -> PathBuf {
     store.join(MODALITIES).join(name)
+}
+
+/// Check `names` as those of the modalities of one store, before anything is written.
+///
+/// # Errors
+/// `CP-E102` for a name that breaks format.md §2.1, `CP-E103` for two that differ in case only.
+pub fn check_modality_names(names: &[String]) -> Result<(), CytoplexError> {
+    for (at, name) in names.iter().enumerate() {
+        validate_member_name(MODALITY_KIND, name)?;
+        let before = names[..at].iter();
+        if let Some(existing) = before
+            .into_iter()
+            .find(|other| other.eq_ignore_ascii_case(name))
+        {
+            return Err(CytoplexError::MemberExists {
+                kind: MODALITY_KIND.to_owned(),
+                name: name.clone(),
+                existing: existing.clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// One modality of an open store.

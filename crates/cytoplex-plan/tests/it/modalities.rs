@@ -1,7 +1,8 @@
 //! Issue #54: plans on the joint level of a store with modalities (format.md §2.2). Steps on
 //! cells, embeddings and graphs are built as on any store; what needs features or a layer is
 //! `CP-E131`, a plan is never written without its modalities, also after a `collect()` or
-//! through its JSON, and a modality is taken only from a plan without steps.
+//! through its JSON, nor with other cells than they have (issue #56), and a modality is taken
+//! only from a plan without steps, or after a `collect()` of steps that keep the cells.
 #![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
@@ -86,27 +87,45 @@ fn an_unknown_column_says_that_modalities_have_their_own() {
 }
 
 #[test]
-fn a_modality_is_taken_only_from_a_plan_without_steps() {
-    root().check_modality("protein").unwrap();
-    let error = root().check_modality("RNA").unwrap_err();
-    assert_eq!(error.code(), "CP-E132");
-    assert!(
-        error.to_string().contains("it has 'rna', 'protein'"),
-        "{error}"
-    );
-    let error = kept().check_modality("rna").unwrap_err();
-    assert_eq!(error.code(), "CP-E215");
-    assert!(error.to_string().contains("filter"), "{error}");
-    let error = collected(&root()).check_modality("rna").unwrap_err();
-    assert_eq!(error.code(), "CP-E215");
-    assert!(error.to_string().contains("collect"), "{error}");
+fn a_modality_is_taken_only_from_a_plan_with_the_same_cells() {
+    // After a `collect()` it is that of the store scanned.
+    for plan in [root(), collected(&root()), collected(&collected(&root()))] {
+        assert_eq!(plan.modality_scan("protein").unwrap().source(), "cite.cpx");
+        let error = plan.modality_scan("RNA").unwrap_err();
+        assert_eq!(error.code(), "CP-E132");
+        assert!(
+            error.to_string().contains("it has 'rna', 'protein'"),
+            "{error}"
+        );
+    }
+    for (plan, expected) in [
+        (kept(), "has steps (filter_cells)"),
+        (collected(&kept()), "filter_cells changed the cells"),
+        (
+            collected(&collected(&kept())),
+            "filter_cells changed the cells",
+        ),
+    ] {
+        let error = plan.modality_scan("rna").unwrap_err();
+        assert_eq!(error.code(), "CP-E215");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
 
     let mut plain = schema();
     plain.modalities.clear();
     let plain = Plan::scan("pbmc.cpx", plain, FeatureIds::default());
-    assert_eq!(code(plain.check_modality("rna")), "CP-E109");
+    assert_eq!(code(plain.modality_scan("rna")), "CP-E109");
     plain.check_one_matrix().unwrap();
-    plain.check_keeps_modalities("sink_zarr").unwrap();
+    plain.check_no_modalities("sink_h5ad").unwrap();
+    assert!(plain.kept_modalities().unwrap().is_none());
+}
+
+/// `plan`, read back from JSON, as a run sees it: rebased onto the store its `collect` wrote.
+fn staged(plan: &Arc<Plan>) -> Arc<Plan> {
+    let mut written = plan.root().schema().as_ref().clone();
+    written.modalities.clear();
+    let store = Plan::scan("/tmp/atlas.cpx", written, FeatureIds::default());
+    plan.rebase(&store).unwrap()
 }
 
 #[test]
@@ -116,14 +135,30 @@ fn the_modalities_are_never_left_out_unnoticed() {
             .filter_cells(&CellExpr::column("keep"))
             .unwrap(),
     );
-    for plan in [root(), kept(), collected(&kept()), twice] {
+    let same_cells = [root(), collected(&root()), collected(&collected(&root()))];
+    let other_cells = [kept(), collected(&kept()), twice];
+    let plans = (same_cells.into_iter().map(|plan| (plan, true)))
+        .chain(other_cells.into_iter().map(|plan| (plan, false)));
+    for (plan, keeps_cells) in plans {
         assert_eq!(plan.schema().modalities, schema().modalities);
         let read = Plan::from_json(&plan.to_json()).unwrap();
         assert_eq!(read.schema(), plan.schema());
-        for plan in [plan, read] {
-            let error = plan.check_keeps_modalities("sink_zarr").unwrap_err();
+        let staged = staged(&read);
+        assert_eq!(staged.schema().modalities, schema().modalities);
+        for plan in [plan, read, staged] {
+            let error = plan.check_no_modalities("sink_h5ad").unwrap_err();
             assert_eq!(error.code(), "CP-E133");
             assert!(error.to_string().contains("'cite.cpx'"), "{error}");
+            if keeps_cells {
+                let store = plan.kept_modalities().unwrap().unwrap();
+                assert_eq!(store.source(), "cite.cpx");
+                assert_eq!(store.schema().modalities, schema().modalities);
+                continue;
+            }
+            let error = plan.kept_modalities().unwrap_err();
+            assert_eq!(error.code(), "CP-E134");
+            assert!(error.to_string().contains("'cite.cpx'"), "{error}");
+            assert!(error.to_string().contains("filter_cells"), "{error}");
         }
     }
 }

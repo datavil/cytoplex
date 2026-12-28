@@ -17,7 +17,8 @@
 //! [`cytoplex_core::AtlasSchema`] by [`read_atlas_schema`] (task 3.1), the one typed model the
 //! writer also writes it from, and several stores or inputs combined into one by [`concat`]
 //! (task 2.9), and stores with several modalities written by [`StoreWriter::modality`] and
-//! opened as a [`MultimodalStore`] (issue #53, §2.2).
+//! opened as a [`MultimodalStore`] (issue #53, §2.2), or copied from another store
+//! ([`StoreWriter::copy_modality`]) or put in another cell order ([`write_reordered`], issue #56).
 #![forbid(unsafe_code)]
 
 mod aligned_buffer;
@@ -29,6 +30,7 @@ mod celltypist;
 mod commit_check;
 mod concat;
 mod concat_tables;
+mod copy_files;
 mod csr;
 mod embedding_io;
 mod empty_chunks;
@@ -67,6 +69,7 @@ mod patient_rename;
 mod pickle_data;
 mod positioned;
 mod remote_store;
+mod reorder_cells;
 mod selection;
 mod store_json;
 mod store_layout;
@@ -111,15 +114,16 @@ pub use import_convert::{
 pub use import_ids::OnDuplicateIds;
 pub use layer_io::{read_layer, write_layer};
 pub use layer_open::ValueDtype;
-pub use modalities::{MultimodalStore, StoredModality};
+pub use modalities::{MultimodalStore, StoredModality, check_modality_names, modality_path};
 pub use names::validate_member_name;
 pub use pack::{pack, unpack};
 pub use remote_store::RemoteStorage;
+pub use reorder_cells::{REORDER_BATCH_ENTRIES, write_reordered};
 pub use selection::AxisSelection;
 pub use store_json::ImportSource;
 pub use store_layout::StoreLayout;
 pub use store_schema::{open_atlas_schema, read_atlas_schema};
-pub use store_storage::{StoreStorage, protected_paths, read_store_file};
+pub use store_storage::{StoreStorage, protected_paths, read_store_file, store_of_modality};
 pub use store_version::{
     FORMAT_VERSION, FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, MAX_U16_FEATURE_BLOCK_SIZE,
     SUPPORTED_FORMAT_VERSIONS, check_format_version,

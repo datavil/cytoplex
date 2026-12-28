@@ -35,7 +35,7 @@ use crate::errors::to_py_err;
 use crate::handoff;
 use crate::run::run_with;
 use crate::stage::{Staged, stage};
-use crate::terminal::{self, invalid};
+use crate::terminal::{self, Limit, invalid};
 
 /// The prefix of the hidden columns a feature-access call computes. Never written: the
 /// columns live only in the plan the call builds and runs.
@@ -77,6 +77,8 @@ struct Streamed {
     /// The plan that ran: the one given, or rebased onto the store an aggregate wrote
     /// (task 6.19; positions and features refer to its store), with that store kept.
     staged: Staged,
+    /// What the run and its stages take beside later stages of the call.
+    memory: u64,
 }
 
 /// Run `plan`, reading only `reads`, keeping the cell positions, the cell columns in
@@ -88,6 +90,20 @@ fn stream(
     reads: Vec<Member>,
     args: RunArgs<'_, '_>,
     returned: &Returned,
+) -> PyResult<Streamed> {
+    let limit = args.memory_limit.into();
+    stream_within(py, function, plan, reads, args, returned, limit)
+}
+
+/// [`stream`] with `limit` for the memory limit.
+fn stream_within<'a, 'py: 'a>(
+    py: Python<'_>,
+    function: &str,
+    plan: &Arc<Plan>,
+    reads: Vec<Member>,
+    args: RunArgs<'_, '_>,
+    returned: &Returned,
+    limit: Limit<'a, 'py>,
 ) -> PyResult<Streamed> {
     let result = returned.memory(plan);
     let names: Vec<String> = reads
@@ -104,7 +120,7 @@ fn stream(
         function,
         plan,
         Some((&output, result)),
-        args.memory_limit,
+        limit,
         args.threads,
         args.progress,
     )?;
@@ -149,7 +165,9 @@ fn stream(
         },
     )?;
     let (cells, columns, features) = streamed;
+    let memory = run.stage_memory().saturating_add(staged.memory);
     Ok(Streamed {
+        memory,
         cells,
         columns,
         features,
@@ -656,13 +674,27 @@ pub fn cell_ids(
     plan: &Arc<Plan>,
     args: RunArgs<'_, '_>,
 ) -> PyResult<Vec<String>> {
+    cell_ids_staged(py, function, plan, args, args.memory_limit.into()).map(|(ids, _)| ids)
+}
+
+/// [`cell_ids`] as one stage of a call, with what the stages before it leave of the memory
+/// limit; also what this one takes beside the later ones, the IDs included.
+pub fn cell_ids_staged<'a, 'py: 'a>(
+    py: Python<'_>,
+    function: &str,
+    plan: &Arc<Plan>,
+    args: RunArgs<'_, '_>,
+    limit: Limit<'a, 'py>,
+) -> PyResult<(Vec<String>, u64)> {
     let returned = Returned::Columns(Axis::Cells, 0);
+    let result = returned.memory(plan);
     if plan.cell_axis_changed_by().is_none() && plan.root().is_stored() {
-        args.check(py, function, returned.memory(plan))?;
-        return all_cell_ids(py, plan);
+        terminal::check_unrun(py, function, limit, args.threads, args.progress, result)?;
+        return Ok((all_cell_ids(py, plan)?, result));
     }
-    let streamed = stream(py, function, plan, Vec::new(), args, &returned)?;
-    cell_ids_at(py, &streamed.staged.plan, &streamed.cells)
+    let streamed = stream_within(py, function, plan, Vec::new(), args, &returned, limit)?;
+    let ids = cell_ids_at(py, &streamed.staged.plan, &streamed.cells)?;
+    Ok((ids, streamed.memory))
 }
 
 /// The feature IDs of `plan`'s output, in order: from the plan when it knows them (no

@@ -33,6 +33,7 @@ pub mod rank_genes;
 pub mod run;
 pub mod shuffled_batches;
 pub mod sink_h5ad;
+pub mod sink_modalities;
 pub mod stage;
 pub mod stage_collect;
 pub mod terminal;
@@ -95,6 +96,7 @@ fn _cytoplex(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(from_anndata::from_anndata, module)?)?;
     module.add_function(wrap_pyfunction!(concat::concat, module)?)?;
     module.add_function(wrap_pyfunction!(sink_h5ad::sink_h5ad, module)?)?;
+    module.add_function(wrap_pyfunction!(sink_modalities::sink_modalities, module)?)?;
     module.add_function(wrap_pyfunction!(errors::raise_error_example, module)?)?;
     module.add_function(wrap_pyfunction!(errors::error_example_text, module)?)?;
     module.add_function(wrap_pyfunction!(handoff::handoff_example, module)?)?;

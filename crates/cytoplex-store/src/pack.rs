@@ -8,15 +8,15 @@
 //! the checksum of each entry.
 
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use cytoplex_error::CytoplexError;
 use rayon::prelude::*;
-use zarrs::storage::{Bytes, StoreKey};
 
 use crate::atomic_dir::AtomicDir;
 use crate::commit_check::proceed;
 use crate::concat::check_target;
+use crate::copy_files::{copy_files, name_problem};
 use crate::store_layout::StoreLayout;
 use crate::store_storage::{StorePlace, StoreStorage};
 use crate::store_version::check_format_version;
@@ -49,51 +49,19 @@ pub fn pack(source: &Path, target: &Path, overwrite: bool) -> Result<(), Cytople
     check_format_version(&StoreStorage::open(source)?, &text)?;
     check_target(&[source.to_path_buf()], target)?;
     let before = identity(source)?;
-    let mut files = Vec::new();
-    list_files(source, "", &mut files)?;
-    files.sort_by(|(left, _), (right, _)| {
-        let key = |name: &str| !name.ends_with(".json");
-        (key(left), left).cmp(&(key(right), right))
-    });
+    let folder = StoreStorage::open(source)?;
+    let files = folder.files()?;
 
     let (dir, storage) = AtomicDir::create(target, overwrite, StoreLayout::File)?;
+    copy_files(
+        (&folder, source),
+        &files,
+        (&storage, target),
+        BATCH_BYTES,
+        &proceed,
+    )?;
     let target_text = target.display().to_string();
     let failed = |error: &dyn std::fmt::Display| store_io("write", &target_text, error);
-    let mut rest = &files[..];
-    while let Some((name, size)) = rest.first() {
-        if *size > BATCH_BYTES {
-            let path = source.join(name);
-            let unread = |error| store_io("read", &path.display().to_string(), error);
-            let mut from = File::open(&path).map_err(unread)?;
-            let mut entry = storage.create(name).map_err(|error| failed(&error))?;
-            std::io::copy(&mut from, &mut entry)
-                .and_then(|_| entry.finish())
-                .map_err(|error| failed(&error))?;
-            rest = &rest[1..];
-            continue;
-        }
-        let mut bytes = 0;
-        let taken = rest.iter().take_while(|(_, size)| {
-            bytes += size;
-            bytes <= BATCH_BYTES
-        });
-        let (batch, later) = rest.split_at(taken.count());
-        let read: Vec<Result<(StoreKey, Bytes), CytoplexError>> = batch
-            .par_iter()
-            .map(|(name, _)| {
-                let path = source.join(name);
-                let unread = |error: &dyn std::fmt::Display| {
-                    store_io("read", &path.display().to_string(), error)
-                };
-                let key = StoreKey::new(name).map_err(|error| unread(&error))?;
-                let bytes = std::fs::read(&path).map_err(|error| unread(&error))?;
-                Ok((key, bytes.into()))
-            })
-            .collect();
-        let read = read.into_iter().collect::<Result<Vec<_>, _>>()?;
-        storage.set_all(read).map_err(|error| failed(&error))?;
-        rest = later;
-    }
     storage.finish().map_err(|error| failed(&error))?;
     if identity(source)? != before {
         return Err(store_io(
@@ -184,50 +152,4 @@ fn wrong_form(source: &Path, accepted: &str) -> CytoplexError {
         value: format!("'{}'", source.display()),
         accepted: accepted.to_owned(),
     }
-}
-
-/// Add every file below `folder` and its size, named from the store's root: `inside` is
-/// `folder`'s own name there, empty or with a `/` at its end.
-fn list_files(
-    folder: &Path,
-    inside: &str,
-    files: &mut Vec<(String, u64)>,
-) -> Result<(), CytoplexError> {
-    let failed = |path: &Path, error: &dyn std::fmt::Display| {
-        store_io("read", &path.display().to_string(), error)
-    };
-    for entry in std::fs::read_dir(folder).map_err(|error| failed(folder, &error))? {
-        let entry = entry.map_err(|error| failed(folder, &error))?;
-        let path: PathBuf = entry.path();
-        let Ok(name) = entry.file_name().into_string() else {
-            return Err(failed(&path, &"its name is not UTF-8"));
-        };
-        if name.starts_with('.') {
-            continue;
-        }
-        let name = format!("{inside}{name}");
-        if let Some(problem) = name_problem(&name) {
-            return Err(failed(&path, &format!("its name {problem}")));
-        }
-        // The content of a linked file is taken; a linked folder could lead in circles.
-        let found = path.metadata().map_err(|error| failed(&path, &error))?;
-        if !found.is_dir() {
-            files.push((name, found.len()));
-        } else if path.is_symlink() {
-            return Err(failed(&path, &"it is a link to a folder"));
-        } else {
-            list_files(&path, &format!("{name}/"), files)?;
-        }
-    }
-    Ok(())
-}
-
-/// Why `name` cannot be a file in the store's folder on every system.
-fn name_problem(name: &str) -> Option<&'static str> {
-    if name.contains(['\\', ':', '\0']) {
-        return Some("holds a character that is no part of a file name everywhere");
-    }
-    name.split('/')
-        .any(|part| matches!(part, "" | "." | ".."))
-        .then_some("leads out of the store's folder")
 }

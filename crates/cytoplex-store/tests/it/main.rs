@@ -12,6 +12,7 @@ mod zip_files;
 
 mod atlas_schema;
 mod concat;
+mod copy_modality;
 mod densest_block;
 mod export_h5ad;
 mod gene_symbols;
@@ -26,6 +27,7 @@ mod one_file_read;
 mod one_file_write;
 mod pack;
 mod remote_storage;
+mod reorder_cells;
 mod replaced_store;
 mod round_trip;
 mod store_writer;

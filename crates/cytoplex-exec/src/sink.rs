@@ -44,6 +44,9 @@
 //! that layer and no node between the column and the sink rewrites it or changes the other
 //! axis, and the table columns it reads (a QC feature set's feature columns included) reach
 //! the sink unchanged (the stored values then are what the recipe gives on the new store).
+//! A plan on the joint level of a store with modalities is written with a copy of them
+//! ([`SinkMode::joint_only`] says when not), and [`Pipeline::sink_modality`] and
+//! [`Pipeline::sink_joint_level`] write the parts of one new store from several plans (issue 56).
 //! A feature column computed from the cells that gets no `lineage` gets `from_cells`
 //! instead (issue #16). Does not: remote targets (the path is a local path), or count the
 //! tables, embeddings and graphs it holds in the estimate (5.10). Cluster labels (6.8)
@@ -56,17 +59,17 @@ use std::time::{Instant, SystemTime};
 
 use cytoplex_core::{Axis, CellExpr, ColumnDtype, ExprNode, FeatureExpr, Lineage, Source};
 use cytoplex_error::CytoplexError;
-use cytoplex_plan::{Columns, Member, Members, Plan, Sink, Transform, all_members};
+use cytoplex_plan::{Columns, Member, Members, Plan, Scan, Sink, Transform, all_members};
 use cytoplex_store::{
     CellBlock, CommitCheck, Embedding, Graph, H5adWriter, LayerReader, LayerSpec,
     LayerWriteOptions, SinkH5adOptions, StoreLayout, StoreWriter, TableAxis, Tiling, ValueDtype,
-    protected_paths, sink_h5ad_checked,
+    modality_path, protected_paths, sink_h5ad_checked,
 };
 use polars::prelude::{Column, DataFrame, DataType, IdxCa, IdxSize, NamedFrom, Series};
 use zarrs::storage::ReadableStorageTraits;
 
 use crate::expression::{Prepared, cast};
-use crate::pipeline::{ExecuteOptions, Pipeline, ResolvedMembers};
+use crate::pipeline::{ExecuteOptions, Pipeline, ResolvedMembers, scan_source};
 use crate::run_members::{EmbeddingSource, GraphSource, StoredMembers};
 
 /// One column a sink writes.
@@ -119,6 +122,9 @@ pub(crate) struct SinkSpec {
     /// The device asked for, the devices found and each plan node's placement
     /// (`provenance.json`'s `devices`, task 9.9): set by `Pipeline::new`.
     pub(crate) devices: Option<serde_json::Value>,
+    /// The store whose modalities a store sink copies ([`Plan::kept_modalities`], issue 56),
+    /// or why it cannot keep them.
+    pub(crate) modalities: Result<Option<Scan>, CytoplexError>,
 }
 
 impl SinkSpec {
@@ -184,6 +190,7 @@ impl SinkSpec {
             device: "cpu",
             devices: None,
             layers,
+            modalities: plan.kept_modalities().map(<Option<&Scan>>::cloned),
         })
     }
 
@@ -424,13 +431,27 @@ pub struct SinkMode {
     pub overwrite: bool,
     /// Write a store as a folder or as one file (format.md §14).
     pub layout: StoreLayout,
+    /// Write the joint level of a store with modalities without them: for a store cytoplex
+    /// deletes after use (`collect()`, a handle terminal), whose plan still says where they
+    /// are, or one that gets others. Any other store gets a copy of them.
+    pub joint_only: bool,
+}
+
+impl SinkMode {
+    /// How cytoplex writes a store for itself: a new folder, without modalities.
+    pub fn joint_only() -> Self {
+        Self {
+            joint_only: true,
+            ..Self::default()
+        }
+    }
 }
 
 impl From<bool> for SinkMode {
     fn from(overwrite: bool) -> Self {
         Self {
             overwrite,
-            layout: StoreLayout::Folder,
+            ..Self::default()
         }
     }
 }
@@ -508,7 +529,63 @@ impl Pipeline {
             Sink::Zarr { .. } => Destination::Store,
             Sink::H5ad { .. } => Destination::H5ad,
         };
+        if matches!(destination, Destination::Store) && !mode.joint_only {
+            spec.modalities.as_ref().map_err(Clone::clone)?;
+        }
         self.write_output(spec, open()?, options, &target, mode, destination)
+    }
+
+    /// Run a plan ending in `sink_zarr` and write its output as the modality `name` of `root`,
+    /// a store being written, instead of as a store of its own (issue 56): the same bytes, with
+    /// `root`'s cell block size. The number of cells written. Nothing appears at a path before
+    /// `root` is finished; the caller checked that path ([`check_store_target`]).
+    ///
+    /// # Errors
+    /// `CP-E215` if the plan does not end in `sink_zarr`; those of [`Pipeline::sink`] but for
+    /// the target's, and of [`StoreWriter::modality`].
+    pub fn sink_modality(
+        &self,
+        options: ExecuteOptions,
+        root: &mut StoreWriter,
+        name: &str,
+    ) -> Result<u64, CytoplexError> {
+        self.sink_part(options, Destination::Modality(root, name))
+    }
+
+    /// [`Pipeline::sink_modality`] for the joint level itself: the output, which has no
+    /// features and no layers, becomes that of `root`, which is then finished.
+    ///
+    /// # Errors
+    /// As [`Pipeline::sink_modality`], and those of [`StoreWriter::finish`].
+    pub fn sink_joint_level(
+        &self,
+        options: ExecuteOptions,
+        root: StoreWriter,
+    ) -> Result<u64, CytoplexError> {
+        self.sink_part(options, Destination::Joint(Box::new(root)))
+    }
+
+    /// Write the plan's output into a part of a store that is being written.
+    fn sink_part(
+        &self,
+        options: ExecuteOptions,
+        destination: Destination<'_>,
+    ) -> Result<u64, CytoplexError> {
+        let Some(spec) =
+            (self.sink.as_ref()).filter(|spec| matches!(spec.target, Sink::Zarr { .. }))
+        else {
+            return Err(CytoplexError::InvalidArgument {
+                function: "Pipeline::sink_modality".to_owned(),
+                parameter: "plan".to_owned(),
+                value: "an output without a store sink".to_owned(),
+                problem: "the output does not end in sink_zarr".to_owned(),
+                accepted: "a plan ending in sink_zarr".to_owned(),
+            });
+        };
+        let target = PathBuf::from(spec.target.path());
+        let readers = self.local_readers()?;
+        let mode = SinkMode::joint_only();
+        self.write_output(spec, readers, options, &target, mode, destination)
     }
 
     /// Stream the plan into `destination` at `target`; the cells written. Every write
@@ -522,7 +599,7 @@ impl Pipeline {
         options: ExecuteOptions,
         target: &Path,
         mode: SinkMode,
-        destination: Destination,
+        destination: Destination<'_>,
     ) -> Result<u64, CytoplexError>
     where
         S: ?Sized + ReadableStorageTraits + Send + Sync + 'static,
@@ -690,6 +767,12 @@ impl Pipeline {
                     store.set_devices(devices.clone());
                 }
             }
+            if let Some(store) = writer.store()
+                && !mode.joint_only
+                && let Ok(Some(scan)) = &spec.modalities
+            {
+                copy_modalities(scan, store, &|| control.check())?;
+            }
             // The last cancel point: after it, the target is renamed into place.
             writer.finish_checked(&cells, spec, target, mode.overwrite, &|| control.check())?;
             Ok(n_cells)
@@ -698,13 +781,35 @@ impl Pipeline {
     }
 }
 
+/// Copy the modalities of the store `scan` reads into `store`, byte for byte (issue 56).
+fn copy_modalities(
+    scan: &Scan,
+    store: &mut StoreWriter,
+    check: CommitCheck<'_>,
+) -> Result<(), CytoplexError> {
+    let source = scan_source(scan);
+    source.check_schema(scan.schema())?;
+    for entry in &scan.schema().modalities {
+        store.copy_modality(
+            &entry.name,
+            &modality_path(source.path(), &entry.name),
+            check,
+        )?;
+    }
+    // A store that was replaced meanwhile has other modalities.
+    source.check_scanned()
+}
+
 /// What a sink writes to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Destination {
+enum Destination<'a> {
     /// A cytoplex store (`sink_zarr`).
     Store,
     /// An `.h5ad` file (`sink_h5ad`).
     H5ad,
+    /// The modality of this name of a store being written (`sink_modalities`).
+    Modality(&'a mut StoreWriter, &'a str),
+    /// The joint level of a store whose modalities are written.
+    Joint(Box<StoreWriter>),
 }
 
 /// The writer a sink drains its stream into.
@@ -728,7 +833,7 @@ impl OutputWriter {
         features: &DataFrame,
         target: &Path,
         mode: SinkMode,
-        destination: Destination,
+        destination: Destination<'_>,
         max_cells: u64,
     ) -> Result<Self, CytoplexError> {
         let n_features = features.height() as u64;
@@ -741,6 +846,13 @@ impl OutputWriter {
                 spec.tiling,
                 mode.overwrite,
             )?)),
+            Destination::Modality(root, name) => Ok(Self::Store(root.modality(
+                name,
+                features,
+                &spec.layers,
+                spec.tiling.feature_block_size,
+            )?)),
+            Destination::Joint(root) => Ok(Self::Store(*root)),
             Destination::H5ad if H5adWriter::fits(max_cells, n_features) => {
                 Ok(Self::H5ad(H5adWriter::create(
                     target,
@@ -944,6 +1056,22 @@ pub fn check_sink_target(plan: &Plan, overwrite: bool) -> Result<(), CytoplexErr
         Plan::Sink(node) => check_target(node.params(), plan.inputs(), overwrite),
         _ => Ok(()),
     }
+}
+
+/// Fail if a store may not be written to `target` from all of `plans` together: as
+/// [`check_sink_target`] for each, over what every one of them reads (issue 56).
+///
+/// # Errors
+/// `CP-E118`, as [`Pipeline::sink_on`].
+pub fn check_store_target<'a>(
+    target: &Path,
+    plans: impl IntoIterator<Item = &'a Plan>,
+    overwrite: bool,
+) -> Result<(), CytoplexError> {
+    let sink = Sink::Zarr {
+        path: target.display().to_string(),
+    };
+    check_target(&sink, plans.into_iter().flat_map(Plan::inputs), overwrite)
 }
 
 /// Fail before reading anything if the target may not be written: it exists and

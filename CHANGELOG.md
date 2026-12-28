@@ -16,6 +16,14 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0
 
 ### Added
 
+- `sink_modalities({"rna": rna, "protein": protein}, "clean.cpx", cells="shared")` runs several
+  atlases and saves them as one store, for example after quality control of each modality.
+  `cells="shared"` keeps the cells they all have, in one order; `cells="all"` keeps each one's own.
+  Shared cell columns, embeddings and graphs of the store they come from are kept. Memory is about that of the
+  largest modality. How to: [Several modalities](docs/guide/modalities.md). (#56)
+- `sink_zarr` on a store with modalities saves joint results, such as a clustering on a joint
+  embedding, together with an exact copy of every modality. Steps that change the cells are refused
+  there (`CP-E134`). After `collect()`, `modality("rna")` still works. (#56)
 - `convert(modalities={"rna": "Gene Expression", "protein": "Antibody Capture"})` splits a 10x
   `.h5` file or Matrix Market folder by feature type into a store with modalities. A feature type
   that is not named is an error (`CP-E120`), so nothing is dropped unseen, and so is one the file
@@ -23,8 +31,8 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.4.0
 - Work on one modality of a store with several, such as RNA and proteins: `scan` opens the store,
   `modalities` lists them and `modality("rna")` gives an ordinary atlas of one. The atlas of the
   store itself has the shared cell columns, embeddings and graphs, for example to cluster on a joint
-  embedding. Steps that need a matrix are refused there (`CP-E131`), and so is writing it without
-  its modalities (`CP-E133`); an unknown modality is `CP-E132`. How to:
+  embedding. Steps that need a matrix are refused there (`CP-E131`), and so is an export to `.h5ad` or
+  `AnnData`, which has no place for the modalities (`CP-E133`); an unknown modality is `CP-E132`. How to:
   [Several modalities](docs/guide/modalities.md). (#54)
 - The docs show how to split a CITE-seq atlas loaded as one matrix by `feature_type` before
   normalizing, and why: [Several modalities](docs/guide/modalities.md#split-an-atlas-loaded-as-one-matrix).

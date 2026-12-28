@@ -5,13 +5,6 @@ chromatin. A cytoplex store can hold several such **modalities**, each with its 
 and layers, next to what belongs to the cells as a whole: shared cell columns, and embeddings
 and graphs made from all modalities together.
 
-!!! note "Not yet"
-
-    `convert` writes such a store from a 10x file, with the cells and nothing else at the joint
-    level. Saving several atlases as one store, for example after quality control of each, and
-    storing joint embeddings such as `X_totalVI` below are still being made
-    ([issue 56](https://github.com/datavil/cytoplex/issues/56)).
-
 ## Make one from a 10x file
 
 Cell Ranger writes RNA and proteins into one matrix and gives every feature a type. Name a
@@ -67,6 +60,39 @@ would delete the protein data.
 Take the modality first and add steps after: `modality()` on an atlas that has steps already
 is an error, as the modality would not have them.
 
+## Clean each modality and save them together
+
+Filter each modality by its own measures, then save both as one new store with
+`sink_modalities`:
+
+```python
+rna = store.modality("rna").filter(cp.qc.features_detected(layer="counts") >= 5)
+protein = store.modality("protein").filter(cp.qc.total_counts(layer="counts") >= 3)
+
+cp.sink_modalities({"rna": rna, "protein": protein}, "clean.cpx", cells="shared")
+
+clean = cp.scan("clean.cpx")
+```
+
+`cells` says which cells to keep, and has no default because the choice changes your data:
+
+- `"shared"` keeps the cells that passed in every modality, in one order. Row 10 is then the same
+  cell in both, which joint work needs. A cell that only the protein filter drops is gone from
+  the RNA too.
+- `"all"` keeps each modality's own cells. The store as a whole lists every cell that at least one
+  of them has.
+
+Every step you added is saved with its modality: layers, columns, embeddings and graphs. The
+shared cell columns, embeddings and graphs of `cite.cpx` come along, cut to the cells kept.
+
+The atlases can also come from ordinary stores, for example one for RNA and one for proteins.
+Their cells are matched by ID, so both must name a cell alike. The new store then has no shared
+columns yet; if one of the atlases is a modality of a store that has some, a warning names what is
+left behind.
+
+The modalities are written one after another, so memory is about what the largest one needs, not the
+sum.
+
 ## Work on all modalities together
 
 `store` itself holds what the modalities share. It has no features and no layers, and what needs
@@ -81,11 +107,27 @@ joint = (
 )
 ```
 
+An embedding made elsewhere, such as totalVI's, is added with `with_embedding`.
+
 A step that needs genes or a layer, such as `log1p`, is refused there with
 [`CP-E131`](../errors.md#cp-e131), which lists the modalities.
 
-Writing `joint` is refused as well ([`CP-E133`](../errors.md#cp-e133)): the new store would not
-have the modalities. Keep the results by moving them to a modality, as below.
+Save the result with `sink_zarr`. The new store has the joint results and an exact copy of every
+modality:
+
+```python
+joint.sink_zarr("joint.cpx")
+
+saved = cp.scan("joint.cpx")
+saved.modalities  # ["rna", "protein"]
+saved.modality("rna")
+```
+
+This works as long as the steps keep all cells. After a `filter`, `take_cells` or `sample`
+`sink_zarr` is refused ([`CP-E134`](../errors.md#cp-e134)), since the modalities would still have the
+cells you removed: filter the modalities and use `sink_modalities` instead. `sink_h5ad` and
+`to_anndata` hold one matrix, so they take one modality at a time
+([`CP-E133`](../errors.md#cp-e133)).
 
 ## Move columns between the two
 

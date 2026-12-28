@@ -15,6 +15,7 @@
 //! [`StoreWriter::modality`] starts a modality of the store (format.md §2.2), written by a
 //! writer of its own into the same temporary directory; the store's `finish` checks every
 //! modality against the root and renames the whole tree once.
+//! [`StoreWriter::copy_modality`] copies one from another store instead, byte for byte.
 //! [`StoreWriter::set_seeds`] and [`StoreWriter::set_run`] add the seeds, start time and
 //! node timings (task 8.5).
 //! [`StoreWriter::create_as`] writes one file instead of a folder (§14).
@@ -39,6 +40,7 @@ use zarrs::storage::{StoreKey, WritableStorageTraits};
 use crate::atomic_dir::AtomicDir;
 use crate::cell_block::{CellBlock, CellValues};
 use crate::commit_check::{CommitCheck, proceed};
+use crate::copy_files::copy_files;
 use crate::embedding_io::{Embedding, write_embedding};
 use crate::graph_io::{Graph, write_graph};
 use crate::import_members::StoredMember;
@@ -50,7 +52,7 @@ use crate::store_json::{ImportSource, StoreMembers, atlas_schema, provenance_jso
 use crate::store_layout::StoreLayout;
 use crate::store_schema::read_atlas_schema_of;
 use crate::store_storage::StoreStorage;
-use crate::store_version::FORMAT_VERSION;
+use crate::store_version::{FORMAT_VERSION, check_format_version};
 use crate::table_axis::TableAxis;
 use crate::table_check::{PlainStrings, check_table};
 use crate::table_columns::{ColumnDtype, ColumnSchema};
@@ -58,6 +60,10 @@ use crate::table_io::{read_ids_of, write_table_columns};
 use crate::tiling::{TileGrid, Tiling};
 use crate::write_options::LayerWriteOptions;
 use crate::zarr_arrays::{store_group, store_io};
+
+/// Bytes of files that [`StoreWriter::copy_modality`] holds at a time: little beside what any
+/// run takes, so a memory limit does not count them.
+const COPY_BATCH_BYTES: u64 = 4 << 20;
 
 /// A layer to write: its name, value dtype and chunking (format.md §4.2, §4.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +128,9 @@ pub struct StoreWriter {
     /// The device asked for, the devices found and each plan node's placement, for
     /// `provenance.json`'s `devices` (§9, task 9.9); `None` for an import.
     devices: Option<serde_json::Value>,
+    /// The whole `provenance.json` instead of what the fields above give: that of the store
+    /// this one is a copy of in another cell order (issue 56).
+    provenance: Option<serde_json::Value>,
     /// Set when a write failed: the arrays are then incomplete, so later calls fail.
     failed: bool,
 }
@@ -241,6 +250,7 @@ impl StoreWriter {
             timings: BTreeMap::new(),
             device: "cpu".to_owned(),
             devices: None,
+            provenance: None,
             failed: false,
         })
     }
@@ -266,6 +276,76 @@ impl StoreWriter {
         layers: &[LayerSpec],
         feature_block_size: u64,
     ) -> Result<Self, CytoplexError> {
+        self.check_new_modality(name)?;
+        let tiling = Tiling {
+            cell_block_size: self.tiling.cell_block_size,
+            feature_block_size,
+        };
+        check_inputs(features, layers, tiling)?;
+        let path = modality_path(&self.path, name);
+        let storage = self.storage.modality(name)?;
+        // Listed from here on, so a modality that is never finished fails `finish`.
+        self.modalities.push(name.to_owned());
+        let dir = Arc::clone(&self.dir);
+        Self::start(dir, path, storage, true, features, layers, tiling)
+    }
+
+    /// Add the modality `name` as a copy of the store at `source`, a modality of another store,
+    /// every file with the same bytes (issue 56). Holds at most about 4 MiB of files at a
+    /// time. `check` runs now and then and stops the copy with its error.
+    ///
+    /// The caller checks that `source` is still the store it means once this returns.
+    ///
+    /// # Errors
+    /// - Those of [`StoreWriter::modality`] for the name and this writer.
+    /// - `CP-E115`, `CP-E116` or `CP-E122` if `source` is no store of a supported version,
+    ///   `CP-E131` if it has modalities itself.
+    /// - `CP-E104` if it has another `format_version` or cell block size than this store.
+    /// - `CP-E110` if a file cannot be read or written; that of `check`. The writer is then
+    ///   unusable.
+    pub fn copy_modality(
+        &mut self,
+        name: &str,
+        source: &Path,
+        check: CommitCheck<'_>,
+    ) -> Result<(), CytoplexError> {
+        self.check_new_modality(name)?;
+        let from = StoreStorage::open(source)?;
+        let version = check_format_version(&from, &source.display().to_string())?;
+        let schema = read_atlas_schema_of(&from, source)?;
+        schema.check_one_matrix(&source.display().to_string())?;
+        let cell_block_size = schema.tiling.cell_block_size;
+        if version != FORMAT_VERSION || cell_block_size != self.tiling.cell_block_size {
+            return Err(CytoplexError::InvalidParameter {
+                parameter: format!("modality '{name}'"),
+                value: format!(
+                    "a store of format_version {version} with {cell_block_size} cells per block"
+                ),
+                accepted: format!(
+                    "a copy only of what this store has too: format_version {FORMAT_VERSION} and \
+                     {} cells per block",
+                    self.tiling.cell_block_size
+                ),
+            });
+        }
+        let files = from.files()?;
+        let path = modality_path(&self.path, name);
+        let to = self.storage.modality(name)?;
+        self.modalities.push(name.to_owned());
+        let copied = copy_files(
+            (&from, source),
+            &files,
+            (&to, &path),
+            COPY_BATCH_BYTES,
+            check,
+        );
+        // Its root `zarr.json` is there already: only this says that files are missing.
+        self.failed |= copied.is_err();
+        copied
+    }
+
+    /// Check that this writer can start a modality `name`.
+    fn check_new_modality(&self, name: &str) -> Result<(), CytoplexError> {
         self.check_usable()?;
         if self.is_modality || self.features.height() != 0 || !self.names.is_empty() {
             return Err(CytoplexError::InvalidParameter {
@@ -296,17 +376,7 @@ impl StoreWriter {
                 existing: existing.clone(),
             });
         }
-        let tiling = Tiling {
-            cell_block_size: self.tiling.cell_block_size,
-            feature_block_size,
-        };
-        check_inputs(features, layers, tiling)?;
-        let path = modality_path(&self.path, name);
-        let storage = self.storage.modality(name)?;
-        // Listed from here on, so a modality that is never finished fails `finish`.
-        self.modalities.push(name.to_owned());
-        let dir = Arc::clone(&self.dir);
-        Self::start(dir, path, storage, true, features, layers, tiling)
+        Ok(())
     }
 
     /// The cell IDs of this store's modalities in the order of its cell table (format.md
@@ -456,6 +526,11 @@ impl StoreWriter {
     /// import has no plan).
     pub fn set_devices(&mut self, devices: serde_json::Value) {
         self.devices = Some(devices);
+    }
+
+    /// Record `provenance`, that of the store whose content is written, as this one's.
+    pub(crate) fn set_provenance(&mut self, provenance: serde_json::Value) {
+        self.provenance = Some(provenance);
     }
 
     /// Matrix rows pushed so far.
@@ -699,15 +774,17 @@ impl StoreWriter {
             )?
             .from_cells = true;
         }
-        let provenance = provenance_json(
-            source,
-            self.plan.take(),
-            &self.seeds,
-            &self.timings,
-            &self.device,
-            self.devices.take(),
-            (self.started_at, SystemTime::now()),
-        );
+        let provenance = self.provenance.take().unwrap_or_else(|| {
+            provenance_json(
+                source,
+                self.plan.take(),
+                &self.seeds,
+                &self.timings,
+                &self.device,
+                self.devices.take(),
+                (self.started_at, SystemTime::now()),
+            )
+        });
         write_json(storage, &store, "provenance.json", &provenance)?;
         let schema = atlas_schema(
             n_cells,

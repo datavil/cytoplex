@@ -27,6 +27,7 @@ use zarrs::storage::{
 };
 
 use crate::atomic_dir::is_cytoplex_store;
+use crate::copy_files::list_files;
 use crate::modalities::{MODALITIES, modality_path};
 use crate::positioned::read_exact_at;
 use crate::zarr_arrays::store_io;
@@ -110,6 +111,20 @@ pub fn protected_paths(store: &Path) -> Vec<PathBuf> {
     paths.extend(whole.into_iter().flatten());
     paths.dedup();
     paths
+}
+
+/// The store that `store` is a modality of (`cite.cpx` for `cite.cpx/modalities/rna`), named
+/// as in the path given where that says so; `None` if it is a modality of none.
+pub fn store_of_modality(store: &Path) -> Option<PathBuf> {
+    let named = store
+        .parent()
+        .filter(|group| group.file_name().is_some_and(|name| name == MODALITIES))
+        .and_then(Path::parent)
+        .filter(|whole| is_cytoplex_store(whole));
+    named.map_or_else(
+        || protected_paths(store).into_iter().nth(1),
+        |whole| Some(whole.to_path_buf()),
+    )
 }
 
 /// Whether the file `path` is meant as a one-file store: it is named `.cpx`, or starts as a
@@ -323,7 +338,13 @@ impl StoreStorage {
     /// `AlreadyExists` if it is there; else what the file system says.
     pub(crate) fn create(&self, name: &str) -> std::io::Result<NewFile<'_>> {
         match &self.backing {
-            Backing::Folder(_, folder) => File::create_new(folder.join(name)).map(NewFile::File),
+            Backing::Folder(_, folder) => {
+                let path = folder.join(name);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                File::create_new(path).map(NewFile::File)
+            }
             Backing::File(_) => Err(std::io::ErrorKind::ReadOnlyFilesystem.into()),
             Backing::New(zip) => zip
                 .stream(&format!("{}{name}", self.prefix))
@@ -353,12 +374,42 @@ impl StoreStorage {
         }
     }
 
-    /// Copy the file `name` of a one-file store opened for reading to `out` piece by piece,
-    /// checked against its checksum at the end.
+    /// The files of the store or modality opened for reading, each with its size, named from
+    /// its root: the `.json` files first, then the rest, in byte order, as in the list of a
+    /// one-file store (format.md §14).
+    ///
+    /// # Errors
+    /// `CP-E110` if a folder cannot be listed, or a file has a name no zip or no other system
+    /// takes.
+    pub(crate) fn files(&self) -> Result<Vec<(String, u64)>, CytoplexError> {
+        let mut files = Vec::new();
+        match &self.backing {
+            Backing::Folder(_, folder) => list_files(folder, "", &mut files)?,
+            Backing::File(zip) => {
+                let inside = |name: &&str| name.starts_with(&self.prefix);
+                for name in zip.index.names().into_iter().filter(inside) {
+                    let size = zip.index.entry(name).map_or(0, |entry| entry.size);
+                    files.push((name[self.prefix.len()..].to_owned(), size));
+                }
+            }
+            Backing::New(_) => {}
+        }
+        let key = |name: &str| !name.ends_with(".json");
+        files.sort_by(|(left, _), (right, _)| (key(left), left).cmp(&(key(right), right)));
+        Ok(files)
+    }
+
+    /// Copy the file `name` of a store opened for reading to `out` piece by piece; in a
+    /// one-file store checked against its checksum at the end.
     pub(crate) fn copy(&self, name: &str, out: &mut impl Write) -> std::io::Result<()> {
-        let Backing::File(zip) = &self.backing else {
-            return Err(std::io::ErrorKind::Unsupported.into());
+        let zip = match &self.backing {
+            Backing::File(zip) => zip,
+            Backing::Folder(_, folder) => {
+                return std::io::copy(&mut File::open(folder.join(name))?, out).map(|_| ());
+            }
+            Backing::New(_) => return Err(std::io::ErrorKind::Unsupported.into()),
         };
+        let name = &format!("{}{name}", self.prefix);
         let entry = zip.index.entry(name).ok_or(std::io::ErrorKind::NotFound)?;
         let mut at = zip.index.data_start(&zip.file, name, entry)?;
         let end = at + entry.size;

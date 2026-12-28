@@ -165,10 +165,10 @@ pub fn densest_scanned_percent(plan: &Arc<Plan>, reads: Vec<Member>) -> Result<u
 /// Check the shared arguments of a call that runs nothing: it only reads `result` bytes
 /// the store already holds and returns them. The arguments mean the same on every plan:
 /// `CP-E215` for one that is not accepted, `CP-E401` for a limit below `result`.
-pub fn check_unrun(
+pub fn check_unrun<'a, 'py: 'a>(
     py: Python<'_>,
     function: &str,
-    limit: Option<&Bound<'_, PyAny>>,
+    limit: impl Into<Limit<'a, 'py>>,
     threads_argument: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
     result: u64,

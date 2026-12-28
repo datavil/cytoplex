@@ -337,6 +337,28 @@ Traceback (most recent call last):
 cytoplex.errors.CorruptStoreError: CP-E116: ...
 ```
 
+### sink_modalities
+
+```python
+sink_modalities(modalities: Mapping[str, Atlas], path: str | os.PathLike[str], /, *, cells: Literal['shared', 'all'], layout: Literal['file', 'folder'] = 'file', overwrite: bool = False, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> None
+```
+
+Run several atlases and save them as the modalities of one new store.
+
+```python
+>>> import cytoplex as cp
+>>> cite = cp.scan(multimodal_store)
+>>> rna = cite.modality("rna").filter(cp.qc.total_counts(layer="counts") >= 7)
+>>> protein = cite.modality("protein")
+>>> target = multimodal_store.parent / "clean.cpx"
+>>> cp.sink_modalities({"rna": rna, "protein": protein}, target, cells="shared")
+>>> clean = cp.scan(target)
+>>> clean.modalities
+['rna', 'protein']
+>>> clean.shape, clean.modality("protein").shape
+((1, 0), (1, 3))
+```
+
 ### unpack
 
 ```python

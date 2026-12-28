@@ -3867,3 +3867,26 @@ still had each block's own size; they now get the densest block's room too. 40,0
 
   Each stage is priced for the worst store, and the sum of the prices is what is asked for.
 - Below about 100 MB the program's own pages count: 107 MB added with a limit of 100.
+
+## Several modalities saved into one store (#56)
+
+Dec 28, 2026, Apple M4 Pro (12 cores), one run each. CITE-seq sample `s1d1` (36,601 genes and 140
+proteins), and the same sample 12 times over. Each modality is filtered by one quality measure,
+then `normalize_total` and `log1p`; the store keeps counts and the result. Seconds, and MB added to
+the peak resident memory of a fresh process:
+
+| Written | 8,785 cells: s | MB | 105,420 cells: s | MB |
+| --- | --- | --- | --- | --- |
+| RNA alone, `sink_zarr` | 0.26 | 769 | 1.99 | 948 |
+| Proteins alone, `sink_zarr` | 0.04 | 89 | 0.21 | 151 |
+| `sink_modalities`, `cells="all"` | 0.29 | 788 | 2.18 | 973 |
+| `sink_modalities`, `cells="shared"` | 0.32 | 838 | 2.49 | 1,049 |
+| Joint `sink_zarr`, modalities copied | 0.03 | 10 | 0.17 | 35 |
+
+- The peak is 3 to 11% above that of the RNA alone. `"shared"` runs the filters twice, first to
+  find the cells.
+- The least `memory_limit` accepted grows with the number of modalities, as the runs' prices add up:
+  at 105,420 cells about 0.7 GB for `"all"` and 0.9 to 1 GB for `"shared"`, against 0.5 GB for the
+  RNA alone. With a limit of 1 GB, `"shared"` added 518 MB in 4.5 s.
+- An unfiltered RNA store whose cells are in a random order is put in the order of the proteins:
+  5.2 s and 789 MB, against 1.1 s and 538 MB for writing it as it is.

@@ -47,6 +47,9 @@ numpy = "0.30.0"
 # Reinterprets a CSR's `u32` indices as SciPy's `int32` (and `u64` offsets as `int64`) in
 # place, without a copy or `unsafe` (task 7.5). The version cytoplex-store uses.
 bytemuck = { version = "1.25.2", features = ["extern_crate_alloc"] }
+# The pool that writes the parts of a store that are no plan's run (`sink_modalities`, issue
+# 56). The version cytoplex-store uses.
+rayon = "1.12.0"
 # The temporary store `Atlas.collect()` writes (task 7.2).
 tempfile = "3.27.0"
 # Generates `python/cytoplex/_cytoplex.pyi` from these bindings (task 7.6, `src/bin/stub_gen.rs`,

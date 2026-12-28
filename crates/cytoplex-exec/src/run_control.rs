@@ -96,7 +96,7 @@ impl RunControl {
     }
 
     /// `CP-E503` if the run was cancelled.
-    pub(crate) fn check(&self) -> Result<(), CytoplexError> {
+    pub fn check(&self) -> Result<(), CytoplexError> {
         if !self.is_cancelled() {
             return Ok(());
         }

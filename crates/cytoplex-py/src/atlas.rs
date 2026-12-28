@@ -77,6 +77,11 @@ pub struct Atlas {
 }
 
 impl Atlas {
+    /// The plan. A collected one's temporary store lives as long as this atlas.
+    pub(crate) fn plan(&self) -> &Arc<Plan> {
+        &self.plan
+    }
+
     /// A new `Atlas` with `plan`, built on this one (it keeps the collected store
     /// alive), or the plan's error as a Python exception.
     fn derive(&self, py: Python<'_>, plan: Result<Arc<Plan>, CytoplexError>) -> PyResult<Self> {
@@ -4459,6 +4464,11 @@ impl Atlas {
     /// store is as it was). The GIL is released while the plan computes; Ctrl-C
     /// cancels the run cleanly.
     ///
+    /// On the joint level of a store with modalities (``Atlas.modalities``), the new store gets
+    /// the joint results and a copy of every modality as it is stored. The steps must then keep
+    /// the cells; filter the modalities themselves and save them with
+    /// ``cytoplex.sink_modalities``.
+    ///
     /// Parameters
     /// ----------
     /// path : str or os.PathLike[str]
@@ -4499,8 +4509,8 @@ impl Atlas {
     ///     store, or it is (or lies inside) the store or file the plan reads, the one
     ///     before a ``collect()`` or ``aggregate()`` included. ``CP-E104``: a bad ``layout``.
     /// PlanError
-    ///     ``CP-E133``: the plan starts at a store with modalities, which it would leave
-    ///     out; write one of them (``modality``).
+    ///     ``CP-E134``: the plan starts at a store with modalities and a step changed the
+    ///     cells, which the modalities would not follow.
     ///     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     ///     accepted. ``CP-E216``: the plan already ends in a sink.
     /// MemoryLimitError
@@ -4540,13 +4550,18 @@ impl Atlas {
         progress: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         let layout = StoreLayout::parse(layout).map_err(|error| to_py_err(py, &error))?;
-        (self.plan.check_keeps_modalities("sink_zarr")).map_err(|error| to_py_err(py, &error))?;
+        // Refused before anything runs, also what a replayed collect() would run first.
+        (self.plan.kept_modalities()).map_err(|error| to_py_err(py, &error))?;
         crate::materialize::sink(
             py,
             "sink_zarr",
             &self.plan,
             crate::materialize::zarr(&path),
-            SinkMode { overwrite, layout },
+            SinkMode {
+                overwrite,
+                layout,
+                joint_only: false,
+            },
             memory_limit,
             threads,
             progress,
@@ -4638,7 +4653,7 @@ impl Atlas {
         threads: Option<&Bound<'_, PyAny>>,
         progress: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        (self.plan.check_keeps_modalities("sink_h5ad")).map_err(|error| to_py_err(py, &error))?;
+        (self.plan.check_no_modalities("sink_h5ad")).map_err(|error| to_py_err(py, &error))?;
         let target = cytoplex_plan::Sink::H5ad {
             path: path.display().to_string(),
         };
@@ -4976,7 +4991,9 @@ impl Atlas {
     /// method of ``Atlas`` works on it. The new plan starts at the modality, so its cell table
     /// holds the modality's own columns. Bring in the shared ones of the store with
     /// ``join_cells``. It is what ``scan("<store>/modalities/<name>")`` gives, also for a store
-    /// that is one file.
+    /// that is one file. After ``collect()`` it is still the modality of the store scanned;
+    /// what the steps before computed stays in the collected atlas. To save changed modalities
+    /// together, use ``cytoplex.sink_modalities``.
     ///
     /// Parameters
     /// ----------
@@ -4995,7 +5012,8 @@ impl Atlas {
     ///     ``CP-E132``: the store has no modality named ``name``; the message lists those it
     ///     has. ``CP-E109``: it has none at all.
     /// PlanError
-    ///     ``CP-E215``: this atlas already has steps, which the modality would not have.
+    ///     ``CP-E215``: this atlas already has steps, which the modality would not have, or a
+    ///     step before ``collect()`` changed its cells.
     /// CorruptStoreError
     ///     ``CP-E127``: the store was replaced since it was scanned.
     ///
@@ -5013,8 +5031,7 @@ impl Atlas {
     /// cytoplex.errors.MissingMemberError: CP-E132: no modality named 'adt' in the store at '...'; it has 'rna', 'protein'...
     #[pyo3(signature = (name, /))]
     fn modality(&self, py: Python<'_>, name: &str) -> PyResult<Self> {
-        (self.plan.check_modality(name)).map_err(|error| to_py_err(py, &error))?;
-        let root = self.plan.root();
+        let root = (self.plan.modality_scan(name)).map_err(|error| to_py_err(py, &error))?;
         let source = py
             .detach(|| {
                 let store = cytoplex_exec::scan_source(root);
@@ -6019,10 +6036,13 @@ impl Atlas {
         threads: Option<&Bound<'_, PyAny>>,
         progress: Option<Bound<'_, PyAny>>,
     ) -> PyResult<u64> {
-        // A plan from its JSON may end in a sink, which `sink_zarr` would have refused.
-        if matches!(&*self.plan, Plan::Sink(_)) {
-            (self.plan.check_keeps_modalities(self.plan.node().method()))
-                .map_err(|error| to_py_err(py, &error))?;
+        // A plan from its JSON may end in a sink, which the sink's method would have refused.
+        if let Plan::Sink(sink) = &*self.plan {
+            match sink.params() {
+                cytoplex_plan::Sink::Zarr { .. } => self.plan.kept_modalities().map(|_| ()),
+                cytoplex_plan::Sink::H5ad { .. } => self.plan.check_no_modalities("sink_h5ad"),
+            }
+            .map_err(|error| to_py_err(py, &error))?;
         }
         let run = terminal::run_arguments(
             py,
@@ -6472,7 +6492,7 @@ pub(crate) fn open_plan(py: Python<'_>, store: PathBuf) -> PyResult<Arc<Plan>> {
 }
 
 /// The root plan of `source`: its schema, feature IDs and symbols.
-fn open_source(py: Python<'_>, source: &AtlasSource) -> PyResult<Arc<Plan>> {
+pub(crate) fn open_source(py: Python<'_>, source: &AtlasSource) -> PyResult<Arc<Plan>> {
     let (schema, feature_ids) = py
         .detach(|| {
             let schema = source.schema()?;

@@ -929,6 +929,104 @@ Traceback (most recent call last):
     ...
 cytoplex.errors.CorruptStoreError: CP-E116: ...
 
+### sink_modalities
+
+```python
+sink_modalities(modalities: Mapping[str, Atlas], path: str | os.PathLike[str], /, *, cells: Literal['shared', 'all'], layout: Literal['file', 'folder'] = 'file', overwrite: bool = False, memory_limit: str | int | None = None, threads: int | None = None, progress: Callable[[int, int], object] | None = None) -> None
+```
+
+Run several atlases and save them as the modalities of one new store.
+
+Each atlas is an ordinary plan with its own steps, such as the RNA and the protein counts
+of one CITE-seq experiment after quality control. They run one after another, so the
+peak memory is about that of the largest one. ``scan`` opens the new store, and
+``Atlas.modality`` gives each modality with the layers, columns, embeddings and graphs that
+``Atlas.sink_zarr`` would have written for it.
+
+The joint level of the new store has one row per cell. If the atlases are modalities of one
+store, it keeps that store's joint cell columns, embeddings and graphs, cut to the kept
+cells as ``Atlas.filter`` cuts them, and its cell order. Otherwise it holds the cell IDs
+alone, and a warning names what a store's joint level had.
+
+Parameters
+----------
+modalities : Mapping of str to Atlas
+    Two or more atlases by the name each gets in the new store, in the store's order. Take
+    an atlas out of a store with modalities with ``Atlas.modality``.
+path : str or os.PathLike[str]
+    The new store, such as ``"clean.cpx"``.
+cells : {"shared", "all"}
+    ``"shared"`` keeps the cells that are in every atlas after its steps, in one order, so
+    that row ``i`` is the same cell everywhere. A cell that one atlas filters out is then
+    out of all of them. ``"all"`` keeps each atlas's own cells, and the joint level holds
+    every cell that at least one of them has. There is no default, as the two give different
+    data.
+layout : {"file", "folder"}, default="file"
+    ``"file"`` writes one ``.cpx`` file; ``"folder"`` a ``.cpx`` folder with the same
+    content, as for ``Atlas.sink_zarr``.
+overwrite : bool, default=False
+    Replace a cytoplex store already at ``path`` once the new one is complete. Anything else
+    at ``path`` is never replaced, nor a store or file that one of the atlases reads, the
+    store it is a modality of included.
+memory_limit : str or int or None, default=None
+    The most memory this call may add to the process, such as ``"4GB"``, as for
+    ``Atlas.sink_zarr``. It holds for the whole call: the runs' needs are added up, as
+    the system may keep what an earlier one freed.
+threads : int or None, default=None
+    Threads of each run; ``None`` for one per CPU core. The result does not depend on it.
+progress : callable or None, default=None
+    Called as ``progress(done, total)`` on the calling thread, from the start again for
+    each run.
+
+Returns
+-------
+None
+    The store is written to ``path``; the atlases are unchanged.
+
+Raises
+------
+StoreInputError
+    ``CP-E102`` or ``CP-E103``: a bad name, or two that differ in case only. ``CP-E104``: a
+    bad ``cells`` or ``layout``. ``CP-E118``: ``path`` exists and ``overwrite`` is false, or
+    it may not be replaced. ``CP-E131``: an atlas is the joint level of a store with
+    modalities; pass its modalities.
+PlanError
+    ``CP-E215``: fewer than two atlases, the same one twice, no cell that is in all of them
+    with ``cells="shared"``, or a ``memory_limit``, ``threads`` or ``progress`` that is not
+    accepted. ``CP-E216``: an atlas already ends in a sink.
+ExpressionError
+    ``CP-E205``: a value of ``modalities`` is not an ``Atlas``.
+MemoryLimitError
+    ``CP-E401``: a run does not fit in what is left of ``memory_limit``.
+KeyboardInterrupt
+    Ctrl-C while a plan computes; nothing is left at ``path``.
+
+Warns
+-----
+UserWarning
+    The atlases do not all come from one store, and one of their stores has joint data,
+    which the new store does not get.
+
+Notes
+-----
+With ``cells="shared"`` an atlas whose filters depend on the data runs twice: once to find its
+cells, once to write them. One whose cells are in another order than the new store's is
+written to a temporary store first, then to the new one in that order.
+
+Examples
+--------
+>>> import cytoplex as cp
+>>> cite = cp.scan(multimodal_store)
+>>> rna = cite.modality("rna").filter(cp.qc.total_counts(layer="counts") >= 7)
+>>> protein = cite.modality("protein")
+>>> target = multimodal_store.parent / "clean.cpx"
+>>> cp.sink_modalities({"rna": rna, "protein": protein}, target, cells="shared")
+>>> clean = cp.scan(target)
+>>> clean.modalities
+['rna', 'protein']
+>>> clean.shape, clean.modality("protein").shape
+((1, 0), (1, 3))
+
 ### unpack
 
 ```python
@@ -4172,6 +4270,11 @@ written next to ``path`` and renamed into place when complete, so a failed or ca
 store is as it was). The GIL is released while the plan computes; Ctrl-C
 cancels the run cleanly.
 
+On the joint level of a store with modalities (``Atlas.modalities``), the new store gets
+the joint results and a copy of every modality as it is stored. The steps must then keep
+the cells; filter the modalities themselves and save them with
+``cytoplex.sink_modalities``.
+
 Parameters
 ----------
 path : str or os.PathLike[str]
@@ -4212,8 +4315,8 @@ StoreInputError
     store, or it is (or lies inside) the store or file the plan reads, the one
     before a ``collect()`` or ``aggregate()`` included. ``CP-E104``: a bad ``layout``.
 PlanError
-    ``CP-E133``: the plan starts at a store with modalities, which it would leave
-    out; write one of them (``modality``).
+    ``CP-E134``: the plan starts at a store with modalities and a step changed the
+    cells, which the modalities would not follow.
     ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
     accepted. ``CP-E216``: the plan already ends in a sink.
 MemoryLimitError
@@ -4555,7 +4658,9 @@ Each modality has its own cells, features, layers, embeddings and graphs, and ev
 method of ``Atlas`` works on it. The new plan starts at the modality, so its cell table
 holds the modality's own columns. Bring in the shared ones of the store with
 ``join_cells``. It is what ``scan("<store>/modalities/<name>")`` gives, also for a store
-that is one file.
+that is one file. After ``collect()`` it is still the modality of the store scanned;
+what the steps before computed stays in the collected atlas. To save changed modalities
+together, use ``cytoplex.sink_modalities``.
 
 Parameters
 ----------
@@ -4574,7 +4679,8 @@ MissingMemberError
     ``CP-E132``: the store has no modality named ``name``; the message lists those it
     has. ``CP-E109``: it has none at all.
 PlanError
-    ``CP-E215``: this atlas already has steps, which the modality would not have.
+    ``CP-E215``: this atlas already has steps, which the modality would not have, or a
+    step before ``collect()`` changed its cells.
 CorruptStoreError
     ``CP-E127``: the store was replaced since it was scanned.
 
@@ -8075,7 +8181,8 @@ A plan method is given an argument outside what it accepts, or cannot extend thi
 Subclasses `CytoplexError` and `ValueError`. Raised with these codes:
 
 - ``CP-E129``: The samples of a pseudobulk test cannot be fitted (found when the plan runs).
-- ``CP-E133``: Writing the joint level of a store with modalities would leave the modalities out.
+- ``CP-E133``: The joint level of a store with modalities is written in a form that has no place for them.
+- ``CP-E134``: A plan that changed the cells of the joint level is written, whose modalities still have all of theirs.
 - ``CP-E215``: A plan method is given an argument value outside what it accepts.
 - ``CP-E216``: A plan that ends in a sink is extended with another step.
 - ``CP-E217``: Text given to from_json is not a plan JSON, or breaks its format.

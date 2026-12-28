@@ -2,13 +2,12 @@
 
 ``scan`` gives the joint level: the cells of all modalities with the columns, embeddings and
 graphs they share. ``Atlas.modality(name)`` gives one modality, an ordinary atlas. What needs
-a matrix at the joint level is refused with ``CP-E131``, and what would write the joint level
-without its modalities with ``CP-E133``. No sink replaces a modality or the store it is part
+a matrix at the joint level is refused with ``CP-E131``, what would write the joint level
+without its modalities with ``CP-E133``, and saving it with other cells with ``CP-E134``. No sink replaces a modality or the store it is part
 of. Everything is tested for both layouts, one file and a folder.
 
-Python cannot write a joint embedding or modalities with different cells yet, so
-``fixtures/multimodal.py`` puts the store together; ``convert(modalities=)`` is tested in
-``test_convert_modalities.py``, the Rust writer is tested in ``crates/cytoplex-store/tests/it/modalities.rs``, and the plans in
+``convert(modalities=)`` is tested in ``test_convert_modalities.py``, ``sink_modalities`` and
+``sink_zarr`` of the joint level in ``test_sink_modalities.py``, the Rust writer is tested in ``crates/cytoplex-store/tests/it/modalities.rs``, and the plans in
 ``crates/cytoplex-plan/tests/it/modalities.rs``.
 """
 
@@ -18,14 +17,13 @@ import re
 import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import cytoplex
 import numpy as np
 import polars as pl
 import pytest
 from cytoplex import cell_column, col, feature_column
-from fixtures.multimodal import assemble
 from polars.testing import assert_frame_equal
 
 N_CELLS = 60
@@ -75,6 +73,24 @@ def _convert(
     return target
 
 
+def _assemble(modalities: dict[str, Path], target: Path) -> Path:
+    """The folder store ``target`` with the stores ``modalities`` and a joint level that has
+    the embedding ``X_totalVI`` and the column ``donor``."""
+    bare = target.with_suffix(".bare")
+    atlases = {name: cytoplex.scan(store) for name, store in modalities.items()}
+    cytoplex.sink_modalities(atlases, bare, cells="all")
+    _with_joint_data(cytoplex.scan(bare)).sink_zarr(target, layout="folder")
+    bare.unlink()
+    return target
+
+
+def _with_joint_data(atlas: cytoplex.Atlas) -> cytoplex.Atlas:
+    noise = np.random.default_rng(0).normal(size=(N_CELLS, 3)).astype(np.float32)
+    noise[N_CELLS // 2 :] += 8
+    donors = pl.DataFrame({"cell_id": CELLS, "donor": ["a", "b"] * (N_CELLS // 2)})
+    return atlas.with_embedding("X_totalVI", noise).join_cells(donors, on="cell_id")
+
+
 @pytest.fixture(scope="module")
 def parts(tmp_path_factory: pytest.TempPathFactory) -> Cite:
     """The folder store ``path`` and its parts, never written to by a test."""
@@ -83,17 +99,9 @@ def parts(tmp_path_factory: pytest.TempPathFactory) -> Cite:
     proteins = [f"P{number}" for number in range(4)]
     rna = _convert(folder, "rna", CELLS, genes, "Gene Expression")
     protein = _convert(folder, "protein", CELLS[5:], proteins, "Antibody Capture")
-    noise = np.random.default_rng(0).normal(size=(N_CELLS, 3)).astype(np.float32)
-    noise[N_CELLS // 2 :] += 8
-    donors = pl.DataFrame({"cell_id": CELLS, "donor": ["a", "b"] * (N_CELLS // 2)})
     joint = folder / "joint.cpx"
-    (
-        cytoplex.scan(rna)
-        .with_embedding("X_totalVI", noise)
-        .join_cells(donors, on="cell_id")
-        .sink_zarr(joint, layout="folder")
-    )
-    path = assemble(joint, {"rna": rna, "protein": protein}, folder / "cite.cpx")
+    _with_joint_data(cytoplex.scan(rna)).sink_zarr(joint, layout="folder")
+    path = _assemble({"rna": rna, "protein": protein}, folder / "cite.cpx")
     return Cite(path, joint, rna, protein)
 
 
@@ -208,7 +216,7 @@ def test_each_modality_keeps_its_default_layer(parts: Cite, tmp_path: Path) -> N
     plan = cytoplex.scan(parts.rna).log1p(layer="counts")
     plan.sink_zarr(logged, layout="folder")
     stores = {"rna": logged, "protein": parts.protein}
-    store = cytoplex.scan(assemble(parts.joint, stores, tmp_path / "cite.cpx"))
+    store = cytoplex.scan(_assemble(stores, tmp_path / "cite.cpx"))
     assert store.default_layer is None
     assert store.modality("rna").default_layer == "log1p"
     assert_frame_equal(store.modality("rna").select("G1"), plan.select("G1"))
@@ -226,11 +234,30 @@ def test_modality_refuses_what_it_cannot_give(cite: Cite) -> None:
     for atlas, step in [
         (store.filter(col("donor") == "a"), "filter_cells"),
         (store.neighbors("X_totalVI").leiden(seed=0), "neighbors, leiden"),
-        (store.collect(), "collect"),
+        (store.collect().neighbors("X_totalVI"), "neighbors"),
         (store.on(device="cpu"), "on"),
     ]:
         text = _refused(lambda atlas=atlas: atlas.modality("rna"), "CP-E215")
         assert f"has steps ({step})" in text
+    # The modality would have cells that the atlas has not.
+    filtered = store.filter(col("donor") == "a").collect()
+    for atlas in (filtered, filtered.collect()):
+        text = _refused(lambda atlas=atlas: atlas.modality("rna"), "CP-E215")
+        assert "filter_cells changed the cells" in text
+
+
+def test_a_modality_after_collect_is_that_of_the_scanned_store(cite: Cite) -> None:
+    store = cytoplex.scan(cite.path)
+    done = store.neighbors("X_totalVI").leiden(seed=0).collect()
+    for atlas in (done, done.umap(seed=0).collect()):
+        for name in ("rna", "protein"):
+            found = atlas.modality(name)
+            assert found.to_json() == store.modality(name).to_json()
+            assert_frame_equal(
+                found.cells.to_polars(), store.modality(name).cells.to_polars()
+            )
+        with pytest.raises(cytoplex.MissingMemberError, match="CP-E132"):
+            atlas.modality("atac")
 
 
 def _without_steps(atlas: cytoplex.Atlas) -> cytoplex.Atlas:
@@ -333,7 +360,7 @@ def test_joint_work_needs_no_matrix(cite: Cite) -> None:
 
 
 def test_joint_labels_move_to_a_modality(cite: Cite) -> None:
-    """The way to use a joint clustering on the genes, until #56 writes the joint level."""
+    """The way to use a joint clustering on the genes."""
     store = cytoplex.scan(cite.path)
     joint = store.neighbors("X_totalVI", n_neighbors=5).leiden(seed=0).cells.to_polars()
     protein = store.modality("protein").join_cells(
@@ -352,21 +379,37 @@ def test_nothing_writes_the_joint_level_without_its_modalities(
     cite: Cite, tmp_path: Path, state: Callable[[cytoplex.Atlas], cytoplex.Atlas]
 ) -> None:
     atlas = state(cytoplex.scan(cite.path))
-    target = tmp_path / "out.cpx"
     before = _files(cite.path)
     # As it is, from its plan JSON, and collected once more.
-    for each in (atlas, cytoplex.from_json(atlas.to_json()), atlas.collect()):
+    for number, each in enumerate(
+        (atlas, cytoplex.from_json(atlas.to_json()), atlas.collect())
+    ):
         assert each.modalities == ["rna", "protein"]
-        for call in (
-            lambda each=each: each.sink_zarr(target),
-            lambda each=each: each.sink_zarr(target, layout="folder"),
-            lambda each=each: each.sink_zarr(cite.path, overwrite=True),
-            lambda each=each: each.sink_h5ad(tmp_path / "out.h5ad"),
-        ):
-            text = _refused(call, "CP-E133")
+        text = _refused(
+            lambda each=each: each.sink_h5ad(tmp_path / "out.h5ad"), "CP-E133"
+        )
+        assert "'rna', 'protein'" in text
+        assert str(cite.path) in text
+        for layout in ("file", "folder"):
+            target = tmp_path / f"{layout}{number}.cpx"
+
+            def sink(
+                path: Path = target,
+                each: cytoplex.Atlas = each,
+                layout: Literal["file", "folder"] = layout,
+            ) -> None:
+                each.sink_zarr(path, overwrite=True, layout=layout)
+
+            if state is _without_steps:
+                _refused(lambda sink=sink: sink(cite.path), "CP-E118")
+                sink()
+                assert cytoplex.scan(target).modalities == ["rna", "protein"]
+                continue
+            text = _refused(sink, "CP-E134")
             assert "'rna', 'protein'" in text
             assert str(cite.path) in text
-    assert not target.exists()
+            assert "sink_modalities" in text
+            assert not target.exists()
     assert not (tmp_path / "out.h5ad").exists()
     assert _files(cite.path) == before
 
@@ -381,7 +424,7 @@ def test_to_anndata_refuses_the_joint_level(cite: Cite) -> None:
 
 @STATES
 @pytest.mark.parametrize("method", ["sink_zarr", "sink_h5ad"])
-def test_a_plan_json_ending_in_a_sink_is_refused_too(
+def test_a_plan_json_ending_in_a_sink_keeps_the_modalities_too(
     cite: Cite,
     tmp_path: Path,
     state: Callable[[cytoplex.Atlas], cytoplex.Atlas],
@@ -393,7 +436,12 @@ def test_a_plan_json_ending_in_a_sink_is_refused_too(
     sink = {"method": method, "path": str(target)}
     plan["nodes"].append({"id": last + 1, "input": last, "step": sink})
     loaded = cytoplex.from_json(json.dumps(plan))
-    text = _refused(loaded._execute, "CP-E133")  # pyright: ignore[reportPrivateUsage]
+    execute = loaded._execute  # pyright: ignore[reportPrivateUsage]
+    if method == "sink_zarr" and state is _without_steps:
+        execute()
+        assert cytoplex.scan(target).modalities == ["rna", "protein"]
+        return
+    text = _refused(execute, "CP-E133" if method == "sink_h5ad" else "CP-E134")
     assert method in text
     assert not target.exists()
 
@@ -434,10 +482,8 @@ def test_a_changed_store_is_noticed(cite: Cite, parts: Cite, tmp_path: Path) -> 
     """A plan on a modality belongs to the whole store it was scanned from."""
     store = cytoplex.scan(cite.path)
     rna = store.modality("rna")
-    other = assemble(
-        parts.joint,
-        {"rna": parts.protein, "protein": parts.protein},
-        tmp_path / "other.cpx",
+    other = _assemble(
+        {"rna": parts.protein, "protein": parts.rna}, tmp_path / "other.cpx"
     )
     if cite.path.is_file():
         cite.path.unlink()
@@ -586,11 +632,13 @@ def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) 
     others = ("Make one from a 10x file", "Split an atlas loaded as one matrix")
     text = "".join(each for each in sections if not each.startswith(others))
     snippets = re.findall(r"^```python\n(.*?)^```", text, re.DOTALL | re.MULTILINE)
-    assert len(snippets) == 5
+    assert len(snippets) == 7
     monkeypatch.chdir(cite.path.parent)
     names: dict[str, object] = {}
     for snippet in snippets:
         exec(compile(snippet, str(page), "exec"), names)  # noqa: S102
     assert cytoplex.scan("rna.cpx").shape == (N_CELLS, 12)
-    text = _refused(lambda: names["joint"].sink_zarr("joint.cpx"), "CP-E133")  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType, reportUnknownLambdaType]
-    assert "cite.cpx" in text
+    assert cytoplex.scan("joint.cpx").modalities == ["rna", "protein"]
+    clean = cytoplex.scan("clean.cpx")
+    assert 0 < clean.shape[0] < N_CELLS
+    assert clean.embeddings == ["X_totalVI"]

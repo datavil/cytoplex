@@ -222,10 +222,12 @@ impl Scan {
     /// The scan's output schema: the store's, with every size exact (the schema of
     /// a store's scan; an aggregated root's is built by `Plan::aggregate`). After a
     /// `collect()` on the joint level of a store with modalities it still lists them, which
-    /// the store `collect()` wrote does not (issue #54).
+    /// the store `collect()` wrote does not (issue #54), also for the scan that takes the place
+    /// of a replayed one's root in a run (issue #56).
     pub fn output_schema(&self) -> PlanSchema {
         let mut schema = AtlasSchema::clone(&self.schema);
-        if let Some(before) = self.collected().or(self.writer()) {
+        let before = self.collected().or(self.writer()).or(self.stands_for());
+        if let Some(before) = before {
             schema.modalities.clone_from(&before.schema().modalities);
         }
         PlanSchema::of_store(schema)

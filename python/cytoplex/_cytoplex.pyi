@@ -69,6 +69,7 @@ __all__ = [
     "raise_error_example",
     "scan",
     "sink_h5ad",
+    "sink_modalities",
     "total_counts",
     "total_counts_in",
     "unpack",
@@ -3426,6 +3427,11 @@ class Atlas:
         store is as it was). The GIL is released while the plan computes; Ctrl-C
         cancels the run cleanly.
 
+        On the joint level of a store with modalities (``Atlas.modalities``), the new store gets
+        the joint results and a copy of every modality as it is stored. The steps must then keep
+        the cells; filter the modalities themselves and save them with
+        ``cytoplex.sink_modalities``.
+
         Parameters
         ----------
         path : str or os.PathLike[str]
@@ -3466,8 +3472,8 @@ class Atlas:
             store, or it is (or lies inside) the store or file the plan reads, the one
             before a ``collect()`` or ``aggregate()`` included. ``CP-E104``: a bad ``layout``.
         PlanError
-            ``CP-E133``: the plan starts at a store with modalities, which it would leave
-            out; write one of them (``modality``).
+            ``CP-E134``: the plan starts at a store with modalities and a step changed the
+            cells, which the modalities would not follow.
             ``CP-E215``: a ``memory_limit``, ``threads`` or ``progress`` that is not
             accepted. ``CP-E216``: the plan already ends in a sink.
         MemoryLimitError
@@ -3808,7 +3814,9 @@ class Atlas:
         method of ``Atlas`` works on it. The new plan starts at the modality, so its cell table
         holds the modality's own columns. Bring in the shared ones of the store with
         ``join_cells``. It is what ``scan("<store>/modalities/<name>")`` gives, also for a store
-        that is one file.
+        that is one file. After ``collect()`` it is still the modality of the store scanned;
+        what the steps before computed stays in the collected atlas. To save changed modalities
+        together, use ``cytoplex.sink_modalities``.
 
         Parameters
         ----------
@@ -3827,7 +3835,8 @@ class Atlas:
             ``CP-E132``: the store has no modality named ``name``; the message lists those it
             has. ``CP-E109``: it has none at all.
         PlanError
-            ``CP-E215``: this atlas already has steps, which the modality would not have.
+            ``CP-E215``: this atlas already has steps, which the modality would not have, or a
+            step before ``collect()`` changed its cells.
         CorruptStoreError
             ``CP-E127``: the store was replaced since it was scanned.
 
@@ -6715,6 +6724,23 @@ def sink_h5ad(
 ) -> None:
     r"""
     Export the store at `store` as an `.h5ad` file at `target`.
+    """
+
+def sink_modalities(
+    modalities: typing.Sequence[tuple[builtins.str, typing.Any]],
+    path: builtins.str | os.PathLike[builtins.str],
+    /,
+    *,
+    cells: builtins.str,
+    layout: builtins.str,
+    overwrite: builtins.bool,
+    memory_limit: builtins.str | builtins.int | None,
+    threads: builtins.int | None,
+    progress: collections.abc.Callable[[builtins.int, builtins.int], builtins.object]
+    | None,
+) -> None:
+    r"""
+    Write the atlases `modalities`, each with its name, as one new store at `path`.
     """
 
 def total_counts(*, layer: builtins.str | None = None) -> CellExpr[Numeric]:

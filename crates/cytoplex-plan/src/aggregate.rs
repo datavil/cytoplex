@@ -341,11 +341,11 @@ impl Plan {
             Some(input) => input.collect_root_of(store.root())?,
             None => Arc::clone(root),
         };
-        let mut plan = Arc::new(Self::Scan(Node::new(
-            Input::none(),
-            store.root().clone().standing_for(stands_for),
-            NodeState::standing_for(written.state(), root.state()),
-        )));
+        let scan = store.root().clone().standing_for(stands_for);
+        let mut state = NodeState::standing_for(written.state(), root.state());
+        // Lists the modalities of a joint level, which the written store does not.
+        state.schema = Arc::new(scan.output_schema());
+        let mut plan = Arc::new(Self::Scan(Node::new(Input::none(), scan, state)));
         for node in above.into_iter().rev() {
             plan = crate::plan_json::replay_node(node, &plan)?;
         }

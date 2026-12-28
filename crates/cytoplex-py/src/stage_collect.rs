@@ -14,6 +14,7 @@
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
+use cytoplex_exec::SinkMode;
 use cytoplex_plan::{CostEstimate, MemoryLimit, Output, Plan};
 use pyo3::prelude::*;
 
@@ -110,7 +111,7 @@ fn collect_within<'a, 'py: 'a>(
         function,
         plan,
         materialize::zarr(&target),
-        false.into(),
+        SinkMode::joint_only(),
         memory_limit,
         threads,
         progress,

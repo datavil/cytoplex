@@ -252,8 +252,10 @@ cp.sink_modalities(
 )
 ```
 
-- The modalities are written one after the other, so peak memory should be that of the largest
-  one (an expectation, not measured).
+- Built in #56. `cells` has no default. Atlases that are all modalities of one store keep its joint
+  level, cut to the kept cells; others start with a table of cell IDs.
+- The modalities are written one after the other, so peak memory is about that of the largest
+  one (measured, see `performance.md`).
 - The joint level is then worked on like any atlas, because neighbours, clustering and UMAP need
   an embedding and not a layer:
 
@@ -267,7 +269,7 @@ joint = (
 joint.sink_zarr("joint.cpx")  # the modalities are copied along
 ```
 
-If such a plan filters cells, the first version refuses to write it and points to
+If such a plan filters cells, the first version refuses to write it (`CP-E134`) and points to
 `sink_modalities`. It must never drop modalities silently.
 
 ### 7.4 MuData
