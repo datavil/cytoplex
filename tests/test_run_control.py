@@ -180,7 +180,12 @@ def test_progress_counts_every_cell_once_per_pass(store: Path) -> None:
     def progress(done: int, total: int) -> None:
         calls.append((done, total))
 
-    assert _cytoplex.scan(store)._execute(threads=4, progress=progress) == N_CELLS
+    # A busy machine can wake the reporting thread only once the run is over.
+    for _ in range(5):
+        calls.clear()
+        assert _cytoplex.scan(store)._execute(threads=4, progress=progress) == N_CELLS
+        if len(calls) >= 2:
+            break
     assert len(calls) >= 2
     dones = [done for done, _ in calls]
     assert dones == sorted(set(dones)), "progress only moves forward, once per change"

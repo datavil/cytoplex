@@ -12,6 +12,8 @@ baseline check say of a step. ``benchmarks/suite/suite.py --smoke`` runs every s
 
 import copy
 import dataclasses
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +45,28 @@ def test_the_smoke_run_covers_every_step_and_shape() -> None:
     for step in steps().values():
         # cytoplex, then the reference its result is compared with.
         assert list(step.arms)[:2] == ["cytoplex", "scanpy"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the suite does not run on Windows")
+def test_a_step_is_not_given_the_peak_of_the_process_that_started_it() -> None:
+    """On Linux ``ru_maxrss`` starts at the parent's peak: steps that added 20 MB were
+    reported with 450, and the smoke run failed."""
+    step_tasks = Path(shapes.__file__).with_name("step_tasks.py")
+    child = (
+        f"import sys; sys.path.insert(0, {str(step_tasks.parent)!r}); "
+        "import step_tasks; print(step_tasks.peak_bytes())"
+    )
+    parent = (
+        "import subprocess, sys; held = bytearray(b'1') * 1_000_000_000; "
+        "subprocess.run([sys.executable, '-c', sys.argv[1]], check=True)"
+    )
+    shown = subprocess.run(
+        [sys.executable, "-c", parent, child],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert 1_000_000 < int(shown.stdout) < 700_000_000
 
 
 def test_the_shapes_are_what_they_are_called() -> None:

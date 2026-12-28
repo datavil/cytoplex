@@ -985,12 +985,15 @@ def differences(step: Step, ours: Output, theirs: Output) -> list[str]:
 
 def peak_bytes() -> int:
     """The most resident memory this process had so far."""
+    if sys.platform == "linux":
+        # Not `ru_maxrss`, which starts at the parent's: the suite's own peak, once larger
+        # than a step's, was reported as the step's.
+        lines = Path("/proc/self/status").read_text().splitlines()
+        return 1024 * next(int(x.split()[1]) for x in lines if x.startswith("VmHWM:"))
     # Not on Windows, where the tests import this file.
     import resource
 
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    # In bytes on macOS and in kilobytes on Linux.
-    return peak if sys.platform == "darwin" else peak * 1024
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # bytes on macOS
 
 
 def resident_bytes() -> int:
