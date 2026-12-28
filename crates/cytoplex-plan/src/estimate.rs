@@ -344,15 +344,22 @@ impl WorkingMemory {
     }
 }
 
+/// What `weighted_neighbors` holds per cell beside its neighbours: the weights, distances and
+/// bandwidths of the modalities (`f64`), row offsets, and a counter for each of 16 threads.
+const WEIGHTED_NEIGHBORS_CELL_BYTES: u128 = 256;
+/// What its window of cells holds while their candidates are searched and ranked.
+const WEIGHTED_NEIGHBORS_WINDOW_BYTES: u128 = 64 << 20;
+
 /// What a `diffmap` or `dpt` step works in (issue #41), over `input`: its graph twice (as
 /// read, and between the cells reaching it), the transition matrix (a position and a
 /// `float64` an entry) with the mirrored edges its symmetry check sorts, and either the
-/// eigensolver's basis with the vectors taken from it, or the diffusion map twice with
-/// two `float64` vectors per component. What a `tsne` step works in (issue #43): its
-/// embedding twice, for each neighbour of a cell the search's result (8 bytes), a
-/// probability (4), its transpose (8), up to two joint probabilities (16) and what the
-/// search and the copies before freed but the allocator keeps (54 bytes in all were
-/// measured on 100,000 cells), and for each cell its position, the optimiser's state and its share of the tree (400). 0 for the
+/// eigensolver's basis with the vectors taken from it, or the diffusion map twice with two
+/// `float64` vectors per component. What a `tsne` step works in (issue #43): its embedding
+/// twice, for each neighbour of a cell the search's result (8 bytes), a probability (4),
+/// its transpose (8), up to two joint probabilities (16) and what the search and the copies
+/// before freed but the allocator keeps (54 bytes in all were measured on 100,000 cells),
+/// and for each cell its position, the optimiser's state and its share of the tree (400).
+/// What a `weighted_neighbors` step works in (issue #62) is listed at its arm. 0 for the
 /// other in-memory steps (their working memory is not priced).
 fn in_memory_working(node: &OptimizedNode, input: &PlanSchema) -> WorkingMemory {
     let atlas = input.atlas();
@@ -385,6 +392,20 @@ fn in_memory_working(node: &OptimizedNode, input: &PlanSchema) -> WorkingMemory 
             let embedding = input.embedding(&params.embedding);
             embedding.map_or(0, |embedding| 2 * embedding_bytes(atlas, embedding))
                 + n_cells * (neighbors * 56 + 400)
+        }
+        Plan::WeightedNeighbors(weighted) => {
+            let params = weighted.params();
+            // Each embedding as read, scaled to length 1 and centred for the search.
+            let embeddings: u128 = (params.modalities.iter())
+                .filter_map(|modality| input.embedding(&modality.embedding))
+                .map(|embedding| 3 * embedding_bytes(atlas, embedding))
+                .sum();
+            // A cell's neighbours in each modality, and whose neighbour it is; the weighted
+            // neighbours, ranked and as the graph; a counter of every cell for each thread.
+            let per_cell = u128::from(params.n_neighbors) * 48 + WEIGHTED_NEIGHBORS_CELL_BYTES;
+            // Each of 16 threads ranks the candidates of one cell from both modalities.
+            let candidates = u128::from(params.n_candidates).min(n_cells);
+            embeddings + n_cells * per_cell + candidates * 16 * 64 + WEIGHTED_NEIGHBORS_WINDOW_BYTES
         }
         _ => 0,
     };

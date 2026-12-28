@@ -40,7 +40,8 @@
 //! a cell column of another ([`aggregate_store`]: sums or means of a layer, the
 //! metacell centroids carried over). `harmony_integrate` (task 6.21) corrects a cell
 //! embedding for the batches of a cell column with Harmony ([`HarmonyStatistics`];
-//! [`harmony`] on any rows).
+//! [`harmony`] on any rows). `weighted_neighbors` (issue #62) joins two embeddings of the
+//! same cells in one neighbour graph, weighted per cell ([`WeightedNeighborStatistics`]).
 //! Does not: build or optimize plans, or implement algorithms (see cytoplex-algo).
 //!
 //! `unsafe` is allowed here, only in kernels, each block with a `// SAFETY:` note.
@@ -128,6 +129,7 @@ mod umap_power;
 mod umap_sgd;
 mod umap_sgd_parallel;
 mod umap_spectral;
+mod weighted_neighbors;
 
 pub use aggregate::aggregate_store;
 pub use ambient_counts::AmbientCounts;
@@ -177,6 +179,7 @@ pub use transfer_reference::{check_layer_of_new_cells, label_reference};
 pub use tsne::TsneStatistics;
 pub use umap::{UMAP_SMALL_GRAPH_CELLS, UmapLayout, UmapStatistics, find_ab_params, umap_layout};
 pub use umap_spectral::Draws;
+pub use weighted_neighbors::{WeightedNeighborGraphs, WeightedNeighborStatistics};
 // The block type lives in cytoplex-store (the tile reader builds it, the writer consumes
 // it); the executor names it from here.
 pub use cytoplex_store::{

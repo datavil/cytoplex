@@ -391,6 +391,7 @@ pub(crate) fn operations(node: &OptimizedNode) -> Vec<&'static str> {
                 Plan::MapElementwise(_)
                 | Plan::CrossCell(_)
                 | Plan::Neighbors(_)
+                | Plan::WeightedNeighbors(_)
                 | Plan::Cluster(_)
                 | Plan::Umap(_)
                 | Plan::Tsne(_)

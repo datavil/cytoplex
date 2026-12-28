@@ -84,6 +84,7 @@ def _adata(
     var = pd.DataFrame(index=pd.Index(names, dtype=object))
     adata = AnnData(csr_matrix(values), obs=obs, var=var)
     adata.obsm["X_pca"] = _points(n_cells) if embedding is None else embedding
+    adata.obsm["other"] = _points(n_cells)[::-1]
     return adata
 
 
@@ -165,6 +166,12 @@ class Data:
     def graph(self) -> Atlas:
         """With the graphs of the given embedding."""
         return self.counts.neighbors("X_pca", n_neighbors=3)
+
+    @cached_property
+    def weighted(self) -> Atlas:
+        """With the joint graph of the given embedding and the ordinary one, reversed."""
+        pair = {"rna": "X_pca", "protein": "other"}
+        return self.counts.weighted_neighbors(pair, n_neighbors=3, n_candidates=10)
 
     @cached_property
     def network(self) -> pl.DataFrame:
@@ -461,6 +468,16 @@ EMBEDDING_STEPS: dict[str, Step] = {
     "paga": lambda data, threads: data.graph.paga(
         "group", graph="connectivities", threads=threads
     ).collect(),
+    "weighted_neighbors": lambda data, threads: data.weighted.graph(
+        "distances"
+    ).to_scipy(threads=threads),
+    "weighted_neighbors, shared": lambda data, threads: data.weighted.graph(
+        "shared_neighbors"
+    ).to_scipy(threads=threads),
+    "weighted_neighbors, weights": lambda data, threads: _cells(data.weighted, threads),
+    "weighted_neighbors, umap": _embedding(
+        lambda data: data.weighted.umap(seed=0, n_epochs=20), "X_umap"
+    ),
     "metacells": lambda data, threads: _cells(
         data.counts.metacells("X_pca", n_metacells=3, seed=0), threads
     ),
@@ -776,10 +793,17 @@ EXPECTED: dict[str, Outcomes] = {
 UNREACHED: Outcomes = {"dpt_pseudotime": ("dpt",)}
 
 
+WEIGHTED = (
+    *("weighted_neighbors", "weighted_neighbors, shared"),
+    *("weighted_neighbors, weights", "weighted_neighbors, umap"),
+)
+
+
 def _few_cells(n_cells: int) -> Outcomes:
     """An embedding of fewer cells than any step here can use."""
     return {
         FEW_CELLS.format(n_cells): (*GRAPH, "neighbors, default"),
+        f"CP-E215: {n_cells} cells reach the step": WEIGHTED,
         f"CP-E215: perplexity=2) is invalid: {n_cells} cells": ("tsne",),
         f"CP-E215: the plan has {n_cells} cells, fewer than": ("metacells",),
     }
@@ -792,6 +816,7 @@ EXPECTED_EMBEDDINGS: dict[str, Outcomes] = {
     "two cells": _few_cells(2),
     "three cells": {
         FEW_CELLS.format(3): ("neighbors, default",),
+        "CP-E215: 3 cells reach the step": WEIGHTED,
         "CP-E215: n_components=3) is invalid: 3 cells": ("diffmap", "dpt"),
     },
     "missing labels": {
@@ -807,7 +832,7 @@ EXPECTED_EMBEDDINGS: dict[str, Outcomes] = {
     "the origin": {"": ("dpt",)},
     "a NaN": {
         "CP-E215: row 1, component 1 is not finite": (*GRAPH, "neighbors, default"),
-        "CP-E215: row 1, component 1 is NaN": ("tsne",),
+        "CP-E215: row 1, component 1 is NaN": ("tsne", *WEIGHTED),
         "CP-E215: needs finite coordinates": ("metacells",),
         "CP-E215: cell 1 has a value that is not finite": ("harmony",),
     },
@@ -929,10 +954,10 @@ def _spread(adata: AnnData) -> AnnData:
         keep[:, None], to_dense(adata.X)[rows].astype(np.float32), np.float32(1)
     )
     obs = adata.obs.iloc[rows].set_axis(pd.Index(names, dtype=object)).assign(keep=keep)
-    embedding = np.where(
-        keep[:, None], np.asarray(adata.obsm["X_pca"])[rows], np.float32(9)
-    )
-    obsm: dict[str, Any] = {"X_pca": embedding}
+    obsm: dict[str, Any] = {
+        name: np.where(keep[:, None], np.asarray(adata.obsm[name])[rows], np.float32(9))
+        for name in ("X_pca", "other")
+    }
     return AnnData(csr_matrix(values), obs=obs, var=adata.var, obsm=obsm)
 
 

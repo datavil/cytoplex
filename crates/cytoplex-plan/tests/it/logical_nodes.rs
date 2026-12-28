@@ -18,7 +18,7 @@ use cytoplex_plan::{
     Cluster, ClusterMethod, CountTarget, CrossCellOp, Diffmap, Dpt, Dsb, ElementwiseOp,
     GeneSetMethod, HvgFlavor, Lsi, Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals,
     Plan, PlanSchema, SampleCells, SampleSize, ScoreGeneSets, ScoreGenes, Sink, SparseMember,
-    Tfidf, Transform, Tsne, Umap, UmapInit, column_dtype, hvg_columns,
+    Tfidf, Transform, Tsne, Umap, UmapInit, WeightedNeighbors, column_dtype, hvg_columns,
 };
 
 const SCHEMA: &str = r#"{
@@ -1717,6 +1717,99 @@ fn tsne_checks_its_arguments() {
         scan().tsne(Tsne::new("none")).unwrap_err().code(),
         "CP-E109"
     );
+}
+
+// --- WeightedNeighbors (issue #62) ------------------------------------------------
+
+fn two_embeddings() -> Arc<Plan> {
+    scan()
+        .tsne(Tsne {
+            into: "protein_map".to_owned(),
+            ..Tsne::new("X_pca")
+        })
+        .unwrap()
+}
+
+#[test]
+fn weighted_neighbors_adds_three_graphs_and_two_columns() {
+    let params = WeightedNeighbors::new(("rna", "X_pca"), ("protein", "protein_map"));
+    let plan = two_embeddings().weighted_neighbors(params.clone()).unwrap();
+    assert_eq!(
+        first_line(&plan),
+        "WEIGHTED_NEIGHBORS rna=\"X_pca\", protein=\"protein_map\" -> \"distances\", \
+         \"connectivities\", \"shared_neighbors\", \"rna_weight\", \"protein_weight\" \
+         n_neighbors=20 n_candidates=200"
+    );
+    assert_eq!(plan.cell_scope(), CellScope::CrossCell);
+    assert_eq!(plan.changes_axis(), None);
+    let keyed = two_embeddings()
+        .weighted_neighbors(WeightedNeighbors {
+            key: Some("wnn".to_owned()),
+            ..params.clone()
+        })
+        .unwrap();
+    for (plan, prefix) in [(&plan, ""), (&keyed, "wnn_")] {
+        for name in ["distances", "connectivities", "shared_neighbors"] {
+            let graph = plan
+                .output_schema()
+                .graph(&format!("{prefix}{name}"))
+                .unwrap();
+            assert_eq!(
+                (graph.axis, graph.dtype),
+                (Axis::Cells, FloatDtype::Float32)
+            );
+        }
+        for name in ["rna_weight", "protein_weight"] {
+            let name = format!("{prefix}{name}");
+            let columns = &plan.output_schema().atlas().cells;
+            let column = columns
+                .columns
+                .iter()
+                .find(|column| column.name == name)
+                .unwrap();
+            assert_eq!(column.dtype, ColumnDtype::Float32);
+        }
+    }
+    assert_eq!(params.shared_bound(1000), 1000 * 999);
+    assert_eq!(params.shared_bound(10_000), 1 << 22);
+    assert_eq!(params.shared_bound(1_000_000), 1_000_000 * 320);
+    assert_eq!(params.shared_bound(0), 0);
+}
+
+#[test]
+fn weighted_neighbors_checks_its_arguments() {
+    let good = WeightedNeighbors::new(("rna", "X_pca"), ("protein", "protein_map"));
+    let mut one = good.clone();
+    one.modalities.pop();
+    let mut three = good.clone();
+    three.modalities.push(good.modalities[0].clone());
+    let bad = [
+        one,
+        three,
+        WeightedNeighbors::new(("rna", "X_pca"), ("rna", "protein_map")),
+        WeightedNeighbors::new(("rna", "X_pca"), ("protein", "X_pca")),
+        WeightedNeighbors::new(("", "X_pca"), ("protein", "protein_map")),
+        WeightedNeighbors {
+            n_neighbors: 1,
+            ..good.clone()
+        },
+        WeightedNeighbors {
+            n_candidates: 20,
+            ..good.clone()
+        },
+        WeightedNeighbors {
+            key: Some("a/b".to_owned()),
+            ..good.clone()
+        },
+    ];
+    for bad in bad {
+        let error = two_embeddings()
+            .weighted_neighbors(bad.clone())
+            .unwrap_err();
+        assert_eq!(error.code(), "CP-E215", "{bad:?}");
+    }
+    let missing = scan().weighted_neighbors(good).unwrap_err();
+    assert_eq!(missing.code(), "CP-E109");
 }
 
 // --- Umap -----------------------------------------------------------------------

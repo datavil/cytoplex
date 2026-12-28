@@ -141,6 +141,9 @@ An embedding made elsewhere, such as totalVI's, is added with `with_embedding`.
 A step that needs genes or a layer, such as `log1p`, is refused there with
 [`CP-E131`](../errors.md#cp-e131), which lists the modalities.
 
+To make a joint graph from the RNA and the proteins themselves, see
+[One graph from two modalities](#one-graph-from-two-modalities).
+
 Save the result with `sink_zarr`. The new store has the joint results and an exact copy of every
 modality:
 
@@ -280,6 +283,69 @@ the layer is dense: every protein has a value in every cell. So:
   large. Check that protein.
 
 No raw matrix? Use `normalize_clr`.
+
+## One graph from two modalities
+
+RNA tells some cell types apart, surface proteins others: CD4 and CD8 T cells have nearly the same RNA
+but different proteins. `weighted_neighbors` builds one neighbour graph from both and decides **for each
+cell** how much each modality counts. It is the method of Seurat's `FindMultiModalNeighbors`
+(weighted nearest neighbours, Hao et al. 2021).
+
+Start from a store saved with `cells="shared"`, so that row 10 is the same cell in both modalities.
+Compute an embedding of each, add both to the joint level, and build the graph:
+
+```python
+clean = cp.scan("clean.cpx")
+
+rna = clean.modality("rna").normalize_total(1e4, layer="counts").log1p()
+rna = rna.pca(n_components=3, seed=0)
+protein = clean.modality("protein").normalize_clr(layer="counts")
+protein = protein.pca(n_components=2, seed=0)
+
+joint = (
+    clean.with_embedding("rna_pca", rna.embedding("X_pca").to_numpy())
+    .with_embedding("protein_pca", protein.embedding("X_pca").to_numpy())
+    .weighted_neighbors({"rna": "rna_pca", "protein": "protein_pca"}, n_neighbors=5)
+    .leiden(graph="shared_neighbors", seed=0)
+    .umap(seed=0)
+)
+joint.sink_zarr("weighted.cpx")
+```
+
+This data is tiny. For real data, leave `n_neighbors` at its default of 20 and use more components: Seurat's
+guide takes 30 of the RNA and 18 of a panel of 25 proteins.
+
+The names in the mapping are yours; the weight columns take them. The step adds:
+
+| | What it is | Seurat's name |
+| --- | --- | --- |
+| graph `connectivities` | what `umap`, `leiden` and `diffmap` read by default | - |
+| graph `distances` | each cell's 20 neighbours | `weighted.nn` |
+| graph `shared_neighbors` | how many of their neighbours two cells share, from 0 to 1 | `wsnn`, which Seurat clusters |
+| cell columns `rna_weight`, `protein_weight` | how much each modality counted for the cell; they add up to 1 | `RNA.weight`, `ADT.weight` |
+
+`leiden` runs on `connectivities` or on `shared_neighbors`. Take the second to follow Seurat.
+`into="wnn"` puts `wnn_` before all names, to keep the graph of a `neighbors` step beside them.
+
+**Look at the weights.** A weight near 1 means that this modality alone describes the cell well. If one
+modality wins nearly everywhere, the graph is close to a graph of that modality alone: check the
+other's normalization and its number of components.
+
+Good to know:
+
+- **Every row is scaled to length 1**, as in Seurat, so only the direction of a cell in an
+  embedding counts. Leave out components that hold noise when you compute the PCA.
+- **The rows must match.** `with_embedding` takes the rows in the order of the cells. With
+  `cells="all"` the modalities may have different cells, and the shapes do not fit or, worse, fit by chance.
+- **Any two embeddings work**, also LSI of chromatin or one made elsewhere, and also in a store without
+  modalities.
+- **The neighbours are exact.** Seurat searches approximately and misses some, so its results on the
+  same embeddings differ a little for most cells and much for a few.
+  The time grows faster than the number of cells: 10 seconds for 100,000 on an Apple M4 Pro, so expect
+  minutes for several hundred thousand.
+- **Remove cells without counts first.** In an embedding where their rows are all zeros, such as an LSI,
+  they come out as near neighbours of every other cell. If thousands of cells then share the same
+  neighbours, the step is refused.
 
 ## Split an atlas loaded as one matrix
 

@@ -51,6 +51,7 @@ use crate::sink::Sink;
 use crate::take_cells::TakeCells;
 use crate::tsne::Tsne;
 use crate::umap::Umap;
+use crate::weighted_neighbors::WeightedNeighbors;
 use crate::with_columns::WithColumns;
 use crate::with_default_layer::WithDefaultLayer;
 use crate::with_embedding::WithEmbedding;
@@ -86,6 +87,8 @@ pub enum Plan {
     JoinTable(Node<JoinTable>),
     /// Build the neighbour graphs of an embedding.
     Neighbors(Node<Neighbors>),
+    /// Build one neighbour graph of two modalities (issue #62).
+    WeightedNeighbors(Node<WeightedNeighbors>),
     /// Cluster cells on a graph.
     Cluster(Node<Cluster>),
     /// Lay out a cell graph (UMAP).
@@ -166,6 +169,7 @@ impl Plan {
             Self::WithColumns(node) => of(node),
             Self::JoinTable(node) => of(node),
             Self::Neighbors(node) => of(node),
+            Self::WeightedNeighbors(node) => of(node),
             Self::Cluster(node) => of(node),
             Self::Umap(node) => of(node),
             Self::Tsne(node) => of(node),
@@ -192,6 +196,7 @@ impl Plan {
             Self::WithColumns(node) => &mut node.input,
             Self::JoinTable(node) => &mut node.input,
             Self::Neighbors(node) => &mut node.input,
+            Self::WeightedNeighbors(node) => &mut node.input,
             Self::Cluster(node) => &mut node.input,
             Self::Umap(node) => &mut node.input,
             Self::Tsne(node) => &mut node.input,
@@ -225,6 +230,9 @@ impl Plan {
             (Self::WithColumns(left), Self::WithColumns(right)) => left.params() == right.params(),
             (Self::JoinTable(left), Self::JoinTable(right)) => left.params() == right.params(),
             (Self::Neighbors(left), Self::Neighbors(right)) => left.params() == right.params(),
+            (Self::WeightedNeighbors(left), Self::WeightedNeighbors(right)) => {
+                left.params() == right.params()
+            }
             (Self::Cluster(left), Self::Cluster(right)) => left.params() == right.params(),
             (Self::Umap(left), Self::Umap(right)) => left.params() == right.params(),
             (Self::Tsne(left), Self::Tsne(right)) => left.params() == right.params(),

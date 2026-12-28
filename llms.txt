@@ -1045,6 +1045,26 @@ PCA "counts" -> "pca" n_components=1 seed=0
 SCAN "..." (2 cells x 3 features)
 ```
 
+### Atlas.weighted_neighbors
+
+```python
+Atlas.weighted_neighbors(embeddings: Mapping[str, str], /, *, n_neighbors: int | None = None, n_candidates: int | None = None, into: str | None = None) -> Atlas
+```
+
+One neighbour graph from two modalities, weighted per cell by how well each modality describes it (Seurat's ``FindMultiModalNeighbors``; muon's ``mu.pp.neighbors``).
+
+```python
+>>> import numpy as np
+>>> atlas = (
+...     scan(store)
+...     .with_embedding("rna_pca", np.eye(2))
+...     .with_embedding("protein_pca", np.eye(2))
+... )
+>>> joint = atlas.weighted_neighbors({"rna": "rna_pca", "protein": "protein_pca"})
+>>> joint.graphs
+['distances', 'connectivities', 'shared_neighbors']
+```
+
 ### Atlas.leiden
 
 ```python

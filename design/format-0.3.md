@@ -375,7 +375,7 @@ step can land alone.
 
 | Step | Size | Needs | Notes |
 | --- | --- | --- | --- |
-| 12. Weighted nearest neighbours | L | 9 to store the result | The algorithm needs two embeddings of the same cells, so it can be built earlier on one atlas with `with_embedding` |
+| 12. Weighted nearest neighbours | L | 9 to store the result | The algorithm needs two embeddings of the same cells, so it can be built earlier on one atlas with `with_embedding`. Built in #62 (`weighted_neighbors`): graphs and weights are ordinary members of the joint level, no format change |
 | 13. `concat` of stores with modalities | M | 9 | Until then it must refuse them |
 
 **Suggested order:** 1, 5, 6, 7, 8, 9, then 4, 10, 11, with 2, 3 and 12 as wanted. Step 5 alone

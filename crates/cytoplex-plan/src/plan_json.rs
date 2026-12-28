@@ -77,6 +77,7 @@ use crate::tfidf::Tfidf;
 use crate::transfer_labels::{LabelReference, TransferLabels};
 use crate::tsne::{Tsne, TsneInit};
 use crate::umap::{Umap, UmapInit};
+use crate::weighted_neighbors::{ModalityEmbedding, WeightedNeighbors};
 use crate::with_columns::Columns;
 use crate::with_embedding::{GivenValues, WithEmbedding};
 
@@ -337,6 +338,13 @@ enum Step {
         metric: Metric,
         search: NeighborSearch,
         seed: u64,
+        key: Option<String>,
+    },
+    /// `weighted_neighbors` (issue #62).
+    WeightedNeighbors {
+        modalities: Vec<ModalityEmbedding>,
+        n_neighbors: u64,
+        n_candidates: u64,
         key: Option<String>,
     },
     Leiden {
@@ -786,6 +794,20 @@ impl Step {
                     key,
                 }
             }
+            Plan::WeightedNeighbors(node) => {
+                let WeightedNeighbors {
+                    modalities,
+                    n_neighbors,
+                    n_candidates,
+                    key,
+                } = node.params().clone();
+                Self::WeightedNeighbors {
+                    modalities,
+                    n_neighbors,
+                    n_candidates,
+                    key,
+                }
+            }
             Plan::Cluster(node) => {
                 let Cluster {
                     method,
@@ -1004,6 +1026,7 @@ impl Step {
             Self::JoinCells { .. } => "join_cells",
             Self::JoinFeatures { .. } => "join_features",
             Self::Neighbors { .. } => "neighbors",
+            Self::WeightedNeighbors { .. } => "weighted_neighbors",
             Self::Leiden { .. } => "leiden",
             Self::Louvain { .. } => "louvain",
             Self::Umap { .. } => "umap",
@@ -1334,6 +1357,17 @@ impl Step {
                 metric,
                 search,
                 seed,
+                key,
+            }),
+            Self::WeightedNeighbors {
+                modalities,
+                n_neighbors,
+                n_candidates,
+                key,
+            } => input.weighted_neighbors(WeightedNeighbors {
+                modalities,
+                n_neighbors,
+                n_candidates,
                 key,
             }),
             Self::Leiden {

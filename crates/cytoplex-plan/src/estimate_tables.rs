@@ -139,6 +139,7 @@ fn node_tables(plan: &Plan) -> (bool, bool) {
         | Plan::OnDevice(_)
         | Plan::MapElementwise(_)
         | Plan::Neighbors(_)
+        | Plan::WeightedNeighbors(_)
         | Plan::Cluster(_)
         | Plan::Umap(_)
         | Plan::Tsne(_)

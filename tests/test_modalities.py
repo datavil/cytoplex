@@ -668,7 +668,7 @@ def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) 
     others = ("Make one from a", "Split an atlas loaded as one matrix")
     text = "".join(each for each in sections if not each.startswith(others))
     snippets = re.findall(r"^```python\n(.*?)^```", text, re.DOTALL | re.MULTILINE)
-    assert len(snippets) == 10
+    assert len(snippets) == 11
     monkeypatch.chdir(cite.path.parent)
     _raw_proteins(cite, Path("raw.cpx"))
     names: dict[str, object] = {}
@@ -682,6 +682,9 @@ def test_the_guide_runs_as_written(cite: Cite, monkeypatch: pytest.MonkeyPatch) 
         ["counts", "dsb"],
     )
     assert cytoplex.scan("joint.cpx").modalities == ["rna", "protein"]
+    weighted = cytoplex.scan("weighted.cpx")
+    assert weighted.modalities == ["rna", "protein"]
+    assert "shared_neighbors" in weighted.graphs
     assert Path("clean.h5mu").read_bytes().startswith(b"MuData")
     clean = cytoplex.scan("clean.cpx")
     assert 0 < clean.shape[0] < N_CELLS

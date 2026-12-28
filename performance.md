@@ -3965,3 +3965,19 @@ table and finding the leading edges.
 
 A random set costs cytoplex its own size, where decoupler walks through every gene. Peak memory was not
 measured: both hold little more than the table.
+
+## Weighted nearest neighbours (#62)
+
+Dec 29, 2026, Apple M4 Pro (12 cores), load 4 to 14. `weighted_neighbors` with its defaults on simulated
+embeddings of 30 and 18 components in 30 groups, read from a store, then `collect`; one run each, one
+process per run. Peak: what the run adds to the process.
+
+| Cells | time (s) | peak (MB) | estimated peak (MB) | `neighbors`, exact, on one of them (s) |
+| ---: | ---: | ---: | ---: | ---: |
+| 20,000 | 1.0 | 164 | 465 | 0.1 |
+| 100,000 | 9.5 | 454 | 2,217 | 1.0 |
+
+- The two exact searches for 200 candidates a cell take most of it.
+- The estimate is far above the need: it prices `shared_neighbors` at its bound of 16 edges for each
+  neighbour of a cell, and the CITE-seq samples `s1d1` and `s1d3` have about 4.
+- muon and Seurat were not timed.

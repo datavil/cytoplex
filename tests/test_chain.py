@@ -383,6 +383,7 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "louvain",
         "umap",
         "tsne",
+        "weighted_neighbors",
         "diffmap",
         "dpt",
         "scrublet",

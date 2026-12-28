@@ -35,19 +35,42 @@ pub(crate) fn nearest_between(
     k: usize,
     control: &RunControl,
 ) -> Result<Vec<u32>, CytoplexError> {
-    let space = Space::new(Cow::Borrowed(points), width, metric);
-    let prepared = Prepared::new(&space);
-    let n_queries = queries.len() / width;
-    let mut nearest = vec![0_u32; n_queries * k];
-    nearest
-        .par_chunks_mut(QUERY_ROWS * k)
-        .zip(queries.par_chunks(QUERY_ROWS * width))
-        .try_for_each(|(out, queries)| {
-            control.check()?;
-            search_block(&space, prepared.as_ref(), queries, k, out);
-            Ok(())
-        })?;
-    Ok(nearest)
+    Points::new(points, width, metric).nearest(queries, k, control)
+}
+
+/// Points made ready for searches by several sets of queries.
+pub(crate) struct Points<'a> {
+    space: Space<'a>,
+    prepared: Option<Prepared>,
+}
+
+impl<'a> Points<'a> {
+    /// The rows of `width` finite values in `points`.
+    pub(crate) fn new(points: &'a [f32], width: usize, metric: Metric) -> Self {
+        let space = Space::new(Cow::Borrowed(points), width, metric);
+        let prepared = Prepared::new(&space);
+        Self { space, prepared }
+    }
+
+    /// As [`nearest_between`], of these points.
+    pub(crate) fn nearest(
+        &self,
+        queries: &[f32],
+        k: usize,
+        control: &RunControl,
+    ) -> Result<Vec<u32>, CytoplexError> {
+        let width = self.space.width();
+        let mut nearest = vec![0_u32; queries.len() / width * k];
+        nearest
+            .par_chunks_mut(QUERY_ROWS * k)
+            .zip(queries.par_chunks(QUERY_ROWS * width))
+            .try_for_each(|(out, queries)| {
+                control.check()?;
+                search_block(&self.space, self.prepared.as_ref(), queries, k, out);
+                Ok::<_, CytoplexError>(())
+            })?;
+        Ok(nearest)
+    }
 }
 
 /// The `k` nearest points of each of `queries` (at most [`QUERY_ROWS`]) into `out`.

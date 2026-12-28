@@ -51,7 +51,8 @@ use cytoplex_gpu::DeviceKernels;
 use cytoplex_plan::{
     Blocks, Cluster, Columns, CrossCellOp, Diffmap, Dpt, HarmonyIntegrate, JoinTable, Member,
     Members, Metacells, Metric, NeighborSearch, Neighbors, Operation, PhysicalPlan, Plan,
-    Predicate, SampleCells, Scan, Tsne, Umap, WithEmbedding, centroids_name, loadings_name,
+    Predicate, SampleCells, Scan, Tsne, Umap, WeightedNeighbors, WithEmbedding, centroids_name,
+    loadings_name,
 };
 use cytoplex_store::{AtlasSource, FloatValues, LayerReader, StoreStorage, TableAxis, TileGrid};
 use polars::prelude::DataFrame;
@@ -87,8 +88,8 @@ use crate::recipe::Recipes;
 use crate::reduction::reduce_pass;
 use crate::run_control::RunControl;
 use crate::run_members::{
-    EmbeddingSource, GraphSource, KeyedGraph, Rows, StoredMembers, collect_cell_labels,
-    collect_cells,
+    EmbeddingSource, GraphSource, KeyedGraph, Rows, StoredMembers, WeightedGraph,
+    collect_cell_labels, collect_cells,
 };
 use crate::sample_cells::{self, CellGroups};
 use crate::sink::SinkSpec;
@@ -98,6 +99,7 @@ use crate::transfer_labels::TransferAccumulator;
 use crate::transition_matrix::TransitionMatrix;
 use crate::tsne::{self, TsneStatistics};
 use crate::umap::{self, UmapStatistics};
+use crate::weighted_neighbors::{self, WeightedNeighborStatistics};
 
 /// How a pipeline runs, apart from the plan.
 #[derive(Debug, Clone)]
@@ -142,6 +144,8 @@ pub(crate) enum Stage {
     /// `neighbors` (tasks 6.6, 6.7), searched and weighted in memory once its embedding
     /// is computed.
     Neighbors(NeighborStage),
+    /// `weighted_neighbors` (issue #62), computed in memory once its two embeddings are.
+    WeightedNeighbors(WeightedNeighborStage),
     /// `leiden`/`louvain` (task 6.8), clustered in memory once its graph is built.
     Cluster(ClusterStage),
     /// `umap` (task 6.9), laid out in memory once its graph is computed.
@@ -274,6 +278,20 @@ pub(crate) struct NeighborStage {
     gpu: Option<DeviceKernels>,
 }
 
+/// A `weighted_neighbors` node and where its embeddings come from.
+#[derive(Debug, Clone)]
+pub(crate) struct WeightedNeighborStage {
+    /// The node's index in the optimized plan.
+    node: usize,
+    params: WeightedNeighbors,
+    /// The embeddings' sources, in the order of its modalities (resolved by
+    /// `Pipeline::new`).
+    embeddings: [EmbeddingSource; 2],
+    /// Whether a cell filter or `take_cells` lies between an embedding and the node: its
+    /// cells are then those reaching it.
+    filtered: bool,
+}
+
 impl Stage {
     /// Whether the operator it leaves in the output's stream takes cells or cell columns
     /// from the blocks' layers ([`Operator::columns_need_layers`], before it is built).
@@ -295,6 +313,7 @@ impl Stage {
     fn collects_cells(&self) -> bool {
         match self {
             Self::Neighbors(stage) => stage.filtered,
+            Self::WeightedNeighbors(stage) => stage.filtered,
             // Restricted, the pass also reads each cell's label.
             Self::Cluster(stage) => stage.filtered || stage.params.restrict_to.is_some(),
             Self::Umap(stage) => stage.filtered,
@@ -652,6 +671,7 @@ impl Pipeline {
             Stage::Maps(_)
             | Stage::Cells(..)
             | Stage::Neighbors(_)
+            | Stage::WeightedNeighbors(_)
             | Stage::Cluster(_)
             | Stage::Umap(_)
             | Stage::Tsne(_)
@@ -941,6 +961,49 @@ impl Pipeline {
                     statistics
                         .nodes
                         .insert(stage.node, NodeStatistics::Neighbors(Box::new(found)));
+                    continue;
+                }
+                Stage::WeightedNeighbors(stage) => {
+                    let params = &stage.params;
+                    let first = members.rows(&stage.embeddings[0], &statistics)?;
+                    let second = members.rows(&stage.embeddings[1], &statistics)?;
+                    let cells = if stage.filtered {
+                        Arc::new(cells_pass(&operators)?)
+                    } else {
+                        Arc::clone(&first.keys)
+                    };
+                    // The rows as they are, unless a filter or another order needs a copy.
+                    let of_cells = |rows: &Rows, name: &str| {
+                        (rows.keys != cells)
+                            .then(|| rows.take(&cells, "embedding", name))
+                            .transpose()
+                    };
+                    let names = &params.modalities;
+                    let first_taken = of_cells(&first, &names[0].embedding)?;
+                    let second_taken = of_cells(&second, &names[1].embedding)?;
+                    let result = thread_pool.install(|| {
+                        weighted_neighbors::weighted_neighbors(
+                            [
+                                (first_taken.as_ref().unwrap_or(&first.values), first.width),
+                                (
+                                    second_taken.as_ref().unwrap_or(&second.values),
+                                    second.width,
+                                ),
+                            ],
+                            params,
+                            &control,
+                        )
+                    })?;
+                    for (name, weights) in params.weight_names().iter().zip(result.weights()) {
+                        operators.push(Operator::Values(CellValueColumn::new(
+                            name, &cells, weights,
+                        )));
+                    }
+                    let found = WeightedNeighborStatistics { cells, result };
+                    statistics.nodes.insert(
+                        stage.node,
+                        NodeStatistics::WeightedNeighbors(Box::new(found)),
+                    );
                     continue;
                 }
                 Stage::Cluster(stage) => {
@@ -1857,6 +1920,17 @@ fn lower_node(
             filtered: false,
             gpu,
         }))),
+        Plan::WeightedNeighbors(node) => {
+            Ok(Some(Stage::WeightedNeighbors(WeightedNeighborStage {
+                node: index,
+                params: node.params().clone(),
+                embeddings: [
+                    EmbeddingSource::Pca { node: usize::MAX },
+                    EmbeddingSource::Pca { node: usize::MAX },
+                ],
+                filtered: false,
+            })))
+        }
         Plan::Cluster(node) => Ok(Some(Stage::Cluster(ClusterStage {
             node: index,
             params: node.params().clone(),
@@ -2458,13 +2532,16 @@ pub(crate) struct ResolvedMembers {
     pub(crate) graphs: BTreeMap<String, GraphSource>,
 }
 
-/// `CP-E215` for the distances graph of a `neighbors` step: `method` reads
-/// connectivities, as scanpy's does.
+/// `CP-E215` for the distances graph of a `neighbors` or `weighted_neighbors` step:
+/// `method` reads connectivities, as scanpy's does.
 fn refuse_distances(source: &GraphSource, name: &str, method: &str) -> Result<(), CytoplexError> {
     if !matches!(
         source,
         GraphSource::Neighbors {
             distances: true,
+            ..
+        } | GraphSource::Weighted {
+            graph: WeightedGraph::Distances,
             ..
         }
     ) {
@@ -2603,6 +2680,28 @@ fn resolve_members(
                 let source = |distances| GraphSource::Neighbors { node, distances };
                 graphs.insert(distances, (source(true), false));
                 graphs.insert(connectivities, (source(false), false));
+            }
+            Stage::WeightedNeighbors(stage) => {
+                stage.filtered = false;
+                for (modality, resolved) in
+                    stage.params.modalities.iter().zip(&mut stage.embeddings)
+                {
+                    let name = &modality.embedding;
+                    let (source, filtered) = embeddings
+                        .get(name)
+                        .ok_or_else(|| missing("embedding", name, "weighted_neighbors"))?;
+                    *resolved = source.clone();
+                    stage.filtered |= *filtered;
+                }
+                let node = stage.node;
+                let kinds = [
+                    WeightedGraph::Distances,
+                    WeightedGraph::Connectivities,
+                    WeightedGraph::Shared,
+                ];
+                for (name, graph) in stage.params.graph_names().into_iter().zip(kinds) {
+                    graphs.insert(name, (GraphSource::Weighted { node, graph }, false));
+                }
             }
             Stage::Cluster(cluster) => {
                 let name = &cluster.params.graph;

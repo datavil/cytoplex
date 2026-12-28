@@ -43,7 +43,7 @@
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells", "sample",
             "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "normalize_clr", "normalize_dsb", "downsample_counts", "lsi", "highly_variable_genes", "pca", "with_cells",
-            "with_features", "join_cells", "join_features", "neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "annotate_cell_types", "transfer_labels", "regress_out", "remove_ambient", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
+            "with_features", "join_cells", "join_features", "neighbors", "weighted_neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "annotate_cell_types", "transfer_labels", "regress_out", "remove_ambient", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
       ]
@@ -89,6 +89,7 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "join_cells"}}}, "then": {"$ref": "#/$defs/join_table"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "join_features"}}}, "then": {"$ref": "#/$defs/join_table"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "neighbors"}}}, "then": {"$ref": "#/$defs/neighbors"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "weighted_neighbors"}}}, "then": {"$ref": "#/$defs/weighted_neighbors"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "leiden"}}}, "then": {"$ref": "#/$defs/cluster"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "louvain"}}}, "then": {"$ref": "#/$defs/cluster"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "umap"}}}, "then": {"$ref": "#/$defs/umap"}},
@@ -494,6 +495,27 @@
         "epochs": {"$ref": "#/$defs/uint", "description": "1 to 25 (CP-E215)."},
         "seed": {"$ref": "#/$defs/uint"},
         "into": {"type": "string", "description": "The cell column; the centroids go to the cell embedding <into>_centroids."}
+      }
+    },
+    "weighted_neighbors": {
+      "description": "weighted_neighbors: one neighbour graph of two modalities, weighted per cell (issue #62).",
+      "required": ["modalities", "n_neighbors", "n_candidates"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "modalities": {
+          "type": "array",
+          "description": "Exactly two (CP-E215).",
+          "items": {
+            "type": "object",
+            "required": ["name", "embedding"],
+            "additionalProperties": false,
+            "properties": {"name": {"type": "string"}, "embedding": {"type": "string"}}
+          }
+        },
+        "n_neighbors": {"$ref": "#/$defs/uint", "description": "At least 2 (CP-E215)."},
+        "n_candidates": {"$ref": "#/$defs/uint", "description": "Above n_neighbors (CP-E215)."},
+        "key": {"$ref": "#/$defs/string_or_null"}
       }
     },
     "harmony_integrate": {

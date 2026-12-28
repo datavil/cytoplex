@@ -227,6 +227,11 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
         Plan::Neighbors(node) => {
             reads.insert(Member::Embedding(node.params().embedding.clone()));
         }
+        Plan::WeightedNeighbors(node) => {
+            for modality in &node.params().modalities {
+                reads.insert(Member::Embedding(modality.embedding.clone()));
+            }
+        }
         Plan::Cluster(node) => {
             reads.insert(Member::Graph(node.params().graph.clone()));
             if let Some(restrict_to) = &node.params().restrict_to {
@@ -346,6 +351,11 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
             let (distances, connectivities) = node.params().graph_names();
             writes.insert(Member::Graph(distances));
             writes.insert(Member::Graph(connectivities));
+        }
+        Plan::WeightedNeighbors(node) => {
+            let params = node.params();
+            writes.extend(params.graph_names().map(Member::Graph));
+            writes.extend(params.weight_names().into_iter().map(Member::CellColumn));
         }
         Plan::Cluster(node) => {
             writes.insert(Member::CellColumn(node.params().into.clone()));

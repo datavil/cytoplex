@@ -1,4 +1,4 @@
-# Issue #95: what the R packages dsb, DESeq2, SoupX, Seurat and fgsea compute, the
+# Issues #95 and #62: what the R packages dsb, DESeq2, SoupX, Seurat and fgsea compute, the
 # reference of tests/test_r_references.py.
 #
 # What it does: reads the inputs from the folder given as the only argument and writes
@@ -61,6 +61,48 @@ for (margin in 1:2) {
                                   verbose = FALSE)
   save(t(as.matrix(values)), paste0("clr_", c("feature", "cell")[margin]))
 }
+
+# --- Weighted nearest neighbours: two embeddings of the same cells ----------------------
+
+# Seurat searches neighbours with Annoy, which misses some. "exact" is the same function
+# with a search that looks at every cell; "default" is Seurat as it comes.
+annoy <- Seurat:::AnnoyNN
+exhaustive <- annoy
+formals(exhaustive)$search.k <- 1e6
+for (data in c("simulated", "real")) {
+  embeddings <- lapply(c(rna = "rna", protein = "protein"), \(modality) {
+    values <- read_matrix(paste0("wnn_", data, "_", modality, ".csv"))
+    dimnames(values) <- list(paste0("c", seq_len(nrow(values))),
+                             paste0(modality, "PC_", seq_len(ncol(values))))
+    values
+  })
+  cells <- rownames(embeddings$rna)
+  counts <- matrix(1, 2, length(cells), dimnames = list(c("g1", "g2"), cells))
+  object <- SeuratObject::CreateSeuratObject(as(counts, "CsparseMatrix"), assay = "rna")
+  object[["protein"]] <- SeuratObject::CreateAssayObject(as(counts, "CsparseMatrix"))
+  for (modality in names(embeddings)) {
+    object[[paste0(modality, "_pca")]] <- SeuratObject::CreateDimReducObject(
+      embeddings[[modality]], key = paste0(modality, "PC_"), assay = modality
+    )
+  }
+  for (search in c("exact", "default")) {
+    assignInNamespace("AnnoyNN", if (search == "exact") exhaustive else annoy, "Seurat")
+    result <- Seurat::FindMultiModalNeighbors(
+      object, reduction.list = list("rna_pca", "protein_pca"),
+      dims.list = lapply(unname(embeddings), \(values) seq_len(ncol(values))),
+      verbose = FALSE
+    )
+    name <- paste("wnn", data, search, sep = "_")
+    save(cbind(result$rna.weight, result$protein.weight), paste0(name, "_weights"))
+    found <- result[["weighted.nn"]]
+    save(SeuratObject::Indices(found) - 1, paste0(name, "_neighbors"))
+    if (search == "default") next
+    save(SeuratObject::Distances(found), paste0(name, "_distances"))
+    shared <- summary(as(result[["wsnn"]], "CsparseMatrix"))
+    save(cbind(shared$i - 1, shared$j - 1, shared$x), paste0(name, "_shared"))
+  }
+}
+assignInNamespace("AnnoyNN", annoy, "Seurat")
 
 # --- DESeq2 --------------------------------------------------------------------------
 

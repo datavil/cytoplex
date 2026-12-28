@@ -1,5 +1,5 @@
 """Results of the R packages dsb, DESeq2, SoupX, Seurat and fgsea: make and load them
-(issue #95).
+(issues #95 and #62).
 
 What it does: ``python -m fixtures.make_r_references`` (run from ``tests/``) writes the
 inputs for R, runs ``fixtures/r_references.R`` and stores the inputs and the results in
@@ -71,6 +71,20 @@ def _dsb_inputs() -> Arrays:
     }
 
 
+def _wnn_inputs() -> Arrays:
+    """Two embeddings of the same cells: simulated ones, where some groups of cells differ in
+    the first alone and some in the second, and the RNA and protein PCA of a real sample."""
+    import test_weighted_neighbors
+
+    simulated = test_weighted_neighbors.simulated()
+    real = test_weighted_neighbors.real(600)
+    return {
+        f"wnn/{data}/{modality}": values
+        for data, pair in (("simulated", simulated), ("real", real))
+        for modality, values in zip(("rna", "protein"), pair, strict=True)
+    }
+
+
 def _deseq2_inputs(folder: Path) -> Arrays:
     """The pseudobulk counts of each case, of the features ``filterByExpr`` keeps."""
     import decoupler
@@ -121,6 +135,7 @@ def _inputs(folder: Path) -> Arrays:
     return {
         **_dsb_inputs(),
         "clr/counts": proteins.toarray().astype(np.int32),
+        **_wnn_inputs(),
         **_deseq2_inputs(folder),
         "soupx/clusters": _soupx_clusters(counts, symbols),
         "gsea/feature": np.array(test_enrichment.GENES),
@@ -158,6 +173,11 @@ def _write_inputs(folder: Path, arrays: Arrays) -> list[str]:
         controls = arrays[f"dsb/{data}/controls"]
         lines(f"dsb_{data}_controls.txt", [f"protein{index}" for index in controls])
     matrix("clr_counts.csv", arrays["clr/counts"])
+    for data in ("simulated", "real"):
+        for modality in ("rna", "protein"):
+            values = arrays[f"wnn/{data}/{modality}"]
+            path = folder / f"wnn_{data}_{modality}.csv"
+            np.savetxt(path, values, fmt="%.17g", delimiter=",")
     lines("deseq2_cases.txt", DESEQ2_CASES)
     for case, (*_, covariates) in DESEQ2_CASES.items():
         matrix(f"deseq2_{case}_counts.csv", arrays[f"deseq2/{case}/counts"])
@@ -197,6 +217,8 @@ def _read_outputs(folder: Path) -> Arrays:
             arrays[f"{name}/row"] = rows.astype(np.int32)
             arrays[f"{name}/column"] = columns.astype(np.int32)
             values = values[rows, columns]
+        elif path.stem.endswith("_neighbors"):
+            values = values.astype(np.int32)
         arrays[name] = values
     return arrays
 

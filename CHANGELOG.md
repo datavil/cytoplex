@@ -34,6 +34,11 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
   protein over the droplets that hold no cell. Isotype controls are optional. Values are standard deviations
   above the empty droplets and may be negative. How to:
   [Several modalities](docs/guide/modalities.md#with-the-empty-droplets-dsb). (#61)
+- `weighted_neighbors()` builds one neighbour graph from two modalities, weighted for each cell by how well
+  each modality describes it: Seurat's `FindMultiModalNeighbors`, muon's `mu.pp.neighbors`. It adds the
+  graphs `distances`, `connectivities` and `shared_neighbors` (Seurat's `wsnn`), which `umap` and `leiden`
+  run on, and a weight column per modality, all saved at the joint level of a store. How to:
+  [Several modalities](docs/guide/modalities.md#one-graph-from-two-modalities). (#62)
 - `sink_h5mu("clean.h5mu")` writes a store with modalities as a MuData file for `mudata` and `muon`:
   each modality as `sink_h5ad` writes it, and the joint cells, embeddings and graphs, those computed in the plan
   included. `layer=` names the matrix that becomes `X`, for all modalities or for each. Memory is about

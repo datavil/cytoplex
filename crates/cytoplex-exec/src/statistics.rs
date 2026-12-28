@@ -35,6 +35,7 @@ use crate::tfidf::TfidfStatistics;
 use crate::transfer_labels::TransferStatistics;
 use crate::tsne::TsneStatistics;
 use crate::umap::UmapStatistics;
+use crate::weighted_neighbors::WeightedNeighborStatistics;
 
 pub use crate::scale::ScaleStatistics;
 
@@ -336,6 +337,8 @@ pub enum NodeStatistics {
     /// `neighbors`: the distance and connectivity graphs (tasks 6.6, 6.7; no statistics
     /// passes, it searches the embedding after the passes of the node that wrote it).
     Neighbors(Box<NeighborStatistics>),
+    /// A `weighted_neighbors` node (issue #62): its graphs and the modalities' weights.
+    WeightedNeighbors(Box<WeightedNeighborStatistics>),
     /// `leiden`/`louvain`: the clustering of the graph's cells (task 6.8; no
     /// statistics passes, it clusters the graph of the `neighbors` node below it).
     Cluster(Box<ClusterStatistics>),

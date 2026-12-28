@@ -25,7 +25,7 @@ use cytoplex_plan::{
     ClusterMethod, CountTarget, Diffmap, Dpt, Dsb, GeneSet, GeneSetMethod, GivenValues, HvgFlavor,
     LabelReference, Metric, NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan,
     ReferenceScaling, RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Sink,
-    TransferLabels, Tsne, TsneInit, Umap, UmapInit, WithEmbedding,
+    TransferLabels, Tsne, TsneInit, Umap, UmapInit, WeightedNeighbors, WithEmbedding,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -578,6 +578,18 @@ fn corpus() -> Vec<Arc<Plan>> {
         ..Tsne::new("X_pca")
     };
     plans.push(base.tsne(tsne).unwrap());
+    // Weighted nearest neighbours (issue #62), of a second embedding given by value.
+    let second = WithEmbedding::new("second", 2, GivenValues::Float32(vec![0.1; 2 * 4]));
+    let pair = base.with_embedding(second).unwrap();
+    let weighted = WeightedNeighbors::new(("rna", "X_pca"), ("Ünï", "second"));
+    plans.push(pair.weighted_neighbors(weighted.clone()).unwrap());
+    let weighted = WeightedNeighbors {
+        n_neighbors: 7,
+        n_candidates: 8,
+        key: Some("wnn".to_owned()),
+        ..weighted
+    };
+    plans.push(pair.weighted_neighbors(weighted).unwrap());
     let map = graphs.diffmap(Diffmap::default()).unwrap();
     plans.push(map.dpt(Dpt::new("cell-1")).unwrap());
     plans.push(map);

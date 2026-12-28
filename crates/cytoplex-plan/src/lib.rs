@@ -11,7 +11,8 @@
 //! (`normalize_total`, `log1p`), [`CrossCell`] (`scale`, `highly_variable_genes`, `pca`),
 //! [`WithColumns`], [`Neighbors`], [`Cluster`], [`WithEmbedding`] (task 6.11), [`JoinTable`]
 //! (`join_cells`, `join_features`, issue #21), [`Metacells`]
-//! (task 6.16, opt-in), [`HarmonyIntegrate`] (task 6.21) and [`Sink`]. Each declares the axis it
+//! (task 6.16, opt-in), [`HarmonyIntegrate`] (task 6.21),
+//! [`WeightedNeighbors`] (issue #62) and [`Sink`]. Each declares the axis it
 //! changes and whether it is per-cell or cross-cell ([`LogicalNode`]) and computes its
 //! output [`PlanSchema`] from its input's ([`Transform`]). `Plan::resolve` resolves an
 //! expression's names against the plan (task 3.5, R6). The read-only handles [`Table`],
@@ -96,6 +97,7 @@ mod tfidf;
 mod transfer_labels;
 mod tsne;
 mod umap;
+mod weighted_neighbors;
 mod with_columns;
 mod with_default_layer;
 mod with_embedding;
@@ -167,6 +169,7 @@ pub use transfer_labels::{
 };
 pub use tsne::{TSNE_EXAGGERATED_EPOCHS, Tsne, TsneInit};
 pub use umap::{UMAP_MAX_COMPONENTS, Umap, UmapInit};
+pub use weighted_neighbors::{ModalityEmbedding, WeightedNeighbors};
 pub use with_columns::{Columns, WithColumns, column_dtype};
 pub use with_default_layer::WithDefaultLayer;
 pub use with_embedding::{GivenValues, WithEmbedding};

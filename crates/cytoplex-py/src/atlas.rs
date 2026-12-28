@@ -24,8 +24,9 @@ use cytoplex_exec::SinkMode;
 use cytoplex_plan::{
     AggregateHow, AmbientRna, AnnotateCellTypes, CellCycle, CellTypeModel, ChainStep, Cluster,
     ClusterMethod, CountTarget, DeviceRequest, Diffmap, Dpt, Dsb, Explain, HarmonyIntegrate, Lsi,
-    Metacells, Neighbors, PearsonResiduals, PhysicalOptions, Plan, RestrictTo, SampleSize,
-    ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, TransferLabels, Tsne, Umap, one_of,
+    Metacells, ModalityEmbedding, Neighbors, PearsonResiduals, PhysicalOptions, Plan, RestrictTo,
+    SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Tfidf, TransferLabels, Tsne, Umap,
+    WeightedNeighbors, one_of,
 };
 use cytoplex_store::{AtlasSource, CellTypistModel, StoreLayout};
 use pyo3::prelude::*;
@@ -2063,6 +2064,90 @@ impl Atlas {
             py,
             parameters.and_then(|parameters| self.plan.neighbors(parameters)),
         )
+    }
+
+    /// One neighbour graph from two modalities, weighted per cell by how well each modality
+    /// describes it (Seurat's ``FindMultiModalNeighbors``; muon's ``mu.pp.neighbors``).
+    ///
+    /// Adds three cell graphs: ``"distances"``; ``"connectivities"``, which ``umap`` and
+    /// ``leiden`` read by default; and ``"shared_neighbors"``, the share of neighbours two
+    /// cells have in common, which Seurat clusters (its ``wsnn``). Adds a ``float32`` cell
+    /// column per modality, such as ``"rna_weight"``; the two add up to 1. Graphs and
+    /// columns of the same names are replaced. The method is Hao et al. (2021), "Integrated
+    /// analysis of multimodal single-cell data".
+    ///
+    /// Parameters
+    /// ----------
+    /// embeddings : Mapping of str to str
+    ///     The two modalities: a name for each, which its weight column takes, and its cell
+    ///     embedding in this plan, such as ``{"rna": "rna_pca", "protein": "protein_pca"}``.
+    ///     To bring in the embedding of a modality saved in a store, use ``with_embedding``.
+    ///     All its components are used, with every cell's row scaled to length 1.
+    /// n_neighbors : int, default=20
+    ///     Neighbours per cell in the graph, the cell itself not counted (Seurat's
+    ///     ``k.nn``). In the search within one modality, which the weights are computed
+    ///     from, the cell itself is one of them, as in Seurat.
+    /// n_candidates : int, default=200
+    ///     The cells nearest in each modality, the cell itself included, among which the
+    ///     neighbours are chosen (Seurat's ``knn.range``). With fewer cells, all are
+    ///     candidates.
+    /// into : str or None, default=None
+    ///     Prefix of the names of the graphs and the columns: ``into="wnn"`` gives
+    ///     ``"wnn_connectivities"`` and ``"wnn_rna_weight"``.
+    ///
+    /// Returns
+    /// -------
+    /// Atlas
+    ///     A new plan; this one is unchanged. Nothing is read or copied.
+    ///
+    /// Raises
+    /// ------
+    /// PlanError
+    ///     ``CP-E215``: not two modalities, each with an embedding of its own of at least 2
+    ///     components; ``n_neighbors`` below 2; or ``n_candidates`` not above it. When the
+    ///     plan runs: no more cells than ``n_neighbors``, a value that is not finite, or
+    ///     so many copies of a cell or rows of zeros that ``shared_neighbors`` would hold
+    ///     more than 16 edges for each neighbour of a cell (and more than 4 million).
+    /// MissingMemberError
+    ///     ``CP-E109``: an embedding is not a cell embedding of the plan.
+    ///
+    /// Examples
+    /// --------
+    /// >>> import numpy as np
+    /// >>> atlas = (
+    /// ...     scan(store)
+    /// ...     .with_embedding("rna_pca", np.eye(2))
+    /// ...     .with_embedding("protein_pca", np.eye(2))
+    /// ... )
+    /// >>> joint = atlas.weighted_neighbors({"rna": "rna_pca", "protein": "protein_pca"})
+    /// >>> joint.graphs
+    /// ['distances', 'connectivities', 'shared_neighbors']
+    #[pyo3(signature = (embeddings, /, *, n_neighbors = None, n_candidates = None, into = None))]
+    fn weighted_neighbors(
+        &self,
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "collections.abc.Mapping[builtins.str, builtins.str]", imports = ("builtins", "collections.abc")))]
+        embeddings: &Bound<'_, PyAny>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_neighbors: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_candidates: Option<&Bound<'_, PyAny>>,
+        into: Option<&str>,
+    ) -> PyResult<Self> {
+        const METHOD: &str = "weighted_neighbors";
+        let modalities = chain::string_pairs(py, METHOD, "embeddings", embeddings)?;
+        let mut parameters = WeightedNeighbors::new(("", ""), ("", ""));
+        parameters.modalities = (modalities.into_iter())
+            .map(|(name, embedding)| ModalityEmbedding { name, embedding })
+            .collect();
+        if let Some(given) = chain::optional_integer(py, METHOD, "n_neighbors", n_neighbors, 0)? {
+            parameters.n_neighbors = given;
+        }
+        if let Some(given) = chain::optional_integer(py, METHOD, "n_candidates", n_candidates, 0)? {
+            parameters.n_candidates = given;
+        }
+        parameters.key = into.map(str::to_owned);
+        self.derive(py, self.plan.weighted_neighbors(parameters))
     }
 
     /// Cluster the cells of a cell graph with Leiden (scanpy's ``leiden``).

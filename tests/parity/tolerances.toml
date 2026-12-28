@@ -892,6 +892,43 @@ reason = "What is left of a count is a difference: at most 3e-12 apart in float6
 
 # The comparisons bit for bit that docs/accuracy.md lists; they have no tolerance.
 
+[weighted_neighbors.values]
+value = 1e-6
+kind = "absolute"
+task = "10.2"
+tests = ["tests/test_weighted_neighbors.py"]
+reason = "Issue 62: Seurat's formulas in float64 on rows rounded to float32, against its own results with an exhaustive search; measured 3.2e-7 on the weights and 1.8e-7 on the squared distances. The neighbours are the same cells."
+page = { steps = "weighted_neighbors", what = "weights, squared distances and shared neighbours; the neighbours are the same cells", reference = "Seurat 6 in R, its search made exhaustive", data = "simulated embeddings, CITE-seq sample s1d1", measured = "3.2e-7" }
+
+[weighted_neighbors.default_overlap]
+value = 0.94
+kind = "floor"
+task = "10.2"
+tests = ["tests/test_weighted_neighbors.py"]
+reason = "The mean share of the neighbours of Seurat's default, approximate search that are the exact ones; measured 0.952 on 400 cells of s1d1 and 0.999 on simulated embeddings. The rest are what Annoy missed: the exhaustive run agrees."
+page = { steps = "weighted_neighbors", what = "neighbours in common with Seurat's approximate search, at least", reference = "Seurat 6 in R", data = "simulated embeddings, CITE-seq sample s1d1", measured = "0.952" }
+
+[weighted_neighbors.default_weights]
+value = 0.02
+kind = "absolute"
+task = "10.2"
+tests = ["tests/test_weighted_neighbors.py"]
+reason = "The median difference from the weights of Seurat's default, approximate search; measured 0.0154 on 400 cells of s1d1 and 1.6e-8 on simulated embeddings."
+
+[weighted_neighbors.muon_overlap]
+value = 0.75
+kind = "floor"
+task = "10.2"
+tests = ["tests/test_weighted_neighbors.py"]
+reason = "The mean share of muon's neighbours that are also Seurat's; muon has another kernel and searches approximately (deviations.md). Measured 0.780 on 1,500 cells of s1d1."
+
+[weighted_neighbors.muon_weights]
+value = 0.99
+kind = "floor"
+task = "10.2"
+tests = ["tests/test_weighted_neighbors.py"]
+reason = "Correlation with the weights of muon's formula searched exactly; measured 0.994 on 1,500 cells of s1d1 (0.49 with muon's own, approximate search)."
+
 [[exact]]
 steps = "normalize_total"
 what = "values"

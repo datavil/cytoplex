@@ -13,7 +13,7 @@ use cytoplex_plan::{
 };
 
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyFloat, PyInt, PyList, PyString, PyTuple};
+use pyo3::types::{PyBool, PyFloat, PyInt, PyList, PyMapping, PyString, PyTuple};
 
 use crate::errors::to_py_err;
 use crate::terminal::invalid;
@@ -234,6 +234,31 @@ impl<'py> IntoPyObject<'py> for StringsArgument {
             None => Ok(PyTuple::empty(py).into_any()),
         }
     }
+}
+
+/// The items of a Python mapping of `str` to `str`, in its order: `CP-E215` for anything
+/// else.
+pub fn string_pairs(
+    py: Python<'_>,
+    function: &str,
+    parameter: &str,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Vec<(String, String)>> {
+    let accepted = "a dict of str to str";
+    let Ok(mapping) = value.cast::<PyMapping>() else {
+        let error = refuse(function, parameter, value, "it is not a mapping", accepted)?;
+        return Err(to_py_err(py, &error));
+    };
+    let mut pairs = Vec::new();
+    for item in mapping.items()? {
+        let Ok(pair) = item.extract::<(String, String)>() else {
+            let problem = "a key and its value are not both str";
+            let error = refuse(function, parameter, &item, problem, accepted)?;
+            return Err(to_py_err(py, &error));
+        };
+        pairs.push(pair);
+    }
+    Ok(pairs)
 }
 
 /// `CP-E215` for `value`, given as argument `parameter` of `function`.

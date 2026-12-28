@@ -515,6 +515,7 @@ fn execution(
                 }
             }
             Plan::Neighbors(_)
+            | Plan::WeightedNeighbors(_)
             | Plan::Cluster(_)
             | Plan::Umap(_)
             | Plan::Tsne(_)

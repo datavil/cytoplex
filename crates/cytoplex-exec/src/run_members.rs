@@ -3,7 +3,7 @@
 //!
 //! Does: name the source of an embedding ([`EmbeddingSource`]: the scanned store, a
 //! `pca`'s embedding or loadings, a `umap` layout) or a graph ([`GraphSource`]: the
-//! store, a `neighbors` node's distances or connectivities), as `Pipeline::new`
+//! store, a graph of a `neighbors` or `weighted_neighbors` node), as `Pipeline::new`
 //! resolves them in plan order; give their rows keyed by store position ([`Rows`],
 //! [`KeyedGraph`]), so a step reads the row of each cell (or feature) it holds, a sink
 //! writes the rows of the cells it keeps, and a graph is re-indexed to the cells a
@@ -25,6 +25,7 @@ use zarrs::storage::ReadableStorageTraits;
 
 use crate::block_stream::{StreamSource, Windows};
 use crate::cell_block_pool::CellBlockPool;
+use crate::connectivities::ConnectivityGraph;
 use crate::hvg_pass::{BatchColumn, row_labels};
 use crate::pipeline_block::PipelineBlock;
 use crate::statistics::{NodeStatistics, Statistics};
@@ -79,6 +80,16 @@ pub(crate) enum GraphSource {
     Stored { name: String },
     /// The distances (or connectivities) of the `neighbors` node at this index.
     Neighbors { node: usize, distances: bool },
+    /// A graph of the `weighted_neighbors` node at this index (issue #62).
+    Weighted { node: usize, graph: WeightedGraph },
+}
+
+/// Which graph of a `weighted_neighbors` node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WeightedGraph {
+    Distances,
+    Connectivities,
+    Shared,
 }
 
 /// An embedding's rows: row `r` is store position `keys[r]` (a cell, or a feature for
@@ -347,6 +358,31 @@ impl StoredMembers {
                     indptr: indptr.to_vec(),
                     indices: indices.to_vec(),
                     weights: FloatValues::F32(weights.to_vec()),
+                }))
+            }
+            GraphSource::Weighted { node, graph } => {
+                let Some(NodeStatistics::WeightedNeighbors(found)) = statistics.get(*node) else {
+                    unreachable!("a graph's node runs before the steps that read it")
+                };
+                let result = found.result();
+                let of = |graph: &ConnectivityGraph| {
+                    let weights = FloatValues::F32(graph.weights().to_vec());
+                    (graph.indptr().to_vec(), graph.indices().to_vec(), weights)
+                };
+                let (indptr, indices, weights) = match graph {
+                    WeightedGraph::Distances => {
+                        let graph = result.distances();
+                        let weights = FloatValues::F32(graph.distances().to_vec());
+                        (graph.indptr().to_vec(), graph.indices().to_vec(), weights)
+                    }
+                    WeightedGraph::Connectivities => of(result.connectivities()),
+                    WeightedGraph::Shared => of(result.shared()),
+                };
+                Ok(Arc::new(KeyedGraph {
+                    cells: Arc::clone(&found.cells),
+                    indptr,
+                    indices,
+                    weights,
                 }))
             }
         }

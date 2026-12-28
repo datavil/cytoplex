@@ -21,6 +21,9 @@ is Seurat 6.0.1, read in its source, not run; the reasons and measurements are i
 | `FindClusters(object)` | `atlas.louvain(resolution=0.8, seed=0)` | Resolution 0.8 is Seurat's default, 1 is cytoplex's. |
 | `FindClusters(object, algorithm = 4)` | `atlas.leiden(resolution=0.8, seed=0)` | |
 | `RunUMAP(object, dims = 1:10)` | `atlas.neighbors(n_neighbors=30, n_components=10, metric="cosine", into="umap_graph").umap(graph="umap_graph_connectivities", min_dist=0.3, seed=0)` | Seurat builds a graph for the UMAP alone; `atlas.umap(seed=0)` draws the graph that was clustered. |
+| `FindMultiModalNeighbors(object, reduction.list = list("pca", "apca"), dims.list = list(1:30, 1:18))` | `atlas.weighted_neighbors({"rna": "rna_pca", "protein": "protein_pca"})` | The same weights and neighbours, but for the few neighbours Seurat's approximate search misses. Embeddings are used whole: compute them with 30 and 18 components. See [One graph from two modalities](guide/modalities.md#one-graph-from-two-modalities). |
+| `FindClusters(object, graph.name = "wsnn", algorithm = 3)` | `atlas.leiden(graph="shared_neighbors", resolution=0.8, seed=0)` | Leiden in place of the smart local moving algorithm. |
+| `RunUMAP(object, nn.name = "weighted.nn")` | `atlas.umap(min_dist=0.3, seed=0)` | On the `connectivities` of the same neighbours. |
 | `FindAllMarkers(object)` | `atlas.rank_genes_groups("louvain", layer="log1p", correction="bonferroni", pts=True)` | See [Marker genes](#marker-genes). |
 | `FindMarkers(object, ident.1 = "1", ident.2 = "2")` | `atlas.rank_genes_groups("louvain", layer="log1p", groups=["1"], reference="2", correction="bonferroni", pts=True)` | |
 | `AggregateExpression(object, group.by = "sample")` | `atlas.aggregate("sample", layer="counts")` | Then `differential_expression`, which is DESeq2's test. |

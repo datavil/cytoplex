@@ -373,11 +373,139 @@
     22644
    ]
   },
+  "r/wnn_real_default_neighbors": {
+   "digest": "da114c355b2090f23486619fb540c21d22ce1612ae801dd6c5a4cb55bf542cc5",
+   "dtype": "<i4",
+   "shape": [
+    600,
+    20
+   ]
+  },
+  "r/wnn_real_default_weights": {
+   "digest": "202719be163b443b5933a9cfed1ed94fce9a5bb366cffd3345283dbabea531b2",
+   "dtype": "<f8",
+   "shape": [
+    600,
+    2
+   ]
+  },
+  "r/wnn_real_exact_distances": {
+   "digest": "67bfb7adc80e23ad2939d4ec868d3a02927b515349adcf8f964a315f2cf6b035",
+   "dtype": "<f8",
+   "shape": [
+    600,
+    20
+   ]
+  },
+  "r/wnn_real_exact_neighbors": {
+   "digest": "4045e341ba528c5df53a47ff307f2568bae8f393c4b9c18ed50d434385ebaaca",
+   "dtype": "<i4",
+   "shape": [
+    600,
+    20
+   ]
+  },
+  "r/wnn_real_exact_shared": {
+   "digest": "f34b0c1b5ff61dd298d134c4cd875445c67a0122e3814c788f3b4bb21101172c",
+   "dtype": "<f8",
+   "shape": [
+    34774,
+    3
+   ]
+  },
+  "r/wnn_real_exact_weights": {
+   "digest": "83f3a742d10dee0285738ed6226e86d36279ecadf0fc35d4b0d831d957814a8f",
+   "dtype": "<f8",
+   "shape": [
+    600,
+    2
+   ]
+  },
+  "r/wnn_simulated_default_neighbors": {
+   "digest": "309c0be208fe852b79e20c7884877a2cfd201a9aa08a8e16d20b2ba1b91cb821",
+   "dtype": "<i4",
+   "shape": [
+    400,
+    20
+   ]
+  },
+  "r/wnn_simulated_default_weights": {
+   "digest": "35816f6a2fc162c6af262872adf56aef0230ceede7ba0a1aac0d8737bab420ee",
+   "dtype": "<f8",
+   "shape": [
+    400,
+    2
+   ]
+  },
+  "r/wnn_simulated_exact_distances": {
+   "digest": "77a5e43dcb0fb10bb9f77eabd0c56f39f9a25ef4ff6c17b39d8a329315393ee3",
+   "dtype": "<f8",
+   "shape": [
+    400,
+    20
+   ]
+  },
+  "r/wnn_simulated_exact_neighbors": {
+   "digest": "2035539540d0d39128e3ebd790e8186f35124a4ca16529d40a3ac4c2164a2b94",
+   "dtype": "<i4",
+   "shape": [
+    400,
+    20
+   ]
+  },
+  "r/wnn_simulated_exact_shared": {
+   "digest": "35e2367ff7b54118a6778d128cc75ee5dcb8eb5f98435afa9076753e758a21a3",
+   "dtype": "<f8",
+   "shape": [
+    27726,
+    3
+   ]
+  },
+  "r/wnn_simulated_exact_weights": {
+   "digest": "1fb955830e11c23410602117fbdfc4903bbf592b31d1efb3bb77bb0015fdad20",
+   "dtype": "<f8",
+   "shape": [
+    400,
+    2
+   ]
+  },
   "soupx/clusters": {
    "digest": "b17ca53edcbe50fe7ceac535284c0d437cb76aabeea370f590be580b5aa986db",
    "dtype": "<U5",
    "shape": [
     2700
+   ]
+  },
+  "wnn/real/protein": {
+   "digest": "bb10b4ef1deae5fa4182d12c8dab1377691e020e724bca4d73a5f26d04ddbfad",
+   "dtype": "<f4",
+   "shape": [
+    600,
+    18
+   ]
+  },
+  "wnn/real/rna": {
+   "digest": "3b6c9a9e7fb90787df45c5a256025405e43a496828bfb5811bfe0872e3f746ca",
+   "dtype": "<f4",
+   "shape": [
+    600,
+    30
+   ]
+  },
+  "wnn/simulated/protein": {
+   "digest": "e687c206e7338d8c14bf0a5003e03edb13507b8323644961efd06528dba09812",
+   "dtype": "<f4",
+   "shape": [
+    400,
+    6
+   ]
+  },
+  "wnn/simulated/rna": {
+   "digest": "1fc19fd6187841b8e8fde35cacdd3faf3bfc93ddb81d204dad0ea61ccae52c17",
+   "dtype": "<f4",
+   "shape": [
+    400,
+    12
    ]
   }
  },

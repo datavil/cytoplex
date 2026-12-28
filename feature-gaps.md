@@ -49,7 +49,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 21 | RNA velocity (scVelo) | partial (spliced and unspliced layers import from `.h5ad`; no model) | 5 | |
 | 22 | Cell-cell communication (LIANA, CellPhoneDB) | partial (`aggregate(how="mean")` gives cluster means; no fractions or LR scoring) | 5 | |
 | 23 | CLR / dsb protein normalization | present (`normalize_clr`, `dsb_background` and `normalize_dsb`; issues #60, #61) | 5 | |
-| 24 | Weighted nearest neighbours (WNN) | missing | 5 | |
+| 24 | Weighted nearest neighbours (WNN) | present (`weighted_neighbors`, two modalities; issue #62) | 5 | |
 | 25 | MuData import and export | have: `convert` reads `.h5mu` (issue #58), `sink_h5mu` writes it (issue #59) | 5 | |
 | 26 | Spatial graph and statistics (squidpy neighbours, nhood enrichment, Moran's I) | partial (coordinates in with `with_embedding`, kNN graph via `neighbors("spatial")`; no statistics) | 4 | |
 | 27 | Perturbation analysis (guide assignment, Mixscape, E-distance) | missing | 4 | |
@@ -232,7 +232,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 | feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
-| [WNN](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | muon (`pp.neighbors`) | Py | one graph weighting each modality per cell | missing | 5 |
+| [WNN](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | muon (`pp.neighbors`) | Py | one graph weighting each modality per cell | present (`weighted_neighbors`; issue #62) | 5 |
 | [totalVI](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | scvi-tools | Py | joint RNA and protein latent space | missing (interop) | 4 |
 | [MultiVI](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | scvi-tools | Py | joint RNA and ATAC, also mosaic data | missing (interop) | 3 |
 | [MOFA+](https://www.sc-best-practices.org/multimodal-integration/paired-integration) | mofapy2 (muon) | Py | linear factors shared across modalities | missing (interop) | 3 |

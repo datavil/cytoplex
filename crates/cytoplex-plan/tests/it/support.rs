@@ -614,6 +614,40 @@ fn apply(plan: &Plan, data: &mut Data) -> Result<(), String> {
                 .unwrap();
             Ok(())
         }
+        Plan::WeightedNeighbors(node) => {
+            // A stand-in: the graphs join cells with equal first coordinates in both
+            // embeddings, and a modality's weight is that coordinate.
+            let params = node.params();
+            let mut firsts: Vec<Vec<f64>> = Vec::new();
+            for modality in &params.modalities {
+                let (_, rows) = data
+                    .embeddings
+                    .get(&modality.embedding)
+                    .ok_or_else(|| format!("missing embedding {}", modality.embedding))?;
+                firsts.push(rows.iter().map(|row| row[0]).collect());
+            }
+            let n = data.cells.height();
+            let graph: Vec<Vec<f64>> = (0..n)
+                .map(|row| {
+                    (0..n)
+                        .map(|other| {
+                            let same = firsts.iter().all(|first| first[row] == first[other]);
+                            f64::from(same && row != other)
+                        })
+                        .collect()
+                })
+                .collect();
+            for name in params.graph_names() {
+                data.graphs.insert(name, graph.clone());
+            }
+            for (name, first) in params.weight_names().into_iter().zip(&firsts) {
+                let values: Vec<f32> = first.iter().map(|value| *value as f32).collect();
+                data.cells
+                    .with_column(Column::new(name.as_str().into(), values))
+                    .unwrap();
+            }
+            Ok(())
+        }
         Plan::Tsne(node) => {
             // A stand-in layout: each cell's distance to the mean of the cells present.
             let params = node.params();

@@ -137,6 +137,7 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "louvain",
         "umap",
         "tsne",
+        "weighted_neighbors",
         "diffmap",
         "dpt",
         "metacells",
