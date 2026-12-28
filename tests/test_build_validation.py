@@ -37,6 +37,8 @@ REGISTRY = Path(__file__).parent.parent / "errors.toml"
 
 # Raised only by plan steps that have no Python method yet (see the module docstring).
 RUST_ONLY = {"CP-E203", "CP-E215", "CP-E216"}
+# About the reference store of transfer_labels, which must exist: test_label_transfer.py.
+REFERENCE = {"CP-E224", "CP-E225"}
 
 
 def _store(path: Path) -> Path:
@@ -127,8 +129,8 @@ def test_every_ky_e2xx_code_fires_without_reading_the_store(tmp_path: Path) -> N
         for entry in registry["errors"]
         if entry["code"].removeprefix("CP-E").startswith("2")
     }
-    assert set(cases) | RUST_ONLY == registered
-    assert not set(cases) & RUST_ONLY
+    assert set(cases) | RUST_ONLY | REFERENCE == registered
+    assert not set(cases) & (RUST_ONLY | REFERENCE)
     # The plans still work after all that: nothing was read, nothing was cached.
     assert repr(atlas.resolve(col("meta:CD3E") > 1)) == "cell_column('CD3E') > 1"
     assert not store.exists()
