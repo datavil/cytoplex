@@ -355,14 +355,17 @@ fn score_batch(
     let mut logged = vec![0.0; normalized.values.len()];
     kernels.log1p(&normalized.values, &mut logged);
     if let Some(at) = logged.iter().position(|value| !value.is_finite()) {
-        return Err(unscorable(
-            batch_label,
-            &format!(
-                "normalized to the cells' median total it holds the value {}, which has no log1p",
-                normalized.values[at]
-            ),
-            "a layer of counts",
-        ));
+        let value = normalized.values[at];
+        // The values read are finite, so this one is of a cell without a finite divisor.
+        let problem = if value.is_nan() {
+            "the values of a cell add up to more than float32 can scale".to_owned()
+        } else {
+            format!(
+                "normalized to the cells' median total it holds the value {value}, which has no \
+                 log1p"
+            )
+        };
+        return Err(unscorable(batch_label, &problem, "a layer of counts"));
     }
     let highly_variable = seurat_features(&normalized.with_values(logged), n_obs)?;
     let mut hvg_remap = vec![None; kept_features.len()];

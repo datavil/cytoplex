@@ -246,9 +246,20 @@ fn not_finite(op: ElementwiseOp, layer: &str, input: &CellBlock) -> CytoplexErro
         _ => None,
     };
     let problem = match (first_not_finite(input), below) {
+        // The infinite divisor of `normalize_divisor`.
+        (None, None) => {
+            return CytoplexError::InvalidArgument {
+                function: function.to_owned(),
+                parameter: "layer".to_owned(),
+                value: format!("'{layer}'"),
+                problem: "the values of a cell add up to more than float32 can scale, so all \
+                          of them would become 0"
+                    .to_owned(),
+                accepted: "a layer of smaller values, or a larger target_sum".to_owned(),
+            };
+        }
         (Some(value), _) => format!("it holds the value {value}"),
         (None, Some(value)) => format!("it holds the value {value}, which has no log1p"),
-        (None, None) => "the values of a cell do not add up to a finite number".to_owned(),
     };
     refused(function, layer, &problem)
 }
@@ -400,7 +411,9 @@ pub(crate) fn cell_totals<T: KernelValue>(
 
 /// What `normalize_total` divides a cell's values by, in scanpy's `float32` steps:
 /// `f32(total) / f32(target_sum)`, or 1 when that is 0 (a cell without counts, or a
-/// quotient that underflows: scanpy's `counts += counts == 0`). A NaN total gives NaN.
+/// quotient that underflows: scanpy's `counts += counts == 0`). A NaN total gives NaN, and so
+/// does a quotient above the largest `float32`: it would make every value of the cell 0, and
+/// NaN is refused (issue #95).
 /// `None` (a median not found yet) is 1; the pipeline always sets the median first.
 pub(crate) fn normalize_divisor(total: f64, target_sum: Option<f64>) -> f32 {
     let Some(target_sum) = target_sum else {
@@ -408,7 +421,13 @@ pub(crate) fn normalize_divisor(total: f64, target_sum: Option<f64>) -> f32 {
     };
     // scanpy: counts_per_cell (float32) / target_sum, a float32 division.
     let divisor = total as f32 / target_sum as f32;
-    if divisor == 0.0 { 1.0 } else { divisor }
+    if divisor == 0.0 {
+        1.0
+    } else if divisor.is_infinite() {
+        f32::NAN
+    } else {
+        divisor
+    }
 }
 
 #[cfg(test)]
@@ -628,6 +647,10 @@ mod tests {
         // A quotient that underflows to 0 leaves the cell as it is, as scanpy.
         assert_eq!(normalize_divisor(1e-30, Some(1e30)), 1.0);
         assert!(normalize_divisor(f64::NAN, Some(1e4)).is_nan());
+        // Above the largest float32, in the total or once divided by the target.
+        assert!(normalize_divisor(6e38, Some(1e4)).is_nan());
+        assert!(normalize_divisor(1e30, Some(1e-20)).is_nan());
+        assert_eq!(normalize_divisor(3e38, Some(1.0)), 3e38);
         assert_eq!(normalize_divisor(-2.0, Some(4.0)), -0.5);
         // The total is rounded to f32 first (2^24 + 1 is not a float32).
         assert_eq!(normalize_divisor(16_777_217.0, Some(1.0)), 16_777_216.0);

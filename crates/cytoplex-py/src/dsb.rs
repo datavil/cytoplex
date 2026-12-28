@@ -16,6 +16,7 @@ use cytoplex_core::{Axis, BinaryOp, CellExpr, Literal, QcMetric};
 use cytoplex_error::CytoplexError;
 use cytoplex_exec::{DsbBackground, ExecuteOptions, Pipeline};
 use cytoplex_plan::{Member, Output, Plan, Returned};
+use cytoplex_store::CellBlock;
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 use pyo3::exceptions::PyUserWarning;
 use pyo3::prelude::*;
@@ -135,35 +136,18 @@ pub(crate) fn background<'py>(
     }
     let droplets = in_range(&droplets, &layer, range).map_err(to_py)?;
 
-    let returned = Returned::Columns(Axis::Features, 3).memory(&droplets);
-    let output = Output::members(&droplets, vec![Member::Layer(layer.clone())]).map_err(to_py)?;
-    let run = terminal::output_run_arguments(
+    let (background, ids) = fold_droplets(
         py,
         FUNCTION,
-        output,
+        &droplets,
+        layer,
         terminal::Limit::Checked(limit),
-        args.threads,
-        args.progress,
-        returned,
-    )?;
-    let (background, features) = run_with(
-        py,
-        &run.physical,
-        run.threads,
-        args.progress,
-        move |pipeline: &Pipeline, options: ExecuteOptions| {
-            let mut stream = pipeline.run(options)?;
-            let mut background: Option<DsbBackground> = None;
-            while let Some(block) = stream.next() {
-                let block = block?;
-                if let Some(values) = block.layers.get(&layer) {
-                    background
-                        .get_or_insert_with(|| DsbBackground::new(values.n_features() as usize))
-                        .fold(&layer, values)?;
-                }
-                stream.recycle(block);
-            }
-            Ok((background, stream.features().cloned()))
+        args,
+        3,
+        |background: &mut Option<DsbBackground>, layer, values| {
+            background
+                .get_or_insert_with(|| DsbBackground::new(values.n_features() as usize))
+                .fold(layer, values)
         },
     )?;
     let background = background
@@ -177,7 +161,6 @@ pub(crate) fn background<'py>(
             let accepted = "a scan of the raw (unfiltered) matrix, or a wider range of counts";
             refuse(py, FUNCTION, "max_counts", &value, &problem, accepted)
         })?;
-    let ids = present_features(&run.staged.plan, features.as_ref());
     let n_droplets = vec![background.n_droplets(); ids.len()];
     let frame = DataFrame::new_infer_height(vec![
         Series::new("feature_id".into(), ids).into_column(),
@@ -210,22 +193,67 @@ fn check_features(raw: &Plan, cells: &[String]) -> Result<(), CytoplexError> {
     ))
 }
 
-/// `chosen`, or a `total` that is infinite or NaN (which Polars orders above every number): such
-/// a droplet stays, so that its value is refused instead of the droplet missing unseen.
-pub(crate) fn or_not_finite(
-    chosen: &CellExpr,
-    total: &CellExpr,
-) -> Result<CellExpr, CytoplexError> {
+/// Run `droplets` and give the blocks of `layer` to `fold` in stream order: what it made of
+/// them (`None` without a block), and the features they have. `columns` is the number of
+/// feature columns the caller returns, for the memory limit.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fold_droplets<T: Send + 'static>(
+    py: Python<'_>,
+    function: &str,
+    droplets: &Arc<Plan>,
+    layer: String,
+    limit: terminal::Limit<'_, '_>,
+    args: RunArgs<'_, '_>,
+    columns: usize,
+    mut fold: impl FnMut(&mut Option<T>, &str, &CellBlock) -> Result<(), CytoplexError> + Send + 'static,
+) -> PyResult<(Option<T>, Vec<String>)> {
+    let returned = Returned::Columns(Axis::Features, columns).memory(droplets);
+    let output = Output::members(droplets, vec![Member::Layer(layer.clone())])
+        .map_err(|error| to_py_err(py, &error))?;
+    let run = terminal::output_run_arguments(
+        py,
+        function,
+        output,
+        limit,
+        args.threads,
+        args.progress,
+        returned,
+    )?;
+    let (folded, features) = run_with(
+        py,
+        &run.physical,
+        run.threads,
+        args.progress,
+        move |pipeline: &Pipeline, options: ExecuteOptions| {
+            let mut stream = pipeline.run(options)?;
+            let mut folded = None;
+            while let Some(block) = stream.next() {
+                let block = block?;
+                if let Some(values) = block.layers.get(&layer) {
+                    fold(&mut folded, &layer, values)?;
+                }
+                stream.recycle(block);
+            }
+            Ok((folded, stream.features().cloned()))
+        },
+    )?;
+    let ids = present_features(&run.staged.plan, features.as_ref());
+    Ok((folded, ids))
+}
+
+/// `chosen`, or a `total` that is negative, infinite or NaN (which Polars orders above every
+/// number): such a droplet holds a value that is no count, so it stays for that value to be
+/// refused instead of the droplet missing unseen.
+pub(crate) fn or_no_count(chosen: &CellExpr, total: &CellExpr) -> Result<CellExpr, CytoplexError> {
     let infinite = Literal::Float(f64::INFINITY);
     let above = CellExpr::binary(total.clone(), BinaryOp::GtEq, infinite)?;
-    let below = Literal::Float(f64::NEG_INFINITY);
-    let below = CellExpr::binary(total.clone(), BinaryOp::LtEq, below)?;
-    let not_finite = CellExpr::binary(above, BinaryOp::Or, below)?;
-    CellExpr::binary(chosen.clone(), BinaryOp::Or, not_finite)
+    let below = CellExpr::binary(total.clone(), BinaryOp::Lt, Literal::Float(0.0))?;
+    let no_count = CellExpr::binary(above, BinaryOp::Or, below)?;
+    CellExpr::binary(chosen.clone(), BinaryOp::Or, no_count)
 }
 
 /// `plan` with only the droplets whose counts of `layer` are in `range`, and those
-/// [`or_not_finite`] keeps for [`DsbBackground::fold`] to refuse.
+/// [`or_no_count`] keeps for [`DsbBackground::fold`] to refuse.
 fn in_range(plan: &Arc<Plan>, layer: &str, range: EmptyRange) -> Result<Arc<Plan>, CytoplexError> {
     let total = CellExpr::qc(Some(layer.to_owned()), QcMetric::TotalCounts)?;
     let some = CellExpr::binary(
@@ -239,7 +267,7 @@ fn in_range(plan: &Arc<Plan>, layer: &str, range: EmptyRange) -> Result<Arc<Plan
         Literal::Float(range.max_counts),
     )?;
     let empty = CellExpr::binary(some, BinaryOp::And, few)?;
-    plan.filter_cells(&or_not_finite(&empty, &total)?)
+    plan.filter_cells(&or_no_count(&empty, &total)?)
 }
 
 /// The feature IDs, means and standard deviations of the frame [`background`] gives.

@@ -59,6 +59,10 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
   and the gene set scores did already, and `log1p` refuses values of -1 or less. Before, they went on
   and gave a result computed with it. Filter such cells out before the step. (#95)
 
+- `normalize_total` refuses a cell whose values add up to more than a `float32` holds (`CP-E215`). As in
+  scanpy, all its values became 0. (#95)
+- `ambient_profile` refuses negative values (`CP-E215`), as `remove_ambient` does. (#95)
+
 ### Fixed
 
 - `scrublet` scored cells although a negative value had no `log1p` after its normalization. It now refuses the

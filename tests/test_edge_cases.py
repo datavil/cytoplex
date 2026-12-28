@@ -599,7 +599,12 @@ def _negative(value: str, normalized: str) -> Outcomes:
     """A layer with a negative ``value``, which is ``normalized`` in 10,000 counts."""
     return {
         f"CP-E215: it holds the value {normalized}, which has no log1p": LOG,
-        f"CP-E215: the layer holds {value}": (*WHOLE, *DOWNSAMPLE, *COUNTS),
+        f"CP-E215: the layer holds {value}": (
+            *WHOLE,
+            *DOWNSAMPLE,
+            *COUNTS,
+            "ambient_profile",
+        ),
     }
 
 
@@ -728,9 +733,11 @@ EXPECTED: dict[str, Outcomes] = {
         SPAN: ("hvg, seurat_v3",),
         "CP-E215: which is not a count": DOWNSAMPLE,
         "CP-E215: the coordinates of cell 3 are above the largest float32": ("lsi",),
-        # normalize_total divides by an infinite total, as scanpy: the cell is all zeros.
-        ULM: ("ulm",),
-        AUCELL: ("aucell",),
+        "CP-E215: add up to more than float32 can scale": (
+            "normalize_total",
+            "scrublet",
+            *LOG,
+        ),
         "log_fold_change": ("wilcoxon of counts",),
         "p_value, adjusted_p_value": ("deseq2",),
     },
@@ -870,7 +877,8 @@ REFERENCE_CASES: dict[str, tuple[str, ...]] = {
     "cells in pairs": (),
     "a negative value": (),
     "fractions": (),
-    "above float32 together": (),
+    # Compared after normalize_total, which refuses the data (deviations.md).
+    "above float32 together": ("log1p",),
     # scanpy: IndexError, as the batch of one cell has no dispersion.
     "a group of one cell": ("hvg, batches",),
 }
@@ -967,6 +975,28 @@ def test_a_droplet_with_a_value_that_is_not_finite_is_refused(
     with pytest.raises(cytoplex.PlanError, match="CP-E215") as raised:
         STEPS[step](data, 1)
     assert "layer='counts'" in str(raised.value)
+
+
+@pytest.mark.parametrize("step", ["ambient_profile", "dsb_background"])
+@pytest.mark.parametrize("value", [-1, -500])
+def test_a_droplet_with_a_negative_value_is_refused(
+    step: str, value: float, tmp_path: Path
+) -> None:
+    """A sum hides a small one, and with a large one the droplet's total is in no range."""
+    data = Data(_adata(_with(((3, 2), value))), tmp_path)
+    with pytest.raises(cytoplex.PlanError, match=f"the layer holds {value}"):
+        STEPS[step](data, 1)
+
+
+@pytest.mark.parametrize("target_sum", [1e4, None])
+def test_a_cell_whose_total_is_above_float32_is_refused(
+    target_sum: float | None, tmp_path: Path
+) -> None:
+    """scanpy divides by an infinite total, which makes the cell all zeros."""
+    data = Data(CASES["above float32 together"](), tmp_path)
+    plan = data.counts.normalize_total(target_sum=target_sum)
+    with pytest.raises(cytoplex.PlanError, match="more than float32 can scale"):
+        plan.collect()
 
 
 @pytest.mark.parametrize("step", ["pca", "lsi"])

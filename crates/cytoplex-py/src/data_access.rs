@@ -18,11 +18,10 @@
 use std::sync::Arc;
 
 use cytoplex_core::{
-    Axis, BinaryOp, CellExpr, ColumnDtype, ExprNode, FeatureExpr, FeatureQcMetric, Literal,
-    QcMetric, Source,
+    Axis, BinaryOp, CellExpr, ColumnDtype, ExprNode, FeatureExpr, Literal, QcMetric, Source,
 };
 use cytoplex_error::CytoplexError;
-use cytoplex_exec::{ExecuteOptions, Features, Pipeline, scan_source};
+use cytoplex_exec::{AmbientCounts, ExecuteOptions, Features, Pipeline, scan_source};
 use cytoplex_plan::{Aggregate, Columns, JoinedValues, Member, Output, Plan, Returned, Scan};
 use cytoplex_store::{AtlasSource, TableAxis};
 use polars::prelude::{
@@ -31,7 +30,7 @@ use polars::prelude::{
 use pyo3::exceptions::{PyRecursionError, PyValueError};
 use pyo3::prelude::*;
 
-use crate::dsb::or_not_finite;
+use crate::dsb::{fold_droplets, or_no_count};
 use crate::errors::to_py_err;
 use crate::handoff;
 use crate::run::run_with;
@@ -336,53 +335,35 @@ pub fn ambient_profile<'py>(
             "a float above 0, such as 100",
         ));
     }
-    let column = hidden(0);
-    let computed = (|| {
-        let total = CellExpr::qc(layer.clone(), QcMetric::TotalCounts)?;
+    let to_py = |error: CytoplexError| to_py_err(py, &error);
+    let layer = plan
+        .input_layer("ambient_profile", layer.as_deref())
+        .map_err(to_py)?;
+    let droplets = (|| {
+        let total = CellExpr::qc(Some(layer.clone()), QcMetric::TotalCounts)?;
         let some = CellExpr::binary(total.clone(), BinaryOp::Gt, Literal::Float(0.0))?;
         let few = CellExpr::binary(total.clone(), BinaryOp::Lt, Literal::Float(max_counts))?;
         let empty = CellExpr::binary(some, BinaryOp::And, few)?;
-        let empty = plan.filter_cells(&or_not_finite(&empty, &total)?)?;
-        let counts = FeatureExpr::qc(layer.clone(), FeatureQcMetric::TotalCounts);
-        let counts = empty.resolve(&counts)?;
-        empty.with_features([(column.clone(), counts)])
+        plan.filter_cells(&or_no_count(&empty, &total)?)
     })()
-    .map_err(|error| to_py_err(py, &error))?;
-    let streamed = stream(
+    .map_err(to_py)?;
+    let limit = terminal::memory_limit(py, function, args.memory_limit)?;
+    let (counts, ids) = fold_droplets(
         py,
         function,
-        &computed,
-        vec![Member::FeatureColumn(column.clone())],
+        &droplets,
+        layer,
+        terminal::Limit::Checked(limit),
         args,
-        &Returned::Columns(Axis::Features, 1),
+        2,
+        |counts: &mut Option<AmbientCounts>, layer, values| {
+            counts
+                .get_or_insert_with(|| AmbientCounts::new(values.n_features() as usize))
+                .fold(layer, values)
+        },
     )?;
-    let ids = present_features(&streamed.staged.plan, streamed.features.as_ref());
-    let counts = match &streamed.features {
-        Some(features) => features
-            .table()
-            .column(&column)
-            .and_then(|counts| counts.cast(&DataType::Float64))
-            .map_err(|error| polars_error(py, plan, &error))?,
-        // Never for a plan with `with_features`.
-        None => Series::new_empty(column.as_str().into(), &DataType::Float64).into_column(),
-    };
-    let values = (counts.f64()).map_err(|error| polars_error(py, plan, &error))?;
-    if let Some(at) = values
-        .iter()
-        .position(|sum| !sum.is_some_and(f64::is_finite))
-    {
-        let layer = layer
-            .as_deref()
-            .or(plan.default_layer())
-            .unwrap_or_default();
-        let problem = format!(
-            "feature '{}' holds a value that is NaN or infinite",
-            ids[at]
-        );
-        let accepted = "a layer of finite values, such as the raw counts";
-        let value = format!("'{layer}'");
-        return Err(refuse(py, function, "layer", &value, &problem, accepted));
-    }
+    let counts = counts.map_or_else(|| vec![0.0; ids.len()], AmbientCounts::into_sums);
+    let counts = Series::new("counts".into(), counts).into_column();
     let total = (counts.as_materialized_series())
         .sum::<f64>()
         .map_err(|error| polars_error(py, plan, &error))?;
@@ -399,7 +380,7 @@ pub fn ambient_profile<'py>(
     let fractions = &counts / total;
     let frame = DataFrame::new_infer_height(vec![
         Series::new("feature_id".into(), ids).into_column(),
-        counts.with_name("counts".into()),
+        counts,
         fractions.with_name("fraction".into()),
     ])
     .map_err(|error| polars_error(py, plan, &error))?;
