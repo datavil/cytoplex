@@ -43,6 +43,7 @@ use cytoplex_store::{
 };
 use polars::prelude::{Column, DataFrame, DataType, IdxCa, IdxSize, IntoColumn, NamedFrom, Series};
 
+use crate::finite::check_finite;
 use crate::pipeline::ExecuteOptions;
 
 /// The cell ID column (format.md §5.2).
@@ -288,6 +289,7 @@ pub fn aggregate_store(
         for block in blocks {
             control.check()?;
             let block = block?;
+            check_finite("aggregate", aggregate.layer(), &block.block)?;
             sums.add_block(&block.cells, &block.block, &groups.of_cell);
         }
         control.check()?;

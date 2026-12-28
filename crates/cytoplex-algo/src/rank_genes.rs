@@ -25,7 +25,9 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
-use cytoplex_exec::{CellValues, ExecuteOptions, Pipeline, PipelineBlock, scan_source};
+use cytoplex_exec::{
+    CellValues, ExecuteOptions, Pipeline, PipelineBlock, check_finite, scan_source,
+};
 use cytoplex_plan::{Member, OptimizeOptions, Output, PhysicalOptions, Plan, physical_plan};
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
@@ -572,6 +574,7 @@ impl Run<'_> {
                 feature_ids.len()
             )));
         }
+        check_finite(FUNCTION, &self.layer, layer)?;
         let mut slots = std::mem::take(&mut self.slots);
         slots.clear();
         slots.extend(labels.iter().map(|label| self.slot(label)));

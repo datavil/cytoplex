@@ -273,6 +273,9 @@ impl HeldInput {
                                 (&held.block.layers[&self.layer], &held.block, held.differing)
                             })
                             .collect();
+                        for (layer, _, _) in &blocks {
+                            accumulator.check_finite(pass, &self.layer, layer)?;
+                        }
                         accumulator.fold_group(pass, &mut leaf, &blocks)?;
                         Ok(leaf)
                     })

@@ -109,6 +109,14 @@ impl HvgAccumulator {
         }
     }
 
+    /// Whether the flavor models counts, and so refuses every other value itself.
+    pub(crate) fn reads_counts(&self) -> bool {
+        match self.flavor {
+            HvgFlavor::Seurat | HvgFlavor::CellRanger => false,
+            HvgFlavor::SeuratV3 | HvgFlavor::PearsonResiduals => true,
+        }
+    }
+
     /// An empty leaf.
     pub(crate) fn leaf(&self) -> GroupPartial {
         GroupPartial {

@@ -109,13 +109,18 @@ def _through(adata: AnnData, folder: Path) -> tuple[SideBySide, set[str]]:
     _same(scanned.layer("counts").to_scipy(), start.layer("counts").to_scipy())
     if min(adata.shape) > 0:
         both.check_quality_control("chosen", top=(1,))
-        both.normalize_total(None)
-        if np.isfinite(both.matrix()).all():
-            both.log1p()
-            if adata.n_obs > 1:
-                both.scale()
+        if not np.isfinite(both.matrix()).all():
+            _refused(lambda: start.normalize_total().collect(), "normalize_total")
+            _refused(lambda: start.log1p().collect(), "log1p")
         else:
-            both.log1p_of_values_not_finite()
+            both.normalize_total(None)
+            if both.matrix().min() <= -1:
+                layer = both.layer
+                _refused(lambda: both.atlas.log1p(layer=layer).collect(), "log1p")
+            else:
+                both.log1p()
+                if adata.n_obs > 1:
+                    both.scale()
     answered: set[str] = set()
     for name, run in _other_steps(start).items():
         single = attempt(lambda run=run: run(1))
@@ -125,6 +130,14 @@ def _through(adata: AnnData, folder: Path) -> tuple[SideBySide, set[str]]:
         _same(single, run(3))
     _check_exports(adata, start, folder)
     return both, answered
+
+
+def _refused(run: Callable[[], object], function: str) -> None:
+    """A result with ``NaN`` or an infinity is refused (issue #95)."""
+    with pytest.raises(cytoplex.PlanError, match="it holds the value") as raised:
+        run()
+    assert raised.value.code == "CP-E215"
+    assert raised.value.fields["function"] == function
 
 
 def _check_exports(adata: AnnData, atlas: Atlas, folder: Path) -> None:

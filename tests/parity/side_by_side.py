@@ -368,18 +368,6 @@ class SideBySide:
         own = self.matrix().astype(np.float32)
         self.adata.X = csr_matrix(own) if issparse(self.adata.X) else own
 
-    def log1p_of_values_not_finite(self) -> None:
-        """numpy's ``log1p`` where the matrix holds NaN or infinities, which ``sc.pp.log1p``
-        refuses; both sides stay where they are."""
-        with np.errstate(invalid="ignore", divide="ignore"):
-            expected = np.log1p(self.matrix())
-        found = self.atlas.log1p(layer=self.layer, into="log1p_checked")
-        assert_close(
-            to_dense(found.layer("log1p_checked").to_scipy()),
-            expected,
-            relative=tolerance("normalize_log1p.values"),
-        )
-
     def scale(self, *, zero_center: bool = True, max_value: float | None = 10) -> None:
         """``sc.pp.scale``."""
         sc.pp.scale(self.adata, zero_center=zero_center, max_value=max_value)

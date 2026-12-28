@@ -111,6 +111,7 @@ where
                             store: source.store.clone(),
                             suggestions: Box::default(),
                         })?;
+                accumulator.check_finite(pass, input_layer, layer)?;
                 accumulator.fold(pass, leaf, layer, block)
             },
             Partial::combine,

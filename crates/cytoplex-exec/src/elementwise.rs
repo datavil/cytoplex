@@ -36,6 +36,7 @@ use cytoplex_store::{CellBlock, CellData, CellValues, ValueDtype};
 
 use crate::cell_block_pool::CellBlockPool;
 use crate::feature_steps::FeatureSelection;
+use crate::finite::{first_not_finite, refused};
 use crate::kernels::{KernelValue, Kernels};
 use crate::pipeline_block::PipelineBlock;
 
@@ -208,6 +209,9 @@ impl ElementwiseMaps {
                 .find(|(at, _)| *at == position)
                 .map(|(_, divisors)| divisors.as_slice());
             let output = map_block(op, input, pool, self.gpu.as_ref(), given)?;
+            if first_not_finite(&output).is_some() {
+                return Err(not_finite(op, map.layer(), input));
+            }
             if let Some(replaced) = block.layers.insert(map.output_layer().to_owned(), output) {
                 pool.recycle(replaced);
             }
@@ -226,6 +230,27 @@ impl ElementwiseMaps {
         }
         Ok(block)
     }
+}
+
+/// `CP-E215` for `input`, the block of `layer` for which `op` gave `NaN` or an infinity:
+/// for its own value that is not finite, or for what made one of its values so.
+fn not_finite(op: ElementwiseOp, layer: &str, input: &CellBlock) -> CytoplexError {
+    let function = match op {
+        ElementwiseOp::NormalizeTotal { .. } => "normalize_total",
+        ElementwiseOp::Log1p => "log1p",
+    };
+    let below = match (op, input.data()) {
+        (ElementwiseOp::Log1p, CellValues::F32(values)) => {
+            values.iter().find(|value| **value <= -1.0)
+        }
+        _ => None,
+    };
+    let problem = match (first_not_finite(input), below) {
+        (Some(value), _) => format!("it holds the value {value}"),
+        (None, Some(value)) => format!("it holds the value {value}, which has no log1p"),
+        (None, None) => "the values of a cell do not add up to a finite number".to_owned(),
+    };
+    refused(function, layer, &problem)
 }
 
 /// `op` of every value of `input`, as a new `float32` block with the same structure,

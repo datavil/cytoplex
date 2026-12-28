@@ -60,6 +60,7 @@ use crate::clr::{ClrMap, LogSums};
 use crate::downsample::{CellCounts, DownsampleMap};
 use crate::dsb::{DsbAccumulator, DsbSums};
 use crate::elementwise::{ElementwiseMaps, cell_totals};
+use crate::finite::check_finite;
 use crate::gene_scores::{FeatureSums, GeneScores};
 use crate::hvg_pass::{BatchColumn, GroupPartial, HvgAccumulator};
 use crate::kernels::Kernels;
@@ -747,6 +748,41 @@ impl Accumulator {
             | Self::Features(_)
             | Self::Rows(_) => false,
         }
+    }
+
+    /// Check, in the first pass, that `block` of the input layer `layer` holds finite values,
+    /// for the steps that have no rule of their own for what they read.
+    ///
+    /// # Errors
+    /// `CP-E215` for a value that is `NaN` or infinite.
+    pub(crate) fn check_finite(
+        &self,
+        pass: u32,
+        layer: &str,
+        block: &CellBlock,
+    ) -> Result<(), CytoplexError> {
+        let function = match self {
+            _ if pass > 0 => return Ok(()),
+            Self::Moments(_) => "scale",
+            Self::Features(features) if !features.reads_counts() => "highly_variable_genes",
+            Self::Regression(_) => "regress_out",
+            Self::Rows(_) => "scrublet",
+            Self::Ambient(_) => "remove_ambient",
+            // The map that follows refuses the value (`elementwise.rs`).
+            Self::Totals(_)
+            // Checked where they are read.
+            | Self::Features(_)
+            | Self::Counts(..)
+            | Self::Tfidf(..)
+            | Self::LogSums(..)
+            | Self::CellCounts(..)
+            | Self::Pca(_)
+            | Self::Sums(_)
+            | Self::Votes(_)
+            | Self::Transfer(_)
+            | Self::Dsb(_) => return Ok(()),
+        };
+        check_finite(function, layer, block)
     }
 
     /// Add `layer` (the stream's input layer of `block`, rows of one cell block) to
