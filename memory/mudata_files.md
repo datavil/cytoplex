@@ -15,3 +15,5 @@ Checked on files `mudata` 0.3.10 and 0.4.2 wrote; its specification leaves most 
   lifted by `override-dependencies` in `pyproject.toml`, for the development environment only.
 - `InputFile::at_group` reads a group of a file as if it were a file of its own; use it for any other
   container of AnnData.
+- A modality whose `X` is `None` has an `X` array of encoding `null`, where `anndata` writes none: ask
+  `has_x`, not `exists("X")`.

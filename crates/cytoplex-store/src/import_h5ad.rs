@@ -165,7 +165,7 @@ pub(crate) fn read_h5ad<'a>(
     let shape = (cells.height() as u64, features.height() as u64);
     let mut layers = Vec::new();
     let mut default_layer = None;
-    if file.exists("X") {
+    if has_x(file)? {
         let name = x_layer_name(file, x_layer);
         // The export's names were read from `X`, so they are in the store too.
         default_layer = recorded_x_layer(file).filter(|recorded| *recorded == name);
@@ -207,6 +207,20 @@ pub(crate) fn read_h5ad<'a>(
         members,
         left_out,
     })
+}
+
+/// Whether the AnnData has a matrix `X`: `anndata` leaves out one it lacks, `mudata` writes an
+/// array of encoding `null` (issue 58).
+///
+/// # Errors
+/// `CP-E110` or `CP-E120` if the metadata of `X` cannot be read.
+pub(crate) fn has_x(file: &InputFile) -> Result<bool, CytoplexError> {
+    if !file.exists("X") {
+        return Ok(false);
+    }
+    let array = file.find_array("X")?;
+    let encoding = array.and_then(|array| attr_string(&array, "encoding-type"));
+    Ok(encoding.as_deref() != Some("null"))
 }
 
 /// The rows of `obs` or `var` (`member`), from the length of its index.

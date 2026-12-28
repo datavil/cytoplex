@@ -111,9 +111,9 @@ name; the feature resolver (3.5) tells them apart by kind
 
 ### 2.2 Several modalities
 
-A store of one modality, such as plain RNA, has no `modalities/` folder and no `modalities`
-key. A store of several (issue 42, from 0.3) is a folder of such stores and a joint level at
-the root for what belongs to the cells as a whole. No modality is special.
+A store of one matrix, such as plain RNA, has no `modalities/` folder and no `modalities`
+key (a MuData file with one modality keeps it as one, §12.1). A store of several (issue 42,
+from 0.3) is a folder of such stores and a joint level at the root for what belongs to the cells as a whole. No modality is special.
 
 | Part | Where it lives |
 | --- | --- |

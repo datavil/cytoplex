@@ -25,7 +25,7 @@ use crate::embedding_io::Embedding;
 use crate::graph_io::Graph;
 use crate::import_file::{InputFile, attr_string};
 use crate::import_h5ad::{
-    IdSource, RAW_MATRIX, read_dataframe, read_h5ad, table_rows, x_layer_name,
+    IdSource, RAW_MATRIX, has_x, read_dataframe, read_h5ad, table_rows, x_layer_name,
 };
 use crate::import_ids::suffix_ids;
 use crate::import_members::{ImportMember, MemberPlan, StoredMember, plan_members};
@@ -265,7 +265,7 @@ fn h5ad_layers(
     options: &H5adScan,
 ) -> Result<Vec<(String, String)>, CytoplexError> {
     let mut layers = Vec::new();
-    if file.exists("X") {
+    if has_x(file)? {
         layers.push((options.layer.clone(), "X".to_owned()));
     }
     if file.exists("layers") {

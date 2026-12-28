@@ -333,6 +333,30 @@ def test_repeated_cells_are_refused_or_numbered(tmp_path: Path) -> None:
         assert modality.cell_ids().to_list() == expected
 
 
+def test_a_modality_without_x_has_its_other_layers(tmp_path: Path) -> None:
+    """``mudata`` writes an ``X`` that is ``None`` as an array of encoding ``null``."""
+    mdata = _mudata()
+    expected = _dense(mdata["rna"].layers["lognorm"])
+    mdata["rna"].X = None
+    store, warning = _convert(mdata, tmp_path)
+    assert warning == ""
+    assert store.modality("rna").layers == ["lognorm"]
+    assert store.modality("protein").layers == ["counts", "lognorm"]
+    back = store.modality("rna").with_default_layer("lognorm").to_anndata()
+    np.testing.assert_array_equal(_dense(back.X), expected)
+
+    # The same modality as an `.h5ad` file, for `scan` too.
+    alone = tmp_path / "alone.h5ad"
+    with h5py.File(tmp_path / "in.h5mu") as file, h5py.File(alone, "w") as new:
+        assert file["mod/rna/X"].attrs["encoding-type"] == "null"
+        for name in file["mod/rna"]:
+            file.copy(f"mod/rna/{name}", new)
+        new.attrs.update(file["mod/rna"].attrs)
+    cytoplex.convert(alone, tmp_path / "alone.cpx")
+    for path in (alone, tmp_path / "alone.cpx"):
+        assert cytoplex.scan(path).layers == ["lognorm"]
+
+
 def test_the_options_hold_for_every_modality(tmp_path: Path) -> None:
     mdata = _mudata()
     mdata["rna"].raw = mdata["rna"].copy()
