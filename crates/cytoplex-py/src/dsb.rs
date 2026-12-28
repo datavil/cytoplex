@@ -210,7 +210,9 @@ fn check_features(raw: &Plan, cells: &[String]) -> Result<(), CytoplexError> {
     ))
 }
 
-/// `plan` with only the droplets whose counts of `layer` are in `range`.
+/// `plan` with only the droplets whose counts of `layer` are in `range`. One with a total that
+/// is infinite or NaN (which Polars orders above every number) stays too, so that
+/// [`DsbBackground::fold`] refuses its value instead of the droplet missing unseen.
 fn in_range(plan: &Arc<Plan>, layer: &str, range: EmptyRange) -> Result<Arc<Plan>, CytoplexError> {
     let total = CellExpr::qc(Some(layer.to_owned()), QcMetric::TotalCounts)?;
     let some = CellExpr::binary(
@@ -218,7 +220,13 @@ fn in_range(plan: &Arc<Plan>, layer: &str, range: EmptyRange) -> Result<Arc<Plan
         BinaryOp::GtEq,
         Literal::Float(range.min_counts),
     )?;
-    let few = CellExpr::binary(total, BinaryOp::Lt, Literal::Float(range.max_counts))?;
+    let few = CellExpr::binary(
+        total.clone(),
+        BinaryOp::Lt,
+        Literal::Float(range.max_counts),
+    )?;
+    let not_finite = CellExpr::binary(total, BinaryOp::GtEq, Literal::Float(f64::INFINITY))?;
+    let few = CellExpr::binary(few, BinaryOp::Or, not_finite)?;
     plan.filter_cells(&CellExpr::binary(some, BinaryOp::And, few)?)
 }
 

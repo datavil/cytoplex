@@ -617,6 +617,14 @@ def test_what_the_background_refuses(
     negative.X[0, 0] = 1e6
     bad = paired(negative, tmp_path / "negative")
     _refused(lambda: bad.dsb_background(None, **ALL), "layer", "the layer holds -")
+    for value, shown in ((np.nan, "NaN"), (np.inf, "inf")):
+        broken = sample.raw.copy()
+        broken.X = csr_matrix(to_dense(broken.X))
+        broken.X[0, 0] = value
+        bad = paired(broken, tmp_path / shown)
+        _refused(
+            lambda b=bad: b.dsb_background(cells), "layer", f"the layer holds {shown}"
+        )
     with pytest.raises(cytoplex.MissingMemberError) as raised:
         raw.dsb_background(cells, layer="missing")
     assert raised.value.code == "CP-E109"

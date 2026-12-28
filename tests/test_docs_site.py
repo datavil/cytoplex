@@ -58,6 +58,8 @@ NAMES: dict[str, object] = {
     "s": ["PCNA"],
     "g2m": ["CDK1"],
     "raw": _cytoplex.Atlas,
+    "protein": _cytoplex.Atlas,
+    "names": ["CTRL"],
     "profile": None,
     "frame": pl.DataFrame(),
 }
