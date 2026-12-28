@@ -391,6 +391,47 @@ def test_a_filter_on_data_before_the_background(
     assert_close(frame["mean"].to_numpy(), mean, relative=tolerance("dsb.background"))
 
 
+def test_a_filter_on_the_proteins_of_the_cells(tmp_path: Path) -> None:
+    """A protein that a filter on data takes out of the cells counts no more in the
+    droplets, and needs no background."""
+    sample = _sample()
+    sample.counts[: sample.n_empty, 9] = 400
+    sample.counts[sample.n_empty :, 9] = 0
+    sample = Sample(sample.counts, sample.n_empty)
+    raw, cells = sample.atlases(tmp_path)
+    left = cells.filter(cytoplex.qc.feature_total_counts(layer="counts") > 0)
+    kept = np.arange(40) != 9
+    droplets = sample.empty[:, kept]
+    droplets = droplets[(droplets.sum(axis=1) >= 32) & (droplets.sum(axis=1) < 300)]
+    background = raw.dsb_background(left, max_counts=300)
+    assert background["feature_id"].to_list() == list(sample.raw.var_names[kept])
+    assert background["n_droplets"][0] == len(droplets)
+    values = _layer(left.normalize_dsb(background, isotype_controls=CONTROLS))
+    expected = _r_dsb(sample.cells[:, kept], droplets, [0, 1, 2])
+    assert_close(values, expected, **CLOSE)
+    # What the background lacks for a protein that is left is refused by the run.
+    for frame, match in (
+        (background[:-1], "'protein39'"),
+        (background.with_columns(std=pl.lit(0.0)), "no background variation"),
+    ):
+        _refused(left.normalize_dsb(frame).collect, "background", match)
+
+
+def test_backgrounds_that_differ_by_rounding_are_the_same(tmp_path: Path) -> None:
+    """Every cell has the same counts in another order: there is no noise to remove."""
+    rng = np.random.default_rng(0)
+    counts = np.stack(
+        [rng.permutation([0, 1, 2, 3, 5, 7, 300, 400, 500, 650]) for _ in range(200)]
+    )
+    names = [f"protein{index}" for index in range(10)]
+    adata = AnnData(csr_matrix(counts.astype(np.float32)))
+    adata.var_names = names
+    cells = paired(adata, tmp_path / "cells")
+    background = pl.DataFrame({"feature_id": names}).with_columns(mean=2.5, std=0.3)
+    first = _layer(cells.normalize_dsb(background, denoise=False))
+    np.testing.assert_array_equal(_layer(cells.normalize_dsb(background)), first)
+
+
 # --- Around the step ---------------------------------------------------------------------
 
 
@@ -555,6 +596,10 @@ def test_what_the_background_refuses(
     other.obs_names = [f"{name}-1" for name in other.obs_names]
     renamed = paired(other, tmp_path / "renamed")
     _refused(lambda: raw.dsb_background(renamed), "cells", "no cell_id of it is in")
+    other.obs_names = ["droplet900", *other.obs_names[1:]]
+    some = paired(other, tmp_path / "some")
+    with pytest.warns(UserWarning, match="399 of the 400 cells are not in the raw"):
+        raw.dsb_background(some)
     for value in (-1.0, np.nan):
         _refused(
             lambda v=value: raw.dsb_background(cells, min_counts=v),

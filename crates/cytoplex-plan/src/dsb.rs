@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
+use cytoplex_core::Axis;
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,8 @@ use crate::plan::Plan;
 use crate::select_features::quoted;
 
 const METHOD: &str = "normalize_dsb";
+/// What `background` should be.
+const BACKGROUND: &str = "the frame dsb_background() gives for the raw matrix of the same sample";
 
 /// What dsb adds to every count before the logarithm: the value its authors chose for
 /// protein counts, and the default of the R package and of muon.
@@ -60,6 +63,53 @@ impl fmt::Display for Dsb {
         }
         let controls: Vec<String> = self.isotype_controls.iter().map(|id| quoted(id)).collect();
         write!(formatter, " isotype_controls=[{}]", controls.join(", "))
+    }
+}
+
+impl Dsb {
+    /// Check that the background has the features `ids`, each with some variation.
+    ///
+    /// # Errors
+    /// `CP-E215` naming the features it lacks, or those with a standard deviation of 0.
+    pub fn check_features(&self, ids: &[String]) -> Result<(), CytoplexError> {
+        let found: HashMap<&str, f64> = (self.feature_ids.iter().map(String::as_str))
+            .zip(self.stds.iter().copied())
+            .collect();
+        let missing = first_and_count(ids.iter().filter(|id| !found.contains_key(id.as_str())));
+        if let Some((id, n_missing)) = missing {
+            return Err(Plan::invalid_argument(
+                METHOD,
+                "background",
+                &format!("({} features)", self.feature_ids.len()),
+                &format!(
+                    "{n_missing} features of the plan are not in it, such as {}",
+                    quoted(id)
+                ),
+                BACKGROUND,
+            ));
+        }
+        let constant: Vec<String> = (ids.iter())
+            .filter(|id| found.get(id.as_str()) == Some(&0.0))
+            .map(|id| quoted(id))
+            .collect();
+        if !constant.is_empty() {
+            const SHOWN: usize = 5;
+            let more = constant.len().saturating_sub(SHOWN);
+            let mut names = constant[..constant.len() - more].join(", ");
+            if more > 0 {
+                names.push_str(&format!(", ... {more} more"));
+            }
+            return Err(Plan::invalid_argument(
+                METHOD,
+                "background",
+                &format!("[{names}]"),
+                "every empty droplet has the same count of these features, so there is no \
+                 background variation to divide by",
+                "features that vary in the empty droplets: take these out before this step, \
+                 or give dsb_background() more droplets (min_counts, max_counts)",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -103,7 +153,7 @@ impl Plan {
                 "background",
                 value,
                 problem,
-                "the frame dsb_background() gives for the raw matrix of the same sample",
+                BACKGROUND,
             ))
         };
         let (ids, n) = (&params.feature_ids, params.feature_ids.len());
@@ -117,7 +167,7 @@ impl Plan {
                 ),
             );
         }
-        let mut found: HashMap<&str, f64> = HashMap::with_capacity(n);
+        let mut found: HashSet<&str> = HashSet::with_capacity(n);
         for ((id, &mean), &std) in ids.iter().zip(&*params.means).zip(&*params.stds) {
             if !(mean.is_finite() && std.is_finite() && std >= 0.0) {
                 return refuse(
@@ -125,46 +175,15 @@ impl Plan {
                     &format!("its mean is {mean} and its standard deviation {std}"),
                 );
             }
-            if found.insert(id, std).is_some() {
+            if !found.insert(id) {
                 return refuse(&quoted(id), "the feature is there twice");
             }
         }
-        let missing = first_and_count(
-            self.features()
-                .iter()
-                .filter(|id| !found.contains_key(id.as_str())),
-        );
-        if let Some((id, n_missing)) = missing {
-            return refuse(
-                &format!("({n} features)"),
-                &format!(
-                    "{n_missing} features of the plan are not in it, such as {}",
-                    quoted(id)
-                ),
-            );
+        // After a filter on data, which features are left is known only when the plan runs.
+        if self.output_schema().axis_len(Axis::Features).is_none() {
+            return Ok(());
         }
-        let constant: Vec<String> = (self.features().iter())
-            .filter(|id| found.get(id.as_str()) == Some(&0.0))
-            .map(|id| quoted(id))
-            .collect();
-        if !constant.is_empty() {
-            const SHOWN: usize = 5;
-            let more = constant.len().saturating_sub(SHOWN);
-            let mut names = constant[..constant.len() - more].join(", ");
-            if more > 0 {
-                names.push_str(&format!(", ... {more} more"));
-            }
-            return Err(Self::invalid_argument(
-                METHOD,
-                "background",
-                &format!("[{names}]"),
-                "every empty droplet has the same count of these features, so there is no \
-                 background variation to divide by",
-                "features that vary in the empty droplets: take these out before this step, \
-                 or give dsb_background() more droplets (min_counts, max_counts)",
-            ));
-        }
-        Ok(())
+        params.check_features(self.features())
     }
 
     fn check_isotype_controls(&self, params: &Dsb) -> Result<(), CytoplexError> {

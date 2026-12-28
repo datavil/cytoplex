@@ -701,6 +701,26 @@ pub fn cell_ids_staged<'a, 'py: 'a>(
     Ok((ids, streamed.memory))
 }
 
+/// The cell IDs and the feature IDs of `plan`'s output, as [`cell_ids_staged`] gives the
+/// first; one run at most.
+pub(crate) fn axis_ids_staged<'a, 'py: 'a>(
+    py: Python<'_>,
+    function: &str,
+    plan: &Arc<Plan>,
+    args: RunArgs<'_, '_>,
+    limit: Limit<'a, 'py>,
+) -> PyResult<(Vec<String>, Vec<String>, u64)> {
+    if plan.output_schema().axis_len(Axis::Features).is_some() {
+        let (cells, memory) = cell_ids_staged(py, function, plan, args, limit)?;
+        return Ok((cells, plan.features().to_vec(), memory));
+    }
+    let returned = Returned::Columns(Axis::Cells, 0);
+    let streamed = stream_within(py, function, plan, Vec::new(), args, &returned, limit)?;
+    let cells = cell_ids_at(py, &streamed.staged.plan, &streamed.cells)?;
+    let features = present_features(&streamed.staged.plan, streamed.features.as_ref());
+    Ok((cells, features, streamed.memory))
+}
+
 /// The feature IDs of `plan`'s output, in order: from the plan when it knows them (no
 /// filter on data; nothing is read), else from a run of the plan.
 pub fn feature_ids(

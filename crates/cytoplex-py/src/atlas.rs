@@ -1698,7 +1698,8 @@ impl Atlas {
     /// PlanError
     ///     ``CP-E215``: ``background`` lacks a feature of the plan, has one twice, or has no
     ///     variation for one (``std`` 0); an isotype control is listed twice, or given with
-    ///     ``denoise=False``; fewer than 3 features to denoise with. When the plan runs: the
+    ///     ``denoise=False``; fewer than 3 features to denoise with. After a filter on data the
+    ///     features are checked when the plan runs. When the plan runs: the
     ///     layer holds a negative value, NaN or infinity, or an isotype control has the same
     ///     count in every cell.
     ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the layer ``"dsb"``;
@@ -3993,6 +3994,11 @@ impl Atlas {
     ///     (``String``), ``mean`` and ``std`` (``Float64``, of ``log(counts + 10)`` over the
     ///     empty droplets, the ``std`` over ``n - 1``) and ``n_droplets`` (``UInt64``, how many
     ///     droplets these are, the same in every row).
+    ///
+    /// Warns
+    /// -----
+    /// UserWarning
+    ///     Some of ``cells`` are not in the raw store by their ``cell_id``.
     ///
     /// Raises
     /// ------

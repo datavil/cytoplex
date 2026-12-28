@@ -8,6 +8,7 @@
 //! Does not: check the values or find the features in the plan (the plan does).
 
 use std::collections::HashSet;
+use std::ffi::CString;
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -16,11 +17,12 @@ use cytoplex_error::CytoplexError;
 use cytoplex_exec::{DsbBackground, ExecuteOptions, Pipeline};
 use cytoplex_plan::{Member, Output, Plan, Returned};
 use polars::prelude::{DataFrame, IntoColumn, NamedFrom, Series};
+use pyo3::exceptions::PyUserWarning;
 use pyo3::prelude::*;
 
 use crate::atlas::wrong_type;
 use crate::data_access::{
-    RunArgs, cell_ids_staged, count_within, polars_error, present_features, refuse,
+    RunArgs, axis_ids_staged, count_within, polars_error, present_features, refuse,
 };
 use crate::errors::to_py_err;
 use crate::handoff;
@@ -86,12 +88,11 @@ pub(crate) fn background<'py>(
     let mut limit = terminal::memory_limit(py, FUNCTION, args.memory_limit)?;
     let mut droplets = Arc::clone(raw);
     if let Some(cells) = cells {
-        check_features(raw, cells).map_err(to_py)?;
-        droplets = droplets
-            .select_features(cells.features().to_vec())
-            .map_err(to_py)?;
         let checked = terminal::Limit::Checked(limit);
-        let (ids, memory) = cell_ids_staged(py, FUNCTION, cells, args, checked)?;
+        // The features a filter on data leaves are known only from a run.
+        let (ids, features, memory) = axis_ids_staged(py, FUNCTION, cells, args, checked)?;
+        check_features(raw, &features).map_err(to_py)?;
+        droplets = droplets.select_features(features).map_err(to_py)?;
         // The IDs move from that frame into the filter that names them.
         let named = ids.len() as u64 * size_of::<Literal>() as u64;
         limit = limit.map(|limit| limit.beside(memory.saturating_add(named)));
@@ -109,13 +110,23 @@ pub(crate) fn background<'py>(
                 .filter_cells(&is_cell)
                 .map_err(to_py)?;
             let checked = terminal::Limit::Checked(limit);
-            if count_within(py, FUNCTION, &found, Axis::Cells, args, checked)? == 0 {
+            let n_found = count_within(py, FUNCTION, &found, Axis::Cells, args, checked)?;
+            if n_found == 0 {
                 let value = format!("({n_cells} cells, the first '{first}')");
                 let problem = "no cell_id of it is in the raw store, so its cells would count \
                                as empty droplets";
                 let accepted = "the cells of the same sample, with the same cell_id as in the \
                                 raw matrix, or None if no droplet of this plan holds a cell";
                 return Err(refuse(py, FUNCTION, "cells", &value, problem, accepted));
+            }
+            if n_found < n_cells as u64 {
+                let message = format!(
+                    "{FUNCTION}: {} of the {n_cells} cells are not in the raw store by their \
+                     cell_id. If they are in it by another name, they may count as empty droplets",
+                    n_cells as u64 - n_found
+                );
+                let message = CString::new(message).unwrap_or_default();
+                PyErr::warn(py, &py.get_type::<PyUserWarning>(), &message, 1)?;
             }
         }
         droplets = (is_cell.not())
@@ -158,11 +169,13 @@ pub(crate) fn background<'py>(
     let background = background
         .filter(|background| background.n_droplets() >= 2)
         .ok_or_else(|| {
-            let value = format!("min_counts={min_counts}, max_counts={max_counts}");
-            let problem = "fewer than 2 droplets are empty: have at least min_counts, fewer \
-                           than max_counts and are none of the cells";
+            let value = max_counts.to_string();
+            let problem = format!(
+                "fewer than 2 droplets are empty: have at least min_counts={min_counts} counts, \
+                 fewer than max_counts and are none of the cells"
+            );
             let accepted = "a scan of the raw (unfiltered) matrix, or a wider range of counts";
-            refuse(py, FUNCTION, "max_counts", &value, problem, accepted)
+            refuse(py, FUNCTION, "max_counts", &value, &problem, accepted)
         })?;
     let ids = present_features(&run.staged.plan, features.as_ref());
     let n_droplets = vec![background.n_droplets(); ids.len()];
@@ -176,22 +189,22 @@ pub(crate) fn background<'py>(
     handoff::to_polars(py, frame)
 }
 
-/// `CP-E215` if a feature of `cells` is not one of `raw`.
-fn check_features(raw: &Plan, cells: &Plan) -> Result<(), CytoplexError> {
+/// `CP-E215` if one of `cells`, the features of the cells' plan, is not one of `raw`.
+fn check_features(raw: &Plan, cells: &[String]) -> Result<(), CytoplexError> {
     let known: HashSet<&str> = raw.features().iter().map(String::as_str).collect();
-    let mut missing = (cells.features().iter()).filter(|id| !known.contains(id.as_str()));
+    let mut missing = (cells.iter()).filter(|id| !known.contains(id.as_str()));
     let Some(first) = missing.next() else {
         return Ok(());
     };
     let problem = format!(
         "{} of its {} features are not in the raw plan, such as '{first}'",
         missing.count() + 1,
-        cells.features().len()
+        cells.len()
     );
     Err(invalid(
         FUNCTION,
         "cells",
-        format!("({} features)", cells.features().len()),
+        format!("({} features)", cells.len()),
         &problem,
         "the proteins of the cells alone, with the same feature_id as in the raw matrix",
     ))

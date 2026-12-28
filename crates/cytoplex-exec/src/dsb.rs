@@ -36,6 +36,10 @@ const CELLS_PER_TASK: usize = 32;
 /// The standard deviation of a background below which the R package prints a warning.
 const LOW_STD: f64 = 0.05;
 
+/// The largest difference between the backgrounds of the cells, relative to them, that counts
+/// as none.
+const SAME_BACKGROUND: f64 = 1e-7;
+
 /// Step I: the background of the features that reach the step.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Scaling {
@@ -165,16 +169,17 @@ impl DsbAccumulator {
     /// Take the background of `ids`, the features that reach the step.
     ///
     /// # Errors
-    /// `CP-E215` if an isotype control is not among them (a filter on data took it out), or
-    /// they are too few to find the noise of a cell.
+    /// `CP-E215` if the background lacks one or has no variation for it, an isotype control
+    /// is not among them (a filter on data took it out), or they are too few to find the
+    /// noise of a cell.
     pub(crate) fn set_features(&mut self, ids: &[String]) -> Result<(), CytoplexError> {
+        self.params.check_features(ids)?;
         let places: std::collections::HashMap<&str, usize> = (self.params.feature_ids.iter())
             .enumerate()
             .map(|(place, id)| (id.as_str(), place))
             .collect();
         let mut scaling = Scaling::default();
         for id in ids {
-            // The plan checked that the background has every feature.
             let place = places.get(id.as_str()).copied().ok_or_else(|| {
                 bug(
                     "statistics",
@@ -333,7 +338,17 @@ impl DsbAccumulator {
         if sums.cells.len() < 2 {
             return Ok(noise);
         }
-        let varies = |place: usize| sums.ranges[place].0 < sums.ranges[place].1;
+        // Counts differ or not, but backgrounds that are the same can differ by rounding,
+        // which a slope would blow up.
+        let varies = |place: usize| {
+            let (least, largest) = sums.ranges[place];
+            let same = if place < n_controls {
+                0.0
+            } else {
+                SAME_BACKGROUND * least.abs().max(largest.abs())
+            };
+            largest - least > same
+        };
         if let Some(place) = (0..n_controls).find(|&place| !varies(place)) {
             return Err(refuse_control(
                 &self.feature_ids[self.controls[place]],
