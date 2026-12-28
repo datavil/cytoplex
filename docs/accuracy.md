@@ -51,9 +51,11 @@ row in [deviations.md](../deviations.md), with the reason.
 
 ## What is not covered
 
-- **R**: few results are compared with R itself: the outlier flags of scater, and the variable genes of
-  Seurat and Cell Ranger, all from stored output. dsb and the Seurat form of CLR are compared with their formulas,
-  written again from the R code. SoupX, DESeq2 and edgeR are compared with their Python versions.
+- **R**: dsb, Seurat's CLR, DESeq2, SoupX and fgsea ran in R once, on small data, as did scater's outlier flags
+  and the variable genes of Seurat and Cell Ranger. The tests compare with the stored results. Every other
+  method is compared with Python tools only, edgeR's `filterByExpr` with its Python version.
+- **DESeq2**: R stops its search for a gene's dispersion a little before the best value, so the numbers differ
+  slightly from cytoplex's. The same genes are significant in all five comparisons.
 - **Kinds of data**: most real data here is one sample of human blood, pbmc3k. There are also two
   bone marrow samples (Harmony, the clustering tutorial and the dsb proteins) and a small blood data
   set of scanpy's. Other tissues, species and protocols are not tested.

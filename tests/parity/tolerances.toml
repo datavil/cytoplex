@@ -168,7 +168,7 @@ kind = "relative"
 task = "10.2"
 tests = ["tests/test_clr.py", "tests/test_r_references.py"]
 reason = "Issue 60: muon's and Seurat's formula in float64, rounded once to float32 (half an ulp, 6e-8)."
-page = { steps = "normalize_clr", what = "values", reference = "muon, and Seurat's formula", data = "made matrices, simulated proteins", measured = "6e-8" }
+page = { steps = "normalize_clr", what = "values", reference = "muon; Seurat 6 in R", data = "made matrices, simulated proteins", measured = "6e-8" }
 
 [dsb.background]
 value = 1e-12
@@ -184,7 +184,7 @@ kind = "relative"
 task = "10.2"
 tests = ["tests/test_dsb.py", "tests/test_r_references.py"]
 reason = "Issue 61: the R package's steps in float64, rounded once to float32 (half an ulp, 6e-8); the same absolute, for values the subtraction leaves near 0."
-page = { steps = "normalize_dsb", what = "values", reference = "the R package dsb's formula", data = "simulated proteins, 140 real proteins with simulated droplets", measured = "6e-8" }
+page = { steps = "normalize_dsb", what = "values", reference = "the R package dsb", data = "simulated proteins, 140 real proteins with simulated droplets", measured = "6e-8" }
 
 [dsb.muon]
 value = 5e-3
@@ -642,6 +642,7 @@ kind = "absolute"
 task = "6.20"
 tests = ["tests/test_r_references.py"]
 reason = "Issue #95: R's DESeq2 stops its search for a gene's dispersion before the best value (deviations.md 'DESeq2: gene-wise dispersions against R'); measured at most 6.4e-4 log2 on five data sets."
+page = { steps = "differential_expression", what = "log2 fold changes", reference = "DESeq2 in R", data = "simulated samples", measured = "6.4e-4" }
 
 [deseq2.r_standard_error]
 value = 5e-3
@@ -649,6 +650,7 @@ kind = "relative"
 task = "6.20"
 tests = ["tests/test_r_references.py"]
 reason = "Issue #95: as deseq2.r_log2_fold_change; measured at most 2.3e-3."
+page = { steps = "differential_expression", what = "standard errors", reference = "DESeq2 in R", data = "simulated samples", measured = "2.3e-3" }
 
 [deseq2.r_statistic]
 value = 5e-2
@@ -656,6 +658,7 @@ kind = "absolute"
 task = "6.20"
 tests = ["tests/test_r_references.py"]
 reason = "Issue #95: as deseq2.r_log2_fold_change; measured at most 2.2e-2."
+page = { steps = "differential_expression", what = "statistics", reference = "DESeq2 in R", data = "simulated samples", measured = "2.2e-2" }
 
 [deseq2.r_p_value]
 value = 5e-3
@@ -663,6 +666,7 @@ kind = "absolute"
 task = "6.20"
 tests = ["tests/test_r_references.py"]
 reason = "Issue #95: as deseq2.r_log2_fold_change, for p-values and adjusted p-values; measured at most 3.6e-3, and the same features are below 0.05."
+page = { steps = "differential_expression", what = "p-values, adjusted or not", reference = "DESeq2 in R", data = "simulated samples", measured = "3.6e-3" }
 
 [equivalence.statistics]
 value = 1e-12
@@ -762,7 +766,7 @@ kind = "absolute"
 task = "10.2"
 tests = ["tests/test_enrichment.py", "tests/test_r_references.py"]
 reason = "Issue #92: decoupler's gsea without ties in the ranking; it adds up the steps one by one (measured 3e-14)."
-page = { steps = "gsea", what = "enrichment scores", reference = "decoupler", data = "random rankings and sets", measured = "4e-14" }
+page = { steps = "gsea", what = "enrichment scores", reference = "decoupler; fgsea in R", data = "random rankings and sets", measured = "4e-14" }
 
 [gsea.normalized_score]
 value = 0.1
@@ -770,7 +774,7 @@ kind = "relative"
 task = "10.2"
 tests = ["tests/test_enrichment.py", "tests/test_r_references.py"]
 reason = "Issue #92: the score over the mean of other random scores, 2,000 of decoupler's and 20,000 of cytoplex's."
-page = { steps = "gsea", what = "normalized scores, other permutations", reference = "decoupler", data = "random rankings and sets", measured = "" }
+page = { steps = "gsea", what = "normalized scores, other permutations", reference = "decoupler; fgsea in R", data = "random rankings and sets", measured = "" }
 
 [gsea.p_value_deviations]
 value = 5.0
@@ -877,7 +881,7 @@ kind = "relative"
 task = "6.25"
 tests = ["tests/test_ambient_rna.py", "tests/test_r_references.py"]
 reason = "The corrected counts are written as float32; the reference computes in float64."
-page = { steps = "remove_ambient", what = "corrected counts", reference = "pysoupx, a Python port of SoupX", data = "pbmc3k with a simulated soup", measured = "6.0e-8" }
+page = { steps = "remove_ambient", what = "corrected counts", reference = "SoupX in R; pysoupx, its Python port", data = "pbmc3k, as it is and with a simulated soup", measured = "6.0e-8" }
 
 [remove_ambient.counts_near_zero]
 value = 1e-9
