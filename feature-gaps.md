@@ -39,7 +39,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 11 | scran pooling size factors | missing | 6 | |
 | 12 | Integration metrics (scIB / scib-metrics) | missing | 6 | |
 | 13 | Diffusion map and diffusion pseudotime | present (`diffmap`, `dpt`, #41); no branchings | 6 | |
-| 14 | Compositional analysis (scCODA, tascCODA, Milo) | partial (cell counts per group through `select` + Polars) | 6 | |
+| 14 | Compositional analysis (scCODA, tascCODA, Milo) | partial (`differential_abundance`, the shares of groups per sample as speckle's propeller, issue #93; no scCODA, tascCODA or Milo) | 6 | |
 | 15 | Reference mapping (scArches / scVI query, label transfer) | label transfer in the reference's PCA: `transfer_labels` (issue #88); scArches and scVI queries through interop (6.11) | 6 | |
 | 16 | Multiple modalities in one store (CITE-seq ADT, Multiome) | partial (10x import keeps antibody features as genes; `modality()` handle exists, but format v0 reserves `modalities` and writes none) | 6 | |
 | 17 | t-SNE | present (`tsne`, #43) | 5 | |
@@ -176,7 +176,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 | [Pseudobulk filtering (`filter_by_expr`, `filter_samples`)](https://www.sc-best-practices.org/conditions/differential-gene-expression) | decoupler, edgeR | Py, R | drop low-count samples and genes | present (genes: `differential_expression(filter_by_expression=True)`; samples: `filter(cell_column("n_cells") >= 10)` on the aggregate) | 6 |
 | [PyDESeq2 / edgeR / limma](https://www.sc-best-practices.org/conditions/differential-gene-expression) | pydeseq2 (via pertpy), edgeR, limma | Py, R | GLM tests with covariates on pseudobulks | present for DESeq2 (`differential_expression`, categorical `covariates`); edgeR and limma missing | 9 |
 | [MAST, glmmTMB](https://www.sc-best-practices.org/conditions/differential-gene-expression) | MAST, glmmTMB | R | cell-level mixed models; not the default | missing | 2 |
-| [scCODA / tascCODA](https://www.sc-best-practices.org/conditions/compositional) | pertpy | Py | Bayesian test of cell-type proportions | partial (counts via `select` + Polars; no model) | 6 |
+| [scCODA / tascCODA](https://www.sc-best-practices.org/conditions/compositional) | pertpy | Py | Bayesian test of cell-type proportions | partial (`differential_abundance`, propeller's test of the shares; no Bayesian model) | 6 |
 | [Milo](https://www.sc-best-practices.org/conditions/compositional) | pertpy, miloR | Py, R | differential abundance in kNN neighbourhoods | missing | 5 |
 | [GSEA on ranked statistics](https://www.sc-best-practices.org/conditions/gsea-pathway) | decoupler (fgsea method) | Py | enrichment of gene sets in a contrast | present (`gsea`, and `over_representation` for a list of genes; issue #92); no multilevel p-values | 6 |
 | [ULM / AUCell per-cell scores](https://www.sc-best-practices.org/conditions/gsea-pathway) | decoupler | Py | per-cell activity of a gene set | present (`score_gene_sets`) | 7 |

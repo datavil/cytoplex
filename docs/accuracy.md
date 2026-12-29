@@ -55,6 +55,8 @@ row in [deviations.md](../deviations.md), with the reason.
 - **R**: dsb, Seurat's CLR and joint neighbours, DESeq2, SoupX and fgsea ran in R once, as did scater's outlier flags
   and the variable genes of Seurat and Cell Ranger. The tests compare with the stored results. Every other
   method is compared with Python tools only, edgeR's `filterByExpr` with its Python version.
+- **propeller**: `differential_abundance` is compared with limma's own functions, called as the R package speckle
+  calls them. speckle itself was not run.
 - **DESeq2**: R stops its search for a gene's dispersion a little before the best value, so the numbers differ
   slightly from cytoplex's. The same genes are significant in all five comparisons.
 - **Kinds of data**: most real data here is one sample of human blood, pbmc3k. There are also two
@@ -62,7 +64,7 @@ row in [deviations.md](../deviations.md), with the reason.
   and all its droplets (dsb, ambient RNA), a small blood data set of scanpy's, mouse brain and human
   pancreas. The last two cover the usual steps, from quality control to marker genes. The tests on
   the larger samples run only where these have been downloaded, not on GitHub.
-- **Made data only**: DESeq2 is compared on simulated samples, `tfidf` and `lsi` on simulated peaks and on
+- **Made data only**: DESeq2 and `differential_abundance` are compared on simulated samples, `tfidf` and `lsi` on simulated peaks and on
   gene counts, not on a real ATAC sample.
 - **Large data**: the comparisons run on thousands of cells, not millions. Only the approximate search for
   neighbours was measured on more, once.

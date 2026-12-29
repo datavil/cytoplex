@@ -3555,6 +3555,114 @@ class Atlas:
         >>> frame.collect_schema().names()
         ['feature_id', 'base_mean', 'log2_fold_change', 'log2_fold_change_se', 'statistic', 'p_value', 'adjusted_p_value']
         """
+    def differential_abundance(
+        self,
+        condition: builtins.str,
+        /,
+        *,
+        method: typing.Literal["propeller"] = "propeller",
+        groupby: builtins.str,
+        sample: builtins.str,
+        test: builtins.str | None = None,
+        reference: builtins.str | None = None,
+        covariates: collections.abc.Sequence[builtins.str] = (),
+        transform: typing.Literal["logit", "arcsine"] = "logit",
+        robust: builtins.bool = True,
+        memory_limit: builtins.str | builtins.int | None = None,
+        threads: builtins.int | None = None,
+    ) -> polars.LazyFrame:
+        r"""
+        Test whether the share of the cells that each group takes differs between conditions:
+        ``propeller`` of the R package speckle.
+
+        Counts the cells of each group (a cell type, a cluster) in each sample and tests the
+        shares, with the samples as the replicates: cells of one sample are not independent, so
+        testing the cells themselves finds differences that are not there. The shares are
+        transformed, each group is fitted with a linear model of ``condition`` and
+        ``covariates``, and its variance is moderated by those of the other groups, as limma's
+        ``eBayes`` does. With ``test`` and ``reference``, a t-test compares these two
+        conditions; without them, an F-test asks whether any conditions differ. The p-values are
+        adjusted for the number of groups (Benjamini-Hochberg).
+
+        The shares of a sample add up to 1, so when one group grows the others shrink: a small
+        change beside a large one may be only its counterpart.
+
+        A cell whose ``groupby`` or ``sample`` is null is left out, as if filtered away first. A
+        group that a sample lacks has a share of 0 there. The arguments are checked now; the
+        plan runs, for these columns only, when the returned frame is collected (R1), with the
+        GIL released.
+
+        Parameters
+        ----------
+        condition : str
+            The cell column holding the condition of each cell's sample.
+        method : {"propeller"}, default="propeller"
+            The test (the only method for now).
+        groupby : str
+            The cell column whose values are the groups, such as ``"cell_type"``.
+        sample : str
+            The cell column naming each cell's sample. A sample has one condition: a donor seen
+            in two conditions is two samples, with the donor as a covariate.
+        test : str or None, default=None
+            The condition tested; ``None`` for this and ``reference`` compares all conditions.
+        reference : str or None, default=None
+            The condition it is compared with. The samples of every other condition still inform
+            the variances.
+        covariates : sequence of str, default=()
+            Cell columns of further categorical factors in the model (a batch, the donor in a
+            paired design), with one value per sample.
+        transform : {"logit", "arcsine"}, default="logit"
+            What is fitted: the log odds of the shares, with half a cell added to every count, or
+            the arcsine of their square root (speckle's ``"asin"``).
+        robust : bool, default=True
+            Moderate a group with an outlying variance less. It changes nothing with fewer than
+            10 groups.
+        memory_limit : str or int or None, default=None
+            The most memory collecting the frame may add to the process, as
+            ``Atlas.collect`` takes it. The table of counts, groups by samples, is not counted.
+        threads : int or None, default=None
+            Threads that run the plan; ``None`` for one per CPU core. The result does not
+            depend on it (R11).
+
+        Returns
+        -------
+        polars.LazyFrame
+            One row per group with a cell counted, in the groups' order (an ``Enum`` column's
+            categories, numbers by value, else text sorted): ``group`` (``String``),
+            ``overall_share`` (of all cells counted), with ``test`` and ``reference`` also
+            ``test_share`` and ``reference_share`` (the mean of the samples' shares) and
+            ``share_ratio`` (the first over the second, infinite for a group the reference
+            lacks), then ``statistic`` (t, above 0 for a larger share under ``test``; without
+            them F), ``p_value`` and ``adjusted_p_value`` (all ``Float64``; null for 0 over 0).
+            Collecting it runs the plan and returns a new frame the caller owns (R2), handed to
+            Polars without a copy.
+
+        Raises
+        ------
+        PlanError
+            ``CP-E215``: an unknown ``method`` or ``transform``, one of ``test`` and
+            ``reference`` without the other, both the same, a column named twice, or a
+            ``memory_limit`` or ``threads`` that is not accepted. ``CP-E136`` (when collected): a
+            condition with a single sample, a sample with two conditions, without one or without
+            a labelled cell, only samples of one cell, one condition or one group only, a design without full rank or
+            without a replicate, or shares that do not vary between samples.
+        ResolutionError
+            ``CP-E214`` (when collected): ``test`` or ``reference`` is no sample's condition.
+        MissingMemberError
+            ``CP-E109``: a column is not in the plan.
+        MemoryLimitError
+            ``CP-E401``: when collected, the plan cannot run within ``memory_limit``.
+
+        Examples
+        --------
+        >>> cell = cell_column("cell_id")
+        >>> atlas = scan(store).with_cells(cell_type=cell, donor=cell, condition=cell)
+        >>> frame = atlas.differential_abundance(
+        ...     "condition", groupby="cell_type", sample="donor", test="stim", reference="ctrl"
+        ... )
+        >>> frame.collect_schema().names()
+        ['group', 'overall_share', 'test_share', 'reference_share', 'share_ratio', 'statistic', 'p_value', 'adjusted_p_value']
+        """
     def on(
         self, *, device: typing.Literal["cpu", "auto", "cuda", "wgpu", "metal"]
     ) -> Atlas:

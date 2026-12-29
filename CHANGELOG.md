@@ -58,6 +58,12 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
     Fisher's exact test. The background is the genes in the table, or those of `background=`.
   - `gsea(markers, network)` ranks the genes by `statistic` and gives enrichment scores, normalized
     scores, p-values from seeded permutations and the leading-edge genes.
+- `differential_abundance("condition", groupby="cell_type", sample="donor", test="stim", reference="ctrl")`
+  tests whether a cell type takes a larger or smaller share of the cells under a condition, with the
+  samples as the replicates: `propeller` of the R package speckle. Without `test` and `reference` it
+  compares all conditions at once. Covariates, both transforms and the robust variances are there. A condition with a
+  single sample is refused (`CP-E136`). How to: [Compare the shares of cell types between
+  conditions](docs/guide/how-to.md#count-and-summarize). (#93)
 
 - The docs site has a page [How accurate it is](docs/accuracy.md): each analysis with the tool it is compared
   with, the data, the limit of the test and the measured difference, made from the table the tests read. (#95)

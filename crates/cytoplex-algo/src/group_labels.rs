@@ -5,7 +5,8 @@
 //! once, only that column, at the rows' table positions); a null value is `None` (no group). Labels get small
 //! codes in the order first seen ([`LabelCodes`]). Labels sort as scanpy orders its
 //! categories ([`GroupColumn::compare`]): an `Enum` column in its category order, a
-//! numeric one by value, any other as text.
+//! numeric one by value, any other as text. [`label_groups`] does the same for a column read
+//! as a whole.
 //! Does not: pick groups (`rank_genes.rs`).
 
 use std::cmp::Ordering;
@@ -15,6 +16,9 @@ use cytoplex_error::CytoplexError;
 use cytoplex_exec::PipelineBlock;
 use cytoplex_store::{AtlasSource, TableAxis};
 use polars::prelude::{Column, DataType, IdxCa, IdxSize, StringChunked};
+
+/// The position of a cell without a label among the groups of [`label_groups`].
+pub(crate) const NO_GROUP: u32 = u32::MAX;
 
 /// The `groupby` cell column of one run and, once needed, its stored values.
 #[derive(Debug)]
@@ -175,5 +179,74 @@ impl LabelCodes {
     /// Every label seen, by code.
     pub(crate) fn labels(&self) -> &[String] {
         &self.labels
+    }
+}
+
+/// The labels of a whole cell column in order (an `Enum`'s categories, numbers by value, else
+/// as text), those no cell has left out, and each cell's position among them: [`NO_GROUP`]
+/// for a null or `NaN`.
+///
+/// # Errors
+/// `CP-E113` if the labels cannot be read as text.
+pub(crate) fn label_groups(labels: &Column) -> Result<(Vec<String>, Vec<u32>), CytoplexError> {
+    let series = labels.as_materialized_series();
+    let order = LabelOrder::of(series.dtype());
+    let missing = match series.dtype() {
+        DataType::Float32 | DataType::Float64 => Some(
+            series
+                .is_nan()
+                .map_err(|error| corrupt(labels, &error.to_string()))?,
+        ),
+        _ => None,
+    };
+    let text = series
+        .cast(&DataType::String)
+        .map_err(|error| corrupt(labels, &error.to_string()))?;
+    let text: &StringChunked = text
+        .str()
+        .map_err(|error| corrupt(labels, &error.to_string()))?;
+    let mut codes = LabelCodes::default();
+    let mut groups: Vec<u32> = text
+        .iter()
+        .map(|label| label.map_or(NO_GROUP, |label| codes.code(label)))
+        .collect();
+    if let Some(missing) = missing {
+        for (group, missing) in groups.iter_mut().zip(missing.iter()) {
+            if missing == Some(true) {
+                *group = NO_GROUP;
+            }
+        }
+    }
+    // A code no cell kept (NaN's) is no group.
+    let mut kept = vec![false; codes.labels().len()];
+    for &group in groups.iter().filter(|&&group| group != NO_GROUP) {
+        kept[group as usize] = true;
+    }
+    let mut sorted: Vec<u32> = (0..codes.labels().len() as u32)
+        .filter(|&code| kept[code as usize])
+        .collect();
+    let names = codes.labels();
+    sorted.sort_by(|&a, &b| order.compare(&names[a as usize], &names[b as usize]));
+    let mut position = vec![NO_GROUP; names.len()];
+    for (rank, &code) in sorted.iter().enumerate() {
+        position[code as usize] = rank as u32;
+    }
+    for group in &mut groups {
+        if *group != NO_GROUP {
+            *group = position[*group as usize];
+        }
+    }
+    let names = sorted
+        .iter()
+        .map(|&code| names[code as usize].clone())
+        .collect();
+    Ok((names, groups))
+}
+
+/// A cell column that cannot be read.
+pub(crate) fn corrupt(labels: &Column, problem: &str) -> CytoplexError {
+    CytoplexError::CorruptTable {
+        path: "cells.parquet".to_owned(),
+        problem: format!("column '{}': {problem}", labels.name()),
     }
 }

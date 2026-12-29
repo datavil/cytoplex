@@ -569,6 +569,19 @@ fields = [
 ]
 
 [[errors]]
+code = "CP-E136"
+variant = "AbundanceSamples"
+class = "PlanError"
+summary = "The samples of a differential abundance test cannot be compared (found when the plan runs)."
+message = "differential_abundance(condition='{condition}') cannot compare its samples: {problem}"
+hint = "to compare them, {fix}"
+fields = [
+    { name = "condition", type = "str", doc = "The cell column holding the condition of each cell's sample.", example = "condition" },
+    { name = "problem", type = "str", doc = "What in the samples, groups or covariates prevents the test.", example = "condition 'stim' has a single sample, which does not show how much samples of one condition differ" },
+    { name = "fix", type = "str", doc = "How to change the samples or arguments.", example = "add a sample of that condition, or drop the condition with a filter" },
+]
+
+[[errors]]
 code = "CP-E201"
 variant = "AmbiguousName"
 class = "ResolutionError"

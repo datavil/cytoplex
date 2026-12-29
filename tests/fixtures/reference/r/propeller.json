@@ -1,0 +1,411 @@
+{
+ "arrays": {
+  "absent/condition": {
+   "digest": "d1a6397abb48cb72124a61600e2dad8be3fcbb338f6c5b8599d28b6b375d88b6",
+   "dtype": "<U1",
+   "shape": [
+    7
+   ]
+  },
+  "absent/counts": {
+   "digest": "23b0acef050ce947e22618dcccf1ba1af87d73b0854e151f43db5856b7901058",
+   "dtype": "<i8",
+   "shape": [
+    7,
+    9
+   ]
+  },
+  "covariate/condition": {
+   "digest": "af934fed604701966c20dddde752aa4741fca6f47d24d7745725c00c29f4a19c",
+   "dtype": "<U1",
+   "shape": [
+    15
+   ]
+  },
+  "covariate/counts": {
+   "digest": "aa8393ee644ba574b3aaf52ba220551f17472de4872487e7d29ebc8564110160",
+   "dtype": "<i8",
+   "shape": [
+    15,
+    12
+   ]
+  },
+  "covariate/covariate": {
+   "digest": "8fbcaa96c2aa6371fc6f83c5688c030c3e480a3675b2c7d664479ab06cd72cbb",
+   "dtype": "<U2",
+   "shape": [
+    15
+   ]
+  },
+  "even/condition": {
+   "digest": "8046eda1cc18640379048d355414533e3d2a7f899a5c48147508728bfbc1fd6d",
+   "dtype": "<U1",
+   "shape": [
+    10
+   ]
+  },
+  "even/counts": {
+   "digest": "ce14b77b5a0946707401368e3d4c25918f91ec3baeb92644e3bb1ce30969b0ea",
+   "dtype": "<i8",
+   "shape": [
+    10,
+    25
+   ]
+  },
+  "many_groups/condition": {
+   "digest": "4557855b68da2e3706919c8159c6696fe58a28e299da2c1388c16828fd708db8",
+   "dtype": "<U1",
+   "shape": [
+    17
+   ]
+  },
+  "many_groups/counts": {
+   "digest": "0828ad40f6fe25d9b217c5e13d270187b27419a114ecf2fe892d5639ebb382d9",
+   "dtype": "<i8",
+   "shape": [
+    17,
+    30
+   ]
+  },
+  "r/absent_arcsine_plain_two": {
+   "digest": "bfb1239f551d626f95a7fff17615ef6cab01edd6a2d169bcd6410005c4e80a4b",
+   "dtype": "<f8",
+   "shape": [
+    9,
+    7
+   ]
+  },
+  "r/absent_arcsine_robust_two": {
+   "digest": "fc6c94ae68f21697a51bda7a262d1a893d77f95c6803c8a46c49169a62fe3ae3",
+   "dtype": "<f8",
+   "shape": [
+    9,
+    7
+   ]
+  },
+  "r/absent_logit_plain_two": {
+   "digest": "ec84636f1dc838d06532f06eaae18f1062061440c22afaafe9ba888a132e31af",
+   "dtype": "<f8",
+   "shape": [
+    9,
+    7
+   ]
+  },
+  "r/absent_logit_robust_two": {
+   "digest": "95c728a40b18faad1cf95286190552a232f5b79d6d50d5f7c20c852220579cce",
+   "dtype": "<f8",
+   "shape": [
+    9,
+    7
+   ]
+  },
+  "r/covariate_arcsine_plain_all": {
+   "digest": "d3120359c7cbb01e3b0b9a8960495404c562f1f3fd1d35f0bcd5103ae1ac64d7",
+   "dtype": "<f8",
+   "shape": [
+    12,
+    3
+   ]
+  },
+  "r/covariate_arcsine_plain_two": {
+   "digest": "f241a86ed3a436b77c47790da9b649a1dd3df74716e28d17c9a689dcf5fb7dbb",
+   "dtype": "<f8",
+   "shape": [
+    12,
+    7
+   ]
+  },
+  "r/covariate_arcsine_robust_all": {
+   "digest": "70f600810c64dddd620ffc76b64696c5d1336374ea10d752533ca47b80816f66",
+   "dtype": "<f8",
+   "shape": [
+    12,
+    3
+   ]
+  },
+  "r/covariate_arcsine_robust_two": {
+   "digest": "37cded1b6a1e340c31e6200926554da3ac1766412c2ada851e5477c5924bd09b",
+   "dtype": "<f8",
+   "shape": [
+    12,
+    7
+   ]
+  },
+  "r/covariate_logit_plain_all": {
+   "digest": "0b2ddfdd638f27a6e038517509250d0f2e337e5c285b4139b4546f5347237511",
+   "dtype": "<f8",
+   "shape": [
+    12,
+    3
+   ]
+  },
+  "r/covariate_logit_plain_two": {
+   "digest": "b2dfff121ea3ae5403a24f3e21b1830848980e726f8ba66cf8dad6c7ffd526ec",
+   "dtype": "<f8",
+   "shape": [
+    12,
+    7
+   ]
+  },
+  "r/covariate_logit_robust_all": {
+   "digest": "fc42fd3dc0ebab1564703a0f07fcfddd0189cf5bceaa4267fb92b270e2fa6c7e",
+   "dtype": "<f8",
+   "shape": [
+    12,
+    3
+   ]
+  },
+  "r/covariate_logit_robust_two": {
+   "digest": "4eb208b727d295ef9fae38dfbafa20b1cddfcc7f542edaea8ba15ae6fcd1bb22",
+   "dtype": "<f8",
+   "shape": [
+    12,
+    7
+   ]
+  },
+  "r/even_arcsine_plain_two": {
+   "digest": "9179c3a5aaa603f58eb8a4824dc2efd391b06cfb0f7bc8550e5049c55c968bd7",
+   "dtype": "<f8",
+   "shape": [
+    25,
+    7
+   ]
+  },
+  "r/even_arcsine_robust_two": {
+   "digest": "58df97f3d9c628aecbb8fb935290ea822badc25f8e17c6b9fe29ce97fab5fcbc",
+   "dtype": "<f8",
+   "shape": [
+    25,
+    7
+   ]
+  },
+  "r/even_logit_plain_two": {
+   "digest": "17c97bb04313584eb78d2ad69dfc8061850525efdf06211ff22ca76d754a1092",
+   "dtype": "<f8",
+   "shape": [
+    25,
+    7
+   ]
+  },
+  "r/even_logit_robust_two": {
+   "digest": "a9a69de47eeca14ea995c4db079377cd664abf842d185275908596cad10b75fa",
+   "dtype": "<f8",
+   "shape": [
+    25,
+    7
+   ]
+  },
+  "r/many_groups_arcsine_plain_all": {
+   "digest": "f08ce302eb073b90c427ecc5a83f29eacd737dab962fb5b065a47ff8416d8c9e",
+   "dtype": "<f8",
+   "shape": [
+    30,
+    3
+   ]
+  },
+  "r/many_groups_arcsine_plain_two": {
+   "digest": "cbc58011189b3726913fb8fbe3eea62ea8ffb6024de6d193aa5d700dae5230f5",
+   "dtype": "<f8",
+   "shape": [
+    30,
+    7
+   ]
+  },
+  "r/many_groups_arcsine_robust_all": {
+   "digest": "eed8d2b783aa54058f7de8f1c466f28f971fdcef2209e397666d82983f47c640",
+   "dtype": "<f8",
+   "shape": [
+    30,
+    3
+   ]
+  },
+  "r/many_groups_arcsine_robust_two": {
+   "digest": "e511642e77ba230312d9a54c93487f61ce1bd4e7b1064f02a56ce50fb65da1f6",
+   "dtype": "<f8",
+   "shape": [
+    30,
+    7
+   ]
+  },
+  "r/many_groups_logit_plain_all": {
+   "digest": "e6629d7ce321984a786791959f09a45dce4e8e62dce65c560aead3770784708d",
+   "dtype": "<f8",
+   "shape": [
+    30,
+    3
+   ]
+  },
+  "r/many_groups_logit_plain_two": {
+   "digest": "1de9f993ea59aa1730e0e4902954b0ba0b413b7b136bf5fec0132358f213f1a4",
+   "dtype": "<f8",
+   "shape": [
+    30,
+    7
+   ]
+  },
+  "r/many_groups_logit_robust_all": {
+   "digest": "796c9e1d80407cb58f9a97bd69d18833f98c73851193eb21ca6456419839ca94",
+   "dtype": "<f8",
+   "shape": [
+    30,
+    3
+   ]
+  },
+  "r/many_groups_logit_robust_two": {
+   "digest": "8f7060f6a0abaea6e75a54d1a77095f81e645917304fd33b581857e0ed98a987",
+   "dtype": "<f8",
+   "shape": [
+    30,
+    7
+   ]
+  },
+  "r/rare_groups_arcsine_plain_two": {
+   "digest": "00e1bd8a2a996711f5775d3932f4c0e6118e744556567ac9c6fdf6526bbfbaf0",
+   "dtype": "<f8",
+   "shape": [
+    200,
+    7
+   ]
+  },
+  "r/rare_groups_arcsine_robust_two": {
+   "digest": "62c837a0ebf5f58fc693d98f93fa91a2b9e94c6675a44e451fef60176d9d9db2",
+   "dtype": "<f8",
+   "shape": [
+    200,
+    7
+   ]
+  },
+  "r/rare_groups_logit_plain_two": {
+   "digest": "cd8da326dd940ce1cb0f8ec4fe519cd75a780d0d2d5e9dc62c9b0d354f4efaa8",
+   "dtype": "<f8",
+   "shape": [
+    200,
+    7
+   ]
+  },
+  "r/rare_groups_logit_robust_two": {
+   "digest": "ff57d60e0655c232e132fc786f11c1e9909c14077ccc414311c830bc66061bc7",
+   "dtype": "<f8",
+   "shape": [
+    200,
+    7
+   ]
+  },
+  "r/two_groups_arcsine_plain_two": {
+   "digest": "ad447808b5fabb5f1626887d43d7ffe7fd8cbfd926e2010dd5af952ad4242230",
+   "dtype": "<f8",
+   "shape": [
+    2,
+    7
+   ]
+  },
+  "r/two_groups_arcsine_robust_two": {
+   "digest": "7f0c256ee7c82cc258a9d83a2105c5cddfea6ad0b0ccaa12e9746faa406105c3",
+   "dtype": "<f8",
+   "shape": [
+    2,
+    7
+   ]
+  },
+  "r/two_groups_logit_plain_two": {
+   "digest": "1d9e20d3f962a7e0e3066738853a90c80cd3697d865e364eaac498a053a71d39",
+   "dtype": "<f8",
+   "shape": [
+    2,
+    7
+   ]
+  },
+  "r/two_groups_logit_robust_two": {
+   "digest": "c1f82bd5f06f1f5b1b45bd6e0566fbb765e7631b7ece54d777e9271060106f8d",
+   "dtype": "<f8",
+   "shape": [
+    2,
+    7
+   ]
+  },
+  "r/unequal_arcsine_plain_two": {
+   "digest": "529227f289b8e633aafc5c58b9041639b34dd81dd500c0e033c58288a6a93bae",
+   "dtype": "<f8",
+   "shape": [
+    8,
+    7
+   ]
+  },
+  "r/unequal_arcsine_robust_two": {
+   "digest": "2651ec2b5ebcb8cf314ef39bd38f98f82785c4daefa85571b430c956218e979b",
+   "dtype": "<f8",
+   "shape": [
+    8,
+    7
+   ]
+  },
+  "r/unequal_logit_plain_two": {
+   "digest": "8f985c6edb262144c4473478a1cd85924a3dc62b75fbf2e864035475947712b6",
+   "dtype": "<f8",
+   "shape": [
+    8,
+    7
+   ]
+  },
+  "r/unequal_logit_robust_two": {
+   "digest": "ed5caa0bdfd06bac2e099942de1e0ba283d5d016713cb89bfcec1cc507cbd8f7",
+   "dtype": "<f8",
+   "shape": [
+    8,
+    7
+   ]
+  },
+  "rare_groups/condition": {
+   "digest": "2b864f0835ba6706153bf2773e78c80a3b965d4129999229fdcbf2fe3e09abc0",
+   "dtype": "<U1",
+   "shape": [
+    8
+   ]
+  },
+  "rare_groups/counts": {
+   "digest": "33e24fd0a6efff81615a5b8ec4bc486186e36d361ea244eba93a0d09115250b3",
+   "dtype": "<i8",
+   "shape": [
+    8,
+    200
+   ]
+  },
+  "two_groups/condition": {
+   "digest": "0acf1d699e24e097b5284260be1dc055d1bfd7f9306cd45820974a4b95c0d7ac",
+   "dtype": "<U1",
+   "shape": [
+    8
+   ]
+  },
+  "two_groups/counts": {
+   "digest": "bfa0e5a4a20ed5e7d674344677f31e7e11ece8caa06b5e95f0bdf4cb534aad36",
+   "dtype": "<i8",
+   "shape": [
+    8,
+    2
+   ]
+  },
+  "unequal/condition": {
+   "digest": "b1b73cc7bdded0f65faa2f9dbd79743e1d93ef347e39e71c0bac62c0cf75f57f",
+   "dtype": "<U1",
+   "shape": [
+    8
+   ]
+  },
+  "unequal/counts": {
+   "digest": "e13cbaadd84da20864183788b528c7b18d68bf2acaaf0bf5f7fe82e4f822f39b",
+   "dtype": "<i8",
+   "shape": [
+    8,
+    8
+   ]
+  }
+ },
+ "generator": "uv run --directory tests python -m fixtures.make_propeller_references",
+ "script": "fixtures/propeller_references.R",
+ "versions": {
+  "R": "4.5.2",
+  "limma": "3.66.0",
+  "statmod": "1.5.3"
+ }
+}

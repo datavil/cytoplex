@@ -668,6 +668,30 @@ tests = ["tests/test_r_references.py"]
 reason = "Issue #95: as deseq2.r_log2_fold_change, for p-values and adjusted p-values; measured at most 3.6e-3, and the same features are below 0.05."
 page = { steps = "differential_expression", what = "p-values, adjusted or not", reference = "DESeq2 in R", data = "simulated samples", measured = "3.6e-3" }
 
+[propeller.share]
+value = 1e-12
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_differential_abundance.py"]
+reason = "Issue #93: sums of whole numbers, divided; measured 4.9e-16."
+page = { steps = "differential_abundance", what = "mean shares and their ratios", reference = "limma in R, as speckle's propeller runs it", data = "simulated counts", measured = "4.9e-16" }
+
+[propeller.statistic]
+value = 1e-8
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_differential_abundance.py"]
+reason = "Issue #93: limma's uniroot stops at 1e-8 (deviations.md); measured 4.6e-9, and 1e-11 or less in the cases that need no search or with limma's search run to 1e-15."
+page = { steps = "differential_abundance", what = "t and F statistics", reference = "limma in R, as speckle's propeller runs it", data = "simulated counts", measured = "4.6e-9" }
+
+[propeller.p_value]
+value = 1e-7
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_differential_abundance.py"]
+reason = "Issue #93: as propeller.statistic, which the tails enlarge; measured 1.0e-8."
+page = { steps = "differential_abundance", what = "p-values, adjusted or not", reference = "limma in R, as speckle's propeller runs it", data = "simulated counts", measured = "1.0e-8" }
+
 [equivalence.statistics]
 value = 1e-12
 kind = "relative"

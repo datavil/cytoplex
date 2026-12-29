@@ -1416,6 +1416,24 @@ Test a condition across pseudobulk samples: DESeq2's negative-binomial Wald test
 ['feature_id', 'base_mean', 'log2_fold_change', 'log2_fold_change_se', 'statistic', 'p_value', 'adjusted_p_value']
 ```
 
+### Atlas.differential_abundance
+
+```python
+Atlas.differential_abundance(condition: str, /, *, method: Literal['propeller'] = 'propeller', groupby: str, sample: str, test: str | None = None, reference: str | None = None, covariates: Sequence[str] = (), transform: Literal['logit', 'arcsine'] = 'logit', robust: bool = True, memory_limit: str | int | None = None, threads: int | None = None) -> polars.LazyFrame
+```
+
+Test whether the share of the cells that each group takes differs between conditions: ``propeller`` of the R package speckle.
+
+```python
+>>> cell = cell_column("cell_id")
+>>> atlas = scan(store).with_cells(cell_type=cell, donor=cell, condition=cell)
+>>> frame = atlas.differential_abundance(
+...     "condition", groupby="cell_type", sample="donor", test="stim", reference="ctrl"
+... )
+>>> frame.collect_schema().names()
+['group', 'overall_share', 'test_share', 'reference_share', 'share_ratio', 'statistic', 'p_value', 'adjusted_p_value']
+```
+
 ### Atlas.on
 
 ```python

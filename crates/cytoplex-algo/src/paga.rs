@@ -12,9 +12,9 @@
 //! the edges by RNA velocity.
 
 use cytoplex_error::CytoplexError;
-use polars::prelude::{Column, DataFrame, DataType, IntoColumn, NamedFrom, Series, StringChunked};
+use polars::prelude::{Column, DataFrame, IntoColumn, NamedFrom, Series};
 
-use crate::group_labels::{LabelCodes, LabelOrder};
+use crate::group_labels::{NO_GROUP, corrupt, label_groups};
 
 /// The columns of [`paga`]'s frame, in order.
 pub const PAGA_COLUMNS: [&str; 6] = [
@@ -25,9 +25,6 @@ pub const PAGA_COLUMNS: [&str; 6] = [
     "expected_n_edges",
     "in_tree",
 ];
-
-/// The group of a cell without a label.
-const NO_GROUP: u32 = u32::MAX;
 
 /// Two connected groups, `first` before `second` in the groups' order.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,56 +51,14 @@ pub fn paga(indptr: &[u64], indices: &[u32], labels: &Column) -> Result<DataFram
     frame(&names, &connections).map_err(|error| corrupt(labels, &error.to_string()))
 }
 
-fn corrupt(labels: &Column, problem: &str) -> CytoplexError {
-    CytoplexError::CorruptTable {
-        path: "cells.parquet".to_owned(),
-        problem: format!("column '{}': {problem}", labels.name()),
-    }
-}
-
 /// The groups in order, and each cell's position among them ([`NO_GROUP`] for none).
 fn groups(labels: &Column, n_cells: usize) -> Result<(Vec<String>, Vec<u32>), CytoplexError> {
-    let series = labels.as_materialized_series();
-    let order = LabelOrder::of(series.dtype());
-    let missing = match series.dtype() {
-        DataType::Float32 | DataType::Float64 => Some(
-            series
-                .is_nan()
-                .map_err(|error| corrupt(labels, &error.to_string()))?,
-        ),
-        _ => None,
-    };
-    let text = series
-        .cast(&DataType::String)
-        .map_err(|error| corrupt(labels, &error.to_string()))?;
-    let text: &StringChunked = text
-        .str()
-        .map_err(|error| corrupt(labels, &error.to_string()))?;
-    if text.len() != n_cells {
-        let problem = format!("{} values for a graph of {n_cells} cells", text.len());
+    let (names, groups) = label_groups(labels)?;
+    if groups.len() != n_cells {
+        let problem = format!("{} values for a graph of {n_cells} cells", groups.len());
         return Err(corrupt(labels, &problem));
     }
-    let mut codes = LabelCodes::default();
-    let mut groups: Vec<u32> = text
-        .iter()
-        .map(|label| label.map_or(NO_GROUP, |label| codes.code(label)))
-        .collect();
-    if let Some(missing) = missing {
-        for (group, missing) in groups.iter_mut().zip(missing.iter()) {
-            if missing == Some(true) {
-                *group = NO_GROUP;
-            }
-        }
-    }
-    // A code no cell kept (NaN's) is no group.
-    let mut kept = vec![false; codes.labels().len()];
-    for &group in groups.iter().filter(|&&group| group != NO_GROUP) {
-        kept[group as usize] = true;
-    }
-    let mut sorted: Vec<u32> = (0..codes.labels().len() as u32)
-        .filter(|&code| kept[code as usize])
-        .collect();
-    if sorted.is_empty() {
+    if names.is_empty() {
         return Err(CytoplexError::InvalidArgument {
             function: "paga".to_owned(),
             parameter: "by".to_owned(),
@@ -112,21 +67,6 @@ fn groups(labels: &Column, n_cells: usize) -> Result<(Vec<String>, Vec<u32>), Cy
             accepted: "a cell column with a label for the cells to group".to_owned(),
         });
     }
-    let names = codes.labels();
-    sorted.sort_by(|&a, &b| order.compare(&names[a as usize], &names[b as usize]));
-    let mut position = vec![NO_GROUP; names.len()];
-    for (rank, &code) in sorted.iter().enumerate() {
-        position[code as usize] = rank as u32;
-    }
-    for group in &mut groups {
-        if *group != NO_GROUP {
-            *group = position[*group as usize];
-        }
-    }
-    let names = sorted
-        .iter()
-        .map(|&code| names[code as usize].clone())
-        .collect();
     Ok((names, groups))
 }
 

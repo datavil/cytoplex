@@ -6,7 +6,7 @@
 //! naming the method, the argument and what is accepted (R10).
 //! Does not: build plan nodes (`cytoplex_plan::Plan` does, with its own checks).
 
-use cytoplex_algo::{DifferentialTest, PValueCorrection};
+use cytoplex_algo::{DifferentialTest, PValueCorrection, ShareTransform};
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
     CellTypeScores, ClrPer, GeneSetMethod, HvgFlavor, Metric, NeighborSearch, TsneInit, UmapInit,
@@ -166,6 +166,29 @@ pub fn differential_expression_method(value: &str) -> Result<(), CytoplexError> 
         "method",
         value,
         &[("deseq2", ())],
+    )
+}
+
+/// `method` of `differential_abundance`: only `"propeller"` for now.
+pub fn differential_abundance_method(value: &str) -> Result<(), CytoplexError> {
+    choose(
+        "differential_abundance",
+        "method",
+        value,
+        &[("propeller", ())],
+    )
+}
+
+/// `transform` of `differential_abundance`.
+pub fn share_transform(value: &str) -> Result<ShareTransform, CytoplexError> {
+    choose(
+        "differential_abundance",
+        "transform",
+        value,
+        &[
+            ("logit", ShareTransform::Logit),
+            ("arcsine", ShareTransform::Arcsine),
+        ],
     )
 }
 

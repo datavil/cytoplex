@@ -6,8 +6,10 @@
 //! with full relative precision in the far tails (p-values of `1e-300` keep their
 //! digits). For the negative-binomial fit of task 6.20: the digamma and trigamma
 //! functions (scipy's `polygamma(0, x)` and `polygamma(1, x)`), the F distribution's
-//! quantile (scipy's `f.ppf`) and the normal quartile `norm.ppf(0.75)`.
-//! Does not: rank or test anything (`rank_genes.rs`, `deseq2*.rs`).
+//! quantile (scipy's `f.ppf`) and the normal quartile `norm.ppf(0.75)`. For the moderated
+//! variances of issue #93: the F distribution's upper tail and density, whose second degrees
+//! of freedom may be infinite.
+//! Does not: rank or test anything (`rank_genes.rs`, `deseq2*.rs`, `propeller.rs`).
 
 /// `sqrt(1/2)`, cephes' `SQRTH`.
 const SQRT_HALF: f64 = std::f64::consts::FRAC_1_SQRT_2;
@@ -69,7 +71,11 @@ pub(crate) fn regularized_incomplete_beta(a: f64, b: f64, x: f64, one_minus_x: f
     if x > (a + 1.0) / (a + b + 2.0) {
         return 1.0 - regularized_incomplete_beta(b, a, one_minus_x, x);
     }
-    // ln(x^a (1 - x)^b / B(a, b)): ln x through ln_1p when x is close to 1.
+    beta_ln_front(a, b, x, one_minus_x).exp() / a * beta_continued_fraction(a, b, x)
+}
+
+/// `ln(x^a (1 - x)^b / B(a, b))`, `ln x` through `ln_1p` when `x` is close to 1.
+fn beta_ln_front(a: f64, b: f64, x: f64, one_minus_x: f64) -> f64 {
     let ln_x = if one_minus_x < 0.5 {
         (-one_minus_x).ln_1p()
     } else {
@@ -81,8 +87,7 @@ pub(crate) fn regularized_incomplete_beta(a: f64, b: f64, x: f64, one_minus_x: f
         one_minus_x.ln()
     };
     let ln_beta = libm::lgamma(a) + libm::lgamma(b) - libm::lgamma(a + b);
-    let front = (a * ln_x + b * ln_one_minus_x - ln_beta).exp() / a;
-    front * beta_continued_fraction(a, b, x)
+    a * ln_x + b * ln_one_minus_x - ln_beta
 }
 
 /// The continued fraction of `I_x(a, b)` (modified Lentz).
@@ -191,11 +196,31 @@ pub(crate) fn trigamma(x: f64) -> f64 {
 
 /// The quantile of the F distribution with `d1` and `d2` degrees of freedom at
 /// `probability` (scipy's `f.ppf`), by bisection of `I_u(d1 / 2, d2 / 2)` on `u =
-/// d1 x / (d1 x + d2)` to full precision. `NaN` unless `d1, d2 > 0` and `0 < probability
-/// < 1`.
+/// d1 x / (d1 x + d2)` to full precision; past [`MAX_DF`], that of a chi-squared variable
+/// over `d1`. `NaN` unless `d1, d2 > 0` and `0 < probability < 1`.
 pub(crate) fn f_quantile(probability: f64, d1: f64, d2: f64) -> f64 {
     if !(d1 > 0.0 && d2 > 0.0 && probability > 0.0 && probability < 1.0) {
         return f64::NAN;
+    }
+    if d2 > MAX_DF {
+        let below = |x: f64| 1.0 - f_upper_tail(x, d1, d2) < probability;
+        let (mut low, mut high) = (0.0, 1.0);
+        while below(high) {
+            low = high;
+            high *= 2.0;
+        }
+        for _ in 0..200 {
+            let middle = 0.5 * (low + high);
+            if middle <= low || middle >= high {
+                break;
+            }
+            if below(middle) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        return 0.5 * (low + high);
     }
     let (mut low, mut high) = (0.0_f64, 1.0_f64);
     for _ in 0..200 {
@@ -211,6 +236,95 @@ pub(crate) fn f_quantile(probability: f64, d1: f64, d2: f64) -> f64 {
     }
     let u = 0.5 * (low + high);
     d2 * u / (d1 * (1.0 - u))
+}
+
+/// Second degrees of freedom of an F distribution past which it is taken as its limit, a
+/// chi-squared variable over `d1` (as R's `qf`): the two differ by about `1 / d2`.
+const MAX_DF: f64 = 4e5;
+
+/// The upper tail of the F distribution, scipy's `f.sf(f, d1, d2)`; `d2` may be infinite
+/// (`chi2.sf(d1 * f, d1)`). `NaN` stays `NaN`; 1 for `f <= 0`.
+pub(crate) fn f_upper_tail(f: f64, d1: f64, d2: f64) -> f64 {
+    if f.is_nan() || d1.is_nan() || d2.is_nan() {
+        return f64::NAN;
+    }
+    if f <= 0.0 {
+        return 1.0;
+    }
+    if f.is_infinite() {
+        return 0.0;
+    }
+    if d2 > MAX_DF {
+        return upper_incomplete_gamma(0.5 * d1, 0.5 * d1 * f);
+    }
+    let denominator = d2 + d1 * f;
+    regularized_incomplete_beta(0.5 * d2, 0.5 * d1, d2 / denominator, d1 * f / denominator)
+        .clamp(0.0, 1.0)
+}
+
+/// `ln` of [`f_upper_tail`], also where the tail is below the smallest `f64` (up to
+/// [`MAX_DF`]).
+pub(crate) fn ln_f_upper_tail(f: f64, d1: f64, d2: f64) -> f64 {
+    let tail = f_upper_tail(f, d1, d2);
+    if tail > 0.0 || !f.is_finite() || d2 > MAX_DF {
+        return tail.ln();
+    }
+    // So small a tail is on the side where the continued fraction converges fast.
+    let (a, b, denominator) = (0.5 * d2, 0.5 * d1, d2 + d1 * f);
+    let x = d2 / denominator;
+    beta_ln_front(a, b, x, d1 * f / denominator) - a.ln() + beta_continued_fraction(a, b, x).ln()
+}
+
+/// The density of the F distribution at `f > 0`, scipy's `f.pdf(f, d1, d2)`; `d2` may be
+/// infinite.
+pub(crate) fn f_density(f: f64, d1: f64, d2: f64) -> f64 {
+    let half = 0.5 * d1;
+    if d2 > MAX_DF {
+        let x = half * f;
+        return (half * x.ln() - x - libm::lgamma(half)).exp() / f;
+    }
+    let ratio = d1 * f / d2;
+    let ln_beta = libm::lgamma(half) + libm::lgamma(0.5 * d2) - libm::lgamma(half + 0.5 * d2);
+    (half * ratio.ln() - (half + 0.5 * d2) * ratio.ln_1p() - ln_beta).exp() / f
+}
+
+/// The regularized upper incomplete gamma function `Q(a, x)` for `a, x > 0` (scipy's
+/// `gammaincc`): the series of `1 - Q` below `a + 1`, Lentz's continued fraction above.
+fn upper_incomplete_gamma(a: f64, x: f64) -> f64 {
+    const TINY: f64 = 1e-300;
+    const EPSILON: f64 = 1e-16;
+    const MAX_TERMS: u32 = 100_000;
+    let front = (a * x.ln() - x - libm::lgamma(a)).exp();
+    if x < a + 1.0 {
+        let mut term = 1.0 / a;
+        let mut sum = term;
+        for n in 1..=MAX_TERMS {
+            term *= x / (a + f64::from(n));
+            sum += term;
+            if term < EPSILON * sum {
+                break;
+            }
+        }
+        return (1.0 - front * sum).clamp(0.0, 1.0);
+    }
+    let mut b = x + 1.0 - a;
+    let mut c = 1.0 / TINY;
+    let mut d = 1.0 / b;
+    let mut fraction = d;
+    for n in 1..=MAX_TERMS {
+        let n = f64::from(n);
+        let numerator = -n * (n - a);
+        b += 2.0;
+        let clamp_tiny = |value: f64| if value.abs() < TINY { TINY } else { value };
+        d = 1.0 / clamp_tiny(numerator * d + b);
+        c = clamp_tiny(b + numerator / c);
+        let step = d * c;
+        fraction *= step;
+        if (step - 1.0).abs() < EPSILON {
+            break;
+        }
+    }
+    (front * fraction).clamp(0.0, 1.0)
 }
 
 /// Benjamini-Hochberg adjusted p-values, as statsmodels' `multipletests(pvals,
@@ -300,6 +414,82 @@ mod tests {
             assert!(close(cytoplex, expected, 1e-10), "{d1} {d2}: {cytoplex}");
         }
         assert!(f_quantile(0.99, 2.0, 0.0).is_nan());
+    }
+
+    #[test]
+    fn f_tails_and_densities_match_scipy() {
+        // scipy.stats.f.sf(x, d1, d2) and f.pdf; chi2.sf(d1 * x, d1) and d1 * chi2.pdf for inf
+        for (x, d1, d2, tail, density) in [
+            (
+                2.5,
+                3.0,
+                7.0,
+                0.143_509_456_278_939_32,
+                0.094_786_198_964_366_91,
+            ),
+            (
+                0.1,
+                4.0,
+                2.5,
+                0.973_886_694_909_472_6,
+                0.444_471_615_323_796,
+            ),
+            (
+                40.0,
+                2.0,
+                30.0,
+                3.435_014_252_937_534e-9,
+                9.368_220_689_829_61e-10,
+            ),
+            (
+                300.0,
+                5.0,
+                60.0,
+                4.412_593_520_743_676e-41,
+                4.234_677_116_578_406e-42,
+            ),
+            (
+                9.0,
+                2.0,
+                f64::INFINITY,
+                1.234_098_040_866_796_2e-4,
+                1.234_098_040_866_795_3e-4,
+            ),
+            (
+                0.2,
+                5.0,
+                f64::INFINITY,
+                0.962_565_773_247_296_4,
+                0.403_284_540_865_239,
+            ),
+        ] {
+            let found = (f_upper_tail(x, d1, d2), f_density(x, d1, d2));
+            assert!(close(found.0, tail, 1e-12), "{x} {d1} {d2}: {found:?}");
+            assert!(close(found.1, density, 1e-12), "{x} {d1} {d2}: {found:?}");
+        }
+        assert!(close(
+            f_quantile(0.05, 4.0, f64::INFINITY),
+            0.177_680_755_349_330_98,
+            1e-12
+        ));
+        assert!(close(
+            f_quantile(0.9, 7.0, f64::INFINITY),
+            1.716_719_517_682_932_6,
+            1e-12
+        ));
+        assert_eq!(f_upper_tail(f64::INFINITY, 2.0, 5.0), 0.0);
+        // R: pf(c(3, 1e6), 15, 500, lower.tail = FALSE, log.p = TRUE)
+        assert!(close(
+            ln_f_upper_tail(3.0, 15.0, 500.0),
+            -8.987_010_929_919_963,
+            1e-11
+        ));
+        assert!(close(
+            ln_f_upper_tail(1e6, 15.0, 500.0),
+            -2_548.794_979_958_662,
+            1e-11
+        ));
+        assert!(f_upper_tail(f64::NAN, 2.0, 5.0).is_nan());
     }
 
     #[test]

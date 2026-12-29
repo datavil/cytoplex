@@ -815,6 +815,59 @@ Polars frame write `pl.col`; on an atlas write `cp.col`.
 
     1.0 means every cell of the cluster has at least one count.
 
+-   ### Compare the shares of cell types between conditions
+
+    ```python
+    donors = pd.DataFrame(
+        {
+            "condition": ["ctrl"] * 3 + ["stim"] * 3,
+            "B": [50, 45, 55, 20, 25, 22],  # cells per donor
+            "T": [30, 35, 28, 60, 70, 50],
+            "Myeloid": [20, 25, 22, 25, 18, 30],
+        },
+        index=["d1", "d2", "d3", "d4", "d5", "d6"],
+    )
+    cells = donors.reset_index(names="donor").melt(
+        ["donor", "condition"], var_name="cell_type", value_name="n"
+    )
+    cells = cells.loc[cells.index.repeat(cells["n"])]  # a row per cell
+    cells.index = [f"cell{number}" for number in range(len(cells))]
+    study = cp.from_anndata(
+        ad.AnnData(np.ones((len(cells), 1)), cells), "study.cpx", overwrite=True
+    )
+
+    result = study.differential_abundance(
+        "condition",
+        groupby="cell_type",
+        sample="donor",
+        test="stim",
+        reference="ctrl",
+    )
+    result.collect().select("group", "share_ratio", "statistic", "adjusted_p_value")
+    ```
+
+    ```text
+    shape: (3, 4)
+    ┌─────────┬─────────────┬───────────┬──────────────────┐
+    │ group   ┆ share_ratio ┆ statistic ┆ adjusted_p_value │
+    │ ---     ┆ ---         ┆ ---       ┆ ---              │
+    │ str     ┆ f64         ┆ f64       ┆ f64              │
+    ╞═════════╪═════════════╪═══════════╪══════════════════╡
+    │ B       ┆ 0.431981    ┆ -6.751459 ┆ 0.000061         │
+    │ Myeloid ┆ 1.067765    ┆ 0.309996  ┆ 0.761882         │
+    │ T       ┆ 1.867882    ┆ 5.842557  ┆ 0.000119         │
+    └─────────┴─────────────┴───────────┴──────────────────┘
+    ```
+
+    A ratio of 2 is a share twice as large under `stim`. The donors are the replicates, not the
+    cells, so each condition needs two or more; with a single one there is an error. Add a
+    batch with `covariates=["batch"]`. A donor seen under both conditions is two samples: name
+    them apart in the `sample` column and pass `covariates=["donor"]`. Leave out `test` and
+    `reference` to ask whether any of several conditions differ.
+
+    **Shares add up to 1**: when one cell type grows, the others shrink. A small change beside a
+    large one may be only that.
+
 </div>
 
 ## Find gene sets

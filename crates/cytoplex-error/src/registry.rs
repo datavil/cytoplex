@@ -355,6 +355,16 @@ pub enum CytoplexError {
         /// The path of the store or file scanned.
         store: String,
     },
+    /// CP-E136: The samples of a differential abundance test cannot be compared (found when the plan runs).
+    #[error("CP-E136: differential_abundance(condition='{condition}') cannot compare its samples: {problem}")]
+    AbundanceSamples {
+        /// The cell column holding the condition of each cell's sample.
+        condition: String,
+        /// What in the samples, groups or covariates prevents the test.
+        problem: String,
+        /// How to change the samples or arguments.
+        fix: String,
+    },
     /// CP-E201: A name matches more than one thing on its axis.
     #[error("CP-E201: ambiguous name '{name}': it matches {}", quoted_list(.candidates))]
     AmbiguousName {
@@ -745,7 +755,7 @@ pub enum CytoplexError {
 
 impl CytoplexError {
     /// Every registered code, in `errors.toml` order.
-    pub const CODES: [&'static str; 74] = [
+    pub const CODES: [&'static str; 75] = [
         "CP-E101",
         "CP-E102",
         "CP-E103",
@@ -781,6 +791,7 @@ impl CytoplexError {
         "CP-E133",
         "CP-E134",
         "CP-E135",
+        "CP-E136",
         "CP-E201",
         "CP-E202",
         "CP-E203",
@@ -860,6 +871,7 @@ impl CytoplexError {
             Self::ModalitiesLeftOut { .. } => "CP-E133",
             Self::ModalitiesKeepCells { .. } => "CP-E134",
             Self::NoModalities { .. } => "CP-E135",
+            Self::AbundanceSamples { .. } => "CP-E136",
             Self::AmbiguousName { .. } => "CP-E201",
             Self::MixedAxes { .. } => "CP-E202",
             Self::RemovedFeature { .. } => "CP-E203",
@@ -940,6 +952,7 @@ impl CytoplexError {
             Self::ModalitiesLeftOut { .. } => "PlanError",
             Self::ModalitiesKeepCells { .. } => "PlanError",
             Self::NoModalities { .. } => "PlanError",
+            Self::AbundanceSamples { .. } => "PlanError",
             Self::AmbiguousName { .. } => "ResolutionError",
             Self::MixedAxes { .. } => "AxisError",
             Self::RemovedFeature { .. } => "RemovedFeatureError",
@@ -1089,6 +1102,9 @@ impl CytoplexError {
             }
             Self::NoModalities { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e135"
+            }
+            Self::AbundanceSamples { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e136"
             }
             Self::AmbiguousName { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e201"
@@ -1317,6 +1333,9 @@ impl CytoplexError {
             }
             Self::NoModalities { .. } => {
                 String::from("write it with sink_h5ad; to put several atlases in one file, save them as one store with cytoplex.sink_modalities first")
+            }
+            Self::AbundanceSamples { fix, .. } => {
+                format!("to compare them, {fix}")
             }
             Self::AmbiguousName { candidates, .. } => {
                 format!("pass one full name instead, one of {}; where two share a full name, use cell_column(...) or feature_column(...), col(..., layer=...), or cell_embedding(...) or feature_embedding(...)", quoted_list(candidates))
@@ -1614,6 +1633,11 @@ impl CytoplexError {
             Self::NoModalities { method, store } => vec![
                 ("method", FieldValue::Str(method.clone())),
                 ("store", FieldValue::Str(store.clone())),
+            ],
+            Self::AbundanceSamples { condition, problem, fix } => vec![
+                ("condition", FieldValue::Str(condition.clone())),
+                ("problem", FieldValue::Str(problem.clone())),
+                ("fix", FieldValue::Str(fix.clone())),
             ],
             Self::AmbiguousName { name, candidates } => vec![
                 ("name", FieldValue::Str(name.clone())),
@@ -1988,6 +2012,11 @@ impl CytoplexError {
             Self::NoModalities {
                 method: "sink_h5mu".to_owned(),
                 store: "pbmc.cpx".to_owned(),
+            },
+            Self::AbundanceSamples {
+                condition: "condition".to_owned(),
+                problem: "condition 'stim' has a single sample, which does not show how much samples of one condition differ".to_owned(),
+                fix: "add a sample of that condition, or drop the condition with a filter".to_owned(),
             },
             Self::AmbiguousName {
                 name: "CD3E".to_owned(),

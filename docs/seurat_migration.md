@@ -27,6 +27,7 @@ is Seurat 6.0.1, read in its source, not run; the reasons and measurements are i
 | `FindAllMarkers(object)` | `atlas.rank_genes_groups("louvain", layer="log1p", correction="bonferroni", pts=True)` | See [Marker genes](#marker-genes). |
 | `FindMarkers(object, ident.1 = "1", ident.2 = "2")` | `atlas.rank_genes_groups("louvain", layer="log1p", groups=["1"], reference="2", correction="bonferroni", pts=True)` | |
 | `AggregateExpression(object, group.by = "sample")` | `atlas.aggregate("sample", layer="counts")` | Then `differential_expression`, which is DESeq2's test. |
+| `speckle::propeller(clusters = object$cell_type, sample = object$donor, group = object$condition)` | `atlas.differential_abundance("condition", groupby="cell_type", sample="donor", test="stim", reference="ctrl")` | propeller compares the first condition with the second, or three and more at once; here you name them, or leave both out to compare all. `transform = "asin"` is `transform="arcsine"`. |
 | `DEenrichRPlot(object, ident.1 = "1", enrich.database = ...)`, or clusterProfiler's `enricher` and `GSEA` on the markers | `cp.over_representation(markers, network, selected=...)`, `cp.gsea(markers, network)` | On the whole table of markers. You bring the gene sets as a frame; nothing is sent to a server. See [Find gene sets](guide/how-to.md#find-gene-sets). |
 
 ## Marker genes

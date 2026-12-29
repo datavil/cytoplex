@@ -12,6 +12,8 @@
 //! Pseudobulk differential expression (task 6.20, [`deseq2`]): edgeR's `filterByExpr`
 //! and DESeq2's negative-binomial Wald test (as PyDESeq2) on aggregated samples. The
 //! connections between groups of cells in a cell graph (issue #44, [`paga()`]), as scanpy's.
+//! Differential abundance (issue #93, [`Propeller`]): the shares of groups of cells per
+//! sample between conditions, as speckle's.
 //! Gene set enrichment of the tables above (issue #92): [`over_representation()`] of the
 //! genes selected and [`gsea()`] of the ranked ones.
 #![forbid(unsafe_code)]
@@ -28,8 +30,10 @@ mod gene_sets;
 mod group_labels;
 mod gsea;
 mod lbfgsb_1d;
+mod moderated_variance;
 mod over_representation;
 mod paga;
+mod propeller;
 mod rank_genes;
 mod rank_genes_moments;
 mod rank_genes_wilcoxon;
@@ -41,6 +45,7 @@ pub use gene_sets::{Enriched, GeneSetRows, GeneSetSizes, TestedGenes};
 pub use gsea::{GSEA_COLUMNS, Gsea, gsea};
 pub use over_representation::{OVER_REPRESENTATION_COLUMNS, over_representation};
 pub use paga::{PAGA_COLUMNS, paga};
+pub use propeller::{PROPELLER_ALL_COLUMNS, PROPELLER_COLUMNS, Propeller, ShareTransform};
 pub use rank_genes::{
     DEFAULT_MAX_RANK_VALUES, DifferentialTest, PValueCorrection, RANK_GENES_COLUMNS,
     RANK_GENES_FRACTION_COLUMNS, RankGenesGroups, rank_genes_groups,
