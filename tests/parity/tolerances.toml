@@ -692,6 +692,30 @@ tests = ["tests/test_differential_abundance.py"]
 reason = "Issue #93: as propeller.statistic, which the tails enlarge; measured 1.0e-8."
 page = { steps = "differential_abundance", what = "p-values, adjusted or not", reference = "limma in R, as speckle's propeller runs it", data = "simulated counts", measured = "1.0e-8" }
 
+[trend.correlation]
+value = 1e-9
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_differential_expression_along.py"]
+reason = "Issue #91: the sum of squares is taken around 0, not around the mean, which costs digits for a gene whose mean is far above its spread; measured 5.5e-10 on one with a mean 2,000 times its spread, 1.4e-15 on the others and 1.1e-13 on pbmc3k."
+page = { steps = "differential_expression_along", what = "correlations", reference = "lm, splines::ns and anova in R; numpy and scipy", data = "simulated genes; pbmc3k", measured = "5.5e-10" }
+
+[trend.statistic]
+value = 1e-7
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_differential_expression_along.py"]
+reason = "Issue #91: as trend.correlation; measured 1.8e-8, 1.8e-10 on the others and 5.9e-10 on pbmc3k."
+page = { steps = "differential_expression_along", what = "F statistics", reference = "lm, splines::ns and anova in R; numpy and scipy", data = "simulated genes; pbmc3k", measured = "1.8e-8" }
+
+[trend.p_value]
+value = 1e-7
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_differential_expression_along.py"]
+reason = "Issue #91: as trend.statistic, which the tails enlarge; measured 2.6e-8, 1.3e-10 on the others and 3.1e-9 on pbmc3k (p-values below 1e-300 aside)."
+page = { steps = "differential_expression_along", what = "p-values, adjusted or not", reference = "lm, splines::ns and anova in R; numpy and scipy", data = "simulated genes; pbmc3k", measured = "2.6e-8" }
+
 [equivalence.statistics]
 value = 1e-12
 kind = "relative"

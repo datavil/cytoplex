@@ -47,7 +47,7 @@ Ranges:
 | `LayerDtypeError` | `TypeError` | A layer is read with a value dtype other than the one it stores. | [CP-E108](#cp-e108) |
 | `ExpressionError` | `TypeError` | An expression is given an operand, or used in a context, that it does not support. | [CP-E205](#cp-e205), [CP-E206](#cp-e206), [CP-E207](#cp-e207), [CP-E209](#cp-e209), [CP-E212](#cp-e212), [CP-E213](#cp-e213) |
 | `InputFileError` | `ValueError` | An input file given to convert has a format, encoding or value cytoplex cannot import. | [CP-E120](#cp-e120), [CP-E121](#cp-e121) |
-| `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [CP-E129](#cp-e129), [CP-E133](#cp-e133), [CP-E134](#cp-e134), [CP-E135](#cp-e135), [CP-E136](#cp-e136), [CP-E215](#cp-e215), [CP-E216](#cp-e216), [CP-E217](#cp-e217), [CP-E218](#cp-e218), [CP-E219](#cp-e219), [CP-E220](#cp-e220), [CP-E221](#cp-e221), [CP-E224](#cp-e224), [CP-E225](#cp-e225) |
+| `PlanError` | `ValueError` | A plan method is given an argument outside what it accepts, or cannot extend this plan. | [CP-E129](#cp-e129), [CP-E133](#cp-e133), [CP-E134](#cp-e134), [CP-E135](#cp-e135), [CP-E136](#cp-e136), [CP-E137](#cp-e137), [CP-E215](#cp-e215), [CP-E216](#cp-e216), [CP-E217](#cp-e217), [CP-E218](#cp-e218), [CP-E219](#cp-e219), [CP-E220](#cp-e220), [CP-E221](#cp-e221), [CP-E224](#cp-e224), [CP-E225](#cp-e225) |
 | `RunCancelledError` | `RuntimeError` | A run was cancelled before it finished (Ctrl-C, or its progress callback raised). | [CP-E503](#cp-e503) |
 | `PlotNotFoundError` | `AttributeError` | `Atlas.pl` has no plot of that name for an atlas. | [CP-E701](#cp-e701) |
 | `PackageVersionError` | `ImportError` | An optional package is installed in a version this cytoplex cannot use. | [CP-E702](#cp-e702) |
@@ -483,6 +483,18 @@ The samples of a differential abundance test cannot be compared (found when the 
     - `condition` (str): The cell column holding the condition of each cell's sample. Example: `condition`.
     - `problem` (str): What in the samples, groups or covariates prevents the test. Example: `condition 'stim' has a single sample, which does not show how much samples of one condition differ`.
     - `fix` (str): How to change the samples or arguments. Example: `add a sample of that condition, or drop the condition with a filter`.
+
+## CP-E137
+
+The cells of a test along a numeric column cannot be fitted (found when the plan runs).
+
+- Class: `PlanError`
+- Message: `differential_expression_along(column='{column}') cannot fit its cells: {problem}`
+- Hint: `to fit them, {fix}`
+- Fields:
+    - `column` (str): The numeric cell column. Example: `dpt_pseudotime`.
+    - `problem` (str): What in the cells prevents the fit. Example: `every cell has the same value, 0`.
+    - `fix` (str): How to change the cells or arguments. Example: `pass a column that varies over the cells`.
 
 ## CP-E201
 

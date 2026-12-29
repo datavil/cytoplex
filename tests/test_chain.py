@@ -397,6 +397,7 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "harmony_integrate",
         "paga",
         "rank_genes_groups",
+        "differential_expression_along",
         "differential_abundance",
         "on",
         "collect",

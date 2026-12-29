@@ -15,6 +15,7 @@ pub mod convert;
 pub mod data_access;
 pub mod deseq2;
 pub mod differential_abundance;
+pub mod differential_expression_along;
 pub mod dsb;
 pub mod enrichment;
 pub mod errors;

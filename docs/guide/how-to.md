@@ -868,6 +868,57 @@ Polars frame write `pl.col`; on an atlas write `cp.col`.
     **Shares add up to 1**: when one cell type grows, the others shrink. A small change beside a
     large one may be only that.
 
+-   ### Genes that change along a pseudotime
+
+    ```python
+    time = np.linspace(0, 1, 200)  # one value per cell, as dpt() gives
+    curves = {
+        "rises": 1 + 2 * time,
+        "falls": 3 - 2 * time,
+        "peaks": 1 + 2 * np.exp(-(((time - 0.5) / 0.1) ** 2)),
+        "steady": np.full(200, 2.0),
+    }
+    noise = np.random.RandomState(0).uniform(-0.5, 0.5, (200, 4))
+    path = cp.from_anndata(
+        ad.AnnData(
+            (np.stack(list(curves.values()), axis=1) + noise).astype(np.float32),
+            pd.DataFrame({"time": time}, index=[f"cell{i}" for i in range(200)]),
+            pd.DataFrame(index=list(curves)),
+        ),
+        "path.cpx",
+        overwrite=True,
+    )
+
+    result = path.differential_expression_along("time", layer="counts").collect()
+    result.sort("statistic", descending=True, nulls_last=True)
+    ```
+
+    ```text
+    shape: (4, 5)
+    ┌────────────┬─────────────┬────────────┬────────────┬──────────────────┐
+    │ feature_id ┆ correlation ┆ statistic  ┆ p_value    ┆ adjusted_p_value │
+    │ ---        ┆ ---         ┆ ---        ┆ ---        ┆ ---              │
+    │ str        ┆ f64         ┆ f64        ┆ f64        ┆ f64              │
+    ╞════════════╪═════════════╪════════════╪════════════╪══════════════════╡
+    │ falls      ┆ -0.906165   ┆ 178.976586 ┆ 1.1697e-70 ┆ 4.6787e-70       │
+    │ rises      ┆ 0.896229    ┆ 158.838557 ┆ 1.3843e-66 ┆ 2.7686e-66       │
+    │ peaks      ┆ 0.000003    ┆ 69.492232  ┆ 2.1893e-41 ┆ 2.9191e-41       │
+    │ steady     ┆ 0.069344    ┆ 0.626792   ┆ 0.679513   ┆ 0.679513         │
+    └────────────┴─────────────┴────────────┴────────────┴──────────────────┘
+    ```
+
+    On your data: `atlas.differential_expression_along("dpt_pseudotime", layer="log1p")`. Each
+    gene is fitted with a smooth curve. A large `statistic` means that the gene follows it.
+    `correlation` is above 0 for a gene that rises, below 0 for one that falls, and near 0 for one
+    that peaks midway. A gene that never changes has nulls. Cells with an infinite pseudotime are
+    left out. Add a batch with `covariates=["batch"]`.
+
+    **Rank genes with this table, but do not trust its p-values as they are.** They are too
+    small when the pseudotime was computed from the same genes, since the cells were ordered by how
+    these genes change. Cells are also taken as independent, which cells of one donor are not. Drop
+    genes seen in few cells first (30 or fewer): a handful of cells close together looks like a
+    peak.
+
 </div>
 
 ## Find gene sets

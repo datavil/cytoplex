@@ -539,6 +539,7 @@ class PlanError(CytoplexError, ValueError):
     - ``CP-E134``: A plan that changed the cells of the joint level is written, whose modalities still have all of theirs.
     - ``CP-E135``: A plan with one matrix is written in a form for several modalities.
     - ``CP-E136``: The samples of a differential abundance test cannot be compared (found when the plan runs).
+    - ``CP-E137``: The cells of a test along a numeric column cannot be fitted (found when the plan runs).
     - ``CP-E215``: A plan method is given an argument value outside what it accepts.
     - ``CP-E216``: A plan that ends in a sink is extended with another step.
     - ``CP-E217``: Text given to from_json is not a plan JSON, or breaks its format.
@@ -1029,6 +1030,17 @@ _REGISTRY: Final[dict[str, _Entry]] = {
         docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e136",
         fields=(
             _Field("condition", "str"),
+            _Field("problem", "str"),
+            _Field("fix", "str"),
+        ),
+    ),
+    "CP-E137": _Entry(
+        class_name="PlanError",
+        message="differential_expression_along(column='{column}') cannot fit its cells: {problem}",
+        hint="to fit them, {fix}",
+        docs_url="https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e137",
+        fields=(
+            _Field("column", "str"),
             _Field("problem", "str"),
             _Field("fix", "str"),
         ),

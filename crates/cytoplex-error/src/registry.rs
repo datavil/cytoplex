@@ -365,6 +365,16 @@ pub enum CytoplexError {
         /// How to change the samples or arguments.
         fix: String,
     },
+    /// CP-E137: The cells of a test along a numeric column cannot be fitted (found when the plan runs).
+    #[error("CP-E137: differential_expression_along(column='{column}') cannot fit its cells: {problem}")]
+    TrendCells {
+        /// The numeric cell column.
+        column: String,
+        /// What in the cells prevents the fit.
+        problem: String,
+        /// How to change the cells or arguments.
+        fix: String,
+    },
     /// CP-E201: A name matches more than one thing on its axis.
     #[error("CP-E201: ambiguous name '{name}': it matches {}", quoted_list(.candidates))]
     AmbiguousName {
@@ -755,7 +765,7 @@ pub enum CytoplexError {
 
 impl CytoplexError {
     /// Every registered code, in `errors.toml` order.
-    pub const CODES: [&'static str; 75] = [
+    pub const CODES: [&'static str; 76] = [
         "CP-E101",
         "CP-E102",
         "CP-E103",
@@ -792,6 +802,7 @@ impl CytoplexError {
         "CP-E134",
         "CP-E135",
         "CP-E136",
+        "CP-E137",
         "CP-E201",
         "CP-E202",
         "CP-E203",
@@ -872,6 +883,7 @@ impl CytoplexError {
             Self::ModalitiesKeepCells { .. } => "CP-E134",
             Self::NoModalities { .. } => "CP-E135",
             Self::AbundanceSamples { .. } => "CP-E136",
+            Self::TrendCells { .. } => "CP-E137",
             Self::AmbiguousName { .. } => "CP-E201",
             Self::MixedAxes { .. } => "CP-E202",
             Self::RemovedFeature { .. } => "CP-E203",
@@ -953,6 +965,7 @@ impl CytoplexError {
             Self::ModalitiesKeepCells { .. } => "PlanError",
             Self::NoModalities { .. } => "PlanError",
             Self::AbundanceSamples { .. } => "PlanError",
+            Self::TrendCells { .. } => "PlanError",
             Self::AmbiguousName { .. } => "ResolutionError",
             Self::MixedAxes { .. } => "AxisError",
             Self::RemovedFeature { .. } => "RemovedFeatureError",
@@ -1105,6 +1118,9 @@ impl CytoplexError {
             }
             Self::AbundanceSamples { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e136"
+            }
+            Self::TrendCells { .. } => {
+                "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e137"
             }
             Self::AmbiguousName { .. } => {
                 "https://github.com/datavil/cytoplex/blob/main/docs/errors.md#cp-e201"
@@ -1336,6 +1352,9 @@ impl CytoplexError {
             }
             Self::AbundanceSamples { fix, .. } => {
                 format!("to compare them, {fix}")
+            }
+            Self::TrendCells { fix, .. } => {
+                format!("to fit them, {fix}")
             }
             Self::AmbiguousName { candidates, .. } => {
                 format!("pass one full name instead, one of {}; where two share a full name, use cell_column(...) or feature_column(...), col(..., layer=...), or cell_embedding(...) or feature_embedding(...)", quoted_list(candidates))
@@ -1636,6 +1655,11 @@ impl CytoplexError {
             ],
             Self::AbundanceSamples { condition, problem, fix } => vec![
                 ("condition", FieldValue::Str(condition.clone())),
+                ("problem", FieldValue::Str(problem.clone())),
+                ("fix", FieldValue::Str(fix.clone())),
+            ],
+            Self::TrendCells { column, problem, fix } => vec![
+                ("column", FieldValue::Str(column.clone())),
                 ("problem", FieldValue::Str(problem.clone())),
                 ("fix", FieldValue::Str(fix.clone())),
             ],
@@ -2017,6 +2041,11 @@ impl CytoplexError {
                 condition: "condition".to_owned(),
                 problem: "condition 'stim' has a single sample, which does not show how much samples of one condition differ".to_owned(),
                 fix: "add a sample of that condition, or drop the condition with a filter".to_owned(),
+            },
+            Self::TrendCells {
+                column: "dpt_pseudotime".to_owned(),
+                problem: "every cell has the same value, 0".to_owned(),
+                fix: "pass a column that varies over the cells".to_owned(),
             },
             Self::AmbiguousName {
                 name: "CD3E".to_owned(),

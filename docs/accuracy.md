@@ -57,6 +57,8 @@ row in [deviations.md](../deviations.md), with the reason.
   method is compared with Python tools only, edgeR's `filterByExpr` with its Python version.
 - **propeller**: `differential_abundance` is compared with limma's own functions, called as the R package speckle
   calls them. speckle itself was not run.
+- **Genes along a pseudotime**: `differential_expression_along` is compared with R's `lm` and `anova` and with
+  numpy, which compute the same test. It was not compared with tradeSeq, which fits another model.
 - **DESeq2**: R stops its search for a gene's dispersion a little before the best value, so the numbers differ
   slightly from cytoplex's. The same genes are significant in all five comparisons.
 - **Kinds of data**: most real data here is one sample of human blood, pbmc3k. There are also two

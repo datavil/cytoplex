@@ -169,6 +169,16 @@ pub fn differential_expression_method(value: &str) -> Result<(), CytoplexError> 
     )
 }
 
+/// `method` of `differential_expression_along`: only `"spline"` for now.
+pub fn differential_expression_along_method(value: &str) -> Result<(), CytoplexError> {
+    choose(
+        "differential_expression_along",
+        "method",
+        value,
+        &[("spline", ())],
+    )
+}
+
 /// `method` of `differential_abundance`: only `"propeller"` for now.
 pub fn differential_abundance_method(value: &str) -> Result<(), CytoplexError> {
     choose(

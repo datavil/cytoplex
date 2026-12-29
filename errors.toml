@@ -582,6 +582,19 @@ fields = [
 ]
 
 [[errors]]
+code = "CP-E137"
+variant = "TrendCells"
+class = "PlanError"
+summary = "The cells of a test along a numeric column cannot be fitted (found when the plan runs)."
+message = "differential_expression_along(column='{column}') cannot fit its cells: {problem}"
+hint = "to fit them, {fix}"
+fields = [
+    { name = "column", type = "str", doc = "The numeric cell column.", example = "dpt_pseudotime" },
+    { name = "problem", type = "str", doc = "What in the cells prevents the fit.", example = "every cell has the same value, 0" },
+    { name = "fix", type = "str", doc = "How to change the cells or arguments.", example = "pass a column that varies over the cells" },
+]
+
+[[errors]]
 code = "CP-E201"
 variant = "AmbiguousName"
 class = "ResolutionError"

@@ -1416,6 +1416,21 @@ Test a condition across pseudobulk samples: DESeq2's negative-binomial Wald test
 ['feature_id', 'base_mean', 'log2_fold_change', 'log2_fold_change_se', 'statistic', 'p_value', 'adjusted_p_value']
 ```
 
+### Atlas.differential_expression_along
+
+```python
+Atlas.differential_expression_along(column: str, /, *, method: Literal['spline'] = 'spline', layer: str | None = None, degrees_of_freedom: int | None = None, covariates: Sequence[str] = (), memory_limit: str | int | None = None, threads: int | None = None) -> polars.LazyFrame
+```
+
+Test which features change along a numeric cell column, such as a pseudotime.
+
+```python
+>>> atlas = scan(store).with_cells(time=total_counts(layer="counts"))
+>>> frame = atlas.differential_expression_along("time", layer="counts")
+>>> frame.collect_schema().names()
+['feature_id', 'correlation', 'statistic', 'p_value', 'adjusted_p_value']
+```
+
 ### Atlas.differential_abundance
 
 ```python

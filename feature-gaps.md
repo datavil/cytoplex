@@ -38,7 +38,7 @@ task; the IDs are proposals for the maestro (next free numbers in workstream 6).
 | 10 | Doublet detection by scDblFinder | partial (`scrublet` present) | 6 | |
 | 11 | scran pooling size factors | missing | 6 | |
 | 12 | Integration metrics (scIB / scib-metrics) | missing | 6 | |
-| 13 | Diffusion map and diffusion pseudotime | present (`diffmap`, `dpt`, #41); no branchings | 6 | |
+| 13 | Diffusion map and diffusion pseudotime | present (`diffmap`, `dpt`, #41; genes along the pseudotime with `differential_expression_along`, #91); no branchings | 6 | |
 | 14 | Compositional analysis (scCODA, tascCODA, Milo) | partial (`differential_abundance`, the shares of groups per sample as speckle's propeller, issue #93; no scCODA, tascCODA or Milo) | 6 | |
 | 15 | Reference mapping (scArches / scVI query, label transfer) | label transfer in the reference's PCA: `transfer_labels` (issue #88); scArches and scVI queries through interop (6.11) | 6 | |
 | 16 | Multiple modalities in one store (CITE-seq ADT, Multiome) | partial (10x import keeps antibody features as genes; `modality()` handle exists, but format v0 reserves `modalities` and writes none) | 6 | |

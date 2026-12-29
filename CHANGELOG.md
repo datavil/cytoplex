@@ -64,6 +64,12 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
   compares all conditions at once. Covariates, both transforms and the robust variances are there. A condition with a
   single sample is refused (`CP-E136`). How to: [Compare the shares of cell types between
   conditions](docs/guide/how-to.md#count-and-summarize). (#93)
+- `differential_expression_along("dpt_pseudotime")` tests which genes change along a numeric cell column: a
+  smooth curve (natural cubic spline, `degrees_of_freedom=5`) fitted to each gene and an F-test, so
+  genes that peak on the way are found beside those that rise or fall. `correlation` gives the direction.
+  Categorical `covariates` are taken out first, and cells with a missing or infinite value are left out.
+  The p-values are too small for a pseudotime computed from the same genes. How to: [Genes that change
+  along a pseudotime](docs/guide/how-to.md#count-and-summarize). (#91)
 
 - The docs site has a page [How accurate it is](docs/accuracy.md): each analysis with the tool it is compared
   with, the data, the limit of the test and the measured difference, made from the table the tests read. (#95)

@@ -153,6 +153,7 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "remove_ambient",
         "rank_genes_groups",
         "differential_expression",
+        "differential_expression_along",
         "differential_abundance",
         "on",
         "collect",

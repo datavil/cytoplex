@@ -3555,6 +3555,99 @@ class Atlas:
         >>> frame.collect_schema().names()
         ['feature_id', 'base_mean', 'log2_fold_change', 'log2_fold_change_se', 'statistic', 'p_value', 'adjusted_p_value']
         """
+    def differential_expression_along(
+        self,
+        column: builtins.str,
+        /,
+        *,
+        method: typing.Literal["spline"] = "spline",
+        layer: builtins.str | None = None,
+        degrees_of_freedom: builtins.int | None = None,
+        covariates: collections.abc.Sequence[builtins.str] = (),
+        memory_limit: builtins.str | builtins.int | None = None,
+        threads: builtins.int | None = None,
+    ) -> polars.LazyFrame:
+        r"""
+        Test which features change along a numeric cell column, such as a pseudotime.
+
+        Fits each feature with a smooth curve of the column (a natural cubic spline, R's
+        ``splines::ns``) by least squares and compares it with a constant by an F-test, so it finds
+        features that rise, fall, or peak on the way. ``correlation`` says which way a feature
+        goes overall. The p-values are adjusted for the number of features
+        (Benjamini-Hochberg).
+
+        **The p-values are too small** when the column was computed from the same features, as
+        ``dpt`` does: the cells were put in the order in which these features change, so some
+        change along it even where there is no trajectory. The test also takes the cells as
+        independent, which cells of one donor are not. Use the table to rank features, not as
+        proof that one changes; with thousands of cells nearly every p-value is small, so look
+        at ``statistic`` and ``correlation``. A feature seen in few cells (30 or fewer) can have a
+        tiny p-value by chance: drop such features first.
+
+        Cells whose value is null, ``NaN`` or infinite (``dpt`` gives infinity to cells that the
+        root is not connected to) are left out, and so are cells without a value of a
+        covariate. The arguments are checked now; the plan runs when the returned frame is
+        collected (R1), with the GIL released: once for the cell columns, then once for the
+        layer, streamed. A step that both need runs twice, such as a ``filter`` on a
+        pseudotime computed in the plan: ``collect()`` first.
+
+        Parameters
+        ----------
+        column : str
+            The numeric cell column, such as ``"dpt_pseudotime"``.
+        method : {"spline"}, default="spline"
+            The test (the only method for now).
+        layer : str or None, default=None
+            The layer tested (log-normalized data); ``None`` for the layer the latest
+            ``normalize_total``, ``log1p`` or ``scale`` of the plan wrote, else the default
+            layer.
+        degrees_of_freedom : int, default=5
+            How flexible the curve is: 1 is a straight line, and more follow narrower peaks. The
+            column needs more distinct values than this.
+        covariates : sequence of str, default=()
+            Cell columns of categorical factors (a batch, a donor) whose effect is taken out
+            first. ``correlation`` is then the partial correlation.
+        memory_limit : str or int or None, default=None
+            The most memory collecting the frame may add to the process, as
+            ``Atlas.collect`` takes it.
+        threads : int or None, default=None
+            Threads that run the plan; ``None`` for one per CPU core. The result does not
+            depend on it (R11).
+
+        Returns
+        -------
+        polars.LazyFrame
+            One row per feature, in feature order: ``feature_id`` (``String``), ``correlation``
+            (with the column, from -1 to 1: above 0 for a feature that rises overall, near 0
+            for one that peaks midway), ``statistic`` (F), ``p_value`` and ``adjusted_p_value``
+            (all ``Float64``). A feature that does not vary has nulls and does not count in the
+            adjustment. Collecting it runs the plan and returns a new frame the caller owns
+            (R2), handed to Polars without a copy.
+
+        Raises
+        ------
+        PlanError
+            ``CP-E215``: an unknown ``method``, ``degrees_of_freedom`` below 1, a ``column`` that
+            is not numeric, a covariate of floats, a column named twice, or a ``memory_limit``
+            or ``threads`` that is not accepted; when collected, a layer value that is not
+            finite. ``CP-E137`` (when collected): no cell with a value, a constant column, fewer
+            distinct values or cells than the curve needs, covariates that determine the
+            column, or more than 1,000 combinations of their values.
+        ResolutionError
+            ``CP-E211``: ``layer`` is ``None``, no step wrote a layer and the plan has no
+            default layer.
+        MissingMemberError
+            ``CP-E109``: the layer or a column is not in the plan.
+        MemoryLimitError
+            ``CP-E401``: when collected, the plan cannot run within ``memory_limit``.
+
+        Examples
+        --------
+        >>> atlas = scan(store).with_cells(time=total_counts(layer="counts"))
+        >>> frame = atlas.differential_expression_along("time", layer="counts")
+        >>> frame.collect_schema().names()
+        ['feature_id', 'correlation', 'statistic', 'p_value', 'adjusted_p_value']
+        """
     def differential_abundance(
         self,
         condition: builtins.str,

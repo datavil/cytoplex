@@ -36,6 +36,8 @@ pub struct Materialized {
     scratch: Option<tempfile::TempDir>,
     /// The `collect()` store a bare scan reads, kept alive while it is read.
     _collected: Option<Arc<tempfile::TempDir>>,
+    /// What the run that wrote it takes beside the later stages of a call (0 for a bare scan).
+    pub memory: u64,
 }
 
 impl Materialized {
@@ -197,13 +199,13 @@ pub fn zarr(path: &Path) -> Sink {
 /// executor does not run yet, a `KeyboardInterrupt`), `CP-E109` for a member of `reads`
 /// the plan does not output, and `CP-E110` if the temporary folder cannot be created.
 #[allow(clippy::too_many_arguments)]
-pub fn materialize(
+pub fn materialize<'a, 'py: 'a>(
     py: Python<'_>,
     function: &str,
     plan: &Arc<Plan>,
     reads: Vec<Member>,
     collected: Option<&Arc<tempfile::TempDir>>,
-    memory_limit: Option<&Bound<'_, PyAny>>,
+    memory_limit: impl Into<Limit<'a, 'py>>,
     threads: Option<&Bound<'_, PyAny>>,
     progress: Option<&Bound<'_, PyAny>>,
     result: u64,
@@ -220,6 +222,7 @@ pub fn materialize(
             source,
             scratch: None,
             _collected: collected.cloned(),
+            memory: 0,
         });
     }
     let folder = tempfile::Builder::new()
@@ -234,7 +237,7 @@ pub fn materialize(
             to_py_err(py, &error)
         })?;
     let store = folder.path().join("atlas.cpx");
-    sink_members_returning(
+    let memory = sink_members_returning(
         py,
         function,
         plan,
@@ -249,5 +252,6 @@ pub fn materialize(
         source: AtlasSource::scan_store(store).map_err(|error| to_py_err(py, &error))?,
         scratch: Some(folder),
         _collected: None,
+        memory,
     })
 }

@@ -1,0 +1,239 @@
+{
+ "arrays": {
+  "covariates/batch": {
+   "digest": "f937958f008337bade7ff772c7397c81d5abf8d4d2fbe93fa9a7bb773e52220a",
+   "dtype": "<U2",
+   "shape": [
+    400
+   ]
+  },
+  "covariates/donor": {
+   "digest": "6e10b5639c0ca6769b21fa6ef0c2213e1b7af0512a360505944af26b611bcfeb",
+   "dtype": "<U2",
+   "shape": [
+    400
+   ]
+  },
+  "covariates/values": {
+   "digest": "9fc7991e31a3b1ad9bd06ec4110e0ebfb8d8091cb9ca8b68ce31d63ea0a7c182",
+   "dtype": "<f4",
+   "shape": [
+    400,
+    29
+   ]
+  },
+  "covariates/x": {
+   "digest": "c78569309cc7f291d67a3530c4ef9dd36e82905ed3b718e7570d415d672d9aa6",
+   "dtype": "<f8",
+   "shape": [
+    400
+   ]
+  },
+  "few/values": {
+   "digest": "5a43902e32c88042649038e94c42a4d753a8a696d473d38e7ee219de7c87a254",
+   "dtype": "<f4",
+   "shape": [
+    9,
+    29
+   ]
+  },
+  "few/x": {
+   "digest": "c5ef2f8ba1460d12d8490b689fac7a45dcb2bef3e87cd61d26dd8c77f61a115e",
+   "dtype": "<f8",
+   "shape": [
+    9
+   ]
+  },
+  "missing/values": {
+   "digest": "4e11feed1f712d667ec57176615dea36d1b9139efa0c494ca5ffb6df36e4a812",
+   "dtype": "<f4",
+   "shape": [
+    250,
+    29
+   ]
+  },
+  "missing/x": {
+   "digest": "243fdec0406ec5289f9369be79177957cd0d564d40639e45f5a810763dd86db8",
+   "dtype": "<f8",
+   "shape": [
+    250
+   ]
+  },
+  "nested/batch": {
+   "digest": "fcd96c1ca84839dd7af924fad5bc8687b6f37fb2a9bfd5d8ea46721334cfae89",
+   "dtype": "<U2",
+   "shape": [
+    200
+   ]
+  },
+  "nested/plate": {
+   "digest": "cdc0aa41f1c00376ac38aeee83be3300d5ffaf403f96db3138bbf848d9eb3c57",
+   "dtype": "<U2",
+   "shape": [
+    200
+   ]
+  },
+  "nested/values": {
+   "digest": "9e40b0a9d8ade47c87ae6f8d93cb8fb78ab391b560cc4df2d006abeca7a7c629",
+   "dtype": "<f4",
+   "shape": [
+    200,
+    29
+   ]
+  },
+  "nested/x": {
+   "digest": "1b1fc46287c18ddfcacbcb379984cf6166503c515658a39c2c927ba2fe980191",
+   "dtype": "<f8",
+   "shape": [
+    200
+   ]
+  },
+  "plain/values": {
+   "digest": "66e2849ce68724e95f098be31007ef0ab76d6f2ac46fcf14ca4e92ccdcadfc8f",
+   "dtype": "<f4",
+   "shape": [
+    300,
+    29
+   ]
+  },
+  "plain/x": {
+   "digest": "63fa4d160582aa3f16668458f3c91363a90ff8cc6e77d930b82dbe2aa29b6339",
+   "dtype": "<f8",
+   "shape": [
+    300
+   ]
+  },
+  "r/covariates_1": {
+   "digest": "6fe810fa140c39bf09f689e890c4c7c30b57997833c7e4193f724ab4216b0b7e",
+   "dtype": "<f8",
+   "shape": [
+    29,
+    4
+   ]
+  },
+  "r/covariates_5": {
+   "digest": "36a19b7d5d967c6b5b217fed65a381b6387a4a394d2d5c8a29634ba16f74f6bf",
+   "dtype": "<f8",
+   "shape": [
+    29,
+    4
+   ]
+  },
+  "r/few_3": {
+   "digest": "6abeead8e9ed282d4ca5b47156f1940dce6aad9b64362d796d9bcdcb6475c784",
+   "dtype": "<f8",
+   "shape": [
+    29,
+    4
+   ]
+  },
+  "r/missing_5": {
+   "digest": "0176152ea64f77dae0d72833a0991b98f9708bea6d4e5be652b35d30ff98857d",
+   "dtype": "<f8",
+   "shape": [
+    29,
+    4
+   ]
+  },
+  "r/nested_4": {
+   "digest": "41036121bdb22e27c885e9388bccc216b3bcc0e3a1111fccb239f76ef33ae76a",
+   "dtype": "<f8",
+   "shape": [
+    29,
+    4
+   ]
+  },
+  "r/plain_1": {
+   "digest": "2328c57b833063832e740a2fa1135a091c0f43d65fc35dee0ac20c959a19facc",
+   "dtype": "<f8",
+   "shape": [
+    29,
+    4
+   ]
+  },
+  "r/plain_2": {
+   "digest": "e91587253a6cdb0fef51738eff250e7dc75fe266eda1bcec71c5539d963bc895",
+   "dtype": "<f8",
+   "shape": [
+    29,
+    4
+   ]
+  },
+  "r/plain_5": {
+   "digest": "c14ceeb4df718b7c2d680be58df2b7df2d280306425fa854bb15c19572eb194e",
+   "dtype": "<f8",
+   "shape": [
+    29,
+    4
+   ]
+  },
+  "r/plain_9": {
+   "digest": "0feff9bd7f366e444890c3d10aff52444a64b7bc112944566badfc6e209dfa1e",
+   "dtype": "<f8",
+   "shape": [
+    29,
+    4
+   ]
+  },
+  "r/skewed_3": {
+   "digest": "4b0f4cf4ff9a13afb865d58d31bbc3da4a5e7e10ca152e6361e21d2c690abf3e",
+   "dtype": "<f8",
+   "shape": [
+    29,
+    4
+   ]
+  },
+  "r/skewed_5": {
+   "digest": "d3c15bb36b5c99f7e78c28757a8bf0a14b06c57ee0ee86b8a2f0f3f954ae1c93",
+   "dtype": "<f8",
+   "shape": [
+    29,
+    4
+   ]
+  },
+  "r/whole_5": {
+   "digest": "690e1b7474b658d1741b3580f5a6fe3098b714bc0ba7062bf1ee59612cc262d5",
+   "dtype": "<f8",
+   "shape": [
+    29,
+    4
+   ]
+  },
+  "skewed/values": {
+   "digest": "d10d82764fb5ed4b35ebc8dc896b464c89962b10e1a529e18aa0589c1b8a04b6",
+   "dtype": "<f4",
+   "shape": [
+    300,
+    29
+   ]
+  },
+  "skewed/x": {
+   "digest": "031fe64621ace1116b1586e2fe4da949c821e915c5863dd97a41d9a2161924b5",
+   "dtype": "<f8",
+   "shape": [
+    300
+   ]
+  },
+  "whole/values": {
+   "digest": "7f7bf450a986629cf9756f4bc9697a718b1b1a1a7b23da4d4f7f339953157f3a",
+   "dtype": "<f4",
+   "shape": [
+    300,
+    29
+   ]
+  },
+  "whole/x": {
+   "digest": "0312089d8aa7837f1b7ffdff99bc6b63e99e4a20e813544b597dcb9eccbaec73",
+   "dtype": "<f8",
+   "shape": [
+    300
+   ]
+  }
+ },
+ "generator": "uv run --directory tests python -m fixtures.make_trend_references",
+ "script": "fixtures/trend_references.R",
+ "versions": {
+  "R": "4.5.2",
+  "splines": "4.5.2"
+ }
+}
