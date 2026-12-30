@@ -106,6 +106,8 @@ flowchart LR
 - **Reproducible.** The same seed gives the same result on any number of threads.
 - **Multimodal.** One store can hold RNA and proteins, each an ordinary atlas, next to their
   joint results ([how to](https://cytoplex.datavil.org/guide/modalities/)).
+- **Tissue images.** Images of spatial experiments are stored with the cells, and read whole or by
+  crop ([how to](https://cytoplex.datavil.org/guide/how-to/#read-a-tissue-image)).
 - **Helpful when it fails.** Every error has a code, a cause and a suggested fix.
 
 ## Coming from scanpy

@@ -10,16 +10,10 @@ format versions it reads and writes.
 A release turns `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD` (the release
 workflow refuses a tag without that section, `scripts/release_version.py`).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-30
 
 Store format: writes `format_version` "0.4", reads "0.1", "0.2", "0.3", "0.4". Only a store with tissue
 images is 0.4. Any other is still written as "0.3", with the same bytes as by 0.5.0, which can open it.
-
-### Fixed
-
-- `to_anndata()` keeps tissue coordinates as `obsm["spatial"]`, where scanpy, squidpy and
-  cellestial look for them. They came back as `X_spatial`, so `cl.spatial(atlas.to_anndata())`
-  failed. (#100)
 
 ### Added
 
@@ -84,7 +78,6 @@ images is 0.4. Any other is still written as "0.3", with the same bytes as by 0.
   Categorical `covariates` are taken out first, and cells with a missing or infinite value are left out.
   The p-values are too small for a pseudotime computed from the same genes. How to: [Genes that change
   along a pseudotime](docs/guide/how-to.md#count-and-summarize). (#91)
-
 - RNA velocity with the steady-state model (scVelo's `mode="deterministic"`), the first two steps of #90. How
   to: [RNA velocity](docs/guide/how-to.md#count-and-summarize). (#90)
   - `velocity_moments()` averages the layers `spliced` and `unspliced` over each cell's neighbours, into the
@@ -92,7 +85,6 @@ images is 0.4. Any other is still written as "0.3", with the same bytes as by 0.
   - `velocity()` fits each gene's steady state on the cells with the highest moments and writes the layer
     `velocity` and the feature columns `velocity_gamma`, `velocity_r2` and `velocity_genes`.
   - scVelo's default, the stochastic model, and the arrows on a UMAP are not there yet.
-
 - The docs site has a page [How accurate it is](docs/accuracy.md): each analysis with the tool it is compared
   with, the data, the limit of the test and the measured difference, made from the table the tests read. (#95)
 
@@ -102,13 +94,15 @@ images is 0.4. Any other is still written as "0.3", with the same bytes as by 0.
   `aggregate` and `rank_genes_groups` refuse a layer with a `NaN` or infinite value (`CP-E215`), as PCA
   and the gene set scores did already, and `log1p` refuses values of -1 or less. Before, they went on
   and gave a result computed with it. Filter such cells out before the step. (#95)
-
 - `normalize_total` refuses a cell whose values add up to more than a `float32` holds (`CP-E215`). As in
   scanpy, all its values became 0. (#95)
 - `ambient_profile` refuses negative values (`CP-E215`), as `remove_ambient` does. (#95)
 
 ### Fixed
 
+- `to_anndata()` keeps tissue coordinates as `obsm["spatial"]`, where scanpy, squidpy and
+  cellestial look for them. They came back as `X_spatial`, so `cl.spatial(atlas.to_anndata())`
+  failed. (#100)
 - `remove_ambient` after a filter by a feature column, such as `feature_type == "Gene Expression"` on a CITE-seq
   file, asked for a profile of the features already filtered out (`CP-E215`). It now checks the features that
   reach the step, when the plan runs. (#95)

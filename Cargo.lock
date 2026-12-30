@@ -1639,7 +1639,7 @@ dependencies = [
 
 [[package]]
 name = "cytoplex-algo"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "cytoplex-core",
  "cytoplex-error",
@@ -1655,7 +1655,7 @@ dependencies = [
 
 [[package]]
 name = "cytoplex-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "cytoplex-error",
  "polars",
@@ -1667,14 +1667,14 @@ dependencies = [
 
 [[package]]
 name = "cytoplex-error"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "cytoplex-exec"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "criterion",
  "cytoplex-core",
@@ -1699,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "cytoplex-gpu"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "cubecl",
  "cudarc",
@@ -1710,7 +1710,7 @@ dependencies = [
 
 [[package]]
 name = "cytoplex-plan"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "cytoplex-core",
  "cytoplex-error",
@@ -1725,7 +1725,7 @@ dependencies = [
 
 [[package]]
 name = "cytoplex-py"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "bytemuck",
  "cytoplex-algo",
@@ -1746,7 +1746,7 @@ dependencies = [
 
 [[package]]
 name = "cytoplex-store"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "bytemuck",
  "crc32fast",
