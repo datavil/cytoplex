@@ -28,17 +28,53 @@ env:
   UV_LOCKED: "1"
 
 jobs:
+  # What fails in minutes, before the jobs that take an hour or two: the dependencies install on
+  # every platform, and format and lint on one (types need the built package).
+  quick:
+    name: quick checks (${{ matrix.os }})
+    if: ${{ !inputs.wheels_only }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-15, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3 # upstream publishes no floating major tag
+        with:
+          enable-cache: true
+      - run: uv sync --no-install-project
+      # The test left out needs the built extension; the test jobs run it.
+      - run: uv run --no-sync pytest tests/test_optional_packages.py -k "not every_file_loads"
+      - if: matrix.os == 'ubuntu-24.04'
+        run: uv run --no-sync ruff check && uv run --no-sync ruff format --check
+      # The same Rust as in the lint job.
+      - if: matrix.os == 'ubuntu-24.04'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.97.1
+          components: rustfmt, clippy
+      - if: matrix.os == 'ubuntu-24.04'
+        uses: Swatinem/rust-cache@v2
+      - if: matrix.os == 'ubuntu-24.04'
+        run: cargo fmt --all --check && uv run --no-sync cargo clippy --workspace --all-targets --locked -- -D warnings
+
   # Runs every command in AGENTS.md (Commands, Run by CI) on Linux, so a command listed
   # there that fails fails CI (task 1.6). The commands live only in AGENTS.md.
   lint:
     name: lint (AGENTS.md commands)
+    needs: quick
     if: ${{ !inputs.wheels_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      # Not `stable`: each Rust release adds lints, which then fail a release for its style. The
+      # version the commit hook runs with; raise both together.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.97.1
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - uses: astral-sh/setup-uv@v10.3.3 # upstream publishes no floating major tag
@@ -72,12 +108,15 @@ jobs:
           CYTOPLEX_REQUIRE_MINIO: "1"
 
   test:
-    name: test (${{ matrix.os }})
+    name: test (${{ matrix.suite }}, ${{ matrix.os }})
     # Not after lint: one failure there would hide what fails on the other platforms.
+    needs: quick
     if: ${{ !inputs.wheels_only }}
     strategy:
       fail-fast: false
       matrix:
+        # Side by side: the Python tests do not wait for the Rust tests.
+        suite: [python, rust]
         # Every runner is native for its OS and architecture.
         os:
           - ubuntu-24.04 # Linux x86_64
@@ -90,6 +129,8 @@ jobs:
     timeout-minutes: 120 # A first build on Intel macOS, and saving its cache.
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # The tags, for the tests changed since the last release.
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: astral-sh/setup-uv@v10.3.3 # upstream publishes no floating major tag
@@ -109,18 +150,27 @@ jobs:
         if: runner.os == 'Linux'
         run: echo "LD_LIBRARY_PATH=$(uv run python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')" >> "$GITHUB_ENV"
       # `uv run` puts .venv first on PATH so PyO3 links the project interpreter.
-      # Every failure in one run: neither stops at its first, nor the second for the first.
+      # Every failure in one run: it does not stop at the first.
       # Two at a time on Linux ARM64: its runner was shut down three times while the test
       # binaries were linked, most likely out of memory.
-      - run: uv run cargo test --workspace --locked --no-fail-fast ${{ matrix.os == 'ubuntu-24.04-arm' && '--jobs 2' || '' }}
-      - if: ${{ !cancelled() }}
+      - if: matrix.suite == 'rust'
+        run: uv run cargo test --workspace --locked --no-fail-fast ${{ matrix.os == 'ubuntu-24.04-arm' && '--jobs 2' || '' }}
+      # The test files changed since the last release first: what is new fails most often.
+      - name: changed Python tests
+        if: matrix.suite == 'python'
+        shell: bash
+        run: |
+          last=$(git describe --tags --abbrev=0 --match 'v*' HEAD^)
+          git diff --name-only --diff-filter=d "$last" -- 'tests/test_*.py' > "$RUNNER_TEMP/changed.txt"
+          xargs uv run pytest tests/test_optional_packages.py < "$RUNNER_TEMP/changed.txt"
+      - if: ${{ matrix.suite == 'python' && !cancelled() }}
         run: uv run pytest
 
   wheels:
     name: wheel (${{ matrix.target }}, ${{ matrix.os }})
     needs: lint
-    # Releases skip lint (wheels_only), so build when lint passed or was skipped.
-    if: ${{ !cancelled() && (needs.lint.result == 'success' || needs.lint.result == 'skipped') }}
+    # Releases skip lint (wheels_only). Lint is also skipped when a quick check failed.
+    if: ${{ !cancelled() && (inputs.wheels_only || needs.lint.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
