@@ -12,6 +12,8 @@ workflow refuses a tag without that section, `scripts/release_version.py`).
 
 ## [Unreleased]
 
+Store format: writes `format_version` "0.4", reads "0.1", "0.2", "0.3", "0.4", as 0.6.0 does.
+
 ## [0.6.0] - 2026-12-30
 
 Store format: writes `format_version` "0.4", reads "0.1", "0.2", "0.3", "0.4". Only a store with tissue
