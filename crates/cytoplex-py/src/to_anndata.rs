@@ -4,7 +4,8 @@
 //! Does: check `var_names` and the cell embedding names before reading anything, run
 //! the plan into a temporary `.h5ad` (5.9's sink, 2.7's export) and hand it to
 //! `cytoplex._anndata.read`, which reads it with anndata and applies scanpy's names: cell
-//! embeddings as `X_<name>` in `obsm`, and optionally a feature column as `var_names`.
+//! embeddings as `X_<name>` in `obsm` (`spatial` as it is), and optionally a feature column
+//! as `var_names`.
 //! Does not: give `Atlas` any `obs`/`var` access (R4), keep the file after returning,
 //! or write anything cytoplex's stores do not hold (of `uns` only the name of the layer in `X`).
 
@@ -23,6 +24,10 @@ type ObsmKeys = BTreeMap<String, String>;
 
 /// The prefix scanpy gives the cell embeddings in `obsm` (`X_pca`, `X_umap`).
 const OBSM_PREFIX: &str = "X_";
+
+/// The embedding of tissue coordinates, which scanpy, squidpy and cellestial look for in
+/// `obsm` without the prefix (issue 100).
+const SPATIAL: &str = "spatial";
 
 /// Run `plan` and return its output as an `anndata.AnnData` (see `Atlas.to_anndata`).
 ///
@@ -124,8 +129,8 @@ fn check_var_names(plan: &Plan, column: &str) -> Result<(), CytoplexError> {
 }
 
 /// The `obsm` key of every cell embedding the plan outputs: `X_<name>`, or the name itself
-/// when it already starts with `X_` or another embedding has that key (`pca` next to
-/// `X_pca`, as a scanned `.h5ad` may hold; issue 57).
+/// for [`SPATIAL`], when it already starts with `X_`, or when another embedding has that key
+/// (`pca` next to `X_pca`, as a scanned `.h5ad` may hold; issue 57).
 fn obsm_keys(plan: &Plan) -> ObsmKeys {
     let names: Vec<&str> = plan
         .schema()
@@ -143,7 +148,7 @@ fn obsm_keys(plan: &Plan) -> ObsmKeys {
 /// scanpy's `obsm` key for the cell embedding `name`, one of `names`.
 fn obsm_key(name: &str, names: &[&str]) -> String {
     let key = format!("{OBSM_PREFIX}{name}");
-    if name.starts_with(OBSM_PREFIX) || names.contains(&key.as_str()) {
+    if name == SPATIAL || name.starts_with(OBSM_PREFIX) || names.contains(&key.as_str()) {
         name.to_owned()
     } else {
         key
@@ -160,6 +165,8 @@ mod tests {
         assert_eq!(obsm_key("umap", &[]), "X_umap");
         assert_eq!(obsm_key("X_pca", &[]), "X_pca");
         assert_eq!(obsm_key("pca", &["X_pca", "pca"]), "pca");
+        assert_eq!(obsm_key("spatial", &[]), "spatial");
+        assert_eq!(obsm_key("spatial_2", &[]), "X_spatial_2");
         // Case matters, as in anndata's keys.
         assert_eq!(obsm_key("x_pca", &[]), "X_x_pca");
     }

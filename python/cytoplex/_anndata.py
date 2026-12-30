@@ -116,8 +116,8 @@ def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> list[str
     Returns
     -------
     list of str
-        The other members of ``obsm``, ``varm``, ``obsp`` and ``varp``, each with why it was
-        not written, as ``obsm/table (a DataFrame)``.
+        The other members of ``obsm``, ``varm``, ``obsp`` and ``varp``, and the tissue images
+        of ``uns["spatial"]``, each with why it was not written, as ``obsm/table (a DataFrame)``.
 
     Examples
     --------
@@ -168,6 +168,9 @@ def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> list[str
         name = adata.uns.get(X_LAYER_KEY)
         if isinstance(name, str) and name.isprintable():
             shared.uns[X_LAYER_KEY] = str(name)
+        spatial = adata.uns.get("spatial")
+        if spatial is not None and not (isinstance(spatial, Mapping) and not spatial):
+            left_out.append("uns/spatial (tissue images are not stored)")
     shared.write_h5ad(path)
     return left_out
 

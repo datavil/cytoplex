@@ -14,6 +14,12 @@ workflow refuses a tag without that section, `scripts/release_version.py`).
 
 Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0 does.
 
+### Fixed
+
+- `to_anndata()` keeps tissue coordinates as `obsm["spatial"]`, where scanpy, squidpy and
+  cellestial look for them. They came back as `X_spatial`, so `cl.spatial(atlas.to_anndata())`
+  failed. An import names `uns["spatial"]`, the tissue images it leaves out, in its warning. (#100)
+
 ### Added
 
 - `convert("cite.h5mu", "cite.cpx")` reads a MuData file into a store with the same modalities, which

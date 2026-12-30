@@ -4369,7 +4369,8 @@ class Atlas:
         the computed columns as ``obs`` and ``var`` (``Enum`` columns, such as
         ``leiden`` labels or ``concat``'s ``sample``, as categoricals in their category
         order); every cell embedding in ``obsm`` as ``X_<name>`` (``pca`` becomes
-        ``X_pca``; a name already starting with ``X_`` is kept, and so is ``pca`` next to ``X_pca``); feature embeddings in
+        ``X_pca``; a name already starting with ``X_`` is kept, and so are ``spatial``, the tissue
+        coordinates, and ``pca`` next to ``X_pca``); feature embeddings in
         ``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` holds only
         ``cytoplex_x_layer``, the name of the layer in ``X``, which ``from_anndata`` gives it
         again. After changing ``X``, pass another ``layer=`` there, or delete the entry.

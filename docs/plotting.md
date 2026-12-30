@@ -6,7 +6,8 @@ or an `anndata.AnnData`.
 `Atlas.to_anndata()` runs a plan and returns its output as one, under scanpy's names:
 
 - cell embeddings in `obsm` as `X_<name>` (`pca` becomes `X_pca`, `umap` becomes
-  `X_umap`), where scanpy and cellestial look for them;
+  `X_umap`), where scanpy and cellestial look for them; tissue coordinates stay `spatial`,
+  where scanpy, squidpy and `cl.spatial` look;
 - `X` is the layer a gene name reads: the default layer, else the one written last; the other
   layers are in `layers`;
 - `var_names="symbol"` names the features by symbol, as scanpy's `read_10x_h5` does

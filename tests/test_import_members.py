@@ -98,7 +98,7 @@ def test_values_and_dtypes(tmp_path: Path, read: Reader) -> None:
     assert sorted(atlas.embeddings) == sorted([*adata.obsm, *adata.varm])
     assert sorted(atlas.graphs) == sorted(adata.obsp)
     out = atlas.to_anndata()
-    keys = {"spatial": "X_spatial", "mask": "X_mask", "zeros": "X_zeros"}
+    keys = {"mask": "X_mask", "zeros": "X_zeros"}
     for ours, theirs, names in (
         (out.obsm, adata.obsm, keys),
         (out.varm, adata.varm, {}),
@@ -224,6 +224,49 @@ def test_what_is_left_out_is_named(tmp_path: Path, read: Reader) -> None:
         "zeros",
     ]
     assert atlas.collect().shape == (N_CELLS, N_FEATURES)
+
+
+def _obsm_keys(path: Path, group: str) -> list[str]:
+    with h5py.File(path) as file:
+        return sorted(file[group])
+
+
+@readers
+def test_tissue_coordinates_keep_their_name(tmp_path: Path, read: Reader) -> None:
+    adata = anndata.AnnData(np.ones((3, 2), np.float32))
+    adata.obsm["spatial"] = np.arange(6.0).reshape(3, 2)
+    adata.obsm["pca"] = np.zeros((3, 2))
+    atlas = read(adata, tmp_path)
+    assert sorted(atlas.to_anndata().obsm) == ["X_pca", "spatial"]
+    atlas.sink_h5ad(tmp_path / "sunk.h5ad")
+    assert _obsm_keys(tmp_path / "sunk.h5ad", "obsm") == ["pca", "spatial"]
+
+
+def test_tissue_coordinates_of_a_modality_keep_their_name(tmp_path: Path) -> None:
+    adata = anndata.AnnData(np.ones((3, 2), np.float32))
+    adata.obsm["spatial"] = np.arange(6.0).reshape(3, 2)
+    rna = cytoplex.from_anndata(adata, tmp_path / "rna.cpx")
+    protein = cytoplex.from_anndata(adata, tmp_path / "protein.cpx")
+    cytoplex.sink_modalities(
+        {"rna": rna, "protein": protein}, tmp_path / "joint.cpx", cells="shared"
+    )
+    joint = cytoplex.scan(tmp_path / "joint.cpx")
+    assert list(joint.modality("rna").to_anndata().obsm) == ["spatial"]
+    joint.sink_h5mu(tmp_path / "joint.h5mu")
+    assert _obsm_keys(tmp_path / "joint.h5mu", "mod/rna/obsm") == ["spatial"]
+
+
+@readers
+def test_tissue_images_are_named_as_left_out(tmp_path: Path, read: Reader) -> None:
+    adata = _adata()
+    adata.uns["spatial"] = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        read(adata, tmp_path)
+    adata.uns["spatial"] = {"slide": {"images": {"hires": np.zeros((2, 2, 3))}}}
+    (tmp_path / "again").mkdir()
+    with pytest.warns(UserWarning, match=r"not imported from .*uns/spatial \("):
+        read(adata, tmp_path / "again")
 
 
 def _refused(source: Path, target: Path) -> str:
