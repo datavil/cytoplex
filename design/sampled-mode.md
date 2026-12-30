@@ -23,7 +23,8 @@ Any new argument or column name needs the user's approval before it is built.
 
 ## 2. Why
 
-At 1M cells the workflow takes 4 min 15 s and 4.8 GB (README). QC, normalization, variable genes and
+At 1M synthetic cells the workflow takes 4 min 15 s and 4.8 GB (README, a 16 GB M4), and at 1.25M
+real ones about 6 min and 7.6 GB (a 24 GB M4 Pro). QC, normalization, variable genes and
 PCA stream, so their time grows with the cells and their memory hardly does. The graph steps hold
 every cell in memory, and exact neighbour search compares all pairs of cells.
 
@@ -36,7 +37,7 @@ scanpy's clusters on the Human Lung Cell Atlas core.
 
 ## 3. What was measured
 
-Dec 30, 2026, cytoplex 0.6.0, on the Mac of the other benchmarks. Single runs.
+Dec 30, 2026, cytoplex 0.6.0, on an Apple M4 Pro with 24 GB. Single runs.
 
 **The route works today.** On the synthetic 100k cells, PCA ran on all cells, 20,000 of them were
 sampled, clustered and laid out, and `transfer_labels` labelled all 100k:
@@ -70,6 +71,18 @@ Three samples of each size:
   the wrong label.
 - Five rarer or closely related types own no cluster even when every cell is clustered, so this data
   cannot say how sampling treats them.
+
+**At 1.25M real cells** ([performance.md](../performance.md), [#113](https://github.com/datavil/cytoplex/issues/113)), labels from samples of
+50,000 to 200,000 took 40 to 115 s with the import, against 392 s for every cell. They agree with full
+clusterings nearly as well as those agree with each other (mean ARI 0.59 to 0.65, against 0.60 to 0.69), but
+they are worse:
+
+- modularity is 0.770 to 0.792, against 0.803 to 0.819;
+- transitional B cells (29,889) own a cluster in every full run and in none of the nine samples;
+- small, distinct types keep theirs: plasmablasts always, platelets in 8 of 9.
+
+So similar types merge before distinct rare ones vanish, and in this range the size of the sample
+mattered little. Whether a higher resolution on the sample brings the detail back is not known.
 
 ## 4. How the other cells get their label and position
 
@@ -161,7 +174,7 @@ Each is one commit with its tests and docs, and has its own issue.
 
 ## 8. What is not known
 
-- Accuracy on a real atlas of more than 16,382 cells. [#113](https://github.com/datavil/cytoplex/issues/113) measures it.
+- Whether a higher resolution, or a sample of more than 200,000 cells, keeps similar types apart (§3).
 - Whether `sample` and PCA stay within memory at 10M cells or more. Neither was run above 1M.
 - Graph indices are `uint32`, which allows 4.29 billion cells, so this is not a limit here.
 - Batch correction: `harmony_integrate` holds every cell too. Whether it can be fitted on a sample was

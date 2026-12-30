@@ -3981,3 +3981,65 @@ process per run. Peak: what the run adds to the process.
 - The estimate is far above the need: it prices `shared_neighbors` at its bound of 16 edges for each
   neighbour of a cell, and the CITE-seq samples `s1d1` and `s1d3` have about 4.
 - muon and Seurat were not timed.
+
+## Real data with 1.25M cells, against scanpy and scAtlasPy (#113)
+
+Dec 30, 2026, Apple M4 Pro (12 cores, 24 GB), cytoplex 0.6.0, scanpy 1.12.5, scAtlasPy 1.0.0 (Python 3.11,
+DuckDB 1.5.3). Not the 16 GB M4 of the 1M runs above. The data is
+[one blood atlas](https://cellxgene.cziscience.com/e/3faad104-2ab8-4434-816d-474d8d2641db.cxg/) on
+CELLxGENE: 1,248,980 cells, 35,528 genes, 1.18e9 counts, 981 donors, 29 annotated cell types, no batch
+correction. It was saved again with `int32` indices, which spares scanpy a third of the matrix's memory.
+All tools keep every cell. One process per run, one after another, under `guard.py`; default threads.
+The scripts are in [#113](https://github.com/datavil/cytoplex/issues/113).
+
+**Whole workflow from the `.h5ad`,** to clusters and UMAP. cytoplex includes 17 s of `convert`:
+
+| Run | Time | Peak memory | Clusters | UMAP of |
+| --- | ---: | ---: | ---: | --- |
+| cytoplex, exact neighbours | 392 s | 7.6 GB | 19 | every cell |
+| cytoplex, approximate neighbours (2 runs) | 351 and 399 s | 7.4 and 8.0 GB | 19 and 21 | every cell |
+| scanpy | 658 s | 15.9 GB, and 1.7 GB of swap | 21 | every cell |
+| scAtlasPy, defaults | 353 s | 11.0 GB | 17 | 200,000 cells, the rest predicted |
+| cytoplex, sample of 200,000 (4 runs) | 67 to 115 s | up to 4.2 GB | 16 or 17 | the sample only |
+| cytoplex, sample of 100,000 (4 runs) | 49 to 64 s | up to 3.6 GB | 17 or 18 | the sample only |
+| cytoplex, sample of 50,000 (3 runs) | 40 to 43 s | 3.4 GB | 15 to 17 | the sample only |
+
+The slowest runs of 100,000 and 200,000 cells took about twice the time of the others, at a high load
+that was not explained; a repeat of each was as fast as the rest.
+
+| Step (s) | cytoplex, exact | cytoplex, approximate | scanpy | scAtlasPy |
+| --- | ---: | ---: | ---: | ---: |
+| Read or import | 17 | 17 | 3 | 87 |
+| Up to PCA | 9 | 9 | 44 | 44 |
+| Neighbours | 82 | 24 | 73 | in clustering |
+| Leiden, or scAtlasPy's Louvain | 154 | 164 and 220 | **38** | 78 |
+| UMAP | 125 | 125 and 132 | 500 | 145 |
+
+- **Leiden is the slowest step, and slower than scanpy's.** Three more seeds took 126 to 211 s. On 1M
+  synthetic cells it took 6.6 s, so that data hides it. scanpy ran its `igraph` flavour with
+  `n_iterations=2`; cytoplex runs until no cell moves, on one thread.
+- **scAtlasPy is as fast as cytoplex on every cell** here, though it clusters and lays out a sixth of the
+  cells. From a sample of the same size cytoplex is 3 to 5 times faster, without placing the other cells on
+  the UMAP.
+- **Approximate neighbours** found 99.97% of the exact ones (100,000 cells checked), in 24 s for 82 s.
+
+**Accuracy.** Modularity is of each run's labels on cytoplex's exact graph. ARI is the mean against four
+clusterings of every cell that differ in the seed; among themselves these agree at 0.60 to 0.69.
+
+| Labels | Modularity | ARI to full runs | ARI to cell types | Transitional B cells (29,889) own a cluster | Conventional dendritic cells (4,570) |
+| --- | ---: | ---: | ---: | --- | --- |
+| cytoplex, every cell, exact, 4 seeds | 0.803 to 0.819 | 0.60 to 0.69 | 0.37 to 0.44 | 4 of 4 | 3 of 4 |
+| scanpy | 0.813 | 0.67 | 0.36 | yes | yes |
+| scAtlasPy | 0.780 | 0.62 | 0.40 | no | no |
+| sample of 200,000, 3 seeds | 0.778 to 0.792 | 0.62 to 0.65 | 0.39 to 0.40 | 0 of 3 | 0 of 3 |
+| sample of 100,000, 3 seeds | 0.787 to 0.788 | 0.60 to 0.62 | 0.39 to 0.40 | 0 of 3 | 1 of 3 |
+| sample of 50,000, 3 seeds | 0.770 to 0.782 | 0.59 to 0.64 | 0.38 to 0.42 | 0 of 3 | 0 of 3 |
+
+- **A sample costs detail.** Its modularity is below every full run's, and it gives fewer clusters at the
+  same resolution. A higher resolution for the sample was not tried.
+- **Small and distinct types survive.** Plasmablasts (3,754) and plasmacytoid dendritic cells (1,897) own a
+  cluster in every run; platelets (1,810) in all but one sample of 50,000.
+- Six types of fewer than 800 cells own a cluster in no run, of any tool.
+- A type "owns" a cluster when it is the most frequent type in it. The types come from the authors'
+  reference mapping, not from sorting, so they are no ground truth.
+- **UMAP trustworthiness** (10,000 cells, 15 neighbours): cytoplex 0.912, scanpy 0.911, scAtlasPy 0.906.
