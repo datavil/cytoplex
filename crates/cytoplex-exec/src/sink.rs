@@ -352,13 +352,13 @@ fn computed_lineage(
         if node.changes_axis() == Some(other) {
             unchanged = false;
         }
-        let writes = match node {
-            Plan::MapElementwise(map) => map.params().writes_layer(),
-            Plan::CrossCell(cross_cell) => cross_cell.params().writes_layer(),
-            _ => None,
-        };
-        if let Some(layer) = writes {
-            rewritten.push(layer);
+        match node {
+            Plan::MapElementwise(map) => rewritten.extend(map.params().writes_layer()),
+            Plan::CrossCell(cross_cell) => {
+                rewritten.extend(cross_cell.params().writes_layer());
+                rewritten.extend(cross_cell.params().writes_side_layers());
+            }
+            _ => {}
         }
     }
     None

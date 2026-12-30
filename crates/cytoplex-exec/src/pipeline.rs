@@ -1289,8 +1289,8 @@ impl Pipeline {
                 columns.push("cell_id");
                 Some(tables.cells(&columns)?)
             };
-            // The features a `pca` over a feature set uses, among the features present here
-            // (as a QC metric's feature set, task 6.14).
+            // The features a `pca` or `velocity` over a feature set uses, among the features
+            // present here (as a QC metric's feature set, task 6.14).
             let feature_set = match cross_cell.feature_set() {
                 Some(features) => Some(FeatureSet::evaluate(
                     tables.features()?.table(),
@@ -1333,7 +1333,7 @@ impl Pipeline {
                 // The background of the features that reach it (issue #61).
                 dsb.set_features(&tables.features()?.ids(&self.store)?)?;
             }
-            let input = BTreeSet::from([cross_cell.input_layer().to_owned()]);
+            let input = cross_cell.input_layers();
             // The input read once and held for every pass (task 5.12), if the physical
             // plan holds it; dropped when the passes end.
             let held = if self.held.contains(&cross_cell.node) {
@@ -1429,6 +1429,24 @@ impl Pipeline {
                     NodeStatistics::TransferLabels(Box::new(found)),
                 );
                 operators.extend(columns);
+                continue;
+            }
+            if let Accumulator::NeighborMoments(moments) = accumulator {
+                let CrossCellKind::Moments { graph, .. } = &cross_cell.kind else {
+                    unreachable!("the accumulator comes from CrossCellStage::accumulator")
+                };
+                let graph = members.keyed_graph(graph, &statistics)?;
+                operators.push(Operator::Moments(moments.finish(&graph)?));
+                continue;
+            }
+            if let Accumulator::Velocity(velocity) = accumulator {
+                let (found, velocities) = velocity.finish();
+                // In the feature table later steps read, as `highly_variable_genes`' columns.
+                (tables.features()?).set_columns(&found.columns, &self.store)?;
+                statistics
+                    .nodes
+                    .insert(cross_cell.node, NodeStatistics::Velocity(Box::new(found)));
+                operators.push(Operator::Velocity(velocities));
                 continue;
             }
             if let Accumulator::Ambient(ambient) = accumulator {
@@ -1869,6 +1887,26 @@ fn lower_node(
                 let kind = CrossCellKind::Ambient {
                     layer: layer.clone(),
                     into: into.clone(),
+                    params: params.clone(),
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::VelocityMoments { params } => {
+                let kind = CrossCellKind::Moments {
+                    params: params.clone(),
+                    // Resolved by `resolve_members`.
+                    graph: GraphSource::Stored {
+                        name: params.graph.clone(),
+                    },
+                };
+                Ok(Some(Stage::CrossCell(CrossCellStage::new(
+                    index, passes, kind,
+                ))))
+            }
+            CrossCellOp::Velocity { params } => {
+                let kind = CrossCellKind::Velocity {
                     params: params.clone(),
                 };
                 Ok(Some(Stage::CrossCell(CrossCellStage::new(
@@ -2643,6 +2681,15 @@ fn resolve_members(
         );
         match stage {
             Stage::CrossCell(cross_cell) => {
+                if let CrossCellKind::Moments { params, graph } = &mut cross_cell.kind {
+                    let name = &params.graph;
+                    let (source, _) = graphs
+                        .get(name)
+                        .ok_or_else(|| missing("graph", name, "velocity_moments"))?;
+                    refuse_distances(source, name, "velocity_moments")?;
+                    // The pass gathers the cells that reach it: no `filtered` is needed.
+                    *graph = source.clone();
+                }
                 if let Operation::Node(logical) = nodes[cross_cell.node].operation()
                     && let Plan::CrossCell(node) = &**logical
                 {

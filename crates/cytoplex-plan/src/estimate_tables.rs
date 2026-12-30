@@ -36,6 +36,7 @@ use crate::filter::Predicate;
 use crate::members::for_each_leaf;
 use crate::optimized_plan::{Operation, OptimizedNode};
 use crate::plan::Plan;
+use crate::velocity::Velocity;
 use crate::with_columns::Columns;
 
 /// Bytes a `String` table value holds in memory the estimate assumes: Polars' 16-byte
@@ -123,7 +124,7 @@ fn node_tables(plan: &Plan) -> (bool, bool) {
         },
         Plan::SelectFeatures(_) => (false, true),
         Plan::Sink(_) => (true, true),
-        // A `pca` over a feature set evaluates its predicate on the feature table.
+        // A `pca` or `velocity` over a feature set evaluates its predicate on the feature table.
         Plan::CrossCell(node) => (
             false,
             matches!(
@@ -131,6 +132,11 @@ fn node_tables(plan: &Plan) -> (bool, bool) {
                 CrossCellOp::Pca {
                     features: Some(_),
                     ..
+                } | CrossCellOp::Velocity {
+                    params: Velocity {
+                        features: Some(_),
+                        ..
+                    },
                 }
             ),
         ),

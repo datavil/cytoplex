@@ -386,6 +386,8 @@ def _docstrings() -> dict[str, tuple[str | None, str | None]]:
         "weighted_neighbors",
         "diffmap",
         "dpt",
+        "velocity_moments",
+        "velocity",
         "scrublet",
         "score_genes",
         "score_genes_cell_cycle",

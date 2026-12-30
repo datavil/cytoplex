@@ -25,7 +25,8 @@ use cytoplex_plan::{
     ClusterMethod, CountTarget, Diffmap, Dpt, Dsb, GeneSet, GeneSetMethod, GivenValues, HvgFlavor,
     LabelReference, Metric, NeighborSearch, Neighbors, PLAN_JSON_VERSION, PearsonResiduals, Plan,
     ReferenceScaling, RestrictTo, SampleSize, ScoreGeneSets, ScoreGenes, Scrublet, Sink,
-    TransferLabels, Tsne, TsneInit, Umap, UmapInit, WeightedNeighbors, WithEmbedding,
+    TransferLabels, Tsne, TsneInit, Umap, UmapInit, Velocity, VelocityMoments, WeightedNeighbors,
+    WithEmbedding,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -788,6 +789,34 @@ fn corpus() -> Vec<Arc<Plan>> {
             )
             .unwrap(),
         );
+    }
+    // RNA velocity, with scVelo's names and others.
+    {
+        let mut plan = Arc::clone(&base);
+        for name in ["spliced", "unspliced"] {
+            plan = plan
+                .normalize_total(Some(1e4), Some("counts"), name)
+                .unwrap();
+        }
+        let graph = plan.neighbors(neighbors(None)).unwrap();
+        let moments = graph.velocity_moments(VelocityMoments::default()).unwrap();
+        plans.push(moments.velocity(Velocity::default()).unwrap());
+        let features = FeatureExpr::column("feature_id")
+            .null_test(NullTest::IsNotNull)
+            .unwrap();
+        plans.push(
+            moments
+                .velocity(Velocity {
+                    into: "Other.v-1".to_owned(),
+                    percentile: 0.1 + 0.2,
+                    min_r2: -1.5,
+                    min_ratio: 0.0,
+                    features: Some(features),
+                    ..Velocity::default()
+                })
+                .unwrap(),
+        );
+        plans.push(moments);
     }
     // Sinks end plans.
     for sink in [

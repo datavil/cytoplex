@@ -29,6 +29,8 @@
 //!   per cell (issue #60, see `clr.rs`).
 //! - `normalize_dsb` writes layer `into`, dense, and is per-cell without `denoise` (issue #61,
 //!   see `dsb.rs`).
+//! - `velocity_moments` writes two dense layers and `velocity` one, with feature columns
+//!   (issue #90, see `velocity_moments.rs` and `velocity.rs`).
 //! - `scrublet` adds the cell columns of its doublet scores (`Float64`) and calls
 //!   (`Boolean`), replacing columns of the same names (task 6.12, see `scrublet.rs`).
 //! - `downsample_counts` writes layer `into` (`uint32`) with at most the input's `nnz`, and is
@@ -42,8 +44,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use cytoplex_core::{
-    Axis, CellExpr, ColumnDtype, ColumnSchema, EmbeddingSchema, ExprDtype, ExprNode, FeatureExpr,
-    FloatDtype, LayerDtype, LayerSchema, Source,
+    Axis, CellExpr, ColumnDtype, ColumnSchema, EmbeddingSchema, ExprNode, FeatureExpr, FloatDtype,
+    LayerDtype, LayerSchema, Source,
 };
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
@@ -64,6 +66,8 @@ use crate::regress_out::Regressors;
 use crate::scrublet::Scrublet;
 use crate::tfidf::Tfidf;
 use crate::transfer_labels::TransferLabels;
+use crate::velocity::Velocity;
+use crate::velocity_moments::VelocityMoments;
 
 /// The flavour of `highly_variable_genes` (scanpy's `flavor`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -247,6 +251,16 @@ pub enum CrossCellOp {
         /// The reference, the search and the names written.
         params: TransferLabels,
     },
+    /// The means of two layers over each cell's neighbours, as two layers (issue #90).
+    VelocityMoments {
+        /// The layers read, the graph and the layers written.
+        params: VelocityMoments,
+    },
+    /// RNA velocities of the steady-state model from two layers of moments (issue #90).
+    Velocity {
+        /// The layers read, scVelo's arguments and the layer written.
+        params: Velocity,
+    },
     /// The counts of `layer` less the ambient ones, as layer `into` (issue #39).
     RemoveAmbient {
         /// The input layer (counts).
@@ -260,11 +274,11 @@ pub enum CrossCellOp {
 
 /// `pca`'s feature set as JSON: the expression's entries ([`ExprJson`]), as the plan JSON
 /// writes it.
-mod feature_set_json {
+pub(crate) mod feature_set_json {
     use cytoplex_core::{ExprJson, FeatureExpr};
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
-    pub(super) fn serialize<S: Serializer>(
+    pub(crate) fn serialize<S: Serializer>(
         features: &Option<FeatureExpr>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
@@ -274,7 +288,7 @@ mod feature_set_json {
             .serialize(serializer)
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<FeatureExpr>, D::Error> {
         Option::<ExprJson>::deserialize(deserializer)?
@@ -396,6 +410,8 @@ impl LogicalNode for CrossCell {
             CrossCellOp::AnnotateCellTypes { .. } => "ANNOTATE_CELL_TYPES",
             CrossCellOp::TransferLabels { .. } => "TRANSFER_LABELS",
             CrossCellOp::RemoveAmbient { .. } => "REMOVE_AMBIENT",
+            CrossCellOp::VelocityMoments { .. } => "VELOCITY_MOMENTS",
+            CrossCellOp::Velocity { .. } => "VELOCITY",
             CrossCellOp::NormalizePearsonResiduals { .. } => "NORMALIZE_PEARSON_RESIDUALS",
             CrossCellOp::RegressOut { .. } => "REGRESS_OUT",
         }
@@ -417,6 +433,8 @@ impl LogicalNode for CrossCell {
             CrossCellOp::AnnotateCellTypes { .. } => "annotate_cell_types",
             CrossCellOp::TransferLabels { .. } => "transfer_labels",
             CrossCellOp::RemoveAmbient { .. } => "remove_ambient",
+            CrossCellOp::VelocityMoments { .. } => "velocity_moments",
+            CrossCellOp::Velocity { .. } => "velocity",
             CrossCellOp::NormalizePearsonResiduals { .. } => "normalize_pearson_residuals",
             CrossCellOp::RegressOut { .. } => "regress_out",
         }
@@ -541,6 +559,8 @@ impl LogicalNode for CrossCell {
                     output.scale_embeddings, output.drop_first
                 )
             }
+            CrossCellOp::VelocityMoments { params } => write!(formatter, "{params}"),
+            CrossCellOp::Velocity { params } => write!(formatter, "{params}"),
             CrossCellOp::Scrublet { layer, params } => write!(formatter, "{layer:?} {params}"),
             CrossCellOp::ScoreGenes { layer, params } => write!(formatter, "{layer:?} {params}"),
             CrossCellOp::ScoreGeneSets { layer, params } => write!(formatter, "{layer:?} {params}"),
@@ -673,6 +693,8 @@ impl Transform for CrossCell {
                 let width = pca_components(*n_components, pca_limit(input));
                 with_decomposition(input, into, width.saturating_sub(output.dropped()))
             }
+            CrossCellOp::VelocityMoments { params } => params.output_schema(input),
+            CrossCellOp::Velocity { params } => params.output_schema(input),
             CrossCellOp::Scrublet { params, .. } => with_cell_columns(input, params.columns()),
             CrossCellOp::ScoreGenes { params, .. } => with_cell_columns(input, params.columns()),
             CrossCellOp::ScoreGeneSets { params, .. } => with_cell_columns(input, params.columns()),
@@ -708,7 +730,10 @@ impl Transform for CrossCell {
             | CrossCellOp::Tfidf { into, .. }
             | CrossCellOp::NormalizeClr { into, .. }
             | CrossCellOp::NormalizeDsb { into, .. } => Some(into),
-            CrossCellOp::HighlyVariableGenes { .. }
+            // `writes_side_layers`.
+            CrossCellOp::VelocityMoments { .. }
+            | CrossCellOp::Velocity { .. }
+            | CrossCellOp::HighlyVariableGenes { .. }
             | CrossCellOp::Pca { .. }
             | CrossCellOp::Lsi { .. }
             | CrossCellOp::Scrublet { .. }
@@ -716,6 +741,14 @@ impl Transform for CrossCell {
             | CrossCellOp::ScoreGeneSets { .. }
             | CrossCellOp::AnnotateCellTypes { .. }
             | CrossCellOp::TransferLabels { .. } => None,
+        }
+    }
+
+    fn writes_side_layers(&self) -> Vec<&str> {
+        match &self.op {
+            CrossCellOp::VelocityMoments { params } => params.layers_into().to_vec(),
+            CrossCellOp::Velocity { params } => vec![&params.into],
+            _ => Vec::new(),
         }
     }
 
@@ -733,6 +766,8 @@ impl Transform for CrossCell {
             | CrossCellOp::Scrublet { .. }
             | CrossCellOp::ScoreGenes { .. }
             | CrossCellOp::RemoveAmbient { .. }
+            | CrossCellOp::VelocityMoments { .. }
+            | CrossCellOp::Velocity { .. }
             | CrossCellOp::ScoreGeneSets { .. }
             | CrossCellOp::AnnotateCellTypes { .. }
             | CrossCellOp::TransferLabels { .. } => None,
@@ -885,26 +920,7 @@ impl Plan {
         self.check_open("pca")?;
         let layer = self.input_layer("pca", layer)?;
         let features = match features {
-            Some(features) => {
-                let features = self.resolve(features)?;
-                if features.dtype() != ExprDtype::Boolean || !features.is_metadata_only() {
-                    let got = if features.dtype() == ExprDtype::Boolean {
-                        "a boolean expression that reads matrix or embedding values".to_owned()
-                    } else {
-                        format!("a {} expression", features.dtype().name())
-                    };
-                    return Err(CytoplexError::ExpressionOperand {
-                        operation: "pca(features=...)".to_owned(),
-                        accepted: "a boolean expression on feature-table columns, such as \
-                                   feature_column('highly_variable') (store anything else as \
-                                   a feature column with with_features first)"
-                            .to_owned(),
-                        got,
-                        operand: features.to_string(),
-                    });
-                }
-                Some(features)
-            }
+            Some(features) => Some(self.resolve_feature_set("pca", features)?),
             None => None,
         };
         let n_components = n_components.into();

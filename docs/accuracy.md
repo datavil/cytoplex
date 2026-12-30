@@ -59,6 +59,8 @@ row in [deviations.md](../deviations.md), with the reason.
   calls them. speckle itself was not run.
 - **Genes along a pseudotime**: `differential_expression_along` is compared with R's `lm` and `anova` and with
   numpy, which compute the same test. It was not compared with tradeSeq, which fits another model.
+- **RNA velocity**: `velocity_moments` and `velocity` are compared with scVelo's formulas written in numpy and with
+  simulated cells whose rates are known. scVelo itself was not run, and no real sample was used.
 - **DESeq2**: R stops its search for a gene's dispersion a little before the best value, so the numbers differ
   slightly from cytoplex's. The same genes are significant in all five comparisons.
 - **Kinds of data**: most real data here is one sample of human blood, pbmc3k. There are also two

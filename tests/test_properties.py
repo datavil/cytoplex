@@ -687,6 +687,32 @@ def _remove_ambient(data: st.DataObject, chain: _Chain) -> _Chain | None:
     return atlas and chain.add(atlas, f"remove_ambient({layer}, {clusters}->{into})")
 
 
+def _velocity(data: st.DataObject, chain: _Chain) -> _Chain | None:
+    layers = st.sampled_from(("spliced", *chain.layers))
+    spliced = data.draw(layers, label="spliced")
+    unspliced = data.draw(layers, label="unspliced")
+    scaled = attempt(
+        lambda: chain.atlas.normalize_total(into="spliced").normalize_total(
+            layer="counts", into="counts"
+        )
+    )
+    into = data.draw(st.sampled_from(("velocity", "counts")), label="into")
+    percentile = data.draw(st.sampled_from((0, 50, 95, 100)), label="percentile")
+    atlas = attempt(
+        lambda: (
+            (scaled or chain.atlas)
+            .velocity_moments(
+                spliced=spliced,
+                unspliced=unspliced,
+                spliced_into="Ms",
+                unspliced_into="Mu",
+            )
+            .velocity(into=into, percentile=percentile)
+        )
+    )
+    return atlas and chain.add(atlas, f"velocity({spliced}, {unspliced}->{into})")
+
+
 _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _with_cells,
     _with_features,
@@ -713,6 +739,7 @@ _STEPS: tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...] = (
     _cell_types,
     _transfer_labels,
     _remove_ambient,
+    _velocity,
 )
 
 
@@ -757,7 +784,7 @@ _STAGES: tuple[tuple[Callable[[st.DataObject, _Chain], _Chain | None], ...], ...
     ),
     (_pca, _lsi),
     (_neighbors,),
-    (_cluster, _umap),
+    (_cluster, _umap, _velocity),
     (_cluster, _umap, _scrublet, _with_cells),
 )
 

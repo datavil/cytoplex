@@ -18,6 +18,7 @@ use cytoplex_error::CytoplexError;
 use crate::cross_cell::loadings_name;
 use crate::metacells::centroids_name;
 use crate::plan::Plan;
+use crate::velocity::velocity_columns;
 
 /// A step that writes a member named after itself when called without `into=`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +35,12 @@ pub enum ChainStep {
     RegressOut,
     /// `remove_ambient`, into the layer `corrected`.
     RemoveAmbient,
+    /// `velocity_moments`, the spliced moments into the layer `Ms` (scVelo's name).
+    SplicedMoments,
+    /// `velocity_moments`, the unspliced moments into the layer `Mu`.
+    UnsplicedMoments,
+    /// `velocity`, into the layer `velocity` (and the feature columns named after it).
+    Velocity,
     /// `tfidf`, into the layer `tfidf`.
     Tfidf,
     /// `normalize_clr`, into the layer `clr`.
@@ -88,6 +95,8 @@ impl ChainStep {
             Self::NormalizePearsonResiduals => "normalize_pearson_residuals",
             Self::RegressOut => "regress_out",
             Self::RemoveAmbient => "remove_ambient",
+            Self::SplicedMoments | Self::UnsplicedMoments => "velocity_moments",
+            Self::Velocity => "velocity",
             Self::Tfidf => "tfidf",
             Self::NormalizeClr => "normalize_clr",
             Self::NormalizeDsb => "normalize_dsb",
@@ -119,6 +128,9 @@ impl ChainStep {
             Self::NormalizeDsb => "dsb",
             Self::DownsampleCounts => "downsampled",
             Self::Lsi => "X_lsi",
+            Self::SplicedMoments => "Ms",
+            Self::UnsplicedMoments => "Mu",
+            Self::Velocity => "velocity",
             Self::Pca => "X_pca",
             Self::Umap => "X_umap",
             Self::Tsne => "X_tsne",
@@ -144,6 +156,9 @@ impl ChainStep {
             | Self::DownsampleCounts
             | Self::RegressOut
             | Self::RemoveAmbient
+            | Self::SplicedMoments
+            | Self::UnsplicedMoments
+            | Self::Velocity
             | Self::Tfidf => Written::Layer,
             Self::Pca
             | Self::Lsi
@@ -169,7 +184,7 @@ impl Plan {
     /// # Errors
     /// `CP-E216` when `into` is `None` and this plan ends in a sink; `CP-E220` when `into` is `None` and the plan already has a member of that kind
     /// with the default name, compared ignoring case (for `pca` and `lsi`, also its
-    /// `<into>_loadings` feature embedding).
+    /// `<into>_loadings` feature embedding; for `velocity`, its feature columns).
     pub fn into_or_default(
         &self,
         step: ChainStep,
@@ -205,6 +220,13 @@ impl Plan {
         if step == ChainStep::Metacells {
             let embeddings = schema.embeddings.iter().map(|m| m.name.as_str()).collect();
             names.push(("embedding", embeddings, centroids_name(name)));
+        }
+        if step == ChainStep::Velocity {
+            let columns = schema.features.columns.iter();
+            let columns: Vec<&str> = columns.map(|column| column.name.as_str()).collect();
+            for column in velocity_columns(name) {
+                names.push(("feature column", columns.clone(), column));
+            }
         }
         for (kind, existing, written) in &names {
             if let Some(other) = existing

@@ -1,4 +1,4 @@
-//! The `features=` argument of `Atlas.pca` (issue #73): `"auto"` (the default), `None` or a
+//! The `features=` argument of `Atlas.pca` (issue #73) and `Atlas.velocity` (issue #90): `"auto"` (the default), `None` or a
 //! boolean `FeatureExpr`.
 //!
 //! Does: take the argument from Python ([`PcaFeatures`]) and turn `"auto"` into the
@@ -45,10 +45,9 @@ impl PcaFeatures {
     }
 }
 
-impl<'a, 'py> FromPyObject<'a, 'py> for PcaFeatures {
-    type Error = PyErr;
-
-    fn extract(object: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+impl PcaFeatures {
+    /// The argument `object` of `method`.
+    fn read(object: Borrowed<'_, '_, PyAny>, method: &str) -> PyResult<Self> {
         if object.is_none() {
             return Ok(Self::Every);
         }
@@ -61,11 +60,47 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PcaFeatures {
             return Ok(Self::Auto);
         }
         let error = wrong_type(
-            "pca",
+            method,
             "'auto', a boolean FeatureExpr or None",
             &object.to_owned(),
         );
         Err(to_py_err(object.py(), &error))
+    }
+}
+
+/// [`PcaFeatures`] as `velocity` takes them: its errors name that method.
+#[derive(Debug, Clone)]
+pub struct VelocityFeatures(pub PcaFeatures);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for PcaFeatures {
+    type Error = PyErr;
+
+    fn extract(object: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        Self::read(object, "pca")
+    }
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for VelocityFeatures {
+    type Error = PyErr;
+
+    fn extract(object: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        PcaFeatures::read(object, "velocity").map(Self)
+    }
+}
+
+impl pyo3_stub_gen::PyStubType for VelocityFeatures {
+    fn type_output() -> pyo3_stub_gen::TypeInfo {
+        PcaFeatures::type_output()
+    }
+}
+
+impl<'py> IntoPyObject<'py> for VelocityFeatures {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.0.into_pyobject(py)
     }
 }
 

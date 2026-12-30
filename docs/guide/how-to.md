@@ -919,6 +919,67 @@ Polars frame write `pl.col`; on an atlas write `cp.col`.
     genes seen in few cells first (30 or fewer): a handful of cells close together looks like a
     peak.
 
+-   ### RNA velocity
+
+    ```python
+    rng = np.random.default_rng(0)
+    gamma = np.array([0.4, 0.6, 1.5, 2.0])  # how fast four genes are degraded
+    u, s = np.zeros((2, 800, 4))
+    for i in range(1, 800):  # switched on in the first cell, off in the middle one
+        u[i] = u[i - 1] + 0.02 * ((400 if i < 400 else 0) - u[i - 1])
+        s[i] = s[i - 1] + 0.02 * (u[i - 1] - gamma * s[i - 1])
+    steady = np.full((800, 6), 5000)  # six genes that do not change
+    spliced = rng.poisson(np.hstack([s, steady])).astype(np.float32)
+    unspliced = rng.poisson(np.hstack([u, steady])).astype(np.float32)
+    cells = cp.from_anndata(
+        ad.AnnData(spliced, layers={"spliced": spliced, "unspliced": unspliced}),
+        "velocity.cpx",
+        overwrite=True,
+    )
+
+    velocity = (
+        cells.normalize_total(layer="spliced", into="spliced")
+        .normalize_total(layer="unspliced", into="unspliced")
+        .normalize_total(layer="counts")
+        .log1p()
+        .pca(n_components=2, seed=0)
+        .neighbors(n_neighbors=30)
+        .velocity_moments()  # the layers "Ms" and "Mu"
+        .velocity()  # the layer "velocity"
+    )
+    fits = pl.col("velocity_gamma", "velocity_r2").round(2)
+    velocity.features.to_polars().select("feature_id", fits, "velocity_genes").head(4)
+    ```
+
+    ```text
+    shape: (4, 4)
+    ┌────────────┬────────────────┬─────────────┬────────────────┐
+    │ feature_id ┆ velocity_gamma ┆ velocity_r2 ┆ velocity_genes │
+    │ ---        ┆ ---            ┆ ---         ┆ ---            │
+    │ str        ┆ f64            ┆ f64         ┆ bool           │
+    ╞════════════╪════════════════╪═════════════╪════════════════╡
+    │ 0          ┆ 0.44           ┆ 0.43        ┆ true           │
+    │ 1          ┆ 0.62           ┆ 0.67        ┆ true           │
+    │ 2          ┆ 1.46           ┆ 0.92        ┆ true           │
+    │ 3          ┆ 1.87           ┆ 0.95        ┆ true           │
+    └────────────┴────────────────┴─────────────┴────────────────┘
+    ```
+
+    As scVelo's `pp.moments` and `tl.velocity(mode="deterministic")`. `velocity_gamma` is the
+    degradation rate relative to that of splicing (here 0.4, 0.6, 1.5 and 2). In the layer
+    `velocity`, a gene above 0 is being switched on in that cell, and one below 0 off. Use only
+    the genes with `velocity_genes`: the line fits the others badly.
+
+    On your data, the atlas needs the layers `spliced` and `unspliced`, as velocyto or
+    alevin-fry count them. Normalize both **before** any filter. Then add `highly_variable_genes()`
+    after `log1p()` and keep those genes with `filter(cp.feature_column("highly_variable"))` before
+    `velocity_moments()`: `Ms` and `Mu` hold a number for nearly every cell and gene. To use the
+    result again, save it with `sink_zarr`.
+
+    **The model assumes** that some cells have reached a steady state for each gene. A gene still
+    rising in every cell gets a rate that is too high. scVelo's own default is another model
+    (`mode="stochastic"`), so its numbers differ from these.
+
 </div>
 
 ## Find gene sets

@@ -18,7 +18,8 @@ use cytoplex_plan::{
     Cluster, ClusterMethod, CountTarget, CrossCellOp, Diffmap, Dpt, Dsb, ElementwiseOp,
     GeneSetMethod, HvgFlavor, Lsi, Metric, NeighborSearch, Neighbors, NodeId, PearsonResiduals,
     Plan, PlanSchema, SampleCells, SampleSize, ScoreGeneSets, ScoreGenes, Sink, SparseMember,
-    Tfidf, Transform, Tsne, Umap, UmapInit, WeightedNeighbors, column_dtype, hvg_columns,
+    Tfidf, Transform, Tsne, Umap, UmapInit, Velocity, VelocityMoments, WeightedNeighbors,
+    column_dtype, hvg_columns,
 };
 
 const SCHEMA: &str = r#"{
@@ -1020,6 +1021,53 @@ fn cell_types_are_labels_of_the_models_genes() {
             .unwrap_err(),
     ] {
         assert_eq!(error.code(), "CP-E215");
+    }
+}
+
+#[test]
+fn velocity_adds_layers_that_no_step_reads_by_default() {
+    let plan = layered();
+    let plan = (plan.normalize_total(Some(1e4), Some("counts"), "spliced"))
+        .and_then(|plan| plan.normalize_total(Some(1e4), Some("counts"), "unspliced"))
+        .unwrap();
+    let moments = plan.velocity_moments(VelocityMoments::default()).unwrap();
+    assert_eq!(
+        first_line(&moments),
+        "VELOCITY_MOMENTS \"spliced\", \"unspliced\" on \"connectivities\" -> \"Ms\", \"Mu\""
+    );
+    let velocity = moments.velocity(Velocity::default()).unwrap();
+    let schema = velocity.output_schema();
+    for name in ["Ms", "Mu", "velocity"] {
+        assert_eq!(schema.layer(name).unwrap().dtype, LayerDtype::Float32);
+    }
+    for (name, dtype) in [
+        ("velocity_gamma", ColumnDtype::Float64),
+        ("velocity_r2", ColumnDtype::Float64),
+        ("velocity_genes", ColumnDtype::Boolean),
+    ] {
+        assert_eq!(schema.column(Axis::Features, name).unwrap().dtype, dtype);
+    }
+    // The next step reads what it did before.
+    let scaled =
+        |plan: &Arc<Plan>| first_line(&plan.scale(None, "scaled", true, None).unwrap()).to_owned();
+    assert_eq!(scaled(&velocity), scaled(&plan));
+    // The missing layer is named, integer counts and one layer twice are refused.
+    let with = |spliced: &str, unspliced: &str| {
+        plan.velocity_moments(VelocityMoments {
+            spliced: spliced.to_owned(),
+            unspliced: unspliced.to_owned(),
+            ..VelocityMoments::default()
+        })
+        .unwrap_err()
+    };
+    for (error, code, part) in [
+        (with("exon", "unspliced"), "CP-E109", "exon"),
+        (with("spliced", "intron"), "CP-E109", "intron"),
+        (with("counts", "unspliced"), "CP-E215", "integer counts"),
+        (with("spliced", "spliced"), "CP-E215", "same layer"),
+    ] {
+        assert_eq!(error.code(), code);
+        assert!(error.to_string().contains(part), "{error}");
     }
 }
 

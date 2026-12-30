@@ -35,6 +35,7 @@ use crate::tfidf::TfidfStatistics;
 use crate::transfer_labels::TransferStatistics;
 use crate::tsne::TsneStatistics;
 use crate::umap::UmapStatistics;
+use crate::velocity::VelocityStatistics;
 use crate::weighted_neighbors::WeightedNeighborStatistics;
 
 pub use crate::scale::ScaleStatistics;
@@ -358,6 +359,8 @@ pub enum NodeStatistics {
     /// `annotate_cell_types`: the features scored over and the clusters' votes (issue #38;
     /// no statistics pass without clusters).
     CellTypes(Box<CellTypeStatistics>),
+    /// `velocity`: the features' rates and fits (issue #90).
+    Velocity(Box<VelocityStatistics>),
     /// `remove_ambient`: the contamination (issue #39).
     Ambient(Box<AmbientStatistics>),
     /// `transfer_labels`: the projected cells and their labels (issue #88).

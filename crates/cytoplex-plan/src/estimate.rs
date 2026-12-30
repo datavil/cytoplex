@@ -181,6 +181,8 @@ use crate::plan::Plan;
 use crate::plan_schema::{PlanSchema, SparseMember};
 use crate::sink::Sink;
 use crate::transfer_labels::TransferLabels;
+use crate::velocity::Velocity;
+use crate::velocity_moments::VelocityMoments;
 use crate::with_columns::Columns;
 
 /// Inner chunk size `K` of `indices` and `data` the estimate assumes: the store
@@ -1154,6 +1156,8 @@ fn held_input_bytes(node: &OptimizedNode, input: &PlanSchema, sizes: &BlockSizes
         | CrossCellOp::ScoreGeneSets { layer, .. }
         | CrossCellOp::AnnotateCellTypes { layer, .. }
         | CrossCellOp::TransferLabels { layer, .. } => layer,
+        // Never held: the moments are dense, and one pass gathers what they are taken from.
+        CrossCellOp::VelocityMoments { .. } | CrossCellOp::Velocity { .. } => return 0,
     };
     let Some(layer) = input.layer(layer) else {
         return 0;
@@ -1641,6 +1645,14 @@ fn reduction_bytes(node: &OptimizedNode, input: &PlanSchema, window: u128, n_blo
                 CrossCellOp::ScoreGenes { .. } | CrossCellOp::ScoreGeneSets { .. } => {
                     n_features * 16
                 }
+                // Its leaves hold the gathered rows, counted in `statistics_bytes`.
+                CrossCellOp::VelocityMoments { .. } => 0,
+                // Its sums and maxima per feature, or the values above the percentile of a
+                // store cell block's cells (those joined are in `statistics_bytes`).
+                CrossCellOp::Velocity { params } => {
+                    let block = u128::from(input.atlas().tiling.cell_block_size);
+                    n_features * (48 + 4 * (2 * above_percentile(params, input)).min(block))
+                }
                 // Its leaves hold a total per cell, counted in `statistics_bytes`.
                 CrossCellOp::DownsampleCounts { .. } => 0,
             },
@@ -1744,6 +1756,40 @@ fn ambient_bytes(params: &AmbientRna, input: &PlanSchema) -> u128 {
         + ranks
 }
 
+/// What `velocity_moments` holds (issue #90): the stored values of its two layers (a
+/// position and a value each), each cell's position and row pointers, and the neighbours of
+/// each cell, beside the graph as read and between the cells that reach the step.
+fn moments_bytes(params: &VelocityMoments, input: &PlanSchema) -> u128 {
+    let atlas = input.atlas();
+    let layers: u128 = [&params.spliced, &params.unspliced]
+        .into_iter()
+        .filter_map(|name| input.layer(name))
+        .map(|layer| u128::from(layer.nnz) * (4 + layer_value_bytes(layer.dtype)))
+        .sum();
+    let graph = (input.graph(&params.graph)).map_or(0, |graph| {
+        2 * graph_bytes(atlas, graph) + u128::from(graph.nnz) * 4
+    });
+    layers + graph + u128::from(atlas.n_cells) * 64
+}
+
+/// The most cells from the percentile of a `velocity` up, by its feature's moments.
+fn above_percentile(params: &Velocity, input: &PlanSchema) -> u128 {
+    let n_cells = u128::from(input.atlas().n_cells);
+    let above = n_cells as f64 * (1.0 - params.percentile / 100.0);
+    (above.ceil() as u128 + 2).min(n_cells)
+}
+
+/// What `velocity` keeps (issue #90): its features' sums, and while its second pass runs the
+/// values from the percentile up (`float32`). The subtrees of the reduction hold at most as
+/// many each, and together at most the cells; a vector may have twice the room it needs.
+/// With 1 cell in 20 above, 5 subtrees are full and the smaller ones add up to less than
+/// one more.
+fn velocity_bytes(params: &Velocity, input: &PlanSchema) -> u128 {
+    let n_cells = u128::from(input.atlas().n_cells);
+    let held = (6 * above_percentile(params, input)).min(n_cells);
+    u128::from(input.atlas().n_features) * (128 + 2 * 4 * held)
+}
+
 /// What `transfer_labels` keeps (issue #88): of the reference, its embedding (as stored and
 /// two `float32` copies), its labels, its loadings (as stored and as `float64`), its IDs and
 /// up to 4 cell blocks of its layer; per cell, its projected row (three times while the
@@ -1838,6 +1884,8 @@ fn statistics_bytes(node: &OptimizedNode, input: &PlanSchema) -> u128 {
                         + numbers as u128 * (16 + RECORDED_VALUE)
                 }
                 CrossCellOp::RemoveAmbient { params, .. } => ambient_bytes(params, input),
+                CrossCellOp::VelocityMoments { params } => moments_bytes(params, input),
+                CrossCellOp::Velocity { params } => velocity_bytes(params, input),
                 CrossCellOp::NormalizeDsb { params, .. } => dsb_bytes(params, input),
                 CrossCellOp::TransferLabels { params, .. } => transfer_bytes(params, input),
                 // The feature sums and IDs, then what a cell's features count for: the

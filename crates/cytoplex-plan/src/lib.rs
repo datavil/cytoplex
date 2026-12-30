@@ -97,6 +97,8 @@ mod tfidf;
 mod transfer_labels;
 mod tsne;
 mod umap;
+mod velocity;
+mod velocity_moments;
 mod weighted_neighbors;
 mod with_columns;
 mod with_default_layer;
@@ -169,6 +171,8 @@ pub use transfer_labels::{
 };
 pub use tsne::{TSNE_EXAGGERATED_EPOCHS, Tsne, TsneInit};
 pub use umap::{UMAP_MAX_COMPONENTS, Umap, UmapInit};
+pub use velocity::{VELOCITY_PASSES, Velocity, velocity_columns};
+pub use velocity_moments::VelocityMoments;
 pub use weighted_neighbors::{ModalityEmbedding, WeightedNeighbors};
 pub use with_columns::{Columns, WithColumns, column_dtype};
 pub use with_default_layer::WithDefaultLayer;

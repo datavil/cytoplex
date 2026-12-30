@@ -299,6 +299,12 @@ fn note(node: &Plan) -> Option<String> {
                  keep the features you need first, such as filter(feature_column(\
                  'highly_variable'))"
             )),
+            CrossCellOp::VelocityMoments { params } => Some(format!(
+                "densifies: {:?} and {:?} hold a value for every feature a neighbour of the \
+                 cell has (see estimate()); keep the features you need first, such as \
+                 filter(feature_column('highly_variable'))",
+                params.spliced_into, params.unspliced_into
+            )),
             _ => None,
         },
         _ => None,

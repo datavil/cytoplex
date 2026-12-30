@@ -78,6 +78,12 @@ pub trait Transform: LogicalNode {
         None
     }
 
+    /// Layers the node writes that no later step reads by default (stored columns computed
+    /// from one that already existed become stale, as with [`Transform::writes_layer`]).
+    fn writes_side_layers(&self) -> Vec<&str> {
+        Vec::new()
+    }
+
     /// The cell embedding the node writes for `neighbors` to search by default
     /// (scanpy's `use_rep`, task 7.10): `pca`'s.
     fn writes_representation(&self) -> Option<&str> {
@@ -284,11 +290,11 @@ impl NodeState {
             }
             None => {}
         }
-        if let Some(layer) = node.writes_layer()
-            && input.schema.layer(layer).is_some()
-            && !state.rewritten_layers.contains_key(layer)
-        {
-            Arc::make_mut(&mut state.rewritten_layers).insert(layer.to_owned(), method.to_owned());
+        for layer in (node.writes_layer().into_iter()).chain(node.writes_side_layers()) {
+            if input.schema.layer(layer).is_some() && !state.rewritten_layers.contains_key(layer) {
+                Arc::make_mut(&mut state.rewritten_layers)
+                    .insert(layer.to_owned(), method.to_owned());
+            }
         }
         if let Some(layer) = node.writes_layer() {
             state.recorded_layer = None;

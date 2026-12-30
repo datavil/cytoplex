@@ -140,6 +140,8 @@ def test_atlas_is_frozen_and_has_no_matrix_accessors(store: Path) -> None:
         "weighted_neighbors",
         "diffmap",
         "dpt",
+        "velocity_moments",
+        "velocity",
         "metacells",
         "aggregate",
         "scrublet",

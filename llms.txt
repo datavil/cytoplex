@@ -1160,6 +1160,44 @@ Order cells by diffusion pseudotime from a root cell (scanpy's ``dpt``).
 DPT "X_diffmap" on "connectivities" -> "dpt_pseudotime" root="AAAC-1" n_components=10
 ```
 
+### Atlas.velocity_moments
+
+```python
+Atlas.velocity_moments(*, spliced: str = 'spliced', unspliced: str = 'unspliced', graph: str = 'connectivities', spliced_into: str | None = None, unspliced_into: str | None = None) -> Atlas
+```
+
+Average the spliced and unspliced counts over each cell's neighbours (scVelo's ``pp.moments``), the first step of RNA velocity.
+
+```python
+>>> atlas = scan(store).normalize_total(layer="counts", into="spliced")
+>>> atlas = atlas.normalize_total(layer="counts", into="unspliced", target_sum=1.0)
+>>> atlas = atlas.pca(layer="counts", n_components=1, seed=0).neighbors(n_neighbors=2)
+>>> atlas = atlas.velocity_moments()
+>>> print(str(atlas).splitlines()[0])
+VELOCITY_MOMENTS "spliced", "unspliced" on "connectivities" -> "Ms", "Mu"
+>>> atlas.layers
+['counts', 'spliced', 'unspliced', 'Ms', 'Mu']
+```
+
+### Atlas.velocity
+
+```python
+Atlas.velocity(*, spliced: str = 'Ms', unspliced: str = 'Mu', into: str | None = None, percentile: float | None = None, min_r2: float | None = None, min_ratio: float | None = None, features: _FeatureExprBoolean | _ColExprBoolean | Literal['auto'] | None = 'auto') -> Atlas
+```
+
+Estimate RNA velocities with the steady-state model (scVelo's ``tl.velocity`` with ``mode="deterministic"``).
+
+```python
+>>> atlas = scan(store).normalize_total(layer="counts", into="spliced")
+>>> atlas = atlas.normalize_total(layer="counts", into="unspliced", target_sum=1.0)
+>>> atlas = atlas.pca(layer="counts", n_components=1, seed=0).neighbors(n_neighbors=2)
+>>> atlas = atlas.velocity_moments().velocity()
+>>> print(str(atlas).splitlines()[0])
+VELOCITY "Ms", "Mu" -> "velocity" percentile=95 min_r2=0.01 min_ratio=0.01
+>>> atlas.features.to_polars().columns[-3:]
+['velocity_gamma', 'velocity_r2', 'velocity_genes']
+```
+
 ### Atlas.metacells
 
 ```python

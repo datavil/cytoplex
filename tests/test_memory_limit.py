@@ -79,6 +79,7 @@ TERMINALS = [
     "sample_downsample",
     "cell_types",
     "ambient",
+    "velocity",
 ]
 # The most a whole layer may add when read, in sizes of the matrix returned. Unsorted rows
 # are read and sorted in the matrix itself (1.0). Beside it are the ``float64`` values of
@@ -293,6 +294,17 @@ def _call(
         matrix = atlas.layer("corrected").to_scipy(**run)
         return lambda: _digest(matrix.data)
 
+    def velocity() -> Callable[[], str]:
+        # On all features the moments are dense; the graph of one group keeps it short.
+        atlas = plan.normalize_total(layer="counts", into="spliced")
+        atlas = atlas.normalize_total(1e3, layer="counts", into="unspliced")
+        atlas = atlas.pca(layer="log1p", into="X_pca", n_components=5, seed=0)
+        atlas = atlas.filter(cytoplex.cell_column("group") == "g0")
+        atlas = atlas.neighbors("X_pca", n_neighbors=5).velocity_moments().velocity()
+        total = cytoplex.qc.total_counts(layer="velocity")
+        frame = atlas.with_cells(total=total).cells.to_polars(**run)
+        return lambda: _digest(frame["total"].to_numpy())
+
     def graph() -> Callable[[], str]:
         atlas = plan.pca(layer="log1p", into="X_pca", n_components=5, seed=0)
         atlas = atlas.filter(cytoplex.cell_column("group") == "g0")
@@ -369,6 +381,7 @@ def _call(
         cell_types,
         transferred_labels,
         ambient,
+        velocity,
         graph,
         to_polars,
         genes,

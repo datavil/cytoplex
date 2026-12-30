@@ -328,6 +328,8 @@ fn fitted_to_its_cells(node: &Plan) -> bool {
                 | CrossCellOp::RegressOut { .. }
                 | CrossCellOp::NormalizePearsonResiduals { .. }
                 | CrossCellOp::Tfidf { .. }
+                | CrossCellOp::VelocityMoments { .. }
+                | CrossCellOp::Velocity { .. }
                 | CrossCellOp::NormalizeClr {
                     per: ClrPer::Feature,
                     ..

@@ -3410,6 +3410,151 @@ Examples
 >>> print(str(atlas).splitlines()[0])
 DPT "X_diffmap" on "connectivities" -> "dpt_pseudotime" root="AAAC-1" n_components=10
 
+### Atlas.velocity_moments
+
+```python
+Atlas.velocity_moments(*, spliced: str = 'spliced', unspliced: str = 'unspliced', graph: str = 'connectivities', spliced_into: str | None = None, unspliced_into: str | None = None) -> Atlas
+```
+
+Average the spliced and unspliced counts over each cell's neighbours (scVelo's
+``pp.moments``), the first step of RNA velocity.
+
+Adds the layers ``"Ms"`` and ``"Mu"`` (``float32``): for each cell and feature, the
+mean of the layer over the cell itself and its neighbours in ``graph``, each with
+the same weight. Later steps still read the layer they did before.
+
+Both layers must be scaled to one total per cell first, not log-transformed: call
+``normalize_total`` for each, before features or cells are filtered. The steps are
+in the how-to "RNA velocity".
+
+The two layers' stored values are held in memory while the plan runs. ``Ms`` and
+``Mu`` hold far more values than the counts and are made a block at a time, again in
+every step that reads them: write them to a store if you use them often, and keep
+only the features you need.
+
+Parameters
+----------
+spliced : str, default="spliced"
+    The layer of spliced counts, normalised.
+unspliced : str, default="unspliced"
+    The layer of unspliced counts, normalised.
+graph : str, default="connectivities"
+    The cell graph whose edges with a weight above 0 are the neighbours, as
+    ``neighbors`` declares it. scVelo uses 30 neighbours: ``n_neighbors=30``.
+spliced_into : str or None, default=None
+    The layer of spliced means written; ``None`` for ``"Ms"``.
+unspliced_into : str or None, default=None
+    The layer of unspliced means written; ``None`` for ``"Mu"``.
+
+Returns
+-------
+Atlas
+    A new plan; this one is unchanged. Nothing is read or copied.
+
+Raises
+------
+MissingMemberError
+    ``CP-E109``: ``spliced``, ``unspliced`` or ``graph`` is not in the plan; the
+    error names it.
+PlanError
+    ``CP-E215``: a layer holds integer counts (scale it with ``normalize_total``
+    first), ``spliced`` and ``unspliced`` are one layer, ``graph`` is a graph of
+    distances, or an output name is not valid; when the plan runs, a layer holds a
+    value that is negative or not finite.
+    ``CP-E220``: an output name is ``None`` and the plan already has the layer
+    ``"Ms"`` or ``"Mu"``; pass the name to replace it.
+
+Examples
+--------
+>>> atlas = scan(store).normalize_total(layer="counts", into="spliced")
+>>> atlas = atlas.normalize_total(layer="counts", into="unspliced", target_sum=1.0)
+>>> atlas = atlas.pca(layer="counts", n_components=1, seed=0).neighbors(n_neighbors=2)
+>>> atlas = atlas.velocity_moments()
+>>> print(str(atlas).splitlines()[0])
+VELOCITY_MOMENTS "spliced", "unspliced" on "connectivities" -> "Ms", "Mu"
+>>> atlas.layers
+['counts', 'spliced', 'unspliced', 'Ms', 'Mu']
+
+### Atlas.velocity
+
+```python
+Atlas.velocity(*, spliced: str = 'Ms', unspliced: str = 'Mu', into: str | None = None, percentile: float | None = None, min_r2: float | None = None, min_ratio: float | None = None, features: _FeatureExprBoolean | _ColExprBoolean | Literal['auto'] | None = 'auto') -> Atlas
+```
+
+Estimate RNA velocities with the steady-state model (scVelo's ``tl.velocity`` with
+``mode="deterministic"``).
+
+For each feature a line ``unspliced = gamma * spliced`` is fitted on the cells with
+the highest moments, which are taken to be in a steady state. A cell's velocity is
+how far its unspliced moment lies above the line (the feature is being switched on)
+or below it (off).
+
+Adds the layer ``into`` (``float32``), with a value for every feature, and the
+feature columns ``into + "_gamma"`` (``Float64``, the slope of the line: the
+degradation rate relative to that of splicing), ``into + "_r2"`` (``Float64``, the
+share of the variance over all cells that the line explains; it can be negative) and
+``into + "_genes"`` (``Boolean``, the features to use in later steps). Later steps
+still read the layer they did before. scVelo's own default is another model,
+``mode="stochastic"``, which gives other values.
+
+The moments are read three times, then once more to write the velocities.
+
+Parameters
+----------
+spliced : str, default="Ms"
+    The layer of spliced moments, as ``velocity_moments`` writes it.
+unspliced : str, default="Mu"
+    The layer of unspliced moments.
+into : str or None, default=None
+    The layer written, and the start of the feature columns' names; ``None`` for
+    ``"velocity"``.
+percentile : float, default=95.0
+    The line is fitted on the cells at or above this percentile of the feature's
+    two moments, each divided by its largest value and added up; ``0`` fits it on
+    every cell.
+min_r2 : float, default=0.01
+    A velocity gene has a ``_r2`` above this.
+min_ratio : float, default=0.01
+    A velocity gene has a ``_gamma`` above this.
+features : FeatureExpr[Boolean] or "auto" or None, default="auto"
+    The features that can be velocity genes: a predicate on feature columns; ``None``
+    for every feature. ``"auto"`` is scVelo's ``use_highly_variable=True``:
+    ``feature_column("highly_variable")`` when the plan has that feature column at
+    this step, else every feature. It is resolved now, as in ``pca``. Only ``_genes``
+    depends on it.
+
+Returns
+-------
+Atlas
+    A new plan; this one is unchanged. Nothing is read or copied.
+
+Raises
+------
+MissingMemberError
+    ``CP-E109``: ``spliced`` or ``unspliced`` is not in the plan; the error names
+    it. Call ``velocity_moments`` first.
+PlanError
+    ``CP-E215``: ``percentile`` is not from 0 to 100, ``min_r2`` or ``min_ratio`` is
+    not finite, ``spliced`` and ``unspliced`` are one layer, or ``into`` is not a
+    valid name; when the plan runs, a layer holds a value that is negative or not
+    finite.
+    ``CP-E220``: ``into`` is ``None`` and the plan already has the layer
+    ``"velocity"`` or one of its feature columns; pass ``into=`` to replace them.
+ExpressionError
+    ``CP-E205``: ``features`` is not ``"auto"``, a ``FeatureExpr`` or ``None``, is
+    not boolean, or reads more than feature columns.
+
+Examples
+--------
+>>> atlas = scan(store).normalize_total(layer="counts", into="spliced")
+>>> atlas = atlas.normalize_total(layer="counts", into="unspliced", target_sum=1.0)
+>>> atlas = atlas.pca(layer="counts", n_components=1, seed=0).neighbors(n_neighbors=2)
+>>> atlas = atlas.velocity_moments().velocity()
+>>> print(str(atlas).splitlines()[0])
+VELOCITY "Ms", "Mu" -> "velocity" percentile=95 min_r2=0.01 min_ratio=0.01
+>>> atlas.features.to_polars().columns[-3:]
+['velocity_gamma', 'velocity_r2', 'velocity_genes']
+
 ### Atlas.metacells
 
 ```python

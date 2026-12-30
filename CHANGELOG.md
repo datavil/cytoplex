@@ -71,6 +71,14 @@ Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0
   The p-values are too small for a pseudotime computed from the same genes. How to: [Genes that change
   along a pseudotime](docs/guide/how-to.md#count-and-summarize). (#91)
 
+- RNA velocity with the steady-state model (scVelo's `mode="deterministic"`), the first two steps of #90. How
+  to: [RNA velocity](docs/guide/how-to.md#count-and-summarize). (#90)
+  - `velocity_moments()` averages the layers `spliced` and `unspliced` over each cell's neighbours, into the
+    layers `Ms` and `Mu`.
+  - `velocity()` fits each gene's steady state on the cells with the highest moments and writes the layer
+    `velocity` and the feature columns `velocity_gamma`, `velocity_r2` and `velocity_genes`.
+  - scVelo's default, the stochastic model, and the arrows on a UMAP are not there yet.
+
 - The docs site has a page [How accurate it is](docs/accuracy.md): each analysis with the tool it is compared
   with, the data, the limit of the test and the measured difference, made from the table the tests read. (#95)
 

@@ -40,6 +40,11 @@
 //! each block's cells (see `annotate.rs`; the pipeline makes and finishes its accumulator).
 //! `transfer_labels` (issue #88): one pass that projects the cells into a reference's PCA
 //! (see `transfer_labels.rs`; the pipeline makes and finishes its accumulator).
+//! `velocity_moments` (issue #90): one pass gathering the rows of its two layers, then the
+//! means over each cell's neighbours (see `velocity_moments.rs`; the pipeline gives it the
+//! graph).
+//! `velocity` (issue #90): three passes that fit each feature's line, then its apply pass (see
+//! `velocity.rs`; the pipeline adds the feature columns).
 //! Does not: run passes (see `reduction.rs`).
 
 use std::collections::BTreeSet;
@@ -50,6 +55,7 @@ use cytoplex_error::CytoplexError;
 use cytoplex_plan::{
     AMBIENT_PASSES, AmbientRna, AnnotateCellTypes, ClrPer, CountTarget, Dsb, ElementwiseOp,
     HvgFlavor, Lsi, MapElementwise, PearsonResiduals, Regressors, Scrublet, Tfidf, TransferLabels,
+    VELOCITY_PASSES, Velocity, VelocityMoments,
 };
 use cytoplex_store::{CellBlock, CellValues};
 use polars::prelude::DataFrame;
@@ -69,11 +75,14 @@ use crate::pca::{Baseline, PCA_PASSES, PcaAccumulator, PcaPartial};
 use crate::pearson::{CountTotals, PearsonMap, PearsonStatistics};
 use crate::pipeline_block::PipelineBlock;
 use crate::regress_out::{RegressionAccumulator, RegressionSums, RegressorColumns};
+use crate::run_members::GraphSource;
 use crate::scale::{ScaleMap, ScaleStatistics, fold_moments};
 use crate::scrublet_pass::{GatheredRows, ScrubletAccumulator};
 use crate::statistics::{FeatureMoments, NodeStatistics};
 use crate::tfidf::{FeatureTotals, TfidfMap, TfidfStatistics};
 use crate::transfer_labels::{ProjectedRows, TransferAccumulator};
+use crate::velocity::{VelocityAccumulator, VelocityPartial};
+use crate::velocity_moments::{MomentAccumulator, MomentRows};
 
 /// A cross-cell node of the stream, with the statistics passes the physical plan
 /// gives it.
@@ -183,6 +192,13 @@ pub(crate) enum CrossCellKind {
         into: String,
         params: AmbientRna,
     },
+    /// `velocity_moments` over the neighbours in the graph from `graph`.
+    Moments {
+        params: VelocityMoments,
+        graph: GraphSource,
+    },
+    /// `velocity`.
+    Velocity { params: Velocity },
 }
 
 impl CrossCellStage {
@@ -200,7 +216,9 @@ impl CrossCellStage {
             | CrossCellKind::Tfidf { .. }
             | CrossCellKind::GeneScores { .. }
             | CrossCellKind::Transfer { .. }
+            | CrossCellKind::Moments { .. }
             | CrossCellKind::Scrublet { .. } => 1,
+            CrossCellKind::Velocity { .. } => VELOCITY_PASSES,
             CrossCellKind::CellTypes { params, .. } => u32::from(params.clusters.is_some()),
             CrossCellKind::HighlyVariableGenes { flavor, .. } => match flavor {
                 HvgFlavor::Seurat | HvgFlavor::CellRanger => 1,
@@ -245,7 +263,22 @@ impl CrossCellStage {
             | CrossCellKind::Transfer { layer, .. }
             | CrossCellKind::Ambient { layer, .. }
             | CrossCellKind::Scrublet { layer, .. } => layer,
+            CrossCellKind::Moments { params, .. } => &params.spliced,
+            CrossCellKind::Velocity { params } => &params.spliced,
         }
+    }
+
+    /// Every layer each statistics pass reads from the stream: [`Self::input_layer`], and
+    /// the second of a step with two.
+    pub(crate) fn input_layers(&self) -> BTreeSet<String> {
+        let second = match &self.kind {
+            CrossCellKind::Moments { params, .. } => Some(&params.unspliced),
+            CrossCellKind::Velocity { params } => Some(&params.unspliced),
+            _ => None,
+        };
+        (second.into_iter().cloned())
+            .chain([self.input_layer().to_owned()])
+            .collect()
     }
 
     /// The cell columns the passes read (`batch_key`, or `regress_out`'s keys).
@@ -273,14 +306,17 @@ impl CrossCellStage {
             | CrossCellKind::GeneScores { .. }
             | CrossCellKind::Downsample { .. }
             | CrossCellKind::Transfer { .. }
+            | CrossCellKind::Moments { .. }
+            | CrossCellKind::Velocity { .. }
             | CrossCellKind::Pca { .. } => Vec::new(),
         }
     }
 
-    /// The feature set of a `pca` over some of the features (task 6.14).
+    /// The feature set of a `pca` or `velocity` over some of the features (task 6.14).
     pub(crate) fn feature_set(&self) -> Option<&FeatureExpr> {
         match &self.kind {
             CrossCellKind::Pca { features, .. } => features.as_ref(),
+            CrossCellKind::Velocity { params } => params.features.as_ref(),
             _ => None,
         }
     }
@@ -385,6 +421,12 @@ impl CrossCellStage {
                     layer, into, params, n_features, column,
                 )))
             }
+            CrossCellKind::Moments { params, .. } => {
+                Accumulator::NeighborMoments(Box::new(MomentAccumulator::new(params, n_features)))
+            }
+            CrossCellKind::Velocity { params } => Accumulator::Velocity(Box::new(
+                VelocityAccumulator::new(params, n_features, feature_set),
+            )),
             CrossCellKind::Scrublet { params, .. } => {
                 let batch = params
                     .batch_key
@@ -540,6 +582,12 @@ impl CrossCellStage {
             (Accumulator::Dsb(_), _) => {
                 unreachable!("the pipeline finishes it itself (DsbAccumulator::finish)")
             }
+            (Accumulator::NeighborMoments(_), _) => {
+                unreachable!("the pipeline finishes it itself (MomentAccumulator::finish)")
+            }
+            (Accumulator::Velocity(_), _) => {
+                unreachable!("the pipeline finishes it itself (VelocityAccumulator::finish)")
+            }
             (Accumulator::Rows(_), _) => {
                 unreachable!("the pipeline runs scrublet itself (ScrubletAccumulator::finish)")
             }
@@ -580,6 +628,10 @@ pub(crate) enum Accumulator {
     Dsb(Box<DsbAccumulator>),
     /// `remove_ambient`'s sums, estimate and shares.
     Ambient(Box<AmbientAccumulator>),
+    /// `velocity_moments`' gathered rows.
+    NeighborMoments(Box<MomentAccumulator>),
+    /// `velocity`'s sums, percentiles and rates.
+    Velocity(Box<VelocityAccumulator>),
 }
 
 /// What one leaf of a pass's reduction holds (task 5.6): the sums over one store cell
@@ -616,6 +668,10 @@ pub(crate) enum Partial {
     Dsb(Box<DsbSums>),
     /// A leaf of a `remove_ambient` pass.
     Ambient(Box<AmbientPartial>),
+    /// Gathered rows (`velocity_moments`).
+    NeighborMoments(Box<MomentRows>),
+    /// A leaf of a `velocity` pass.
+    Velocity(Box<VelocityPartial>),
 }
 
 impl Partial {
@@ -668,6 +724,14 @@ impl Partial {
                 left.combine(*right);
                 Self::Ambient(left)
             }
+            (Self::NeighborMoments(mut left), Self::NeighborMoments(right)) => {
+                left.combine(*right);
+                Self::NeighborMoments(left)
+            }
+            (Self::Velocity(mut left), Self::Velocity(right)) => {
+                left.combine(*right);
+                Self::Velocity(left)
+            }
             (Self::Pca(left), Self::Pca(right)) => Self::Pca(Box::new(left.combine(*right))),
             (Self::Transfer(left), Self::Transfer(right)) => {
                 Self::Transfer(Box::new(left.combine(*right)))
@@ -703,6 +767,8 @@ impl Accumulator {
             Self::Rows(rows) => Partial::Rows(Box::new(rows.leaf())),
             Self::Dsb(dsb) => Partial::Dsb(Box::new(dsb.leaf())),
             Self::Ambient(ambient) => Partial::Ambient(Box::new(ambient.leaf(pass))),
+            Self::NeighborMoments(_) => Partial::NeighborMoments(Box::default()),
+            Self::Velocity(velocity) => Partial::Velocity(Box::new(velocity.leaf(pass))),
         }
     }
 
@@ -723,6 +789,8 @@ impl Accumulator {
             | Self::Transfer(_)
             | Self::Pca(_)
             | Self::Ambient(_)
+            | Self::NeighborMoments(_)
+            | Self::Velocity(_)
             | Self::Rows(_) => false,
             Self::Features(features) => features.sequential(pass),
         }
@@ -746,6 +814,8 @@ impl Accumulator {
             | Self::Votes(_)
             | Self::Transfer(_)
             | Self::Features(_)
+            | Self::NeighborMoments(_)
+            | Self::Velocity(_)
             | Self::Rows(_) => false,
         }
     }
@@ -780,6 +850,8 @@ impl Accumulator {
             | Self::Sums(_)
             | Self::Votes(_)
             | Self::Transfer(_)
+            | Self::NeighborMoments(_)
+            | Self::Velocity(_)
             | Self::Dsb(_) => return Ok(()),
         };
         check_finite(function, layer, block)
@@ -845,6 +917,10 @@ impl Accumulator {
             (Self::Ambient(ambient), Partial::Ambient(partial)) => {
                 ambient.fold(pass, partial, layer, block)
             }
+            (Self::NeighborMoments(moments), Partial::NeighborMoments(rows)) => {
+                moments.fold(rows, block)
+            }
+            (Self::Velocity(velocity), Partial::Velocity(partial)) => velocity.fold(partial, block),
             _ => unreachable!("a pass's leaves come from Accumulator::leaf"),
         }
     }
@@ -958,6 +1034,14 @@ impl Accumulator {
                 ambient.end_pass(pass, Some(*reduced))?;
             }
             (Self::Ambient(ambient), None) => ambient.end_pass(pass, None)?,
+            (Self::NeighborMoments(moments), Some(Partial::NeighborMoments(rows))) => {
+                moments.end_pass(Some(*rows));
+            }
+            (Self::NeighborMoments(moments), None) => moments.end_pass(None),
+            (Self::Velocity(velocity), Some(Partial::Velocity(reduced))) => {
+                velocity.end_pass(Some(*reduced));
+            }
+            (Self::Velocity(velocity), None) => velocity.end_pass(None),
             _ => unreachable!("a pass's reduction comes from Accumulator::leaf"),
         }
         Ok(())

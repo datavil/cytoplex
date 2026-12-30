@@ -68,6 +68,7 @@ use crate::node::{CellScope, LogicalNode};
 use crate::optimize::{OptimizeOptions, Output, optimize};
 use crate::optimized_plan::{NodeLine, Operation, OptimizedNode, OptimizedPlan};
 use crate::plan::Plan;
+use crate::velocity::VELOCITY_PASSES;
 use crate::with_columns::Columns;
 
 /// The most power iterations of the streamed randomized PCA (task 6.5: a block Krylov
@@ -481,6 +482,13 @@ fn execution(
                 CrossCellOp::Pca { .. } | CrossCellOp::Lsi { .. } => Execution {
                     stops_early: true,
                     ..streamed(2 + PCA_MAX_POWER_ITERATIONS, false)
+                },
+                // One pass gathers the rows of both layers, held for the apply pass.
+                CrossCellOp::VelocityMoments { .. } => streamed(1, true),
+                // The moments are dense, so each pass streams them again (issue #90).
+                CrossCellOp::Velocity { .. } => Execution {
+                    holds_input: false,
+                    ..streamed(VELOCITY_PASSES, true)
                 },
                 // One pass gathers the layer's rows; the columns join the stream after.
                 CrossCellOp::Scrublet { .. } => streamed(1, true),

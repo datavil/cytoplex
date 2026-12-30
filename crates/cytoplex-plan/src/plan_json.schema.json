@@ -43,7 +43,7 @@
           "enum": [
             "with_default_layer", "on", "filter_cells", "filter_features", "select_features", "take_cells", "sample",
             "normalize_total", "log1p", "scale", "normalize_pearson_residuals", "tfidf", "normalize_clr", "normalize_dsb", "downsample_counts", "lsi", "highly_variable_genes", "pca", "with_cells",
-            "with_features", "join_cells", "join_features", "neighbors", "weighted_neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "annotate_cell_types", "transfer_labels", "regress_out", "remove_ambient", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
+            "with_features", "join_cells", "join_features", "neighbors", "weighted_neighbors", "leiden", "louvain", "umap", "diffmap", "dpt", "scrublet", "score_genes", "score_gene_sets", "tsne", "annotate_cell_types", "transfer_labels", "regress_out", "remove_ambient", "velocity_moments", "velocity", "with_embedding", "metacells", "harmony_integrate", "aggregate", "collect", "sink_zarr", "sink_h5ad"
           ]
         }}}}}
       ]
@@ -102,6 +102,8 @@
         {"if": {"required": ["method"], "properties": {"method": {"const": "annotate_cell_types"}}}, "then": {"$ref": "#/$defs/annotate_cell_types"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "transfer_labels"}}}, "then": {"$ref": "#/$defs/transfer_labels"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "remove_ambient"}}}, "then": {"$ref": "#/$defs/remove_ambient"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "velocity_moments"}}}, "then": {"$ref": "#/$defs/velocity_moments"}},
+        {"if": {"required": ["method"], "properties": {"method": {"const": "velocity"}}}, "then": {"$ref": "#/$defs/velocity"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "with_embedding"}}}, "then": {"$ref": "#/$defs/with_embedding"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "metacells"}}}, "then": {"$ref": "#/$defs/metacells"}},
         {"if": {"required": ["method"], "properties": {"method": {"const": "harmony_integrate"}}}, "then": {"$ref": "#/$defs/harmony_integrate"}},
@@ -725,6 +727,34 @@
         "clusters": {"type": "string", "description": "A cell column."},
         "contamination": {"oneOf": [{"type": "null"}, {"type": "number"}], "description": "null: estimated."},
         "contamination_into": {"type": "string"}
+      }
+    },
+    "velocity_moments": {
+      "description": "velocity_moments: two layers averaged over each cell's neighbours (issue #90).",
+      "required": ["spliced", "unspliced", "graph", "spliced_into", "unspliced_into"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "spliced": {"type": "string", "description": "A float32 layer (CP-E215)."},
+        "unspliced": {"type": "string", "description": "Another float32 layer (CP-E215)."},
+        "graph": {"type": "string", "description": "The cell graph whose edges are the neighbours."},
+        "spliced_into": {"type": "string", "description": "The layer written from spliced."},
+        "unspliced_into": {"type": "string", "description": "The layer written from unspliced."}
+      }
+    },
+    "velocity": {
+      "description": "velocity: RNA velocities of the steady-state model (issue #90).",
+      "required": ["spliced", "unspliced", "into", "percentile", "min_r2", "min_ratio"],
+      "additionalProperties": false,
+      "properties": {
+        "method": true,
+        "spliced": {"type": "string", "description": "The layer of spliced moments."},
+        "unspliced": {"type": "string", "description": "The layer of unspliced moments."},
+        "into": {"type": "string", "description": "The layer written; the feature columns are <into>_gamma, <into>_r2 and <into>_genes."},
+        "percentile": {"type": "number", "description": "0 to 100 (CP-E215)."},
+        "min_r2": {"type": "number"},
+        "min_ratio": {"type": "number"},
+        "features": {"type": ["array", "null"], "items": {"$ref": "#/$defs/expr_entry"}, "description": "A feature expression selecting the features that may be velocity genes; null or absent: every feature."}
       }
     },
     "sink": {

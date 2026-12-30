@@ -23,6 +23,7 @@ use crate::filter::Predicate;
 use crate::metacells::centroids_name;
 use crate::plan::Plan;
 use crate::plan_schema::PlanSchema;
+use crate::velocity::velocity_columns;
 use crate::with_columns::Columns;
 
 const CELL_ID: &str = "cell_id";
@@ -201,6 +202,18 @@ pub(crate) fn node_reads(plan: &Plan) -> Members {
             CrossCellOp::TransferLabels { layer, .. } => {
                 reads.insert(Member::Layer(layer.clone()));
             }
+            CrossCellOp::VelocityMoments { params } => {
+                reads.insert(Member::Layer(params.spliced.clone()));
+                reads.insert(Member::Layer(params.unspliced.clone()));
+                reads.insert(Member::Graph(params.graph.clone()));
+            }
+            CrossCellOp::Velocity { params } => {
+                reads.insert(Member::Layer(params.spliced.clone()));
+                reads.insert(Member::Layer(params.unspliced.clone()));
+                if let Some(features) = &params.features {
+                    expr_reads(features, input, &mut reads);
+                }
+            }
             CrossCellOp::RemoveAmbient { layer, params, .. } => {
                 reads.insert(Member::Layer(layer.clone()));
                 reads.insert(Member::CellColumn(params.clusters.clone()));
@@ -315,6 +328,14 @@ pub(crate) fn node_writes(plan: &Plan) -> Members {
                     writes.insert(Member::CellColumn(column.name));
                 }
                 writes.insert(Member::Embedding(params.embedding_into.clone()));
+            }
+            CrossCellOp::VelocityMoments { params } => {
+                let layers = params.layers_into().into_iter();
+                writes.extend(layers.map(|name| Member::Layer(name.to_owned())));
+            }
+            CrossCellOp::Velocity { params } => {
+                writes.insert(Member::Layer(params.into.clone()));
+                writes.extend(velocity_columns(&params.into).map(Member::FeatureColumn));
             }
             CrossCellOp::RemoveAmbient { into, params, .. } => {
                 writes.insert(Member::Layer(into.clone()));

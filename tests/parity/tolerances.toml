@@ -761,6 +761,38 @@ tests = ["tests/test_diffusion.py"]
 reason = "Issue #41: largest difference of the pseudotime (0 to 1) from scanpy's on the same graph and root (measured 7e-6): l / (1 - l) multiplies the float32 rounding of scanpy's eigenvalues near 1."
 page = { steps = "dpt", what = "pseudotime", reference = "scanpy", data = "pbmc3k", measured = "7e-6" }
 
+[velocity_moments.values]
+value = 5e-7
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_velocity.py"]
+reason = "Issue #90: scVelo's formula written in scipy on the same graph, in float64 from the counts. cytoplex averages the float32 normalised layer and rounds the mean once (measured 1.3e-7)."
+page = { steps = "velocity_moments", what = "moments", reference = "scVelo's formulas in scipy", data = "simulated cells", measured = "1.3e-7" }
+
+[velocity.velocity]
+value = 1e-7
+kind = "relative"
+task = "10.2"
+tests = ["tests/test_velocity.py"]
+reason = "Issue #90: relative to the largest velocity, since one is a difference of two moments; the rounding to float32 (measured 3.2e-8)."
+page = { steps = "velocity", what = "velocities, relative to the largest", reference = "scVelo's formulas in numpy", data = "simulated cells", measured = "3.2e-8" }
+
+[velocity.gamma]
+value = 1e-12
+kind = "absolute"
+task = "10.2"
+tests = ["tests/test_velocity.py"]
+reason = "Issue #90: rates of 0 to 2 from float64 sums in another order (measured 2.9e-14)."
+page = { steps = "velocity", what = "rates (`gamma`)", reference = "scVelo's formulas in numpy", data = "simulated cells", measured = "2.9e-14" }
+
+[velocity.r2]
+value = 1e-10
+kind = "absolute"
+task = "10.2"
+tests = ["tests/test_velocity.py"]
+reason = "Issue #90: cytoplex takes both sums of squares from sums over the cells, so a feature whose spread is small beside its mean loses digits (measured 1.1e-11)."
+page = { steps = "velocity", what = "`r2`; velocity genes equal", reference = "scVelo's formulas in numpy", data = "simulated cells", measured = "1.1e-11" }
+
 [score_genes_cell_cycle.scores]
 value = 1e-12
 kind = "absolute"

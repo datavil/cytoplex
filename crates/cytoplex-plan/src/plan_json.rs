@@ -42,7 +42,7 @@
 
 use std::sync::Arc;
 
-use cytoplex_core::{AtlasSchema, Axis, ExprJson, FeatureIds, FloatDtype, H5adScan};
+use cytoplex_core::{AtlasSchema, Axis, ExprJson, FeatureExpr, FeatureIds, FloatDtype, H5adScan};
 use cytoplex_error::CytoplexError;
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +77,8 @@ use crate::tfidf::Tfidf;
 use crate::transfer_labels::{LabelReference, TransferLabels};
 use crate::tsne::{Tsne, TsneInit};
 use crate::umap::{Umap, UmapInit};
+use crate::velocity::Velocity;
+use crate::velocity_moments::VelocityMoments;
 use crate::weighted_neighbors::{ModalityEmbedding, WeightedNeighbors};
 use crate::with_columns::Columns;
 use crate::with_embedding::{GivenValues, WithEmbedding};
@@ -302,6 +304,25 @@ enum Step {
         min_overlap: f64,
         into: String,
         embedding_into: String,
+    },
+    /// `velocity_moments` (issue #90).
+    VelocityMoments {
+        spliced: String,
+        unspliced: String,
+        graph: String,
+        spliced_into: String,
+        unspliced_into: String,
+    },
+    /// `velocity` (issue #90).
+    Velocity {
+        spliced: String,
+        unspliced: String,
+        into: String,
+        percentile: f64,
+        min_r2: f64,
+        min_ratio: f64,
+        /// The feature set, a feature expression (`null` or absent for every feature).
+        features: Option<ExprJson>,
     },
     /// `remove_ambient` (issue #39): the profile by value, `ambient_counts[i]` of
     /// `feature_ids[i]`.
@@ -717,6 +738,22 @@ impl Step {
                     into: params.into,
                     cell_cycle: params.cell_cycle,
                 },
+                CrossCellOp::VelocityMoments { params } => Self::VelocityMoments {
+                    spliced: params.spliced,
+                    unspliced: params.unspliced,
+                    graph: params.graph,
+                    spliced_into: params.spliced_into,
+                    unspliced_into: params.unspliced_into,
+                },
+                CrossCellOp::Velocity { params } => Self::Velocity {
+                    spliced: params.spliced,
+                    unspliced: params.unspliced,
+                    into: params.into,
+                    percentile: params.percentile,
+                    min_r2: params.min_r2,
+                    min_ratio: params.min_ratio,
+                    features: params.features.as_ref().map(ExprJson::from_expr),
+                },
                 CrossCellOp::RemoveAmbient {
                     layer,
                     into,
@@ -1020,6 +1057,8 @@ impl Step {
             Self::ScoreGeneSets { .. } => "score_gene_sets",
             Self::AnnotateCellTypes { .. } => "annotate_cell_types",
             Self::TransferLabels { .. } => "transfer_labels",
+            Self::VelocityMoments { .. } => "velocity_moments",
+            Self::Velocity { .. } => "velocity",
             Self::RemoveAmbient { .. } => "remove_ambient",
             Self::WithCells { .. } => "with_cells",
             Self::WithFeatures { .. } => "with_features",
@@ -1195,15 +1234,7 @@ impl Step {
                 seed,
                 features,
             } => {
-                let features = match features {
-                    Some(features) => {
-                        let context = format!("{node}, features");
-                        Some(features.to_expr(&context).map_err(|error| {
-                            Located::in_expression("/features", &context, error)
-                        })?)
-                    }
-                    None => None,
-                };
+                let features = feature_set(features, node)?;
                 input.pca(Some(&layer), &into, n_components, seed, features.as_ref())
             }
             Self::Scrublet {
@@ -1311,6 +1342,36 @@ impl Step {
                     ..TransferLabels::new(Arc::new(reference))
                 },
             ),
+            Self::VelocityMoments {
+                spliced,
+                unspliced,
+                graph,
+                spliced_into,
+                unspliced_into,
+            } => input.velocity_moments(VelocityMoments {
+                spliced,
+                unspliced,
+                graph,
+                spliced_into,
+                unspliced_into,
+            }),
+            Self::Velocity {
+                spliced,
+                unspliced,
+                into,
+                percentile,
+                min_r2,
+                min_ratio,
+                features,
+            } => input.velocity(Velocity {
+                spliced,
+                unspliced,
+                into,
+                percentile,
+                min_r2,
+                min_ratio,
+                features: feature_set(features, node)?,
+            }),
             Self::RemoveAmbient {
                 layer,
                 into,
@@ -1593,6 +1654,15 @@ fn columns_from_json<A: cytoplex_core::ExprAxis>(
             Ok((column.name, expr))
         })
         .collect()
+}
+
+/// The feature set of a `pca` or `velocity` step (`features`), of the node `node` names.
+fn feature_set(features: Option<ExprJson>, node: &str) -> Result<Option<FeatureExpr>, Located> {
+    let context = format!("{node}, features");
+    features
+        .map(|features| features.to_expr(&context))
+        .transpose()
+        .map_err(|error| Located::in_expression("/features", &context, error))
 }
 
 /// The join a `join_cells` or `join_features` step holds, `CP-E217` if a value is not of

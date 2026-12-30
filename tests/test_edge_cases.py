@@ -270,6 +270,13 @@ def _some(names: list[str], start: int, stop: int) -> list[str]:
     return names[start:stop] or ["none"]
 
 
+def _moments(data: Data) -> Atlas:
+    """The counts and their double as the two layers of a velocity."""
+    atlas = data.graph.normalize_total(layer="counts", into="spliced")
+    atlas = atlas.normalize_total(layer="counts", into="unspliced", target_sum=10.0)
+    return atlas.velocity_moments()
+
+
 #: The steps that read a layer or the cells' table.
 STEPS: dict[str, Step] = {
     "qc of cells": lambda data, threads: _cells(
@@ -465,6 +472,11 @@ EMBEDDING_STEPS: dict[str, Step] = {
     "dpt": lambda data, threads: _cells(
         data.graph.diffmap(n_components=3, seed=0).dpt("c0", n_components=3), threads
     ),
+    "moments": _layer(lambda data: _moments(data), "Mu"),
+    "velocity": _layer(lambda data: _moments(data).velocity(), "velocity"),
+    "velocity, features": lambda data, threads: _features(
+        _moments(data).velocity(), threads
+    ),
     "paga": lambda data, threads: data.graph.paga(
         "group", graph="connectivities", threads=threads
     ).collect(),
@@ -581,6 +593,7 @@ LOG = (
 GRAPH = (
     *("neighbors", "neighbors, cosine", "neighbors, approximate", "leiden", "louvain"),
     *("leiden of a group", "umap", "diffmap", "dpt", "paga"),
+    *("moments", "velocity", "velocity, features"),
 )
 
 NO_DISPERSION = "dispersions, dispersions_norm"
@@ -972,8 +985,9 @@ def test_one_block_against_three(case: str, tmp_path: Path) -> None:
     for name, step in {**STEPS, **EMBEDDING_STEPS}.items():
         if name in SEEDED_BY_POSITION:
             continue
-        # The sums of this step are added block by block, so their last bits may differ.
-        relative = 1e-12 if name == "hvg, pearson" else 0.0
+        # The sums of these steps are added block by block, so their last bits may differ.
+        summed = ("hvg, pearson", "velocity, features")
+        relative = 1e-12 if name in summed else 0.0
         first, second = _run(step, one, 1), _run(step, three, 8)
         if isinstance(first, str) and isinstance(second, str):
             # Which of several faulty cells is named depends on the block that ends first.

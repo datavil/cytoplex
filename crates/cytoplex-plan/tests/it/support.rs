@@ -25,6 +25,7 @@ use cytoplex_plan::{
     ClrPer, Columns, CountTarget, CrossCellOp, DSB_PSEUDOCOUNT, ElementwiseOp, GivenValues,
     JoinedValues, MapElementwise, Member, Members, Operation, OptimizeOptions, OptimizedPlan,
     Output, Plan, Predicate, hvg_columns, loadings_name, optimize, pca_components,
+    velocity_columns,
 };
 use polars::prelude::*;
 
@@ -1347,6 +1348,70 @@ fn cross_cell(op: &CrossCellOp, data: &mut Data) -> Result<(), String> {
                 Column::new(params.confidence_into().as_str().into(), confidence),
             ] {
                 data.cells.with_column(column).unwrap();
+            }
+        }
+        CrossCellOp::VelocityMoments { params } => {
+            let graph = data.graphs[&params.graph].clone();
+            let mut means = Vec::new();
+            for name in [&params.spliced, &params.unspliced] {
+                let rows = layer(data, name)?;
+                let mean = |cell: usize, feature: usize| {
+                    let neighbours: Vec<f64> = (0..rows.len())
+                        .filter(|&other| other == cell || graph[cell][other] > 0.0)
+                        .map(|other| rows[other][feature])
+                        .collect();
+                    neighbours.iter().sum::<f64>() / neighbours.len() as f64
+                };
+                let n_features = data.features.height();
+                means.push(
+                    (0..rows.len())
+                        .map(|cell| (0..n_features).map(|feature| mean(cell, feature)).collect())
+                        .collect::<Vec<Vec<f64>>>(),
+                );
+            }
+            for (into, rows) in params.layers_into().into_iter().zip(means) {
+                data.layers.insert(into.to_owned(), rows);
+            }
+        }
+        CrossCellOp::Velocity { params } => {
+            // A line on every cell, whatever the percentile; every column is its slope.
+            let (s, u) = (
+                layer(data, &params.spliced)?.clone(),
+                layer(data, &params.unspliced)?.clone(),
+            );
+            let gamma: Vec<f64> = (0..data.features.height())
+                .map(|feature| {
+                    let sum = |left: &[Vec<f64>]| -> f64 {
+                        (left.iter().zip(&s))
+                            .map(|(left, s)| left[feature] * s[feature])
+                            .sum()
+                    };
+                    if sum(&s) > 0.0 {
+                        sum(&u) / sum(&s)
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            let rows = (s.iter().zip(&u))
+                .map(|(s, u)| {
+                    (s.iter().zip(u).zip(&gamma))
+                        .map(|((s, u), gamma)| u - gamma * s)
+                        .collect()
+                })
+                .collect();
+            data.layers.insert(params.into.clone(), rows);
+            let genes: Vec<bool> = gamma
+                .iter()
+                .map(|&gamma| gamma > params.min_ratio)
+                .collect();
+            let [gamma_name, r2_name, genes_name] = velocity_columns(&params.into);
+            for column in [
+                Column::new(gamma_name.as_str().into(), gamma.clone()),
+                Column::new(r2_name.as_str().into(), gamma),
+                Column::new(genes_name.as_str().into(), genes),
+            ] {
+                data.features.with_column(column).unwrap();
             }
         }
         CrossCellOp::RemoveAmbient {

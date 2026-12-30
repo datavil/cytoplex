@@ -16,7 +16,8 @@ use cytoplex_plan::{
     AMBIENT_PASSES, AmbientRna, AnnotateCellTypes, Blocks, CellTypeModel, Cluster, ClusterMethod,
     Device, GeneSet, GeneSetMethod, HvgFlavor, LabelReference, Member, Metric, NeighborSearch,
     Neighbors, OptimizeOptions, Output, PCA_MAX_POWER_ITERATIONS, PhysicalOptions, PhysicalPlan,
-    Plan, ScoreGeneSets, ScoreGenes, Sink, TransferLabels, physical_plan,
+    Plan, ScoreGeneSets, ScoreGenes, Sink, TransferLabels, Velocity, VelocityMoments,
+    physical_plan,
 };
 
 use support::scan;
@@ -100,6 +101,15 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
     let base = scan();
     let pca = base.pca(Some("log1p"), "X_new", 2, 0, None).unwrap();
     let graphs = base.neighbors(neighbors()).unwrap();
+    // One layer scaled: two such steps would be one, fused.
+    let moments = (graphs.normalize_total(Some(1e4), Some("counts"), "spliced"))
+        .and_then(|plan| {
+            plan.velocity_moments(VelocityMoments {
+                unspliced: "log1p".to_owned(),
+                ..VelocityMoments::default()
+            })
+        })
+        .unwrap();
     let hvg = |flavor| {
         base.highly_variable_genes(Some("log1p"), flavor, Some(3), None)
             .unwrap()
@@ -260,6 +270,14 @@ fn cases() -> Vec<(&'static str, Arc<Plan>, u32, u32, Blocks)> {
             .unwrap(),
             2,
             1,
+            C,
+        ),
+        ("velocity_moments", moments.clone(), 2, 1, C),
+        (
+            "velocity",
+            moments.velocity(Velocity::default()).unwrap(),
+            4,
+            3,
             C,
         ),
         (

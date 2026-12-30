@@ -27,10 +27,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cytoplex_core::{BinaryOp, CellExpr, FeatureIds, Literal, QcMetric, Tiling};
-use cytoplex_exec::{CellValues, ExecuteOptions, FeatureMoments, NodeStatistics, Pipeline};
+use cytoplex_exec::{
+    CellValues, ExecuteOptions, FeatureMoments, HvgValues, NodeStatistics, Pipeline,
+};
 use cytoplex_plan::{
     AmbientRna, Dsb, GeneSet, GeneSetMethod, HvgFlavor, Member, OptimizeOptions, Output,
-    PhysicalOptions, PhysicalPlan, Plan, ScoreGeneSets, ScoreGenes, physical_plan,
+    PhysicalOptions, PhysicalPlan, Plan, ScoreGeneSets, ScoreGenes, Velocity, physical_plan,
 };
 use cytoplex_store::{
     CellBlock, ConvertOptions, LayerSpec, LayerWriteOptions, StoreWriter, TableAxis, ValueDtype,
@@ -158,6 +160,26 @@ fn cases(base: &Arc<Plan>, layer: &str, ids: &[String]) -> Vec<(&'static str, Ou
         .unwrap();
     let regressed = Output::members(&regressed, [Member::Layer("regressed".to_owned())]);
     cases.push(("regress_out", regressed.unwrap()));
+    // Issue #90: the sums of the fit and the values above a percentile, whose subtrees come
+    // from any thread. The layers stand in for two layers of moments.
+    if layer != "values" {
+        let positive = (base.normalize_total(Some(1e4), Some(layer), "s"))
+            .and_then(|plan| plan.log1p(Some("s"), "u"))
+            .unwrap();
+        let velocity = positive
+            .velocity(Velocity {
+                spliced: "s".to_owned(),
+                unspliced: "u".to_owned(),
+                percentile: 80.0,
+                ..Velocity::default()
+            })
+            .unwrap();
+        let members = [
+            Member::Layer("velocity".to_owned()),
+            Member::FeatureColumn("velocity_gamma".to_owned()),
+        ];
+        cases.push(("velocity", Output::members(&velocity, members).unwrap()));
+    }
     // Issue #39: sums, then the shares of the soup, over the cells of two clusters.
     if layer != "values" {
         let total = CellExpr::qc(Some(layer.to_owned()), QcMetric::TotalCounts).unwrap();
@@ -305,6 +327,16 @@ fn fingerprint(store: &Path, output: &Output, options: RunOptions) -> (u64, usiz
                 for coefficient in fit.coefficients().into_iter().flatten() {
                     coefficient.to_bits().hash(&mut hasher);
                     n_statistics += 1;
+                }
+            }
+            NodeStatistics::Velocity(velocity) => {
+                for (_, values) in velocity.columns() {
+                    if let HvgValues::Float64(values) = values {
+                        for value in values {
+                            value.to_bits().hash(&mut hasher);
+                            n_statistics += 1;
+                        }
+                    }
                 }
             }
             NodeStatistics::Ambient(ambient) => {

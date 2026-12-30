@@ -33,6 +33,8 @@ use crate::regress_out::RegressOutMap;
 use crate::scale::ScaleMap;
 use crate::scrublet_pass::DoubletColumns;
 use crate::tfidf::TfidfMap;
+use crate::velocity::VelocityMap;
+use crate::velocity_moments::MomentMap;
 
 /// One streamed operator.
 #[derive(Debug, Clone)]
@@ -69,6 +71,10 @@ pub(crate) enum Operator {
     CellTypes(CellTypeMap),
     /// The apply pass of `remove_ambient` (issue #39).
     Ambient(AmbientMap),
+    /// The apply pass of `velocity_moments` (issue #90).
+    Moments(MomentMap),
+    /// The apply pass of `velocity` (issue #90).
+    Velocity(VelocityMap),
 }
 
 impl Operator {
@@ -102,6 +108,8 @@ impl Operator {
             Self::GeneScores(scores) => scores.apply(block, store),
             Self::CellTypes(types) => types.apply(block, store),
             Self::Ambient(ambient) => ambient.apply(block, pool, store),
+            Self::Moments(moments) => moments.apply(block, pool, kept),
+            Self::Velocity(velocity) => velocity.apply(block, pool, store),
         }
     }
 
@@ -117,6 +125,9 @@ impl Operator {
             | Self::Dsb(_)
             | Self::GeneScores(_)
             | Self::Ambient(_)
+            // It gives layers, which a stream of cells alone does not need.
+            | Self::Moments(_)
+            | Self::Velocity(_)
             | Self::Downsample(_)
             | Self::CellTypes(_) => true,
             Self::Cells(step) => step.reads_layers(),
@@ -139,6 +150,8 @@ impl Operator {
             | Self::Clr(_)
             | Self::Dsb(_)
             | Self::Downsample(_)
+            | Self::Moments(_)
+            | Self::Velocity(_)
             | Self::Labels(_)
             | Self::Doublets(_)
             | Self::Values(_) => false,
@@ -161,6 +174,9 @@ impl Operator {
             Self::Downsample(counts) => vec![counts.input_layer()],
             Self::CellTypes(types) => vec![types.input_layer()],
             Self::Ambient(ambient) => vec![ambient.input_layer()],
+            Self::Velocity(velocity) => velocity.input_layers().to_vec(),
+            // Its layers were gathered in its pass.
+            Self::Moments(_) => Vec::new(),
             Self::Features(_) | Self::Labels(_) | Self::Doublets(_) | Self::Values(_) => Vec::new(),
         }
     }
@@ -223,6 +239,8 @@ pub(crate) fn read_features(
             | Operator::Dsb(_)
             | Operator::GeneScores(_)
             | Operator::Ambient(_)
+            | Operator::Moments(_)
+            | Operator::Velocity(_)
             | Operator::Downsample(_)
             | Operator::CellTypes(_) => {
                 return None;
