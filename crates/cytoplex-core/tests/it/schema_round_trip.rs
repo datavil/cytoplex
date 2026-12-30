@@ -4,7 +4,8 @@
 
 use cytoplex_core::{
     AtlasSchema, Axis, ColumnDtype, ColumnSchema, EmbeddingSchema, FloatDtype, GraphSchema,
-    LayerDtype, LayerSchema, Lineage, ModalityEntry, TableSchema, Tiling,
+    ImageDtype, ImageLibrarySchema, ImageSchema, LayerDtype, LayerSchema, Lineage, ModalityEntry,
+    TableSchema, Tiling,
 };
 use proptest::prelude::*;
 
@@ -98,16 +99,40 @@ fn schema() -> impl Strategy<Value = AtlasSchema> {
         (name(), any::<bool>()).prop_map(|(name, same_cells)| ModalityEntry { name, same_cells }),
         0..2,
     );
+    let image = (name(), any::<bool>(), proptest::option::of(1_u64..5)).prop_map(
+        |(name, float, channels)| ImageSchema {
+            name,
+            shape: [7, 9].into_iter().chain(channels).collect(),
+            dtype: if float {
+                ImageDtype::Float32
+            } else {
+                ImageDtype::Uint8
+            },
+        },
+    );
+    let images = proptest::collection::vec(
+        (
+            name(),
+            proptest::option::of(name()),
+            proptest::collection::vec(image, 0..3),
+        )
+            .prop_map(|(name, folder, images)| ImageLibrarySchema {
+                name,
+                folder,
+                images,
+            }),
+        0..2,
+    );
     (
         (any::<u64>(), any::<u64>(), any::<u64>(), any::<u64>()),
         (table(), table(), layers()),
-        (embeddings, graphs, modalities),
+        (embeddings, graphs, images, modalities),
     )
         .prop_map(
             |(
                 (n_cells, n_features, cell_block_size, feature_block_size),
                 (cells, features, layers),
-                (embeddings, graphs, modalities),
+                (embeddings, graphs, images, modalities),
             )| AtlasSchema {
                 n_cells,
                 n_features,
@@ -121,6 +146,7 @@ fn schema() -> impl Strategy<Value = AtlasSchema> {
                 layers,
                 embeddings,
                 graphs,
+                images,
                 modalities,
             },
         )

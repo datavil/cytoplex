@@ -10,7 +10,7 @@
 //! never a half store (format.md §10.1).
 //! Embeddings and graphs given with [`StoreWriter::add_embedding`] and
 //! [`StoreWriter::add_graph`] are held whole and written by `finish` (format.md §6, §7;
-//! task 5.11), and [`StoreWriter::set_plan`] records the plan JSON that wrote the store
+//! task 5.11), tissue images given with [`StoreWriter::add_images`] are copied by it (§6.1), and [`StoreWriter::set_plan`] records the plan JSON that wrote the store
 //! in `provenance.json` (§9).
 //! [`StoreWriter::modality`] starts a modality of the store (format.md §2.2), written by a
 //! writer of its own into the same temporary directory; the store's `finish` checks every
@@ -43,6 +43,7 @@ use crate::commit_check::{CommitCheck, proceed};
 use crate::copy_files::copy_files;
 use crate::embedding_io::{Embedding, write_embedding};
 use crate::graph_io::{Graph, write_graph};
+use crate::image_io::{ImageLibrary, write_images};
 use crate::import_members::StoredMember;
 use crate::layer_open::{LAYER_KIND, ValueDtype};
 use crate::layer_stream::LayerStream;
@@ -52,7 +53,7 @@ use crate::store_json::{ImportSource, StoreMembers, atlas_schema, provenance_jso
 use crate::store_layout::StoreLayout;
 use crate::store_schema::read_atlas_schema_of;
 use crate::store_storage::StoreStorage;
-use crate::store_version::{FORMAT_VERSION, check_format_version};
+use crate::store_version::{FORMAT_VERSION, FORMAT_VERSION_0_4, check_format_version};
 use crate::table_axis::TableAxis;
 use crate::table_check::{PlainStrings, check_table};
 use crate::table_columns::{ColumnDtype, ColumnSchema};
@@ -117,6 +118,8 @@ pub struct StoreWriter {
     /// Embeddings and graphs to write at the end (format.md §6, §7).
     embeddings: Vec<Embedding>,
     graphs: Vec<Graph>,
+    /// Tissue images to copy at the end (format.md §6.1).
+    images: Vec<ImageLibrary>,
     /// The plan JSON that wrote the store, for `provenance.json` (§9).
     plan: Option<serde_json::Value>,
     /// Plan node ID to seed, for `provenance.json` (§9).
@@ -242,6 +245,7 @@ impl StoreWriter {
             default_layer: None,
             embeddings: Vec::new(),
             graphs: Vec::new(),
+            images: Vec::new(),
             plan: None,
             seeds: BTreeMap::new(),
             timings: BTreeMap::new(),
@@ -311,14 +315,16 @@ impl StoreWriter {
         let schema = read_atlas_schema_of(&from, source)?;
         schema.check_one_matrix(&source.display().to_string())?;
         let cell_block_size = schema.tiling.cell_block_size;
-        if version != FORMAT_VERSION || cell_block_size != self.tiling.cell_block_size {
+        let current = [FORMAT_VERSION, FORMAT_VERSION_0_4].contains(&version.as_str());
+        if !current || cell_block_size != self.tiling.cell_block_size {
             return Err(CytoplexError::InvalidParameter {
                 parameter: format!("modality '{name}'"),
                 value: format!(
                     "a store of format_version {version} with {cell_block_size} cells per block"
                 ),
                 accepted: format!(
-                    "a copy only of what this store has too: format_version {FORMAT_VERSION} and \
+                    "a copy only of what this store has too: format_version {FORMAT_VERSION} \
+                     or {FORMAT_VERSION_0_4} and \
                      {} cells per block",
                     self.tiling.cell_block_size
                 ),
@@ -432,6 +438,18 @@ impl StoreWriter {
             .collect()
     }
 
+    /// Whether one of the finished modalities holds tissue images.
+    fn modality_has_images(&self) -> Result<bool, CytoplexError> {
+        for name in &self.modalities {
+            let path = modality_path(&self.path, name);
+            let schema = read_atlas_schema_of(&self.storage.modality(name)?, &path)?;
+            if !schema.images.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Record the `Enum` column `column` of the `axis` table as ordered in
     /// `schema.json` (format.md §5.4, §8), as anndata's `ordered=True` categoricals.
     /// Polars `Enum` has no such flag, so the writer keeps it; without this call every
@@ -485,6 +503,13 @@ impl StoreWriter {
     /// `finish`, which checks it.
     pub fn add_graph(&mut self, graph: Graph) {
         self.graphs.push(graph);
+    }
+
+    /// Write the images of `libraries` with the store (format.md §6.1), which is then of format
+    /// 0.4. Their pixels are read and written by `finish`, one chunk at a time; it checks the
+    /// names, shapes and scale factors.
+    pub fn add_images(&mut self, libraries: Vec<ImageLibrary>) {
+        self.images.extend(libraries);
     }
 
     /// Record `plan` (the plan JSON of task 4.3, as a JSON value) as the `plan` of
@@ -600,6 +625,8 @@ impl StoreWriter {
     /// - `CP-E102` or `CP-E103` for a bad or repeated embedding or graph name, `CP-E104`
     ///   for an embedding without one row per cell (feature) or width 0, or a graph that
     ///   breaks format.md §7 over the store's cells.
+    /// - `CP-E102`, `CP-E103` or `CP-E104` for images that break format.md §6.1, `CP-E126` if
+    ///   the store they come from is damaged.
     /// - `CP-E105` if `n_cells` is above `2^32 - 1`.
     /// - `CP-E112` if `cells` lacks a cell of a modality, `CP-E110` if a modality was not
     ///   finished.
@@ -630,7 +657,8 @@ impl StoreWriter {
     /// [`StoreWriter::finish`] with a last check: `before_commit` runs once the whole
     /// store is written and synced, right before it is renamed to the target. If it
     /// fails, the target is as it was and the temporary directory is deleted (the
-    /// executor passes its cancel check, so a cancelled sink leaves no target).
+    /// executor passes its cancel check, so a cancelled sink leaves no target). It also runs
+    /// before each chunk of an image.
     ///
     /// # Errors
     /// Those of [`StoreWriter::finish`], and the error of `before_commit`.
@@ -725,6 +753,7 @@ impl StoreWriter {
                 }
             }
         }
+        let images = write_images(storage, &std::mem::take(&mut self.images), before_commit)?;
         for group in ["/layers", "/embeddings", "/graphs"] {
             store_group(storage, group, None)?;
         }
@@ -765,6 +794,7 @@ impl StoreWriter {
             )?
             .from_cells = true;
         }
+        let has_images = !images.is_empty() || self.modality_has_images()?;
         let provenance = provenance_json(
             source,
             self.plan.take(),
@@ -786,6 +816,7 @@ impl StoreWriter {
                 default_layer: self.default_layer.take(),
                 embeddings,
                 graphs,
+                images,
                 modalities,
             },
         );
@@ -794,7 +825,12 @@ impl StoreWriter {
             before_commit()?;
         }
         // ... and the root zarr.json last (format.md §3).
-        let cytoplex = serde_json::json!({ "format_version": FORMAT_VERSION });
+        let version = if has_images {
+            FORMAT_VERSION_0_4
+        } else {
+            FORMAT_VERSION
+        };
+        let cytoplex = serde_json::json!({ "format_version": version });
         store_group(storage, "/", Some(cytoplex))?;
         if self.is_modality {
             return Ok(()); // The store's own writer renames the tree.

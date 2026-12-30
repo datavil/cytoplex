@@ -257,15 +257,17 @@ def test_tissue_coordinates_of_a_modality_keep_their_name(tmp_path: Path) -> Non
 
 
 @readers
-def test_tissue_images_are_named_as_left_out(tmp_path: Path, read: Reader) -> None:
+def test_what_is_left_of_uns_spatial_is_named(tmp_path: Path, read: Reader) -> None:
     adata = _adata()
     adata.uns["spatial"] = {}
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
         read(adata, tmp_path)
-    adata.uns["spatial"] = {"slide": {"images": {"hires": np.zeros((2, 2, 3))}}}
+    adata.uns["spatial"] = {"slide": {"images": {"hires": np.zeros((2, 2, 7))}}}
     (tmp_path / "again").mkdir()
-    with pytest.warns(UserWarning, match=r"not imported from .*uns/spatial \("):
+    with pytest.warns(
+        UserWarning, match=r"not imported from .*uns/spatial/slide/images/hires \("
+    ):
         read(adata, tmp_path / "again")
 
 

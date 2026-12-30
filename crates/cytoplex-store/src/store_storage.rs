@@ -11,7 +11,7 @@
 //! `remote_store`, which reads both forms too).
 
 use std::fs::File;
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -355,6 +355,25 @@ impl StoreStorage {
     /// Whether the store has the file `name`.
     pub(crate) fn has(&self, name: &str) -> bool {
         StoreKey::new(name).is_ok_and(|key| matches!(self.size_key(&key), Ok(Some(_))))
+    }
+
+    /// At most the first `len` bytes of the file `name`, unchecked.
+    pub(crate) fn read_head(&self, name: &str, len: u64) -> std::io::Result<Vec<u8>> {
+        if let Backing::Folder(_, folder) = &self.backing {
+            let mut head = Vec::new();
+            File::open(folder.join(name))?
+                .take(len)
+                .read_to_end(&mut head)?;
+            return Ok(head);
+        }
+        let key = StoreKey::new(name).map_err(std::io::Error::other)?;
+        let size = self.size_key(&key).map_err(std::io::Error::other)?;
+        let size = size.ok_or_else(no_such_file)?;
+        let head = ByteRange::FromStart(0, Some(len.min(size)));
+        let bytes = self
+            .get_partial(&key, head)
+            .map_err(std::io::Error::other)?;
+        bytes.map(Into::into).ok_or_else(no_such_file)
     }
 
     /// End a one-file store with its list of contents; nothing for a folder.

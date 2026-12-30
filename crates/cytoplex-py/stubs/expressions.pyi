@@ -98,6 +98,20 @@ class TilingSchema(TypedDict):
     cell_block_size: int
     feature_block_size: int
 
+class ImageSchema(TypedDict):
+    """One tissue image of an ``ImageLibrarySchema``: ``shape`` is rows, columns and, if it has
+    a channel axis, channels."""
+
+    name: str
+    shape: list[int]
+    dtype: Literal["uint8", "float32"]
+
+class ImageLibrarySchema(TypedDict):
+    """One image library, that is one tissue section, of an ``AtlasSchema``."""
+
+    name: str
+    images: list[ImageSchema]
+
 class AtlasSchema(TypedDict):
     """What ``Atlas.schema()`` returns: a plan's output schema, shaped like
     ``schema.json``; a size is ``None`` if not known without running the plan."""
@@ -111,6 +125,7 @@ class AtlasSchema(TypedDict):
     layers: list[LayerSchema]
     embeddings: list[EmbeddingSchema]
     graphs: list[GraphSchema]
+    images: list[ImageLibrarySchema]
     modalities: list[ModalitySchema]
 
 class CostEstimate(TypedDict):

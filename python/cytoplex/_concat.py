@@ -103,7 +103,9 @@ def concat(
         ``CP-E104`` for no sources, sources with layers but no layer name in common
         (``join="inner"``), a ``keys`` of another length, repeated keys (or
         sources with the same name and no ``keys``), a ``label`` of ``"cell_id"``, or
-        a bad ``join``/``on_duplicate_ids``/``layout``, or stores with different modalities;
+        a bad ``join``/``on_duplicate_ids``/``layout``, stores with different modalities, or
+        ``keys`` that give two image libraries the same name, or ``label="library_id"`` with
+        a source that has several;
         ``CP-E131`` for a store with modalities beside a source with one matrix; ``CP-E112`` for a cell column whose
         dtypes cannot be combined (text or booleans in one source, numbers in
         another), or an input's ``symbol`` column that ``cytoplex.convert`` refuses;
@@ -123,6 +125,12 @@ def concat(
     not add up, but their tables do. ``uint32`` and ``float32`` layers of the same name give a
     ``float32`` layer. Embeddings and graphs of the sources, joint ones too, are not carried
     over.
+
+    Tissue images of all sources are copied. A library, that is a tissue section, whose name
+    several sources have is renamed ``<library>-<key>`` in each (``/`` in a key becomes ``_``),
+    and the cell column ``library_id`` names the library each cell lies on: it is filled in
+    for a source with one library, and renamed with it otherwise. With
+    ``label="library_id"`` each source's library takes its key as name.
 
     Examples
     --------

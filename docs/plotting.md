@@ -7,7 +7,7 @@ or an `anndata.AnnData`.
 
 - cell embeddings in `obsm` as `X_<name>` (`pca` becomes `X_pca`, `umap` becomes
   `X_umap`), where scanpy and cellestial look for them; tissue coordinates stay `spatial`,
-  where scanpy, squidpy and `cl.spatial` look;
+  where scanpy, squidpy and `cl.spatial` look, and tissue images go to `uns["spatial"]`;
 - `X` is the layer a gene name reads: the default layer, else the one written last; the other
   layers are in `layers`;
 - `var_names="symbol"` names the features by symbol, as scanpy's `read_10x_h5` does

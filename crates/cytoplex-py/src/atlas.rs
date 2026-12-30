@@ -38,6 +38,7 @@ use crate::data_access::{self, RunArgs};
 use crate::errors::to_py_err;
 use crate::expr::{AnyExpr, PyCellExpr, PyFeatureExpr, SidedExpr, axis_argument};
 use crate::handles::{PyEmbedding, PyGraph, PyMatrix, PyTable};
+use crate::images::PyTissueImage;
 use crate::pca_features::{PcaFeatures, VelocityFeatures};
 use crate::run::run_plan;
 use crate::{
@@ -245,6 +246,29 @@ impl Atlas {
         (self.plan.schema().graphs.iter())
             .map(|graph| graph.name.clone())
             .collect()
+    }
+
+    /// The names of the atlas's tissue images, by library: the tissue section they are of.
+    ///
+    /// ``image(name)`` reads one. No step changes images: a filtered atlas has all of them, but
+    /// an aggregated one, whose rows are groups, has none.
+    ///
+    /// Returns
+    /// -------
+    /// dict of str to list of str
+    ///     A new dict; reads no pixels. A library of which only scale factors are known has an
+    ///     empty list, and an atlas without images gives an empty dict.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(tissue_store).images
+    /// {'section_1': ['hires', 'lowres']}
+    /// >>> scan(store).images
+    /// {}
+    #[getter]
+    #[gen_stub(override_return_type(type_repr = "builtins.dict[builtins.str, builtins.list[builtins.str]]", imports = ("builtins",)))]
+    fn images<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        crate::images::image_names(py, self.plan.schema())
     }
 
     /// The names of the modalities of a store with several, in the store's order.
@@ -5403,7 +5427,7 @@ impl Atlas {
             SinkMode {
                 overwrite,
                 layout,
-                joint_only: false,
+                ..SinkMode::default()
             },
             memory_limit,
             threads,
@@ -5418,7 +5442,7 @@ impl Atlas {
     /// last (no ``X`` without either). Its name is recorded in
     /// ``uns["cytoplex_x_layer"]``, where ``scan`` and ``convert`` find it. Every other
     /// layer goes under ``layers``, all as CSR; the cell and feature tables with the
-    /// computed columns become ``obs`` and ``var``. The plan is streamed straight into
+    /// computed columns become ``obs`` and ``var``, tissue images ``uns["spatial"]``. The plan is streamed straight into
     /// a temporary file next to ``path`` (an output whose CSR positions might pass
     /// int32 goes through a temporary cytoplex store, exported and deleted); the file is
     /// renamed into place when complete, so a failed or cancelled run leaves
@@ -5517,7 +5541,7 @@ impl Atlas {
     /// Call it on the atlas that ``scan`` returns for such a store. Each modality is written as
     /// ``sink_h5ad`` writes it alone, one after another, so the peak memory is about that of the
     /// largest one. The joint cell columns, embeddings and graphs become the global ``obs``,
-    /// ``obsm`` and ``obsp``, with the results of the steps on the joint level, such as a
+    /// ``obsm`` and ``obsp`` (joint tissue images ``uns["spatial"]``), with the results of the steps on the joint level, such as a
     /// clustering on a joint embedding. ``mudata.read_h5mu`` opens the file, and ``convert``
     /// makes a store of it again. The file is written next to ``path`` and renamed into place when
     /// complete, so a failed or cancelled run leaves nothing. The GIL is released while the
@@ -5633,7 +5657,8 @@ impl Atlas {
     /// order); every cell embedding in ``obsm`` as ``X_<name>`` (``pca`` becomes
     /// ``X_pca``; a name already starting with ``X_`` is kept, and so are ``spatial``, the tissue
     /// coordinates, and ``pca`` next to ``X_pca``); feature embeddings in
-    /// ``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` holds only
+    /// ``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` holds the tissue
+    /// images, if any, in ``spatial`` as scanpy and squidpy keep them, and
     /// ``cytoplex_x_layer``, the name of the layer in ``X``, which ``from_anndata`` gives it
     /// again. After changing ``X``, pass another ``layer=`` there, or delete the entry.
     /// The plan runs once, into a temporary ``.h5ad`` deleted before returning. The
@@ -5906,6 +5931,102 @@ impl Atlas {
         cytoplex_plan::Embedding::new(&self.plan, name)
             .map(|handle| PyEmbedding::new(handle, self.collected.clone()))
             .map_err(|error| to_py_err(py, &error))
+    }
+
+    /// Read a tissue image into memory, whole or a part of it.
+    ///
+    /// Images come with an ``.h5ad`` file, an AnnData ``.zarr`` folder or an ``AnnData`` that has
+    /// them in ``uns["spatial"]``, where scanpy and squidpy keep them. Only this method reads
+    /// their pixels, and of a store only the chunks of 512 x 512 that ``crop`` touches.
+    ///
+    /// Parameters
+    /// ----------
+    /// name : str
+    ///     Name of the image, such as ``"hires"`` or ``"lowres"`` (see ``images``).
+    /// library : str, optional
+    ///     The tissue section. Needed only if the atlas has several.
+    /// crop : tuple of int, optional
+    ///     ``(left, right, top, bottom)`` in pixels of this image, ``right`` and ``bottom`` not
+    ///     included. The whole image by default.
+    /// memory_limit : str or int, optional
+    ///     The most memory the pixels may take, such as ``"2GB"`` or a number of bytes; checked
+    ///     before any is read. No limit by default.
+    ///
+    /// Returns
+    /// -------
+    /// TissueImage
+    ///     A new object with the ``pixels`` as a NumPy array of its own (a copy of the stored
+    ///     ones), the ``scale`` and the ``spot_diameter``. Both are those of the whole image,
+    ///     also with ``crop``.
+    ///
+    /// Raises
+    /// ------
+    /// MissingMemberError
+    ///     ``CP-E109``: the atlas has no such library or image.
+    /// PlanError
+    ///     ``CP-E215``: several libraries and no ``library``, or a ``crop`` outside the image.
+    /// MemoryLimitError
+    ///     ``CP-E401``: the pixels need more than ``memory_limit``.
+    /// CorruptStoreError
+    ///     ``CP-E126``: a file of the image is missing or damaged.
+    ///
+    /// Notes
+    /// -----
+    /// Runs nothing. A cell at ``(x, y)`` of the embedding ``spatial`` lies at column
+    /// ``x * scale`` and row ``y * scale`` of the whole image.
+    ///
+    /// Examples
+    /// --------
+    /// >>> atlas = scan(tissue_store)
+    /// >>> image = atlas.image("hires", crop=(10, 30, 0, 25))
+    /// >>> image.pixels.shape, image.scale
+    /// ((25, 20, 3), 0.5)
+    #[pyo3(signature = (name, /, *, library=None, crop=None, memory_limit=None))]
+    fn image(
+        &self,
+        py: Python<'_>,
+        name: &str,
+        library: Option<&str>,
+        crop: Option<(i64, i64, i64, i64)>,
+        #[gen_stub(override_type(type_repr = "builtins.str | builtins.int | None", imports = ("builtins",)))]
+        memory_limit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<PyTissueImage> {
+        crate::images::read_image(py, &self.plan, name, library, crop, memory_limit)
+    }
+
+    /// The scale factors of a tissue section, under the names scanpy uses.
+    ///
+    /// Parameters
+    /// ----------
+    /// library : str, optional
+    ///     The tissue section. Needed only if the atlas has several (see ``images``).
+    ///
+    /// Returns
+    /// -------
+    /// dict of str to float
+    ///     A new dict, as in ``adata.uns["spatial"][library]["scalefactors"]``:
+    ///     ``tissue_<image>_scalef`` for each image, ``spot_diameter_fullres`` and any others.
+    ///     Reads no pixels.
+    ///
+    /// Raises
+    /// ------
+    /// MissingMemberError
+    ///     ``CP-E109``: the atlas has no such library, or no images at all.
+    /// PlanError
+    ///     ``CP-E215``: the atlas has several libraries and ``library`` is not given.
+    ///
+    /// Examples
+    /// --------
+    /// >>> scan(tissue_store).scale_factors()["tissue_hires_scalef"]
+    /// 0.5
+    #[pyo3(signature = (library=None, /))]
+    #[gen_stub(override_return_type(type_repr = "builtins.dict[builtins.str, builtins.float]", imports = ("builtins",)))]
+    fn scale_factors<'py>(
+        &self,
+        py: Python<'py>,
+        library: Option<&str>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        crate::images::scale_factors(py, &self.plan, library)
     }
 
     /// A graph, as a read-only, lazy handle (nothing is read).

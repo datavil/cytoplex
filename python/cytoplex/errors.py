@@ -419,7 +419,7 @@ class FormatVersionError(CytoplexError, ValueError):
 
     Examples
     --------
-    >>> error = FormatVersionError("CP-E115", store="pbmc.cpx", found="0.4", supported=["0.1", "0.2", "0.3"])
+    >>> error = FormatVersionError("CP-E115", store="pbmc.cpx", found="0.5", supported=["0.1", "0.2", "0.3", "0.4"])
     >>> error.code
     'CP-E115'
     >>> isinstance(error, ValueError)

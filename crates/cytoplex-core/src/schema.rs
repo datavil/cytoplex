@@ -2,7 +2,7 @@
 //! (format.md §8).
 //!
 //! Does: describe the axis lengths, tiling, the cell and feature tables (columns), layers
-//! (name, dtype, nnz), embeddings (name, axis, width, dtype), graphs and modalities, and
+//! (name, dtype, nnz), embeddings (name, axis, width, dtype), graphs, images and modalities, and
 //! (de)serialize them as `schema.json` with serde: keys in spec order, unknown keys
 //! rejected. cytoplex-store writes and reads `schema.json` through these types only.
 //! Does not: read files, or check that the schema agrees with the members it describes
@@ -15,6 +15,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::member_name::member_name_problem;
 use crate::schema_column::ColumnSchema;
+use crate::schema_images::{ImageLibrarySchema, images_problem};
 
 /// Default `cell_block_size` (`C`), chosen by task 10.4's benchmark (format.md §4.1).
 pub const DEFAULT_CELL_BLOCK_SIZE: u64 = 4096;
@@ -137,8 +138,8 @@ pub struct ModalityEntry {
 ///
 /// Serializes to `schema.json`'s keys in spec order; deserializing rejects unknown keys,
 /// `null` for optional keys and wrong types, so any accepted text writes back exactly
-/// (same formatter). The one exception: an empty `modalities` list is accepted and not
-/// written back, as a store without modalities has no such key. Member lists keep their
+/// (same formatter). The one exception: an empty `images` or `modalities` list is accepted and
+/// not written back, as a store without them has no such key. Member lists keep their
 /// order (writers sort them by name, except `modalities`, §8).
 ///
 /// # Examples
@@ -155,6 +156,7 @@ pub struct ModalityEntry {
 ///     default_layer: None,
 ///     embeddings: vec![],
 ///     graphs: vec![],
+///     images: vec![],
 ///     modalities: vec![],
 /// };
 /// let text = serde_json::to_string(&schema).unwrap();
@@ -188,6 +190,10 @@ pub struct AtlasSchema {
     pub embeddings: Vec<EmbeddingSchema>,
     /// The sparse graphs.
     pub graphs: Vec<GraphSchema>,
+    /// The tissue images, by library (issue 97); empty for a store without any, and then not
+    /// written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageLibrarySchema>,
     /// The modalities of a store with several, in the store's order; empty for any other
     /// store, and then not written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -221,6 +227,18 @@ impl AtlasSchema {
         (self.modalities.iter())
             .map(|entry| entry.name.clone())
             .collect()
+    }
+
+    /// What makes the image list one no store has (format.md §6.1), as a clause that starts
+    /// with "it"; `None` for a good or empty list. The names become paths.
+    pub fn images_problem(&self) -> Option<String> {
+        images_problem(&self.images)
+    }
+
+    /// The bytes of all images as a reader gets them.
+    pub fn image_bytes(&self) -> u64 {
+        let images = self.images.iter().flat_map(|library| &library.images);
+        images.fold(0, |sum, image| sum.saturating_add(image.bytes()))
     }
 
     /// What makes the modality list one no store has (format.md §2.2), as a clause that

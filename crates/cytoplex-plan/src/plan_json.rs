@@ -1839,6 +1839,9 @@ fn schema_problem(schema: &AtlasSchema) -> Option<(String, String)> {
             format!("of its schema, {problem}"),
         ));
     }
+    if let Some(problem) = schema.images_problem() {
+        return Some(("/images".to_owned(), format!("of its schema, {problem}")));
+    }
     for (name, size) in [
         ("cell_block_size", schema.tiling.cell_block_size),
         ("feature_block_size", schema.tiling.feature_block_size),

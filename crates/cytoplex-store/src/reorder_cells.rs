@@ -126,6 +126,9 @@ pub fn write_reordered(
     for entry in &schema.graphs {
         writer.add_graph(reordered_graph(source.graph(&entry.name)?, &positions));
     }
+    if !schema.images.is_empty() {
+        writer.add_images(source.image_libraries()?);
+    }
     // At most 2^32 - 1 cells (format.md §4.5).
     let taken: Vec<IdxSize> = positions.iter().map(|&row| row as IdxSize).collect();
     let cells = source
@@ -133,7 +136,9 @@ pub fn write_reordered(
         .take(&IdxCa::new("cells".into(), taken))
         .map_err(|error| store_io("read table", &path, error))?;
     source.check_scanned()?;
-    writer.finish_checked(&cells, None, check)
+    writer.finish_checked(&cells, None, check)?;
+    // The images were read by the last step.
+    source.check_scanned()
 }
 
 /// The row of `ids` that holds each cell of `order`.

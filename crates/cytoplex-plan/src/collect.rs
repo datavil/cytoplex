@@ -125,6 +125,16 @@ impl Plan {
         Ok(plan)
     }
 
+    /// The scan whose store or file holds the tissue images of this plan's output, which no step
+    /// changes: below every `collect()` that a replayed plan has yet to run.
+    pub fn images_scan(&self) -> &Scan {
+        let mut scan = self.root();
+        while let Some(input) = scan.origin_input() {
+            scan = input.root();
+        }
+        scan
+    }
+
     /// The stores and `.h5ad` files this plan's data come from, which a sink may not write
     /// over (issue #31): the one the whole chain started from, across every `collect()` and
     /// `aggregate()`, and the temporary store of a live collected atlas.

@@ -171,7 +171,10 @@ fn sink_members_returning(
         &run.physical,
         run.threads,
         progress,
-        SinkMode::joint_only(),
+        SinkMode {
+            without_images: true,
+            ..SinkMode::joint_only()
+        },
     )?;
     Ok(run.stage_memory())
 }

@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::atomic_dir::is_cytoplex_store;
 use crate::concat::check_target;
+use crate::image_io::ImageLibrary;
 use crate::import_10x::read_10x;
 use crate::import_file::InputFile;
 use crate::import_h5ad::{IdSource, read_h5ad};
@@ -128,7 +129,9 @@ pub(crate) struct Import<'a> {
     pub default_layer: Option<String>,
     /// Its embeddings and graphs, read when they are written.
     pub members: Vec<ImportMember<'a>>,
-    /// The members of `obsm`, `varm`, `obsp` and `varp` a store cannot hold, and why.
+    /// Its tissue images, read when they are written.
+    pub images: Vec<ImageLibrary>,
+    /// The members of `obsm`, `varm`, `obsp`, `varp` and `uns/spatial` a store cannot hold, and why.
     pub left_out: Vec<String>,
 }
 
@@ -388,6 +391,7 @@ pub(crate) fn fill_store(
     let source = source()?;
     // The matrices' buffers go before the members come.
     drop(import.layers);
+    writer.add_images(std::mem::take(&mut import.images));
     let mut members = import.members.iter().map(ImportMember::read);
     writer.finish_with(&import.cells, Some(&source), &mut members)?;
     Ok(import.left_out)

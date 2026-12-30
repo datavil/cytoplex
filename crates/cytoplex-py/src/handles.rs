@@ -205,6 +205,7 @@ pub fn atlas_schema_dict<'py>(py: Python<'py>, plan: &Plan) -> PyResult<Bound<'p
     dict.set_item("layers", layers)?;
     dict.set_item("embeddings", embeddings)?;
     dict.set_item("graphs", graphs)?;
+    dict.set_item("images", crate::images::image_dicts(py, schema)?)?;
     dict.set_item("modalities", modalities)?;
     Ok(dict)
 }

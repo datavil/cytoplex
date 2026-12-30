@@ -12,16 +12,24 @@ workflow refuses a tag without that section, `scripts/release_version.py`).
 
 ## [Unreleased]
 
-Store format: writes `format_version` "0.3", reads "0.1", "0.2", "0.3", as 0.5.0 does.
+Store format: writes `format_version` "0.4", reads "0.1", "0.2", "0.3", "0.4". Only a store with tissue
+images is 0.4. Any other is still written as "0.3", with the same bytes as by 0.5.0, which can open it.
 
 ### Fixed
 
 - `to_anndata()` keeps tissue coordinates as `obsm["spatial"]`, where scanpy, squidpy and
   cellestial look for them. They came back as `X_spatial`, so `cl.spatial(atlas.to_anndata())`
-  failed. An import names `uns["spatial"]`, the tissue images it leaves out, in its warning. (#100)
+  failed. (#100)
 
 ### Added
 
+- Tissue images. `convert`, `scan`, `from_anndata` and `concat` take the images and scale factors of
+  `uns["spatial"]` along, every step but `aggregate` keeps them, and `to_anndata`, `sink_h5ad` and
+  `sink_h5mu` write them back where scanpy, squidpy and cellestial look. `atlas.images` lists them,
+  `atlas.image("hires", crop=(0, 500, 0, 500))` reads one or a part of it, and `atlas.scale_factors()`
+  gives the scales. `concat` keeps sections of the same name apart and says in the cell column
+  `library_id` where each cell lies. How to:
+  [Read a tissue image](docs/guide/how-to.md#read-a-tissue-image). (#97)
 - `convert("cite.h5mu", "cite.cpx")` reads a MuData file into a store with the same modalities, which
   may have different cells. The shared `obs`, `obsm` and `obsp` become the store's joint level. What it has no
   place for is named in a warning, and so is a copied column (`rna:n_genes`) that differs from the

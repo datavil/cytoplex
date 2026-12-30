@@ -29,7 +29,8 @@ const RECORDED_PATH: &str = "<AnnData>";
 /// gives: ``X``, ``layers``, ``obs`` and ``var``, the arrays of ``obsm`` and ``varm`` as
 /// embeddings, ``obsp`` as graphs, and ``raw.X`` with ``raw_layer``. What a store cannot hold,
 /// such as a table in ``obsm`` or all of ``varp``, is left out and named in one
-/// ``UserWarning``, as by ``convert``; ``uns`` is not imported (but for the name of ``X``). For
+/// ``UserWarning``, as by ``convert``. Of ``uns`` the tissue images and scale factors in
+/// ``uns["spatial"]`` and the name of ``X`` are imported. For
 /// a file on disk use ``convert``, or ``scan`` it in place.
 ///
 /// ``obs_names`` and ``var_names`` are the IDs, unless ``obs`` has a text column ``cell_id``

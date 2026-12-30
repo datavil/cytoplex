@@ -9,6 +9,7 @@
 //! Does not: know the anndata layout (see `export_h5ad`, `export_h5ad_table`).
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -303,6 +304,60 @@ impl H5Out {
                 .map_err(|error| self.write_error(member, error))?;
         }
         self.encode(member, &dataset, ("array", "0.2.0"))
+    }
+
+    /// An empty dense dataset `member` of `shape`, encoded as anndata's `array` 0.2.0 and filled
+    /// with [`H5Out::write_region`].
+    pub(crate) fn array<T: H5Type>(
+        &self,
+        member: &str,
+        shape: &[usize],
+    ) -> Result<Dataset, CytoplexError> {
+        let dataset = self
+            .file
+            .new_dataset::<T>()
+            .shape(shape)
+            .create(self.place(member).as_ref())
+            .map_err(|error| self.write_error(member, error))?;
+        self.encode(member, &dataset, ("array", "0.2.0"))?;
+        Ok(dataset)
+    }
+
+    /// Write the row-major `values` into `dataset` (`member`) at `ranges`, one per dimension.
+    pub(crate) fn write_region<T: H5Type>(
+        &self,
+        member: &str,
+        dataset: &Dataset,
+        ranges: &[Range<u64>],
+        values: Vec<T>,
+    ) -> Result<(), CytoplexError> {
+        let sides: Vec<hdf5_metno::SliceOrIndex> = (ranges.iter())
+            .map(|range| (range.start as usize..range.end as usize).into())
+            .collect();
+        let shape: Vec<usize> = (ranges.iter())
+            .map(|range| (range.end - range.start) as usize)
+            .collect();
+        let values = ndarray::ArrayD::from_shape_vec(shape, values)
+            .map_err(|error| self.write_error(member, error))?;
+        dataset
+            .as_writer()
+            .write_slice(&values, hdf5_metno::Hyperslab::from(sides))
+            .map_err(|error| self.write_error(member, error))
+    }
+
+    /// A single `float64` as a dataset (`numeric-scalar` 0.2.0).
+    pub(crate) fn number(&self, member: &str, value: f64) -> Result<(), CytoplexError> {
+        let dataset = self
+            .file
+            .new_dataset::<f64>()
+            .shape(())
+            .create(self.place(member).as_ref())
+            .and_then(|dataset| {
+                dataset.as_writer().write_scalar(&value)?;
+                Ok(dataset)
+            })
+            .map_err(|error| self.write_error(member, error))?;
+        self.encode(member, &dataset, ("numeric-scalar", "0.2.0"))
     }
 
     /// An empty 1-d dataset `member` of `length` values, filled later with

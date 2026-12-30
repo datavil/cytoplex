@@ -9,6 +9,7 @@
 //! any (`"outer"`, a source without one gives absent values, R9); `uint32` mixed with
 //! `float32` gives
 //! `float32`.
+//! Tissue images are gathered from all sources (`concat_images`).
 //! Sources that are all stores with modalities are joined modality by modality
 //! (`concat_modalities`), each as here.
 //! Does not: keep a matrix in memory or read sources in parallel. Memory: every
@@ -26,10 +27,12 @@ use crate::aligned_buffer::AlignedBuffer;
 use crate::atlas_source::AtlasSource;
 use crate::atomic_dir::is_cytoplex_store;
 use crate::cell_block::{CellBlock, CellBlockParts, CellData, CellValues};
+use crate::concat_images::join_images;
 use crate::concat_modalities::{JointSource, concat_modalities};
 use crate::concat_tables::{
     Join, SourceTable, concat_cell_tables, join_ids, merge_feature_table, source_rows,
 };
+use crate::image_io::ImageLibrary;
 use crate::import_10x::read_10x;
 use crate::import_convert::{ConvertOptions, Import, ImportLayer, InputKind, input_kind};
 use crate::import_file::InputFile;
@@ -102,6 +105,10 @@ pub(crate) struct Source<'a> {
     /// The default layer a store records (format.md §8), or the name of `X` in an export.
     pub default_layer: Option<String>,
     pub layers: Vec<ImportLayer<'a>>,
+    /// Its tissue images.
+    pub images: Vec<ImageLibrary>,
+    /// The store the images are read from; `None` for an import, which holds its file open.
+    pub images_from: Option<AtlasSource>,
     /// Rows read per step: a store's cell block size, else the output's.
     pub step: u64,
 }
@@ -127,6 +134,7 @@ pub(crate) struct Source<'a> {
 /// - `CP-E101` for a cell ID in more than one source with [`OnDuplicateIds::Error`],
 ///   before any matrix is read.
 /// - `CP-E118` if `target` exists and may not be replaced, or is a source.
+/// - `CP-E104` for image libraries of one name that the keys do not tell apart.
 /// - `CP-E112` for a cell column whose dtypes have no common type.
 /// - Those of [`crate::convert`] for an input, of the tile reader for a store.
 pub fn concat(
@@ -175,6 +183,7 @@ pub(crate) struct Joined<'a> {
     pub specs: Vec<LayerSpec>,
     cells: DataFrame,
     ordered: Vec<(TableAxis, String)>,
+    images: Vec<ImageLibrary>,
 }
 
 impl<'a> Joined<'a> {
@@ -184,11 +193,13 @@ impl<'a> Joined<'a> {
     /// # Errors
     /// Those of [`concat`] for the tables and the layers.
     pub fn new(
-        sources: Vec<Source<'a>>,
+        mut sources: Vec<Source<'a>>,
         keys: &[String],
         cell_ids: Option<Vec<String>>,
         options: &ConcatOptions,
     ) -> Result<Self, CytoplexError> {
+        // First: it names each cell's library in the cell tables.
+        let images = join_images(&mut sources, keys, &options.label)?;
         let feature_ids = sources
             .iter()
             .map(|source| string_ids(&source.features, TableAxis::Features))
@@ -217,6 +228,7 @@ impl<'a> Joined<'a> {
                 .chain(on(TableAxis::Cells, cell_ordered))
                 .collect(),
             sources,
+            images,
         })
     }
 
@@ -247,8 +259,30 @@ impl<'a> Joined<'a> {
             write_source(&mut writer, source, map, &self.specs)?;
             source.layers.clear(); // Closes its files.
         }
-        writer.finish(&self.cells, None)
+        finish_with_images(writer, &self.cells, self.images, &self.sources)
     }
+}
+
+/// Finish `writer` with the images of `sources`, if there are any.
+///
+/// # Errors
+/// Those of [`StoreWriter::finish`]; `CP-E127` if a store was replaced while they were read.
+pub(crate) fn finish_with_images(
+    mut writer: StoreWriter,
+    cells: &DataFrame,
+    images: Vec<ImageLibrary>,
+    sources: &[Source<'_>],
+) -> Result<(), CytoplexError> {
+    if images.is_empty() {
+        return writer.finish(cells, None);
+    }
+    writer.add_images(images);
+    writer.finish_checked(cells, None, &|| {
+        (sources
+            .iter()
+            .filter_map(|source| source.images_from.as_ref()))
+        .try_for_each(AtlasSource::check_scanned)
+    })
 }
 
 /// The `axis` table of every source, with its ordered columns.
@@ -467,6 +501,7 @@ fn read_source<'a>(
         ordered,
         layers,
         default_layer,
+        images,
         ..
     } = import;
     if options.on_duplicate_ids == OnDuplicateIds::Suffix {
@@ -481,6 +516,8 @@ fn read_source<'a>(
         from_cells: Vec::new(),
         default_layer,
         layers,
+        images,
+        images_from: None,
         step: block_rows.max(1),
     })
 }
@@ -511,6 +548,8 @@ pub(crate) fn read_store<'a>(source: &AtlasSource) -> Result<Source<'a>, Cytople
         from_cells: schema.from_cells,
         default_layer: schema.default_layer,
         layers,
+        images: source.image_libraries()?,
+        images_from: Some(source.clone()),
         step: schema.grid.cell_block_size().max(1),
     })
 }

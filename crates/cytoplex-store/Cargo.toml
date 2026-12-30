@@ -24,6 +24,8 @@ zstd-safe = { version = "7.2.4", default-features = false }
 zarrs = { version = "0.22.10", default-features = false, features = ["filesystem", "sharding", "zstd", "crc32c", "blosc", "gzip", "zlib", "transpose"] }
 # blosc: anndata-rs compresses with it by default (issue 70); the library zarrs builds.
 hdf5-metno = { version = "0.15.1", features = ["static", "zlib", "lzf", "blosc-all"] }
+# Regions of images in HDF5 files (issue 97): the version hdf5-metno and numpy use.
+ndarray = { version = "0.17.2", default-features = false, features = ["std"] }
 flate2 = "1.1.11"
 sha2 = "0.11.1"
 # Remote stores (task 2.8): the object_store version polars already uses, so one copy.

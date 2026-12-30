@@ -1936,8 +1936,8 @@ impl CytoplexError {
             },
             Self::UnsupportedFormatVersion {
                 store: "pbmc.cpx".to_owned(),
-                found: "0.4".to_owned(),
-                supported: vec!["0.1".to_owned(), "0.2".to_owned(), "0.3".to_owned()],
+                found: "0.5".to_owned(),
+                supported: vec!["0.1".to_owned(), "0.2".to_owned(), "0.3".to_owned(), "0.4".to_owned()],
             },
             Self::NotAStore {
                 store: "pbmc.cpx".to_owned(),

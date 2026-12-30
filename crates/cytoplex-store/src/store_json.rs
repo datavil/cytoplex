@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cytoplex_core::{
-    AtlasSchema, ColumnSchema, EmbeddingSchema, GraphSchema, LayerSchema, ModalityEntry,
-    TableSchema, Tiling,
+    AtlasSchema, ColumnSchema, EmbeddingSchema, GraphSchema, ImageLibrarySchema, LayerSchema,
+    ModalityEntry, TableSchema, Tiling,
 };
 use serde_json::{Map, Value, json};
 
@@ -37,6 +37,8 @@ pub(crate) struct StoreMembers {
     pub(crate) default_layer: Option<String>,
     pub(crate) embeddings: Vec<EmbeddingSchema>,
     pub(crate) graphs: Vec<GraphSchema>,
+    /// Sorted by name already, the images of each too.
+    pub(crate) images: Vec<ImageLibrarySchema>,
     /// In the order given, which the schema keeps (§8).
     pub(crate) modalities: Vec<ModalityEntry>,
 }
@@ -56,6 +58,7 @@ pub(crate) fn atlas_schema(
         default_layer,
         mut embeddings,
         mut graphs,
+        images,
         modalities,
     } = members;
     layers.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
@@ -75,6 +78,7 @@ pub(crate) fn atlas_schema(
         default_layer,
         embeddings,
         graphs,
+        images,
         modalities,
     }
 }

@@ -6,7 +6,7 @@
 //! (`CP-E401`) before anything is read.
 //!
 //! A member's bytes are those of its arrays in memory (a layer's `indices`, values and
-//! row pointers, a column's values, an embedding's, a graph's), at the schema's bounds:
+//! row pointers, a column's values, an embedding's, a graph's, an image's pixels), at the schema's bounds:
 //! after a filter on data the cells, features and entries left are known only by running,
 //! so the bound is the whole axis's, and a limit may refuse a result that would have
 //! fitted. Measured on macOS, in fresh processes, over stores of 24 to 45 million entries:
@@ -132,7 +132,8 @@ impl Returned {
                     .fold(0, u128::saturating_add);
                 let held = members
                     .saturating_add(table(Axis::Cells))
-                    .saturating_add(table(Axis::Features));
+                    .saturating_add(table(Axis::Features))
+                    .saturating_add(schema.atlas().image_bytes().into());
                 let index = rows(schema, Axis::Cells) + rows(schema, Axis::Features);
                 percent(held, ANNDATA_PERCENT).saturating_add(index * PANDAS_INDEX_BYTES)
             }

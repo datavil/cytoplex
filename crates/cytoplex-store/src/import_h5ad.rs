@@ -33,6 +33,7 @@ use crate::import_file::{
     read_all, read_strings, scalar_string,
 };
 use crate::import_h5_matrix::{CscEntries, CsrRows, DenseRows, SparseParts};
+use crate::import_images::{ImagePlan, plan_images};
 use crate::import_members::{MemberPlan, plan_members};
 use crate::import_rows::RowSource;
 use crate::import_transpose::TransposedRows;
@@ -192,7 +193,15 @@ pub(crate) fn read_h5ad<'a>(
             source: matrix(file, RAW_MATRIX, shape, budget_bytes, block_rows)?,
         });
     }
-    let MemberPlan { members, left_out } = plan_members(file, shape.0, shape.1)?;
+    let MemberPlan {
+        members,
+        mut left_out,
+    } = plan_members(file, shape.0, shape.1)?;
+    let ImagePlan {
+        libraries: images,
+        left_out: no_images,
+    } = plan_images(file)?;
+    left_out.extend(no_images);
     Ok(Import {
         kind: if file.hdf5().is_some() {
             "h5ad"
@@ -205,6 +214,7 @@ pub(crate) fn read_h5ad<'a>(
         layers,
         default_layer,
         members,
+        images,
         left_out,
     })
 }

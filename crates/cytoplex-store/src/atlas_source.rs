@@ -25,8 +25,10 @@ use crate::graph_io::{Graph, read_graph};
 use crate::h5_chunks::{path_stamp, same_stamp};
 use crate::h5ad_layer::H5adLayer;
 use crate::h5ad_source::{
-    h5ad_embedding, h5ad_graph, h5ad_left_out, h5ad_schema, h5ad_table, h5ad_x_layer, is_anndata,
+    h5ad_embedding, h5ad_graph, h5ad_images, h5ad_left_out, h5ad_schema, h5ad_table, h5ad_x_layer,
+    is_anndata,
 };
+use crate::image_io::{ImageLibrary, read_image_libraries};
 use crate::import_file::input_stamp;
 use crate::import_h5mu::refuse_mudata;
 use crate::layer_io::read_layer;
@@ -174,7 +176,12 @@ impl AtlasSource {
     /// # Errors
     /// `CP-E127` if it is not; those of [`AtlasSource::schema`].
     pub fn check_schema(&self, expected: &AtlasSchema) -> Result<(), CytoplexError> {
-        if &self.schema()? == expected {
+        let mut schema = self.schema()?;
+        if expected.images.is_empty() && self.h5ad.is_some() {
+            // A plan of a file saved before images were read (issue 97) does without them.
+            schema.images.clear();
+        }
+        if &schema == expected {
             return Ok(());
         }
         Err(self.changed(match &self.h5ad {
@@ -250,7 +257,20 @@ impl AtlasSource {
         }
     }
 
-    /// The members of an `.h5ad` file's `obsm`, `varm`, `obsp` and `varp` that are not part
+    /// The tissue images, by library, none of them read. After reading pixels, ask
+    /// [`AtlasSource::check_scanned`] whether they are those of the atlas scanned.
+    ///
+    /// # Errors
+    /// Those of [`read_image_libraries`]; `CP-E110` if a file cannot be read; `CP-E127` if the
+    /// store or file was replaced.
+    pub fn image_libraries(&self) -> Result<Vec<ImageLibrary>, CytoplexError> {
+        match &self.h5ad {
+            None => self.of_one_store(|| read_image_libraries(&self.path)),
+            Some(options) => self.unchanged(options, || h5ad_images(&self.path)),
+        }
+    }
+
+    /// The members of an `.h5ad` file's `obsm`, `varm`, `obsp`, `varp` and `uns/spatial` that are not part
     /// of the atlas, each as its path and why; none for a store.
     ///
     /// # Errors

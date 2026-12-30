@@ -281,7 +281,12 @@ fn joint_members(schema: &AtlasSchema) -> Vec<String> {
         .graphs
         .iter()
         .map(|entry| format!("graph '{}'", entry.name));
-    columns.chain(embeddings).chain(graphs).collect()
+    let images = (schema.images.iter()).map(|entry| format!("image library '{}'", entry.name));
+    columns
+        .chain(embeddings)
+        .chain(graphs)
+        .chain(images)
+        .collect()
 }
 
 /// The cells every modality keeps, in the new store's order.

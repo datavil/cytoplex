@@ -35,6 +35,7 @@ mod removed_features;
 mod resolve;
 mod schema;
 mod schema_column;
+mod schema_images;
 mod suggest;
 
 pub use col_name::ColName;
@@ -59,4 +60,8 @@ pub use schema::{
     FloatDtype, GraphSchema, LayerDtype, LayerSchema, ModalityEntry, TableSchema, Tiling,
 };
 pub use schema_column::{ColumnDtype, ColumnSchema, Lineage};
+pub use schema_images::{
+    ImageDtype, ImageLibrarySchema, ImageSchema, MAX_IMAGE_SIDE, MAX_IMAGE_VALUES,
+    MAX_LIBRARY_NAME_BYTES, image_shape_problem, images_problem, library_name_problem,
+};
 pub use suggest::{MAX_SUGGESTIONS, MIN_SIMILARITY, closest, similarity, suggest};

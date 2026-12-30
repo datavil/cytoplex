@@ -30,6 +30,7 @@ mod cell_block;
 mod celltypist;
 mod commit_check;
 mod concat;
+mod concat_images;
 mod concat_modalities;
 mod concat_tables;
 mod copy_files;
@@ -40,12 +41,14 @@ mod export_h5;
 mod export_h5ad;
 mod export_h5ad_table;
 mod export_h5mu;
+mod export_images;
 mod graph_io;
 mod h5_chunks;
 mod h5_filters;
 mod h5ad_layer;
 mod h5ad_source;
 mod h5ad_writer;
+mod image_io;
 mod import_10x;
 mod import_convert;
 mod import_file;
@@ -54,6 +57,7 @@ mod import_h5_matrix;
 mod import_h5ad;
 mod import_h5mu;
 mod import_ids;
+mod import_images;
 mod import_members;
 mod import_modalities;
 mod import_mtx;
@@ -113,6 +117,7 @@ pub use export_h5mu::H5muWriter;
 pub use graph_io::{Graph, read_graph};
 pub use h5ad_source::is_anndata;
 pub use h5ad_writer::{H5AD_CHUNK_ENTRIES, H5adWriter};
+pub use image_io::{Image, ImageLibrary, ImagePixels, read_image_libraries};
 pub use import_convert::{
     ConvertOptions, DEFAULT_IMPORT_BUDGET_BYTES, DEFAULT_MAIN_LAYER, convert,
 };
@@ -131,8 +136,8 @@ pub use store_layout::StoreLayout;
 pub use store_schema::{open_atlas_schema, read_atlas_schema};
 pub use store_storage::{StoreStorage, protected_paths, read_store_file, store_of_modality};
 pub use store_version::{
-    FORMAT_VERSION, FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, MAX_U16_FEATURE_BLOCK_SIZE,
-    SUPPORTED_FORMAT_VERSIONS, check_format_version,
+    FORMAT_VERSION, FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, FORMAT_VERSION_0_4,
+    MAX_U16_FEATURE_BLOCK_SIZE, SUPPORTED_FORMAT_VERSIONS, check_format_version,
 };
 pub use store_writer::{LayerSpec, StoreWriter};
 pub use table_axis::TableAxis;

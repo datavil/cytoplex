@@ -118,6 +118,7 @@ fn schema_read_from_a_store_equals_the_schema_written() {
         default_layer: None,
         embeddings: vec![],
         graphs: vec![],
+        images: vec![],
         modalities: vec![],
     };
     let read = read_atlas_schema(&target).unwrap();

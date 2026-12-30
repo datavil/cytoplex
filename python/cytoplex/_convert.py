@@ -49,7 +49,8 @@ def convert(
     integers and booleans become ``float64``. What a store cannot hold (a table or sparse
     matrix in ``obsm``, a name with other characters than letters, digits, ``_``, ``.`` and
     ``-``, all of ``varp``) is left out, and one ``UserWarning`` names it, once the
-    store is written. ``uns`` is not imported.
+    store is written. Of ``uns`` only the tissue images and scale factors in
+    ``uns["spatial"]`` are imported (see ``Atlas.image``); what is left of them is named too.
 
     A MuData file (``.h5mu``) becomes a store with modalities, which
     ``scan(target).modality("rna")`` opens. Each is what ``convert`` gives for that AnnData

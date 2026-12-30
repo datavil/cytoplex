@@ -388,6 +388,40 @@ pub(crate) fn read_rows(
     }
 }
 
+/// The one number of a dataset of no dimensions, converted to `f64` by HDF5.
+///
+/// # Errors
+/// `CP-E110` if the read fails.
+pub(crate) fn read_scalar(
+    file: &InputFile,
+    member: &str,
+    dataset: &Dataset,
+) -> Result<f64, CytoplexError> {
+    dataset
+        .read_scalar::<f64>()
+        .map_err(|error| read_failed(file, member, dataset, &error))
+}
+
+/// The values of a 2-d or 3-d dataset in `ranges`, one per dimension, in row order, converted
+/// to `T` by HDF5.
+///
+/// # Errors
+/// `CP-E110` if the read fails, `CP-E120` for a filter that is not read.
+pub(crate) fn read_region<T: H5Type>(
+    file: &InputFile,
+    member: &str,
+    dataset: &Dataset,
+    ranges: &[Range<u64>],
+) -> Result<Vec<T>, CytoplexError> {
+    let sides: Vec<hdf5::SliceOrIndex> = (ranges.iter())
+        .map(|range| (range.start as usize..range.end as usize).into())
+        .collect();
+    dataset
+        .read_slice::<T, _, ndarray::IxDyn>(hdf5::Hyperslab::from(sides))
+        .map(|array| array.into_raw_vec_and_offset().0)
+        .map_err(|error| read_failed(file, member, dataset, &error))
+}
+
 /// Whether `dataset` holds booleans (h5py stores `numpy.bool_` as an HDF5 enum).
 pub(crate) fn is_boolean(dataset: &Dataset) -> bool {
     dataset

@@ -86,7 +86,7 @@ fit cytoplex natively, and atlas users gain most from them:
   their own inference (scCODA, Milo's GLM, cell2location, Tangram, scVelo's dynamical
   model, CellRank, Palantir), and whole other assays with their own file types (ATAC
   fragments in SnapATAC2, immune receptors in scirpy, lineage trees in Cassiopeia,
-  SpatialData images). The pseudobulk GLM is small enough to hand to PyDESeq2 once
+  SpatialData folders). The pseudobulk GLM is small enough to hand to PyDESeq2 once
   cytoplex has produced the sums. What these hand-offs need from cytoplex is MuData export and
   modalities in the store (row 16 and 25), so a multimodal atlas can leave cytoplex in one
   piece.
@@ -197,7 +197,7 @@ passing are left out unless the chapter recommends them). Ecosystem: Py = Python
 
 | feature | origin (package) | ecosystem | purpose | cytoplex status | sig. |
 | --- | --- | --- | --- | --- | --- |
-| [SpatialData container](https://www.sc-best-practices.org/spatial/data-structures) | spatialdata | Py | images, shapes, points and tables in Zarr | missing | 3 |
+| [SpatialData container](https://www.sc-best-practices.org/spatial/data-structures) | spatialdata | Py | images, shapes, points and tables in Zarr | partial (images with their scales from `uns["spatial"]`, `Atlas.image`; no shapes, points or SpatialData folders) | 3 |
 | [Spatial neighbours graph](https://www.sc-best-practices.org/spatial/neighborhood) | squidpy | Py | graph from coordinates | partial (`with_embedding("spatial", xy)` then `neighbors("spatial")`, kNN only) | 4 |
 | [Neighbourhood enrichment, co-occurrence](https://www.sc-best-practices.org/spatial/neighborhood) | squidpy | Py | which clusters sit next to each other | missing | 4 |
 | [Spatial domains (SpaGCN)](https://www.sc-best-practices.org/spatial/domains) | SpaGCN | Py | regions from expression, position and histology | missing (interop) | 3 |

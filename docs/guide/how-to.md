@@ -1185,6 +1185,30 @@ Both cards start from the test of every gene in every cluster.
     What is in `adata.X` becomes the layer `counts`; `layer=` gives it another name. Add an
     embedding with `with_embedding`, as at the top of this page.
 
+-   ### Read a tissue image
+
+    ```python
+    section = adata.copy()
+    section.obsm["spatial"] = umap * 20
+    section.uns["spatial"] = {
+        "section_1": {
+            "images": {"hires": np.zeros((100, 90, 3), np.uint8)},
+            "scalefactors": {"tissue_hires_scalef": 0.5},
+        }
+    }
+    tissue = cp.from_anndata(section, "tissue.cpx", overwrite=True)
+    tissue.image("hires", crop=(10, 60, 0, 40))
+    ```
+
+    ```text
+    <TissueImage 'hires' of 'section_1': 40 x 50 x 3, uint8>
+    ```
+
+    Images come along from `uns["spatial"]`, also with `convert` from a file. `crop` is
+    `(left, right, top, bottom)`; only that part is read. `.pixels` is the NumPy array, and
+    `.scale` times a cell's coordinates gives its pixel. `tissue.images` lists the names.
+    `to_anndata()` puts everything back, so `cl.spatial` and `sq.pl.spatial_scatter` draw it.
+
 </div>
 
 ## Next

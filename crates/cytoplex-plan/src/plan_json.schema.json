@@ -1004,6 +1004,32 @@
           }
         },
         "default_layer": {"type": "string", "description": "One of the layers: what feature names without a layer are read from after the scan. Left out if the store records none."},
+        "images": {
+          "type": "array",
+          "description": "The tissue images of the store (docs/format.md section 6.1), by library. Left out for a store without any.",
+          "items": {
+            "type": "object",
+            "required": ["name", "images"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string"},
+              "folder": {"type": "string", "description": "The library's folder in images/, if its name cannot be one."},
+              "images": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "shape", "dtype"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {"type": "string"},
+                    "shape": {"type": "array", "minItems": 2, "maxItems": 3, "items": {"$ref": "#/$defs/uint"}, "description": "Rows, columns and, if the image has a channel axis, 1, 3 or 4 channels."},
+                    "dtype": {"enum": ["uint8", "float32"]}
+                  }
+                }
+              }
+            }
+          }
+        },
         "modalities": {
           "type": "array",
           "description": "The modalities of a store with several (docs/format.md section 2.2), whose joint level the plan scans: it has no features and no layers. Left out for any other store.",

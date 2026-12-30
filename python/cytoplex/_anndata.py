@@ -98,8 +98,8 @@ def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> list[str
     """Write the members of ``adata`` that ``convert`` imports to an ``.h5ad`` file.
 
     These are ``X``, ``layers``, ``obs`` and ``var``, the numeric arrays of ``obsm`` and
-    ``varm``, the numeric matrices of ``obsp``, and of ``uns`` the name
-    ``Atlas.to_anndata`` recorded for ``X``. They go through a second ``AnnData``
+    ``varm``, the numeric matrices of ``obsp``, and of ``uns`` the tissue images in
+    ``spatial`` and the name ``Atlas.to_anndata`` recorded for ``X``. They go through a second ``AnnData``
     that shares the matrices, because ``AnnData.write_h5ad`` changes the object it is
     called on: string columns become categoricals, and a view becomes a copy.
 
@@ -116,8 +116,8 @@ def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> list[str
     Returns
     -------
     list of str
-        The other members of ``obsm``, ``varm``, ``obsp`` and ``varp``, and the tissue images
-        of ``uns["spatial"]``, each with why it was not written, as ``obsm/table (a DataFrame)``.
+        The other members of ``obsm``, ``varm``, ``obsp``, ``varp`` and
+        ``uns["spatial"]``, each with why it was not written, as ``obsm/table (a DataFrame)``.
 
     Examples
     --------
@@ -168,11 +168,129 @@ def write(adata: "anndata.AnnData", path: str, *, raw: bool = False) -> list[str
         name = adata.uns.get(X_LAYER_KEY)
         if isinstance(name, str) and name.isprintable():
             shared.uns[X_LAYER_KEY] = str(name)
-        spatial = adata.uns.get("spatial")
-        if spatial is not None and not (isinstance(spatial, Mapping) and not spatial):
-            left_out.append("uns/spatial (tissue images are not stored)")
+        spatial = _spatial(adata.uns.get("spatial"), left_out)
+        if spatial:
+            shared.uns["spatial"] = spatial
     shared.write_h5ad(path)
     return left_out
+
+
+def _spatial(spatial: Any, left_out: list[str]) -> dict[str, Any]:
+    """The images and scale factors of ``uns["spatial"]`` to write, by library.
+
+    The importer checks what is written once more; here goes what HDF5 cannot hold.
+
+    Parameters
+    ----------
+    spatial : Any
+        ``adata.uns["spatial"]``, or ``None`` without one.
+    left_out : list of str
+        Gets one entry for each member that is not written.
+
+    Returns
+    -------
+    dict of str to Any
+        ``{library: {"images": {...}, "scalefactors": {...}}}``, the arrays not copied.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> library = {"images": {"hires": np.zeros((2, 2, 3))}, "metadata": {"a": 1}}
+    >>> left_out = []
+    >>> kept = _spatial({"V1": library}, left_out)
+    >>> kept["V1"]["images"]["hires"].shape
+    (2, 2, 3)
+    >>> left_out
+    ['uns/spatial/V1/metadata (only images and scale factors are stored)']
+    """
+    kept: dict[str, Any] = {}
+    if spatial is None:
+        return kept
+    if not isinstance(spatial, Mapping):
+        left_out.append("uns/spatial (it is not a dictionary of libraries)")
+        return kept
+    for name, library in spatial.items():
+        place = f"uns/spatial/{name}"
+        if not isinstance(library, Mapping):
+            left_out.append(f"{place} (it is not an image library)")
+        elif not _can_be_key(name):
+            left_out.append(f"{place} (HDF5 cannot hold the name)")
+        else:
+            kept[name] = _library(library, place, left_out)
+    return kept
+
+
+def _library(
+    library: Mapping[Any, Any], place: str, left_out: list[str]
+) -> dict[str, dict[str, Any]]:
+    """The images and scale factors of one library to write.
+
+    Parameters
+    ----------
+    library : Mapping
+        ``adata.uns["spatial"][name]``.
+    place : str
+        Its path, for ``left_out``.
+    left_out : list of str
+        Gets one entry for each member that is not written.
+
+    Returns
+    -------
+    dict of str to dict
+        ``images`` and ``scalefactors``, each maybe empty.
+
+    Examples
+    --------
+    >>> left_out = []
+    >>> _library({"scalefactors": {"a": 0.5, "b": "x"}}, "uns/spatial/V1", left_out)
+    {'images': {}, 'scalefactors': {'a': 0.5}}
+    >>> left_out
+    ['uns/spatial/V1/scalefactors/b (a str)']
+    """
+    kept: dict[str, dict[str, Any]] = {"images": {}, "scalefactors": {}}
+    for part, members in library.items():
+        if part not in kept or not isinstance(members, Mapping):
+            left_out.append(
+                f"{place}/{part} (only images and scale factors are stored)"
+            )
+            continue
+        for key, value in members.items():
+            is_number = isinstance(value, (int, float))
+            kind = getattr(getattr(value, "dtype", None), "kind", None)
+            if not _can_be_key(key):
+                why = "HDF5 cannot hold the name"
+            elif not is_number and kind is None:
+                why = f"a {type(value).__name__}"
+            elif not is_number and kind not in tuple("biuf"):
+                why = f"its values are {value.dtype}"
+            else:
+                kept[part][key] = value
+                continue
+            left_out.append(f"{place}/{part}/{key} ({why})")
+    return kept
+
+
+def _can_be_key(name: Any) -> bool:
+    """Whether HDF5 can hold ``name`` as the name of one member.
+
+    Parameters
+    ----------
+    name : Any
+        A key of a dictionary of ``uns``.
+
+    Returns
+    -------
+    bool
+        ``False`` for what is no text, is empty, or would be a path.
+
+    Examples
+    --------
+    >>> _can_be_key("Slice 1 (left)"), _can_be_key("a/b"), _can_be_key(".")
+    (True, False, False)
+    """
+    if not isinstance(name, str) or name in ("", ".", ".."):
+        return False
+    return "/" not in name and name.isprintable()
 
 
 def _numeric(

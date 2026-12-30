@@ -2,7 +2,7 @@
 //! `modalities/<name>/`, each a complete store, and joint data at the root.
 //!
 //! Does: [`MultimodalStore::open`] checks the root and every modality it lists against
-//! format.md §2.2 (one `format_version`, one cell block size, no modality in a modality, a
+//! format.md §2.2 (`format_version`s that go together, one cell block size, no modality in a modality, a
 //! complete store at each name) from their JSON files alone, and
 //! [`MultimodalStore::cell_rows`] matches a modality's cells to the root's by `cell_id`.
 //! [`join_ids`] gives the root's cell order.
@@ -20,7 +20,10 @@ use cytoplex_error::CytoplexError;
 use crate::names::validate_member_name;
 use crate::store_schema::read_atlas_schema;
 use crate::store_storage::{StorePlace, StoreStorage};
-use crate::store_version::{FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, check_format_version};
+use crate::store_version::{
+    FORMAT_VERSION, FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, FORMAT_VERSION_0_4,
+    check_format_version,
+};
 use crate::table_axis::TableAxis;
 use crate::table_io::read_ids;
 
@@ -89,8 +92,8 @@ impl MultimodalStore {
     /// # Errors
     /// - `CP-E116`, `CP-E115` if `store` is not a cytoplex store of a supported version.
     /// - `CP-E122` if its `schema.json` is invalid, or a modality breaks format.md §2.2: it
-    ///   is missing or incomplete, has another `format_version` or cell block size than the
-    ///   root, has modalities itself, or its cell count does not fit the root's.
+    ///   is missing or incomplete, has a `format_version` the root's does not allow or another
+    ///   cell block size than the root, has modalities itself, or its cell count does not fit the root's.
     /// - `CP-E110` if a file cannot be read.
     pub fn open(store: &Path) -> Result<Self, CytoplexError> {
         let version = store_version(store)?;
@@ -120,7 +123,10 @@ impl MultimodalStore {
                 Err(CytoplexError::UnsupportedFormatVersion { found, .. }) => found,
                 Err(error) => return Err(error),
             };
-            if found != version {
+            // A root is 0.4 as soon as one of its modalities holds images (format.md §11).
+            let fits =
+                found == version || (version == FORMAT_VERSION_0_4 && found == FORMAT_VERSION);
+            if !fits {
                 return Err(corrupt(format!(
                     "its modality '{name}' has format_version '{found}', not the root's '{version}'"
                 )));

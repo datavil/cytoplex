@@ -1,4 +1,4 @@
-# cytoplex store format, v0 (`format_version` "0.3")
+# cytoplex store format, v0 (`format_version` "0.3", with images "0.4")
 
 Status: v0, task 2.1. This document is the contract between every cytoplex writer and
 reader. Cite it by section number, for example `format.md §4.3`. Section numbers are
@@ -75,6 +75,11 @@ are registered by the task that implements the check, not by this spec.
       indptr/                uint64 [n_cells + 1]
       indices/               uint32 [nnz]
       data/                  float32 or float64 [nnz]
+  images/                    Zarr group, only in a store with images (§6.1)    optional
+    zarr.json
+    <library>/               Zarr group, one tissue section                    one or more
+      zarr.json
+      <image>/               Zarr array, [rows, columns] or [rows, columns, channels]  zero or more
   modalities/                Zarr group, only in a store with modalities (§2.2) optional
     zarr.json
     <modality>/              a complete store, laid out as this one            one or more
@@ -89,12 +94,13 @@ are registered by the task that implements the check, not by this spec.
   files. Zarr readers ignore them; they are not Zarr nodes.
 - `modalities/` exists exactly when `schema.json` lists modalities (§8). Before 0.3 the name
   was reserved, and those writers do not create it.
+- `images/` exists exactly when `schema.json` lists images (§8), and only from 0.4.
 - Readers MUST ignore entries this section does not name, at the root and inside
   member groups (for example `.DS_Store`). Writers MUST NOT create any.
 
 ### 2.1 Member names
 
-Names of layers, embeddings, graphs and modalities are Zarr node names and also appear in
+Names of layers, embeddings, graphs, images and modalities are Zarr node names and also appear in
 resolved feature names (`log1p:CD3E`, R6). They MUST:
 
 - match `[A-Za-z0-9_.-]+` and be at most 64 bytes,
@@ -122,9 +128,11 @@ from 0.3) is a folder of such stores and a joint level at the root for what belo
 | Joint embeddings and graphs | At the root, over the root's cells |
 | Cell columns of one modality (such as `n_features`) | In that modality's `cells.parquet` |
 | Shared cell columns (such as `donor`) | In the root's `cells.parquet` |
+| Tissue images (§6.1) | Where the coordinates they go with are: in that modality, or at the root for joint coordinates |
 
 1. A modality `modalities/<modality>/` follows every rule of a store, so any reader of a store
-   can open its folder. Its `format_version` MUST be the root's.
+   can open its folder. Its `format_version` MUST be the root's, except that a root of 0.4 has
+   modalities of 0.3 where they hold no images (§11.1).
 2. A modality MUST NOT have modalities.
 3. A root with modalities has no features and no layers: `n_features` is 0, `features.parquet` has 0
    rows and `layers/` is empty.
@@ -159,13 +167,13 @@ The root `zarr.json` is a Zarr v3 group whose attributes carry the version under
 ```
 
 - `format_version` is a string `"MAJOR.MINOR"`, both parts decimal integers without
-  leading zeros. This document defines `"0.3"` and, where they differ, `"0.2"`
+  leading zeros. This document defines `"0.3"`, `"0.4"` for stores with images and, where they differ, `"0.2"`
   and `"0.1"` (§11.1). Compatibility rules are in §11.
 - A directory is a cytoplex store only if the root `zarr.json` exists and has
   `attributes.cytoplex.format_version`. Writers write the root `zarr.json` **last** (§10.2),
   so it doubles as the commit marker.
 - `format_version` lives only here. No other member repeats it, except that each modality has
-  a root `zarr.json` of its own with the same version (§2.2).
+  a root `zarr.json` of its own (§2.2).
 
 ## 4. Tiled sparse layers
 
@@ -496,6 +504,49 @@ Embedding `<embedding>` is a Zarr array `embeddings/<embedding>`:
 - Row `i` of a cells embedding is cell `i`; row `j` of a features embedding is feature `j`
   (for example PCA loadings, anndata `varm`).
 
+### 6.1 Tissue images
+
+From 0.4 (issue 97). An image library is one tissue section (what scanpy and squidpy call a
+`library_id`): any number of images of it, and the scale factors that place cells on them.
+Library `<library>` is the Zarr group `images/<folder>` and each image an array in it.
+
+| Field of an image | Value |
+| --- | --- |
+| attributes | `{"cytoplex": {}}` with the optional `scale` and `divisor` (below) |
+| shape | `[rows, columns]` (grey) or `[rows, columns, channels]` with 1, 3 (RGB) or 4 (RGBA) channels; 1 to 131,072 rows and columns, at most 2^36 values |
+| dtype | `uint8` or `float32` |
+| `dimension_names` | `["y", "x"]` or `["y", "x", "channel"]` |
+| chunk shape | `[512, 512]` or `[512, 512, channels]`; not sharded |
+| codecs | `[bytes, zstd(L)]` |
+| `fill_value` | `0` |
+
+- **Every chunk is stored**, also one that is all 0, unlike in §4.4. A reader so finds a missing
+  chunk (`CP-E126`) instead of reading black, before it takes the memory for the pixels.
+- `scale` (a finite number) is what a coordinate is multiplied with to get a pixel: the
+  cell at `(x, y)` lies at column `x * scale` and row `y * scale`. It is scanpy's
+  `tissue_<image>_scalef`. Without one the scale is not known, and readers MUST NOT assume 1.
+- `divisor` is `255` or absent. With it the array is `uint8` and readers give `float32`, each value
+  the one nearest to the stored value divided by 255. Image readers such as
+  matplotlib give 8-bit pictures so, and stores of them are about a quarter as large. A writer uses
+  it only if every value of a `float32` image comes back bit for bit.
+- The group of a library has the attributes `{"cytoplex": {}}` with the optional `spot_diameter`, in
+  the units of the coordinates (scanpy's `spot_diameter_fullres`), and `scale_factors`, an object of
+  the remaining numbers by name, such as `fiducial_diameter_fullres`. A library MAY have
+  them and no images.
+- Image names follow §2.1. Library names are any text of 1 to 256 bytes without `/` or control
+  characters, since users choose them (`Slice 1 (left)`). `<folder>` is the name
+  if §2.1 allows it, else `library_<n>` with the place of the library in the list of §8, or the next free number; `schema.json`
+  then says which (`folder`). Library names are told apart by case, folders are not.
+- **Coordinates** are the cell embedding `spatial` of the same store (or modality), two or more columns,
+  `x` first, in pixels of the image the scales refer to.
+- **Which cells lie on which library.** With one library, all of them. With several, the cell
+  column `library_id` holds the library's name, the column squidpy uses; a cell with null there
+  lies on none. The column is an ordinary one, and readers MUST accept a store without it.
+- Images belong to the store and not to its cells: a filter keeps them all. Only `aggregate`, whose
+  rows are groups, drops them.
+- Shapes of cells and spots (issue 104) will have a group of their own beside `images/`, with the same
+  library names. Nothing of them is in 0.4.
+
 ## 7. Graphs
 
 Graph `<graph>` is a Zarr group `graphs/<graph>/` with attributes
@@ -596,7 +647,19 @@ matrix (8.3). It is the input of `AtlasSchema` (3.1). Keys, in this order:
   every source records the same one. An import writes it for the `X` of a cytoplex export under
   its recorded name (§12), else none. A name that is none of `layers` is
   invalid (`CP-E122`), as is `null`. A store without the key has no default layer.
-- `modalities` (from 0.3) comes after `graphs`, only in a store with modalities (§2.2):
+- `images` (from 0.4) comes after `graphs`, only in a store with images (§6.1):
+
+  ```json
+  "images": [
+    {"name": "Slice 1", "folder": "library_1", "images": [
+      {"name": "hires", "shape": [2000, 1921, 3], "dtype": "float32"}
+    ]}
+  ]
+  ```
+
+  Libraries and their images are sorted by name. `folder` is there only if it is not the name.
+  `dtype` is the one readers give: `float32` also with a `divisor`. The list is never empty.
+- `modalities` (from 0.3) comes after `graphs` and `images`, only in a store with modalities (§2.2):
 
   ```json
   "modalities": [{"name": "rna", "same_cells": true}, {"name": "protein", "same_cells": false}]
@@ -763,7 +826,7 @@ marker (§3).
   which is small next to the matrix, and writes it at the end.
 - Shapes (`n_cells`, `nnz`) are known only at the end. In this order, at the end: each
   array's `zarr.json`, `tile_offsets`, the embeddings and graphs, the `zarr.json` of
-  every layer and graph group and of `layers/`, `embeddings/` and `graphs/`,
+  every layer and graph group and of `layers/`, `embeddings/` and `graphs/`, the images,
   `features.parquet` (and `cells.parquet` if buffered), `provenance.json`, then
   `schema.json` with final counts.
 - The root `zarr.json` is written **last**.
@@ -802,7 +865,9 @@ thread and at one thread per core, in both sinks (full check and CI).
 
 ## 11. Versioning and compatibility
 
-- Writers write the `format_version` they implement (§3).
+- Writers write the lowest `format_version` whose rules cover what the store holds (§3; decided by the
+  user, Dec 2026). Today this is `"0.4"` for a store with images and `"0.3"` for any
+  other, which then has the same bytes as before 0.4 existed, so older readers open it.
 - A **minor** bump (`0.1` to `0.2`) adds only optional members, optional JSON keys or new
   allowed values (two exceptions without a bump: `pca` in §6 and `empty_chunks` in §4.4; one
   larger change within a minor bump: the names of the second axis in 0.3, §11.2). A **major** bump changes the meaning of an existing member or adds a
@@ -823,8 +888,11 @@ thread and at one thread per core, in both sinks (full check and CI).
 | 0.1 | First version (task 2.1) | cytoplex before task 10.4 | every cytoplex 0.1.x |
 | 0.2 | A layer's `indices` are `uint16` when `G <= 65536` (§4.2), a new allowed dtype, so a minor bump. Everything else as 0.1. | cytoplex from task 10.4 (Dec 1, 2026) to 0.3.x | cytoplex from task 10.4 |
 | 0.3 | The optional `from_cells` on feature columns (§8), stores with several modalities (§2.2), the optional `source.member` (§9), the optional `default_layer` (§8), and the rule that extra attributes of embeddings and graphs are ignored (§6, which readers already followed). The second axis is named `features` instead of `genes` (§11.2). Everything else as 0.2. | cytoplex after 0.3.x | cytoplex after 0.3.x |
+| 0.4 | Tissue images (§6.1), `images` in `schema.json` (§8). Everything else as 0.3. Written only for a store that holds images, in itself or in a modality (§2.2). | cytoplex after 0.5.x, stores with images | cytoplex after 0.5.x |
 
-cytoplex reads 0.1, 0.2 and 0.3 and writes 0.3, for every new store. An older store is read
+cytoplex reads 0.1 to 0.4. It writes 0.4 if the store holds images and 0.3 if not: cytoplex 0.4 and
+0.5 open the second and refuse the first by its version (`CP-E115`). With modalities the root is 0.4 if any part has images, and each modality
+has the version its own content needs. An older store is read
 as it is and never rewritten. `tests/fixtures/stores/format_0_1` holds a store written by the
 0.1 writer, and tests check that it reads as its source converted today does.
 `tests/fixtures/stores/format_0_2` holds one that cytoplex 0.3.0, the last 0.2 writer, wrote
@@ -875,7 +943,8 @@ integers and booleans carry a mask. cytoplex maps them as follows.
 | `NaN` in `obs`, `var` float columns | Polars nulls | anndata's missing float (no nullable float encoding); `NaN` in `X` and `layers` stays a value (§5.5). |
 | `obsm`, `varm` | `embeddings/<name>` with `axis` | Dense 2-d arrays: `float32` stays so; `float64`, integers and booleans as `float64`. Sparse and dataframe entries are left out (below). |
 | `obsp` | `graphs/<name>` | Cell graphs only, stored as canonical CSR also when the source is CSC, dense (its zeros are no edges), unsorted or holds repeated entries (summed, as scipy does); stored zeros kept (§7); dtypes as `obsm`. |
-| `varp`, `uns`, `raw` | not stored | v0 gap. Of `uns` only `cytoplex_x_layer` is read and written (below). |
+| `uns["spatial"]` | `images/` (§6.1) | `<library>/images/<image>` and `<library>/scalefactors/<name>` (below). |
+| `varp`, the rest of `uns`, `raw` | not stored | v0 gap. Of the rest of `uns` only `cytoplex_x_layer` is read and written (below). |
 | any value dtype | layers `float32` or `uint32` | 5.1 CellBlock types. |
 | explicit zeros allowed in sparse `X` | forbidden (§4.6) | nnz can be smaller than anndata's. |
 
@@ -886,6 +955,17 @@ that are not numbers or are `float16`, a shape other than rows x components, a n
 used before (ignoring case, `obsm` before `varm`), and all of `varp`. An entry with another
 number of rows than `obs` or `var`, or a broken sparse matrix, is refused (`CP-E121`), as a layer
 is. `concat` carries none of them over.
+
+**Tissue images** (issue 97) are read from `uns["spatial"]` and written there again, where scanpy, squidpy and
+cellestial look for them. `uint8` and `float32` pixels keep dtype and values; `float64` ones are
+rounded to `float32`. Scale factors are numbers, whole ones too are given back as floating point.
+Left out, and named in the warning, are images of another dtype or a shape or name §6.1 does not
+allow or whose own chunks are over 1 GiB, scale factors that are no finite number, and everything else
+in a library, such as `metadata`. `concat` carries images over. A library name that several of its
+sources have becomes `<library>-<key>`, with the key as in the label column and `/` in it
+as `_`, and the column `library_id` follows; a source with one library and no such column gets it. If the label column
+itself is `library_id`, a library is named by the key alone.
+If no source has images, no column is added.
 
 **The name of `X`.** `X` has no name in an `.h5ad`, so `sink_h5ad` and `to_anndata` record the
 layer they write there as the string `uns["cytoplex_x_layer"]` (issue 80); a file without `X`
@@ -912,6 +992,7 @@ before the HDF5 part, into a store with modalities (§2.2), also when there is o
 | `mod/<name>`, `mod-order` | `modalities/<name>/` and their order | Each by the rules above. Names follow §2.1. Without `mod-order`, the order in which HDF5 lists them. |
 | `obs` | root `cells.parquet` | In the file's order, with cells no modality has. The index gives the IDs, always. |
 | `obsm`, `obsp` | root `embeddings/`, `graphs/` | By the rules above. The true/false array of each modality in `obsm` is not stored: it says which cells the modality has. |
+| `uns["spatial"]` | root `images/` | By the rules above; `mod/<name>/uns/spatial` becomes images of the modality. |
 | `obsmap`, `varmap` | not stored | Cells are matched by ID. `obsmap` tells cells apart that share one (`on_duplicate_ids="suffix"`). |
 | `var`, `varm`, `varp`, `uns` | not stored | Named in the warning, unless they repeat the modalities. |
 | `axis` 1 and -1, a MuData as a modality, `.zarr` folders | refused | `CP-E120` |
@@ -939,7 +1020,8 @@ from `mudata`'s code.
 | `obsmap/<name>` | the cell IDs | `uint32`: the cell's row in the modality, from 1, or 0 if it lacks the cell. |
 | `var` | the feature IDs of the modalities | The names only, one modality after another. A name that several have is there as often, and `varmap` tells them apart. |
 | `varmap/<name>`, `varm/<name>` | the same | As `obsmap` and `obsm/<name>`, for features. |
-| `varp`, `uns` | - | Empty. |
+| `uns` | root `images/` | `uns["spatial"]`, by the rules above; empty without images. |
+| `varp` | - | Empty. |
 | `axis` | - | 0: the modalities share cells. |
 
 - Columns of a modality are not copied into the global `obs` and `var`. `mudata` 0.4 does not do so either
@@ -967,7 +1049,7 @@ from `mudata`'s code.
   `distances`.
 - **`n_cells <= 2^32 - 1`.** Set by `u32` graph indices and Polars' default index. Raise
   it in a later version if an atlas needs more.
-- **Dense layers, `varp`, `uns`.** Not in v0; each needs a minor version.
+- **Dense layers, `varp`, the rest of `uns`.** Not in v0; each needs a minor version.
 
 ## 14. A store in one file
 

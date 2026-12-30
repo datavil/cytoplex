@@ -34,7 +34,8 @@ name of `cytoplex` and `cytoplex.qc`, and `store`: the path of a small `.cpx` st
 cells (`AAAC-1`, `AAAG-1`) by 3 features (`CD3E`, `CD4`, `MS4A1`) with one integer
 layer `counts`; `store_with_members` is a copy whose schema also lists an embedding
 `X_pca` and a graph `connectivities`; `multimodal_store` has the modalities `rna` and
-`protein`, each of 2 cells by 3 features; `reference` is the path of an annotated store with a
+`protein`, each of 2 cells by 3 features; `tissue_store` has the images `hires` and `lowres` of
+a tissue section; `reference` is the path of an annotated store with a
 PCA; `model` is the path of a CellTypist model of two cell types.
 
 Every public item with its signature, summary and example; `llms-full.txt` has the whole docstrings (parameters, returns, raises, copies).
@@ -537,6 +538,21 @@ The names of the plan's cell graphs, in stored order, then those its steps add.
 ```python
 >>> scan(store).graphs
 []
+```
+
+### Atlas.images
+
+```python
+Atlas.images: dict[str, list[str]]
+```
+
+The names of the atlas's tissue images, by library: the tissue section they are of.
+
+```python
+>>> scan(tissue_store).images
+{'section_1': ['hires', 'lowres']}
+>>> scan(store).images
+{}
 ```
 
 ### Atlas.modalities
@@ -1638,6 +1654,34 @@ Traceback (most recent call last):
 cytoplex.errors.MissingMemberError: CP-E109: no embedding named 'X_pca' in the store at '...'...
 ```
 
+### Atlas.image
+
+```python
+Atlas.image(name: str, /, *, library: str | None = None, crop: tuple[int, int, int, int] | None = None, memory_limit: str | int | None = None) -> TissueImage
+```
+
+Read a tissue image into memory, whole or a part of it.
+
+```python
+>>> atlas = scan(tissue_store)
+>>> image = atlas.image("hires", crop=(10, 30, 0, 25))
+>>> image.pixels.shape, image.scale
+((25, 20, 3), 0.5)
+```
+
+### Atlas.scale_factors
+
+```python
+Atlas.scale_factors(library: str | None = None, /) -> dict[str, float]
+```
+
+The scale factors of a tissue section, under the names scanpy uses.
+
+```python
+>>> scan(tissue_store).scale_factors()["tissue_hires_scalef"]
+0.5
+```
+
 ### Atlas.graph
 
 ```python
@@ -2342,6 +2386,85 @@ Run the plan and return the table as a Polars ``LazyFrame``.
 ```python
 >>> scan(store).cells.lazy().select("cell_id").collect()["cell_id"].to_list()
 ['AAAC-1', 'AAAG-1']
+```
+
+### TissueImage
+
+```python
+class TissueImage
+```
+
+One tissue image in memory, as ``Atlas.image`` reads it.
+
+```python
+>>> image = scan(tissue_store).image("hires")
+>>> image
+<TissueImage 'hires' of 'section_1': 40 x 60 x 3, uint8>
+```
+
+### TissueImage.name
+
+```python
+TissueImage.name: str
+```
+
+The name of the image, such as ``hires``.
+
+```python
+>>> scan(tissue_store).image("hires").name
+'hires'
+```
+
+### TissueImage.library
+
+```python
+TissueImage.library: str
+```
+
+The library, that is the tissue section, the image is of.
+
+```python
+>>> scan(tissue_store).image("hires").library
+'section_1'
+```
+
+### TissueImage.pixels
+
+```python
+TissueImage.pixels: numpy.NDArray[Any]
+```
+
+The pixels.
+
+```python
+>>> scan(tissue_store).image("hires").pixels.shape
+(40, 60, 3)
+```
+
+### TissueImage.scale
+
+```python
+TissueImage.scale: float | None
+```
+
+What a coordinate is multiplied with to get its pixel in this image.
+
+```python
+>>> scan(tissue_store).image("hires").scale
+0.5
+```
+
+### TissueImage.spot_diameter
+
+```python
+TissueImage.spot_diameter: float | None
+```
+
+The diameter of a spot, in the units of the coordinates.
+
+```python
+>>> scan(tissue_store).image("hires").spot_diameter
+8.0
 ```
 
 ### CellExpr
@@ -3138,7 +3261,7 @@ class FormatVersionError(CytoplexError, ValueError)
 A store has a format_version this cytoplex does not read (format.md section 11).
 
 ```python
->>> error = FormatVersionError("CP-E115", store="pbmc.cpx", found="0.4", supported=["0.1", "0.2", "0.3"])
+>>> error = FormatVersionError("CP-E115", store="pbmc.cpx", found="0.5", supported=["0.1", "0.2", "0.3", "0.4"])
 >>> error.code
 'CP-E115'
 >>> isinstance(error, ValueError)

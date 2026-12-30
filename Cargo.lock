@@ -1756,6 +1756,7 @@ dependencies = [
  "futures",
  "hdf5-metno",
  "memmap2",
+ "ndarray 0.17.2",
  "object_store",
  "peak_alloc",
  "polars",

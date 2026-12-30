@@ -1470,7 +1470,24 @@ fn written_members_bytes(atlas: &AtlasSchema, written: &dyn Fn(Member) -> bool) 
         .fold((0_u128, 0_u128), |(sum, largest), bytes| {
             (sum.saturating_add(bytes), largest.max(bytes))
         });
-    sum.saturating_mul(2).saturating_add(largest)
+    sum.saturating_mul(2)
+        .saturating_add(largest)
+        .saturating_add(image_copy_bytes(atlas))
+}
+
+/// What a sink holds of the tissue images it copies: of the largest, a chunk as read, as cut
+/// and as written, and of a file as many rows as a chunk has. Pixels are never held whole.
+fn image_copy_bytes(atlas: &AtlasSchema) -> u128 {
+    const SIDE: u64 = 512;
+    let images = atlas.images.iter().flat_map(|library| &library.images);
+    images
+        .map(|image| {
+            let rows = image.bytes() / image.shape[0].max(1) * SIDE.min(image.shape[0]);
+            let chunk = rows / image.shape[1].max(1) * SIDE.min(image.shape[1]);
+            u128::from(rows) + 3 * u128::from(chunk)
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// Bytes of `embedding`'s values, at `atlas`'s bounds.

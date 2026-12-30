@@ -43,6 +43,7 @@ __all__ = [
     "Graph",
     "Matrix",
     "Table",
+    "TissueImage",
     "cell_col",
     "cell_column",
     "cell_embedding",
@@ -183,6 +184,27 @@ class Atlas:
         --------
         >>> scan(store).graphs
         []
+        """
+    @property
+    def images(self) -> builtins.dict[builtins.str, builtins.list[builtins.str]]:
+        r"""
+        The names of the atlas's tissue images, by library: the tissue section they are of.
+
+        ``image(name)`` reads one. No step changes images: a filtered atlas has all of them, but
+        an aggregated one, whose rows are groups, has none.
+
+        Returns
+        -------
+        dict of str to list of str
+            A new dict; reads no pixels. A library of which only scale factors are known has an
+            empty list, and an atlas without images gives an empty dict.
+
+        Examples
+        --------
+        >>> scan(tissue_store).images
+        {'section_1': ['hires', 'lowres']}
+        >>> scan(store).images
+        {}
         """
     @property
     def modalities(self) -> builtins.list[builtins.str]:
@@ -4180,7 +4202,7 @@ class Atlas:
         last (no ``X`` without either). Its name is recorded in
         ``uns["cytoplex_x_layer"]``, where ``scan`` and ``convert`` find it. Every other
         layer goes under ``layers``, all as CSR; the cell and feature tables with the
-        computed columns become ``obs`` and ``var``. The plan is streamed straight into
+        computed columns become ``obs`` and ``var``, tissue images ``uns["spatial"]``. The plan is streamed straight into
         a temporary file next to ``path`` (an output whose CSR positions might pass
         int32 goes through a temporary cytoplex store, exported and deleted); the file is
         renamed into place when complete, so a failed or cancelled run leaves
@@ -4269,7 +4291,7 @@ class Atlas:
         Call it on the atlas that ``scan`` returns for such a store. Each modality is written as
         ``sink_h5ad`` writes it alone, one after another, so the peak memory is about that of the
         largest one. The joint cell columns, embeddings and graphs become the global ``obs``,
-        ``obsm`` and ``obsp``, with the results of the steps on the joint level, such as a
+        ``obsm`` and ``obsp`` (joint tissue images ``uns["spatial"]``), with the results of the steps on the joint level, such as a
         clustering on a joint embedding. ``mudata.read_h5mu`` opens the file, and ``convert``
         makes a store of it again. The file is written next to ``path`` and renamed into place when
         complete, so a failed or cancelled run leaves nothing. The GIL is released while the
@@ -4371,7 +4393,8 @@ class Atlas:
         order); every cell embedding in ``obsm`` as ``X_<name>`` (``pca`` becomes
         ``X_pca``; a name already starting with ``X_`` is kept, and so are ``spatial``, the tissue
         coordinates, and ``pca`` next to ``X_pca``); feature embeddings in
-        ``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` holds only
+        ``varm`` and cell graphs in ``obsp`` under their own names. ``uns`` holds the tissue
+        images, if any, in ``spatial`` as scanpy and squidpy keep them, and
         ``cytoplex_x_layer``, the name of the layer in ``X``, which ``from_anndata`` gives it
         again. After changing ``X``, pass another ``layer=`` there, or delete the entry.
         The plan runs once, into a temporary ``.h5ad`` deleted before returning. The
@@ -4541,6 +4564,96 @@ class Atlas:
         Traceback (most recent call last):
         ...
         cytoplex.errors.MissingMemberError: CP-E109: no embedding named 'X_pca' in the store at '...'...
+        """
+    def image(
+        self,
+        name: builtins.str,
+        /,
+        *,
+        library: builtins.str | None = None,
+        crop: tuple[builtins.int, builtins.int, builtins.int, builtins.int]
+        | None = None,
+        memory_limit: builtins.str | builtins.int | None = None,
+    ) -> TissueImage:
+        r"""
+        Read a tissue image into memory, whole or a part of it.
+
+        Images come with an ``.h5ad`` file, an AnnData ``.zarr`` folder or an ``AnnData`` that has
+        them in ``uns["spatial"]``, where scanpy and squidpy keep them. Only this method reads
+        their pixels, and of a store only the chunks of 512 x 512 that ``crop`` touches.
+
+        Parameters
+        ----------
+        name : str
+            Name of the image, such as ``"hires"`` or ``"lowres"`` (see ``images``).
+        library : str, optional
+            The tissue section. Needed only if the atlas has several.
+        crop : tuple of int, optional
+            ``(left, right, top, bottom)`` in pixels of this image, ``right`` and ``bottom`` not
+            included. The whole image by default.
+        memory_limit : str or int, optional
+            The most memory the pixels may take, such as ``"2GB"`` or a number of bytes; checked
+            before any is read. No limit by default.
+
+        Returns
+        -------
+        TissueImage
+            A new object with the ``pixels`` as a NumPy array of its own (a copy of the stored
+            ones), the ``scale`` and the ``spot_diameter``. Both are those of the whole image,
+            also with ``crop``.
+
+        Raises
+        ------
+        MissingMemberError
+            ``CP-E109``: the atlas has no such library or image.
+        PlanError
+            ``CP-E215``: several libraries and no ``library``, or a ``crop`` outside the image.
+        MemoryLimitError
+            ``CP-E401``: the pixels need more than ``memory_limit``.
+        CorruptStoreError
+            ``CP-E126``: a file of the image is missing or damaged.
+
+        Notes
+        -----
+        Runs nothing. A cell at ``(x, y)`` of the embedding ``spatial`` lies at column
+        ``x * scale`` and row ``y * scale`` of the whole image.
+
+        Examples
+        --------
+        >>> atlas = scan(tissue_store)
+        >>> image = atlas.image("hires", crop=(10, 30, 0, 25))
+        >>> image.pixels.shape, image.scale
+        ((25, 20, 3), 0.5)
+        """
+    def scale_factors(
+        self, library: builtins.str | None = None, /
+    ) -> builtins.dict[builtins.str, builtins.float]:
+        r"""
+        The scale factors of a tissue section, under the names scanpy uses.
+
+        Parameters
+        ----------
+        library : str, optional
+            The tissue section. Needed only if the atlas has several (see ``images``).
+
+        Returns
+        -------
+        dict of str to float
+            A new dict, as in ``adata.uns["spatial"][library]["scalefactors"]``:
+            ``tissue_<image>_scalef`` for each image, ``spot_diameter_fullres`` and any others.
+            Reads no pixels.
+
+        Raises
+        ------
+        MissingMemberError
+            ``CP-E109``: the atlas has no such library, or no images at all.
+        PlanError
+            ``CP-E215``: the atlas has several libraries and ``library`` is not given.
+
+        Examples
+        --------
+        >>> scan(tissue_store).scale_factors()["tissue_hires_scalef"]
+        0.5
         """
     def graph(self, name: builtins.str, /) -> Graph:
         r"""
@@ -6578,6 +6691,102 @@ class Table:
         ['AAAC-1', 'AAAG-1']
         """
 
+@typing.final
+class TissueImage:
+    r"""
+    One tissue image in memory, as ``Atlas.image`` reads it.
+
+    ``pixels`` is a NumPy array of rows x columns, or rows x columns x channels (1, 3 for RGB or
+    4 for RGBA). ``scale`` and ``spot_diameter`` place cells on it: the coordinates in the
+    embedding ``spatial`` times ``scale`` are columns and rows of the whole image, and so is the
+    diameter times ``scale``.
+
+    Examples
+    --------
+    >>> image = scan(tissue_store).image("hires")
+    >>> image
+    <TissueImage 'hires' of 'section_1': 40 x 60 x 3, uint8>
+    """
+    @property
+    def name(self) -> builtins.str:
+        r"""
+        The name of the image, such as ``hires``.
+
+        Returns
+        -------
+        str
+            The name, as ``Atlas.image`` was given it.
+
+        Examples
+        --------
+        >>> scan(tissue_store).image("hires").name
+        'hires'
+        """
+    @property
+    def library(self) -> builtins.str:
+        r"""
+        The library, that is the tissue section, the image is of.
+
+        Returns
+        -------
+        str
+            The library's name.
+
+        Examples
+        --------
+        >>> scan(tissue_store).image("hires").library
+        'section_1'
+        """
+    @property
+    def pixels(self) -> numpy.typing.NDArray[typing.Any]:
+        r"""
+        The pixels.
+
+        Returns
+        -------
+        numpy.ndarray
+            Rows x columns, or rows x columns x channels: ``uint8`` (0 to 255) or ``float32``, as
+            the image was imported. The same array each time, not a copy; it is yours, and
+            changing it changes no store.
+
+        Examples
+        --------
+        >>> scan(tissue_store).image("hires").pixels.shape
+        (40, 60, 3)
+        """
+    @property
+    def scale(self) -> builtins.float | None:
+        r"""
+        What a coordinate is multiplied with to get its pixel in this image.
+
+        Returns
+        -------
+        float or None
+            The scale (scanpy's ``tissue_hires_scalef`` for the image ``hires``); ``None`` if
+            none was imported.
+
+        Examples
+        --------
+        >>> scan(tissue_store).image("hires").scale
+        0.5
+        """
+    @property
+    def spot_diameter(self) -> builtins.float | None:
+        r"""
+        The diameter of a spot, in the units of the coordinates.
+
+        Returns
+        -------
+        float or None
+            The diameter (scanpy's ``spot_diameter_fullres``), the same for every image of a
+            library; ``None`` if none was imported.
+
+        Examples
+        --------
+        >>> scan(tissue_store).image("hires").spot_diameter
+        8.0
+        """
+
 def cell_col(name: builtins.str, /) -> CellExpr[Unknown]:
     r"""
     Alias of ``cell_column``: a column of the cell table, as a ``CellExpr``.
@@ -6957,7 +7166,8 @@ def from_anndata(
     gives: ``X``, ``layers``, ``obs`` and ``var``, the arrays of ``obsm`` and ``varm`` as
     embeddings, ``obsp`` as graphs, and ``raw.X`` with ``raw_layer``. What a store cannot hold,
     such as a table in ``obsm`` or all of ``varp``, is left out and named in one
-    ``UserWarning``, as by ``convert``; ``uns`` is not imported (but for the name of ``X``). For
+    ``UserWarning``, as by ``convert``. Of ``uns`` the tissue images and scale factors in
+    ``uns["spatial"]`` and the name of ``X`` are imported. For
     a file on disk use ``convert``, or ``scan`` it in place.
 
     ``obs_names`` and ``var_names`` are the IDs, unless ``obs`` has a text column ``cell_id``
@@ -7890,6 +8100,20 @@ class TilingSchema(TypedDict):
     cell_block_size: int
     feature_block_size: int
 
+class ImageSchema(TypedDict):
+    """One tissue image of an ``ImageLibrarySchema``: ``shape`` is rows, columns and, if it has
+    a channel axis, channels."""
+
+    name: str
+    shape: list[int]
+    dtype: Literal["uint8", "float32"]
+
+class ImageLibrarySchema(TypedDict):
+    """One image library, that is one tissue section, of an ``AtlasSchema``."""
+
+    name: str
+    images: list[ImageSchema]
+
 class AtlasSchema(TypedDict):
     """What ``Atlas.schema()`` returns: a plan's output schema, shaped like
     ``schema.json``; a size is ``None`` if not known without running the plan."""
@@ -7903,6 +8127,7 @@ class AtlasSchema(TypedDict):
     layers: list[LayerSchema]
     embeddings: list[EmbeddingSchema]
     graphs: list[GraphSchema]
+    images: list[ImageLibrarySchema]
     modalities: list[ModalitySchema]
 
 class CostEstimate(TypedDict):

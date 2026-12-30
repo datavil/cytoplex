@@ -10,9 +10,13 @@ use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
 use crate::zarr_arrays::store_io;
 
-/// The `format_version` this cytoplex writes (format.md §3). 0.3 adds `from_cells` on
-/// feature columns (§8, issue #16).
+/// The `format_version` this cytoplex writes for a store without tissue images (format.md §3).
+/// 0.3 adds `from_cells` on feature columns (§8, issue #16).
 pub const FORMAT_VERSION: &str = "0.3";
+
+/// The `format_version` of a store that holds tissue images, itself or in a modality (format.md
+/// §6.1, §11, issue 97). Every other store stays [`FORMAT_VERSION`], so older readers open it.
+pub const FORMAT_VERSION_0_4: &str = "0.4";
 
 /// The `format_version` of task 10.4, which stores a layer's `indices` as `uint16` when the
 /// feature blocks are at most 65,536 wide (§4.2), as every later one does.
@@ -23,8 +27,12 @@ pub const FORMAT_VERSION_0_1: &str = "0.1";
 
 /// The `format_version`s this cytoplex reads. While MAJOR is 0 a reader accepts exactly
 /// the versions it implements (format.md §11).
-pub const SUPPORTED_FORMAT_VERSIONS: &[&str] =
-    &[FORMAT_VERSION_0_1, FORMAT_VERSION_0_2, FORMAT_VERSION];
+pub const SUPPORTED_FORMAT_VERSIONS: &[&str] = &[
+    FORMAT_VERSION_0_1,
+    FORMAT_VERSION_0_2,
+    FORMAT_VERSION,
+    FORMAT_VERSION_0_4,
+];
 
 /// Widest feature block whose local indices a layer from 0.2 on stores as `uint16`
 /// (format.md §4.2): local indices run from 0 to `G - 1`.

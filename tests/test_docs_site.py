@@ -367,9 +367,9 @@ def test_link_forms_are_rewritten_outside_code() -> None:
 NOT_ANALYSES = set(
     """
     agg cell_ids cells collect count_cells count_features default_layer embedding embeddings
-    estimate explain feature_ids features filter graph graphs hvg join_cells join_features
+    estimate explain feature_ids features filter graph graphs hvg image images join_cells join_features
     layer layers metadata modalities modality names on peek pipe pl provenance pull
-    pull_features resolve schema select select_features shape sink_h5ad sink_h5mu sink_zarr
+    pull_features resolve scale_factors schema select select_features shape sink_h5ad sink_h5mu sink_zarr
     take_cells to_anndata to_json with_default_layer with_embedding
     """.split()  # noqa: SIM905
 )

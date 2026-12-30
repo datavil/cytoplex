@@ -1,6 +1,6 @@
 //! What a plan holds as an indented tree, for `repr()` and Jupyter.
 //!
-//! Does: list the output schema (modalities, tables, layers, embeddings, graphs) and the steps of a
+//! Does: list the output schema (modalities, tables, layers, embeddings, graphs, images) and the steps of a
 //! plan, and mark what only a run gives as `planned`; as plain text
 //! ([`Plan::display_text`]) or as HTML with colors for
 //! the groups and the ID columns ([`Plan::display_html`]).
@@ -207,6 +207,22 @@ impl Plan {
             let member = Member::Graph(graph.name.clone());
             entry(member, &graph.name, String::new())
         });
+        let images = schema.images.iter().map(|library| {
+            let names: Vec<&str> = (library.images.iter())
+                .map(|image| image.name.as_str())
+                .collect();
+            Entry {
+                name: library.name.escape_debug().to_string(),
+                kind: if names.is_empty() {
+                    "scale factors only".to_owned()
+                } else {
+                    names.join(", ")
+                },
+                key: false,
+                default: false,
+                planned: false,
+            }
+        });
         let modalities = schema.modalities.iter().map(|modality| Entry {
             name: modality.name.escape_debug().to_string(),
             kind: if modality.same_cells {
@@ -243,6 +259,10 @@ impl Plan {
             Group {
                 title: "graphs",
                 entries: graphs.collect(),
+            },
+            Group {
+                title: "images",
+                entries: images.collect(),
             },
         ];
         if !schema.modalities.is_empty() {

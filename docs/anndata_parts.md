@@ -19,7 +19,11 @@ in [Reading features](anndata_migration.md).
 | `adata.obsp["connectivities"]` | `atlas.graph("connectivities")` | A graph between cells |
 | `adata.varp` | none | Left out on import, with a warning that names it |
 | `adata.raw` | a layer of its own | Only when asked for, with `raw_layer=` |
-| `adata.uns` | none | Results come back as tables; `atlas.provenance()` gives the steps that made a store |
+| `adata.obsm["spatial"]` | `atlas.embedding("spatial")` | Where each cell or spot lies on the tissue |
+| `adata.uns["spatial"]` | `atlas.images` | The names of the tissue images, by section |
+| `adata.uns["spatial"]["V1"]["images"]["hires"]` | `atlas.image("hires", library="V1").pixels` | The pixels, read only now. `library=` is needed only with several sections, `crop=` reads a part |
+| `adata.uns["spatial"]["V1"]["scalefactors"]` | `atlas.scale_factors("V1")` | The scale of each image and the spot diameter |
+| the rest of `adata.uns` | none | Results come back as tables; `atlas.provenance()` gives the steps that made a store |
 
 Embeddings of cells and of features are in one list, `atlas.embeddings`, so `obsm` and `varm` are
 not separate.
@@ -38,7 +42,8 @@ A store with [several modalities](guide/modalities.md) is like a `MuData` object
 | `mdata.obsp["connectivities"]` | `store.graph("connectivities")` | A graph made from all modalities |
 | `mdata.var`, `mdata.varm`, `mdata.varp` | none | Features belong to their modality |
 | `mdata.obsmap`, `mdata.varmap` | none | Cells are matched by their ID. `sink_h5mu` works the maps out again |
-| `mdata.uns` | none | As for AnnData |
+| `mdata.uns["spatial"]` | `store.images` | Images that belong to all modalities. Those of one are in `store.modality("rna").images` |
+| the rest of `mdata.uns` | none | As for AnnData |
 
 `cp.convert("cite.h5mu", "cite.cpx")` reads such a file, and `store.sink_h5mu("out.h5mu")`
 [writes one](guide/modalities.md#write-a-mudata-file).

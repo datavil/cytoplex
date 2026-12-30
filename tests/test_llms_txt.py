@@ -10,7 +10,8 @@ new method without an example fails here.
 Each example runs in a fresh folder, with the namespace ``llms.txt`` states: every name
 of ``cytoplex`` and ``cytoplex.qc``, ``store`` (2 cells x 3 features, layer ``counts``) and
 ``store_with_members`` (the same, listing an embedding and a graph), ``multimodal_store``
-(with ``store`` as its modalities ``rna`` and ``protein``) and ``model`` (a
+(with ``store`` as its modalities ``rna`` and ``protein``), ``tissue_store`` (a tissue section
+with two images) and ``model`` (a
 CellTypist model of two cell types). Small stores keep
 the whole file under a few seconds.
 """
@@ -21,6 +22,7 @@ import inspect
 import json
 import re
 import shutil
+from importlib.util import find_spec
 from pathlib import Path
 
 import cytoplex
@@ -31,6 +33,7 @@ from cytoplex import _cytoplex
 from fixtures.celltypist_models import model_bytes
 from fixtures.label_references import write_reference
 from fixtures.multimodal import two_modalities
+from fixtures.tissue import tissue
 
 _LLMS = Path(__file__).resolve().parents[1] / "llms.txt"
 
@@ -138,6 +141,8 @@ def stores(tmp_path_factory: pytest.TempPathFactory) -> Path:
     store = _store(folder)
     _with_members(store, folder)
     two_modalities(folder / "cite.cpx")
+    if find_spec("anndata"):
+        tissue(folder / "tissue.cpx")
     features = ["ENSG01", "ENSG02", "OTHER"]
     (folder / "model.pkl").write_bytes(
         model_bytes(["B", "T"], features, [[1.0, -1.0, 0.5]], [0.0])
@@ -152,10 +157,10 @@ def stores(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_example_runs(
     name: str, stores: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if "anndata" in name:
-        pytest.importorskip("anndata")
     source = example(_ENTRIES[name])
     assert source is not None, f"{name} has no example"
+    if "anndata" in name or "tissue_store" in source:
+        pytest.importorskip("anndata")
     shutil.copytree(stores, tmp_path, dirs_exist_ok=True)
     monkeypatch.chdir(tmp_path)  # an example writing a relative path writes here
     namespace: dict[str, object] = {
@@ -164,6 +169,7 @@ def test_example_runs(
         "store": tmp_path / "pbmc.cpx",
         "store_with_members": tmp_path / "members.cpx",
         "multimodal_store": tmp_path / "cite.cpx",
+        "tissue_store": tmp_path / "tissue.cpx",
         "model": tmp_path / "model.pkl",
         "reference": tmp_path / "reference.cpx",
     }

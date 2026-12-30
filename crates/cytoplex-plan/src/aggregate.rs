@@ -515,6 +515,8 @@ fn aggregated_schema(
             .into_iter()
             .collect(),
         graphs: Vec::new(),
+        // Groups have no place in the tissue.
+        images: Vec::new(),
         modalities: Vec::new(),
     }
 }

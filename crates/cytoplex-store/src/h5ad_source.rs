@@ -6,8 +6,8 @@
 //! ([`h5ad_table`]: checked, strings as `Enum`, repeated IDs handled as asked).
 //! It also reads an embedding or graph ([`h5ad_embedding`], [`h5ad_graph`]) and names the
 //! members a scan leaves out ([`h5ad_left_out`]), as `convert` does (issue 57).
-//! Does not: read matrix values (see `h5ad_layer`), write anything, or read `varp` or `uns`
-//! (`convert` does not either).
+//! Does not: read matrix values (see `h5ad_layer`), write anything, or read `varp` or, but for the
+//! tissue images ([`h5ad_images`]), `uns` (`convert` does not either).
 //!
 //! The layer sizes (`nnz`) are the entries the file stores: an upper bound where it
 //! holds zeros or repeated entries, and cells x features for a dense matrix. The exact
@@ -23,11 +23,13 @@ use polars::prelude::DataFrame;
 
 use crate::embedding_io::Embedding;
 use crate::graph_io::Graph;
+use crate::image_io::{ImageLibrary, checked_libraries};
 use crate::import_file::{InputFile, attr_string};
 use crate::import_h5ad::{
     IdSource, RAW_MATRIX, has_x, read_dataframe, read_h5ad, table_rows, x_layer_name,
 };
 use crate::import_ids::suffix_ids;
+use crate::import_images::plan_images;
 use crate::import_members::{ImportMember, MemberPlan, StoredMember, plan_members};
 use crate::import_symbols::add_symbols;
 use crate::import_zarr::is_anndata_zarr;
@@ -119,6 +121,10 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
     for (_, member) in &members {
         refuse_csc(&file, member)?;
     }
+    let images = checked_libraries(&import.images)?
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .collect();
     Ok(atlas_schema(
         n_cells,
         n_features,
@@ -138,6 +144,7 @@ pub(crate) fn h5ad_schema(path: &Path, options: &H5adScan) -> Result<AtlasSchema
                 .iter()
                 .filter_map(ImportMember::graph_schema)
                 .collect(),
+            images,
             modalities: Vec::new(),
         },
     ))
@@ -206,12 +213,23 @@ fn members(file: &InputFile) -> Result<MemberPlan<'_>, CytoplexError> {
     plan_members(file, table_rows(file, "obs")?, table_rows(file, "var")?)
 }
 
-/// The members of `obsm`, `varm`, `obsp` and `varp` that are not read, and why.
+/// The tissue images of the file at `path`, none of them read.
+///
+/// # Errors
+/// `CP-E110` if the file cannot be read.
+pub(crate) fn h5ad_images(path: &Path) -> Result<Vec<ImageLibrary>, CytoplexError> {
+    Ok(plan_images(&InputFile::open(path)?)?.libraries)
+}
+
+/// The members of `obsm`, `varm`, `obsp`, `varp` and `uns/spatial` that are not read, and why.
 ///
 /// # Errors
 /// `CP-E110`, `CP-E120` or `CP-E121` if the file cannot be read.
 pub(crate) fn h5ad_left_out(path: &Path) -> Result<Vec<String>, CytoplexError> {
-    Ok(members(&InputFile::open(path)?)?.left_out)
+    let file = InputFile::open(path)?;
+    let mut left_out = members(&file)?.left_out;
+    left_out.extend(plan_images(&file)?.left_out);
+    Ok(left_out)
 }
 
 /// The embedding `name` of the AnnData at `path`, whole.

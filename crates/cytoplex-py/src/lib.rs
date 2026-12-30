@@ -24,6 +24,7 @@ pub mod from_anndata;
 pub mod gene_network;
 pub mod handles;
 pub mod handoff;
+pub mod images;
 pub mod join_frame;
 pub mod lazy_source;
 pub mod lazy_table;
@@ -69,6 +70,7 @@ fn _cytoplex(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<handles::PyMatrix>()?;
     module.add_class::<handles::PyEmbedding>()?;
     module.add_class::<handles::PyGraph>()?;
+    module.add_class::<images::PyTissueImage>()?;
     module.add_class::<expr::PyCellExpr>()?;
     module.add_class::<expr::PyFeatureExpr>()?;
     module.add_class::<expr::PyColExpr>()?;

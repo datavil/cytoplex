@@ -39,7 +39,9 @@ use crate::embedding_io::Embedding;
 use crate::export_h5::H5Out;
 use crate::export_h5ad::{write_embeddings_and_graphs, write_varp_and_uns};
 use crate::export_h5ad_table::write_table;
+use crate::export_images::write_spatial;
 use crate::graph_io::Graph;
+use crate::image_io::ImageLibrary;
 use crate::layer_open::ValueDtype;
 use crate::names::validate_member_name;
 use crate::store_writer::{LayerSpec, check_blocks, check_members};
@@ -282,6 +284,7 @@ pub struct H5adWriter {
     ordered: Vec<(TableAxis, String)>,
     embeddings: Vec<Embedding>,
     graphs: Vec<Graph>,
+    images: Vec<ImageLibrary>,
     failed: bool,
     // Last, so dropped last: `out` and the datasets in `layers` keep the temporary file
     // open, and Windows removes no open file. `None` for a part of a file (`in_file`).
@@ -498,6 +501,7 @@ impl H5adWriter {
             ordered: Vec::new(),
             embeddings: Vec::new(),
             graphs: Vec::new(),
+            images: Vec::new(),
             failed: false,
         })
     }
@@ -517,6 +521,12 @@ impl H5adWriter {
     /// Write `graph` under `obsp`; held until `finish`, which checks it.
     pub fn add_graph(&mut self, graph: Graph) {
         self.graphs.push(graph);
+    }
+
+    /// Write the tissue images of `libraries` under `uns["spatial"]`, as scanpy and squidpy
+    /// keep them. Their pixels are read by [`H5adWriter::finish_checked`], one chunk at a time.
+    pub fn add_images(&mut self, libraries: Vec<ImageLibrary>) {
+        self.images.extend(libraries);
     }
 
     /// Write the next rows, as [`crate::StoreWriter::push`]: `blocks[l]` for layer `l`
@@ -629,6 +639,7 @@ impl H5adWriter {
         }
         write_embeddings_and_graphs(out, &self.embeddings, &self.graphs)?;
         write_varp_and_uns(out, self.x_layer.as_deref())?;
+        write_spatial(out, &std::mem::take(&mut self.images), before_commit)?;
         let Self { out, file, .. } = self;
         out.close()?;
         match file {

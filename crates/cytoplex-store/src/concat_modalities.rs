@@ -18,7 +18,10 @@ use cytoplex_error::CytoplexError;
 use polars::prelude::{DataFrame, NamedFrom, Series};
 
 use crate::atlas_source::AtlasSource;
-use crate::concat::{ConcatOptions, Joined, Source, join_cells, read_store, string_ids};
+use crate::concat::{
+    ConcatOptions, Joined, Source, finish_with_images, join_cells, read_store, string_ids,
+};
+use crate::concat_images::join_images;
 use crate::modalities::match_rows;
 use crate::store_writer::{StoreWriter, check_inputs};
 use crate::table_axis::TableAxis;
@@ -44,10 +47,11 @@ pub(crate) fn concat_modalities(
     options: &ConcatOptions,
 ) -> Result<(), CytoplexError> {
     let names = shared_modalities(stores)?;
-    let joint = stores
+    let mut joint = stores
         .iter()
         .map(|store| read_joint(&store.source))
         .collect::<Result<Vec<_>, CytoplexError>>()?;
+    let images = join_images(&mut joint, keys, &options.label)?;
     // Every cell of a modality is in the joint level, so IDs unique here are unique in each.
     let (cells, ordered) = join_cells(&joint, keys, None, options)?;
     let new_ids = string_ids(&cells, TableAxis::Cells)?;
@@ -55,7 +59,9 @@ pub(crate) fn concat_modalities(
         .iter()
         .map(|source| string_ids(&source.cells, TableAxis::Cells))
         .collect::<Result<Vec<_>, CytoplexError>>()?;
-    drop(joint);
+    for source in &mut joint {
+        source.cells = DataFrame::empty(); // Joined; only the images are still to come.
+    }
 
     let tiling = options.convert.tiling;
     let mut modalities = Vec::with_capacity(names.len());
@@ -102,7 +108,7 @@ pub(crate) fn concat_modalities(
     for column in &ordered {
         root.mark_ordered(TableAxis::Cells, column);
     }
-    root.finish(&cells, None)
+    finish_with_images(root, &cells, images, &joint)
 }
 
 /// The modalities every store has, in the first one's order.
@@ -152,6 +158,8 @@ fn read_joint<'a>(source: &AtlasSource) -> Result<Source<'a>, CytoplexError> {
         from_cells: Vec::new(),
         default_layer: None,
         layers: Vec::new(),
+        images: source.image_libraries()?,
+        images_from: Some(source.clone()),
         step: 1,
     })
 }

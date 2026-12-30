@@ -33,8 +33,10 @@ use crate::export_h5ad::{
     SinkH5adOptions, export_part, write_embeddings_and_graphs, write_varp_and_uns,
 };
 use crate::export_h5ad_table::{check_column_name, write_table};
+use crate::export_images::write_spatial;
 use crate::graph_io::Graph;
 use crate::h5ad_writer::H5adWriter;
+use crate::image_io::ImageLibrary;
 use crate::modalities::check_modality_names;
 use crate::store_writer::{LayerSpec, check_members};
 use crate::table_axis::TableAxis;
@@ -65,6 +67,7 @@ pub struct H5muWriter {
     ordered: Vec<String>,
     embeddings: Vec<Embedding>,
     graphs: Vec<Graph>,
+    images: Vec<ImageLibrary>,
     // Last, so dropped last: `out` keeps the temporary file open, and Windows removes no open
     // file.
     file: AtomicFile,
@@ -92,6 +95,7 @@ impl H5muWriter {
             ordered: Vec::new(),
             embeddings: Vec::new(),
             graphs: Vec::new(),
+            images: Vec::new(),
             file,
         })
     }
@@ -205,6 +209,11 @@ impl H5muWriter {
         self.graphs.push(graph);
     }
 
+    /// Write the joint tissue images under `uns["spatial"]`; read when the file is finished.
+    pub fn add_images(&mut self, libraries: Vec<ImageLibrary>) {
+        self.images.extend(libraries);
+    }
+
     /// Finish the file, whose modalities are written, with the joint cell table `cells` and move
     /// it to the target; `before_commit` runs right before that. Returns what a user should know
     /// about feature names that several modalities have, if any.
@@ -218,7 +227,7 @@ impl H5muWriter {
     ///   target appeared meanwhile and may not be replaced.
     /// - The error of `before_commit`.
     pub fn finish_checked(
-        self,
+        mut self,
         cells: &DataFrame,
         before_commit: CommitCheck<'_>,
     ) -> Result<Option<String>, CytoplexError> {
@@ -232,11 +241,13 @@ impl H5muWriter {
         for embedding in &self.embeddings {
             self.check_embedding(&embedding.name)?;
         }
+        let images = std::mem::take(&mut self.images);
         let out = &self.out;
         let ordered: Vec<&str> = self.ordered.iter().map(String::as_str).collect();
         write_table(out, "obs", TableAxis::Cells, cells, &ordered)?;
         write_embeddings_and_graphs(out, &self.embeddings, &self.graphs)?;
         write_varp_and_uns(out, None)?;
+        write_spatial(out, &images, before_commit)?;
         self.link_cells(cells)?;
         let shared = self.link_features()?;
         out.root(("mudata", ENCODING_VERSION))?;

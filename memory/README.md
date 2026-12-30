@@ -101,3 +101,4 @@ Lessons carried over from ggrust (same stack: Rust + PyO3 + maturin + uv) are ma
 - [MuData files](mudata_files.md): what `mudata` 0.3 and 0.4 write, its copies of columns, which side wins, and what a written file needs (issues 58, 59).
 - [Plans on a store with several modalities](modality_plans.md): a modality is its path, also in one file; compare stores with `plan.root().schema()`; a store sink copies `kept_modalities`, any other calls `check_no_modalities`; runs in one call share the memory limit; no per-step walk to the root (issues 54, 56).
 - [Gene set enrichment](enrichment.md): Polars' null logic biases the background, `root_names()` misses selectors, what decoupler's `ora` and `gsea` return (issue #92).
+- [Tissue images](tissue_images.md): find missing chunks before allocating, `uint8` with a divisor for `float32` pictures, only stores with images are 0.4, `concat(label="library_id")` (issue #97).

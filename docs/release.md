@@ -89,6 +89,9 @@ for cytoplex releases:
 | 0.3.x | 0.2 | 0.1, 0.2 |
 | 0.4.x | 0.3 | 0.1, 0.2, 0.3 |
 | 0.5.x | 0.3 | 0.1, 0.2, 0.3 |
+| 0.6.x (not released yet) | 0.3, 0.4 | 0.1, 0.2, 0.3, 0.4 |
+
+0.6 writes 0.4 only for a store that holds tissue images ([format.md §11](format.md#11-versioning-and-compatibility)).
 
 The table's last row is checked against `SUPPORTED_FORMAT_VERSIONS` in
 `crates/cytoplex-store/src/store_version.rs` by `tests/test_release.py`. While it is the

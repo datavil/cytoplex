@@ -25,8 +25,9 @@ use serde_json::{Map, Value};
 use zarrs::array::codec::CodecOptions;
 use zarrs::array::{
     Array, ArrayCreateError, ArrayError, ArrayMetadata, ArrayShardedExt, ArrayShardedReadableExt,
-    ArrayShardedReadableExtCache, DataType,
+    ArrayShardedReadableExtCache, DataType, ElementOwned,
 };
+use zarrs::array_subset::ArraySubset;
 use zarrs::filesystem::FilesystemStore;
 use zarrs::metadata::v2::ArrayMetadataV2;
 
@@ -441,6 +442,47 @@ impl ZarrArray {
         self.array
             .retrieve_array_subset_elements_opt::<String>(&self.array.subset_all(), &options())
             .map_err(|error| self.failed("its strings", &error))
+    }
+
+    /// The shape of a chunk, which is decoded whole.
+    pub(crate) fn chunk_shape(&self) -> &[u64] {
+        &self.chunk
+    }
+
+    /// The one number of an array of no dimensions; NaN for what is no number.
+    ///
+    /// # Errors
+    /// `CP-E110` if the read fails, `CP-E121` for a damaged chunk.
+    pub(crate) fn read_scalar(&self) -> Result<f64, CytoplexError> {
+        macro_rules! first {
+            ($($element:ident => $number:ty),*) => {
+                match self.element {
+                    $(Some(Element::$element) => {
+                        self.read_region::<$number>(&[])?.first().map(|&value| value as f64)
+                    })*
+                    None => None,
+                }
+            };
+        }
+        let value = first!(
+            U8 => u8, U16 => u16, U32 => u32, U64 => u64, I8 => i8, I16 => i16, I32 => i32,
+            I64 => i64, F32 => f32, F64 => f64
+        );
+        Ok(value.unwrap_or(f64::NAN))
+    }
+
+    /// The values in `ranges`, one per dimension, in row order. `T` is the array's own type.
+    ///
+    /// # Errors
+    /// `CP-E110` if a read fails, `CP-E121` for a damaged chunk.
+    pub(crate) fn read_region<T: ElementOwned>(
+        &self,
+        ranges: &[Range<u64>],
+    ) -> Result<Vec<T>, CytoplexError> {
+        let region = ArraySubset::new_with_ranges(ranges);
+        self.array
+            .retrieve_array_subset_elements_opt::<T>(&region, &options())
+            .map_err(|error| self.failed("its values", &error))
     }
 
     /// The decoded values of chunk `(row, column)`, whole, in row order.

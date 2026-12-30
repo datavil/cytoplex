@@ -39,6 +39,7 @@ from cytoplex.qc import ({", ".join(sorted(cytoplex.qc.__all__))})
 store = Path("store.cpx")
 store_with_members = Path("members.cpx")
 multimodal_store = Path("cite.cpx")
+tissue_store = Path("tissue.cpx")
 model = Path("model.pkl")
 reference = Path("reference.cpx")
 '''

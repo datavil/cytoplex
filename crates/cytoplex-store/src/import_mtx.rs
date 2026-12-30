@@ -400,6 +400,7 @@ pub(crate) fn read_mtx(
         }],
         default_layer: None,
         members: Vec::new(),
+        images: Vec::new(),
         left_out: Vec::new(),
     })
 }

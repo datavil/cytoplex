@@ -8,8 +8,8 @@
 //! CSR (repeated entries summed as scipy does, stored zeros kept). `float32` stays so;
 //! `float64`, integers and booleans are `float64`. `float16` is not read, as in a layer.
 //! Does not: read `varp`, `uns` or `raw`, or tables and sparse matrices in `obsm` and `varm`
-//! (format.md §12); those of `obsm`, `varm`, `obsp` and `varp`, and the tissue images of
-//! `uns/spatial`, are named as left out.
+//! (format.md §12); those of `obsm`, `varm`, `obsp` and `varp` are named as left out. Tissue
+//! images are `import_images`'s.
 //!
 //! Memory: the member read, plus a slab of [`SLAB_VALUES`] values of 8 bytes. A
 //! `csc_matrix` is held twice while it is turned into CSR.
@@ -30,9 +30,6 @@ use crate::import_h5ad::{checked_encoding, expect_kind};
 
 /// Values read at once.
 const SLAB_VALUES: usize = 8 << 20;
-
-/// Where scanpy and squidpy keep tissue images (issue 100).
-const SPATIAL: &str = "uns/spatial";
 
 /// An embedding or a graph, read whole.
 pub(crate) enum StoredMember {
@@ -88,14 +85,7 @@ pub(crate) fn plan_members(
     n_features: u64,
 ) -> Result<MemberPlan<'_>, CytoplexError> {
     let groups = ["obsm", "varm", "obsp", "varp"];
-    let mut plan = plan_members_of(file, n_cells, n_features, &groups, &[])?;
-    if file.exists(SPATIAL)
-        && (file.find_group(SPATIAL)?.is_none() || !file.member_names(SPATIAL)?.is_empty())
-    {
-        plan.left_out
-            .push(format!("{SPATIAL} (tissue images are not stored)"));
-    }
-    Ok(plan)
+    plan_members_of(file, n_cells, n_features, &groups, &[])
 }
 
 /// [`plan_members`] of `groups` only, without the members whose paths are in `skipped`.

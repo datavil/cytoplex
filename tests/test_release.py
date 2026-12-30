@@ -159,16 +159,18 @@ def _store_at_version(source: Path, target: Path, version: str) -> Path:
     return target
 
 
-def test_this_cytoplex_writes_the_newest_version_it_reads(written_store: Path) -> None:
+def test_the_newest_version_is_written_only_with_images(written_store: Path) -> None:
     metadata = json.loads((written_store / "zarr.json").read_text(encoding="utf-8"))
     written = metadata["attributes"]["cytoplex"]["format_version"]
-    assert written == _supported_format_versions()[-1]
+    # 0.4 is for stores with tissue images (docs/format.md section 11).
+    assert _supported_format_versions()[-2:] == [written, "0.4"]
+    assert written == "0.3"
     assert cp.scan(written_store).count_cells() == wheel_smoke.N_CELLS
 
 
-# "0.0" is older than any version cytoplex has written, "0.4" newer; "1.0" and "1.1" are
+# "0.0" is older than any version cytoplex has written, "0.5" newer; "1.0" and "1.1" are
 # what a 1.x cytoplex writes. Before 1.0 every one of them is refused.
-@pytest.mark.parametrize("version", ["0.0", "0.4", "1.0", "1.1", "0.01", "1"])
+@pytest.mark.parametrize("version", ["0.0", "0.5", "1.0", "1.1", "0.01", "1"])
 def test_unread_format_versions_are_refused_with_ky_e115(
     written_store: Path, tmp_path: Path, version: str
 ) -> None:
@@ -207,7 +209,7 @@ def test_a_format_0_1_store_gives_what_its_source_gives_today(tmp_path: Path) ->
         return str(root["attributes"]["cytoplex"]["format_version"])
 
     assert version(old) == "0.1"
-    assert version(new) == _supported_format_versions()[-1]
+    assert version(new) == "0.3"
 
     def run(store: Path) -> pl.DataFrame:
         atlas = (
@@ -320,7 +322,8 @@ def test_release_md_reads_table_matches_the_store_reader() -> None:
         assert released in [row[0] for row in rows]
     else:
         assert series == released
-    assert writes.strip() == supported[-1]
+    # The newest only for stores with images, the one before for the others.
+    assert [v.strip() for v in writes.split(",")] == supported[-2:]
     assert [v.strip() for v in reads.split(",")] == supported
 
 

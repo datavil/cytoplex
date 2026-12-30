@@ -19,7 +19,7 @@ use crate::layer_open::ValueDtype;
 use crate::modalities::MultimodalStore;
 use crate::old_names::StoreNames;
 use crate::store_storage::StoreStorage;
-use crate::store_version::check_format_version;
+use crate::store_version::{FORMAT_VERSION_0_4, check_format_version};
 use crate::table_axis::TableAxis;
 use crate::tiling::TileGrid;
 use crate::zarr_arrays::store_io;
@@ -57,7 +57,8 @@ pub(crate) struct StoreSchema {
 /// - `CP-E110` if the file cannot be read.
 /// - `CP-E122` if it is not JSON, a key is missing, unknown or of the wrong type, or it
 ///   lists modalities with a bad or repeated name, or features or layers beside them, or
-///   its `default_layer` is none of its layers.
+///   images no store can have (format.md §6.1), or its `default_layer` is none of its
+///   layers.
 /// - `CP-E104`/`CP-E105` (from [`TileGrid::new`]) if the tiling is invalid.
 pub fn read_atlas_schema(store: &Path) -> Result<AtlasSchema, CytoplexError> {
     read_atlas_schema_of(&StoreStorage::open(store)?, store)
@@ -92,6 +93,17 @@ pub(crate) fn read_atlas_schema_of(
     })?;
     if let Some(problem) = schema.modalities_problem() {
         return Err(corrupt(problem));
+    }
+    if let Some(problem) = schema.images_problem() {
+        return Err(corrupt(problem));
+    }
+    if !schema.images.is_empty() {
+        let version = check_format_version(storage, &store_text)?;
+        if version != FORMAT_VERSION_0_4 {
+            return Err(corrupt(format!(
+                "it lists images, which format_version {version} does not have"
+            )));
+        }
     }
     if let Some((_, name)) = schema.marked_cell_column() {
         return Err(corrupt(format!(

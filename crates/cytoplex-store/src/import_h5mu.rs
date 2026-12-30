@@ -25,11 +25,13 @@ use polars::prelude::{
     PolarsError, Series,
 };
 
+use crate::image_io::ImageLibrary;
 use crate::import_convert::{ConvertOptions, Import, fill_store, layer_specs};
 use crate::import_file::{InputFile, attr_i64, attr_string, attr_strings, read_all, read_rows};
 use crate::import_h5;
 use crate::import_h5ad::{IdSource, RAW_MATRIX, column, index_values, read_dataframe, read_h5ad};
 use crate::import_ids::{OnDuplicateIds, suffix_ids};
+use crate::import_images::plan_images;
 use crate::import_members::{ImportMember, MemberPlan, plan_members_of};
 use crate::import_symbols::add_symbols;
 use crate::import_zarr::is_mudata_zarr;
@@ -385,6 +387,7 @@ fn write(
     for (axis, column) in &joint.ordered {
         root.mark_ordered(*axis, column);
     }
+    root.add_images(std::mem::take(&mut joint.images));
     let mut members = members.iter().map(ImportMember::read);
     root.finish_with(&joint.cells, Some(&whole), &mut members)?;
     Ok(std::mem::take(&mut joint.left_out))
@@ -398,6 +401,8 @@ struct Joint<'a> {
     /// The IDs of `cells` as the file has them, before any suffix.
     ids: Vec<Option<String>>,
     ordered: Vec<(TableAxis, String)>,
+    /// The tissue images of the global `uns`.
+    images: Vec<ImageLibrary>,
     left_out: Vec<String>,
 }
 
@@ -417,6 +422,7 @@ impl<'a> Joint<'a> {
             ids: ids(file, "obs", &cells)?,
             cells,
             ordered,
+            images: Vec::new(),
             left_out: Vec::new(),
         };
         if let Some(values) = read_id_column(file)? {
@@ -693,10 +699,18 @@ impl<'a> Joint<'a> {
             }
         }
         if self.file.find_group("uns")?.is_some() && !self.file.member_names("uns")?.is_empty() {
-            let keys = self.file.member_names("uns")?.join(", ");
-            self.left_out
-                .push(format!("uns (unstructured data is not stored: {keys})"));
+            let mut keys = self.file.member_names("uns")?;
+            keys.retain(|key| key != "spatial");
+            if !keys.is_empty() {
+                let keys = keys.join(", ");
+                self.left_out
+                    .push(format!("uns (unstructured data is not stored: {keys})"));
+            }
         }
+        // Images of all modalities together, as the joint coordinates are.
+        let images = plan_images(self.file)?;
+        self.images = images.libraries;
+        self.left_out.extend(images.left_out);
         Ok(())
     }
 

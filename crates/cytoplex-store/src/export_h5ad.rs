@@ -28,7 +28,9 @@ use crate::commit_check::{CommitCheck, proceed};
 use crate::embedding_io::{Embedding, FloatValues, read_embedding};
 use crate::export_h5::H5Out;
 use crate::export_h5ad_table::write_table;
+use crate::export_images::write_spatial;
 use crate::graph_io::{Graph, read_graph};
+use crate::image_io::read_image_libraries;
 use crate::layer_open::ValueDtype;
 use crate::selection::AxisSelection;
 use crate::store_schema::{SchemaLayer, StoreSchema, read_atlas_schema, read_schema};
@@ -95,7 +97,7 @@ pub fn sink_h5ad(
 /// [`sink_h5ad`] with a last check: `before_commit` runs once the whole file is
 /// written and synced, right before it is renamed to `target`. If it fails, `target`
 /// is as it was and the temporary file is deleted (the executor passes its cancel
-/// check, so a cancelled sink leaves no file).
+/// check, so a cancelled sink leaves no file). It also runs before each chunk of a tissue image.
 ///
 /// # Errors
 /// Those of [`sink_h5ad`], and the error of `before_commit`.
@@ -110,7 +112,7 @@ pub fn sink_h5ad_checked(
     check_outside_store(store, target)?;
     let file = AtomicFile::create(target, options.overwrite)?;
     let out = H5Out::create(file.path(), target)?;
-    write_file(&out, &storage, store, &schema, options)?;
+    write_file(&out, &storage, store, &schema, options, before_commit)?;
     out.close()?;
     file.commit(before_commit)
 }
@@ -126,7 +128,7 @@ pub(crate) fn export_part(
     options: &SinkH5adOptions,
 ) -> Result<(), CytoplexError> {
     let (storage, schema) = open_input(store, options)?;
-    write_file(out, &storage, store, &schema, options)
+    write_file(out, &storage, store, &schema, options, &proceed)
 }
 
 /// Open the store to export and check that it has the layer for `X`.
@@ -181,6 +183,7 @@ fn write_file(
     path: &Path,
     schema: &StoreSchema,
     options: &SinkH5adOptions,
+    check: CommitCheck<'_>,
 ) -> Result<(), CytoplexError> {
     let store = &path.display().to_string();
     let cells = &read_table(path, TableAxis::Cells)?;
@@ -226,7 +229,8 @@ fn write_file(
         write_layer(out, &member, storage, store, schema, layer, options)?;
     }
     write_members(out, path)?;
-    write_varp_and_uns(out, x_layer)
+    write_varp_and_uns(out, x_layer)?;
+    write_spatial(out, &read_image_libraries(path)?, check)
 }
 
 /// The empty `varp`, and `uns` with only the name of the layer written as `X`, if any

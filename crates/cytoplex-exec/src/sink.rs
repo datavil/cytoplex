@@ -64,9 +64,9 @@ use cytoplex_plan::{
     Columns, LogicalNode, Member, Members, Plan, Scan, Sink, Transform, all_members,
 };
 use cytoplex_store::{
-    CellBlock, CommitCheck, Embedding, Graph, H5adWriter, H5muWriter, LayerReader, LayerSpec,
-    LayerWriteOptions, SinkH5adOptions, StoreLayout, StoreWriter, TableAxis, Tiling, ValueDtype,
-    modality_path, protected_paths, sink_h5ad_checked,
+    CellBlock, CommitCheck, Embedding, Graph, H5adWriter, H5muWriter, ImageLibrary, LayerReader,
+    LayerSpec, LayerWriteOptions, SinkH5adOptions, StoreLayout, StoreWriter, TableAxis, Tiling,
+    ValueDtype, modality_path, protected_paths, sink_h5ad_checked,
 };
 use polars::prelude::{Column, DataFrame, DataType, IdxCa, IdxSize, NamedFrom, Series};
 use zarrs::storage::ReadableStorageTraits;
@@ -109,6 +109,8 @@ pub(crate) struct SinkSpec {
     /// [`SinkSpec::set_members`]).
     pub(crate) embeddings: Vec<(String, Option<EmbeddingSource>)>,
     pub(crate) graphs: Vec<(String, Option<GraphSource>)>,
+    /// Whether the output has tissue images, which no step changes (issue 97).
+    pub(crate) images: bool,
     /// The plan JSON (task 4.3) recorded in `provenance.json`: the plan whose output
     /// the sink writes, without the sink step (its target path is not part of the
     /// store, format.md §9, task 8.5).
@@ -187,6 +189,7 @@ impl SinkSpec {
                 .filter(|graph| written(Member::Graph(graph.name.clone())))
                 .map(|graph| (graph.name.clone(), None))
                 .collect(),
+            images: !schema.images.is_empty(),
             plan: recorded.and_then(|recorded| serde_json::from_str(&recorded.to_json()).ok()),
             node: plan.id().0,
             id_offset,
@@ -438,6 +441,9 @@ pub struct SinkMode {
     /// deletes after use (`collect()`, a handle terminal), whose plan still says where they
     /// are, or one that gets others. Any other store gets a copy of them.
     pub joint_only: bool,
+    /// Leave the tissue images out: for the store of a handle terminal, which reads one member
+    /// of it. Any other store or file gets a copy of them (issue 97).
+    pub without_images: bool,
 }
 
 impl SinkMode {
@@ -791,6 +797,10 @@ impl Pipeline {
                     weights: graph.weights,
                 });
             }
+            let images = spec.images && !mode.without_images;
+            if images {
+                writer.add_images(self.source.image_libraries()?);
+            }
             if let Some(store) = writer.store()
                 && whole
             {
@@ -817,8 +827,16 @@ impl Pipeline {
                 copy_modalities(scan, store, &|| control.check())?;
             }
             // The last cancel point: after it, the target is renamed into place.
+            let before_commit = || {
+                control.check()?;
+                // The pixels are read while the target is finished, from the atlas scanned.
+                if images {
+                    self.source.check_scanned()?;
+                }
+                Ok(())
+            };
             let warning =
-                writer.finish_checked(&cells, spec, target, mode.overwrite, &|| control.check())?;
+                writer.finish_checked(&cells, spec, target, mode.overwrite, &before_commit)?;
             if let Some(warning) = warning {
                 control.warn(warning);
             }
@@ -1031,6 +1049,16 @@ impl<'a> OutputWriter<'a> {
             Self::Store(writer) | Self::H5adThroughStore(writer, ..) => writer.add_graph(graph),
             Self::H5ad(writer) => writer.add_graph(graph),
             Self::H5mu(writer) => writer.add_graph(graph),
+        }
+    }
+
+    fn add_images(&mut self, libraries: Vec<ImageLibrary>) {
+        match self {
+            Self::Store(writer) | Self::H5adThroughStore(writer, ..) => {
+                writer.add_images(libraries);
+            }
+            Self::H5ad(writer) => writer.add_images(libraries),
+            Self::H5mu(writer) => writer.add_images(libraries),
         }
     }
 
