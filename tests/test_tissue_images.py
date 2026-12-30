@@ -20,13 +20,14 @@ from pathlib import Path
 from typing import Any
 
 import cytoplex
-import h5py
 import numpy as np
 import pytest
 from cytoplex import CytoplexError, col
 from fixtures.tissue import section, tissue
 
 anndata = pytest.importorskip("anndata")
+
+import h5py
 
 pytestmark = pytest.mark.filterwarnings("ignore::FutureWarning")
 

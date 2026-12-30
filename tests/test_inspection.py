@@ -308,6 +308,7 @@ def test_schema_of_a_scan_is_the_store_schema(store: Path) -> None:
         "layers",
         "embeddings",
         "graphs",
+        "images",
         "modalities",
     ]
 

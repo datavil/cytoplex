@@ -18,13 +18,13 @@ from typing import Any
 
 import cytoplex
 import numpy as np
-import pandas as pd
 import polars as pl
 import pytest
 from cytoplex import gsea
 
 pytest.importorskip("anndata")
 
+import pandas as pd
 from anndata import AnnData
 from fixtures.interop import to_anndata
 from fixtures.make_r_references import (
