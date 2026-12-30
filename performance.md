@@ -4043,3 +4043,27 @@ clusterings of every cell that differ in the seed; among themselves these agree 
 - A type "owns" a cluster when it is the most frequent type in it. The types come from the authors'
   reference mapping, not from sorting, so they are no ground truth.
 - **UMAP trustworthiness** (10,000 cells, 15 neighbours): cytoplex 0.912, scanpy 0.911, scAtlasPy 0.906.
+
+## Leiden on several threads, with the same labels (#115)
+
+Dec 30, 2026, Apple M4 Pro (12 cores, 24 GB), the Mac in use, scanpy 1.12.5 (`flavor="igraph"`,
+`directed=False`, `n_iterations=2`, one thread by its design). Only the clustering is timed, on one
+`connectivities` graph for all; modularity is on that graph.
+
+| Graph | Runs | scanpy | cytoplex 0.6.0 | now, 12 threads | Against scanpy | Modularity, scanpy / cytoplex |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| 57,423 pancreas cells, 0.79M entries | 3 seeds, medians | 0.51 s | 0.39 s | 0.18 s | 2.8x faster | 0.9275 / 0.9287 |
+| 200,000 blood cells, 4.8M entries | 5 seeds in turns, medians | 4.09 s | 5.11 s | 1.52 s | 2.7x faster | 0.8240 / 0.8273 |
+| 1.2M cells made from those, 26.4M entries | 1 seed, once | 25.4 s | 270.8 s | 47.6 s | **1.9x slower** | 0.8561 / 0.8583 |
+
+- **The labels are those of 0.6.0, bit for bit**, on any number of threads. On one thread the time is
+  0.6.0's (5.11 s on the 200,000 cells). Peak memory of the clustering fell from 1,327 to 411 MB there.
+- **The 1.2M cells are not real:** each is a real cell moved by the difference of two of its neighbours.
+  The 1.25M atlas of #113 was not measured again.
+- **What is left is the number of iterations.** cytoplex repeats until no cell moves: 142 times on the 1.2M
+  cells. By iteration, seed 0 (seconds from a separate run, without reading the graph in):
+
+| Graph | scanpy, 2 iterations | cytoplex after 1 | after 2 | after 3 | after 10 | until nothing moves |
+| --- | --- | --- | --- | --- | --- | --- |
+| 200,000 | 0.8244 in 4.4 s | 0.8220 in 0.3 s | 0.8261 in 0.4 s | 0.8269 in 0.5 s | 0.8272 in 1.0 s | 0.8273 in 2.2 s |
+| 1.2M | 0.8561 in 25.4 s | 0.8511 in 1.6 s | 0.8556 in 2.1 s | 0.8564 in 2.5 s | - | 0.8583 in 56 s |

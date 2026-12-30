@@ -14,6 +14,11 @@ workflow refuses a tag without that section, `scripts/release_version.py`).
 
 Store format: writes `format_version` "0.4", reads "0.1", "0.2", "0.3", "0.4", as 0.6.0 does.
 
+### Changed
+
+- `leiden` and `louvain` use every thread, with the same labels as before. On 12 cores `leiden` takes 1.5 s
+  instead of 5.1 s on 200,000 blood cells, and 48 s instead of 271 s on 1.2M cells. (#115)
+
 ## [0.6.0] - 2026-12-30
 
 Store format: writes `format_version` "0.4", reads "0.1", "0.2", "0.3", "0.4". Only a store with tissue

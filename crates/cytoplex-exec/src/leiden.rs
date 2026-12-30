@@ -21,9 +21,13 @@
 //!   node.
 //!
 //! Labels number the clusters by size, largest first (leidenalg's
-//! `renumber_communities`), ties by their first cell. One thread, `f64` sums in a fixed
-//! order, randomness from SplitMix64 on the seed: the same labels on any thread count
-//! (R11) and every run.
+//! `renumber_communities`), ties by their first cell. `f64` sums in a fixed order,
+//! randomness from SplitMix64 on the seed: the same labels on any thread count (R11) and
+//! every run. The threads of the current rayon pool share the work without changing a
+//! label (issue #115): **moving** looks up the neighbouring communities of the next nodes
+//! of the queue in parallel, then decides node by node in the queue's order, looking up
+//! again a node one of whose neighbours moved in between; **refining** works on each
+//! community apart, as no node reads or changes anything outside its own.
 //! Does not: copy leidenalg's random number stream (labels agree with it up to the
 //! partition found, reported as an adjusted Rand index by the parity tests), or offer
 //! scanpy's `n_iterations`, `use_weights`, `directed`, `partition_type` or the `igraph`
@@ -35,16 +39,25 @@ use std::sync::Arc;
 
 use cytoplex_error::CytoplexError;
 use cytoplex_plan::{Cluster, ClusterMethod};
+use rayon::prelude::*;
 
-use crate::cluster_graph::{CellGraph, Level};
+use crate::cluster_graph::{CellGraph, Level, group_by};
+use crate::neighbour_communities::NeighbourCommunities;
 use crate::pca::mix;
 use crate::run_control::RunControl;
 
 /// The smallest gain a move must exceed (leidenalg's `10 * DBL_EPSILON`).
 const MIN_GAIN: f64 = 10.0 * f64::EPSILON;
 
-/// Queue steps between cancellation checks.
-const CHECK_EVERY: usize = 1 << 16;
+/// The fewest and the most nodes looked up ahead at once. The number changes the time
+/// only, never the labels.
+const LOOKAHEAD: std::ops::RangeInclusive<usize> = 512..=1 << 15;
+
+/// Nodes one thread looks up at a time.
+const LOOKUP_CHUNK: usize = 128;
+
+/// The least nodes refined as one parallel task (whole communities).
+const REFINE_TASK: usize = 4096;
 
 /// A clustering of a graph's cells.
 #[derive(Debug, Clone, PartialEq)]
@@ -320,14 +333,38 @@ impl Partition {
     }
 }
 
-/// The run's state: the random stream and the scratch of one node's neighbourhood.
+/// The neighbouring communities of a run of nodes, looked up ahead.
+#[derive(Default)]
+struct Lookups {
+    scratch: NeighbourCommunities,
+    found: Vec<(u32, f64)>,
+    /// Where each node's communities end in `found`.
+    ends: Vec<usize>,
+}
+
+impl Lookups {
+    fn fill(&mut self, level: &Level, membership: &[u32], nodes: &[u32]) {
+        self.found.clear();
+        self.ends.clear();
+        for &node in nodes {
+            self.scratch
+                .gather(level, node as usize, |other| Some(membership[other]));
+            self.found.extend_from_slice(self.scratch.found());
+            self.ends.push(self.found.len());
+        }
+    }
+
+    fn of(&self, position: usize) -> &[(u32, f64)] {
+        let start = position.checked_sub(1).map_or(0, |last| self.ends[last]);
+        &self.found[start..self.ends[position]]
+    }
+}
+
+/// The run's state: the random stream and the scale of the expected weight.
 struct Optimiser {
     random: Random,
     /// `γ / m`.
     scale: f64,
-    weight_to: Vec<f64>,
-    seen: Vec<bool>,
-    touched: Vec<u32>,
 }
 
 impl Optimiser {
@@ -336,72 +373,56 @@ impl Optimiser {
         Self {
             random: Random::new(seed),
             scale: if total > 0.0 { resolution / total } else { 0.0 },
-            weight_to: vec![0.0; level.n],
-            seen: vec![false; level.n],
-            touched: Vec::new(),
         }
     }
 
-    /// Sum the weight of `node`'s arcs (both ways) to each community of `membership`,
-    /// among the neighbours `allowed` keeps; communities in order of first appearance.
-    fn gather(
-        &mut self,
-        level: &Level,
-        membership: &[u32],
-        node: usize,
-        allowed: impl Fn(usize) -> bool,
-    ) {
-        let both_ways = level.into.is_none();
-        let mut add = |target: u32, weight: f64| {
-            if !allowed(target as usize) {
-                return;
-            }
-            let community = membership[target as usize];
-            if !self.seen[community as usize] {
-                self.seen[community as usize] = true;
-                self.touched.push(community);
-            }
-            self.weight_to[community as usize] += weight;
-        };
-        if both_ways {
-            for (target, weight) in level.out.of(node) {
-                add(target, 2.0 * weight);
-            }
-        } else {
-            for (target, weight) in level.out.of(node) {
-                add(target, weight);
-            }
-            for (source, weight) in level.incoming().of(node) {
-                add(source, weight);
-            }
-        }
-    }
-
-    fn clear(&mut self) {
-        for &community in &self.touched {
-            self.weight_to[community as usize] = 0.0;
-            self.seen[community as usize] = false;
-        }
-        self.touched.clear();
-    }
-
-    /// The quality gain of `node` joining `community` (its own one counted without it),
-    /// up to the constant of leaving its own; `gather` ran first.
-    fn gain(&self, level: &Level, partition: &Partition, node: usize, community: u32) -> f64 {
-        let slot = community as usize;
-        let (mut out_total, mut in_total) = (partition.out_total[slot], partition.in_total[slot]);
-        if partition.membership[node] == community {
-            out_total -= level.out_strength[node];
-            in_total -= level.in_strength[node];
-        }
-        let weight = if self.seen[slot] {
-            self.weight_to[slot]
-        } else {
-            0.0
-        };
+    /// The quality gain of `node` joining a community it has arcs of `weight` to and
+    /// whose strengths without `node` are `out_total` and `in_total`, up to the constant
+    /// of leaving its own.
+    fn gain(&self, level: &Level, node: usize, weight: f64, out_total: f64, in_total: f64) -> f64 {
         weight
             - self.scale
                 * (level.out_strength[node] * in_total + level.in_strength[node] * out_total)
+    }
+
+    /// Where `node` goes, given the weights to its neighbours' communities `found`: its
+    /// own community if no move gains enough.
+    fn best_move(
+        &self,
+        level: &Level,
+        partition: &Partition,
+        node: usize,
+        found: &[(u32, f64)],
+    ) -> u32 {
+        let own = partition.membership[node];
+        let slot = own as usize;
+        let to_own = found.iter().find(|(community, _)| *community == own);
+        let stay = self.gain(
+            level,
+            node,
+            to_own.map_or(0.0, |&(_, weight)| weight),
+            partition.out_total[slot] - level.out_strength[node],
+            partition.in_total[slot] - level.in_strength[node],
+        );
+        let (mut best, mut best_gain) = (own, MIN_GAIN);
+        for &(community, weight) in found {
+            if community == own {
+                continue;
+            }
+            let slot = community as usize;
+            let (out_total, in_total) = (partition.out_total[slot], partition.in_total[slot]);
+            let gain = self.gain(level, node, weight, out_total, in_total) - stay;
+            if gain > best_gain {
+                (best, best_gain) = (community, gain);
+            }
+        }
+        if partition.n_nodes[slot] > 1
+            && let Some(&empty) = partition.empty.last()
+            && -stay > best_gain
+        {
+            best = empty;
+        }
+        best
     }
 
     /// leidenalg's `move_nodes`: whether a node moved.
@@ -413,89 +434,167 @@ impl Optimiser {
     ) -> Result<bool, CytoplexError> {
         let mut queue: VecDeque<u32> = self.random.shuffled(level.n).into();
         let mut queued = vec![true; level.n];
+        // The last round in which a neighbour of the node moved.
+        let mut stale = vec![0_u32; level.n];
+        let mut round = 0_u32;
         let mut moved = false;
-        let mut steps = 0_usize;
-        while let Some(node) = queue.pop_front() {
-            steps += 1;
-            if steps.is_multiple_of(CHECK_EVERY) {
-                control.check()?;
+        let mut ahead = *LOOKAHEAD.start();
+        let mut nodes: Vec<u32> = Vec::new();
+        let mut lookups: Vec<Lookups> = Vec::new();
+        let mut scratch = NeighbourCommunities::default();
+        let one_thread = rayon::current_num_threads() == 1;
+        while !queue.is_empty() {
+            control.check()?;
+            round = round.wrapping_add(1);
+            nodes.clear();
+            // Nodes that rejoin the queue go to its end: these stay the next ones.
+            nodes.extend(queue.drain(..ahead.min(queue.len())));
+            let looked_up = !one_thread && nodes.len() >= *LOOKAHEAD.start();
+            if looked_up {
+                let n_chunks = nodes.len().div_ceil(LOOKUP_CHUNK);
+                if lookups.len() < n_chunks {
+                    lookups.resize_with(n_chunks, Lookups::default);
+                }
+                let membership = &partition.membership;
+                lookups
+                    .par_iter_mut()
+                    .zip(nodes.par_chunks(LOOKUP_CHUNK))
+                    .for_each(|(lookup, nodes)| lookup.fill(level, membership, nodes));
             }
-            let node = node as usize;
-            queued[node] = false;
-            let own = partition.membership[node];
-            self.gather(level, &partition.membership, node, |_| true);
-            let stay = self.gain(level, partition, node, own);
-            let (mut best, mut best_gain) = (own, MIN_GAIN);
-            for &community in &self.touched {
-                if community == own {
+            let mut n_stale = 0_usize;
+            for (position, &node) in nodes.iter().enumerate() {
+                let node = node as usize;
+                queued[node] = false;
+                let found = if looked_up && stale[node] != round {
+                    lookups[position / LOOKUP_CHUNK].of(position % LOOKUP_CHUNK)
+                } else {
+                    n_stale += 1;
+                    let membership = &partition.membership;
+                    scratch.gather(level, node, |other| Some(membership[other]));
+                    scratch.found()
+                };
+                let best = self.best_move(level, partition, node, found);
+                if best == partition.membership[node] {
                     continue;
                 }
-                let gain = self.gain(level, partition, node, community) - stay;
-                if gain > best_gain {
-                    (best, best_gain) = (community, gain);
+                partition.move_node(level, node, best);
+                moved = true;
+                let mut requeue = |neighbour: u32| {
+                    let neighbour = neighbour as usize;
+                    stale[neighbour] = round;
+                    if !queued[neighbour] && partition.membership[neighbour] != best {
+                        queued[neighbour] = true;
+                        queue.push_back(neighbour as u32);
+                    }
+                };
+                for (target, _) in level.out.of(node) {
+                    requeue(target);
+                }
+                if level.into.is_some() {
+                    for (source, _) in level.incoming().of(node) {
+                        requeue(source);
+                    }
                 }
             }
-            if partition.n_nodes[own as usize] > 1
-                && let Some(&empty) = partition.empty.last()
-                && -stay > best_gain
-            {
-                best = empty;
-            }
-            self.clear();
-            if best == own {
-                continue;
-            }
-            partition.move_node(level, node, best);
-            moved = true;
-            let mut requeue = |neighbour: u32| {
-                let neighbour = neighbour as usize;
-                if !queued[neighbour] && partition.membership[neighbour] != best {
-                    queued[neighbour] = true;
-                    queue.push_back(neighbour as u32);
-                }
-            };
-            for (target, _) in level.out.of(node) {
-                requeue(target);
-            }
-            if level.into.is_some() {
-                for (source, _) in level.incoming().of(node) {
-                    requeue(source);
-                }
+            // Look less far ahead where many lookups are done twice.
+            if n_stale * 4 > nodes.len() {
+                ahead = (ahead / 2).max(*LOOKAHEAD.start());
+            } else if n_stale * 16 < nodes.len() {
+                ahead = (ahead * 2).min(*LOOKAHEAD.end());
             }
         }
         Ok(moved)
     }
 
-    /// leidenalg's `merge_nodes_constrained` from singletons: the refined partition.
-    fn refine(&mut self, level: &Level, constraint: &[u32]) -> Partition {
-        let mut refined = Partition::singletons(level);
-        for node in self.random.shuffled(level.n) {
-            let node = node as usize;
-            let own = refined.membership[node];
-            if refined.n_nodes[own as usize] != 1 {
+    /// leidenalg's `merge_nodes_constrained` from singletons inside each of the
+    /// `n_groups` communities `constraint`: each node's refined community, named by one
+    /// of its nodes.
+    fn refine(&mut self, level: &Level, constraint: &[u32], n_groups: usize) -> Vec<u32> {
+        // The nodes by group, in the shuffled order within each (a counting sort).
+        let order = self.random.shuffled(level.n);
+        let (starts, members) = group_by(constraint, n_groups, order.into_iter());
+        let mut position = vec![0_u32; level.n];
+        for (at, &node) in members.iter().enumerate() {
+            position[node as usize] = at as u32;
+        }
+        // The refined community of the node at each position, as a position.
+        let mut refined: Vec<u32> = vec![0; level.n];
+        let mut tasks: Vec<(usize, &mut [u32])> = Vec::new();
+        let (mut rest, mut start) = (refined.as_mut_slice(), 0_usize);
+        for &end in &starts[1..] {
+            if end - start >= REFINE_TASK || end == level.n && end > start {
+                let (task, others) = rest.split_at_mut(end - start);
+                tasks.push((start, task));
+                (rest, start) = (others, end);
+            }
+        }
+        let this = &*self;
+        tasks.into_par_iter().for_each(|(start, refined)| {
+            this.refine_groups(level, constraint, &members, &position, start, refined);
+        });
+        let mut communities = vec![0_u32; level.n];
+        for (&node, &community) in members.iter().zip(&refined) {
+            communities[node as usize] = members[community as usize];
+        }
+        communities
+    }
+
+    /// `refine` for the whole groups at the positions from `start` that `refined` covers.
+    fn refine_groups(
+        &self,
+        level: &Level,
+        constraint: &[u32],
+        members: &[u32],
+        position: &[u32],
+        start: usize,
+        refined: &mut [u32],
+    ) {
+        let nodes = &members[start..start + refined.len()];
+        for (at, community) in refined.iter_mut().enumerate() {
+            *community = (start + at) as u32;
+        }
+        let strengths =
+            |of: &[f64]| -> Vec<f64> { nodes.iter().map(|&n| of[n as usize]).collect() };
+        let mut out_total = strengths(&level.out_strength);
+        let mut in_total = strengths(&level.in_strength);
+        let mut n_nodes = vec![1_u32; nodes.len()];
+        let mut scratch = NeighbourCommunities::default();
+        for (at, &node) in nodes.iter().enumerate() {
+            // A node is still where it began until its turn; others may have joined it.
+            if n_nodes[at] != 1 {
                 continue;
             }
+            let node = node as usize;
+            let own = (start + at) as u32;
             let group = constraint[node];
-            self.gather(level, &refined.membership, node, |other| {
-                constraint[other] == group
+            scratch.gather(level, node, |other| {
+                (constraint[other] == group).then(|| refined[position[other] as usize - start])
             });
-            let stay = self.gain(level, &refined, node, own);
+            // Alone, so there is nothing to stay with but the node itself.
+            let stay = self.gain(
+                level,
+                node,
+                0.0,
+                out_total[at] - level.out_strength[node],
+                in_total[at] - level.in_strength[node],
+            );
             let (mut best, mut best_gain) = (own, 0.0);
-            for &community in &self.touched {
-                if community == own {
-                    continue;
-                }
-                let gain = self.gain(level, &refined, node, community) - stay;
+            for &(community, weight) in scratch.found() {
+                let slot = community as usize - start;
+                let gain = self.gain(level, node, weight, out_total[slot], in_total[slot]) - stay;
                 if gain >= best_gain {
                     (best, best_gain) = (community, gain);
                 }
             }
-            self.clear();
             if best != own {
-                refined.move_node(level, node, best);
+                let slot = best as usize - start;
+                n_nodes[at] = 0;
+                refined[at] = best;
+                out_total[slot] += level.out_strength[node];
+                in_total[slot] += level.in_strength[node];
+                n_nodes[slot] += 1;
             }
         }
-        refined
     }
 
     /// leidenalg's `find_partition` with `n_iterations=-1`: optimise from singletons
@@ -523,8 +622,8 @@ impl Optimiser {
             let level = owned.as_ref().unwrap_or(base);
             moved |= self.move_nodes(level, &mut partition, control)?;
             let (communities, n_communities) = compact(&partition.membership);
-            let refined = self.refine(level, &communities);
-            let (refined, n_refined) = compact(&refined.membership);
+            let refined = self.refine(level, &communities, n_communities);
+            let (refined, n_refined) = compact(&refined);
             if n_refined >= level.n || level.n <= n_communities {
                 break;
             }
@@ -733,5 +832,85 @@ mod tests {
     fn renumbering_breaks_ties_by_first_cell() {
         assert_eq!(renumber_by_size(&[4, 4, 2, 2, 3]), (vec![0, 0, 1, 1, 2], 3));
         assert_eq!(renumber_by_size(&[1, 0, 0, 1, 1]), (vec![0, 1, 1, 0, 0], 2));
+    }
+
+    /// 6,000 cells in 12 blurred groups on a line, 14 random arcs a cell; symmetric
+    /// or one way.
+    fn overlapping_groups(symmetric: bool) -> (Vec<u64>, Vec<u32>, Vec<f32>) {
+        let n = 6000_usize;
+        let mut random = Random::new(7);
+        let mut rows: Vec<std::collections::BTreeMap<u32, f32>> = vec![Default::default(); n];
+        let picks: Vec<Vec<u32>> = (0..14).map(|_| random.shuffled(1400)).collect();
+        for cell in 0..n {
+            for (arc, pick) in picks.iter().enumerate() {
+                let step = pick[(cell * 7 + arc) % 1400] as usize;
+                let near = cell / 500 * 500 + step % 500;
+                let other = if arc < 3 { near } else { (cell + step) % n };
+                if other == cell {
+                    continue;
+                }
+                let weight = (1 + (cell * 31 + arc * 17) % 97) as f32 / 97.0;
+                rows[cell].insert(other as u32, weight);
+                if symmetric {
+                    rows[other].insert(cell as u32, weight);
+                }
+            }
+        }
+        let mut indptr = vec![0_u64];
+        let (mut indices, mut weights) = (Vec::new(), Vec::new());
+        for row in rows {
+            indices.extend(row.keys());
+            weights.extend(row.values());
+            indptr.push(indices.len() as u64);
+        }
+        (indptr, indices, weights)
+    }
+
+    /// The labels of version 0.6.0, which clustered on one thread (issue #115), on any
+    /// number of threads.
+    #[test]
+    fn threads_do_not_change_the_labels() {
+        let cases = [
+            (
+                true,
+                ClusterMethod::Leiden,
+                (4, 10688364680644614181, 4600633703233913006),
+            ),
+            (
+                false,
+                ClusterMethod::Leiden,
+                (3, 18400765870815036798, 4600809293540909156),
+            ),
+            (
+                true,
+                ClusterMethod::Louvain,
+                (3, 12281813474476147232, 4600682301067357492),
+            ),
+            (
+                false,
+                ClusterMethod::Louvain,
+                (3, 3560354512642255606, 4600768323429582357),
+            ),
+        ];
+        for (symmetric, method, expected) in cases {
+            let (indptr, indices, weights) = overlapping_groups(symmetric);
+            let graph = CellGraph::new(&indptr, &indices, &weights).unwrap();
+            for threads in [1, 3, 8] {
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build();
+                let found = pool
+                    .unwrap()
+                    .install(|| cluster(graph, &params(method, 1.0, 5)))
+                    .unwrap();
+                let digest = found
+                    .labels()
+                    .iter()
+                    .fold(0_u64, |digest, &label| mix(digest ^ u64::from(label)));
+                let got = (found.n_clusters(), digest, found.quality().to_bits());
+                assert_eq!(
+                    got, expected,
+                    "{method:?}, symmetric {symmetric}, {threads} threads"
+                );
+            }
+        }
     }
 }

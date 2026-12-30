@@ -8,13 +8,16 @@
 //! incoming arcs only when the graph is not symmetric (a symmetric graph's are its
 //! outgoing ones). [`Level::aggregate`] collapses a level by a partition (each
 //! community a node, the arcs between two communities summed, those inside one its
-//! self loop), summing in a fixed order (communities, then members, by index).
+//! self loop), summing in a fixed order (communities, then members, by index), so the
+//! threads that share the communities change no bit of it.
 //! Does not: optimise anything (see `leiden.rs`).
 
 use cytoplex_error::CytoplexError;
+use rayon::prelude::*;
 
 use crate::connectivities::ConnectivityGraph;
 use crate::neighbors::NeighborGraph;
+use crate::neighbour_communities::NeighbourCommunities;
 
 /// A weighted cell graph in CSR form: row `i` holds the arcs from cell `i`.
 #[derive(Debug, Clone, Copy)]
@@ -132,6 +135,33 @@ impl<'a> From<&'a NeighborGraph> for CellGraph<'a> {
     }
 }
 
+/// The least nodes one thread takes at a time.
+const MIN_NODES: usize = 1024;
+
+/// The `nodes` sorted by their group in `groups` (`0..n_groups`), keeping their order
+/// within each: where each group starts (and the last one ends), and the nodes.
+pub(crate) fn group_by(
+    groups: &[u32],
+    n_groups: usize,
+    nodes: impl Iterator<Item = u32>,
+) -> (Vec<usize>, Vec<u32>) {
+    let mut starts = vec![0_usize; n_groups + 1];
+    for &group in groups {
+        starts[group as usize + 1] += 1;
+    }
+    for group in 0..n_groups {
+        starts[group + 1] += starts[group];
+    }
+    let mut next = starts.clone();
+    let mut members = vec![0_u32; groups.len()];
+    for node in nodes {
+        let slot = &mut next[groups[node as usize] as usize];
+        members[*slot] = node;
+        *slot += 1;
+    }
+    (starts, members)
+}
+
 /// Arcs in CSR form, without self loops.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Arcs {
@@ -148,6 +178,11 @@ impl Arcs {
             .iter()
             .copied()
             .zip(self.weights[range].iter().copied())
+    }
+
+    /// The number of arcs of node `node`.
+    pub(crate) fn degree(&self, node: usize) -> usize {
+        self.indptr[node + 1] - self.indptr[node]
     }
 
     /// The same arcs reversed (row `j` holds the arcs into `j`), rows in source order.
@@ -180,6 +215,22 @@ impl Arcs {
     /// Whether every arc has its reverse of the same weight (same bits), so the arcs
     /// into a node are its arcs out.
     fn is_symmetric(&self, n: usize) -> bool {
+        let row = |node: usize| self.indptr[node]..self.indptr[node + 1];
+        let sorted = (0..n).into_par_iter().with_min_len(MIN_NODES).all(|node| {
+            let targets = &self.indices[row(node)];
+            targets.windows(2).all(|pair| pair[0] < pair[1])
+        });
+        if sorted {
+            // No arc is there twice: look each one's reverse up.
+            return (0..n).into_par_iter().with_min_len(MIN_NODES).all(|node| {
+                self.of(node).all(|(target, weight)| {
+                    let back = row(target as usize);
+                    self.indices[back.clone()]
+                        .binary_search(&(node as u32))
+                        .is_ok_and(|at| self.weights[back.start + at].to_bits() == weight.to_bits())
+                })
+            });
+        }
         let transposed = self.transposed(n);
         // Rows of the transpose are in source order; compare each row as a sorted list.
         (0..n).all(|node| {
@@ -255,6 +306,8 @@ impl Level {
     ) -> Self {
         let strengths = |arcs: &Arcs| -> Vec<f64> {
             (0..n)
+                .into_par_iter()
+                .with_min_len(MIN_NODES)
                 .map(|node| arcs.of(node).map(|(_, w)| w).sum::<f64>() + self_weight[node])
                 .collect()
         };
@@ -287,60 +340,99 @@ impl Level {
     /// This level collapsed by `membership` (communities `0..n_communities`, each with
     /// at least one node): node `c` of the result is community `c`.
     pub(crate) fn aggregate(&self, membership: &[u32], n_communities: usize) -> Self {
-        // The members of each community, by node index (a counting sort).
-        let mut starts = vec![0_usize; n_communities + 1];
-        for &community in membership {
-            starts[community as usize + 1] += 1;
-        }
-        for community in 0..n_communities {
-            starts[community + 1] += starts[community];
-        }
-        let mut next = starts.clone();
-        let mut members = vec![0_u32; self.n];
-        for (node, &community) in membership.iter().enumerate() {
-            members[next[community as usize]] = node as u32;
-            next[community as usize] += 1;
-        }
+        // The members of each community, by node index.
+        let nodes = 0..self.n as u32;
+        let (starts, members) = group_by(membership, n_communities, nodes);
+        let n_tasks = (n_communities / MIN_NODES).clamp(1, 256);
+        let bounds = |task: usize| task * n_communities / n_tasks;
+        let parts: Vec<Collapsed> = (0..n_tasks)
+            .into_par_iter()
+            .map(|task| {
+                let mut part = Collapsed::default();
+                let mut scratch = NeighbourCommunities::default();
+                for community in bounds(task)..bounds(task + 1) {
+                    let members = &members[starts[community]..starts[community + 1]];
+                    part.push(
+                        self,
+                        membership,
+                        n_communities,
+                        community,
+                        members,
+                        &mut scratch,
+                    );
+                }
+                part
+            })
+            .collect();
+        let n_arcs = parts.iter().map(|part| part.indices.len()).sum();
         let mut out = Arcs {
             indptr: Vec::with_capacity(n_communities + 1),
-            indices: Vec::new(),
-            weights: Vec::new(),
+            indices: Vec::with_capacity(n_arcs),
+            weights: Vec::with_capacity(n_arcs),
         };
         out.indptr.push(0);
-        let mut self_weight = vec![0.0; n_communities];
-        let mut size = vec![0_u64; n_communities];
-        let mut weight_to = vec![0.0_f64; n_communities];
-        let mut seen = vec![false; n_communities];
-        let mut touched: Vec<u32> = Vec::new();
-        for community in 0..n_communities {
-            for &node in &members[starts[community]..starts[community + 1]] {
-                let node = node as usize;
-                size[community] += self.size[node];
-                self_weight[community] += self.self_weight[node];
-                for (target, weight) in self.out.of(node) {
-                    let target = membership[target as usize];
-                    if target as usize == community {
-                        self_weight[community] += weight;
-                    } else {
-                        if !seen[target as usize] {
-                            seen[target as usize] = true;
-                            touched.push(target);
-                        }
-                        weight_to[target as usize] += weight;
-                    }
-                }
-            }
-            touched.sort_unstable();
-            for &target in &touched {
-                out.indices.push(target);
-                out.weights.push(weight_to[target as usize]);
-                weight_to[target as usize] = 0.0;
-                seen[target as usize] = false;
-            }
-            touched.clear();
-            out.indptr.push(out.indices.len());
+        let mut self_weight = Vec::with_capacity(n_communities);
+        let mut size = Vec::with_capacity(n_communities);
+        for part in parts {
+            let before = out.indices.len();
+            out.indptr.extend(part.ends.iter().map(|end| before + end));
+            out.indices.extend(part.indices);
+            out.weights.extend(part.weights);
+            self_weight.extend(part.self_weight);
+            size.extend(part.size);
         }
         let into = self.into.as_ref().map(|_| out.transposed(n_communities));
         Self::with_strengths(n_communities, out, into, self_weight, size)
+    }
+}
+
+/// A run of consecutive communities as nodes of the next level.
+#[derive(Default)]
+struct Collapsed {
+    /// Where each node's arcs end.
+    ends: Vec<usize>,
+    indices: Vec<u32>,
+    weights: Vec<f64>,
+    self_weight: Vec<f64>,
+    size: Vec<u64>,
+}
+
+impl Collapsed {
+    /// Add `community` of `level`, with its `members` in order.
+    fn push(
+        &mut self,
+        level: &Level,
+        membership: &[u32],
+        n_communities: usize,
+        community: usize,
+        members: &[u32],
+        scratch: &mut NeighbourCommunities,
+    ) {
+        let (mut self_weight, mut size) = (0.0, 0);
+        let n_arcs: usize = members
+            .iter()
+            .map(|&node| level.out.degree(node as usize))
+            .sum();
+        scratch.start(n_arcs.min(n_communities));
+        for &node in members {
+            let node = node as usize;
+            size += level.size[node];
+            self_weight += level.self_weight[node];
+            for (target, weight) in level.out.of(node) {
+                let target = membership[target as usize];
+                if target as usize == community {
+                    self_weight += weight;
+                } else {
+                    scratch.add(target, weight);
+                }
+            }
+        }
+        for &(target, weight) in scratch.sorted() {
+            self.indices.push(target);
+            self.weights.push(weight);
+        }
+        self.ends.push(self.indices.len());
+        self.self_weight.push(self_weight);
+        self.size.push(size);
     }
 }

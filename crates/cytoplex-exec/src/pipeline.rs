@@ -1037,7 +1037,8 @@ impl Pipeline {
                     };
                     let weights = graph.weights.to_f32();
                     let cell_graph = CellGraph::new(&graph.indptr, &graph.indices, &weights)?;
-                    let clustering = leiden::run(cell_graph, &stage.params, &control)?;
+                    let clustering =
+                        thread_pool.install(|| leiden::run(cell_graph, &stage.params, &control))?;
                     let labels = match old_labels {
                         Some((restrict_to, found)) => {
                             found.relabel(&stage.params, restrict_to, &clustering)?

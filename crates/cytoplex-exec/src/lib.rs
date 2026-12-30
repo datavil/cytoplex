@@ -92,6 +92,7 @@ mod neighbors_between;
 mod neighbors_clusters;
 mod neighbors_exact;
 mod neighbors_gpu;
+mod neighbour_communities;
 mod numpy_random;
 mod operator;
 mod outlier;
