@@ -4026,21 +4026,26 @@ that was not explained; a repeat of each was as fast as the rest.
 **Accuracy.** Modularity is of each run's labels on cytoplex's exact graph. ARI is the mean against four
 clusterings of every cell that differ in the seed; among themselves these agree at 0.60 to 0.69.
 
-| Labels | Modularity | ARI to full runs | ARI to cell types | Transitional B cells (29,889) own a cluster | Conventional dendritic cells (4,570) |
-| --- | ---: | ---: | ---: | --- | --- |
-| cytoplex, every cell, exact, 4 seeds | 0.803 to 0.819 | 0.60 to 0.69 | 0.37 to 0.44 | 4 of 4 | 3 of 4 |
-| scanpy | 0.813 | 0.67 | 0.36 | yes | yes |
-| scAtlasPy | 0.780 | 0.62 | 0.40 | no | no |
-| sample of 200,000, 3 seeds | 0.778 to 0.792 | 0.62 to 0.65 | 0.39 to 0.40 | 0 of 3 | 0 of 3 |
-| sample of 100,000, 3 seeds | 0.787 to 0.788 | 0.60 to 0.62 | 0.39 to 0.40 | 0 of 3 | 1 of 3 |
-| sample of 50,000, 3 seeds | 0.770 to 0.782 | 0.59 to 0.64 | 0.38 to 0.42 | 0 of 3 | 0 of 3 |
+| Labels | Modularity | ARI to full runs | ARI to cell types | Conventional dendritic cells (4,570) own a cluster |
+| --- | ---: | ---: | ---: | --- |
+| cytoplex, every cell, exact, 4 seeds | 0.803 to 0.819 | 0.60 to 0.69 | 0.37 to 0.44 | 3 of 4 |
+| scanpy | 0.813 | 0.67 | 0.36 | yes |
+| scAtlasPy | 0.780 | 0.62 | 0.40 | no |
+| sample of 200,000, 3 seeds | 0.778 to 0.792 | 0.62 to 0.65 | 0.39 to 0.40 | 0 of 3 |
+| sample of 100,000, 3 seeds | 0.787 to 0.788 | 0.60 to 0.62 | 0.39 to 0.40 | 1 of 3 |
+| sample of 50,000, 3 seeds | 0.770 to 0.782 | 0.59 to 0.64 | 0.38 to 0.42 | 0 of 3 |
 
 - **A sample costs detail.** Its modularity is below every full run's, and it gives fewer clusters at the
   same resolution. A higher resolution for the sample was not tried.
 - **Small and distinct types survive.** Plasmablasts (3,754) and plasmacytoid dendritic cells (1,897) own a
   cluster in every run; platelets (1,810) in all but one sample of 50,000.
 - Six types of fewer than 800 cells own a cluster in no run, of any tool.
-- A type "owns" a cluster when it is the most frequent type in it. The types come from the authors'
+- A type "owns" a cluster when it is the most frequent type in it. Checked in the rerun below: the clusters
+  named here also hold at least half of their type (for scanpy and scAtlasPy this was not checked).
+- **Corrected the same day:** this section first said that transitional B cells (29,889) own a cluster in
+  every full run and in no sample. That cluster held about 450 of them, among other cells. They have no
+  cluster of their own in any cytoplex run.
+- The types come from the authors'
   reference mapping, not from sorting, so they are no ground truth.
 - **UMAP trustworthiness** (10,000 cells, 15 neighbours): cytoplex 0.912, scanpy 0.911, scAtlasPy 0.906.
 
@@ -4097,3 +4102,34 @@ Same day, through the Python API, reading the graph included for cytoplex. Secon
   changed is the way to make them cheap.
 - **Modularity after the same 2 or 3 iterations on the 1.2M cells** is 0.0003 to 0.0005 higher in scanpy
   (one seed). On the 200,000 real cells cytoplex's is 0.002 higher.
+
+### The same with the faster `leiden` (#115)
+
+Dec 30, 2026, at `8bd4d58`: `leiden` on every thread, and `n_iterations=3` by default. The same machine, data
+and scripts; only cytoplex was run again. Whole workflow from the `.h5ad`, with 16 s of `convert`:
+
+| Run | cytoplex 0.6.0 | now | scanpy, as above | now against scanpy |
+| --- | ---: | ---: | ---: | ---: |
+| Every cell, exact neighbours (now 2 runs) | 392 s | 237 and 243 s | 658 s | 2.7x faster |
+| Every cell, approximate neighbours (2 runs) | 351 and 399 s | 181 s, twice | 658 s | 3.6x faster |
+| Sample of 200,000 (now 3 runs) | 67 to 115 s | 61 to 62 s | | |
+| Sample of 100,000 (now 3 runs) | 49 to 64 s | 45 to 46 s | | |
+| Sample of 50,000 (3 runs) | 40 to 43 s | 38 s | | |
+
+Peak memory is as before: 7.9 to 8.0 GB for every cell, up to 3.9 GB from a sample.
+
+| `leiden` on the exact graph | Time | Modularity, seeds 0 to 3 |
+| --- | ---: | --- |
+| cytoplex 0.6.0, until nothing moves | 126 to 211 s | 0.8145, 0.8034, 0.8193, 0.8148 |
+| now, 3 iterations | 4.8 to 5.4 s | 0.8123, 0.8012, 0.8093, 0.8139 |
+| now, `n_iterations=-1`, seed 0 only | 31 s | 0.8145 |
+| scanpy, `igraph`, 2 iterations, seed 0 only | 38 s | 0.8131 |
+
+- **`leiden` is about 7 times faster than scanpy's** here, and more than 20 times faster than 0.6.0. Without a
+  limit it is 5 times faster than 0.6.0 on the same seed (154 s), from the threads alone.
+- **Three iterations cost a little quality:** 0.001 to 0.010 of modularity on each of the four seeds. The seed
+  changes it more (0.801 to 0.814).
+- **The slowest step is now `umap`:** 122 to 125 s of 165 to 226 s. Exact neighbours take 80 to 82 s,
+  approximate ones 24 to 25 s.
+- **Samples still score lower:** 0.770 to 0.792. Conventional dendritic cells own a cluster in 3 of 4 full runs
+  and in 1 of 9 samples, platelets in every full run and 8 of 9 samples.
