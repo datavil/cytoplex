@@ -1084,7 +1084,7 @@ One neighbour graph from two modalities, weighted per cell by how well each moda
 ### Atlas.leiden
 
 ```python
-Atlas.leiden(*, graph: str = 'connectivities', resolution: float | None = None, seed: int, into: str | None = None, restrict_to: tuple[str, Sequence[str]] | None = None) -> Atlas
+Atlas.leiden(*, graph: str = 'connectivities', resolution: float | None = None, n_iterations: int | None = None, seed: int, into: str | None = None, restrict_to: tuple[str, Sequence[str]] | None = None) -> Atlas
 ```
 
 Cluster the cells of a cell graph with Leiden (scanpy's ``leiden``).
@@ -1093,10 +1093,10 @@ Cluster the cells of a cell graph with Leiden (scanpy's ``leiden``).
 >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
 >>> atlas = atlas.neighbors(n_neighbors=2).leiden(seed=0)
 >>> print(str(atlas).splitlines()[0])
-LEIDEN "connectivities" -> "leiden" resolution=1 seed=0
+LEIDEN "connectivities" -> "leiden" resolution=1 seed=0 n_iterations=3
 >>> atlas = atlas.leiden(restrict_to=("leiden", ["0"]), seed=0)
 >>> print(str(atlas).splitlines()[0])
-LEIDEN "connectivities" -> "leiden_R" resolution=1 seed=0 restrict_to="leiden" in ["0"]
+LEIDEN "connectivities" -> "leiden_R" resolution=1 seed=0 n_iterations=3 restrict_to="leiden" in ["0"]
 ```
 
 ### Atlas.louvain

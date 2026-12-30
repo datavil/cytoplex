@@ -348,6 +348,36 @@ pub fn optional_integer(
         .transpose()
 }
 
+/// Leiden's iterations where none are given: about the modularity of scanpy's two on the
+/// graphs of issue #115, in a fraction of the time of running until no cell moves.
+const LEIDEN_ITERATIONS: u64 = 3;
+
+/// The limit on Leiden's iterations: an int of at least 1, `None` for the default, or -1
+/// (no limit, returned as `None`). `CP-E215` for anything else, `bool` included.
+pub fn n_iterations(
+    py: Python<'_>,
+    function: &str,
+    value: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Option<u64>> {
+    let Some(value) = value.filter(|value| !value.is_none()) else {
+        return Ok(Some(LEIDEN_ITERATIONS));
+    };
+    let is_int = value.is_instance_of::<PyInt>() && !value.is_instance_of::<PyBool>();
+    let problem = if !is_int {
+        "it is not an int"
+    } else {
+        match value.extract::<i64>() {
+            Ok(-1) => return Ok(None),
+            Ok(number) if number >= 1 => return Ok(Some(number.unsigned_abs())),
+            Ok(_) => "it is neither -1 nor at least 1",
+            Err(_) => "it is out of range",
+        }
+    };
+    let accepted = "an int of 1 or more, or -1 to repeat until no cell moves";
+    let error = refuse(function, "n_iterations", value, problem, accepted)?;
+    Err(to_py_err(py, &error))
+}
+
 /// A number given as a Python int or float (not `bool`), or `None`: `CP-E215` for
 /// anything else. Its range is the plan's to check.
 pub fn optional_float(

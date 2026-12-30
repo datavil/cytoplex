@@ -1583,6 +1583,7 @@ fn neighbors_checks_the_embedding_and_its_parameters() {
 fn leiden() -> Cluster {
     Cluster {
         restrict_to: None,
+        n_iterations: None,
         method: ClusterMethod::Leiden,
         graph: "connectivities".to_owned(),
         resolution: 1.0,

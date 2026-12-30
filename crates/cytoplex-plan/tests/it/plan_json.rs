@@ -158,6 +158,7 @@ fn neighbors(key: Option<&str>) -> Neighbors {
 fn cluster(method: ClusterMethod, graph: &str, into: &str) -> Cluster {
     Cluster {
         restrict_to: None,
+        n_iterations: None,
         method,
         graph: graph.to_owned(),
         resolution: 1.0,

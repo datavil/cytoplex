@@ -81,7 +81,7 @@ def pipeline(store: Path) -> _cytoplex.Atlas:
         .filter(cytoplex.feature_column("highly_variable"))
         .pca(layer="log1p", into="X_pca", n_components=30, seed=0)
         .neighbors("X_pca", n_neighbors=15, seed=1)
-        .leiden(into="leiden", seed=2)
+        .leiden(into="leiden", seed=2, n_iterations=-1)
         .umap(into="X_umap", n_epochs=50, seed=3)
     )
 

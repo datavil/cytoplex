@@ -143,6 +143,7 @@ fn default_names_are_the_steps_and_a_clash_is_ky_e220() {
     let clustered = graph
         .cluster(Cluster {
             restrict_to: None,
+            n_iterations: None,
             method: ClusterMethod::Leiden,
             graph: "connectivities".to_owned(),
             resolution: 1.0,

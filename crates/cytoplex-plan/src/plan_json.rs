@@ -371,6 +371,9 @@ enum Step {
     Leiden {
         graph: String,
         resolution: f64,
+        /// Not written without a limit, so an older plan means what it meant.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n_iterations: Option<u64>,
         seed: u64,
         into: String,
         /// Only written for a restricted clustering.
@@ -850,6 +853,7 @@ impl Step {
                     method,
                     graph,
                     resolution,
+                    n_iterations,
                     seed,
                     into,
                     restrict_to,
@@ -858,6 +862,7 @@ impl Step {
                     ClusterMethod::Leiden => Self::Leiden {
                         graph,
                         resolution,
+                        n_iterations,
                         seed,
                         into,
                         restrict_to,
@@ -1434,6 +1439,7 @@ impl Step {
             Self::Leiden {
                 graph,
                 resolution,
+                n_iterations,
                 seed,
                 into,
                 restrict_to,
@@ -1441,6 +1447,7 @@ impl Step {
                 method: ClusterMethod::Leiden,
                 graph,
                 resolution,
+                n_iterations,
                 seed,
                 into,
                 restrict_to,
@@ -1455,6 +1462,7 @@ impl Step {
                 method: ClusterMethod::Louvain,
                 graph,
                 resolution,
+                n_iterations: None,
                 seed,
                 into,
                 restrict_to,

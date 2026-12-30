@@ -45,6 +45,7 @@ fn neighbors() -> Neighbors {
 fn leiden() -> Cluster {
     Cluster {
         restrict_to: None,
+        n_iterations: None,
         method: ClusterMethod::Leiden,
         graph: "connectivities".to_owned(),
         resolution: 1.0,

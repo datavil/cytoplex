@@ -4067,3 +4067,33 @@ Dec 30, 2026, Apple M4 Pro (12 cores, 24 GB), the Mac in use, scanpy 1.12.5 (`fl
 | --- | --- | --- | --- | --- | --- | --- |
 | 200,000 | 0.8244 in 4.4 s | 0.8220 in 0.3 s | 0.8261 in 0.4 s | 0.8269 in 0.5 s | 0.8272 in 1.0 s | 0.8273 in 2.2 s |
 | 1.2M | 0.8561 in 25.4 s | 0.8511 in 1.6 s | 0.8556 in 2.1 s | 0.8564 in 2.5 s | - | 0.8583 in 56 s |
+
+**The default is now `n_iterations=3`** (decided by the user, Dec 30, 2026); `-1` repeats until no cell moves.
+Same day, through the Python API, reading the graph included for cytoplex. Seconds / modularity:
+
+| Graph, seed | scanpy, 2 iterations | cytoplex, 3 (default) | Faster |
+| --- | --- | --- | ---: |
+| 200,000, seeds 0 to 4, medians | 4.09 / 0.8240 | 0.55 / 0.8268 | 7.4x |
+| 1.2M, seed 0 | 25.4 / 0.8561 | 3.0 / 0.8564 | 8.5x |
+| 1.2M, seed 1 | 26.7 / 0.8535 | 3.0 / 0.8543 | 8.9x |
+| 1.2M, seed 2 | 26.2 / **0.8551** | 2.9 / 0.8548 | 9.0x |
+
+**With the same `n_iterations` on both sides** (seed 0, one run each):
+
+| Graph | `n_iterations` | scanpy (`igraph`) | cytoplex | cytoplex faster |
+| --- | ---: | --- | --- | ---: |
+| 200,000 | 2 | 4.4 / 0.8244 | 0.54 / 0.8261 | 8.1x |
+| 200,000 | 3 | 5.2 / 0.8248 | 0.56 / 0.8269 | 9.4x |
+| 200,000 | -1 | 3.7 / 0.8186 | 2.0 / 0.8273 | 1.8x |
+| 1.2M | 2 | 25.4 / **0.8561** | 2.6 / 0.8556 | 9.7x |
+| 1.2M | 3 | 30.9 / **0.8567** | 2.9 / 0.8564 | 10.7x |
+| 1.2M | -1 | **20.3** / 0.8515 | 47.5 / 0.8583 | **0.43x** |
+
+**Where scanpy still wins, to come back to:**
+
+- **`-1` on 1.2M cells: 20 s against 47 s.** The two do not do the same work. scanpy's `-1` is faster than
+  its own 2 and scores lower, about what cytoplex has after one iteration (0.8511 in 1.6 s); cytoplex
+  goes on for 142. Most of those move almost no cell and still visit all of them: revisiting only what
+  changed is the way to make them cheap.
+- **Modularity after the same 2 or 3 iterations on the 1.2M cells** is 0.0003 to 0.0005 higher in scanpy
+  (one seed). On the 200,000 real cells cytoplex's is 0.002 higher.

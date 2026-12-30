@@ -14,10 +14,19 @@ workflow refuses a tag without that section, `scripts/release_version.py`).
 
 Store format: writes `format_version` "0.4", reads "0.1", "0.2", "0.3", "0.4", as 0.6.0 does.
 
+### Added
+
+- `leiden(n_iterations=...)` limits how often the clustering is improved from start to end; `-1` repeats until no
+  cell moves, as scanpy's default does. (#115)
+
 ### Changed
 
-- `leiden` and `louvain` use every thread, with the same labels as before. On 12 cores `leiden` takes 1.5 s
-  instead of 5.1 s on 200,000 blood cells, and 48 s instead of 271 s on 1.2M cells. (#115)
+- **`leiden` gives other labels by default.** It now stops after 3 iterations instead of repeating until no
+  cell moves. `n_iterations=-1` gives the labels of 0.6.0, and so does a plan saved by an older version.
+  The clusters score slightly lower than with `-1` and about the same as scanpy's with two iterations;
+  1.2M cells take 3 s, scanpy's 26 s. (#115)
+- `leiden` and `louvain` use every thread, without changing a label. With `n_iterations=-1`, on 12 cores
+  `leiden` takes 1.5 s instead of 5.1 s on 200,000 blood cells, and 48 s instead of 271 s on 1.2M. (#115)
 
 ## [0.6.0] - 2026-12-30
 

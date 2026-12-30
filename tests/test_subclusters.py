@@ -244,7 +244,7 @@ def test_the_plan_reads_back_from_json(parts: _cytoplex.Atlas) -> None:
     line = str(plan).splitlines()[0]
     assert line == (
         'LEIDEN "connectivities" -> "leiden_R" resolution=1 seed=0 '
-        'restrict_to="coarse" in ["9", "3"]'
+        'n_iterations=3 restrict_to="coarse" in ["9", "3"]'
     )
     assert cytoplex.from_json(plan.to_json()).to_json() == plan.to_json()
     # A plan without it is written as before.
@@ -313,3 +313,25 @@ def test_unknown_names_and_taken_labels_are_refused(parts: _cytoplex.Atlas) -> N
         clash.leiden(restrict_to=("coarse", ["3"]), seed=0).collect()
     assert merged.value.code == "CP-E215"
     assert "'3,0' is already the label" in str(merged.value)
+
+
+def test_n_iterations_limits_leiden(parts: _cytoplex.Atlas) -> None:
+    default = parts.leiden(seed=0)
+    assert default.to_json() == parts.leiden(seed=0, n_iterations=3).to_json()
+    assert str(default).splitlines()[0].endswith("seed=0 n_iterations=3")
+    assert cytoplex.validate_plan(default.to_json()) == []
+    assert cytoplex.from_json(default.to_json()).to_json() == default.to_json()
+    # Without a limit the plan is written as before 0.7.0, whose plans ran until no cell moved.
+    unlimited = parts.leiden(seed=0, n_iterations=-1)
+    assert "n_iterations" not in unlimited.to_json()
+    assert cytoplex.from_json(unlimited.to_json()).to_json() == unlimited.to_json()
+    many = parts.leiden(seed=0, n_iterations=10_000)
+    assert _labels(many, "leiden").equals(_labels(unlimited, "leiden"))
+
+
+@pytest.mark.parametrize("value", [0, -2, True, 2.0, "3", 2**70])
+def test_a_wrong_n_iterations_is_refused(parts: _cytoplex.Atlas, value: Any) -> None:
+    with pytest.raises(cytoplex.CytoplexError, match="n_iterations") as refused:
+        parts.leiden(seed=0, n_iterations=value)
+    assert "CP-E215" in str(refused.value)
+    assert "-1 to repeat until no cell moves" in str(refused.value)

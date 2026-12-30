@@ -10,12 +10,12 @@
 //!   `w(v, c) - γ (k_out(v) K_in(c) + k_in(v) K_out(c)) / m`, against staying, `w`
 //!   counting arcs both ways, `K` the community's strengths without `v`, `m` the
 //!   total weight.
-//! - **Leiden** (`tl.leiden`: weighted, `n_iterations=-1`): after moving, each
+//! - **Leiden** (`tl.leiden`: weighted): after moving, each
 //!   community is refined (leidenalg's `merge_nodes_constrained`: nodes in a shuffled
 //!   order, each still alone joins the neighbouring refined community inside its
 //!   community with the largest gain of at least 0), the graph is collapsed by the
 //!   refined communities, starting from the moved ones, while that shrinks it; whole
-//!   iterations repeat until one moves no node.
+//!   iterations repeat until one moves no node, or `n_iterations` ran.
 //! - **Louvain** (`tl.louvain`'s `vtraag` flavour: every arc of weight 1, scanpy's
 //!   `use_weights=False`): move, collapse by the communities, until a level moves no
 //!   node.
@@ -30,7 +30,7 @@
 //! community apart, as no node reads or changes anything outside its own.
 //! Does not: copy leidenalg's random number stream (labels agree with it up to the
 //! partition found, reported as an adjusted Rand index by the parity tests), or offer
-//! scanpy's `n_iterations`, `use_weights`, `directed`, `partition_type` or the `igraph`
+//! scanpy's `use_weights`, `directed`, `partition_type` or the `igraph`
 //! flavour (deviations.md), or restrict itself to some cells (`subclusters.rs`: the graph
 //! handed over is the chosen cells').
 
@@ -125,7 +125,7 @@ pub(crate) fn run(
     let level = Level::from_graph(graph, weighted);
     let mut optimiser = Optimiser::new(&level, params.resolution, params.seed);
     let membership = match params.method {
-        ClusterMethod::Leiden => optimiser.leiden(&level, control)?,
+        ClusterMethod::Leiden => optimiser.leiden(&level, params.n_iterations, control)?,
         ClusterMethod::Louvain => optimiser.louvain(&level, control)?,
     };
     let (labels, n_clusters) = renumber_by_size(&membership);
@@ -597,11 +597,21 @@ impl Optimiser {
         }
     }
 
-    /// leidenalg's `find_partition` with `n_iterations=-1`: optimise from singletons
-    /// until an iteration moves nothing; each cell's community.
-    fn leiden(&mut self, base: &Level, control: &RunControl) -> Result<Vec<u32>, CytoplexError> {
+    /// leidenalg's `find_partition`: optimise from singletons until an iteration moves
+    /// nothing or `limit` of them ran; each cell's community.
+    fn leiden(
+        &mut self,
+        base: &Level,
+        limit: Option<u64>,
+        control: &RunControl,
+    ) -> Result<Vec<u32>, CytoplexError> {
         let mut membership: Vec<u32> = (0..base.n as u32).collect();
-        while self.leiden_iteration(base, &mut membership, control)? {}
+        let mut n_iterations = 0;
+        while limit.is_none_or(|limit| n_iterations < limit)
+            && self.leiden_iteration(base, &mut membership, control)?
+        {
+            n_iterations += 1;
+        }
         Ok(membership)
     }
 
@@ -682,6 +692,7 @@ mod tests {
             resolution,
             seed,
             restrict_to: None,
+            n_iterations: None,
             into: method.name().to_owned(),
         }
     }
@@ -864,6 +875,24 @@ mod tests {
             indptr.push(indices.len() as u64);
         }
         (indptr, indices, weights)
+    }
+
+    #[test]
+    fn a_limit_stops_the_iterations_early() {
+        let (indptr, indices, weights) = overlapping_groups(true);
+        let graph = CellGraph::new(&indptr, &indices, &weights).unwrap();
+        let limited = |n_iterations| {
+            let params = Cluster {
+                n_iterations,
+                ..params(ClusterMethod::Leiden, 1.0, 5)
+            };
+            cluster(graph, &params).unwrap()
+        };
+        let qualities = [Some(1), Some(2), Some(3), None].map(|n| limited(n).quality());
+        assert!(qualities.is_sorted(), "{qualities:?}");
+        assert!(qualities[0] < qualities[3], "{qualities:?}");
+        // A limit it does not reach changes nothing.
+        assert_eq!(limited(Some(u64::MAX)), limited(None));
     }
 
     /// The labels of version 0.6.0, which clustered on one thread (issue #115), on any

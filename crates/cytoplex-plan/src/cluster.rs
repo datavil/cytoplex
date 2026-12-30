@@ -1,7 +1,8 @@
 //! The node that clusters cells on a graph: Leiden or Louvain.
 //!
 //! Does: hold the method, the graph (a cell graph of the plan: `CP-E109` otherwise),
-//! the resolution (positive and finite: `CP-E215`), the seed and the output column.
+//! the resolution (positive and finite: `CP-E215`), Leiden's limit on its iterations, the
+//! seed and the output column.
 //! Its output schema adds the cell column `into` (replacing one of that name) as
 //! an unordered `Enum`, with no lineage: scanpy stores cluster labels as categorical
 //! strings (`'0'`, `'1'`, ...). How many there are is known only when the plan runs, so
@@ -62,6 +63,9 @@ pub struct Cluster {
     pub graph: String,
     /// Higher values give more clusters.
     pub resolution: f64,
+    /// The most iterations of Leiden, at least 1; `None` until one moves no cell (scanpy's
+    /// -1). Louvain has none and takes only `None`.
+    pub n_iterations: Option<u64>,
     /// The random seed (R7).
     pub seed: u64,
     /// The cell column written (scanpy's `key_added`).
@@ -96,6 +100,9 @@ impl LogicalNode for Cluster {
             "{:?} -> {:?} resolution={} seed={}",
             self.graph, self.into, self.resolution, self.seed
         )?;
+        if let Some(n_iterations) = self.n_iterations {
+            write!(formatter, " n_iterations={n_iterations}")?;
+        }
         match &self.restrict_to {
             Some(RestrictTo { column, groups }) => {
                 write!(formatter, " restrict_to={column:?} in {groups:?}")
@@ -120,7 +127,7 @@ impl Plan {
     ///
     /// # Errors
     /// `CP-E109` if the plan has no cell graph of that name; `CP-E215` for a
-    /// resolution that is not positive and finite, or an `into` that breaks
+    /// resolution that is not positive and finite, 0 iterations, a limit on Louvain's, or an `into` that breaks
     /// format.md §5.6 (empty, or with `:`) or is reserved (`cell_id`, `feature_id`), or
     /// a `restrict_to` whose column does not hold labels or whose groups are empty or
     /// repeated; any error of [`Plan::resolve`] for its column; `CP-E216` if this plan ends
@@ -133,6 +140,25 @@ impl Plan {
             .filter(|graph| graph.axis == Axis::Cells)
             .ok_or_else(|| self.missing_member("cell graph", &params.graph))?;
         Self::check_positive(method, "resolution", params.resolution)?;
+        if let Some(n_iterations) = params.n_iterations
+            && (n_iterations == 0 || params.method == ClusterMethod::Louvain)
+        {
+            let (problem, accepted) = match params.method {
+                ClusterMethod::Leiden => (
+                    "it is not at least 1",
+                    "an int of at least 1, or -1 to repeat until no cell moves",
+                ),
+                ClusterMethod::Louvain => ("louvain has no such limit", "no n_iterations"),
+            };
+            let value = n_iterations.to_string();
+            return Err(Self::invalid_argument(
+                method,
+                "n_iterations",
+                &value,
+                problem,
+                accepted,
+            ));
+        }
         Self::check_column_name(method, "into", Axis::Cells, &params.into)?;
         if let Some(restrict_to) = &mut params.restrict_to {
             self.check_restrict_to(method, restrict_to)?;

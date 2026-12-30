@@ -84,6 +84,7 @@ fn neighbors(key: Option<&str>) -> Neighbors {
 fn leiden(into: &str) -> Cluster {
     Cluster {
         restrict_to: None,
+        n_iterations: None,
         method: ClusterMethod::Leiden,
         graph: "connectivities".to_owned(),
         resolution: 1.0,
@@ -332,4 +333,25 @@ fn new_column_names_follow_the_column_rules() {
     graphs.cluster(leiden("leiden res 1.0/é")).unwrap();
     plan.highly_variable_genes(None, HvgFlavor::Seurat, None, None)
         .unwrap();
+}
+
+/// `n_iterations` is at least 1, and Louvain has none (issue #115).
+#[test]
+fn a_limit_on_iterations_is_checked() {
+    let plan = scan().neighbors(neighbors(None)).unwrap();
+    let refused = |method, n_iterations| {
+        let params = Cluster {
+            method,
+            n_iterations,
+            ..leiden("out")
+        };
+        plan.cluster(params)
+            .err()
+            .map(|error| error.code().to_owned())
+    };
+    assert_eq!(refused(ClusterMethod::Leiden, Some(1)), None);
+    assert_eq!(refused(ClusterMethod::Louvain, None), None);
+    for (method, limit) in [(ClusterMethod::Leiden, 0), (ClusterMethod::Louvain, 3)] {
+        assert_eq!(refused(method, Some(limit)).as_deref(), Some("CP-E215"));
+    }
 }

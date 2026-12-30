@@ -508,6 +508,7 @@ fn neighbors_params(n_neighbors: u64) -> Neighbors {
 fn cluster_params(method: ClusterMethod, graph: &str) -> Cluster {
     Cluster {
         restrict_to: None,
+        n_iterations: None,
         method,
         graph: graph.to_owned(),
         resolution: 1.0,

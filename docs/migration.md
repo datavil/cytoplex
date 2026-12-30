@@ -136,7 +136,7 @@ its default Blosc compression too; `scan` decompresses that on one thread.
 | `adata.uns["iroot"] = 7; sc.tl.dpt(adata, n_dcs=10)` | `atlas.dpt("AAAC-1", n_components=10)` | The root by `cell_id`, not position. Writes the cell column `dpt_pseudotime`; no branchings (`dpt_groups`). |
 | `scv.pp.moments(adata, n_neighbors=30)` (scVelo) | `atlas.velocity_moments()` | Writes `Ms` and `Mu`. Call `normalize_total` for the layers `spliced` and `unspliced` first, and `neighbors(n_neighbors=30)`; the graph decides which cells are averaged. |
 | `scv.tl.velocity(adata, mode="deterministic")` (scVelo) | `atlas.velocity()` | Writes the layer `velocity` and the feature columns `velocity_gamma`, `velocity_r2` and `velocity_genes`. scVelo's default `mode="stochastic"`, `velocity_graph` and `velocity_embedding` are not there yet. |
-| `sc.tl.leiden(adata, resolution=1.0)` | `atlas.leiden(resolution=1.0, seed=0)` | Writes the cell column `leiden`. |
+| `sc.tl.leiden(adata, resolution=1.0)` | `atlas.leiden(resolution=1.0, seed=0)` | Writes the cell column `leiden`. cytoplex stops after 3 iterations; pass `n_iterations=-1` to repeat until no cell moves, scanpy's default. |
 | `sc.tl.leiden(adata, restrict_to=("leiden", ["3"]))` | `atlas.leiden(restrict_to=("leiden", ["3"]), seed=0)` | Splits cluster `3` into `3,0`, `3,1`, ...; writes the cell column `leiden_R`, as scanpy. `louvain` takes it too. |
 | `sc.tl.louvain(adata)` | `atlas.louvain(seed=0)` | Writes the cell column `louvain`. |
 | `sc.pl.umap(adata, color="leiden")` | `atlas.pl.umap(key="leiden")` | Drawn by cellestial (`pip install "cytoplex[plot]"`). Every plot runs the plan: `collect()` or save first ([plotting](plotting.md#on-the-atlas-atlaspl)). |

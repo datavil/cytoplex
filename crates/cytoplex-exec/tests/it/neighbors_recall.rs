@@ -121,6 +121,7 @@ fn leiden(graph: &NeighborGraph) -> Vec<u32> {
     let cells = CellGraph::new(weights.indptr(), weights.indices(), weights.weights()).unwrap();
     let params = Cluster {
         restrict_to: None,
+        n_iterations: None,
         method: ClusterMethod::Leiden,
         graph: "connectivities".to_owned(),
         resolution: 1.0,

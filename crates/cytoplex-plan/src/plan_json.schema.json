@@ -399,6 +399,7 @@
         "resolution": {"type": "number"},
         "seed": {"$ref": "#/$defs/uint"},
         "into": {"type": "string"},
+        "n_iterations": {"$ref": "#/$defs/uint_or_null", "description": "leiden only: the most iterations, at least 1; null or absent until one moves no cell."},
         "restrict_to": {
           "description": "The labels of a cell column whose cells are clustered; null or absent for every cell.",
           "type": ["object", "null"],

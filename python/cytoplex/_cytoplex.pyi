@@ -1876,6 +1876,7 @@ class Atlas:
         *,
         graph: builtins.str = "connectivities",
         resolution: builtins.float | None = None,
+        n_iterations: builtins.int | None = None,
         seed: builtins.int,
         into: builtins.str | None = None,
         restrict_to: tuple[builtins.str, collections.abc.Sequence[builtins.str]]
@@ -1892,6 +1893,10 @@ class Atlas:
             The cell graph clustered, such as the connectivities ``neighbors`` declares.
         resolution : float, default=1.0
             Higher values give more, smaller clusters.
+        n_iterations : int, default=3
+            The most times the clustering is improved from start to end; ``-1`` repeats until
+            no cell moves (scanpy's default), which takes many times longer on large data for
+            slightly better clusters.
         seed : int
             Seed of the random steps (R7, R11: the same seed gives the same clusters).
         into : str or None, default=None
@@ -1912,8 +1917,9 @@ class Atlas:
         Raises
         ------
         PlanError
-            ``CP-E215``: ``resolution`` is not positive, ``seed`` is not an int of 0 or
-            more, ``into`` is not a valid column name, or ``restrict_to`` is not a column of
+            ``CP-E215``: ``resolution`` is not positive, ``n_iterations`` is not an int of 1 or
+            more or -1, ``seed`` is not an int of 0 or more,
+            ``into`` is not a valid column name, or ``restrict_to`` is not a column of
             labels with a list of different labels; when collected, no cell has
             a label, or a new label is already the label of another cell.
             ``CP-E220``: ``into`` is ``None`` and the plan already has the cell column
@@ -1929,10 +1935,10 @@ class Atlas:
         >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
         >>> atlas = atlas.neighbors(n_neighbors=2).leiden(seed=0)
         >>> print(str(atlas).splitlines()[0])
-        LEIDEN "connectivities" -> "leiden" resolution=1 seed=0
+        LEIDEN "connectivities" -> "leiden" resolution=1 seed=0 n_iterations=3
         >>> atlas = atlas.leiden(restrict_to=("leiden", ["0"]), seed=0)
         >>> print(str(atlas).splitlines()[0])
-        LEIDEN "connectivities" -> "leiden_R" resolution=1 seed=0 restrict_to="leiden" in ["0"]
+        LEIDEN "connectivities" -> "leiden_R" resolution=1 seed=0 n_iterations=3 restrict_to="leiden" in ["0"]
         """
     def louvain(
         self,

@@ -103,6 +103,7 @@ impl Atlas {
         method: ClusterMethod,
         graph: &str,
         resolution: Option<&Bound<'_, PyAny>>,
+        n_iterations: Option<u64>,
         seed: &Bound<'_, PyAny>,
         into: Option<&str>,
         restrict_to: Option<&Bound<'_, PyAny>>,
@@ -124,6 +125,7 @@ impl Atlas {
             method,
             graph: graph.to_owned(),
             resolution: chain::optional_float(py, name, "resolution", resolution)?.unwrap_or(1.0),
+            n_iterations,
             seed: chain::integer(py, name, "seed", seed, 0)?,
             into,
             restrict_to,
@@ -2184,6 +2186,10 @@ impl Atlas {
     ///     The cell graph clustered, such as the connectivities ``neighbors`` declares.
     /// resolution : float, default=1.0
     ///     Higher values give more, smaller clusters.
+    /// n_iterations : int, default=3
+    ///     The most times the clustering is improved from start to end; ``-1`` repeats until
+    ///     no cell moves (scanpy's default), which takes many times longer on large data for
+    ///     slightly better clusters.
     /// seed : int
     ///     Seed of the random steps (R7, R11: the same seed gives the same clusters).
     /// into : str or None, default=None
@@ -2204,8 +2210,9 @@ impl Atlas {
     /// Raises
     /// ------
     /// PlanError
-    ///     ``CP-E215``: ``resolution`` is not positive, ``seed`` is not an int of 0 or
-    ///     more, ``into`` is not a valid column name, or ``restrict_to`` is not a column of
+    ///     ``CP-E215``: ``resolution`` is not positive, ``n_iterations`` is not an int of 1 or
+    ///     more or -1, ``seed`` is not an int of 0 or more,
+    ///     ``into`` is not a valid column name, or ``restrict_to`` is not a column of
     ///     labels with a list of different labels; when collected, no cell has
     ///     a label, or a new label is already the label of another cell.
     ///     ``CP-E220``: ``into`` is ``None`` and the plan already has the cell column
@@ -2221,17 +2228,20 @@ impl Atlas {
     /// >>> atlas = scan(store).pca(layer="counts", into="pca", n_components=1, seed=0)
     /// >>> atlas = atlas.neighbors(n_neighbors=2).leiden(seed=0)
     /// >>> print(str(atlas).splitlines()[0])
-    /// LEIDEN "connectivities" -> "leiden" resolution=1 seed=0
+    /// LEIDEN "connectivities" -> "leiden" resolution=1 seed=0 n_iterations=3
     /// >>> atlas = atlas.leiden(restrict_to=("leiden", ["0"]), seed=0)
     /// >>> print(str(atlas).splitlines()[0])
-    /// LEIDEN "connectivities" -> "leiden_R" resolution=1 seed=0 restrict_to="leiden" in ["0"]
-    #[pyo3(signature = (*, graph = "connectivities", resolution = None, seed, into = None, restrict_to = None))]
+    /// LEIDEN "connectivities" -> "leiden_R" resolution=1 seed=0 n_iterations=3 restrict_to="leiden" in ["0"]
+    #[allow(clippy::too_many_arguments)] // Python's keyword arguments
+    #[pyo3(signature = (*, graph = "connectivities", resolution = None, n_iterations = None, seed, into = None, restrict_to = None))]
     fn leiden(
         &self,
         py: Python<'_>,
         graph: &str,
         #[gen_stub(override_type(type_repr = "builtins.float | None", imports = ()))]
         resolution: Option<&Bound<'_, PyAny>>,
+        #[gen_stub(override_type(type_repr = "builtins.int | None", imports = ()))]
+        n_iterations: Option<&Bound<'_, PyAny>>,
         #[gen_stub(override_type(type_repr = "builtins.int", imports = ()))] seed: &Bound<
             '_,
             PyAny,
@@ -2243,11 +2253,13 @@ impl Atlas {
         ))]
         restrict_to: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
+        let n_iterations = chain::n_iterations(py, "leiden", n_iterations)?;
         self.cluster(
             py,
             ClusterMethod::Leiden,
             graph,
             resolution,
+            n_iterations,
             seed,
             into,
             restrict_to,
@@ -2328,6 +2340,7 @@ impl Atlas {
             ClusterMethod::Louvain,
             graph,
             resolution,
+            None,
             seed,
             into,
             restrict_to,
