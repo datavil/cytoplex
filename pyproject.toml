@@ -140,7 +140,8 @@ strip = true
 override-dependencies = [
     "polars>=1.34",
     "pandas>=2.2.3",
-    "mudata>=0.4.2; python_version >= '3.12'",
+    # An override replaces the markers too, so these are the ones of the dev group.
+    "mudata>=0.4.2; python_version >= '3.12' and (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
     "mudata>=0.3.8; python_version == '3.11'",
 ]
 # Rebuild the extension whenever Rust sources or manifests change (memory/build_single_path.md).

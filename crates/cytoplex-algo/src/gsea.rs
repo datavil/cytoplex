@@ -276,7 +276,7 @@ impl Null {
             (self.n_negative, -self.sum_negative)
         };
         // No random set of this sign, or all of them 0: nothing to divide by.
-        let normalized = (sum > 0.0).then(|| score / (sum / n as f64));
+        let normalized = (sum > 0.0).then_some(score / (sum / n as f64));
         (
             normalized,
             (1 + self.as_extreme[index]) as f64 / (1 + n) as f64,
